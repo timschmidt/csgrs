@@ -1,6 +1,9 @@
 //! Admission of caller-editable packing models before a geometric or accounting result is published.
 use hyperpack::*;
 
+#[path = "model_admission/search.rs"]
+mod search;
+
 /// Make a stable fixture key shared by the inventory and its placements.
 fn id(value: &str) -> ItemId {
     ItemId::new(value).unwrap()

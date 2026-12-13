@@ -56142,10 +56142,57 @@ prose on 130 emitted authored items. All-target Clippy, formatting and the 19
 audit-script tests passed. All 115 register digests matched. Of the 3,191
 indexed Rust files, 705 still lack an exact-path reference in this ledger.
 
+## Hyperpack order search, relocation and search limits (2026-12-13)
+
+Reviewed `crates/hyperpack/src/search.rs` from the public move and report
+types through scheduling, frontier construction, ranking and seed generation.
+The order searches and the first phase of the bounded solver now share
+`crates/hyperpack/src/search/sites.rs`. Sites are deduplicated only after
+three certified coordinate equalities. Containment and disjointness use the
+same predicates as geometric replay. A later proved conflict can settle an
+earlier undecided constraint. Search reports retain uncertainty from discarded
+trials as well as retained layouts. A limit can stop a run that has already
+encountered an undecided comparison (P6, P19, P30).
+
+On `90ae1934b`, zero local steps reported a local optimum. With a 4×3×1 bin
+and footprints (4,3), (2,3), (1,3), (2,1), (2,2), the first swap improved
+the initial layout. The second pass borrowed an unused evaluation from the
+first and accepted a third move inspected in that pass despite its cap of two.
+Local search now returns the neighbor limit after three total evaluations
+and one committed swap. The same baseline discarded a proved improvement
+when a tabu scan exhausted its neighbor budget, and accepted a one-bin
+relocation with two assignments of the same inventory item.
+
+`crates/hyperpack/tests/model_admission/search.rs` retains these public cases,
+as well as an undecidable face and cost, an undecided score, a later certified
+fit, failed relocation replay, and first-start admission under a large start
+count. Insertion uses its final index in both directions. Move enumeration
+yields one descriptor at a time. Search limits do not bound the scalar work
+or storage of an individual trial. An exhausted neighborhood qualifies only
+the inspected search schedule. Bin-emptying completion on an initial layout
+using at most one bin still carries that layout's actual replay status.
+
+The previous revision and the revised solver each completed a two-unit-box
+face search in three nodes and three visited sites, with 243 dispatch events,
+75 predicate events and zero approximate or unknown-fact events. The
+instrumented test pins those counts and requires a complete feasible replay.
+A separate 32-bit WASI consumer ran three seeded shuffles, including zero and
+`u64::MAX`. It reproduced the six-item expected orders using full-width draws.
+
+All 216 all-feature Hyperpack tests and both benchmark executables passed.
+The default-feature admission target passed all 38 tests. Private library
+and example Rustdoc built with warnings denied. Private JSON showed prose
+on all 135 authored items emitted from the search module and its shared site
+helpers, and on all 41 in the solver. It classified 89 additional members as
+derived. All-target Clippy, the locked fuzz-manifest check, workspace formatting
+and the 19 audit-script tests passed. All 115 integration-register digests
+matched. Of 3,193 indexed Rust files, 704 still lack an exact-path reference
+in this ledger.
+
 ## Next work
 
-Check candidate rejection and uncertainty accounting in the sheet heuristics
-and in the separate order-evaluation and bin-emptying searches.
+Check candidate rejection, uncertainty and order scheduling in the sheet
+heuristics. Trace scoring ties through the remaining search consumers.
 
 
 Follow stitching and grid-bound uncertainty through serialized release

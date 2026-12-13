@@ -176,7 +176,11 @@ trace counts, objective, and replay.
 - `auto_cuboid_portfolio_3d` evaluates a deterministic budgeted portfolio.
 - `local_search_order_3d`, `tabu_search_order_3d`,
   `multistart_order_3d`, `reinsert_unplaced_order_3d`, and `empty_bins_3d`
-  expose bounded neighborhood search and reproducible termination reports.
+  report why search stopped. Each order records omitted items with an undecided
+  fit. The report also counts undecided fits, objective comparisons and
+  relocation replays across all trials. The local and tabu neighbor limit
+  applies separately to each pass. Bin emptying accepts a relocation only
+  after the entire resulting assignment replays as feasible.
 - `branch_and_bound_one_bin_3d` is a limit-bearing fixed-orientation solver for
   small one-bin instances. It first tries face-induced origins, then branches
   on axis separations when those proposals run out. A feasible result carries

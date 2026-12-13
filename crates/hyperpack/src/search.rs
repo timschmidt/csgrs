@@ -1,28 +1,69 @@
 //! Replay-gated local search schedulers for packing proposals.
 //!
-//! Local search changes combinatorial decisions such as item order; it does not
-//! certify geometry by itself. Every candidate order is converted to exact
-//! placements and replayed before objective comparison. Seeded multistart uses
-//! deterministic randomized order proposals; the seed affects only proposal
-//! order, never feasibility certification.
+//! Order search tries the bin origin and the positive faces of placed boxes in
+//! generation order. It replays the emitted subset and ranks the resulting
+//! objectives. A site's fit can be undecided even when that subset is feasible.
+//! Each search reports unresolved decisions from the entire run. Limits count
+//! steps, neighbors, trials, bins or starts. Work inside one trial and storage
+//! for retained layouts have no separate budget. Replay propagates model
+//! admission errors, including duplicate identifiers and invalid extents.
 
 use hyperreal::Real;
 
-use crate::heuristic2d::nonnegative;
+pub(crate) mod sites;
+
 use crate::{
     Bin3, BinId, BinInstance3, Item3, ItemId, MultiBinPlacement3, MultiBinVerification3,
     PackResult, PackingVerification3, Placement3, verify_multi_bin_packing_3d, verify_packing_3d,
 };
 
+/// Counts unresolved decisions across the initial layout and every inspected proposal, including discarded trials.
+/// A limit status can therefore carry uncertainty from earlier work.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SearchUncertainty3 {
+    /// Visited sites where neither a fit nor a violation was proved.
+    pub candidate_fits: usize,
+    /// Objective comparisons whose deciding scalar order was unresolved.
+    pub objective_comparisons: usize,
+    /// Relocation proposals withheld because multi-bin replay returned Unknown.
+    pub relocation_replays: usize,
+}
+
+impl SearchUncertainty3 {
+    /// Count one unresolved scalar ranking and preserve its undecided result.
+    fn compare(&mut self, left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
+        let order = crate::predicate::compare(left, right);
+        if order.is_none() {
+            self.objective_comparisons += 1;
+        }
+        order
+    }
+}
+
 /// Local-search move over an item-order permutation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OrderMove3 {
     /// Swap two order positions.
-    Swap { left: usize, right: usize },
-    /// Remove `from` and insert before `to` after removal.
-    Insert { from: usize, to: usize },
+    Swap {
+        /// First position in the pre-move permutation.
+        left: usize,
+        /// Second position in the pre-move permutation.
+        right: usize,
+    },
+    /// Remove the item and insert it at its final index.
+    Insert {
+        /// Position to remove from the original permutation.
+        from: usize,
+        /// Destination index after removal, including the end of the shortened sequence.
+        to: usize,
+    },
     /// Reverse an inclusive order range.
-    Reverse { start: usize, end: usize },
+    Reverse {
+        /// First position included in the reversal.
+        start: usize,
+        /// Last position included in the reversal.
+        end: usize,
+    },
 }
 
 /// Limits for deterministic local search over 3D item order.
@@ -37,8 +78,10 @@ pub struct LocalSearchConfig3 {
 /// Local-search completion status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalSearchStatus3 {
-    /// No improving neighbor was found before a limit interrupted the search.
+    /// The full neighborhood supplied no improvement and the run recorded no unresolved decisions.
     LocalOptimum,
+    /// The neighborhood ended without an accepted move and this run encountered an unresolved decision.
+    Undecided,
     /// Search stopped after reaching `max_steps`.
     StepLimit,
     /// Search stopped after reaching `max_neighbors_per_step` in a pass.
@@ -50,6 +93,8 @@ pub enum LocalSearchStatus3 {
 pub struct OrderEvaluation3 {
     /// Item ids in evaluated order.
     pub order: Vec<ItemId>,
+    /// Unplaced items with at least one undecided fit in this evaluation, in attempted order.
+    pub undecided_fit_items: Vec<ItemId>,
     /// Placements proposed by deterministic corner first-fit in that order.
     pub placements: Vec<Placement3>,
     /// Exact replay of the proposal.
@@ -59,13 +104,15 @@ pub struct OrderEvaluation3 {
 /// Report from deterministic order local search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalSearchReport3 {
+    /// Unresolved decisions encountered during this run.
+    pub uncertainty: SearchUncertainty3,
     /// Initial order evaluation.
     pub initial: OrderEvaluation3,
-    /// Best certified evaluation found.
+    /// Preferred replayed subset among the evaluated orders.
     pub best: OrderEvaluation3,
     /// Accepted improving moves.
     pub accepted_moves: Vec<OrderMove3>,
-    /// Number of search passes performed.
+    /// Accepted improvements, excluding a final scan that accepted no move.
     pub steps: usize,
     /// Candidate neighbor moves evaluated.
     pub evaluated_moves: usize,
@@ -87,8 +134,10 @@ pub struct TabuSearchConfig3 {
 /// Tabu-search completion status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TabuSearchStatus3 {
-    /// No admissible neighbor was available before another limit interrupted search.
+    /// A full scan supplied no admissible move and the run recorded no unresolved decisions.
     LocalOptimum,
+    /// The neighborhood ended without an accepted move and this run encountered an unresolved decision.
+    Undecided,
     /// Search stopped after reaching `max_steps`.
     StepLimit,
     /// Search stopped after reaching `max_neighbors_per_step` in a step.
@@ -98,9 +147,11 @@ pub enum TabuSearchStatus3 {
 /// Report from deterministic replay-gated tabu search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabuSearchReport3 {
+    /// Unresolved decisions encountered during this run.
+    pub uncertainty: SearchUncertainty3,
     /// Initial order evaluation.
     pub initial: OrderEvaluation3,
-    /// Best certified evaluation found.
+    /// Preferred replayed subset among the evaluated orders.
     pub best: OrderEvaluation3,
     /// Accepted moves, including non-improving admissible moves.
     pub accepted_moves: Vec<OrderMove3>,
@@ -146,11 +197,13 @@ pub struct SeededOrderEvaluation3 {
 /// Report from deterministic seeded multistart order search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MultistartReport3 {
+    /// Unresolved decisions encountered during this run.
+    pub uncertainty: SearchUncertainty3,
     /// Completion status.
     pub status: MultistartStatus3,
     /// Evaluated seed-order candidates.
     pub evaluations: Vec<SeededOrderEvaluation3>,
-    /// Best certified evaluation found, if at least one start was evaluated.
+    /// Preferred replayed subset among the requested starts, when at least one ran.
     pub best: Option<SeededOrderEvaluation3>,
 }
 
@@ -177,8 +230,10 @@ pub struct ReinsertUnplacedConfig3 {
 pub enum ReinsertUnplacedStatus3 {
     /// The current replay places every item, so no repair remains.
     Complete,
-    /// No improving reinsertion was found before another limit interrupted the pass.
+    /// A full repair pass found no improvement and the run recorded no unresolved decisions.
     LocalOptimum,
+    /// The neighborhood ended without an accepted move and this run encountered an unresolved decision.
+    Undecided,
     /// Repair stopped after reaching `max_passes`.
     PassLimit,
     /// Repair stopped after reaching `max_trials_per_pass` in a pass.
@@ -188,6 +243,8 @@ pub enum ReinsertUnplacedStatus3 {
 /// Report from deterministic reinsert-unplaced repair.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReinsertUnplacedReport3 {
+    /// Unresolved decisions encountered during this run.
+    pub uncertainty: SearchUncertainty3,
     /// Initial order evaluation.
     pub initial: OrderEvaluation3,
     /// Best exact-replayed evaluation found.
@@ -196,7 +253,7 @@ pub struct ReinsertUnplacedReport3 {
     pub accepted_moves: Vec<ReinsertMove3>,
     /// Candidate reinsertions evaluated.
     pub evaluated_reinsertions: usize,
-    /// Improvement passes performed.
+    /// Number of passes that committed an improvement.
     pub passes: usize,
     /// Completion status.
     pub status: ReinsertUnplacedStatus3,
@@ -225,8 +282,10 @@ pub struct BinEmptyingConfig3 {
 pub enum BinEmptyingStatus3 {
     /// The current assignment already uses zero or one bin.
     Complete,
-    /// No improving bin-emptying move was found before another limit fired.
+    /// A full source-bin scan found no feasible improvement and the run recorded no unresolved decisions.
     LocalOptimum,
+    /// The neighborhood ended without an accepted move and this run encountered an unresolved decision.
+    Undecided,
     /// Search stopped after reaching `max_passes`.
     PassLimit,
     /// Search stopped after reaching `max_bins_per_pass` in a pass.
@@ -245,6 +304,8 @@ pub struct MultiBinEvaluation3 {
 /// Report from deterministic multi-bin bin-emptying repair.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BinEmptyingReport3 {
+    /// Unresolved decisions encountered during this run.
+    pub uncertainty: SearchUncertainty3,
     /// Initial exact multi-bin replay.
     pub initial: MultiBinEvaluation3,
     /// Best exact-replayed assignment found.
@@ -253,7 +314,7 @@ pub struct BinEmptyingReport3 {
     pub accepted_moves: Vec<BinEmptyingMove3>,
     /// Source-bin emptying candidates evaluated.
     pub evaluated_bins: usize,
-    /// Improvement passes performed.
+    /// Number of passes that committed an improvement.
     pub passes: usize,
     /// Completion status.
     pub status: BinEmptyingStatus3,
@@ -264,30 +325,38 @@ pub struct BinEmptyingReport3 {
 /// Each order is packed by a simple exact-candidate corner first-fit proposal.
 /// Objective comparison first minimizes unplaced item count, then maximizes
 /// exact used volume, then prefers fewer duplicate placements. Moves are
-/// generated in swap, insert, and reverse order so the search is deterministic.
+/// generated in swap, insert, and reverse order. The first certified improvement
+/// ends the pass. A zero step limit still evaluates the initial order.
 pub fn local_search_order_3d(
     bin: &Bin3,
     items: &[Item3],
     config: LocalSearchConfig3,
 ) -> PackResult<LocalSearchReport3> {
-    let initial = evaluate_order(bin, items, items)?;
+    let mut uncertainty = SearchUncertainty3::default();
+    let initial = evaluate_order(bin, items, items, &mut uncertainty)?;
     let mut best = initial.clone();
     let mut current_items = items.to_vec();
     let mut accepted_moves = Vec::new();
     let mut evaluated_moves = 0_usize;
-    let mut status = LocalSearchStatus3::LocalOptimum;
 
     for step in 0..config.max_steps {
         let mut accepted = None::<(OrderMove3, Vec<Item3>, OrderEvaluation3)>;
-        for order_move in order_moves(current_items.len()) {
-            if evaluated_moves >= config.max_neighbors_per_step.saturating_mul(step + 1) {
-                status = LocalSearchStatus3::NeighborLimit;
-                break;
+        for (inspected, order_move) in order_moves(current_items.len()).enumerate() {
+            if inspected >= config.max_neighbors_per_step {
+                return Ok(LocalSearchReport3 {
+                    uncertainty,
+                    initial,
+                    best,
+                    accepted_moves,
+                    steps: step,
+                    evaluated_moves,
+                    status: LocalSearchStatus3::NeighborLimit,
+                });
             }
             let neighbor_items = apply_order_move(&current_items, &order_move);
-            let evaluation = evaluate_order(bin, items, &neighbor_items)?;
+            let evaluation = evaluate_order(bin, items, &neighbor_items, &mut uncertainty)?;
             evaluated_moves += 1;
-            if evaluation_better(&evaluation, &best) {
+            if evaluation_better(&evaluation, &best, &mut uncertainty) {
                 accepted = Some((order_move, neighbor_items, evaluation));
                 break;
             }
@@ -300,26 +369,30 @@ pub fn local_search_order_3d(
             }
             None => {
                 return Ok(LocalSearchReport3 {
+                    uncertainty,
                     initial,
                     best,
                     accepted_moves,
                     steps: step,
                     evaluated_moves,
-                    status,
+                    status: if uncertainty == SearchUncertainty3::default() {
+                        LocalSearchStatus3::LocalOptimum
+                    } else {
+                        LocalSearchStatus3::Undecided
+                    },
                 });
             }
         }
     }
-    if config.max_steps > 0 {
-        status = LocalSearchStatus3::StepLimit;
-    }
+
     Ok(LocalSearchReport3 {
+        uncertainty,
         initial,
         best,
         accepted_moves,
         steps: config.max_steps,
         evaluated_moves,
-        status,
+        status: LocalSearchStatus3::StepLimit,
     })
 }
 
@@ -327,14 +400,16 @@ pub fn local_search_order_3d(
 ///
 /// Each neighbor order is converted into exact corner first-fit placements and
 /// replayed before ranking. The tabu memory stores accepted order moves for a
-/// bounded tenure. A tabu move is admissible only by aspiration: its exact
-/// replayed objective must improve the best certified candidate.
+/// bounded tenure. A tabu move is admissible only if it improves the best
+/// objective observed so far. A truncated scan retains observed improvements
+/// in `best` and commits no move from the unfinished step.
 pub fn tabu_search_order_3d(
     bin: &Bin3,
     items: &[Item3],
     config: TabuSearchConfig3,
 ) -> PackResult<TabuSearchReport3> {
-    let initial = evaluate_order(bin, items, items)?;
+    let mut uncertainty = SearchUncertainty3::default();
+    let initial = evaluate_order(bin, items, items, &mut uncertainty)?;
     let mut best = initial.clone();
     let mut current_items = items.to_vec();
     let mut accepted_moves = Vec::new();
@@ -344,9 +419,10 @@ pub fn tabu_search_order_3d(
 
     for step in 0..config.max_steps {
         let mut selected = None::<(OrderMove3, Vec<Item3>, OrderEvaluation3)>;
-        for (inspected, order_move) in order_moves(current_items.len()).into_iter().enumerate() {
+        for (inspected, order_move) in order_moves(current_items.len()).enumerate() {
             if inspected >= config.max_neighbors_per_step {
                 return Ok(TabuSearchReport3 {
+                    uncertainty,
                     initial,
                     best,
                     accepted_moves,
@@ -358,22 +434,26 @@ pub fn tabu_search_order_3d(
                 });
             }
             let neighbor_items = apply_order_move(&current_items, &order_move);
-            let evaluation = evaluate_order(bin, items, &neighbor_items)?;
+            let evaluation = evaluate_order(bin, items, &neighbor_items, &mut uncertainty)?;
             evaluated_moves += 1;
-            let improves_best = evaluation_better(&evaluation, &best);
+            let improves_best = evaluation_better(&evaluation, &best, &mut uncertainty);
             if is_tabu(&tabu_memory, &order_move) && !improves_best {
                 tabu_rejections += 1;
                 continue;
             }
+            if improves_best {
+                best = evaluation.clone();
+            }
             if selected.as_ref().is_none_or(|(_, _, selected_evaluation)| {
-                evaluation_better(&evaluation, selected_evaluation)
+                evaluation_better(&evaluation, selected_evaluation, &mut uncertainty)
             }) {
                 selected = Some((order_move, neighbor_items, evaluation));
             }
         }
 
-        let Some((order_move, neighbor_items, evaluation)) = selected else {
+        let Some((order_move, neighbor_items, _)) = selected else {
             return Ok(TabuSearchReport3 {
+                uncertainty,
                 initial,
                 best,
                 accepted_moves,
@@ -381,19 +461,21 @@ pub fn tabu_search_order_3d(
                 evaluated_moves,
                 tabu_rejections,
                 steps: step,
-                status: TabuSearchStatus3::LocalOptimum,
+                status: if uncertainty == SearchUncertainty3::default() {
+                    TabuSearchStatus3::LocalOptimum
+                } else {
+                    TabuSearchStatus3::Undecided
+                },
             });
         };
 
         remember_tabu(&mut tabu_memory, order_move.clone(), config.tabu_tenure);
         accepted_moves.push(order_move);
         current_items = neighbor_items;
-        if evaluation_better(&evaluation, &best) {
-            best = evaluation;
-        }
     }
 
     Ok(TabuSearchReport3 {
+        uncertainty,
         initial,
         best,
         accepted_moves,
@@ -408,41 +490,41 @@ pub fn tabu_search_order_3d(
 /// Runs deterministic seeded multistart over fixed-orientation cuboid order.
 ///
 /// Each start shuffles the input item order with a deterministic xorshift
-/// generator derived from `config.seed + start_index`, proposes placements with
+/// generator derived from the wrapping sum of the seed and start index. It proposes placements with
 /// the same exact corner first-fit evaluator as [`local_search_order_3d`], and
-/// ranks candidates by exact replayed objective values. Randomized or seeded
-/// proposal generation is allowed, but accepted results remain replay reports
-/// rather than unchecked coordinates.
+/// ranks candidates by replayed objective values. The report retains every evaluation. A request for zero starts skips input admission.
 pub fn multistart_order_3d(
     bin: &Bin3,
     items: &[Item3],
     config: MultistartConfig3,
 ) -> PackResult<MultistartReport3> {
+    let mut uncertainty = SearchUncertainty3::default();
     if config.starts == 0 {
         return Ok(MultistartReport3 {
+            uncertainty,
             status: MultistartStatus3::BudgetExhausted,
             evaluations: Vec::new(),
             best: None,
         });
     }
 
-    let mut evaluations = Vec::with_capacity(config.starts);
+    let mut evaluations = Vec::new();
     let mut best = None::<SeededOrderEvaluation3>;
     for start in 0..config.starts {
         let seed = config.seed.wrapping_add(start as u64);
         let ordered_items = shuffled_order(items, seed);
-        let evaluation = evaluate_order(bin, items, &ordered_items)?;
+        let evaluation = evaluate_order(bin, items, &ordered_items, &mut uncertainty)?;
         let seeded = SeededOrderEvaluation3 { seed, evaluation };
-        if best
-            .as_ref()
-            .is_none_or(|current| evaluation_better(&seeded.evaluation, &current.evaluation))
-        {
+        if best.as_ref().is_none_or(|current| {
+            evaluation_better(&seeded.evaluation, &current.evaluation, &mut uncertainty)
+        }) {
             best = Some(seeded.clone());
         }
         evaluations.push(seeded);
     }
 
     Ok(MultistartReport3 {
+        uncertainty,
         status: MultistartStatus3::Complete,
         evaluations,
         best,
@@ -460,7 +542,8 @@ pub fn reinsert_unplaced_order_3d(
     items: &[Item3],
     config: ReinsertUnplacedConfig3,
 ) -> PackResult<ReinsertUnplacedReport3> {
-    let initial = evaluate_order(bin, items, items)?;
+    let mut uncertainty = SearchUncertainty3::default();
+    let initial = evaluate_order(bin, items, items, &mut uncertainty)?;
     let mut best = initial.clone();
     let mut current = initial.clone();
     let mut current_items = items.to_vec();
@@ -469,6 +552,7 @@ pub fn reinsert_unplaced_order_3d(
 
     if current.replay.unplaced.is_empty() {
         return Ok(ReinsertUnplacedReport3 {
+            uncertainty,
             initial,
             best,
             accepted_moves,
@@ -495,6 +579,7 @@ pub fn reinsert_unplaced_order_3d(
             for insert_at in 0..=without_item.len() {
                 if pass_trials >= config.max_trials_per_pass {
                     return Ok(ReinsertUnplacedReport3 {
+                        uncertainty,
                         initial,
                         best,
                         accepted_moves,
@@ -505,10 +590,10 @@ pub fn reinsert_unplaced_order_3d(
                 }
                 let mut repaired = without_item.clone();
                 repaired.insert(insert_at, item.clone());
-                let evaluation = evaluate_order(bin, items, &repaired)?;
+                let evaluation = evaluate_order(bin, items, &repaired, &mut uncertainty)?;
                 pass_trials += 1;
                 evaluated_reinsertions += 1;
-                if evaluation_better(&evaluation, &best) {
+                if evaluation_better(&evaluation, &best, &mut uncertainty) {
                     accepted = Some((
                         ReinsertMove3 {
                             item: item_id.clone(),
@@ -530,6 +615,7 @@ pub fn reinsert_unplaced_order_3d(
                 best = evaluation;
                 if best.replay.unplaced.is_empty() {
                     return Ok(ReinsertUnplacedReport3 {
+                        uncertainty,
                         initial,
                         best,
                         accepted_moves,
@@ -541,18 +627,24 @@ pub fn reinsert_unplaced_order_3d(
             }
             None => {
                 return Ok(ReinsertUnplacedReport3 {
+                    uncertainty,
                     initial,
                     best,
                     accepted_moves,
                     evaluated_reinsertions,
                     passes: pass,
-                    status: ReinsertUnplacedStatus3::LocalOptimum,
+                    status: if uncertainty == SearchUncertainty3::default() {
+                        ReinsertUnplacedStatus3::LocalOptimum
+                    } else {
+                        ReinsertUnplacedStatus3::Undecided
+                    },
                 });
             }
         }
     }
 
     Ok(ReinsertUnplacedReport3 {
+        uncertainty,
         initial,
         best,
         accepted_moves,
@@ -567,15 +659,18 @@ pub fn reinsert_unplaced_order_3d(
 /// A bin-emptying move removes every placement assigned to one source bin and
 /// tries to reinsert those items into the remaining bins using the same exact
 /// face-induced corner candidates as the one-bin order search. This is a repair
-/// proposal, not a proof. A candidate is accepted only after exact
-/// [`verify_multi_bin_packing_3d`]
-/// replay improves bin count, cost, assignment accounting, and used volume.
+/// proposal. [`verify_multi_bin_packing_3d`] must certify the candidate as
+/// feasible before ranking by bin count, cost, assignment accounting and used
+/// volume. The initial assignment is returned with its own replay status if
+/// no improvement is accepted. A zero- or one-bin initial assignment already
+/// meets the bin-count stopping condition.
 pub fn empty_bins_3d(
     bins: &[BinInstance3],
     items: &[Item3],
     placements: &[MultiBinPlacement3],
     config: BinEmptyingConfig3,
 ) -> PackResult<BinEmptyingReport3> {
+    let mut uncertainty = SearchUncertainty3::default();
     let initial = evaluate_multi_bin(bins, items, placements)?;
     let mut best = initial.clone();
     let mut current = initial.clone();
@@ -584,6 +679,7 @@ pub fn empty_bins_3d(
 
     if current.replay.objective.used_bins <= 1 {
         return Ok(BinEmptyingReport3 {
+            uncertainty,
             initial,
             best,
             accepted_moves,
@@ -600,6 +696,7 @@ pub fn empty_bins_3d(
         {
             if inspected_this_pass >= config.max_bins_per_pass {
                 return Ok(BinEmptyingReport3 {
+                    uncertainty,
                     initial,
                     best,
                     accepted_moves,
@@ -609,20 +706,23 @@ pub fn empty_bins_3d(
                 });
             }
             evaluated_bins += 1;
-            let Some((candidate, moved_items)) =
-                try_empty_bin(bins, items, &current.placements, &source_bin)
+            let Some((repair_move, evaluation)) = try_empty_bin(
+                bins,
+                items,
+                &current.placements,
+                &source_bin,
+                &mut uncertainty,
+            )?
             else {
                 continue;
             };
-            let evaluation = evaluate_multi_bin(bins, items, &candidate)?;
-            if multi_evaluation_better(&evaluation, &best) {
-                accepted = Some((
-                    BinEmptyingMove3 {
-                        emptied_bin: source_bin,
-                        moved_items,
-                    },
-                    evaluation,
-                ));
+            if evaluation.replay.status == crate::FeasibilityStatus::Unknown {
+                uncertainty.relocation_replays += 1;
+            }
+            if evaluation.replay.status == crate::FeasibilityStatus::Feasible
+                && multi_evaluation_better(&evaluation, &best, &mut uncertainty)
+            {
+                accepted = Some((repair_move, evaluation));
                 break;
             }
         }
@@ -634,6 +734,7 @@ pub fn empty_bins_3d(
                 best = evaluation;
                 if best.replay.objective.used_bins <= 1 {
                     return Ok(BinEmptyingReport3 {
+                        uncertainty,
                         initial,
                         best,
                         accepted_moves,
@@ -645,18 +746,24 @@ pub fn empty_bins_3d(
             }
             None => {
                 return Ok(BinEmptyingReport3 {
+                    uncertainty,
                     initial,
                     best,
                     accepted_moves,
                     evaluated_bins,
                     passes: pass,
-                    status: BinEmptyingStatus3::LocalOptimum,
+                    status: if uncertainty == SearchUncertainty3::default() {
+                        BinEmptyingStatus3::LocalOptimum
+                    } else {
+                        BinEmptyingStatus3::Undecided
+                    },
                 });
             }
         }
     }
 
     Ok(BinEmptyingReport3 {
+        uncertainty,
         initial,
         best,
         accepted_moves,
@@ -666,34 +773,45 @@ pub fn empty_bins_3d(
     })
 }
 
+/// Pack one permutation at its first certified sites. Preserve omitted-item evidence and replay the emitted subset.
 fn evaluate_order(
     bin: &Bin3,
     all_items: &[Item3],
     ordered_items: &[Item3],
+    uncertainty: &mut SearchUncertainty3,
 ) -> PackResult<OrderEvaluation3> {
-    let mut placements = Vec::<Placement3>::new();
+    let mut occupied = Vec::<(&Item3, Placement3)>::new();
+    let mut undecided_fit_items = Vec::new();
     for item in ordered_items {
-        let Some(point) = candidate_points(&placements, all_items)
-            .into_iter()
-            .find(|point| candidate_fits(bin, item, &placements, all_items, point))
-        else {
-            continue;
-        };
-        placements.push(Placement3 {
-            item: item.id.clone(),
-            x: point.x,
-            y: point.y,
-            z: point.z,
-        });
+        let before = uncertainty.candidate_fits;
+        let placed = occupied.iter().map(|(i, p)| (&i.size, p.coordinates()));
+        if let Some(point) =
+            sites::first_fit(bin, &item.size, placed, &mut uncertainty.candidate_fits)
+        {
+            occupied.push((
+                item,
+                Placement3 {
+                    item: item.id.clone(),
+                    x: point.x,
+                    y: point.y,
+                    z: point.z,
+                },
+            ));
+        } else if uncertainty.candidate_fits > before {
+            undecided_fit_items.push(item.id.clone());
+        }
     }
+    let placements: Vec<_> = occupied.into_iter().map(|(_, p)| p).collect();
     let replay = verify_packing_3d(bin, all_items, &placements)?;
     Ok(OrderEvaluation3 {
-        order: ordered_items.iter().map(|item| item.id.clone()).collect(),
+        order: ordered_items.iter().map(|i| i.id.clone()).collect(),
         placements,
+        undecided_fit_items,
         replay,
     })
 }
 
+/// Replay every assignment, retaining the supplied order and the complete accounting result.
 fn evaluate_multi_bin(
     bins: &[BinInstance3],
     items: &[Item3],
@@ -706,6 +824,7 @@ fn evaluate_multi_bin(
     })
 }
 
+/// List each used bin at its first occurrence in placement order.
 fn used_bin_order(placements: &[MultiBinPlacement3]) -> Vec<BinId> {
     let mut bins = Vec::<BinId>::new();
     for placement in placements {
@@ -716,12 +835,14 @@ fn used_bin_order(placements: &[MultiBinPlacement3]) -> Vec<BinId> {
     bins
 }
 
+/// Try all assignments from one source in order against other bins in declaration order. Discard the partial relocation if any item cannot be placed.
 fn try_empty_bin(
     bins: &[BinInstance3],
     items: &[Item3],
     placements: &[MultiBinPlacement3],
     source_bin: &BinId,
-) -> Option<(Vec<MultiBinPlacement3>, Vec<ItemId>)> {
+    uncertainty: &mut SearchUncertainty3,
+) -> PackResult<Option<(BinEmptyingMove3, MultiBinEvaluation3)>> {
     let mut candidate = placements
         .iter()
         .filter(|placement| &placement.bin != source_bin)
@@ -738,23 +859,29 @@ fn try_empty_bin(
         .collect::<Vec<_>>();
 
     for placement in moved {
-        let item = items.iter().find(|item| item.id == placement.item)?;
+        let item = items
+            .iter()
+            .find(|item| item.id == placement.item)
+            .ok_or(crate::PackError::MissingItem)?;
         let mut placed = false;
         for bin in bins.iter().filter(|bin| &bin.id != source_bin) {
             let target_placements = candidate
                 .iter()
                 .filter(|candidate| candidate.bin == bin.id)
-                .map(|candidate| Placement3 {
-                    item: candidate.item.clone(),
-                    x: candidate.x.clone(),
-                    y: candidate.y.clone(),
-                    z: candidate.z.clone(),
+                .map(|p| {
+                    let i = items
+                        .iter()
+                        .find(|i| i.id == p.item)
+                        .ok_or(crate::PackError::MissingItem)?;
+                    Ok((&i.size, [&p.x, &p.y, &p.z]))
                 })
-                .collect::<Vec<_>>();
-            if let Some(point) = candidate_points(&target_placements, items)
-                .into_iter()
-                .find(|point| candidate_fits(&bin.bin, item, &target_placements, items, point))
-            {
+                .collect::<PackResult<Vec<_>>>()?;
+            if let Some(point) = sites::first_fit(
+                &bin.bin,
+                &item.size,
+                target_placements.iter().copied(),
+                &mut uncertainty.candidate_fits,
+            ) {
                 candidate.push(MultiBinPlacement3 {
                     bin: bin.id.clone(),
                     item: item.id.clone(),
@@ -767,53 +894,54 @@ fn try_empty_bin(
             }
         }
         if !placed {
-            return None;
+            return Ok(None);
         }
     }
 
-    Some((candidate, moved_items))
+    let evaluation = evaluate_multi_bin(bins, items, &candidate)?;
+    Ok(Some((
+        BinEmptyingMove3 {
+            emptied_bin: source_bin.clone(),
+            moved_items,
+        },
+        evaluation,
+    )))
 }
 
-fn order_moves(len: usize) -> Vec<OrderMove3> {
-    let mut moves = Vec::new();
-    for left in 0..len {
-        for right in (left + 1)..len {
-            moves.push(OrderMove3::Swap { left, right });
-        }
-    }
-    for from in 0..len {
-        for to in 0..len {
-            if from != to {
-                moves.push(OrderMove3::Insert { from, to });
-            }
-        }
-    }
-    for start in 0..len {
-        for end in (start + 1)..len {
-            moves.push(OrderMove3::Reverse { start, end });
-        }
-    }
-    moves
+/// Yield swaps, ordered insertions and inclusive reversals in index order, allocating no move list.
+fn order_moves(len: usize) -> impl Iterator<Item = OrderMove3> {
+    let swaps = (0..len)
+        .flat_map(move |left| (left + 1..len).map(move |right| OrderMove3::Swap { left, right }));
+    let inserts = (0..len).flat_map(move |from| {
+        (0..len)
+            .filter(move |&to| from != to)
+            .map(move |to| OrderMove3::Insert { from, to })
+    });
+    let reverses = (0..len)
+        .flat_map(move |start| (start + 1..len).map(move |end| OrderMove3::Reverse { start, end }));
+    swaps.chain(inserts).chain(reverses)
 }
 
+/// Clone the order, then apply a move generated from indices of that same permutation.
 fn apply_order_move(items: &[Item3], order_move: &OrderMove3) -> Vec<Item3> {
     let mut moved = items.to_vec();
     match *order_move {
         OrderMove3::Swap { left, right } => moved.swap(left, right),
         OrderMove3::Insert { from, to } => {
             let item = moved.remove(from);
-            let adjusted = if from < to { to.saturating_sub(1) } else { to };
-            moved.insert(adjusted, item);
+            moved.insert(to, item);
         }
         OrderMove3::Reverse { start, end } => moved[start..=end].reverse(),
     }
     moved
 }
 
+/// Match the move descriptor against retained accepted moves, including its indices.
 fn is_tabu(tabu_memory: &[OrderMove3], order_move: &OrderMove3) -> bool {
     tabu_memory.iter().any(|tabu| tabu == order_move)
 }
 
+/// Append an accepted descriptor and expire the oldest when the tenure is exceeded.
 fn remember_tabu(tabu_memory: &mut Vec<OrderMove3>, order_move: OrderMove3, tabu_tenure: usize) {
     if tabu_tenure == 0 {
         tabu_memory.clear();
@@ -825,6 +953,7 @@ fn remember_tabu(tabu_memory: &mut Vec<OrderMove3>, order_move: OrderMove3, tabu
     }
 }
 
+/// Shuffle a cloned inventory backwards using one 64-bit draw per exchange. A fixed nonzero state substitutes for seed zero.
 fn shuffled_order(items: &[Item3], seed: u64) -> Vec<Item3> {
     let mut ordered = items.to_vec();
     let mut state = if seed == 0 {
@@ -834,12 +963,13 @@ fn shuffled_order(items: &[Item3], seed: u64) -> Vec<Item3> {
     };
     for index in (1..ordered.len()).rev() {
         let next = next_seed(&mut state);
-        let swap_with = (next as usize) % (index + 1);
+        let swap_with = (next % (index as u64 + 1)) as usize;
         ordered.swap(index, swap_with);
     }
     ordered
 }
 
+/// Advance the xorshift64 state with left 13, right 7 and left 17, returning the new word.
 fn next_seed(state: &mut u64) -> u64 {
     let mut value = *state;
     value ^= value << 13;
@@ -849,178 +979,76 @@ fn next_seed(state: &mut u64) -> u64 {
     value
 }
 
-fn evaluation_better(candidate: &OrderEvaluation3, current: &OrderEvaluation3) -> bool {
-    if candidate.replay.objective.unplaced_items != current.replay.objective.unplaced_items {
-        return candidate.replay.objective.unplaced_items < current.replay.objective.unplaced_items;
-    }
-    if gt(
-        &candidate.replay.objective.used_volume,
-        &current.replay.objective.used_volume,
-    )
-    .unwrap_or(false)
-    {
-        return true;
-    }
-    exact_eq(
-        &candidate.replay.objective.used_volume,
-        &current.replay.objective.used_volume,
-    ) && candidate.replay.objective.duplicate_placements
-        < current.replay.objective.duplicate_placements
-}
-
-fn multi_evaluation_better(candidate: &MultiBinEvaluation3, current: &MultiBinEvaluation3) -> bool {
-    if candidate.replay.objective.used_bins != current.replay.objective.used_bins {
-        return candidate.replay.objective.used_bins < current.replay.objective.used_bins;
-    }
-    if lt(
-        &candidate.replay.objective.total_cost,
-        &current.replay.objective.total_cost,
-    )
-    .unwrap_or(false)
-    {
-        return true;
-    }
-    if !exact_eq(
-        &candidate.replay.objective.total_cost,
-        &current.replay.objective.total_cost,
-    ) {
-        return false;
-    }
-    if candidate.replay.objective.unplaced_items != current.replay.objective.unplaced_items {
-        return candidate.replay.objective.unplaced_items < current.replay.objective.unplaced_items;
-    }
-    if candidate.replay.objective.duplicate_assignments
-        != current.replay.objective.duplicate_assignments
-    {
-        return candidate.replay.objective.duplicate_assignments
-            < current.replay.objective.duplicate_assignments;
-    }
-    gt(
-        &candidate.replay.objective.used_volume,
-        &current.replay.objective.used_volume,
-    )
-    .unwrap_or(false)
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Point3 {
-    x: Real,
-    y: Real,
-    z: Real,
-}
-
-fn candidate_points(placements: &[Placement3], items: &[Item3]) -> Vec<Point3> {
-    let mut points = vec![Point3 {
-        x: Real::zero(),
-        y: Real::zero(),
-        z: Real::zero(),
-    }];
-    for placement in placements {
-        let Some(item) = items.iter().find(|item| item.id == placement.item) else {
-            continue;
-        };
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone() + item.size.x.clone(),
-                y: placement.y.clone(),
-                z: placement.z.clone(),
-            },
-        );
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone(),
-                y: placement.y.clone() + item.size.y.clone(),
-                z: placement.z.clone(),
-            },
-        );
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone(),
-                y: placement.y.clone(),
-                z: placement.z.clone() + item.size.z.clone(),
-            },
-        );
-    }
-    points
-}
-
-fn push_unique(points: &mut Vec<Point3>, point: Point3) {
-    if !points
-        .iter()
-        .any(|candidate| points_equal(candidate, &point))
-    {
-        points.push(point);
-    }
-}
-
-fn candidate_fits(
-    bin: &Bin3,
-    item: &Item3,
-    placements: &[Placement3],
-    items: &[Item3],
-    point: &Point3,
+/// Prefer fewer omissions, then larger used volume, then fewer duplicate placements after a certified volume tie.
+fn evaluation_better(
+    candidate: &OrderEvaluation3,
+    current: &OrderEvaluation3,
+    uncertainty: &mut SearchUncertainty3,
 ) -> bool {
-    if !nonnegative(&point.x).unwrap_or(false)
-        || !nonnegative(&point.y).unwrap_or(false)
-        || !nonnegative(&point.z).unwrap_or(false)
-        || !leq(&(point.x.clone() + item.size.x.clone()), &bin.size.x).unwrap_or(false)
-        || !leq(&(point.y.clone() + item.size.y.clone()), &bin.size.y).unwrap_or(false)
-        || !leq(&(point.z.clone() + item.size.z.clone()), &bin.size.z).unwrap_or(false)
-    {
-        return false;
+    let a = &candidate.replay.objective;
+    let b = &current.replay.objective;
+    if a.unplaced_items != b.unplaced_items {
+        return a.unplaced_items < b.unplaced_items;
     }
-    placements.iter().all(|placement| {
-        let Some(placed_item) = items.iter().find(|placed| placed.id == placement.item) else {
-            return false;
-        };
-        boxes_disjoint(item, point, placed_item, placement).unwrap_or(false)
-    })
+    match uncertainty.compare(&a.used_volume, &b.used_volume) {
+        Some(std::cmp::Ordering::Greater) => true,
+        Some(std::cmp::Ordering::Equal) => a.duplicate_placements < b.duplicate_placements,
+        _ => false,
+    }
 }
 
-fn boxes_disjoint(
-    item: &Item3,
-    point: &Point3,
-    placed_item: &Item3,
-    placement: &Placement3,
-) -> Option<bool> {
-    crate::predicate::decide_any!(
-        leq(&(point.x.clone() + item.size.x.clone()), &placement.x),
-        leq(
-            &(placement.x.clone() + placed_item.size.x.clone()),
-            &point.x,
-        ),
-        leq(&(point.y.clone() + item.size.y.clone()), &placement.y),
-        leq(
-            &(placement.y.clone() + placed_item.size.y.clone()),
-            &point.y,
-        ),
-        leq(&(point.z.clone() + item.size.z.clone()), &placement.z),
-        leq(
-            &(placement.z.clone() + placed_item.size.z.clone()),
-            &point.z,
-        ),
-    )
+/// Rank an admitted relocation by bin count, total cost, omissions, duplicates and used volume in that order.
+fn multi_evaluation_better(
+    candidate: &MultiBinEvaluation3,
+    current: &MultiBinEvaluation3,
+    uncertainty: &mut SearchUncertainty3,
+) -> bool {
+    let a = &candidate.replay.objective;
+    let b = &current.replay.objective;
+    if a.used_bins != b.used_bins {
+        return a.used_bins < b.used_bins;
+    }
+    match uncertainty.compare(&a.total_cost, &b.total_cost) {
+        Some(std::cmp::Ordering::Less) => return true,
+        Some(std::cmp::Ordering::Equal) => {}
+        _ => return false,
+    }
+    if a.unplaced_items != b.unplaced_items {
+        return a.unplaced_items < b.unplaced_items;
+    }
+    if a.duplicate_assignments != b.duplicate_assignments {
+        return a.duplicate_assignments < b.duplicate_assignments;
+    }
+    uncertainty.compare(&a.used_volume, &b.used_volume) == Some(std::cmp::Ordering::Greater)
 }
 
-fn points_equal(left: &Point3, right: &Point3) -> bool {
-    exact_eq(&left.x, &right.x) && exact_eq(&left.y, &right.y) && exact_eq(&left.z, &right.z)
-}
+/// Exercise the indices emitted by the deterministic move schedule.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AxisBox3;
 
-fn gt(left: &Real, right: &Real) -> Option<bool> {
-    Some(crate::predicate::compare(left, right)?.is_gt())
-}
-
-fn lt(left: &Real, right: &Real) -> Option<bool> {
-    Some(crate::predicate::compare(left, right)?.is_lt())
-}
-
-fn exact_eq(left: &Real, right: &Real) -> bool {
-    crate::predicate::equal(left, right)
-}
-
-fn leq(left: &Real, right: &Real) -> Option<bool> {
-    Some(!crate::predicate::compare(left, right)?.is_gt())
+    /// Both insertion directions reach the requested final index and a forward adjacent move changes the order.
+    #[test]
+    fn insert_moves_reach_their_final_indices() {
+        let items = ["a", "b", "c"].map(|name| Item3 {
+            id: ItemId::new(name).unwrap(),
+            size: AxisBox3::new(1.into(), 1.into(), 1.into()).unwrap(),
+        });
+        let moves: Vec<_> = order_moves(3).collect();
+        assert_eq!(moves.len(), 12);
+        for (from, to, expected) in [
+            (0, 1, ["b", "a", "c"]),
+            (0, 2, ["b", "c", "a"]),
+            (2, 0, ["c", "a", "b"]),
+        ] {
+            let m = OrderMove3::Insert { from, to };
+            assert!(moves.contains(&m));
+            let result = apply_order_move(&items, &m);
+            assert_eq!(
+                result.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 }

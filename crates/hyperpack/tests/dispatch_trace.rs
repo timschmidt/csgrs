@@ -63,3 +63,35 @@ fn exact_replay_and_bounds_do_not_request_approximation() {
     assert_eq!(correlation.approximation_events, 0);
     assert_eq!(correlation.unknown_fact_events, 0);
 }
+
+/// A two-box face search exercises both containment and disjointness before the final replay.
+#[test]
+fn face_search_consumes_exact_pair_predicates() {
+    let bin = Bin3 {
+        size: AxisBox3::new(2.into(), 1.into(), 1.into()).unwrap(),
+    };
+    let items = ["a", "b"].map(|name| Item3 {
+        id: ItemId::new(name).unwrap(),
+        size: AxisBox3::new(1.into(), 1.into(), 1.into()).unwrap(),
+    });
+    hyperreal::dispatch_trace::reset();
+    let _recording = hyperreal::dispatch_trace::recording_scope();
+    let report = hyperpack::branch_and_bound_one_bin_3d(
+        &bin,
+        &items,
+        hyperpack::ExactSearchLimit3 {
+            max_items: 2,
+            max_nodes: 10,
+        },
+    )
+    .unwrap();
+    let counts = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();
+    assert_eq!(report.nodes, 3);
+    assert_eq!(report.candidate_points, 3);
+    assert_eq!(counts.dispatch_events, 243);
+    assert_eq!(counts.predicate_events, 75);
+    assert_eq!(counts.approximation_events, 0);
+    assert_eq!(counts.unknown_fact_events, 0);
+    assert_eq!(report.status, hyperpack::ExactSearchStatus3::Feasible);
+    assert_eq!(report.incumbent.unwrap().objective.placed_items, 2);
+}

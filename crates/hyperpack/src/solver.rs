@@ -6,7 +6,7 @@
 
 use hyperreal::Real;
 
-use crate::heuristic2d::nonnegative;
+use crate::search::sites;
 use crate::{
     Bin3, CapacityBoundStatus, Item3, PackResult, PackingVerification3, Placement3,
     capacity_bounds_3d, verify_packing_3d,
@@ -359,9 +359,25 @@ fn dfs(
     }
 
     let item = &items[index];
-    for point in candidate_points(placements, items) {
+    // The DFS places the supplied order without skipping items.
+    debug_assert_eq!(placements.len(), index);
+    let points = sites::points(
+        placements
+            .iter()
+            .zip(items)
+            .map(|(p, i)| (&i.size, p.coordinates())),
+    );
+    for point in points {
         state.candidate_points += 1;
-        match candidate_fits(bin, item, placements, items, &point) {
+        match sites::fits(
+            bin,
+            &item.size,
+            placements
+                .iter()
+                .zip(items)
+                .map(|(p, i)| (&i.size, p.coordinates())),
+            &point,
+        ) {
             Some(true) => {}
             Some(false) => continue,
             None => {
@@ -384,134 +400,9 @@ fn dfs(
     Ok(())
 }
 
-/// Exact candidate origin in bin coordinates.
-#[derive(Clone, Debug, PartialEq)]
-struct Point3 {
-    /// Offset from the left wall.
-    x: Real,
-    /// Offset from the front wall.
-    y: Real,
-    /// Offset above the floor.
-    z: Real,
-}
-
-/// Collect the bin origin and three axis neighbours of each placed box.
-fn candidate_points(placements: &[Placement3], items: &[Item3]) -> Vec<Point3> {
-    let mut points = vec![Point3 {
-        x: Real::zero(),
-        y: Real::zero(),
-        z: Real::zero(),
-    }];
-    for placement in placements {
-        let Some(item) = items.iter().find(|item| item.id == placement.item) else {
-            continue;
-        };
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone() + item.size.x.clone(),
-                y: placement.y.clone(),
-                z: placement.z.clone(),
-            },
-        );
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone(),
-                y: placement.y.clone() + item.size.y.clone(),
-                z: placement.z.clone(),
-            },
-        );
-        push_unique(
-            &mut points,
-            Point3 {
-                x: placement.x.clone(),
-                y: placement.y.clone(),
-                z: placement.z.clone() + item.size.z.clone(),
-            },
-        );
-    }
-    points
-}
-
-/// Keep a proposed origin unless all coordinates certify equality to a retained origin.
-fn push_unique(points: &mut Vec<Point3>, point: Point3) {
-    if !points
-        .iter()
-        .any(|candidate| points_equal(candidate, &point))
-    {
-        points.push(point);
-    }
-}
-
-/// Check bin containment and separation from every earlier placement.
-fn candidate_fits(
-    bin: &Bin3,
-    item: &Item3,
-    placements: &[Placement3],
-    items: &[Item3],
-    point: &Point3,
-) -> Option<bool> {
-    if !crate::predicate::decide_all!(
-        nonnegative(&point.x),
-        nonnegative(&point.y),
-        nonnegative(&point.z),
-        leq(&(point.x.clone() + item.size.x.clone()), &bin.size.x),
-        leq(&(point.y.clone() + item.size.y.clone()), &bin.size.y),
-        leq(&(point.z.clone() + item.size.z.clone()), &bin.size.z),
-    )? {
-        return Some(false);
-    }
-    for placement in placements {
-        let Some(placed_item) = items.iter().find(|placed| placed.id == placement.item) else {
-            return Some(false);
-        };
-        if !boxes_disjoint(item, point, placed_item, placement)? {
-            return Some(false);
-        }
-    }
-    Some(true)
-}
-
-/// Decide whether at least one axis separates the boxes, allowing contact.
-fn boxes_disjoint(
-    item: &Item3,
-    point: &Point3,
-    placed_item: &Item3,
-    placement: &Placement3,
-) -> Option<bool> {
-    crate::predicate::decide_any!(
-        leq(&(point.x.clone() + item.size.x.clone()), &placement.x),
-        leq(
-            &(placement.x.clone() + placed_item.size.x.clone()),
-            &point.x,
-        ),
-        leq(&(point.y.clone() + item.size.y.clone()), &placement.y),
-        leq(
-            &(placement.y.clone() + placed_item.size.y.clone()),
-            &point.y,
-        ),
-        leq(&(point.z.clone() + item.size.z.clone()), &placement.z),
-        leq(
-            &(placement.z.clone() + placed_item.size.z.clone()),
-            &point.z,
-        ),
-    )
-}
-
-/// Require three certified coordinate equalities before deduplicating origins.
-fn points_equal(left: &Point3, right: &Point3) -> bool {
-    exact_eq(&left.x, &right.x) && exact_eq(&left.y, &right.y) && exact_eq(&left.z, &right.z)
-}
-
 /// Order certified larger volumes first; preserve undecided comparisons.
 fn compare_desc(left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
     crate::predicate::compare(left, right).map(std::cmp::Ordering::reverse)
-}
-
-/// Return true only for certified equality under the packing predicate policy.
-fn exact_eq(left: &Real, right: &Real) -> bool {
-    crate::predicate::equal(left, right)
 }
 
 /// Decide a closed upper bound, preserving undecided comparison.

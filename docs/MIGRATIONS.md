@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack order search and bin-emptying reports (2026-12-13)
+
+Supply `SearchUncertainty3` in literals for local, tabu, multistart,
+reinsertion and bin-emptying reports. `OrderEvaluation3::undecided_fit_items`
+identifies omissions affected by unresolved fits in that order. Match
+`Undecided` in local, tabu, reinsertion and bin-emptying stop reasons. It is
+returned when a full scan accepts no move and the run encountered an unresolved
+fit, objective comparison or relocation replay. A configured limit takes
+precedence when it interrupts the scan. The counters remain available.
+
+A zero local step budget returns `StepLimit` after initial replay. Unused
+neighbor capacity expires at the end of each pass. Tabu search retains a
+witnessed improvement even if a neighbor limit prevents committing the step.
+An insert move's `to` is the item's final index. Forward insertions can
+therefore change historical search results. Seeded shuffle reduces each
+64-bit draw modulo the range before converting to a host index, which can
+change prior narrower-target seed sequences. Bin emptying accepts only
+relocations with a proved feasible aggregate replay. Its initial assignment
+retains the original replay status.
+
 ## Hyperpack cuboid proposal uncertainty (2026-12-13)
 
 When constructing `CuboidHeuristicReport3` literals, supply

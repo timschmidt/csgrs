@@ -105,6 +105,8 @@ pub use replay::{
     FeasibilityReplay3, FeasibilityStatus, ObjectiveReport3, PackingVerification3,
     verify_packing_3d,
 };
+/// Unresolved packing and ranking decisions across a search run.
+pub use search::SearchUncertainty3;
 pub use search::{
     BinEmptyingConfig3, BinEmptyingMove3, BinEmptyingReport3, BinEmptyingStatus3,
     LocalSearchConfig3, LocalSearchReport3, LocalSearchStatus3, MultiBinEvaluation3,
