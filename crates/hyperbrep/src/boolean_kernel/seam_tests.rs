@@ -1,10 +1,13 @@
+//! Spatial trace identity, periodic chart clipping and native replay at analytic face seams.
 use super::*;
 use crate::Vector3;
 
+/// Create a spatial fixture point with integer coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Merge adjacent and overlapping line traces while retaining an exact decimal gap and complementary semicircles.
 #[test]
 fn collinear_trace_union_keeps_tiny_gaps_and_distinct_curved_images() {
     let mut traces = Vec::new();
@@ -31,6 +34,7 @@ fn collinear_trace_union_keeps_tiny_gaps_and_distinct_curved_images() {
     assert_eq!(arcs.len(), 2);
 }
 
+/// Identify a reversed quarter in a different frame and join its true complement to a full period.
 #[test]
 fn partial_circle_dedup_uses_complete_anchored_map() {
     let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -60,6 +64,7 @@ fn partial_circle_dedup_uses_complete_anchored_map() {
     );
 }
 
+/// Check the clipped torus against its integrated volume and point classifications, then replay four edge splits through native archives.
 #[test]
 fn rational_torus_latitude_retains_contact_through_all_incident_faces() {
     let (source, solid) = crate::construction::torus(10.into(), 5.into()).unwrap();
@@ -117,10 +122,12 @@ fn rational_torus_latitude_retains_contact_through_all_incident_faces() {
         loaded = replay(&split, &format!("after subdivision {}", iteration + 1));
     }
 }
+/// Make a radius-two circle arc at the origin in the supplied angular frame.
 fn circle(x: Vector3, y: Vector3, start: Real, end: Real) -> Curve3 {
     Curve3::circle_arc(p(0, 0, 0), x, y, 2.into(), start, end).unwrap()
 }
 
+/// Check contact reuse across rotated, translated and unrelated charts and distinguish both parameter lifts of the seam.
 #[test]
 fn circular_clip_preimages_preserve_chart_scope_and_both_seam_ends() {
     let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -218,6 +225,7 @@ fn circular_clip_preimages_preserve_chart_scope_and_both_seam_ends() {
     }
 }
 
+/// Clip the plane and cone pcurves of complementary half-frusta and replay both ends of retained fragments on each source chart.
 #[test]
 fn complete_circular_cone_cap_trim_replays_native_parameters() {
     let (source, solid) = crate::construction::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
@@ -243,7 +251,7 @@ fn complete_circular_cone_cap_trim_replays_native_parameters() {
     .unwrap() else {
         panic!("one complementary half")
     };
-    let mut count = 0;
+    let mut replayed = [0; 2];
     for (first, _) in half.faces() {
         for (second, _) in other.faces() {
             if face_surface(&half, first).kind() != crate::SurfaceKind::Plane
@@ -257,22 +265,38 @@ fn complete_circular_cone_cap_trim_replays_native_parameters() {
             else {
                 continue;
             };
-            for (model, face, pcurve, name) in [
+            for (slot, (model, face, pcurve, name)) in [
                 (&half, first, trace.first_pcurve(), "plane"),
                 (&other, second, trace.second_pcurve(), "cone"),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let region = planar_face_region(model, face).unwrap();
                 for carrier in pcurve.clipping_carriers().unwrap().unwrap() {
-                    let clipped = carrier.curve().trim_inside_region_with_parameters(&region);
-                    assert!(clipped.is_ok(), "{name} {face:?}: {clipped:?}");
-                    count += 1;
+                    let clipped = carrier
+                        .curve()
+                        .trim_inside_region_with_parameters(&region)
+                        .unwrap_or_else(|error| panic!("{name} {face:?}: {error:?}"));
+                    for fragment in clipped {
+                        let range = fragment.parameter_range().unwrap();
+                        for (local, source) in
+                            [(Real::zero(), range.start()), (Real::one(), range.end())]
+                        {
+                            let expected = carrier.curve().point_at(source).unwrap();
+                            let actual = fragment.curve().point_at(&local.into()).unwrap();
+                            assert!(actual.coincides_with(&expected).unwrap(), "{name} {face:?}");
+                        }
+                        replayed[slot] += 1;
+                    }
                 }
             }
         }
     }
-    assert!(count > 0);
+    assert!(replayed.iter().all(|count| *count > 0), "{replayed:?}");
 }
 
+/// Require directed endpoint agreement for equal finite line images under the supplied reversal.
 #[test]
 fn line_matching_compares_directed_endpoints() {
     let line = |start, end| Curve3::line(start, end).unwrap();
@@ -291,6 +315,7 @@ fn line_matching_compares_directed_endpoints() {
     }
 }
 
+/// Compare phase-shifted quarters, complementary halves and full turns against their support and requested traversal.
 #[test]
 fn complete_circle_matching_distinguishes_phase_support_and_traversal() {
     let half_pi = (Real::pi() / Real::from(2)).unwrap();
@@ -321,6 +346,7 @@ fn complete_circle_matching_distinguishes_phase_support_and_traversal() {
     assert!(exact_edge_curve_equal(&full.reversed().unwrap(), &full, true).unwrap());
 }
 
+/// Retain one full period among duplicate rotated and reflected quarter traces.
 #[test]
 fn complete_planar_circle_trace_union_handles_reflected_and_redundant_charts() {
     let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -363,6 +389,7 @@ fn complete_planar_circle_trace_union_handles_reflected_and_redundant_charts() {
     );
 }
 
+/// Join adjacent quarters on either side of a seam while retaining a nearby positive gap and the unrelated line.
 #[test]
 fn mixed_planar_trace_union_joins_complete_semicircles_without_filling_gaps() {
     let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -430,6 +457,7 @@ fn mixed_planar_trace_union_joins_complete_semicircles_without_filling_gaps() {
     assert_eq!(result.len(), 3);
 }
 
+/// Distinguish complementary and duplicate semicircles and check that a missing quarter prevents full-period coverage.
 #[test]
 fn native_circle_trace_union_requires_complete_coverage_in_actual_charts() {
     let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -479,6 +507,7 @@ fn native_circle_trace_union_requires_complete_coverage_in_actual_charts() {
     );
 }
 
+/// Replay endpoint coordinates and the spatial parameterization after angular shifts of up to a million turns.
 #[test]
 fn periodic_iso_lifts_retain_images_across_distant_signed_charts() {
     let (model, _) = crate::construction::torus(5.into(), 2.into()).unwrap();
@@ -536,6 +565,7 @@ fn periodic_iso_lifts_retain_images_across_distant_signed_charts() {
     }
 }
 
+/// Exercise strict separation, touching and an undecided plane/box filter on a cuboid face.
 #[test]
 fn plane_bound_separation_keeps_touching_and_undecided_queries_unrejected() {
     let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(8, 8, 8)).unwrap();

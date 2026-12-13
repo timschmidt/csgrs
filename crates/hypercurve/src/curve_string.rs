@@ -1137,7 +1137,9 @@ fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitEx
             }
             SegmentIntersection::LineLine(LineLineIntersection::Overlap { .. })
             | SegmentIntersection::ArcArc(
-                ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_),
+                ArcArcIntersection::Overlap { .. }
+                | ArcArcIntersection::OverlapAndPoint { .. }
+                | ArcArcIntersection::TwoOverlaps(_),
             ) => {
                 blocker = Some(UncertaintyReason::Unsupported);
             }

@@ -1666,6 +1666,7 @@ fn relation_has_evidenceable_intersection(relation: &SegmentIntersection) -> boo
             ArcArcIntersection::Point(_)
             | ArcArcIntersection::TwoPoints { .. }
             | ArcArcIntersection::Overlap { .. }
+            | ArcArcIntersection::OverlapAndPoint { .. }
             | ArcArcIntersection::TwoOverlaps(_),
         ) => true,
     }

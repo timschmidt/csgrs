@@ -1401,7 +1401,7 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
 }
 
 /// Converts the primitive relation to contour events with the original segment indices.
-/// Each continuous overlap range contributes one event for subsequent marker replay.
+/// Each continuous overlap range and each isolated hit contributes its own event for marker replay.
 fn append_segment_relation_events(
     events: &mut Vec<ContourIntersection>,
     a_segment_index: usize,
@@ -1525,6 +1525,21 @@ fn append_segment_relation_events(
             b_range,
         }) => {
             append_overlap(segment, a_range, b_range);
+        }
+        SegmentIntersection::ArcArc(ArcArcIntersection::OverlapAndPoint { overlap, point }) => {
+            append_overlap(overlap.segment, overlap.a_range, overlap.b_range);
+            append_certified_point_event(
+                events,
+                a_segment_index,
+                b_segment_index,
+                a_segment,
+                b_segment,
+                point.point,
+                point.a_param,
+                point.b_param,
+                point.kind,
+                policy,
+            );
         }
         SegmentIntersection::ArcArc(ArcArcIntersection::TwoOverlaps(parts)) => {
             for part in *parts {

@@ -2973,12 +2973,26 @@ fn same_circle_overlap_preserves_the_separate_endpoint() {
     let major = CircularArc2::try_from_center(p(1, 0), p(0, -1), p(0, 0), false).unwrap();
     let lower = CircularArc2::try_from_center(p(-1, 0), p(1, 0), p(0, 0), false).unwrap();
     for (first, second) in [(&major, &lower), (&lower, &major)] {
-        assert!(matches!(
-            first.intersect_arc(second).unwrap(),
-            hypercurve::ArcArcIntersection::Uncertain {
-                reason: UncertaintyReason::Unsupported
-            }
-        ));
+        let hypercurve::ArcArcIntersection::OverlapAndPoint { overlap, point } =
+            first.intersect_arc(second).unwrap()
+        else {
+            panic!("expected a common quarter-circle and the isolated east endpoint");
+        };
+        assert_eq!(point.point, p(1, 0));
+        assert_eq!(point.kind, hypercurve::IntersectionKind::Endpoint);
+        assert_eq!(overlap.segment.start(), &p(-1, 0));
+        assert_eq!(overlap.segment.end(), &p(0, -1));
+        for (arc, range, isolated) in [
+            (first, overlap.a_range, point.a_param),
+            (second, overlap.b_range, point.b_param),
+        ] {
+            assert_eq!(
+                arc.point_at_sweep_fraction(range.start()).unwrap(),
+                p(-1, 0)
+            );
+            assert_eq!(arc.point_at_sweep_fraction(range.end()).unwrap(), p(0, -1));
+            assert_eq!(arc.point_at_sweep_fraction(&isolated).unwrap(), p(1, 0));
+        }
         let first = Curve2::from(first.clone());
         let second = Curve2::from(second.clone());
         let result =
@@ -3137,10 +3151,10 @@ fn common_quarter_ranges(a_steps: i32, b_origin: i32, b_steps: i32) -> Vec<[i32;
     result
 }
 
-/// Every cardinal rotation, operand order and traversal of a full turn against
-/// a quarter, half, three-quarter or full turn yields the exact paired ranges.
+/// Intersect all signed cardinal sweeps. Compare shared edges and isolated
+/// vertices independently, including each location in both directed charts.
 #[test]
-fn native_full_turn_ranges_match_quarter_arc_incidence() {
+fn native_circle_ranges_and_points_match_quarter_arc_incidence() {
     use hypercurve::ArcArcIntersection;
     let arc = |origin: i32, steps: i32| {
         CircularArc2::try_from_center(
@@ -3157,15 +3171,44 @@ fn native_full_turn_ranges_match_quarter_arc_incidence() {
         for b_steps in steps {
             for origin in 0..4 {
                 let expected = common_quarter_ranges(a_steps, origin, b_steps);
-                // Include disconnected overlaps of two proper arcs as well.
-                if a_steps.abs() != 4 && b_steps.abs() != 4 && expected.len() != 2 {
-                    continue;
+                let mut isolated = Vec::new();
+                for i in 0..=a_steps.abs() {
+                    if expected
+                        .iter()
+                        .any(|range| (range[0]..=range[1]).any(|k| (i - k).rem_euclid(4) == 0))
+                    {
+                        continue;
+                    }
+                    for j in 0..=b_steps.abs() {
+                        if (i * a_steps.signum() - origin - j * b_steps.signum()).rem_euclid(4) == 0
+                        {
+                            isolated.push((
+                                cardinal(i * a_steps.signum()),
+                                q(i, a_steps.abs()),
+                                q(j, b_steps.abs()),
+                            ));
+                        }
+                    }
                 }
                 let b = arc(origin, b_steps);
                 for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                     let outcome = support::under(&policy, || a.intersect_arc(&b)).unwrap();
                     assert_eq!(outcome.certainty, CurveCertainty::Certified);
+                    let mut hits = Vec::new();
                     let parts = match outcome.value {
+                        ArcArcIntersection::None => vec![],
+                        ArcArcIntersection::Point(point) => {
+                            hits.push(point);
+                            vec![]
+                        }
+                        ArcArcIntersection::TwoPoints { first, second } => {
+                            hits.extend([first, second]);
+                            vec![]
+                        }
+                        ArcArcIntersection::OverlapAndPoint { overlap, point } => {
+                            hits.push(point);
+                            vec![(overlap.segment, overlap.a_range, overlap.b_range)]
+                        }
                         ArcArcIntersection::Overlap {
                             segment,
                             a_range,
@@ -3177,6 +3220,18 @@ fn native_full_turn_ranges_match_quarter_arc_incidence() {
                             .collect(),
                         other => panic!("a={a_steps}, b={origin}+{b_steps}: {other:?}"),
                     };
+                    assert_eq!(
+                        hits.len(),
+                        isolated.len(),
+                        "a={a_steps}, b={origin}+{b_steps}"
+                    );
+                    for (point, a_param, b_param) in &isolated {
+                        assert!(hits.iter().any(|hit| hit.kind
+                            == hypercurve::IntersectionKind::Endpoint
+                            && hit.point == *point
+                            && hit.a_param == *a_param
+                            && hit.b_param == *b_param));
+                    }
                     assert_eq!(parts.len(), expected.len());
                     for ((segment, a_range, b_range), &[lo, hi, paired_start, paired_end]) in
                         parts.iter().zip(&expected)

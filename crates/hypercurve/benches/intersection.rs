@@ -72,6 +72,7 @@ fn bench_arc_arc_case(
             ArcArcIntersection::Point(_) => 1,
             ArcArcIntersection::TwoPoints { .. } => 2,
             ArcArcIntersection::Overlap { .. } => 3,
+            ArcArcIntersection::OverlapAndPoint { .. } => 4,
             ArcArcIntersection::TwoOverlaps(_) => 6,
             ArcArcIntersection::Uncertain { reason } => {
                 panic!("{name} became uncertain during benchmark: {reason:?}");

@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Clip the outer and inner boundary uses of a validated source face to the
+/// target trim on a coincident analytic support. Each use needs an affine
+/// parameter correspondence and a representable spatial trim. Periodic lifts
+/// preserve the source chart and attach endpoint contacts on the target.
+/// An empty vector means no retained intervals. A missing outer wire or
+/// unavailable map or clipping representation declines the whole collection.
+/// An undecided clip returns its reason and geometry failures propagate.
 pub(super) fn common_parameter_boundary_traces(
     source_model: &ArenaModel,
     source_face: FaceId,

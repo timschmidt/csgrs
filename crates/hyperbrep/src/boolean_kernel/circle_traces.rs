@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Coalesce traces on a plane by their spatial circle images. Retain a single
+/// full-period representative when coverage is proved. Otherwise keep the
+/// partial arcs except for duplicates with a proved forward or reversed map.
+/// An inconclusive duplicate comparison retains the trace for the coverage test.
 pub(super) fn coalesce_planar_images(
     surface: &Surface,
     curves: Vec<SurfaceIntersectionCurve>,
@@ -68,6 +72,8 @@ pub(super) fn coalesce_planar_images(
     Ok(result)
 }
 
+/// Compare two native circle carriers by center, radius and parallel plane
+/// normals, independent of their in-plane frames and trim domains.
 fn same_circle_support(a: &Curve3, b: &Curve3) -> Result<bool, GeometryError> {
     let (Curve3ExactData::EllipseArc(a), Curve3ExactData::EllipseArc(b)) =
         (a.exact_data(), b.exact_data())
@@ -84,6 +90,10 @@ fn same_circle_support(a: &Curve3, b: &Curve3) -> Result<bool, GeometryError> {
         )? == Ordering::Equal)
 }
 
+/// Prove coverage of a reference circle by a nonempty group on the same
+/// support. Map each closed overlap onto the reference unit chart and check
+/// for gaps from zero through one. An incomplete report, an open overlap or
+/// a gap declines coalescing. Construction and comparison failures propagate.
 fn native_full_circle_union(
     surface: &Surface,
     group: &[SurfaceIntersectionCurve],

@@ -406,6 +406,13 @@ pub enum ArcArcIntersection {
         /// Angular fractions at the corresponding points on the second operand.
         b_range: ParamRange,
     },
+    /// Two proper sweeps share one closed interval and one isolated endpoint.
+    OverlapAndPoint {
+        /// Shared interval with its original directed parameter ranges.
+        overlap: Box<ArcArcOverlap>,
+        /// Isolated common endpoint with its fraction on each input.
+        point: ArcArcIntersectionPoint,
+    },
     /// Two common intervals in first-operand order. A full-turn seam can divide one
     /// connected geometric overlap into two continuous parameter correspondences.
     TwoOverlaps(
@@ -1313,10 +1320,8 @@ impl CircularArc2 {
     ///
     /// Distinct centers use the usual radical-axis construction; coincident
     /// centers split into same-radius overlap handling and disjoint concentric
-    /// circles. On proper same-circle arcs, a common interval together with an
-    /// isolated contact exceeds the primitive result and returns
-    /// [`ArcArcIntersection::Uncertain`] with reason [`UncertaintyReason::Unsupported`].
-    /// [`crate::Curve2::intersect_curve`] retains separate overlaps and contacts.
+    /// circles. Proper same-circle arcs that share an interval and a separate
+    /// endpoint return both in [`ArcArcIntersection::OverlapAndPoint`].
     /// A positive-length intersection crossing a full-turn seam is split into
     /// continuous paired ranges. Two disconnected shared intervals on proper
     /// arcs also yield [`ArcArcIntersection::TwoOverlaps`].
@@ -1843,6 +1848,18 @@ struct SameCircleArcCandidate {
     b_param: Real,
 }
 
+impl SameCircleArcCandidate {
+    /// Publish an isolated common endpoint with the two certified sweep fractions.
+    fn endpoint_hit(&self) -> ArcArcIntersectionPoint {
+        ArcArcIntersectionPoint {
+            point: self.point.clone(),
+            a_param: self.a_param.clone(),
+            b_param: self.b_param.clone(),
+            kind: IntersectionKind::Endpoint,
+        }
+    }
+}
+
 /// Uses shared endpoints to partition coincident supports in first-operand order.
 /// A common full-turn seam contributes both limits of its angular chart.
 fn intersect_same_circle_arcs(
@@ -1909,25 +1926,10 @@ fn intersect_same_circle_arcs(
     }
 
     match candidates.len() {
-        1 => Ok(ArcArcIntersection::Point(ArcArcIntersectionPoint {
-            point: candidates[0].point.clone(),
-            a_param: candidates[0].a_param.clone(),
-            b_param: candidates[0].b_param.clone(),
-            kind: IntersectionKind::Endpoint,
-        })),
+        1 => Ok(ArcArcIntersection::Point(candidates[0].endpoint_hit())),
         2 => Ok(ArcArcIntersection::TwoPoints {
-            first: ArcArcIntersectionPoint {
-                point: candidates[0].point.clone(),
-                a_param: candidates[0].a_param.clone(),
-                b_param: candidates[0].b_param.clone(),
-                kind: IntersectionKind::Endpoint,
-            },
-            second: ArcArcIntersectionPoint {
-                point: candidates[1].point.clone(),
-                a_param: candidates[1].a_param.clone(),
-                b_param: candidates[1].b_param.clone(),
-                kind: IntersectionKind::Endpoint,
-            },
+            first: candidates[0].endpoint_hit(),
+            second: candidates[1].endpoint_hit(),
         }),
         _ => Ok(ArcArcIntersection::Uncertain {
             reason: UncertaintyReason::Unsupported,
@@ -2140,7 +2142,7 @@ fn same_circle_overlap_intervals(
 ) -> CurveResult<Option<ArcArcIntersection>> {
     let same_direction = a.is_clockwise() == b.is_clockwise();
     let mut first_overlap = None;
-    for adjacent in candidates.windows(2) {
+    for (index, adjacent) in candidates.windows(2).enumerate() {
         let start = &adjacent[0];
         let end = &adjacent[1];
         match compare_reals(&start.a_param, &end.a_param, policy) {
@@ -2219,18 +2221,29 @@ fn same_circle_overlap_intervals(
             a_range,
             b_range: ParamRange::new(b_start, b_end),
         };
-        if let Some(first) = first_overlap {
+        if let Some((_, first)) = first_overlap {
             // Two connected circular sweeps have at most two overlap intervals,
             // including a split where either operand's unit chart wraps.
             return Ok(Some(ArcArcIntersection::TwoOverlaps(Box::new([
                 first, part,
             ]))));
         }
-        first_overlap = Some(part);
+        first_overlap = Some((index, part));
     }
-    Ok(first_overlap.map(|part| {
-        if !a_seam && !b_seam && candidates.len() > 2 {
-            // A third distinct endpoint on two proper arcs lies outside this interval.
+    Ok(first_overlap.map(|(index, part)| {
+        if !a_seam && !b_seam && candidates.len() == 3 {
+            // The interval joins adjacent entries. The remaining entry is the
+            // isolated common endpoint, before or after it in first-arc order.
+            let isolated = if index == 0 {
+                &candidates[2]
+            } else {
+                &candidates[0]
+            };
+            ArcArcIntersection::OverlapAndPoint {
+                overlap: Box::new(part),
+                point: isolated.endpoint_hit(),
+            }
+        } else if !a_seam && !b_seam && candidates.len() > 3 {
             ArcArcIntersection::Uncertain {
                 reason: UncertaintyReason::Unsupported,
             }

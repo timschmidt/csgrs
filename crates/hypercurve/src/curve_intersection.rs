@@ -2142,6 +2142,18 @@ fn build_native_coincident_arc_evidence(
                     )?;
                 }
                 ArcArcIntersection::Overlap { segment, .. } => append_overlap(&segment)?,
+                ArcArcIntersection::OverlapAndPoint { overlap, point } => {
+                    append_overlap(&overlap.segment)?;
+                    append_native_arc_span_contact(
+                        &mut contacts,
+                        first,
+                        second,
+                        first_span_index,
+                        second_span_index,
+                        &point.point,
+                        policy,
+                    )?;
+                }
                 ArcArcIntersection::TwoOverlaps(parts) => {
                     for part in parts.iter() {
                         append_overlap(&part.segment)?;

@@ -713,6 +713,77 @@ fn arcs_of_one_circle_return_exact_coincident_ranges() {
     );
 }
 
+/// Two full turns with opposite seam locations need two paired ranges even
+/// when both half-turns have the same angular length. Check the respective
+/// second-chart halves under both possible traversals.
+#[test]
+fn antipodal_circle_seams_keep_the_corresponding_spatial_half_turns() {
+    let a = unit_arc(Vector3::x(), Vector3::y(), Real::zero(), Real::tau());
+    for clockwise in [false, true] {
+        let y = if clockwise {
+            Vector3::y()
+        } else {
+            -Vector3::y()
+        };
+        let b = unit_arc(-Vector3::x(), y, Real::zero(), Real::tau());
+        let upper = unit_arc(Vector3::x(), Vector3::y(), Real::zero(), Real::pi());
+        let upper_on_b = if clockwise {
+            [Real::zero(), Real::pi()]
+        } else {
+            [Real::pi(), Real::tau()]
+        };
+        assert_overlap(
+            upper.intersect_curve(&b).unwrap(),
+            [Real::zero(), Real::pi()],
+            upper_on_b,
+        );
+        let result = a.intersect_curve(&b).unwrap();
+        let CurveCurveIntersection::Components { points, overlaps } = result else {
+            panic!("expected both chart intervals, got {result:?}");
+        };
+        assert!(points.is_empty());
+        assert_eq!(overlaps.len(), 2);
+        for (i, (first, second)) in overlaps.iter().enumerate() {
+            let i = i as i32;
+            let j = if clockwise { i } else { 1 - i };
+            assert!(equal(first.start(), Real::from(i) * Real::pi()));
+            assert!(equal(first.end(), Real::from(i + 1) * Real::pi()));
+            assert!(equal(second.start(), Real::from(j) * Real::pi()));
+            assert!(equal(second.end(), Real::from(j + 1) * Real::pi()));
+        }
+    }
+}
+
+/// In the spatial angular charts, east is visited at zero on the major arc
+/// and at a full turn on the lower semicircle. Their shared quarter has the
+/// same angular bounds on both inputs, independently of operand order.
+#[test]
+fn spatial_circle_overlap_keeps_the_isolated_east_endpoint() {
+    let south = (Real::from(3) * Real::pi() / Real::from(2)).unwrap();
+    let major = unit_arc(Vector3::x(), Vector3::y(), Real::zero(), south.clone());
+    let lower = unit_arc(Vector3::x(), Vector3::y(), Real::pi(), Real::tau());
+    for (a, b, t, u) in [
+        (&major, &lower, Real::zero(), Real::tau()),
+        (&lower, &major, Real::tau(), Real::zero()),
+    ] {
+        let CurveCurveIntersection::Components { points, overlaps } = a.intersect_curve(b).unwrap()
+        else {
+            panic!("expected the west-to-south arc and the east endpoint");
+        };
+        let [point] = points.as_slice() else {
+            panic!("one isolated point");
+        };
+        assert!(point.point.coincides_with(&pi_point(1, 0)).unwrap());
+        assert!(equal(&point.first, t) && equal(&point.second, u));
+        let [(first, second)] = overlaps.as_slice() else {
+            panic!("one common interval");
+        };
+        for range in [first, second] {
+            assert!(equal(range.start(), Real::pi()) && equal(range.end(), south.clone()));
+        }
+    }
+}
+
 fn pi_point(x: i64, y: i64) -> GeometricPoint3 {
     pi(x, y, 0).into()
 }

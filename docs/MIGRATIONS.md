@@ -19,6 +19,23 @@ Two full turns with the same seam return one `Overlap` covering both unit
 charts. At a full-turn seam, the same geometric point can carry zero at
 departure and one at arrival.
 
+For two proper arcs sharing an interval and a separate endpoint, handle
+`ArcArcIntersection::OverlapAndPoint { overlap, point }`. The overlap has
+the same directed ranges as an `ArcArcOverlap`. The isolated point carries
+its own angular fraction on each operand. Contour intersection emits an
+event for each component.
+
+In HyperBRep, `Curve3::intersect_curve` returns
+`CurveCurveIntersection::Components` when an interior full-turn seam divides
+the shared circle into two parameter intervals. Keep each first-chart range
+paired with its matching second-chart range. Both spatial ranges store
+increasing angular bounds, including when the curves traverse oppositely.
+
+Spatial contact lists promise first-operand parameter order. When a comparison
+cannot decide that order, `Curve3::intersect_curve` now propagates the
+comparison error, including when it exchanges the operand charts. Callers can
+inspect the predicate stage and refinement need on `GeometryError::PredicateUnresolved`.
+
 ## Hyperpack portfolio ranking evidence (2026-12-13)
 
 Supply `undecided_rankings` when constructing a `SheetPortfolioReport2` or

@@ -60,7 +60,10 @@ impl Curve3 {
     /// the arc's exact point location. Circular arcs meet on their radical line
     /// (coplanar) or on the line of their planes (otherwise), with both arc
     /// parameters exact; arcs of one circle return their exact coincident
-    /// ranges and touching points in both charts. Conic arcs against rational
+    /// ranges and touching points in both charts. Both spatial ranges have
+    /// increasing bounds. A full-turn seam inside the overlap separates two
+    /// range pairs even when the geometric intersection is connected.
+    /// Conic arcs against rational
     /// curves use an exact Bernstein numerator (coplanar) or plane contacts;
     /// arc angles need scalar contact points. Conic pairs other than two
     /// circles cover the first conic by four exact rational quadratic quarter
@@ -80,7 +83,7 @@ impl Curve3 {
                     return intersect_line_curve(self, line, other);
                 }
                 (None, Some(line)) if rational_net(self).is_some() => {
-                    return Ok(swap(intersect_line_curve(other, line, self)?));
+                    return swap(intersect_line_curve(other, line, self)?);
                 }
                 (Some(line), None) => {
                     if let CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc) =
@@ -93,7 +96,7 @@ impl Curve3 {
                     if let CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc) =
                         &self.data.geometry
                     {
-                        return Ok(swap(intersect_line_conic(other, line, self, arc)?));
+                        return swap(intersect_line_conic(other, line, self, arc)?);
                     }
                 }
                 _ => {}
@@ -116,7 +119,7 @@ impl Curve3 {
                 (_, CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc))
                     if rational_net(self).is_some() =>
                 {
-                    return Ok(swap(intersect_conic_rational(other, arc, self)?));
+                    return swap(intersect_conic_rational(other, arc, self)?);
                 }
                 _ => {}
             }
@@ -133,13 +136,13 @@ impl Curve3 {
                     intersect_line_planar_image(self, other, image)
                 }
                 (CurveGeometry3::PlanarImage(image), CurveGeometry3::Line(_)) => {
-                    Ok(swap(intersect_line_planar_image(other, self, image)?))
+                    swap(intersect_line_planar_image(other, self, image)?)
                 }
                 (CurveGeometry3::PlanarImage(image), _) if rational_net(other).is_some() => {
                     intersect_planar_image_rational(self, image, other)
                 }
                 (_, CurveGeometry3::PlanarImage(image)) if rational_net(self).is_some() => {
-                    Ok(swap(intersect_planar_image_rational(other, image, self)?))
+                    swap(intersect_planar_image_rational(other, image, self)?)
                 }
                 _ => match (rational_net(self), rational_net(other)) {
                     (Some(first), Some(second)) => {
@@ -152,8 +155,10 @@ impl Curve3 {
     }
 }
 
-fn swap(result: CurveCurveIntersection) -> CurveCurveIntersection {
-    match result {
+/// Exchange operand charts and certify the order of isolated contacts on the
+/// new first curve before publishing them.
+fn swap(result: CurveCurveIntersection) -> GeometryResult<CurveCurveIntersection> {
+    Ok(match result {
         CurveCurveIntersection::None => CurveCurveIntersection::None,
         CurveCurveIntersection::Points(points) => {
             let mut points = points
@@ -164,7 +169,7 @@ fn swap(result: CurveCurveIntersection) -> CurveCurveIntersection {
                     point: point.point,
                 })
                 .collect::<Vec<_>>();
-            sort_by_first(&mut points);
+            sort_by_first(&mut points)?;
             CurveCurveIntersection::Points(points)
         }
         CurveCurveIntersection::Overlap { first, second } => CurveCurveIntersection::Overlap {
@@ -180,31 +185,34 @@ fn swap(result: CurveCurveIntersection) -> CurveCurveIntersection {
                     point: point.point,
                 })
                 .collect::<Vec<_>>();
-            sort_by_first(&mut points);
+            sort_by_first(&mut points)?;
             CurveCurveIntersection::Components {
                 points,
                 overlaps: overlaps.into_iter().map(|(a, b)| (b, a)).collect(),
             }
         }
-    }
+    })
 }
 
-fn sort_by_first(points: &mut [CurveCurvePoint]) {
-    // Insertion sort with exact comparisons; parameters are decidable.
+/// Stably order isolated incidences by first-curve parameter. Propagate the
+/// first failed comparison so a partially sorted local vector cannot be published.
+fn sort_by_first(points: &mut [CurveCurvePoint]) -> GeometryResult<()> {
     for index in 1..points.len() {
         let mut position = index;
         while position > 0
             && points[position - 1]
                 .first
-                .compare(&points[position].first)
-                .is_ok_and(|order| order == Ordering::Greater)
+                .compare(&points[position].first)?
+                == Ordering::Greater
         {
             points.swap(position - 1, position);
             position -= 1;
         }
     }
+    Ok(())
 }
 
+/// Compare represented scalars under the strict geometry predicate policy.
 fn order(first: &Real, second: &Real) -> GeometryResult<Ordering> {
     decided_order(compare_reals(first, second, crate::STRICT_PREDICATES))
 }
@@ -426,7 +434,7 @@ fn intersect_line_curve(
             second: s,
         });
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -683,7 +691,7 @@ fn intersect_rational_pair(
                 });
             }
         }
-        sort_by_first(&mut points);
+        sort_by_first(&mut points)?;
         return Ok(if points.is_empty() {
             CurveCurveIntersection::None
         } else {
@@ -782,7 +790,7 @@ fn intersect_planar_image_rational(
             }
         }
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -850,7 +858,7 @@ fn intersect_line_conic(
             });
         }
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -946,7 +954,7 @@ fn intersect_circles(
             }
         }
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -957,9 +965,9 @@ fn intersect_circles(
 /// Two arcs of one circle. On the first arc, the overlap can only change at
 /// its own endpoints or at the second arc's endpoints; each interval between
 /// consecutive boundary parameters is tested at its exact midpoint. Ranges
-/// map to the second chart by endpoint visits whose angular lengths agree
-/// (equal radii preserve arc length); uncovered boundary parameters lying on
-/// both arcs are isolated touching points.
+/// map to the second chart by angular length. At a seam, the second-chart
+/// visit of the midpoint selects the correct half even for antipodal endpoints.
+/// Uncovered boundary parameters lying on both arcs are isolated contacts.
 fn intersect_coincident_arcs(
     first: &Curve3,
     second: &Curve3,
@@ -1010,9 +1018,10 @@ fn intersect_coincident_arcs(
     for index in 0..sorted.len() - 1 {
         let (a0, a1) = (&sorted[index], &sorted[index + 1]);
         let middle = ((a0 + a1) / Real::from(2)).map_err(GeometryError::Numeric)?;
-        if visits(second, &first.evaluate_real(&middle)?)?.is_empty() {
+        let middle_visits = visits(second, &first.evaluate_real(&middle)?)?;
+        let Some(middle_visit) = middle_visits.first() else {
             continue;
-        }
+        };
         let length = a1 - a0;
         let starts = visits(second, &first.evaluate_real(a0)?)?;
         let ends = visits(second, &first.evaluate_real(a1)?)?;
@@ -1024,49 +1033,35 @@ fn intersect_coincident_arcs(
                 if order(&span, &length)? == Ordering::Equal
                     || order(&-span, &length)? == Ordering::Equal
                 {
-                    mapped = Some(if order(&b0r, &b1r)? == Ordering::Less {
-                        (b0r, b1r)
+                    let range = if order(&b0r, &b1r)? == Ordering::Less {
+                        ParameterRange::new(b0.clone(), b1.clone())?
                     } else {
-                        (b1r, b0r)
-                    });
+                        ParameterRange::new(b1.clone(), b0.clone())?
+                    };
+                    // The second seam was inserted among the subdivision boundaries,
+                    // so this open interval's midpoint has a unique visit. Two
+                    // antipodal candidate halves can have identical angular length.
+                    if (starts.len() > 1 || ends.len() > 1) && !range.contains(middle_visit)? {
+                        continue;
+                    }
+                    mapped = Some(range);
                     break 'pair;
                 }
             }
         }
-        let Some((b_low, b_high)) = mapped else {
+        let Some(mapped) = mapped else {
             return Err(GeometryError::UnsupportedIntersection);
         };
         covered[index] = true;
         covered[index + 1] = true;
         overlaps.push((
             ParameterRange::new(a0.clone().into(), a1.clone().into())?,
-            ParameterRange::new(b_low.into(), b_high.into())?,
+            mapped,
         ));
     }
-    // Merge ranges that meet at a shared boundary on the first arc.
-    let mut merged: Vec<(ParameterRange, ParameterRange)> = Vec::new();
-    for (a, b) in overlaps {
-        if let Some((last_a, last_b)) = merged.last_mut()
-            && last_a.end().compare(a.start())? == Ordering::Equal
-            && (last_b.end().compare(b.start())? == Ordering::Equal
-                || last_b.start().compare(b.end())? == Ordering::Equal)
-        {
-            let low = if last_b.start().compare(b.start())? == Ordering::Less {
-                last_b.start().clone()
-            } else {
-                b.start().clone()
-            };
-            let high = if last_b.end().compare(b.end())? == Ordering::Greater {
-                last_b.end().clone()
-            } else {
-                b.end().clone()
-            };
-            *last_a = ParameterRange::new(last_a.start().clone(), a.end().clone())?;
-            *last_b = ParameterRange::new(low, high)?;
-            continue;
-        }
-        merged.push((a, b));
-    }
+    // Inside the first domain, every cut is a second-arc endpoint. If both
+    // neighboring intervals are covered, that endpoint is the second seam:
+    // joining the ranges would lose which subarc each chart interval represents.
     let mut points = Vec::new();
     for (index, value) in sorted.iter().enumerate() {
         if covered[index] {
@@ -1081,17 +1076,14 @@ fn intersect_coincident_arcs(
             });
         }
     }
-    Ok(match (points.is_empty(), merged.len()) {
+    Ok(match (points.is_empty(), overlaps.len()) {
         (true, 0) => CurveCurveIntersection::None,
         (false, 0) => CurveCurveIntersection::Points(points),
         (true, 1) => {
-            let (first, second) = merged.pop().expect("one overlap");
+            let (first, second) = overlaps.pop().expect("one overlap");
             CurveCurveIntersection::Overlap { first, second }
         }
-        _ => CurveCurveIntersection::Components {
-            points,
-            overlaps: merged,
-        },
+        _ => CurveCurveIntersection::Components { points, overlaps },
     })
 }
 
@@ -1180,7 +1172,7 @@ fn intersect_planar_views(
             second: s,
         });
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(match (points.is_empty(), overlaps.len()) {
         (true, 0) => CurveCurveIntersection::None,
         (false, 0) => CurveCurveIntersection::Points(points),
@@ -1349,7 +1341,7 @@ fn intersect_conic_rational(
             });
         }
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -1422,7 +1414,7 @@ fn intersect_conic_pair(
             }
         }
     }
-    sort_by_first(&mut points);
+    sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
         CurveCurveIntersection::None
     } else {
@@ -1457,4 +1449,42 @@ fn bernstein_to_power(bernstein: &[Real]) -> Vec<Real> {
             binomial(degree, i) * sum
         })
         .collect()
+}
+
+#[cfg(test)]
+/// Contact ordering at the boundary between certified incidence and publication.
+mod tests {
+    use super::*;
+
+    /// The second chart's two represented values cannot be strictly ordered
+    /// within the predicate envelope. Swapping operands requires that order.
+    #[test]
+    fn swapped_contacts_propagate_the_unresolved_parameter_order() {
+        let enclosure = Real::pi().certified_rational_interval(-2048).unwrap();
+        let midpoint = ((Real::new(enclosure[0].clone()) + Real::new(enclosure[1].clone()))
+            / Real::from(2))
+        .unwrap();
+        let first = Parameter::from(Real::pi());
+        let second = Parameter::from(midpoint);
+        let expected = first.compare(&second).unwrap_err();
+        assert!(matches!(
+            expected,
+            GeometryError::PredicateUnresolved { .. }
+        ));
+        let contact = |t, u| CurveCurvePoint {
+            first: Parameter::from(Real::from(t)),
+            second: u,
+            point: Point3::origin().into(),
+        };
+        let points = vec![contact(0_i32, first), contact(1_i32, second)];
+        for relation in [
+            CurveCurveIntersection::Points(points.clone()),
+            CurveCurveIntersection::Components {
+                points,
+                overlaps: vec![(ParameterRange::unit(), ParameterRange::unit())],
+            },
+        ] {
+            assert_eq!(swap(relation).unwrap_err(), expected);
+        }
+    }
 }

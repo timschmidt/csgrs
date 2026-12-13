@@ -602,3 +602,58 @@ fn shared_full_turn_seam_survives_raw_overlap_replay() {
         }
     }
 }
+
+/// Replay both components of a same-circle intersection from their public
+/// events, then split each source at the corresponding interior quarter boundary.
+#[test]
+fn mixed_arc_overlap_and_endpoint_split_both_sources() {
+    use hypercurve::{
+        CircularArc2, ContourIntersection, ContourIntersectionSet, IntersectionKind, LineSeg2,
+        Segment2,
+    };
+    let close_arc = |start: hypercurve::Point2, end: hypercurve::Point2| {
+        let arc =
+            CircularArc2::try_from_center(start.clone(), end.clone(), p(0, 0), false).unwrap();
+        Contour2::try_new(vec![
+            Segment2::Arc(arc),
+            Segment2::Line(LineSeg2::try_new(end, start).unwrap()),
+        ])
+        .unwrap()
+    };
+    let a = close_arc(p(1, 0), p(0, -1));
+    let b = close_arc(p(-1, 0), p(1, 0));
+    let events = a.intersect_contour(&b).unwrap();
+    let mut pair = Vec::new();
+    for event in events.events() {
+        if event.segment_index(ContourOperand::First) == Some(0)
+            && event.segment_index(ContourOperand::Second) == Some(0)
+        {
+            pair.push(event.clone());
+        }
+    }
+    assert_eq!(pair.len(), 2);
+    assert!(pair.iter().any(|event| matches!(event,ContourIntersection::Point(hit)
+        if hit.kind == IntersectionKind::Endpoint && hit.point == p(1,0) && hit.a_param == s(0) && hit.b_param == s(1))));
+    assert!(
+        pair.iter()
+            .any(|event| matches!(event,ContourIntersection::Overlap(part)
+        if part.segment.start() == &p(-1,0) && part.segment.end() == &p(0,-1)))
+    );
+    let replay = ContourIntersectionSet::new(pair).unwrap();
+    for (source, operand, cut, point) in [
+        (&a, ContourOperand::First, q(2, 3), p(-1, 0)),
+        (&b, ContourOperand::Second, q(1, 2), p(0, -1)),
+    ] {
+        let fragments = source.split_at_intersections(&replay, operand).unwrap();
+        let [before, after, chord] = fragments.fragments() else {
+            panic!("expected two arcs and the closing chord");
+        };
+        assert_eq!(before.source_range.start(), &s(0));
+        assert_eq!(before.source_range.end(), &cut);
+        assert_eq!(before.segment.end(), &point);
+        assert_eq!(after.source_range.start(), &cut);
+        assert_eq!(after.source_range.end(), &s(1));
+        assert_eq!(after.segment.start(), &point);
+        assert_eq!(chord.segment, source.segments()[1]);
+    }
+}

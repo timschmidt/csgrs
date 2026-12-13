@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-11-30",
+  "updated_on": "2026-12-13",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -5662,6 +5662,39 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-planar-boundary-contact-30-november-2026",
       "limits": "Nonempty coincident partition traces retain their existing supporting-line semantics. This change does not extend the general surface intersection matrix or certify volume overlap."
+    },
+    {
+      "id": "spatial-circle-overlap-chart-seams",
+      "source_base_revision": "3333c4367",
+      "properties": [
+        "P6",
+        "P17",
+        "P19"
+      ],
+      "change": "Pair each coincident spatial arc interval with the matching interval on the second angular chart. Preserve the split at a full-turn seam and use the interior visit to distinguish antipodal half-turns of equal angular length.",
+      "source": "../src/geometry/curve_curve.rs",
+      "regressions": [
+        "antipodal_circle_seams_keep_the_corresponding_spatial_half_turns",
+        "spatial_circle_overlap_keeps_the_isolated_east_endpoint"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#native-and-spatial-circular-contact-components-13-december-2026",
+      "limits": "Native circular arcs with validated sweeps of at most one period. Both ParameterRange values carry increasing bounds."
+    },
+    {
+      "id": "propagate-spatial-contact-ordering-errors",
+      "source_base_revision": "3333c4367",
+      "properties": [
+        "P3",
+        "P6",
+        "P19"
+      ],
+      "change": "Propagate the first failed first-chart parameter comparison when ordering isolated spatial contacts, including after swapping operands.",
+      "source": "../src/geometry/curve_curve.rs",
+      "regressions": [
+        "swapped_contacts_propagate_the_unresolved_parameter_order"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#native-and-spatial-circular-contact-components-13-december-2026",
+      "limits": "This protects publication of ordered points. Each intersection algorithm still has its own incidence and parameter-representation requirements."
     }
   ],
   "work_packages": [

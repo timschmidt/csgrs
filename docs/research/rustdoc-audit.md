@@ -56437,13 +56437,80 @@ workspace formatting check and 19 audit-script tests passed, and all 115
 integration-register digests matched. Of 3,198 indexed Rust files, 692 still
 lack an exact-path reference in this ledger.
 
+## Native and spatial circular contact components (13 December 2026)
+
+On `3333c4367`, the primitive relation for the counterclockwise east-to-south
+major arc and west-to-east lower semicircle declined their intersection.
+The west-to-south quarter and isolated east endpoint now retain separate
+geometry and paired parameters in `crates/hypercurve/src/intersect.rs`. The
+isolated hit is the third certified common vertex outside the two adjacent
+vertices delimiting the interval. No new incidence or ordering predicate is
+needed to identify it (P15, P17, P19).
+
+The integer quarter-edge oracle now checks all 256 ordered sweep pairs,
+including 24 interval-plus-point cases, under strict and approximate policies. It checks isolated vertices separately from shared
+edges, including both authored sweep directions. In
+`crates/hypercurve/tests/hypercurve_split.rs`, the two public contour events
+round-trip through a fresh event set and cut the first arc at 2/3 and the
+second at 1/2. The API migration gives the mixed variant and each range's
+traversal convention.
+
+Before the spatial fix, the native spatial algorithm paired the wrong
+second-chart half with the first circle's upper semicircle when the
+seams were antipodal. Reviewed the native circular dispatch and returned
+parameter pairs in `crates/hyperbrep/src/geometry/curve_curve.rs`. Equal
+angular length admits either half. The already located interior visit
+selects the matching interval. On arcs of at most one turn, an interior
+cut of the first chart comes from a second-arc endpoint. If both neighboring
+intervals are covered, the second chart wraps there. Both pairs survive.
+The fixtures in `crates/hyperbrep/tests/curve_curve_contacts.rs` check
+an upper half and a full turn against each handedness, plus a common quarter
+and its isolated endpoint in both operand orders.
+
+The spatial sorter also accepted its current order when a first-parameter
+comparison failed. Swapping two contacts with second parameters at π and
+the midpoint of its precision −2048 rational enclosure reproduced publication
+despite a strict unresolved comparison. Each caller now propagates the
+comparison failure. The harness checks the same diagnostic, including the
+stage and refinement need, for both isolated lists and mixed-component lists.
+The spatial source and integration test reviews above cover these paths.
+
+Reviewed `crates/hyperbrep/src/boolean_kernel/circle_traces.rs` and
+`crates/hyperbrep/src/boolean_kernel/coincident.rs` in full. Planar coalescing
+compares the anchored maps in both directions and requires a full period
+or gap-free reference-chart coverage before replacing the trace group.
+Coincident face clipping retains the source's affine parameter map,
+periodic lifts and target endpoint contacts. Reviewed all cases in
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs`. The complementary
+half-frustum test previously counted successful clipping calls even with
+empty output. It now requires fragments on both plane and cone charts and
+compares both ends of each fragment to evaluation at the original parameters.
+
+The focused all-feature runs passed 65 planar curve intersection tests,
+16 split tests, six circle predicate tests, four dispatch-trace tests,
+eight arc library tests, the randomized contour event consumer, 20 spatial
+curve contact tests, the contact-order regression and 12 seam tests.
+Private HTML and JSON builds covered both libraries. All six named items
+in the two Boolean trace modules, the new mixed variant and its two fields
+have attached Rustdoc. Inspected the expanded registrations and calls for
+the 12 seam tests and the ordering regression. The debug intersection
+benchmark completed all eight workloads at their published iteration counts.
+Two-crate all-target Clippy
+completed with warnings denied for Rust code. Cargo reported its two
+optional-dependency warnings for `curvo` and `i_overlay`. Workspace
+formatting, 19 audit-script tests and all 115 integration-register digests
+passed. Of 3,198 indexed Rust files, 687 still lack an exact-path reference
+in this ledger.
+
 ## Next work
 
-Extend the native circular intersection result to carry a common interval
-and a separate isolated endpoint on two proper arcs. The mixed-contact
-fixture currently expects the primitive's explicit unsupported result and
-the general curve report certifies both components. Preserve the point and
-its two parameter values alongside the interval through contour events.
+Continue the spatial incidence audit through the remaining projection, lifted
+parameter and tensor-image dispatch paths. Trace general curve/curve overlap
+correspondence when native angular ranges are converted to spatial ranges.
+The coincident-circle and contact-ordering reviews above are partial coverage
+of the spatial dispatcher and its public test target. Check how the curve-string
+trim selector reports multiple blockers when an overlap and an undecided
+point query appear in opposite orders.
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

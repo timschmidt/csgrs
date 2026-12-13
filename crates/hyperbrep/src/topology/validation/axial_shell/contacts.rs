@@ -38,7 +38,9 @@ pub(super) fn only_contacts_at(
                 points.push(first.point);
                 points.push(second.point)
             }
-            ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_) => {
+            ArcArcIntersection::Overlap { .. }
+            | ArcArcIntersection::OverlapAndPoint { .. }
+            | ArcArcIntersection::TwoOverlaps(_) => {
                 return Ok(false);
             }
             ArcArcIntersection::Uncertain { reason } => {
