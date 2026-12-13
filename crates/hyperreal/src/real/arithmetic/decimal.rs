@@ -61,8 +61,7 @@ impl Real {
     ///
     /// Use [`Self::try_decimal`] when the caller must handle a typed failure.
     /// This view is for logs, diagnostic messages and interactive answers;
-    /// its output must not be used as machine numeric serialization. Existing
-    /// scalar formatting traits keep their original implementation.
+    /// its output must not be used as machine numeric serialization.
     ///
     /// ```
     /// use hyperreal::Real;

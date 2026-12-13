@@ -10,7 +10,9 @@ impl Real {
     /// zero certificate. Unlike [`Real::decimal`], this view never switches to
     /// scientific notation or searches indefinitely for a nonzero leading bit.
     /// Refinement uses the absolute output precision, including for unresolved
-    /// cancellation. Work and output size still depend on the requested
+    /// cancellation. If the formatter observes the scalar's stop flag it
+    /// prints `[Exhausted]`, even when a prior sample is cached.
+    /// Work and output size still depend on the requested
     /// precision, value magnitude, and underlying computable expression.
     ///
     /// ```
@@ -41,7 +43,8 @@ impl Real {
     /// Fold the rational scale into the computable value, query its leading bit
     /// with a -20 precision stop, and use fixed notation only for an estimate
     /// in -19..60. All other outcomes select lowercase scientific notation,
-    /// whose leading-bit search may require much more refinement. Cache state
+    /// whose leading-bit search may require much more refinement. Both
+    /// formats print `[Exhausted]` on observing the stop flag. Cache state
     /// can affect this estimate; this is not an exact magnitude-window test.
     /// The formatter precision is fractional places in the selected notation.
     ///

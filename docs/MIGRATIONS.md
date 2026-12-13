@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal fixed display on interruption (2026-12-13)
+
+Native `Computable` display and `Real::fixed_decimal` print `[Exhausted]`
+when they observe an attached stop flag. This also applies when alternate
+`Real` display selects fixed notation. Previously a stopped −π/2 could
+print `-0.000` at three places. Clear the flag before retrying. A completed
+fixed display can still round a small positive or negative value to zero.
+
 ## Hyperreal native scientific display diagnostics (2026-12-13)
 
 The Rust `e` and `E` formatters for `Computable` and `Real` can now emit

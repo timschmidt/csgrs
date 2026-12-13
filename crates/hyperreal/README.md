@@ -289,10 +289,12 @@ The precision floor limits requests made by this method, not every operation
 inside an underlying expression. See its rustdoc for exact resource guards.
 The returned decimal is a presentation value, not an exact serialization.
 
-The existing formatting traits keep their behavior, including potentially
-expensive leading-bit searches for unresolved zeros. Use the checked method
-when those failures must be handled explicitly. `Real::fixed_decimal` remains
-a separate view with absolute fractional-digit precision.
+The Rust `e` and `E` formatters can print `[UnknownZero]` after searching
+for a leading bit, `[Exhausted]` on interruption or an unresolved nonzero
+magnitude, and `[OutOfRange]` at a native precision limit.
+`Real::fixed_decimal` uses absolute fractional places and can display a
+small nonzero value as zero. It prints `[Exhausted]` for an observed stop.
+Clearing the flag lets the same view be formatted again.
 
 `Real::try_decimal` applies the same checked rounding contract to adaptive
 output: magnitudes in `[2^-19, 2^60)` use fixed decimal places, while other

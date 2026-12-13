@@ -10,8 +10,8 @@
 //! formatting uses the much deeper default magnitude search. Neither bounds total
 //! child work, allocation or output size. Scientific output distinguishes proved
 //! zero from unresolved magnitude, an observed stop and a native range limit
-//! using bracketed diagnostics. Fixed output can round a nonzero value to zero.
-//! Width, alignment, fill,
+//! using bracketed diagnostics. Fixed output can round a nonzero value to zero
+//! and prints `[Exhausted]` on observing a stop. Width, alignment, fill,
 //! zero padding and alternate flags are not implemented; precision and explicit
 //! plus are consumed. A displayed zero is not an exact-zero proof.
 
@@ -114,11 +114,11 @@ impl Places {
 }
 
 /// Produce numeric zero digits and exponent zero for an already-zero sample.
-/// With stop enabled return a single zero. Otherwise emit the requested count
+/// When trimming trailing zeros, retain one zero. Otherwise emit the requested count
 /// at exponent zero, including the scientific leading digit. This describes
 /// the sample only and does not certify the represented real is zero.
-fn zeroes(places: Places, stop: bool) -> (Vec<u8>, i32) {
-    if stop {
+fn zeroes(places: Places, trim_trailing_zeros: bool) -> (Vec<u8>, i32) {
+    if trim_trailing_zeros {
         (vec![0], 0)
     } else {
         let count = places.digits(0);
@@ -137,20 +137,25 @@ fn zeroes(places: Places, stop: bool) -> (Vec<u8>, i32) {
 /// leading one with an increased exponent. A zero requested count has its own
 /// strict threshold branch. These rules do not establish a uniform decimal tie
 /// policy (native fixed formatting sends 1/2 to 1 but 3/2 to 1 at zero places).
-/// With stop enabled trim trailing zeros after ordinary extraction; zero and
-/// zero-count returns have separate handling.
+/// Trim trailing zeros after ordinary extraction when requested. Zero samples
+/// and zero-count returns have separate handling.
 ///
 /// Callers must provide a valid sample/precision plan that keeps the divisor
 /// nonzero for extraction and digits in range. Arithmetic, vector reservation
 /// and byte conversion are not typed numerical/resource failures. This helper
 /// does not account for the source sample's uncertainty or poll cancellation.
-fn digits(magn: &BigUint, places: Places, grid: Precision, stop: bool) -> (Vec<u8>, i32) {
+fn digits(
+    magn: &BigUint,
+    places: Places,
+    grid: Precision,
+    trim_trailing_zeros: bool,
+) -> (Vec<u8>, i32) {
     let mut exp: i32 = 0;
     let mut divisor = unsigned::ONE.clone();
     let mut excess = grid;
 
     if *magn == BigUint::zero() {
-        return zeroes(places, stop);
+        return zeroes(places, trim_trailing_zeros);
     }
 
     // If we have enough bits already then just divide off the powers of two
@@ -212,7 +217,7 @@ fn digits(magn: &BigUint, places: Places, grid: Precision, stop: bool) -> (Vec<u
         exp += 1;
     }
 
-    if stop {
+    if trim_trailing_zeros {
         trim(&mut num);
     }
 
@@ -230,26 +235,37 @@ fn digits(magn: &BigUint, places: Places, grid: Precision, stop: bool) -> (Vec<u
 /// for checked rounding (with its own notation-selection contract).
 impl fmt::Display for Computable {
     /// Bound leading-bit search by the guarded fixed output precision, sample and write digits.
-    /// Use the absolute guarded grid and pad explicit fractional places.
-    /// Propagate only formatter write errors; native evaluation can still panic or
-    /// produce unqualified interrupted output.
+    /// Use the absolute guarded grid and pad explicit fractional places. An
+    /// unrepresentable guard count prints `[OutOfRange]`. Poll the attached
+    /// stop flag before sampling and before publishing digits. An observed
+    /// stop prints `[Exhausted]`. Unchecked kernel domain errors can panic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(guard) = decimal_guard_bits(f.precision().unwrap_or(DEFAULT_PRECISION)) else {
             return f.write_str("[OutOfRange]");
         };
+        if super::should_stop(&self.signal) {
+            return f.write_str("[Exhausted]");
+        }
         // Fixed places always use the absolute grid −guard. Retain the
         // bounded magnitude probe that prepares shared child caches.
         let grid = -guard;
         let _ = self.iter_msd_stop(grid);
         let appr = self.approx(grid);
-        if self.sign_until(grid) == Some(RealSign::Negative) {
+        let negative = self.sign_until(grid) == Some(RealSign::Negative);
+        if super::should_stop(&self.signal) {
+            return f.write_str("[Exhausted]");
+        }
+        let mut dp = f.precision().unwrap_or(DEFAULT_PRECISION);
+        let (num, mut exp) = digits(appr.magnitude(), Places::Zero(dp), grid, true);
+        if super::should_stop(&self.signal) {
+            return f.write_str("[Exhausted]");
+        }
+        if negative {
             f.write_str("-")?;
         } else if f.sign_plus() {
             // Even for zero
             f.write_str("+")?;
         }
-        let mut dp = f.precision().unwrap_or(DEFAULT_PRECISION);
-        let (num, mut exp) = digits(appr.magnitude(), Places::Zero(dp), grid, true);
         let mut num = num.into_iter().peekable();
 
         if exp < 0 {
@@ -799,9 +815,8 @@ mod tests {
 
     #[test]
     /// Check fixed output of 10^594/3 after repeated exact squaring and multiplication.
-    /// Strip threes from both ends and require only the decimal point, or empty text
-    /// at zero places. This assertion checks digit shape, not the integer length
-    /// or an independent exact-value reconstruction.
+    /// The integer part has 594 threes. All fractional digits are threes,
+    /// including at the default precision of 32 places.
     fn disp_threes() {
         let mut huge = Computable::rational(Rational::new(1_000_000_000_000_000_000));
         huge = huge.clone().multiply(huge);
@@ -811,10 +826,14 @@ mod tests {
         let fraction =
             Computable::rational(Rational::fraction(1_000_000_000_000_000_000, 3).unwrap());
         let ans = huge.clone().multiply(huge).multiply(fraction);
-        assert_eq!(format!("{ans:.4}").trim_matches('3'), ".");
-        assert_eq!(format!("{ans:.0}").trim_matches('3'), "");
-        assert_eq!(format!("{ans:.2}").trim_matches('3'), ".");
-        assert_eq!(format!("{ans:.8}").trim_matches('3'), ".");
-        assert_eq!(format!("{ans}").trim_matches('3'), ".");
+        let integer = "3".repeat(594);
+        assert_eq!(format!("{ans:.0}"), integer);
+        for places in [2, 4, 8, 32] {
+            let expected = format!("{integer}.{}", "3".repeat(places));
+            assert_eq!(format!("{ans:.places$}"), expected);
+            if places == 32 {
+                assert_eq!(format!("{ans}"), expected);
+            }
+        }
     }
 }

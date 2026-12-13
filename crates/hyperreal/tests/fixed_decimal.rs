@@ -72,3 +72,43 @@ fn large_values_do_not_switch_notation() {
         format!("1{}.00", "0".repeat(40))
     );
 }
+
+/// A cold or previously displayed scaled value retains its stop flag when
+/// borrowed for fixed display. A retry on the same view restores its digits.
+#[test]
+fn fixed_display_refuses_a_stopped_sample_and_retries() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    for warm in [false, true] {
+        let mut value = (-Real::pi() / Real::from(2)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        value.abort(stop.clone());
+        let view = value.fixed_decimal();
+        if warm {
+            assert_eq!(format!("{view:+.3}"), "-1.571");
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(format!("{view:+.3}"), "[Exhausted]");
+        assert_eq!(format!("{value:+#.3}"), "[Exhausted]");
+        stop.store(false, Ordering::Relaxed);
+        assert_eq!(format!("{view:+.3}"), "-1.571");
+        assert_eq!(format!("{value:+#.3}"), "-1.571");
+    }
+}
+
+/// Checked decimal rounding can use a rational directly while native fixed
+/// display observes the active stop, including on exact zero.
+#[test]
+fn checked_rational_rounding_and_stopped_fixed_display() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let stop = Arc::new(AtomicBool::new(true));
+    for (token, rounded) in [("0", "0.000e0"), ("1/8", "0.125")] {
+        let mut value: Real = token.parse().unwrap();
+        value.abort(stop.clone());
+        assert_eq!(format!("{:+.3}", value.fixed_decimal()), "[Exhausted]");
+        assert_eq!(value.try_decimal(3, 0).unwrap(), rounded);
+    }
+}

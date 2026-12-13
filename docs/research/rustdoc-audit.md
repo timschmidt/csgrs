@@ -57060,11 +57060,66 @@ documentation records their behavior. All 115 reviewed integration
 digests match. Of 3,205 tracked Rust files, 594 lack an
 exact-path reference in this ledger. That count measures references only.
 
+## Hyperreal fixed display, arithmetic properties and certificate replay (13 December 2026)
+
+On `dca73a372`, formatting −π/2 to three fixed places with an asserted
+stop flag produced `-0.000`. The native formatter consumed an interrupted
+integer sample and wrote the separately known negative sign. P4 and P6
+require a readable failure and a successful retry. A completed fixed
+sample can legitimately display a tiny value as signed zero.
+
+| Source | Review and evidence |
+| --- | --- |
+| `crates/hyperreal/src/computable/format.rs` | Checked fixed formatting from the guarded sample through sign selection, digit extraction, padding and writes. The formatter polls the attached stop before sampling, after sign selection and before writing any numeric text. The power-of-ten regression now verifies all 594 integer threes of 10^594/3 and every requested fractional place. |
+| `crates/hyperreal/src/real/arithmetic/format_parse.rs` and `crates/hyperreal/tests/fixed_decimal.rs` | Traced scale and stop attachment through borrowed folding and both display entry points. Checked fixed and alternate output on a stopped −π/2, cold and after warming, followed by successful retry on the same view. Checked exact rational zero and 1/8 under a stop through the native view and the checked decimal API. |
+| `crates/hyperreal/tests/adversarial_props.rs` | Reviewed the generators and seven all-feature properties. The binary64 fixture checks the exact reduced numerator and denominator against num-rational, the mathematical sign and the exported bit pattern. The generator includes both signed zeros, signed minimum subnormals and the largest finite positive input. |
+| `crates/hyperreal/tests/atan2_right_half_plane.rs` | Reviewed quadrant and axis selection, retained analytic forms, sign refinement on tiny offsets, stop/retry and concurrent readers. Each returned enclosure for the opaque atan2(0,1) fixture must contain zero across mixed precisions and after retry. |
+| `crates/hyperreal/tests/serde_owned_folding.rs` | Reviewed all 21 named fixtures, three scales, missing and null payloads, JSON and CBOR admission, and owned exp/log composition. Alongside strict integer bounds, every lazy replay result must have a grid −64 enclosure intersecting that of the directly constructed scaled source. Independent bounds for exp and asinh of scaled π cover forward evaluation. |
+| `crates/hyperreal/tests/readme.rs` | Verified the marked quick start against the executable source and its output. Version and heading checks now require complete lines, so a stray mention elsewhere cannot satisfy the release declaration. |
+
+On x86-64 Linux with rustc 1.100.0 and workspace dependency versions, a
+release consumer parsed `125e{n-2}` as a Real before timing. It formatted
+the same value once to warm it, then nine times with `format!("{value:.3e}")`,
+checking the entire string against `1.250e{n}` each time outside the
+timed call. Each table entry is the median formatting time in microseconds.
+
+| Absolute decimal exponent | Positive exponent | Negative exponent |
+| ---: | ---: | ---: |
+| 1,000 | 38 | 818 |
+| 5,000 | 735 | 19,377 |
+| 20,000 | 11,161 | 306,087 |
+
+These measurements include folding, sampling, integer normalization and
+string construction on this host during other builds. A second release run
+timed only the divisor setup and normalization loop in a temporary copy of
+`digits`. At exponent +20,000 the median loop took 12,278 µs and the
+whole call took 12,317 µs. At −20,000 the medians were 301,465 and
+301,487 µs. Each call still checked the complete expected string. These
+workloads establish neither a time ceiling nor a memory bound.
+
+The all-feature Hyperreal library passed 1,115 tests (two ignored), the
+seven integration targets passed 49, and 43 doctests passed. The same
+integration targets passed 43 tests with default features disabled. The
+Hyperdrc dense-pad and connector-return consumers passed 18 tests. The
+32-bit WASI consumer checked stopped raw π, a warmed folded −π/2,
+fixed and alternate display and clean retry. Private HTML built with
+warnings denied in both feature configurations. With the package library
+passed explicitly as an extern, private HTML for the five integration
+targets rendered their helpers or constants. Rustdoc omitted the test
+functions there. Checked all 29 generated test registrations in compiler
+expansion and inspected the function-local fixed view. Hyperreal all-target
+Clippy, workspace formatting, and 19 audit-script tests passed. All 115
+integration review digests match. Of 3,205 tracked Rust files, 590
+lack an exact-path reference here.
+
 ## Next work
 
-Trace stopped computations through native fixed display and measure the
-cost of mantissa normalization at very large representable exponents.
-Check other consumers of structural zero metadata on raw partial functions.
+Trace the zero metadata of an unchecked raw reciprocal through both
+`BoundInfo::inverse` and the public `Computable::zero_status` query.
+Check cold and warmed facts, checked admission, and sampling failure.
+Check whether grouped power-of-ten scaling can reduce the measured
+normalization cost. Compare the exact integer divisor, digit and carry
+behavior and account for temporary large integers.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

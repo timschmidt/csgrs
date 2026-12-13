@@ -1,16 +1,20 @@
+//! Check scaled named certificates when the serialized computable payload is absent or null.
+//! Each decoder feeds the resulting value directly to an operation that consumes its input.
+
 #![cfg(feature = "serde")]
 
 use hyperreal::{Rational, Real};
 use serde_json::Value;
 
+/// Construct an exact rational fixture using a nonzero denominator.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::from(Rational::fraction(numerator, denominator).unwrap())
 }
 
-// Public recipes cover every named certificate. These bounds follow from
-// 3 < pi < 22/7, 8/3 < e < 11/4, 7/5 < sqrt(2) < 3/2, monotonicity,
-// and the defining power/logarithm identities; they are not float samples.
-// In particular ln(2) < 3/4 and ln(3) < 5/4 imply ln(2)*ln(3) < 1.
+/// Generate the 21 named certificate fixtures with strict integer bounds. These follow from
+/// 3 < pi < 22/7, 8/3 < e < 11/4, 7/5 < sqrt(2) < 3/2, monotonicity,
+/// and the defining power/logarithm identities; they are not float samples.
+/// In particular ln(2) < 3/4 and ln(3) < 5/4 imply ln(2)*ln(3) < 1.
 fn certificates() -> Vec<(&'static str, Real, i64, i64)> {
     let pi = Real::pi();
     let e = Real::e();
@@ -43,6 +47,7 @@ fn certificates() -> Vec<(&'static str, Real, i64, i64)> {
     ]
 }
 
+/// Check the unit-string or externally tagged object encoding of a named class.
 fn assert_tag(wire: &Value, expected: &str) {
     let tag = &wire["class"];
     assert!(
@@ -53,6 +58,7 @@ fn assert_tag(wire: &Value, expected: &str) {
     );
 }
 
+/// Scale the serialized rational coefficient, preserving the class and omitting or nulling its payload.
 fn lazy_wire(value: &Real, scale: i64, omit: bool) -> Value {
     let mut wire = serde_json::to_value(value).unwrap();
     let original_scale: Rational = serde_json::from_value(wire["rational"].clone()).unwrap();
@@ -65,17 +71,20 @@ fn lazy_wire(value: &Real, scale: i64, omit: bool) -> Value {
     wire
 }
 
+/// Import the modified object through the public JSON decoder and require success.
 fn decode_json(wire: &Value) -> Real {
     Real::from_json(&wire.to_string()).unwrap()
 }
 
+/// Encode the modified object as CBOR and import it through the public byte decoder.
 fn decode_cbor(wire: &Value) -> Real {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(wire, &mut bytes).unwrap();
     Real::from_bytes(&bytes).unwrap()
 }
 
-fn assert_round_trip(value: Real, scale: i64, lower: i64, upper: i64, context: &str) {
+/// Consume the original input in ln(exp(x)), check exact zero or strict signed bounds, and return the result for replay comparisons.
+fn assert_round_trip(value: Real, scale: i64, lower: i64, upper: i64, context: &str) -> Real {
     // Consume this exact object: cloning a lazy value can materialize its graph
     // and conceal a bug in the missing-payload branch of owned folding.
     let result = value.exp().unwrap().ln().unwrap();
@@ -94,8 +103,10 @@ fn assert_round_trip(value: Real, scale: i64, lower: i64, upper: i64, context: &
             context,
         );
     }
+    result
 }
 
+/// Require the entire certified binary-grid enclosure to lie strictly inside the expected interval.
 fn assert_bounds(value: &Real, lower: Rational, upper: Rational, context: &str) {
     let [lo, hi] = value.certified_rational_interval(-32).unwrap();
     assert!(
@@ -104,31 +115,42 @@ fn assert_bounds(value: &Real, lower: Rational, upper: Rational, context: &str) 
     );
 }
 
+/// Compare every imported result enclosure with its scaled authored source on grid −64 for both missing-payload encodings.
 fn lazy_matrix(decode: fn(&Value) -> Real) {
     for (name, value, lower, upper) in certificates() {
         assert_tag(&serde_json::to_value(&value).unwrap(), name);
         for scale in [0, 1, -3] {
+            let source = &value * Real::from(scale);
+            let [source_lo, source_hi] = source.certified_rational_interval(-64).unwrap();
             for omit in [false, true] {
                 let wire = lazy_wire(&value, scale, omit);
                 let decoded = decode(&wire);
                 assert!(serde_json::to_value(&decoded).unwrap()["computable"].is_null());
-                assert_round_trip(decoded, scale, lower, upper, &wire.to_string());
+                let result = assert_round_trip(decoded, scale, lower, upper, &wire.to_string());
+                let [lo, hi] = result.certified_rational_interval(-64).unwrap();
+                assert!(
+                    lo <= source_hi && source_lo <= hi,
+                    "{name} at scale {scale}"
+                );
             }
         }
     }
 }
 
 #[test]
+/// Apply the missing-payload matrix to JSON imports.
 fn json_lazy_certificates_preserve_value_when_consumed() {
     lazy_matrix(decode_json);
 }
 
 #[test]
+/// Apply the missing-payload matrix to CBOR imports.
 fn cbor_lazy_certificates_preserve_value_when_consumed() {
     lazy_matrix(decode_cbor);
 }
 
 #[test]
+/// Compose the same operations with directly constructed values at all three scales.
 fn materialized_certificates_keep_owned_composition_semantics() {
     for (name, value, lower, upper) in certificates() {
         assert_tag(&serde_json::to_value(&value).unwrap(), name);
@@ -138,6 +160,7 @@ fn materialized_certificates_keep_owned_composition_semantics() {
     }
 }
 
+/// Check exp and asinh of scaled lazy π against independent intervals, including exact zero-input identities.
 fn forward_bounds(decode: fn(&Value) -> Real) {
     // 3 < pi < 4 and 2 < e < 3 imply 8 < exp(pi) < 81.
     // Cubing and reciprocating give the nonunit-scale bounds. Separately,
@@ -203,11 +226,13 @@ fn forward_bounds(decode: fn(&Value) -> Real) {
 }
 
 #[test]
+/// Check the forward-function bounds with separately decoded JSON inputs.
 fn json_lazy_pi_has_independent_forward_function_bounds() {
     forward_bounds(decode_json);
 }
 
 #[test]
+/// Check the forward-function bounds with separately decoded CBOR inputs.
 fn cbor_lazy_pi_has_independent_forward_function_bounds() {
     forward_bounds(decode_cbor);
 }
