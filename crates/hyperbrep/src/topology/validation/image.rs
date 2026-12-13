@@ -1,4 +1,4 @@
-//! Validated construction: validation image.
+//! Directed edge-to-pcurve parameter correspondence and whole-image agreement on a support surface.
 
 use crate::topology::*;
 
@@ -6,6 +6,9 @@ use crate::topology::*;
 mod tests;
 
 impl ArenaModelBuilder {
+    /// Check an unstaged edge use under strict predicates with the supplied
+    /// affine, coordinate or angular correspondence. Invalid IDs and failures
+    /// of endpoint or whole-image agreement retain their builder errors.
     pub(crate) fn validate_edge_image(
         &self,
         edge: EdgeId,
@@ -33,6 +36,7 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Validate every directed use of a wire on the same surface in wire order.
     pub(in crate::topology) fn validate_wire_image(
         &self,
         wire: WireId,
@@ -50,6 +54,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Require the supported spatial identity and containment of the retained
+    /// rational UV graph in its native tensor chart. Source restrictions may
+    /// use a larger interval to prove the identity.
     fn validate_edge_use_image(
         &self,
         curve: &Curve3,
@@ -57,6 +64,25 @@ impl ArenaModelBuilder {
         edge_use: &EdgeUse,
         pcurve: &Pcurve,
         surface: &Surface,
+    ) -> Result<(), BuildError> {
+        self.validate_edge_use_support(curve, edge, edge_use, pcurve, surface, false)?;
+        if rational_tensor_graph(curve, pcurve, surface) {
+            surface.validate_tensor_pcurve_domain(pcurve.curve())?;
+        }
+        Ok(())
+    }
+
+    /// Match the directed endpoints and dispatch to the geometric proof for
+    /// this curve, chart and correspondence. An authored restriction can
+    /// inherit the same parameterized identity from its complete source.
+    fn validate_edge_use_support(
+        &self,
+        curve: &Curve3,
+        edge: &Edge,
+        edge_use: &EdgeUse,
+        pcurve: &Pcurve,
+        surface: &Surface,
+        expanded_source: bool,
     ) -> Result<(), BuildError> {
         let coordinate_image = matches!(
             &edge_use.parameter_correspondence,
@@ -126,13 +152,34 @@ impl ArenaModelBuilder {
                 source_edge.domain = ParameterRange::new(end, start)?;
                 source_use.direction = Direction::Reversed;
             }
-            return self.validate_edge_use_image(
+            return match self.validate_edge_use_support(
                 curve,
                 &source_edge,
                 &source_use,
                 &source,
                 surface,
-            );
+                true,
+            ) {
+                // The full source can leave a bounded affine patch before the
+                // retained trim. The parameter plane proves the spatial identity
+                // there, while the caller checks the trim against the real chart.
+                Err(BuildError::Geometry(GeometryError::SurfaceParameterOutsideDomain))
+                    if matches!(
+                        (curve.kind(), source.kind()),
+                        (Curve3Kind::RationalBezier, CurveFamily2::RationalBezier)
+                            | (Curve3Kind::Nurbs, CurveFamily2::Nurbs)
+                    ) && let Some(plane) = surface.affine_parameter_plane()? =>
+                {
+                    self.validate_planar_spline_image(
+                        curve,
+                        &source_edge,
+                        &source_use,
+                        &source,
+                        &plane,
+                    )
+                }
+                result => result,
+            };
         }
         let inherited_image = edge_use.image_certificate;
         let planar_image_proof = matches!(
@@ -215,7 +262,21 @@ impl ArenaModelBuilder {
             }
             let edge_point = curve.point_at(&edge_parameter)?;
             let surface_parameter = pcurve.point_at(&pcurve_parameter)?;
-            let surface_point = surface.point_at(&surface_parameter)?;
+            let surface_point = match surface.point_at(&surface_parameter) {
+                // The original rational graph can extend outside the chart.
+                // When its affine map spans the entire spatial source, the
+                // native graph identity below proves agreement on the trim.
+                // The outer check admits only the UV actually used by this edge.
+                Err(GeometryError::SurfaceParameterOutsideDomain)
+                    if expanded_source
+                        && rational_tensor_graph(curve, pcurve, surface)
+                        && edge.domain.start().compare(curve.domain().start())?.is_eq()
+                        && edge.domain.end().compare(curve.domain().end())?.is_eq() =>
+                {
+                    continue;
+                }
+                result => result?,
+            };
             if !complete_image_certificate_subsumes_endpoint_sampling
                 && !edge_point.coincides_with(&surface_point)?
             {
@@ -491,6 +552,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Lift the supplied rational spline through the plane frame and compare
+    /// its homogeneous parameterization with the mapped spatial edge interval.
+    /// Bézier subdivision rebases the trim while a spline retains its knot chart.
     pub(in crate::topology) fn validate_planar_spline_image(
         &self,
         curve: &Curve3,
@@ -531,4 +595,16 @@ impl ArenaModelBuilder {
             Err(BuildError::EdgeUseSupportMismatch)
         }
     }
+}
+
+/// Rational graph uses whose spatial proof must also respect a bounded tensor chart.
+fn rational_tensor_graph(curve: &Curve3, pcurve: &Pcurve, surface: &Surface) -> bool {
+    matches!(
+        surface.kind(),
+        SurfaceKind::RationalBezier | SurfaceKind::Nurbs
+    ) && matches!(curve.kind(), Curve3Kind::RationalBezier | Curve3Kind::Nurbs)
+        && matches!(
+            pcurve.kind(),
+            CurveFamily2::RationalBezier | CurveFamily2::Nurbs
+        )
 }

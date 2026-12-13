@@ -619,3 +619,74 @@ fn rational_cubic_containment_matches_its_exact_peak() {
         "every form must decide its exact image; correct={correct}, total={total}"
     );
 }
+
+/// A cached line box and an escaping endpoint remain available after a denied
+/// request. Neither can publish a curve or path result in that scope.
+#[test]
+fn curve_and_path_containment_preserve_a_denied_scope() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let line = Curve2::from(LineSeg2::try_new(point(0, 0), point(1, 1)).unwrap());
+    let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
+    for envelope in [below(0.into()), below(1.into())] {
+        for policy in POLICIES {
+            let expected = certified(policy, || line.box_containment(&envelope)).unwrap();
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                for outcome in [
+                    certified(policy, || line.box_containment(&envelope)),
+                    certified(policy, || path.box_containment(&envelope)),
+                ] {
+                    assert!(
+                        matches!(&outcome,Err(ExactCurveError::Blocked(blocker)) if blocker.reason()==UncertaintyReason::BudgetExhausted),
+                        "{outcome:?}"
+                    );
+                }
+            });
+            assert_eq!(denied.result.unwrap_err().limit(), 0);
+            assert_eq!(
+                certified(policy, || path.box_containment(&envelope)).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+/// y=3t(1-t²) reaches 2/sqrt(3) at 1/sqrt(3). Both endpoints fit
+/// below one, so the first interior witness requires a real root isolation.
+#[test]
+fn rational_extremum_work_refusal_retries_on_the_same_curve() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    for policy in POLICIES {
+        let curve: Curve2 = RationalBezier2::try_new(
+            vec![point(0, 0), point(1, 1), point(2, 2), point(3, 0)],
+            vec![Real::one(); 4],
+        )
+        .unwrap()
+        .into();
+        let envelope = below(Real::one());
+        let query = || certified(policy, || curve.box_containment(&envelope));
+        let denied = with_budget(WorkBudget::ZERO, || {
+            let result = query();
+            assert!(
+                matches!(&result,Err(ExactCurveError::Blocked(blocker)) if blocker.reason()==UncertaintyReason::BudgetExhausted),
+                "{result:?}"
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        let CurveBoxContainment2::Escapes(escape) = query().unwrap() else {
+            panic!("the exact maximum exceeds one")
+        };
+        assert_eq!(
+            (escape.axis(), escape.boundary()),
+            (Axis2::Y, BoxBoundary2::Maximum)
+        );
+        assert_eq!(
+            escape
+                .point()
+                .affine_form(Real::zero(), Real::one(), Real::zero())
+                .compare_to_real(&Real::one())
+                .unwrap(),
+            Ordering::Greater
+        );
+    }
+}

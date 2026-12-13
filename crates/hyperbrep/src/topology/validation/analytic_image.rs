@@ -1,4 +1,4 @@
-//! Validated construction: validation analytic_image.
+//! Whole-edge proofs for analytic surface charts, swept profiles and retained curve images.
 
 use crate::topology::*;
 
@@ -42,6 +42,9 @@ fn profile_parameterizations_equal(actual: &Curve3, expected: &Curve3) -> Result
 }
 
 impl ArenaModelBuilder {
+    /// Certify a planar progress coordinate or a constant-coordinate line on an
+    /// extrusion or revolution. The edge parameter is affine in the chosen
+    /// chart coordinate and its directed endpoint relation is checked by the caller.
     pub(in crate::topology) fn validate_coordinate_surface_image(
         &self,
         curve: &Curve3,
@@ -205,6 +208,8 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Reconstruct the fixed-profile rotation with signed unit angular rate, or
+    /// a fixed-angle meridian with its direct or reversed profile chart.
     fn validate_coordinate_revolution_image(
         &self,
         curve: &Curve3,
@@ -258,6 +263,9 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Compare the plane frame, complete UV source and affine chart. Selected
+    /// limits retain their source identity. Represented intervals also admit
+    /// comparison with a planar lift rebased to the edge subcurve.
     pub(in crate::topology) fn validate_planar_curve_image(
         &self,
         curve: &Curve3,
@@ -350,6 +358,8 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Match the mapped center and directed vertices, then transport the start
+    /// radial and tangent vectors through the plane to certify the oriented circular arc.
     pub(in crate::topology) fn validate_planar_circle_image(
         &self,
         curve: &Curve3,
@@ -428,6 +438,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Require constant longitude, the spatial line’s two fixed radial projections,
+    /// and its two axial heights under the directed parameter mapping.
     pub(in crate::topology) fn validate_cylinder_axial_line_image(
         &self,
         curve: &Curve3,
@@ -496,6 +508,8 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// For a constant-height UV line, reconstruct the cylinder latitude from the
+    /// translated center, radial frame, radius and directed angular interval.
     pub(in crate::topology) fn validate_cylinder_circle_image(
         &self,
         curve: &Curve3,
@@ -536,6 +550,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Require exactly one angular coordinate to vary. Reconstruct the meridian
+    /// or latitude circle and check its frame, radius, phase and signed rate.
     pub(in crate::topology) fn validate_sphere_circle_image(
         &self,
         curve: &Curve3,
@@ -597,6 +613,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Reconstruct the toroidal or poloidal iso circle. Check the center projections
+    /// in its local frame, the appropriate tube or ring radius, and directed phase.
     pub(in crate::topology) fn validate_torus_circle_image(
         &self,
         curve: &Curve3,
@@ -699,6 +717,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// A UV line of constant azimuth lifts affinely along the generator. The
+    /// surrounding dispatch has already checked both spatial endpoints.
     pub(in crate::topology) fn validate_cone_generator_image(
         &self,
         pcurve: &Pcurve,
@@ -713,6 +733,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Reconstruct the circle at constant cone distance from the apex using its
+    /// exact axial height and signed radial distance in the cone frame.
     pub(in crate::topology) fn validate_cone_circle_image(
         &self,
         curve: &Curve3,
@@ -757,6 +779,9 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Check that a UV segment has an affine spatial image. At constant profile
+    /// parameter it follows the extrusion direction. A line profile makes the
+    /// entire surface map affine. Endpoint agreement is checked by the caller.
     pub(in crate::topology) fn validate_extrusion_line_image(
         &self,
         pcurve: &Pcurve,
@@ -769,17 +794,19 @@ impl ArenaModelBuilder {
         if u_constant {
             return Ok(());
         }
-        let v_constant = real_values_equal(line.start().y(), line.end().y())?;
-        let SurfaceExactData::Extrusion { profile, .. } = surface.exact_data() else {
-            unreachable!("extrusion kind carries extrusion exact data");
-        };
-        if v_constant && matches!(*profile, Curve3ExactData::Line(_)) {
+        let (profile, _) = surface
+            .extrusion_profile_and_direction()
+            .expect("extrusion kind carries extrusion geometry");
+        if profile.kind() == Curve3Kind::Line {
             Ok(())
         } else {
             Err(BuildError::EdgeUseSupportMismatch)
         }
     }
 
+    /// Compare the directed spatial trim with a translated profile subcurve at
+    /// constant extrusion distance. Check both chart endpoints after rebasing
+    /// and account for a reversed or translated profile parameterization.
     pub(in crate::topology) fn validate_extrusion_profile_image(
         &self,
         curve: &Curve3,
@@ -867,6 +894,8 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// At fixed longitude, rotate and trim the profile to the UV interval.
+    /// Compare its spatial parameterization and both rebased endpoint parameters.
     pub(in crate::topology) fn validate_revolution_meridian_image(
         &self,
         curve: &Curve3,
@@ -942,6 +971,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// At a fixed profile parameter, rebuild the latitude circle with the
+    /// spatial trim’s phase and signed angular rate. A zero angular span or
+    /// unmatched interval returns a support mismatch.
     pub(in crate::topology) fn validate_revolution_circle_image(
         &self,
         curve: &Curve3,

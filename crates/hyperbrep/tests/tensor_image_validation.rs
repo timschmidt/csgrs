@@ -240,3 +240,329 @@ fn validated_edges_replay_and_transform() {
         }
     }
 }
+
+/// The identity patch has a bounded UV chart even though its supporting plane extends forever.
+fn identity_patch() -> Surface {
+    Surface::rational_bezier(
+        [0, 1]
+            .map(|v| [0, 1].map(|u| p(u.into(), v.into(), 0.into())).to_vec())
+            .to_vec(),
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap()
+}
+
+/// Unit-weight quadratic with u=t. Its middle control is twice the peak
+/// height when the endpoint heights are zero.
+fn graph(heights: [i64; 3]) -> (hypercurve::Curve2, Curve3) {
+    let uv = heights
+        .iter()
+        .enumerate()
+        .map(|(i, v)| hypercurve::Point2::new(q(i as i64, 2), (*v).into()))
+        .collect();
+    let xyz = heights
+        .iter()
+        .enumerate()
+        .map(|(i, v)| p(q(i as i64, 2), (*v).into(), Real::zero()))
+        .collect();
+    (
+        hypercurve::RationalBezier2::try_new(uv, vec![Real::one(); 3])
+            .unwrap()
+            .into(),
+        Curve3::rational_bezier(xyz, vec![Real::one(); 3]).unwrap(),
+    )
+}
+
+/// Check the actual directed trim of a rational spatial edge against its UV graph.
+fn graph_agreement(
+    surface: &Surface,
+    curve: &Curve3,
+    uv: hypercurve::Curve2,
+    range: ParameterRange,
+    correspondence: ParameterCorrespondence,
+) -> Result<(), BuildError> {
+    let mut model = ModelBuilder::new();
+    let a = model
+        .vertex(curve.point_at(range.start()).unwrap())
+        .unwrap();
+    let b = model.vertex(curve.point_at(range.end()).unwrap()).unwrap();
+    let c = model.curve(curve.clone()).unwrap();
+    let edge = model.edge(&a, &b, &c, range).unwrap();
+    let support = model.surface(surface.clone()).unwrap();
+    let direction = if uv
+        .parameter_endpoints()
+        .0
+        .compare(uv.parameter_endpoints().1)
+        .unwrap()
+        .is_lt()
+    {
+        Direction::Forward
+    } else {
+        Direction::Reversed
+    };
+    let uv = model.pcurve(Pcurve::new(uv)).unwrap();
+    model.validate_edge_image(&edge, direction, &uv, correspondence, &support)
+}
+
+/// A control hull extending to v=2 still traces only v=4t(1-t) <= 1.
+/// A height of four produces a real chart escape. Test both unsplit and trimmed lifts.
+#[test]
+fn tensor_lift_decides_the_curve_instead_of_its_control_hull() {
+    let surface = identity_patch();
+    for (height, valid) in [(2, true), (4, false)] {
+        let (uv, _) = graph([0, height, 0]);
+        let result = Curve3::tensor_image(surface.clone(), uv.clone());
+        if valid {
+            let mut model = ModelBuilder::new();
+            model.curve(result.unwrap()).unwrap();
+            let json = model.finish().unwrap().to_json().unwrap();
+            let cold = RawModel::from_json(&json, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let middle = cold
+                .curves()
+                .next()
+                .unwrap()
+                .geometry()
+                .point_at(&q(1, 2).into())
+                .unwrap();
+            assert_eq!(
+                middle.try_coordinates(),
+                Some(&p(q(1, 2), Real::one(), Real::zero()))
+            );
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                GeometryError::SurfaceParameterOutsideDomain
+            );
+        }
+        let trim = uv
+            .restrict_source(
+                hypercurve::CurveParameterRange2::try_new(Real::zero().into(), q(1, 8).into())
+                    .unwrap(),
+            )
+            .unwrap();
+        Curve3::tensor_image(surface.clone(), trim).unwrap();
+    }
+}
+
+/// The complete parabola escapes at t=1/2 while its first eighth stays in
+/// the patch. An authored trim retains that interval in either traversal.
+#[test]
+fn tensor_edge_domain_follows_the_retained_uv_interval() {
+    let surface = identity_patch();
+    let (uv, curve) = graph([0, 4, 0]);
+    assert_eq!(
+        graph_agreement(
+            &surface,
+            &curve,
+            uv.clone(),
+            curve.domain().clone(),
+            ParameterCorrespondence::identity()
+        ),
+        Err(BuildError::Geometry(
+            GeometryError::SurfaceParameterOutsideDomain
+        ))
+    );
+    let end = q(1, 8);
+    let range = ParameterRange::new(Real::zero().into(), end.clone().into()).unwrap();
+    let trim = uv
+        .restrict_source(
+            hypercurve::CurveParameterRange2::try_new(Real::zero().into(), end.into()).unwrap(),
+        )
+        .unwrap();
+    for path in [trim.clone(), trim.reversed().unwrap()] {
+        graph_agreement(
+            &surface,
+            &curve,
+            path,
+            range.clone(),
+            ParameterCorrespondence::identity(),
+        )
+        .unwrap();
+    }
+}
+
+/// The source starts outside the patch. Its final half, v=2(1-t)^2,
+/// is entirely inside, including after reversal. A spatial control change
+/// in the interior must still invalidate the parameterized identity.
+#[test]
+fn trimmed_affine_graph_can_start_outside_its_patch_before_restriction() {
+    let surface = identity_patch();
+    let (uv, curve) = graph([2, 0, 0]);
+    let trim = uv
+        .restrict_source(
+            hypercurve::CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap(),
+        )
+        .unwrap();
+    let range = ParameterRange::new(q(1, 2).into(), Real::one().into()).unwrap();
+    let twisted = Curve3::rational_bezier(
+        vec![
+            p(0.into(), 2.into(), 2.into()),
+            p(q(1, 2), 0.into(), (-1).into()),
+            p(1.into(), 0.into(), 0.into()),
+        ],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    for path in [trim.clone(), trim.reversed().unwrap()] {
+        graph_agreement(
+            &surface,
+            &curve,
+            path.clone(),
+            range.clone(),
+            ParameterCorrespondence::identity(),
+        )
+        .unwrap();
+        assert_eq!(
+            graph_agreement(
+                &surface,
+                &twisted,
+                path,
+                range.clone(),
+                ParameterCorrespondence::identity()
+            ),
+            Err(BuildError::EdgeUseSupportMismatch)
+        );
+    }
+}
+
+/// The native pcurve starts at spatial parameter 1/2, and the retained use
+/// starts at 3/4. Its source proof needs the corresponding subcurve of the
+/// spatial Bézier before the patch-domain check on the smaller UV interval.
+#[test]
+fn restricted_graph_allows_a_proper_affine_edge_interval() {
+    let surface = identity_patch();
+    let (_, curve) = graph([8, 0, 0]);
+    let uv = hypercurve::Curve2::from(
+        hypercurve::RationalBezier2::try_new(
+            vec![
+                hypercurve::Point2::new(q(1, 2), 2.into()),
+                hypercurve::Point2::new(q(3, 4), 0.into()),
+                hypercurve::Point2::from_values(1, 0),
+            ],
+            vec![Real::one(); 3],
+        )
+        .unwrap(),
+    );
+    let trim = uv
+        .restrict_source(
+            hypercurve::CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap(),
+        )
+        .unwrap();
+    let range = ParameterRange::new(q(3, 4).into(), Real::one().into()).unwrap();
+    for path in [trim.clone(), trim.reversed().unwrap()] {
+        graph_agreement(
+            &surface,
+            &curve,
+            path,
+            range.clone(),
+            ParameterCorrespondence::affine(q(1, 2), q(1, 2)).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+/// A NURBS chart can have different nonunit knot ranges on each axis.
+/// The quadratic peaks at 12 or 14 with both endpoints on the lower side 10.
+#[test]
+fn rational_graph_uses_the_authored_nurbs_chart() {
+    let knots = |a: i64, b: i64| vec![a.into(), a.into(), b.into(), b.into()];
+    let surface = Surface::nurbs(
+        1,
+        1,
+        [10, 12]
+            .map(|v| [2, 6].map(|u| p(u.into(), v.into(), 0.into())).to_vec())
+            .to_vec(),
+        vec![vec![Real::one(); 2]; 2],
+        knots(2, 6),
+        knots(10, 12),
+    )
+    .unwrap();
+    let curve_knots = vec![2.into(), 2.into(), 2.into(), 6.into(), 6.into(), 6.into()];
+    for (middle, valid) in [(14, true), (18, false)] {
+        let controls = [(2, 10), (4, middle), (6, 10)];
+        let uv = hypercurve::Curve2::try_nurbs(
+            2,
+            controls
+                .map(|(u, v)| hypercurve::Point2::from_values(u, v))
+                .to_vec(),
+            vec![Real::one(); 3],
+            curve_knots.clone(),
+        )
+        .unwrap();
+        let curve = Curve3::nurbs(
+            2,
+            controls
+                .map(|(u, v)| p(u.into(), v.into(), 0.into()))
+                .to_vec(),
+            vec![Real::one(); 3],
+            curve_knots.clone(),
+        )
+        .unwrap();
+        let outcome = graph_agreement(
+            &surface,
+            &curve,
+            uv,
+            curve.domain().clone(),
+            ParameterCorrespondence::identity(),
+        );
+        if valid {
+            outcome.unwrap();
+        } else {
+            assert_eq!(
+                outcome,
+                Err(BuildError::Geometry(
+                    GeometryError::SurfaceParameterOutsideDomain
+                ))
+            );
+        }
+    }
+}
+
+/// On S(u,v)=(u,v,uv), the last half of (t,2(1-t)^2) is in the patch.
+/// The spatial quartic controls are the degree-elevated Bernstein forms
+/// of t, 2(1-t)^2 and 2t(1-t)^2.
+#[test]
+fn restricted_bilinear_graph_keeps_its_nonplanar_support() {
+    let patch = Surface::rational_bezier(
+        [0, 1]
+            .map(|v| {
+                [0, 1]
+                    .map(|u| p(u.into(), v.into(), (u * v).into()))
+                    .to_vec()
+            })
+            .to_vec(),
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    let (uv, _) = graph([2, 0, 0]);
+    let curve = Curve3::rational_bezier(
+        vec![
+            p(0.into(), 2.into(), 0.into()),
+            p(q(1, 4), 1.into(), q(1, 2)),
+            p(q(1, 2), q(1, 3), q(1, 3)),
+            p(q(3, 4), 0.into(), 0.into()),
+            p(1.into(), 0.into(), 0.into()),
+        ],
+        vec![Real::one(); 5],
+    )
+    .unwrap();
+    let trim = uv
+        .restrict_source(
+            hypercurve::CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap(),
+        )
+        .unwrap();
+    let range = ParameterRange::new(q(1, 2).into(), Real::one().into()).unwrap();
+    for path in [trim.clone(), trim.reversed().unwrap()] {
+        graph_agreement(
+            &patch,
+            &curve,
+            path,
+            range.clone(),
+            ParameterCorrespondence::identity(),
+        )
+        .unwrap();
+    }
+}

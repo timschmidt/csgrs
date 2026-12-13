@@ -57663,13 +57663,81 @@ tensor-section and tensor-image-validation targets. The four I/O tests, five doc
 passed. Workspace formatting and warning-denied all-feature HyperBREP Clippy
 passed for the library and tests.
 
+## Retained tensor charts, edge images and resource failures (13 December 2026)
+
+On `25ec963b0`, a tensor lift rejected the quadratic `v = 4u(1-u)` on the
+unit patch because its control hull reached two. Edge validation accepted
+`v = 8u(1-u)` even though the curve reached two between its endpoints.
+This review covers P5, P6, P17, P35 and P37 at the planar containment,
+spatial curve and model admission layers.
+
+- Reviewed `crates/hyperbrep/src/topology/validation/image.rs` and
+  `crates/hyperbrep/src/geometry/tensor_image.rs`. The native tensor lift and
+  rational graph edge validation share the closed-chart check in
+  `crates/hyperbrep/src/geometry/plane_tensor.rs`. A spatial identity proved
+  on the authored source can serve its restriction. The chart check applies
+  to the UV interval actually retained, in either direction. An affine patch
+  can use its parameter plane to prove the identity on a proper spatial trim.
+  Unmapped polynomial branches retain their projection-event proof.
+- Reviewed `crates/hyperbrep/tests/tensor_image_validation.rs`. The tests
+  separate boundary tangency, interior escape, and an in-chart trim whose
+  source starts outside. They cover the nonplanar patch `S(u,v) = (u,v,uv)`,
+  a proper affine edge interval, and a NURBS chart with knot ranges
+  `[2,6] × [10,12]`. A separate fixture perturbs the spatial graph by a
+  polynomial that vanishes at both retained endpoints. The contained tangent
+  lift survives native replay.
+- Reviewed `crates/hyperbrep/src/topology/validation/analytic_image.rs` and
+  `crates/hyperbrep/src/topology/validation/image/tests.rs`. On the extrusion
+  `S(u,v) = (u,0,v)`, the diagonal `(t,2t)` failed its whole-line proof.
+  Both chart coordinates can vary on an extruded line profile. The negative
+  fixture bends the profile while preserving both spatial endpoints.
+- Reviewed `crates/hyperbrep/tests/region_extrusion.rs`. The downstream
+  stroke fixture checks plane and cylinder families, opposite paired edge
+  uses and exact measures through native reload. The even-odd fixture probes
+  both sides of a hole wall, removes and restores the island, and consumes
+  the resulting empty operand. The budget case checks a fresh extrusion
+  after a denied refinement.
+- Tensor coordinate recovery now propagates the solver's work refusal when
+  projecting critical events. Eliminating the second coordinate from
+  `y²-x` and `2y` under zero work previously returned an empty proposal.
+  The regression checks the inner solver status and the enclosing receipt,
+  then retries and verifies a nonconstant linear resultant with zero constant.
+- In `crates/hypercurve/src/curve_box_containment.rs`, a denied bound could
+  give way to an endpoint escape. The regressions in
+  `crates/hypercurve/tests/curve_box_containment.rs` exercise warmed bounds,
+  curves and paths under both policies, and a fresh rational cubic with
+  height `3t(1-t²)`. Its endpoints lie in the test box and its interior
+  maximum exceeds one. A fresh budget recovers an exact escape witness.
+
+All 401 all-feature HyperBREP library tests and 44 integration tests across
+edge images, plane sections, prisms, region extrusion, selected patches,
+splines and tensor-image validation passed. The earlier tensor run passed
+83 tests across eight integration targets, including the fresh-process
+nonlinear solid recut. All 12 Hypercurve containment tests passed on native
+and 32-bit WASI. The nine tensor-image integration tests and the two new
+library regressions also passed on WASI. Four I/O tests and five HyperBREP
+doctests passed.
+
+Warning-denied private Rustdoc built for both libraries. Of 73 named items
+emitted from the spatial tensor-image and two edge-image validation modules,
+69 have attached prose. The other four are derived `clone` and `fmt` methods.
+Workspace formatting, warning-denied Clippy on the affected libraries and
+tests, and all 19 audit-script checks passed.
+
+Private Rustdoc HTML and JSON for the tensor-image and region-extrusion test
+targets cover 17 emitted named items, all with attached prose. Their expanded
+test harnesses register nine and four tests respectively. The ledger now
+mentions 2,690 of 3,205 tracked Rust paths by exact path, leaving 515 without
+a reference. This inventory includes partial and historical reviews.
+
 ## Next work
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
-Check ownership of UV-domain validation for affine lifts, rational graph
-rulings and bilinear inverse pcurves, including restrictions of branches that
-leave the patch outside the retained interval. Trace denied polynomial identity
-proofs through the section-image fallback.
+Check nontranslation ruled graphs on a proper spatial trim when evaluating
+the complete authored source would leave the patch. Trace diagnostic
+precedence across tensor parameter recovery and numeric refusals in bounded
+radical candidate generation. Trace denied polynomial identity proofs through
+the section-image fallback.
 Check how axis-factor fallback transports the multiplicity
 of a repeated vertical component when using a scalar chord. Follow
 resource refusals across the individual fragment attempts in the general

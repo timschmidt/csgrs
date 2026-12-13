@@ -1,13 +1,19 @@
+//! Extrusion of planar stroke and even-odd regions. The fixtures check exact
+//! surface families, measures, directed edge incidence and material ownership
+//! through native reload and Boolean composition.
+
 use hyperbrep::*;
 use hypercurve::{
     Contour2, Curve2, CurveCertainty, CurveFamily2, CurvePath2, CurveRegion2, FillRule, LineSeg2,
     OffsetCap, OffsetCornerStyle2, Point2 as CurvePoint2, Segment2,
 };
 
+/// Construct an exact rational probe coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require the difference of two exact measures to reduce to rational zero.
 fn equal(actual: Real, expected: Real) {
     assert!(
         (actual - expected)
@@ -17,6 +23,7 @@ fn equal(actual: Real, expected: Real) {
     );
 }
 
+/// Validate a fresh model from native JSON and require byte-identical reserialization.
 fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -27,6 +34,8 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Check aggregate volume and surface area across the entire model. Every
+/// edge must have exactly two uses with opposite traversal.
 fn measures(model: &Model, volume: Real, area: Real) {
     equal(
         model.solids().map(|solid| solid.volume().unwrap()).sum(),
@@ -40,6 +49,7 @@ fn measures(model: &Model, volume: Real, area: Real) {
     }
 }
 
+/// Stroke a length-five segment at radius one with the specified caps and traversal.
 fn stroke(cap: OffsetCap, reverse: bool) -> CurveRegion2 {
     let mut points = [
         CurvePoint2::from_values(0, 0),
@@ -57,6 +67,8 @@ fn stroke(cap: OffsetCap, reverse: bool) -> CurveRegion2 {
     CurveRegion2::stroke_path(&path, Real::one(), &OffsetCornerStyle2::Round, cap).unwrap()
 }
 
+/// At height three the rounded stroke has volume 30 + 3π and surface area
+/// 50 + 8π. Verify its cylindrical sides and the planar ends of the butt-cap case.
 #[test]
 fn normalized_strokes_keep_native_circle_surfaces_and_exact_measures() {
     for cap in [OffsetCap::Butt, OffsetCap::Round] {
@@ -104,6 +116,7 @@ fn normalized_strokes_keep_native_circle_surfaces_and_exact_measures() {
     }
 }
 
+/// Close four axis-aligned segments on the given corners in either orientation.
 fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32, reverse: bool) -> Contour2 {
     let mut points = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
     if reverse {
@@ -127,6 +140,8 @@ fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32, reverse: bool) -> Contour2 {
     .unwrap()
 }
 
+/// Classify a mid-height probe across all solids, giving an interior hit
+/// precedence over a boundary hit on another solid.
 fn classify(model: &Model, x: Real, y: Real) -> SolidPointLocation {
     let point = Point3::new(x, y, q(3, 2));
     let mut result = SolidPointLocation::Outside;
@@ -140,6 +155,9 @@ fn classify(model: &Model, x: Real, y: Real) -> SolidPointLocation {
     result
 }
 
+/// Three nested contours and a separate rectangle give three solids. Check
+/// both sides of their walls, then remove the island, restore it and cancel
+/// the result against the starting bodies.
 #[test]
 fn winding_owned_holes_islands_and_components_survive_replay_and_composition() {
     for reverse in [false, true] {
@@ -207,6 +225,8 @@ fn winding_owned_holes_islands_and_components_survive_replay_and_composition() {
     }
 }
 
+/// Valid heights produce a canonical empty operand with the Boolean identities.
+/// Equal and reversed height bounds fail on empty and filled profiles alike.
 #[test]
 fn empty_material_is_composable_and_does_not_hide_invalid_heights() {
     let empty_region = CurveRegion2::empty();
@@ -240,6 +260,8 @@ fn empty_material_is_composable_and_does_not_hide_invalid_heights() {
     );
 }
 
+/// A nested extrusion preserves the caller's terminal certainty and denied
+/// refinement receipt. A fresh budget recovers the exact round-capped solid.
 #[test]
 fn extrusion_restores_ambient_receipts_and_cannot_refund_exhausted_work() {
     let region = stroke(OffsetCap::Round, false);

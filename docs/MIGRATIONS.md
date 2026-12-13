@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep tensor edge domains and elimination errors (2026-12-13)
+
+When constructing a rational Bézier tensor image or validating a rational
+graph edge on a bounded patch, the entire retained UV curve must stay in
+the closed chart.
+An archive with an edge that leaves the patch between its endpoints can now
+fail validation on reload. Trim the pcurve and its corresponding edge to the
+intended in-chart interval. A control hull may cross the boundary when exact
+extrema prove containment. Edge validation on NURBS patches uses the active
+knot ranges on each axis.
+
+Exhaustive matches on `GeometryError` need an arm for
+`PolynomialResultant(status)`. A denied elimination during tensor-image
+coordinate recovery carries `CurveIntersectionResultantStatus::BudgetExhausted`.
+The caller can retry under a fresh work budget. Hypercurve box-containment
+queries likewise propagate a denied work receipt even if another candidate
+could show an escape.
+
 ## Hyperbrep boundary incidence and incomplete wire intersections (2026-12-13)
 
 A spatial face cut can return the original geometry error when it cannot

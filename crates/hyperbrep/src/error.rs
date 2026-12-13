@@ -24,6 +24,11 @@ pub enum GeometryError {
         /// The solver status for the failed decomposition, including its domain or resource limit.
         hypersolve::bivariate_topology::BivariateTopologyError,
     ),
+    /// Polynomial elimination stopped while seeking a represented coordinate candidate.
+    PolynomialResultant(
+        /// The original solver status, including a refused algebraic promotion.
+        hypersolve::CurveIntersectionResultantStatus,
+    ),
     /// A parameter domain or restriction failed its chart requirements.
     /// For example, a finite trim needs strictly increasing endpoints within
     /// its source domain. A singleton interval has zero width.
@@ -178,6 +183,9 @@ impl GeometryError {
     pub(crate) fn is_resource_failure(&self) -> bool {
         match self {
             GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            | GeometryError::PolynomialResultant(
+                hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
+            )
             | GeometryError::PolynomialTopology(
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
             ) => true,
@@ -232,6 +240,9 @@ impl fmt::Display for GeometryError {
                     formatter,
                     "polynomial topology reconstruction failed: {status:?}"
                 )
+            }
+            Self::PolynomialResultant(status) => {
+                write!(formatter, "polynomial elimination failed: {status:?}")
             }
             Self::InvalidParameterDomain => formatter.write_str("invalid parameter domain"),
             Self::ParameterOutsideDomain => {

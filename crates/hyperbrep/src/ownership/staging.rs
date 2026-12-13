@@ -168,6 +168,8 @@ impl ModelBuilder {
     ///
     /// This uses the same strict validator as face construction, including the
     /// directed endpoint correspondence and the supported whole-curve proof.
+    /// A rational graph on a bounded tensor patch must stay in the native UV
+    /// chart throughout the retained interval, including at interior extrema.
     /// `Ok(())` certifies image agreement on this edge's trim interval; it does
     /// not certify a wire, face, shell, source fidelity or imported topology.
     /// Unsupported combinations and undecided predicates remain typed errors.

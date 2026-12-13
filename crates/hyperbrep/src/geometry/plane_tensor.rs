@@ -392,6 +392,40 @@ impl Surface {
         Ok(true)
     }
 
+    /// Certify a complete pcurve in a tensor’s closed native parameter rectangle.
+    /// A conservative hull crossing a side requires an actual curve-member
+    /// witness or an exact containment proof. Propagate undecided predicates.
+    pub(crate) fn validate_tensor_pcurve_domain(&self, pcurve: &Curve2) -> GeometryResult<()> {
+        let (SurfaceParameterDomain::Closed(u), SurfaceParameterDomain::Closed(v)) =
+            (self.domain().u(), self.domain().v())
+        else {
+            return Err(GeometryError::UnsupportedImageSurface);
+        };
+        let chart = hypercurve::Aabb2::new_unchecked(
+            CurvePoint2::new(
+                u.represented_start()?.clone(),
+                v.represented_start()?.clone(),
+            ),
+            CurvePoint2::new(u.represented_end()?.clone(), v.represented_end()?.clone()),
+        );
+        match pcurve.box_containment(&chart) {
+            Ok(hypercurve::CurveBoxContainment2::Contained) => Ok(()),
+            Ok(hypercurve::CurveBoxContainment2::Escapes(_)) => {
+                Err(GeometryError::SurfaceParameterOutsideDomain)
+            }
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::Unsupported
+                    && self.kind() == SurfaceKind::RationalBezier
+                    && let Some(branch) = pcurve.polynomial_branch()
+                    && branch.image_transform().is_none()
+                    && branch.rational_maps().is_empty() =>
+            {
+                self.validate_native_tensor_branch(pcurve, branch)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Check an unmapped graph whose native parameter is its first UV coordinate.
     /// A containing topology rectangle proves admission immediately. Otherwise
     /// isolate the projection events of the graph equation on the unit square.
@@ -495,6 +529,30 @@ mod chart_domain_tests {
             })
             .unwrap()
         };
+        let check_edge = |uv: &Curve2, direction| {
+            // Exercise the modeling entry point, including the pcurve's
+            // correspondence with the edge in the plane and the tensor chart.
+            let spatial = spatial_image(uv);
+            let domain = spatial.domain().clone();
+            let mut builder = crate::ModelBuilder::new();
+            let a = builder
+                .vertex(spatial.point_at(domain.start()).unwrap())
+                .unwrap();
+            let b = builder
+                .vertex(spatial.point_at(domain.end()).unwrap())
+                .unwrap();
+            let source = builder.curve(spatial).unwrap();
+            let edge = builder.edge(&a, &b, &source, domain).unwrap();
+            let tensor = builder.surface(surface.clone()).unwrap();
+            let flat = builder.pcurve(Pcurve::new(uv.clone())).unwrap();
+            builder.validate_edge_image(
+                &edge,
+                direction,
+                &flat,
+                crate::ParameterCorrespondence::identity(),
+                &tensor,
+            )
+        };
         let half = (Real::one() / Real::from(2)).unwrap();
         let quarter = (Real::one() / Real::from(4)).unwrap();
         // The quadratics k u(1-u) peak at u=1/2. The quartic 12u(1-u)^3
@@ -531,28 +589,16 @@ mod chart_domain_tests {
                     Err(GeometryError::SurfaceParameterOutsideDomain)
                 ));
             }
-            // Exercise the modeling entry point, including the pcurve's
-            // correspondence with the edge in the plane and the tensor chart.
-            let spatial = spatial_image(uv);
-            let domain = spatial.domain().clone();
-            let mut builder = crate::ModelBuilder::new();
-            let a = builder
-                .vertex(spatial.point_at(domain.start()).unwrap())
-                .unwrap();
-            let b = builder
-                .vertex(spatial.point_at(domain.end()).unwrap())
-                .unwrap();
-            let source = builder.curve(spatial).unwrap();
-            let edge = builder.edge(&a, &b, &source, domain).unwrap();
-            let tensor = builder.surface(surface.clone()).unwrap();
-            let flat = builder.pcurve(Pcurve::new(uv.clone())).unwrap();
-            let result = builder.validate_edge_image(
-                &edge,
-                crate::Direction::Forward,
-                &flat,
-                crate::ParameterCorrespondence::identity(),
-                &tensor,
-            );
+            let result = check_edge(uv, crate::Direction::Forward);
+            let lift = Curve3::tensor_image(surface.clone(), uv.clone());
+            if inside {
+                lift.unwrap();
+            } else {
+                assert_eq!(
+                    lift.unwrap_err(),
+                    GeometryError::SurfaceParameterOutsideDomain
+                );
+            }
             if inside {
                 result.unwrap();
             } else {
@@ -567,7 +613,11 @@ mod chart_domain_tests {
             // lie in the patch, including when their traversal is reversed.
             let lower = (Real::from(15) / Real::from(16)).unwrap();
             let trim = uv.subcurve(lower.into(), Real::one().into()).unwrap();
-            for path in [trim.clone(), trim.reversed().unwrap()] {
+            for (path, direction) in [
+                (trim.clone(), crate::Direction::Forward),
+                (trim.reversed().unwrap(), crate::Direction::Reversed),
+            ] {
+                check_edge(&path, direction).unwrap();
                 assert!(
                     surface
                         .certifies_polynomial_section_image(

@@ -1,6 +1,8 @@
 //! Independent adversarial controls for the complete image dispatch.
 use super::*;
 
+/// Stage a full circle with the supplied radial frame and a horizontal angular
+/// pcurve. Independently check the endpoint disagrees with the analytic surface.
 fn circle_image(
     surface: Surface,
     center: Point3,
@@ -65,6 +67,7 @@ fn circle_image(
     )
 }
 
+/// Require the cylinder image proof to reject an opposite radial direction and a tilted circle.
 #[test]
 fn cylinder_image_rejects_wrong_radial_phase_and_tilted_plane() {
     let surface = Surface::cylinder(
@@ -86,6 +89,7 @@ fn cylinder_image_rejects_wrong_radial_phase_and_tilted_plane() {
     );
 }
 
+/// Require the sphere image proof to reject an opposite radial direction and a tilted circle.
 #[test]
 fn sphere_image_rejects_wrong_radial_phase_and_tilted_plane() {
     let surface = Surface::sphere(
@@ -107,6 +111,7 @@ fn sphere_image_rejects_wrong_radial_phase_and_tilted_plane() {
     );
 }
 
+/// Require the cone image proof to reject an opposite radial direction and a tilted circle.
 #[test]
 fn cone_image_rejects_wrong_radial_phase_and_tilted_plane() {
     let surface = Surface::cone(
@@ -132,4 +137,50 @@ fn cone_image_rejects_wrong_radial_phase_and_tilted_plane() {
             Err(BuildError::EdgeUseSupportMismatch)
         ]
     );
+}
+
+/// On a line-profile extrusion the UV line (t,2t) traces a spatial
+/// segment. A curved profile with the same endpoints bends that image.
+#[test]
+fn diagonal_line_on_an_affine_extrusion_preserves_endpoint_agreement() {
+    let a = Point3::origin();
+    let b = Point3::new(1.into(), 0.into(), 0.into());
+    let end = Point3::new(1.into(), 0.into(), 2.into());
+    let mut builder = crate::ModelBuilder::new();
+    let curve = Curve3::line(a.clone(), end.clone()).unwrap();
+    let domain = curve.domain().clone();
+    let va = builder.vertex(a.clone().into()).unwrap();
+    let vb = builder.vertex(end.into()).unwrap();
+    let c = builder.curve(curve).unwrap();
+    let edge = builder.edge(&va, &vb, &c, domain).unwrap();
+    let line = LineSeg2::try_new(
+        CurvePoint2::from_values(0, 0),
+        CurvePoint2::from_values(1, 2),
+    )
+    .unwrap();
+    let uv = builder.pcurve(Pcurve::new(line.into())).unwrap();
+    let straight = Curve3::line(a.clone(), b.clone()).unwrap();
+    let bent = Curve3::rational_bezier(
+        vec![a, Point3::new(0.into(), 1.into(), 0.into()), b],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    for (profile, expected) in [
+        (bent, Err(BuildError::EdgeUseSupportMismatch)),
+        (straight, Ok(())),
+    ] {
+        let surface = builder
+            .surface(Surface::extrusion(profile, Vector3::z()).unwrap())
+            .unwrap();
+        assert_eq!(
+            builder.validate_edge_image(
+                &edge,
+                Direction::Forward,
+                &uv,
+                ParameterCorrespondence::identity(),
+                &surface
+            ),
+            expected
+        );
+    }
 }

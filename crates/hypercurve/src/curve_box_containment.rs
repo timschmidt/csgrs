@@ -126,9 +126,9 @@ impl CurvePath2 {
     /// Analytic parallels and implicit-polynomial carriers contribute only
     /// their endpoints. When such a curve's enclosure crosses
     /// the box and no candidate escapes, the query reports a typed blocker. A
-    /// definite escape on any curve takes precedence over a blocker on
-    /// another; the witness is the first escape in path order. Invalid curve
-    /// state is reported at once.
+    /// definite escape takes precedence over an ordinary undecided predicate
+    /// on another curve. The first escape in path order supplies the witness.
+    /// Resource refusals and invalid curve state stop the search.
     ///
     /// Decisions follow the principal predicate policy, so the query composes
     /// with [`crate::evaluate_under`] and [`crate::evaluate_with_budget`].
@@ -139,7 +139,9 @@ impl CurvePath2 {
             match curve_box_escape(curve, index, envelope, &policy) {
                 Ok(Some(escape)) => return Ok(CurveBoxContainment2::Escapes(escape)),
                 Ok(None) => {}
-                Err(error @ ExactCurveError::Blocked(_)) => {
+                Err(error @ ExactCurveError::Blocked(blocked))
+                    if !blocked.reason().is_resource_failure() =>
+                {
                     blocker.get_or_insert(error);
                 }
                 Err(error) => return Err(error),
@@ -264,10 +266,20 @@ impl EscapeSearch<'_> {
                         }));
                     }
                 }
-                Classification::Uncertain(reason) => self.undecide(reason),
+                Classification::Uncertain(reason) => self.candidate_blocker(reason)?,
             }
         }
         Ok(None)
+    }
+
+    /// Propagate a denied resource from a candidate before inspecting another
+    /// witness. Ordinary predicate blockers leave other sides available.
+    fn candidate_blocker(&mut self, reason: UncertaintyReason) -> crate::CurveResult<()> {
+        if reason.is_resource_failure() {
+            return Err(crate::CurveError::UncertainFiniteCurveProjection { reason });
+        }
+        self.undecide(reason);
+        Ok(())
     }
 
     /// Keep the earliest unresolved candidate or unsupported interior in search order.
@@ -290,14 +302,23 @@ fn curve_box_escape(
         policy,
         undecided: None,
     };
+    let finish = |result| {
+        ExactCurveError::decided_for(
+            CurveOperation2::Classification,
+            curve.family(),
+            crate::policy::classification_after_work(result),
+        )
+    };
     // An undecided enclosure leaves every side to the exact candidates.
     let open = match curve.bounds() {
         Ok(bounds) => search.open_sides(bounds, &[true; 4]),
-        Err(ExactCurveError::Blocked(_)) => [true; 4],
+        Err(ExactCurveError::Blocked(blocked)) if !blocked.reason().is_resource_failure() => {
+            [true; 4]
+        }
         Err(error) => return Err(error),
     };
     if !open.contains(&true) {
-        return Ok(None);
+        return finish(Classification::Decided(None));
     }
     let escape = match curve.geometry() {
         Some(geometry) => {
@@ -305,7 +326,7 @@ fn curve_box_escape(
                 .test(geometry.start(), &open)
                 .or_else(|| search.test(geometry.end(), &open))
             {
-                return Ok(Some(escape));
+                return finish(Classification::Decided(Some(escape)));
             }
             match geometry {
                 CurveGeometry2::Line(_) => None,
@@ -377,15 +398,10 @@ fn curve_box_escape(
             escape
         }
     };
-    match (escape, search.undecided) {
-        (Some(escape), _) => Ok(Some(escape)),
-        (None, Some(reason)) => Err(ExactCurveError::blocked(
-            CurveOperation2::Classification,
-            curve.family(),
-            reason,
-        )),
-        (None, None) => Ok(None),
-    }
+    finish(match (escape, search.undecided) {
+        (None, Some(reason)) => Classification::Uncertain(reason),
+        (escape, _) => Classification::Decided(escape),
+    })
 }
 
 /// Tests the cardinal points that lie in the arc's sweep; the endpoints were
@@ -418,7 +434,7 @@ fn arc_escape(
                 }
             }
             Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => search.undecide(reason),
+            Classification::Uncertain(reason) => search.candidate_blocker(reason)?,
         }
     }
     Ok(None)
@@ -438,6 +454,9 @@ fn fragments_escape(
         let open = if fragments.len() > 1 {
             match span_bounds(span) {
                 Classification::Decided(bounds) => search.open_sides(&bounds, open),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(crate::CurveError::UncertainFiniteCurveProjection { reason });
+                }
                 Classification::Uncertain(_) => *open,
             }
         } else {
@@ -467,7 +486,7 @@ fn fragments_escape(
                         }
                     }
                 }
-                Classification::Uncertain(reason) => search.undecide(reason),
+                Classification::Uncertain(reason) => search.candidate_blocker(reason)?,
             }
         }
     }
@@ -535,7 +554,7 @@ fn retained_fragment_escape(
                     }
                 }
             }
-            Classification::Uncertain(reason) => search.undecide(reason),
+            Classification::Uncertain(reason) => search.candidate_blocker(reason)?,
         }
     }
     Ok(None)

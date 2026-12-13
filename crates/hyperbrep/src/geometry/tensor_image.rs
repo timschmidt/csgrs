@@ -25,11 +25,16 @@ pub struct TensorCurveGeometry<'a> {
     pub source_offset: &'a Real,
 }
 
+/// Retained composition of a finite UV source with a rational Bézier tensor.
 #[derive(Clone, Debug)]
 pub(crate) struct TensorCurve3 {
+    /// Bounded positive-weight patch that owns the UV chart.
     pub(crate) surface: Surface,
+    /// Selected planar curve in that chart, including its directed trim.
     pub(crate) source: Curve2,
+    /// Nonzero coefficient of the spatial parameter in the source chart.
     pub(crate) source_scale: Real,
+    /// Source parameter at spatial parameter zero.
     pub(crate) source_offset: Real,
 }
 
@@ -37,10 +42,12 @@ impl Curve3 {
     /// Lifts an exact UV curve through a positive-weight rational Bézier
     /// tensor without fitting or materializing it.
     ///
-    /// The source must lie in the tensor's closed unit chart; its complete
-    /// exact bounds are checked. Represented endpoint intervals use the unit
-    /// spatial chart; selected intervals retain the source chart. Injectivity
-    /// of the tensor and simplicity of the image are not claimed here.
+    /// The complete UV curve must lie in the closed unit square. An enclosing
+    /// box suffices when it fits. Otherwise, exact tests of the selected
+    /// image can prove containment or escape, or return a typed blocker.
+    /// Represented endpoint intervals use the unit spatial chart. Selected
+    /// intervals retain their source parameters up to traversal sign.
+    /// The patch may be noninjective and the lifted curve may self-intersect.
     pub fn tensor_image(surface: Surface, source: Curve2) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let (start, end) = source.parameter_endpoints();
@@ -66,6 +73,7 @@ impl Curve3 {
         })
     }
 
+    /// Validate the chart, source endpoints and affine parameter map before storing the image.
     pub(crate) fn from_tensor_image(image: TensorCurve3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             if !matches!(
@@ -82,18 +90,7 @@ impl Curve3 {
             {
                 return Err(GeometryError::InvalidParameterDomain);
             }
-            // The whole source, not just its endpoints, must lie in the chart.
-            let bounds = image.source.bounds()?;
-            for (value, limit, order) in [
-                (bounds.min_x(), Real::zero(), Ordering::Less),
-                (bounds.min_y(), Real::zero(), Ordering::Less),
-                (bounds.max_x(), Real::one(), Ordering::Greater),
-                (bounds.max_y(), Real::one(), Ordering::Greater),
-            ] {
-                if decided_order(compare_reals(value, &limit, crate::STRICT_PREDICATES))? == order {
-                    return Err(GeometryError::SurfaceParameterOutsideDomain);
-                }
-            }
+            image.surface.validate_tensor_pcurve_domain(&image.source)?;
             let (start, end) = image.source.parameter_endpoints();
             image.source.point_at(start)?;
             image.source.point_at(end)?;
@@ -168,10 +165,13 @@ impl Curve3 {
 }
 
 impl TensorCurve3 {
+    /// Apply the retained affine map to a represented spatial parameter.
     pub(super) fn parameter(&self, s: &Real) -> Real {
         &self.source_offset + &self.source_scale * s
     }
 
+    /// Invert the nonzero affine source map on the exact UV domain, preserving
+    /// selected endpoints and ordering the spatial limits increasingly.
     pub(super) fn spatial_domain(&self) -> GeometryResult<ParameterRange> {
         let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;
         let offset = -&self.source_offset * &inverse;
@@ -184,6 +184,8 @@ impl TensorCurve3 {
         ParameterRange::new(start, end)
     }
 
+    /// Evaluate represented UV coordinates or certify scalar candidates for a
+    /// selected polynomial point, then evaluate the patch in its native chart.
     pub(super) fn point_at(&self, s: &Real) -> GeometryResult<Point3> {
         let uv = match represented_curve_point(&self.source, &self.parameter(s)) {
             Ok(uv) => uv,
@@ -200,10 +202,8 @@ impl TensorCurve3 {
     /// coordinate has a scalar view (or is proved equal to a patch-boundary
     /// value 0 or 1, or to an exact root candidate of the projection-event
     /// resultant) and the other is a root of the source's
-    /// defining polynomial at that value that is rational, or a root of the
-    /// remaining linear or quadratic factor after exact rational deflation.
-    /// Rational candidates come from a bounded exact rational-root search;
-    /// radical candidates from the exact quadratic formula. Each candidate is
+    /// defining polynomial at that value. The bounded factor search proposes
+    /// rational values and supported linear through quartic radical roots. Each candidate is
     /// accepted only after an exact comparison with the selected coordinate;
     /// other coordinates return `None` and stay unmaterialized.
     fn certified_rational_uv(&self, t: &Real) -> GeometryResult<Option<CurvePoint2>> {
@@ -226,6 +226,8 @@ impl TensorCurve3 {
             .evaluate_real(&Point2::new(uv.x().clone(), uv.y().clone()))
     }
 
+    /// Use the unmapped polynomial support to certify a scalar view of a selected
+    /// UV point. A mapped branch or another source family declines this proof.
     fn certified_scalar_uv(
         &self,
         selected: &hypercurve::CurvePoint2,
@@ -284,7 +286,7 @@ pub(crate) fn certified_scalar_point(
                 Some(value) => value,
                 None => {
                     let mut candidates = vec![Real::zero(), Real::one()];
-                    if let Some(events) = event_polynomial(defining, known) {
+                    if let Some(events) = event_polynomial(defining, known)? {
                         candidates.extend(exact_root_candidates(events)?);
                     }
                     let Some(value) = certify(&selected_known, candidates)? else {
@@ -370,6 +372,8 @@ impl TensorCurve3 {
         }
     }
 
+    /// Retain the corresponding source subrange and rebase the spatial trim
+    /// to the unit interval. The signed scale preserves the chosen traversal.
     pub(super) fn restricted(&self, start: &Real, end: &Real) -> GeometryResult<Curve3> {
         let source_start = self.parameter(start);
         let source_end = self.parameter(end);
@@ -393,6 +397,8 @@ impl TensorCurve3 {
         })
     }
 
+    /// Restrict the UV source to the mapped spatial interval while retaining
+    /// the original spatial chart, including non-scalar endpoints.
     pub(super) fn restricted_to(&self, range: &ParameterRange) -> GeometryResult<Self> {
         let source_range = range.affine_image(&self.source_scale, &self.source_offset)?;
         let domain = self.source.parameter_domain();
@@ -438,8 +444,9 @@ impl TensorCurve3 {
         })
     }
 
-    /// Complete coefficient/source identity, including a proved unit-U chart
-    /// reflection and the source's own reversal parameter transport.
+    /// Compare source parameterizations independently of their retained intervals.
+    /// Recognizes a proved unit-U chart reflection and the source's own
+    /// reversal map. Callers comparing trimmed curves must also check the domains.
     pub(crate) fn parameterization_equals(&self, other: &Self) -> GeometryResult<bool> {
         let equal = |a: &Real, b: &Real| -> GeometryResult<bool> {
             Ok(decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))? == Ordering::Equal)
@@ -501,7 +508,8 @@ impl TensorCurve3 {
 }
 
 impl Surface {
-    /// Exact equality of two rational Bézier tensor definitions.
+    /// Recognize shared surface storage or equal rational Bézier control nets
+    /// with the same weights and chart.
     pub(crate) fn has_same_tensor_definition(&self, other: &Self) -> GeometryResult<bool> {
         if Arc::ptr_eq(&self.data, &other.data) {
             return Ok(true);
@@ -509,6 +517,8 @@ impl Surface {
         self.tensor_definition_matches(other, false)
     }
 
+    /// Compare both rational tensor control nets and their weights in strict
+    /// order. Reflection pairs opposite columns in each row.
     fn tensor_definition_matches(&self, other: &Self, reflect_u: bool) -> GeometryResult<bool> {
         let (SurfaceGeometry::RationalBezier(a), SurfaceGeometry::RationalBezier(b)) =
             (&self.data.geometry, &other.data.geometry)
@@ -772,7 +782,7 @@ fn real_cube_root(value: &Real) -> GeometryResult<Real> {
 /// `p = 0` the real root is the pure cube root `cbrt(-q)`; otherwise for
 /// `D > 0` it is Cardano's `cbrt(-q/2 + sqrt(D)) + cbrt(-q/2 - sqrt(D))`, and
 /// for `D = 0` the roots are `3q/p` and `-3q/(2p)`. Three distinct real roots
-/// (`D < 0`) have only trigonometric forms and give no candidates. Exact
+/// (`D < 0`) give no candidates from this real-radical routine. Exact
 /// comparisons decide some Cardano forms and not others; callers prove every
 /// candidate by exact comparison and skip undecided ones.
 fn cubic_roots(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
@@ -936,9 +946,14 @@ fn quartic_roots(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
 }
 
 /// The exact resultant of `F` and `dF/d(other)` eliminating the other
-/// coordinate: a polynomial in coordinate `known` vanishing at every
-/// projection event of `F`. `None` when it is not constructed.
-fn event_polynomial(defining: &hypersolve::BivariatePolynomial, known: usize) -> Option<Vec<Real>> {
+/// coordinate. Its roots propose critical projection values. Domain ends and
+/// intersections with horizontal box boundaries can contribute other events.
+/// A denied elimination propagates its solver status. An unavailable or
+/// constant resultant supplies no coordinate candidates.
+fn event_polynomial(
+    defining: &hypersolve::BivariatePolynomial,
+    known: usize,
+) -> GeometryResult<Option<Vec<Real>>> {
     use hypersolve::bivariate_arithmetic::bivariate_parameter_derivative;
     use hypersolve::curve_resultant::resultant_bivariate_polynomial_system_complete;
     use hypersolve::{
@@ -962,9 +977,17 @@ fn event_polynomial(defining: &hypersolve::BivariatePolynomial, known: usize) ->
         retained,
         CurveIntersectionResultantConfig::default(),
     );
-    (report.status == CurveIntersectionResultantStatus::Constructed
-        && report.resultant_coefficients.len() > 1)
-        .then_some(report.resultant_coefficients)
+    match report.status {
+        CurveIntersectionResultantStatus::BudgetExhausted => {
+            Err(GeometryError::PolynomialResultant(report.status))
+        }
+        CurveIntersectionResultantStatus::Constructed
+            if report.resultant_coefficients.len() > 1 =>
+        {
+            Ok(Some(report.resultant_coefficients))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The real roots of a polynomial (ascending powers) of degree one or two
@@ -1142,6 +1165,32 @@ impl TensorCurve3 {
 mod quartic_tests {
     use super::*;
 
+    /// Eliminating y from y²-x and 2y gives a nonconstant multiple of x.
+    /// A refused elimination must survive inside the enclosing budget receipt.
+    #[test]
+    fn event_projection_retains_a_denied_elimination() {
+        let graph = hypersolve::BivariatePolynomial::new(vec![
+            vec![0.into(), 0.into(), 1.into()],
+            vec![(-1).into()],
+        ]);
+        let mut inner = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| inner = Some(event_polynomial(&graph, 0)));
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        let error = GeometryError::PolynomialResultant(
+            hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
+        );
+        assert!(error.is_resource_failure());
+        assert_eq!(inner, Some(Err(error)));
+        let polynomial = event_polynomial(&graph, 0).unwrap().unwrap();
+        assert_eq!(polynomial.len(), 2);
+        assert_eq!(polynomial[0], Real::zero());
+        assert!(matches!(
+            compare_reals(&polynomial[1], &Real::zero(), crate::STRICT_PREDICATES).value(),
+            Some(Ordering::Less | Ordering::Greater)
+        ));
+    }
+
     /// The degree-six polynomial is strictly negative. Its values at both unit
     /// signs reach the signed integer minimum, outside the divisor-search bound.
     #[test]
@@ -1239,6 +1288,7 @@ mod quartic_tests {
         }
     }
 
+    /// Exact ratio used to compare a radical candidate with an independently selected root.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
@@ -1300,6 +1350,7 @@ mod quartic_tests {
     }
 
     #[test]
+    /// A denied candidate comparison stops the scan and permits a fresh retry.
     fn exhausted_candidate_comparison_must_stop_before_a_later_candidate() {
         for error in [
             GeometryError::Numeric(hyperreal::Problem::Exhausted),
@@ -1357,14 +1408,17 @@ mod quartic_tests {
 }
 
 #[cfg(test)]
+/// Native iso-curve extraction from ordinary and similarity-mapped tensor charts.
 mod iso_chart_tests {
     use super::*;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+    /// Exact ratio for the nonunit chart and control coordinates in the iso fixtures.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Build the patch (u,v,u²+2v) and the polynomial graph v=1/2 on its unit chart.
     fn fixture() -> (Surface, Curve2) {
         // S(u,v)=(u,v,u²+2v), in its exact Bernstein basis.
         let surface = Surface::rational_bezier(
@@ -1398,6 +1452,7 @@ mod iso_chart_tests {
         (surface, set.curves()[0].clone())
     }
 
+    /// Check every rational Bézier control and its unit weight against the analytic iso curve.
     fn assert_controls(curve: &Curve3, expected: Vec<Point3>) {
         let Curve3ExactData::RationalBezier {
             control_points,
@@ -1411,6 +1466,7 @@ mod iso_chart_tests {
     }
 
     #[test]
+    /// Check world controls after chart exchange, signed scaling, reversal and a further trim.
     fn swapped_scaled_iso_charts_preserve_exact_world_coefficients_and_traversal() {
         let (surface, source) = fixture();
         for (scale, offset, first, last) in [
@@ -1456,6 +1512,7 @@ mod iso_chart_tests {
     }
 
     #[test]
+    /// Recover the ordinary fixed-v quadratic and decline a rotated non-iso source.
     fn ordinary_iso_coefficients_and_non_axis_aligned_refusal_remain_distinct() {
         let (surface, source) = fixture();
         let retained = Curve3::tensor_image(surface.clone(), source.clone()).unwrap();
