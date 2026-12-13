@@ -1,4 +1,7 @@
-//! Local and global construction certificates.
+//! Validation used by the topology builder and by replay of stored models.
+//! Edge-use checks bind a spatial edge to its pcurve and surface. Wires
+//! establish chart topology, while shell and solid checks use incidence,
+//! orientation and family-specific evidence for the enclosed material.
 
 mod analytic_image;
 mod axial_shell;

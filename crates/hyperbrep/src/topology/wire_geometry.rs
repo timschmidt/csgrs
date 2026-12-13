@@ -2,8 +2,10 @@
 
 use crate::topology::*;
 
-/// Scalar fast path for the signed triangle fan. `None` asks the caller to
-/// integrate the retained boundary; it never substitutes selected coordinates.
+/// Sum origin-based scalar triple products over an oriented triangle fan.
+/// A represented fan with fewer than three vertices contributes zero. Reaching
+/// a selected point without stored coordinates asks the caller to integrate
+/// the boundary instead. Errors from consumed iterator entries propagate.
 pub(super) fn scalar_fan_six_volume<'a, E>(
     mut points: impl Iterator<Item = Result<&'a GeometricPoint3, E>>,
 ) -> Result<Option<Real>, E> {
@@ -49,8 +51,9 @@ pub(super) fn planar_wire_six_volume(
         * curve_path_signed_area(path)?)
 }
 
-/// Consecutive intervals of one source cover their union exactly once. Keep
-/// the original topology; reuse a simpler image for its region/area proofs.
+/// Join compatible consecutive restrictions in traversal order, including
+/// across the last-to-first seam. The returned sequence is for validation or
+/// measurement. The model keeps its original edge uses and their identities.
 pub(super) fn coalesce_restrictions(input: Vec<Curve2>) -> Result<Vec<Curve2>, GeometryError> {
     if !input
         .iter()
@@ -167,10 +170,12 @@ fn join_source_restrictions(
 }
 
 #[cfg(test)]
+/// Source, direction, cusp and injectivity cases for cyclic reassembly.
 mod tests {
     use super::*;
     use hypercurve::CurveParameterRange2;
 
+    /// Join a split regular parallel in both directions and keep mismatched traversals separate.
     #[test]
     fn parallel_reassembly_preserves_direction_source_and_adjacency() {
         let parallel = hypercurve::QuadraticBezier2::new(
@@ -208,6 +213,7 @@ mod tests {
         }
     }
 
+    /// Keep the two regular branches adjacent to an exact offset cusp.
     #[test]
     fn parallel_reassembly_keeps_an_interior_cusp_split() {
         let half = (Real::one() / Real::from(2)).unwrap();
@@ -240,6 +246,7 @@ mod tests {
         assert_eq!(coalesce_restrictions(parts).unwrap().len(), 2);
     }
 
+    /// Keep the split of a returning cubic whose full image lacks an injectivity certificate.
     #[test]
     fn reassembly_does_not_hide_a_source_without_injectivity_evidence() {
         let uv = |x, y| CurvePoint2::new(Real::from(x), Real::from(y));

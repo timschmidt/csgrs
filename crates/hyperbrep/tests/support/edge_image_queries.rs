@@ -2,14 +2,21 @@
 use hyperbrep::*;
 use hypercurve::{Curve2, CurveFamily2, LineSeg2, Point2 as Uv};
 
+/// Staged cylinder edge and chart data reusable across validation calls.
 pub struct PreparedImage {
+    /// Builder that owns all three keys.
     builder: ModelBuilder,
+    /// One closed circular edge covering a full turn.
     edge: EdgeKey,
+    /// Linear chart trace at zero axial height.
     pcurve: PcurveKey,
+    /// Unit cylinder used to lift the pcurve.
     surface: SurfaceKey,
+    /// Map from the pcurve parameter to the spatial angular parameter.
     correspondence: ParameterCorrespondence,
 }
 impl PreparedImage {
+    /// Validate the forward use against the staged surface and return its exact error.
     pub fn check(&self) -> Result<(), BuildError> {
         self.builder.validate_edge_image(
             &self.edge,
@@ -21,6 +28,7 @@ impl PreparedImage {
     }
 }
 
+/// Build a positive-radius spatial circle and a chart trace from phase to phase plus span.
 pub fn cylinder(radius: Real, phase: Real, span: Real) -> PreparedImage {
     let mut builder = ModelBuilder::new();
     let curve = Curve3::circle_arc(
@@ -76,6 +84,7 @@ pub fn cylinder(radius: Real, phase: Real, span: Real) -> PreparedImage {
     }
 }
 
+/// Separate radius, phase, sweep and traversal errors from the matching full turn.
 pub fn parameter_and_radius_failures() {
     let gap = (Real::one() / Real::from(1_000_000_000_000_u64)).unwrap();
     for (radius, phase, span) in [
@@ -95,6 +104,7 @@ pub fn parameter_and_radius_failures() {
         .unwrap();
 }
 
+/// Replay a provable zero phase, small phase errors and an undecided angle-addition identity across policies.
 pub fn unresolved_is_not_success() {
     // The original fixture now has a unit-circle proof. Preserve its exact
     // input and require certified success in every policy scope.
@@ -150,6 +160,7 @@ pub fn unresolved_is_not_success() {
         .unwrap();
 }
 
+/// Contrast a missing ellipse-to-chord image proof with a map that already fails at the parameter endpoints.
 pub fn unsupported_is_not_endpoint_agreement() {
     let mut builder = ModelBuilder::new();
     let end = (Real::pi() / Real::from(2)).unwrap();

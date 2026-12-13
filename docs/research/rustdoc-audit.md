@@ -57355,12 +57355,123 @@ items in the three newly reviewed edit modules had attached prose in the
 private Rustdoc JSON inventory. The 19 audit-script tests passed. Of 3,205
 tracked Rust files, 549 still lack an exact-path reference in this ledger.
 
+## HyperBREP boundary decisions and wire simplicity (13 December 2026)
+
+On `249be1f9c`, a strict comparison could not decide the height of a
+proposed cut above a square sheet. The outer-wire search discarded that
+failure and reported the endpoint outside. A thin two-piece quadratic lens
+was diagnosed as self-intersecting, and nesting a hole with a quadratic
+bottom at a small positive clearance reported intersecting wires. In both
+cases the planar solver supplied an unresolved span pair and no certified
+crossing. These are incidence and topology decisions under P6, P11 and
+P17–P19.
+
+- Rechecked the spatial endpoint search in
+  `crates/hyperbrep/src/topology/edit/face.rs` through single and partitioned
+  cuts. Vertex coincidence, spatial inversion and necessary trim comparisons
+  retain their geometry failure. Either proved exterior bound excludes a trim
+  candidate. Whole-domain inverse images have multiple parameters on the
+  strictly ordered edge range. The public regression in
+  `crates/hyperbrep/tests/retained_parameters.rs` exercises near-vertex and
+  near-edge queries, certified exclusions, successful retries on the plane
+  and the original source archive.
+- Reviewed `crates/hyperbrep/src/topology/validation/wire.rs` in full,
+  including orientation on tensor charts, ordered spherical latitudes,
+  axis-aligned line pairs, disk/chord and quadratic hull specializations,
+  cyclic endpoint incidence and generic curve intersections. Documented
+  the function-local axis-aligned segment fields. The general checker keeps
+  the first incomplete span pair and both validation-path curve indices.
+  Disjointness between two wires additionally requires absence of isolated
+  contacts, overlaps and continuous point-image components.
+- A two-piece wire on the xy plane contained a rational cubic with unit
+  weights and controls (12,0), (−1,9), (13,9), (0,0). It visited (6,6) at
+  both 1/3 and 2/3. The builder admitted it because both joins with its
+  closing chord were correct. The general checker now queries each
+  nonprimitive piece for off-diagonal self-intersections. A single closed
+  piece may identify its parameter endpoints at the seam. The control
+  with middle points (8,9), (4,9) encloses exactly 54 square units and
+  replays byte for byte.
+- Reviewed `crates/hyperbrep/src/topology/validation/wire_tests.rs`,
+  including staged forward edge uses, the two circular-support fallbacks,
+  signed areas, angular subdivision, irrational similarities and native
+  revalidation. The regressions preserve the solver’s span pair for
+  two-piece and three-piece lenses, outer/inner comparisons and hole/hole
+  comparisons. Reviewed module wiring in
+  `crates/hyperbrep/src/topology/validation/mod.rs` and checked the two
+  test-only declarations against their native targets.
+- Reviewed `crates/hyperbrep/src/topology/error.rs` through reference
+  admission, construction, query, edit, validation and error-source
+  forwarding. Documented tuple payloads and the ordered validation findings.
+  The builder groups orphan records but can return the first failed geometry
+  or certificate replay. Exhaustive consumers of `BuildError` must handle
+  the new indexed pair diagnostic documented in the migration guide.
+- Reviewed `crates/hyperbrep/src/topology/wire_geometry.rs` through its
+  measure, prism and chart-validation callers. The scalar triangle fan uses
+  represented vertices. The planar flux fallback depends on signed chart
+  area. Source restrictions and regular parallels can coalesce across the
+  cyclic seam for proof reuse. Checked the existing reversal, cusp and
+  source-injectivity tests. The storage-refusal question remains below.
+- Reviewed `crates/hyperbrep/tests/edge_images.rs`,
+  `crates/hyperbrep/tests/support/edge_image_queries.rs` and
+  `crates/hyperbrep/tests/support/edge_images.rs`. Seven analytic
+  isocircles vary the frame, trim, source and use directions. Whole-image
+  admission is followed by five exact point checks. The stageable cylinder
+  tests distinguish certified equality, a mismatched phase, an undecided
+  angle identity, an incorrect map and an unsupported ellipse/chord proof.
+  `crates/hyperbrep/benches/edge_images.rs` times a fresh query, a reused
+  query and a rejected use with incorrect radius and chart sweep. The
+  allocation counters total requests, including full reallocation sizes.
+- Reviewed `crates/hyperbrep/tests/coplanar.rs` and
+  `crates/hyperbrep/tests/support/coplanar.rs` through duplicate carrier
+  replay, covered circular edges, recuts, empty recovery, reconstruction
+  and 54 similarity cases. Reviewed `crates/hyperbrep/tests/oblique.rs`
+  and `crates/hyperbrep/tests/support/oblique.rs` through distant finite
+  conic charts, reflected half-torus cuts, area, volume, incidence and
+  replayed Boolean composition. The timed entry points in
+  `crates/hyperbrep/benches/coplanar.rs` and
+  `crates/hyperbrep/benches/oblique.rs` check a completed archive receipt
+  in every iteration. Their workloads also assert geometric expectations.
+- Reviewed `crates/hyperbrep/tests/pcurve_evaluation.rs` and
+  `crates/hyperbrep/tests/support/pcurve_evaluation.rs`. A cut at x = 1/2
+  selects the root of 2t³ − 1 on both the Bézier and NURBS sections.
+  The two UV images are compared with independent affine images of that
+  root. Archive replay now checks the number of retained pcurves before
+  pairing them with those expectations. Both tests passed with native
+  artifact output enabled, producing all six section archives.
+
+Warning-denied private Rustdoc built the HyperBREP and Hypercurve libraries.
+The four reviewed HyperBREP library files emitted 252 named items including
+89 fields in format-61 private JSON. The 26 items without attached prose
+were derived trait members. Checked the wire validator's function-local
+axis enum and its six fields directly. For the four integration roots and
+three bench roots, Cargo 1.100's standalone target Rustdoc omitted the
+HyperBREP library import. Direct Rustdoc with Cargo's compiled test
+dependencies built private HTML and JSON. Generating auto traits for the
+staged edge-image fixture required the library's recursion limit of 256 in
+the two edge-image documentation builds. All 129 named occurrences in the
+reviewed target and fixture spans had attached prose. Checked 23 test
+registrations and the allocator entry points in the expanded targets.
+
+The all-feature HyperBREP library passed 387 native tests. Another 133
+tests passed across 15 HyperBREP integration targets, including the exact
+slab Boolean and selected-profile replay chain. Eleven downstream STEP
+tests passed. Clippy passed with warnings denied for the HyperBREP
+library, integration targets and the three reviewed benchmarks. Nine cases
+also passed on 32-bit WASI, including the undecided endpoint, wire simplicity,
+hole nesting and edge-image controls. The three edge-image benchmark rows
+ran in the test profile with their acceptance assertions enabled. Five
+doctests and 19 Rustdoc audit-script tests passed. All 115 current
+integration-review digests match. Of 3,205 tracked Rust files, 532 still
+lack an exact-path reference in this ledger.
+
 ## Next work
 
-Continue the HyperBREP audit at the wire validator and outer-boundary endpoint
-lookup. Check how unresolved intersections reach the two-piece simplicity and
-wire nesting diagnostics, and how refused point and parameter comparisons affect
-outer-wire attachment. Preserve the original witnesses for the live-edit/replay discrepancy above.
+Follow resource errors through parallel restriction reassembly. The current
+join fallback treats only `BudgetExhausted` as a mandatory propagation,
+while the scalar reason vocabulary also has `StorageUnavailable`. Trace
+the actual construction or allocation path and retain a regression. Check
+the tensor-graph orientation fallback's use of endpoint differences and
+occupied chart sides when a curved segment returns to the same side.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

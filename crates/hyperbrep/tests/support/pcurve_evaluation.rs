@@ -1,12 +1,16 @@
+//! Fixtures for the cubic extrusion cut by the plane `z = x`.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveParameter2, Point2 as Uv,
 };
 
+/// Construct an exact rational fixture coordinate with a nonzero denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
+/// Isolate the root of `2t³ − 1` between 3/4 and 7/8, where the section reaches x = 1/2.
 fn selected() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -23,8 +27,9 @@ fn selected() -> CurveParameter2 {
     )
     .into()
 }
+/// Intersect a vertical extrusion of (t³, t, 0) with z = x to obtain (t³, t, t³).
+/// Use either a clamped cubic NURBS or the unit-weight Bézier representation.
 fn section(nurbs: bool) -> SurfaceIntersectionCurve {
-    // Profile (t³,t,0); the section z=x is (t³,t,t³).
     let points = (0..4)
         .map(|i| Point3::new(if i == 3 { 1.into() } else { 0.into() }, q(i, 3), 0.into()))
         .collect();
@@ -62,6 +67,10 @@ fn section(nurbs: bool) -> SurfaceIntersectionCurve {
     *section
 }
 
+/// Compare both selected UV images with independent affine images of the cubic root
+/// on the original, reversed and restricted sections. Archive the chords starting
+/// at those images and check the translated spatial vertex after reload.
+/// Native runs can write the six source archives to `HYPERBREP_PCURVE_EVALUATION_ARTIFACT_DIR`.
 pub fn selected_section_pcurves_preserve_images_and_replay() {
     let cutting = Surface::plane(
         Point3::new(q(1, 2), 0.into(), 0.into()),
@@ -150,6 +159,7 @@ pub fn selected_section_pcurves_preserve_images_and_replay() {
                     .validate()
                     .unwrap();
                 assert_eq!(restored.to_json().unwrap(), json);
+                assert_eq!(restored.pcurves().count(), expected.len());
                 for (pcurve, expected) in restored.pcurves().zip(&expected) {
                     assert!(pcurve.curve().start().coincides_with(expected).unwrap());
                 }
@@ -190,6 +200,8 @@ pub fn selected_section_pcurves_preserve_images_and_replay() {
     }
 }
 
+/// Exhaust a zero work budget, then require the same selected image and a
+/// certified receipt under strict, approximate and strict policies in succession.
 pub fn selected_evaluation_policy_budget_and_recovery() {
     let trace = section(false);
     let plane = Surface::plane(

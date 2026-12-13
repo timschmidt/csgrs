@@ -5,6 +5,7 @@ use hyperbrep::{BodySet, Matrix4, Model, Real, SolidPointLocation, boolean};
 #[path = "seam_cuts.rs"]
 mod seam;
 
+/// Require the expected volume and total face area, and two oppositely directed uses per edge.
 fn measures(model: &Model, volume: &Real, area: &Real) {
     assert_eq!(model.solids().count(), 1);
     seam::equal(&model.solids().next().unwrap().volume().unwrap(), volume);
@@ -22,6 +23,7 @@ fn measures(model: &Model, volume: &Real, area: &Real) {
     }
 }
 
+/// Reload equivalent duplicated torus or cone records, then reject a shifted duplicate center or apex.
 pub fn duplicate_carriers(kind: usize) {
     let (source, _, _, _) = seam::fixture(kind);
     let mut archive: serde_json::Value =
@@ -71,6 +73,7 @@ pub fn duplicate_carriers(kind: usize) {
     );
 }
 
+/// Independent point classes for the axial torus, longitudinal torus or longitudinal cone-frustum half and the restored source.
 fn samples(kind: usize, restored: bool) -> Vec<(hyperbrep::Point3, SolidPointLocation)> {
     use SolidPointLocation::{Boundary, Inside, Outside};
     let p = seam::point;
@@ -145,6 +148,7 @@ fn samples(kind: usize, restored: bool) -> Vec<(hyperbrep::Point3, SolidPointLoc
     }
 }
 
+/// Check the analytical measures and transformed sample classes before and after replay. Subdivide an edge, apply a reflected similarity, recheck measures and hash the original result archive.
 fn check_output(result: &BodySet, kind: usize, restored: bool, map: &Matrix4, scale: &Real) -> u64 {
     let (_, _, half_volume, half_area) = seam::fixture(kind);
     let volume = if restored {
@@ -198,6 +202,7 @@ fn check_output(result: &BodySet, kind: usize, restored: bool, map: &Matrix4, sc
     receipt(result.model())
 }
 
+/// Return the FNV-1a digest of the native JSON for deterministic workload comparisons.
 fn receipt(model: &Model) -> u64 {
     model
         .to_json()
@@ -264,10 +269,12 @@ pub fn workflow(kind: usize, operation: usize, map: &Matrix4, scale: &Real) -> u
     checksum
 }
 
+/// Run one of the three Boolean chains in the untransformed source chart.
 pub fn original(kind: usize, operation: usize) -> u64 {
     workflow(kind, operation, &Matrix4::identity(), &Real::one())
 }
 
+/// Run three families and three Boolean chains at three scales with and without reflection. Return the completed case count and aggregate archive digest.
 pub fn transforms() -> (usize, u64) {
     let mut count = 0;
     let mut checksum = 0xcbf29ce484222325_u64;
@@ -294,6 +301,7 @@ pub fn transforms() -> (usize, u64) {
     (count, checksum)
 }
 
+/// Recover all eight covering traces on two coincident cylinder caps, checking snapshot identity, exact inclusions and both endpoints of each chart overlap.
 pub fn circular_boundary_provenance() -> usize {
     let source = hyperbrep::builder::cylinder(5.into(), 6.into()).unwrap();
     let other = seam::reload(source.model());

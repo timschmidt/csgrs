@@ -3,16 +3,25 @@ use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv};
 use hyperlimit::{PredicateOutcome, point3_equal};
 
+/// One analytic coordinate circle and its independently chosen spatial frame.
 struct IsoCircle {
+    /// Carrier whose chart is checked against the spatial circle.
     surface: Surface,
+    /// Spatial center of the coordinate circle.
     center: Point3,
+    /// Ordered orthonormal directions at phase zero and a quarter turn.
     axes: [Vector3; 2],
+    /// Positive spatial radius in the chosen plane.
     radius: Real,
+    /// Value of the chart coordinate held constant.
     fixed: Real,
+    /// True when the angular parameter varies along u, otherwise along v.
     varying_u: bool,
+    /// Use a whole turn for the full case or a bounded meridian interval.
     periodic: bool,
 }
 
+/// Seven isocircles on a cylinder, sphere, cone and torus, including a bounded meridian.
 fn cases() -> Vec<IsoCircle> {
     let origin = Point3::origin();
     let frame = || [Vector3::x(), Vector3::y()];
@@ -116,6 +125,8 @@ fn cases() -> Vec<IsoCircle> {
     ]
 }
 
+/// Check full and partial trims under frame rotation, curve reversal and both edge uses.
+/// Compare five exact spatial samples after the complete-image validator succeeds.
 pub fn parameterizations() {
     for (case_index, case) in cases().into_iter().enumerate() {
         for partial in [false, true] {
@@ -243,6 +254,7 @@ pub fn parameterizations() {
     }
 }
 
+/// Reflect or tilt the radial axis and require a certified support mismatch in preview mode.
 pub fn faults() {
     for case in cases() {
         for radial in [-case.axes[0].clone(), case.axes[0].cross(&case.axes[1])] {

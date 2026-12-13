@@ -7,8 +7,10 @@ use hyperbrep::{
 #[allow(dead_code)]
 #[path = "seam_cuts.rs"]
 mod seam;
+/// Shared exact assertions, point and ratio constructors, and similarity for the benchmark and test callers.
 pub use seam::{equal, point as p, ratio as q, similarity};
 
+/// Check the complete ordered list of native conic parameters and lift each back to the query point. An empty expectation requires certified absence.
 fn inverse(curve: &Curve3, point: &Point3, expected: &[Real]) {
     let result = curve.parameters_of(point).unwrap();
     if expected.is_empty() {
@@ -31,6 +33,7 @@ fn inverse(curve: &Curve3, point: &Point3, expected: &[Real]) {
     }
 }
 
+/// Check circular and elliptic phase lifts across signed whole-turn shifts up to a trillion turns, including reversals, trims, both seam visits and a narrow gap.
 pub fn conic_queries() {
     let third = (Real::pi() / Real::from(3)).unwrap();
     let sixth = (Real::pi() / Real::from(6)).unwrap();
@@ -134,6 +137,7 @@ pub fn conic_queries() {
     }
 }
 
+/// Rotate by a positive eighth turn about the z axis using an exact quadratic radical.
 fn rotation() -> Matrix4 {
     let r = (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
     Matrix4::from_row_major([
@@ -156,6 +160,7 @@ fn rotation() -> Matrix4 {
     ])
 }
 
+/// Verify one solid, its volume, its total face area and two oppositely directed uses per edge.
 fn measures(model: &Model, volume: &Real, area: &Real) {
     assert_eq!(model.solids().count(), 1);
     equal(&model.solids().next().unwrap().volume().unwrap(), volume);
@@ -173,6 +178,7 @@ fn measures(model: &Model, volume: &Real, area: &Real) {
     }
 }
 
+/// Check measures, point classes and edge incidence before and after replay, subdivision and a second reflected similarity. Return a digest of the input model archive.
 fn check(
     result: &BodySet,
     volume: &Real,
@@ -221,6 +227,7 @@ fn check(
     })
 }
 
+/// Cut a torus with a rotated half-space-sized box and map both the retained half and a second axial cutter through the supplied similarity.
 pub fn torus_band_operands(map: &Matrix4) -> (BodySet, BodySet) {
     let source = builder::torus(5.into(), 2.into()).unwrap();
     let cutter = builder::cuboid(p(0, -20, -20), p(20, 20, 20))
@@ -238,6 +245,7 @@ pub fn torus_band_operands(map: &Matrix4) -> (BodySet, BodySet) {
     (half, band)
 }
 
+/// Intersect and subtract the axial cutter, reverse operand order for intersection and unite reloaded complements in both orders. The supplied positive scale determines the expected volume and area after the map.
 pub fn torus_band_workflow(map: &Matrix4, scale: &Real) -> u64 {
     let (half, band) = torus_band_operands(map);
     let pi = Real::pi();

@@ -969,10 +969,10 @@ impl ArenaModelBuilder {
         Ok(Some(true))
     }
 
-    /// Check contacts between distinct pieces in the assembled chart path.
-    /// Neighbors must meet at the paired traversal endpoints, including both
-    /// ends of a two-piece loop. Nonadjacent pieces must be disjoint. A missing
-    /// contact count requires complete replay of the corresponding pair.
+    /// Check that neighbors meet only at their paired traversal endpoints,
+    /// including both ends of a two-piece loop, and that nonadjacent pieces
+    /// are disjoint. Then check each nonprimitive piece for repeated visits.
+    /// An incomplete intersection carries the solver's blocked span pair.
     pub(in crate::topology) fn validate_curve_path_simplicity(
         &self,
         wire: WireId,
