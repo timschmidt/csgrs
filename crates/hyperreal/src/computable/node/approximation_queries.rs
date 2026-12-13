@@ -977,25 +977,34 @@ impl Computable {
     /// and an unrepresentable guard precision or leading-bit exponent. Callers
     /// that require a zero certificate must consult the value's zero evidence.
     pub(crate) fn msd(&self, p: Precision) -> Option<Precision> {
+        self.wide_msd(&self.signal, p)?.try_into().ok()
+    }
+
+    /// Obtain a magnitude for precision planning, retaining the wide exponent of a separated sample.
+    /// Prefer a certified binade or zero, then a separated cached sample, then a fresh sample
+    /// one bit finer than p. A sample of magnitude at most one leaves the magnitude unresolved.
+    /// The caller supplies the signal used for the entire probe. A stopped fresh evaluation or
+    /// an unrepresentable guard grid also returns None. Only the certified path proves a binade.
+    pub(super) fn wide_msd(&self, signal: &Option<Signal>, p: Precision) -> Option<i128> {
         if let Some(msd) = self.cheap_bound().known_msd() {
-            return msd;
+            return msd.map(i128::from);
         }
 
         let (precision, sample) = match self.cached() {
-            Some(cached) if cached.1.magnitude().bits() > 1 => cached,
+            Some(cached) if cached.1.bits() > 1 => cached,
             _ => {
-                if should_stop(&self.signal) {
+                if should_stop(signal) {
                     return None;
                 }
                 let precision = p.checked_sub(1)?;
-                let sample = self.approx(precision);
-                if should_stop(&self.signal) {
+                let sample = self.approx_signal(signal, precision);
+                if should_stop(signal) {
                     return None;
                 }
                 (precision, sample)
             }
         };
-        Self::bound_from_approx(precision, &sample).planning_msd().flatten()
+        (sample.bits() > 1).then(|| super::approximation::msd_from_appr(precision, &sample))
     }
 
     /// Default stopping exponent and unresolved sentinel for magnitude search.

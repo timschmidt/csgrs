@@ -31,15 +31,17 @@ pub(crate) fn scale_at_precision(n: BigInt, p: Precision) -> BigInt {
 
 /// Round `n * 2^p` to the nearest integer, choosing positive infinity at a tie.
 /// Nonnegative p is an exact left shift; negative p uses a guard bit and the
-/// floor-shift helper. Thus scale(10, 2) is 40, scale(10, -2) is 3, and
+/// arithmetic right shift. Thus scale(10, 2) is 40, scale(10, -2) is 3, and
 /// scale(-10, -2) is -2. The exponent sign is opposite to scale_at_precision.
-/// Computing p+1 only on the negative branch handles i32::MIN safely, but
-/// large left shifts retain the caller's allocation/work obligations.
-pub(crate) fn scale(n: BigInt, p: Precision) -> BigInt {
+/// Product samples can carry a combined grid shift wider than one native precision.
+/// A right shift uses its unsigned magnitude. Large left shifts still require
+/// enough storage for the resulting integer.
+pub(crate) fn scale(n: BigInt, p: impl Into<i64>) -> BigInt {
+    let p = p.into();
     if p >= 0 {
         n << p
     } else {
-        let adj = shift(n, p + 1) + signed::ONE.deref();
+        let adj = (n >> (p + 1).unsigned_abs()) + signed::ONE.deref();
         adj >> 1
     }
 }

@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperreal power-of-two rational weights (13 December 2026)
+
+Retain the exact binary-scale flag from the rational magnitude comparison.
+For a power-of-two weight the three-term sum can shift the coefficient’s
+unsigned magnitude and restore the product sign. This preserves truncation
+toward zero and avoids materializing a signed copy of the weight numerator.
+
+The optimized `out_of_range_rational_weight_contributes_to_the_sum`
+fixture constructs the weight 2^(2³¹), consumes its product with a small
+coefficient and requires an integer sample of one at grid 16. Once the
+wide exponent fix admitted this workload, general rational scaling reached
+1,315,556 KiB peak child RSS. The shift implementation reached 267,448 KiB
+on the same host with the same expected result. Each figure is from one
+invocation of the prebuilt Cargo test. Recheck this fixture if rational
+storage or weighted-sum scaling changes. Ordinary-weight performance and
+shipped binary size were outside this measurement.
+
 ### Signed voxel chunks in the VTM viewer (12 December 2026)
 
 The viewer previously skipped occupied chunks outside its nonnegative local

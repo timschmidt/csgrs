@@ -432,6 +432,15 @@ impl Rational {
     /// allocation or floating-point logarithm is needed.
     #[inline]
     pub(crate) fn msd_exact_with_offset(&self, offset: i32) -> Option<(i32, bool)> {
+        let (msd, binary) = self.wide_msd_exact_with_offset(offset)?;
+        Some((i32::try_from(msd).ok()?, binary))
+    }
+
+    /// Return the exact signed binade plus offset and whether the magnitude is a power of two.
+    /// Only zero lacks a binade. A borrowed comparison of aligned numerator and denominator
+    /// handles unreduced ratios and the full width of both stored positive integers.
+    #[inline]
+    pub(crate) fn wide_msd_exact_with_offset(&self, offset: i32) -> Option<(i128, bool)> {
         if self.sign == NoSign {
             return None;
         }
@@ -446,9 +455,9 @@ impl Rational {
                 &self.numerator, denominator_bits - numerator_bits, &self.denominator,
             )
         };
-        let msd = crate::verified::word::checked_bit_length_msd(
+        let msd = crate::verified::word::wide_bit_length_msd(
             numerator_bits, denominator_bits, ordering == Ordering::Less, offset,
-        )?;
+        );
         Some((msd, ordering == Ordering::Equal))
     }
 

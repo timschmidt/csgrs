@@ -1,20 +1,29 @@
+//! Compare exact identities, directed integer samples and binary64 boundary exports on finite fixtures.
+
+/// Register cleanup of the current test thread’s MPFR caches.
 #[path = "support/mpfr.rs"]
 mod mpfr;
+/// Require the full directed enclosure to fit the integer sample’s one-unit error allowance.
+#[path = "support/mpfr_enclosure.rs"]
+mod mpfr_enclosure;
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use num::{BigInt, Signed};
 use rug::{Float, Integer, Rational as RugRational, float::Round};
 
+/// Construct an exact rational Real from bounded fixture integers with nonzero denominator.
 fn rational(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Return the borrowed binary64 approximation or panic with the fixture context when unavailable.
 fn finite(value: &Real, context: &str) -> f64 {
     value
         .to_f64_lossy()
         .unwrap_or_else(|| panic!("{context} must have a finite approximation"))
 }
 
+/// Check owned and borrowed binary64 exports against the reference within 2e−11 times max(1, |reference|).
 fn assert_close(actual: Real, expected: f64, context: &str) {
     let borrowed = finite(&actual, context);
     let owned: f64 = actual.into();
@@ -30,6 +39,7 @@ fn assert_close(actual: Real, expected: f64, context: &str) {
 }
 
 #[test]
+/// Check nine exact decimal inputs on the 256-fractional-bit grid against directed MPFR bounds and the nearest reference integer.
 fn core2_zimmermann_exp_inputs_match_mpfr_at_256_bits() {
     mpfr::cleanup_on_thread_exit();
     for input in [
@@ -46,6 +56,20 @@ fn core2_zimmermann_exp_inputs_match_mpfr_at_256_bits() {
         let exact = input.parse::<Rational>().expect("exact decimal input");
         let actual = Computable::rational(exact).exp().approx(-256);
 
+        // Exp is increasing. Round both the exact decimal input and exp
+        // outwards before scaling by the exact power of two.
+        let bound = |direction| {
+            let (mut value, _) =
+                Float::with_val_round(512, Float::parse(input).unwrap(), direction);
+            value.exp_round(direction);
+            value << 256
+        };
+        mpfr_enclosure::assert_enclosed(
+            actual.clone(),
+            bound(Round::Down),
+            bound(Round::Up),
+            input,
+        );
         let parsed = Float::parse(input).expect("MPFR decimal input");
         let mut oracle = Float::with_val(512, parsed).exp();
         oracle <<= 256;
@@ -56,7 +80,7 @@ fn core2_zimmermann_exp_inputs_match_mpfr_at_256_bits() {
             .to_string()
             .parse::<BigInt>()
             .expect("MPFR integer parses as BigInt");
-        let error = (actual - expected).abs();
+        let error = (&actual - expected).abs();
         assert!(
             error <= BigInt::from(1),
             "exp({input}) differs from MPFR by {error} ulps"
@@ -65,6 +89,7 @@ fn core2_zimmermann_exp_inputs_match_mpfr_at_256_bits() {
 }
 
 #[test]
+/// Require exact equality of the sum of principal roots and the corresponding nested root for three positive rational pairs.
 fn core_compare_nested_radical_identity_is_certified_exactly() {
     for (x, y) in [
         (Rational::new(1_234_567_890), Rational::new(9_876_543_210)),
@@ -94,12 +119,17 @@ fn core_compare_nested_radical_identity_is_certified_exactly() {
 }
 
 #[test]
+/// Classify twelve side triples, check exact agreement of the two area-squared formulas, and enclose positive areas with MPFR.
 fn core_heron_needle_triangles_match_exact_kahan_rearrangement_and_mpfr() {
     mpfr::cleanup_on_thread_exit();
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    /// Classification of the fixture side lengths and its exact Heron radicand.
     enum AreaStatus {
+        /// Admitted sides enclose a positive area.
         Positive,
+        /// Admitted sides describe a degenerate triangle.
         Zero,
+        /// Negative sides, a violated triangle inequality or a negative radicand.
         Invalid,
     }
 
@@ -198,6 +228,17 @@ fn core_heron_needle_triangles_match_exact_kahan_rearrangement_and_mpfr() {
                 let oracle_denominator =
                     direct.denominator().to_string().parse::<Integer>().unwrap();
                 let oracle_rational = RugRational::from((oracle_numerator, oracle_denominator));
+                let bound = |direction| {
+                    let (mut value, _) = Float::with_val_round(512, &oracle_rational, direction);
+                    value.sqrt_round(direction);
+                    value << 256
+                };
+                mpfr_enclosure::assert_enclosed(
+                    actual.clone(),
+                    bound(Round::Down),
+                    bound(Round::Up),
+                    "Heron area",
+                );
                 let mut oracle = Float::with_val(512, oracle_rational).sqrt();
                 oracle <<= 256;
                 let expected = oracle
@@ -218,6 +259,7 @@ fn core_heron_needle_triangles_match_exact_kahan_rearrangement_and_mpfr() {
 }
 
 #[test]
+/// Check rational multiples of pi against binary64 references, with typed failures for tangent and cotangent poles.
 fn rational_pi_turns_match_all_f64_quadrants_and_periods() {
     for denominator in 1_u64..=16 {
         for numerator in -64_i64..=64 {
@@ -262,6 +304,7 @@ fn rational_pi_turns_match_all_f64_quadrants_and_periods() {
 }
 
 #[test]
+/// Compare trigonometric exports at rational radian inputs, excluding unstable reference divisions near poles.
 fn rational_radian_trig_matches_f64_over_multiple_periods() {
     for denominator in 1_u64..=8 {
         for numerator in -96_i64..=96 {
@@ -298,6 +341,7 @@ fn rational_radian_trig_matches_f64_over_multiple_periods() {
 }
 
 #[test]
+/// Check cotangent near zero at both signs, then require exact odd symmetry at 7/5.
 fn cotangent_refines_near_zero_and_preserves_odd_symmetry() {
     for numerator in [-1_i64, 1] {
         let value = rational(numerator, 1_u64 << 40);
@@ -314,6 +358,7 @@ fn cotangent_refines_near_zero_and_preserves_odd_symmetry() {
 }
 
 #[test]
+/// Compare elementary-function exports at bounded rationals, applying each function’s domain guard.
 fn elementary_functions_match_f64_on_moderate_rational_grid() {
     for denominator in 1_u64..=8 {
         for numerator in -32_i64..=32 {
@@ -393,6 +438,7 @@ fn elementary_functions_match_f64_on_moderate_rational_grid() {
 }
 
 #[test]
+/// Check inverse-function exports against binary64 on their closed or open real domains.
 fn inverse_trig_and_hyperbolic_functions_match_principal_branches() {
     for numerator in -32_i64..=32 {
         let value = rational(numerator, 32);
@@ -433,6 +479,7 @@ fn inverse_trig_and_hyperbolic_functions_match_principal_branches() {
 }
 
 #[test]
+/// Compare the signed grid of atan2 arguments and repeat all nonorigin pairs under a common positive scale.
 fn atan2_matches_f64_in_every_quadrant_and_under_scaling() {
     for y in -8_i64..=8 {
         for x in -8_i64..=8 {
@@ -449,6 +496,7 @@ fn atan2_matches_f64_in_every_quadrant_and_under_scaling() {
 }
 
 #[test]
+/// Compare the integer samples of atan(±1/4) at grid −32 against a rounded binary64 reference within one unit.
 fn direct_computable_atan_quarter_matches_reference() {
     for numerator in [-1, 1] {
         let actual = Computable::rational(Rational::fraction(numerator, 4).unwrap())
@@ -463,6 +511,7 @@ fn direct_computable_atan_quarter_matches_reference() {
 }
 
 #[test]
+/// Check tangent samples at +2 and −2 radians against separately rounded references.
 fn tangent_preserves_odd_symmetry_across_medium_reduction() {
     for numerator in [-2, 2] {
         let value = Computable::rational(Rational::new(numerator)).tan();
@@ -473,6 +522,7 @@ fn tangent_preserves_odd_symmetry_across_medium_reduction() {
 }
 
 #[test]
+/// Sample three signed pairs around the reduction near pi and compare against rounded binary64 values on grid −32.
 fn tangent_matches_reference_across_certified_two_half_pi_interval() {
     for (numerator, denominator) in [
         (-39_i64, 10_u64),
@@ -495,6 +545,7 @@ fn tangent_matches_reference_across_certified_two_half_pi_interval() {
 }
 
 #[test]
+/// Repeat atan after evaluating inverse-trig siblings of the same rational and compare both exports with the reference.
 fn real_atan_is_stable_after_sibling_inverse_trig_calls() {
     for numerator in [-1, 1] {
         let value = rational(numerator, 4);
@@ -508,6 +559,7 @@ fn real_atan_is_stable_after_sibling_inverse_trig_calls() {
 }
 
 #[test]
+/// Require integer sample one for atan(1/4) and asinh(1/4) at the quarter-unit grid.
 fn magnitude_detection_refines_ambiguous_unit_approximations() {
     for value in [
         Computable::rational(Rational::fraction(1, 4).unwrap()).atan(),
@@ -518,6 +570,7 @@ fn magnitude_detection_refines_ambiguous_unit_approximations() {
 }
 
 #[test]
+/// Use stable binary64 identities for small signed dyadics to check specialized real-function exports.
 fn stable_small_argument_functions_match_cancellation_free_references() {
     for exponent in 1..=40 {
         let denominator = 1_u64 << exponent;
@@ -577,6 +630,7 @@ fn stable_small_argument_functions_match_cancellation_free_references() {
 }
 
 #[test]
+/// Check both signs of a rational near pi/2 against a precomputed high-precision tangent value.
 fn tangent_refines_for_a_finite_rational_extremely_close_to_a_pole() {
     // 104348/33215 is a convergent to pi, so half of it is close enough to
     // pi/2 to require substantially more than a fixed quotient guard. The

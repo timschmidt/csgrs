@@ -1,6 +1,7 @@
 //! Ring identities behind symbolic affine planes, with independent controls.
 use hyperreal::{Rational, Real, RealSign};
 
+/// Evaluate the affine plane residual from two trigonometric coordinates and their translated origin using signed products.
 fn affine_residual() -> Real {
     let origin = Real::from(6) - Real::from(2).sqrt().unwrap();
     let u = Real::from(6) - Real::from(2) * (Real::pi() / Real::from(8)).unwrap().sin();
@@ -16,6 +17,7 @@ fn affine_residual() -> Real {
 }
 
 #[test]
+/// Check the expanded plane residual reduces to zero with an exact sign at the coarse grid.
 fn affine_plane_identity_has_an_exact_rational_proof() {
     // h(v-o)u-h(u-o)v-[h(v-o)o-h(u-o)o] expands to zero.
     let value = affine_residual();
@@ -24,6 +26,7 @@ fn affine_plane_identity_has_an_exact_rational_proof() {
 }
 
 #[test]
+/// Recover each signed one-trillionth offset after removing the affine identity.
 fn exact_displacements_survive_affine_cancellation() {
     for numerator in [-1_i64, 1] {
         let displacement = Rational::fraction(numerator, 1_000_000_000_000_u64).unwrap();
@@ -40,6 +43,7 @@ fn exact_displacements_survive_affine_cancellation() {
     }
 }
 
+/// Independently construct a radical and two sine values used as atoms in the distributive identity.
 fn atoms() -> [Real; 3] {
     [
         (Real::pi() / Real::from(8)).unwrap().sin(),
@@ -49,6 +53,7 @@ fn atoms() -> [Real; 3] {
 }
 
 #[test]
+/// Require factored and expanded polynomials over separately built atoms to cancel exactly.
 fn independently_rebuilt_atoms_obey_distributivity() {
     let [a, b, c] = atoms();
     let [x, y, z] = atoms();
@@ -58,6 +63,7 @@ fn independently_rebuilt_atoms_obey_distributivity() {
 }
 
 #[test]
+/// Recover exact offsets from the unit circle at angle e and preserve an unresolved angle-addition proof.
 fn unit_circle_proofs_preserve_offsets_and_unproved_angle_addition() {
     // Preserve the original e-angle fixture, now with its additional exact
     // unit-circle proof; signed offsets rule out treating near-zero as zero.
@@ -87,12 +93,17 @@ fn unit_circle_proofs_preserve_offsets_and_unproved_angle_addition() {
 }
 
 #[test]
+/// Check the reduced rotation orders, then prove unit-circle cancellation and offsets at all three angles.
 fn unit_circle_proofs_cover_rational_turns_beyond_the_cyclotomic_order_limit() {
-    // Exact cos(pi * r) is stored as sin(pi * (1/2 - r)), so the pair has
-    // complementary arguments. 1/10000, 1/360 and 12.345 degrees are turns of
-    // cyclotomic order 3,600,000, 129,600 and 72,000, beyond the cyclotomic
-    // proof's admitted order; the unit-circle relation still applies.
-    for (numerator, denominator) in [(1, 10_000_u64), (1, 360), (12_345, 1_000)] {
+    // Cosine can retain a complementary sine argument. The reduced number of
+    // full turns gives the order of exp(i*angle) for each exact degree input.
+    for (numerator, denominator, order) in [
+        (1, 10_000_u64, 3_600_000_u64),
+        (1, 360, 129_600),
+        (12_345, 1_000, 24_000),
+    ] {
+        let turns = Rational::fraction(numerator, 360 * denominator).unwrap();
+        assert_eq!(turns.denominator(), &order.into());
         let angle = Real::new(Rational::fraction(numerator, denominator).unwrap()).to_radians();
         let (sine, cosine) = (angle.clone().sin(), angle.cos());
         for offset in [-1, 0, 1] {
@@ -123,7 +134,8 @@ fn unit_circle_fifth_power(offset: &Rational) -> Real {
 }
 
 #[test]
-fn degree_twelve_identities_need_the_extended_relation_attempt() {
+/// Check the extended normal form on two degree-ten identities declined by the ordinary attempt.
+fn degree_ten_identities_need_the_extended_relation_attempt() {
     // Both values exceed the ordinary degree limit of 8; the extended attempt
     // allows degree 12. The first needs sin^2 + cos^2 = 1, the second no
     // relation at all: (x + y)^5 (x - y)^5 = (x^2 - y^2)^5 for opaque x, y.
@@ -149,6 +161,7 @@ fn degree_twelve_identities_need_the_extended_relation_attempt() {
 }
 
 #[test]
+/// Check an unsupported angle relation, a degree-fourteen expression and retry after clearing a stop.
 fn the_extended_relation_attempt_does_not_guess() {
     // Angle addition is outside every attempt; declining is not a proof.
     let value = (Real::e() + Real::one()).sin()
@@ -176,6 +189,7 @@ fn the_extended_relation_attempt_does_not_guess() {
 }
 
 #[test]
+/// Query a proved affine identity at three grid requests and share its exact sign with four readers.
 fn a_proved_identity_survives_precision_changes_and_concurrent_queries() {
     let value = affine_residual();
     let clone = value.clone();
@@ -198,6 +212,7 @@ fn a_proved_identity_survives_precision_changes_and_concurrent_queries() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Require deterministic JSON across proof publication and recover exact zero after decoding.
 fn a_polynomial_proof_preserves_the_authoritative_serialized_expression() {
     let value = affine_residual();
     let before = serde_json::to_string(&value).unwrap();

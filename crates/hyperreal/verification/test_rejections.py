@@ -30,7 +30,7 @@ MUTATIONS = [
     ("word.rs", "    half\n}", "    ((value as u32) >> 1) as i32\n}"),
     ("word.rs", "(if below { 1_i128 } else { 0_i128 })",
      "(if below { 0_i128 } else { 0_i128 })"),
-    ("word.rs", "+ offset as i128;", "+ 0_i128;"),
+    ("word.rs", "+ offset as i128\n}", "+ 0_i128\n}"),
     ("word.rs", "difference < i32::MIN as i128 || difference > i32::MAX as i128",
      "difference <= i32::MIN as i128 || difference > i32::MAX as i128"),
     ("word.rs", "difference < i32::MIN as i128 || difference > i32::MAX as i128",

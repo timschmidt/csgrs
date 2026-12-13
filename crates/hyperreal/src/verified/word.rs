@@ -278,6 +278,23 @@ pub(crate) fn floor_half(value: i32) -> i32 {
     half
 }
 
+/// Return the signed binade computed from two bit lengths, the aligned comparison and an offset.
+/// The full u64 length difference, one-bit correction and i32 offset fit in i128.
+/// Callers establish that the lengths and comparison describe a nonzero magnitude.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == bit_length_msd(numerator_bits, denominator_bits, below, offset),
+))]
+#[inline]
+pub(crate) fn wide_bit_length_msd(
+    numerator_bits: u64,
+    denominator_bits: u64,
+    below: bool,
+    offset: i32,
+) -> i128 {
+    numerator_bits as i128 - denominator_bits as i128 - (if below { 1_i128 } else { 0_i128 })
+        + offset as i128
+}
+
 /// Compute numerator_bits - denominator_bits - below + offset, then check i32 range.
 ///
 /// Below contributes one when true. All intermediate arithmetic uses i128, so
@@ -306,9 +323,7 @@ pub(crate) fn checked_bit_length_msd(
     below: bool,
     offset: i32,
 ) -> Option<i32> {
-    let difference =
-        numerator_bits as i128 - denominator_bits as i128 - (if below { 1_i128 } else { 0_i128 })
-            + offset as i128;
+    let difference = wide_bit_length_msd(numerator_bits, denominator_bits, below, offset);
     if difference < i32::MIN as i128 || difference > i32::MAX as i128 {
         None
     } else {

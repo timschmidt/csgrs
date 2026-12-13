@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal product samples at extreme binary grids (2026-12-13)
+
+Recompute stored product, square and three-term weighted-sum samples if
+an operand grid or intermediate exponent crossed the signed 32-bit limits
+in a previous optimized build. A wrapped fine request could publish zero.
+The low-level integer sampler now panics before publishing a result when
+a necessary operand grid is finer than `i32::MIN`. Coarse requests can
+use a sample at `i32::MAX` with its actual scale. A subsequent ordinary
+request remains usable after a failed fine request.
+
+Recompute cached or exported zero samples from products and squares when
+an operand had already produced a separated sample above the maximum
+signed 32-bit exponent, or when an operand carried a stop flag independent
+of the active evaluation. Both cases could previously publish zero for a
+nonzero result. Product magnitude probes now retain the wide exponent and
+use the same cancellation signal as the operand samples.
+
+A nonzero rational weight whose binary exponent lies outside `i32` now
+participates in the three-term sum. Previous builds could silently drop
+its contribution. The exact source expression suffices to recompute it.
+
 ## Hyperreal binary shifts, sums and reciprocal samples (2026-12-13)
 
 Recompute externally stored integer samples from sums or binary shifts whose

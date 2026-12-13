@@ -1,6 +1,7 @@
 //! Opposite identical products are scalar identities, even for opaque factors.
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 
+/// Build two signed coordinate differences from the two distinct first-quadrant eighth-angle sine values and the same radical origin.
 fn factors() -> [Real; 2] {
     let origin = Real::from(6) - Real::from(2).sqrt().unwrap();
     [1, 3].map(|n| {
@@ -13,6 +14,7 @@ fn factors() -> [Real; 2] {
     })
 }
 
+/// Evaluate the same two signed products through the determinant, general sum and active-term sum.
 fn reductions(a: &Real, b: &Real, c: &Real, d: &Real) -> [Real; 3] {
     [
         Real::diff_of_products(a, b, c, d),
@@ -22,6 +24,7 @@ fn reductions(a: &Real, b: &Real, c: &Real, d: &Real) -> [Real; 3] {
 }
 
 #[test]
+/// Require the determinant of a product and its reversal to reduce to rational zero and certify sign at grid zero.
 fn reversed_symbolic_products_cancel_before_refinement() {
     let [a, b] = factors();
     for value in reductions(&a, &b, &b, &a) {
@@ -37,6 +40,7 @@ fn reversed_symbolic_products_cancel_before_refinement() {
 }
 
 #[test]
+/// Rebuild both factors independently and require the reversed product to cancel on all three entry points.
 fn independently_reconstructed_factors_keep_the_identity() {
     let [a, b] = factors();
     let [c, d] = factors();
@@ -46,6 +50,7 @@ fn independently_reconstructed_factors_keep_the_identity() {
 }
 
 #[test]
+/// Subtract identical ordered factors and require the exact rational zero.
 fn equal_ordered_symbolic_products_keep_the_identity() {
     let [a, b] = factors();
     for value in reductions(&a, &b, &a, &b) {
@@ -54,6 +59,7 @@ fn equal_ordered_symbolic_products_keep_the_identity() {
 }
 
 #[test]
+/// Increase one factor by one trillionth. The residual is the negative of that displacement times a positive factor.
 fn nearby_unequal_factors_do_not_cancel() {
     let a = Real::from(2) + (Real::pi() / Real::from(8)).unwrap().sin();
     let b = Real::from(3) + Real::e().sin();
@@ -71,6 +77,7 @@ fn nearby_unequal_factors_do_not_cancel() {
 }
 
 #[test]
+/// Equal signs double the same positive product. Check both sign choices in the ordinary and active sums.
 fn equal_sign_products_are_added() {
     let a = Real::from(2) + (Real::pi() / Real::from(8)).unwrap().sin();
     let b = Real::from(3) + Real::e().sin();
@@ -92,6 +99,7 @@ fn equal_sign_products_are_added() {
 }
 
 #[test]
+/// Reverse which product is subtracted and require the exact zero in both sum implementations.
 fn reversed_sign_order_keeps_the_identity() {
     let [a, b] = factors();
     for value in [
@@ -103,6 +111,7 @@ fn reversed_sign_order_keeps_the_identity() {
 }
 
 #[test]
+/// Warm operand signs at three successive grids and check the exact zero reductions in four concurrent readers.
 fn refinement_and_concurrent_readers_keep_structural_cancellation() {
     let [a, b] = factors();
     for precision in [0, -1100, 0] {
@@ -121,6 +130,7 @@ fn refinement_and_concurrent_readers_keep_structural_cancellation() {
 }
 
 #[test]
+/// Check longer signed product lists and three-factor terms alongside zero-term and zero-factor sum identities.
 fn other_arities_keep_their_mathematical_values() {
     let a = Real::from(2) + (Real::pi() / Real::from(8)).unwrap().sin();
     let b = Real::from(3) + Real::e().sin();
@@ -153,6 +163,7 @@ fn other_arities_keep_their_mathematical_values() {
 }
 
 #[test]
+/// Count each empty product as one with its declared sign. Check exact sums and ordering, including zero terms.
 fn empty_product_identity_is_shared_by_all_rational_entry_points() {
     use std::cmp::Ordering;
     for (signs, expected, ordering) in [

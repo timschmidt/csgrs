@@ -1,6 +1,7 @@
 //! Quotient identities require evidence that every expanded divisor is nonzero.
 use hyperreal::{Problem, Rational, Real, RealSign};
 
+/// Build factored and expanded difference-of-squares quotients with algebraically equal, strictly negative denominators.
 fn equivalent_quotients() -> (Real, Real) {
     let origin = Real::from(6) - Real::from(2).sqrt().unwrap();
     let u = Real::from(6) - Real::from(2) * (Real::pi() / Real::from(8)).unwrap().sin();
@@ -20,6 +21,7 @@ fn equivalent_quotients() -> (Real, Real) {
 }
 
 #[test]
+/// Require the quotient difference to yield rational zero and a zero sign certificate at the coarse grid.
 fn differently_expanded_quotients_have_an_exact_equality_proof() {
     let (left, right) = equivalent_quotients();
     let difference = left - right;
@@ -34,6 +36,7 @@ fn differently_expanded_quotients_have_an_exact_equality_proof() {
 }
 
 #[test]
+/// Add either sign of a one-trillionth perturbation. Recover the exact rational and its sign after quotient cancellation.
 fn quotient_proofs_preserve_exact_nonzero_displacements() {
     for numerator in [-1, 1] {
         let (left, right) = equivalent_quotients();
@@ -52,6 +55,7 @@ fn quotient_proofs_preserve_exact_nonzero_displacements() {
 }
 
 #[test]
+/// Multiply the zero difference by an eighth power of a reciprocal, then recover exact signed perturbations. With Serde, check stable syntax across the proof.
 fn a_proved_zero_quotient_composes_with_high_degree_reciprocals() {
     let (left, right) = equivalent_quotients();
     let denominator = Real::from(4) + Real::e().sin();
@@ -75,6 +79,7 @@ fn a_proved_zero_quotient_composes_with_high_degree_reciprocals() {
 }
 
 #[test]
+/// Cancel a positive factor from a difference of squares at unit and one-trillionth denominator scales.
 fn polynomial_factor_division_preserves_small_nonzero_denominators() {
     let a = Real::from(4) + Real::e().sin();
     let b = Real::one() + (Real::pi() / Real::from(8)).unwrap().sin();
@@ -95,6 +100,7 @@ fn polynomial_factor_division_preserves_small_nonzero_denominators() {
 }
 
 #[test]
+/// Separate division by the certified zero from sin²+cos²−1 and unknown zero from an unresolved angle-addition identity.
 fn proved_and_unproved_zero_denominators_keep_typed_failures() {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -116,6 +122,7 @@ fn proved_and_unproved_zero_denominators_keep_typed_failures() {
 }
 
 #[test]
+/// Repeat the zero-sign query at coarse and fine grids and require four readers to reuse consistent exact evidence.
 fn quotient_proofs_survive_precision_changes_and_concurrent_queries() {
     let (left, right) = equivalent_quotients();
     let difference = left - right;
@@ -146,6 +153,7 @@ fn quotient_proofs_survive_precision_changes_and_concurrent_queries() {
 }
 
 #[test]
+/// Check subtraction of two reciprocals by cross-multiplication and preserve the positive sum when rational projection declines.
 fn distinct_denominators_use_the_exact_common_denominator() {
     let a = Real::from(4) + Real::e().sin();
     let b = Real::from(2) + (Real::pi() / Real::from(8)).unwrap().sin();
@@ -166,6 +174,7 @@ fn distinct_denominators_use_the_exact_common_denominator() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Compare JSON before and after computing the exact zero normal form of the quotient difference.
 fn quotient_proof_preserves_the_authoritative_serialized_expression() {
     let (left, right) = equivalent_quotients();
     let difference = left - right;

@@ -5,39 +5,47 @@ use vstd::arithmetic::power2::{pow2, lemma_pow2_pos, lemma_pow2_unfold, lemma_po
 
 verus! {
 
+/// Numerator of the positive rational scale 2^exponent; it is one for negative exponents.
 pub open spec fn binary_numerator(exponent: int) -> nat {
     pow2(if exponent >= 0 { exponent as nat } else { 0 })
 }
 
+/// Denominator of the positive rational scale 2^exponent; it is one for nonnegative exponents.
 pub open spec fn binary_denominator(exponent: int) -> nat {
     pow2(if exponent < 0 { (-exponent) as nat } else { 0 })
 }
 
+/// Place a positive integer between its highest set bit and the next power of two. Zero satisfies no positive-width binade.
 pub open spec fn has_bit_length(value: nat, bits: nat) -> bool {
     bits > 0 && pow2((bits - 1) as nat) <= value && value < pow2(bits)
 }
 
+/// With positive denominator, bound the rational magnitude in [2^exponent, 2^(exponent+1)) by cross-multiplication.
 pub open spec fn in_binade(numerator: nat, denominator: nat, exponent: int) -> bool {
     denominator > 0
         && binary_numerator(exponent) * denominator <= numerator * binary_denominator(exponent)
         && numerator * binary_denominator(exponent) < 2 * binary_numerator(exponent) * denominator
 }
 
+/// Test exact equality of the rational magnitude with a power of two, including unreduced positive denominators.
 pub open spec fn is_binary_scale(numerator: nat, denominator: nat, exponent: int) -> bool {
     denominator > 0
         && numerator * binary_denominator(exponent) == binary_numerator(exponent) * denominator
 }
 
+/// Compare the ratio with the candidate power of two obtained by subtracting the supplied bit lengths.
 pub open spec fn below_aligned(numerator: nat, denominator: nat, numerator_bits: nat, denominator_bits: nat) -> bool {
     let difference = numerator_bits as int - denominator_bits as int;
     numerator * binary_denominator(difference) < binary_numerator(difference) * denominator
 }
 
+/// Correct the width difference down by one when the aligned numerator falls below the candidate scale.
 pub open spec fn aligned_msd(numerator: nat, denominator: nat, numerator_bits: nat, denominator_bits: nat) -> int {
     numerator_bits as int - denominator_bits as int
         - if below_aligned(numerator, denominator, numerator_bits, denominator_bits) { 1int } else { 0int }
 }
 
+/// Establish positivity of both factors used to cross-multiply signed binary scales.
 proof fn binary_positive(exponent: int)
     ensures binary_numerator(exponent) > 0, binary_denominator(exponent) > 0,
 {
@@ -45,6 +53,7 @@ proof fn binary_positive(exponent: int)
     lemma_pow2_pos(if exponent < 0 { (-exponent) as nat } else { 0 });
 }
 
+/// Relate neighboring integer exponents by a factor of two, including the transition across exponent zero.
 proof fn binary_step(exponent: int)
     ensures binary_numerator(exponent) * binary_denominator(exponent - 1)
         == 2 * binary_numerator(exponent - 1) * binary_denominator(exponent),
@@ -201,6 +210,7 @@ pub proof fn binary_scale_preserves_binade(numerator: nat, denominator: nat, exp
 }
 
 
+/// For strictly ordered integer exponents, bound twice the smaller binary scale by the larger scale.
 proof fn separated_binary_scales(left: int, right: int)
     requires left < right,
     ensures 2 * binary_numerator(left) * binary_denominator(right)

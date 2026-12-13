@@ -1,13 +1,18 @@
+//! Exercise exact radical identities and declined rational projections across products, roots and trigonometry.
+
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
+/// Construct the principal square root of a nonnegative fixture integer.
 fn root(value: i64) -> Real {
     Real::from(value).sqrt().unwrap()
 }
 
+/// Construct a real with the exact fixture numerator and positive denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Require exact recovery of the expected integer and a zero certificate when it vanishes.
 fn assert_rational(value: Real, expected: i64) {
     assert_eq!(
         value.exact_rational_normal_form(),
@@ -19,6 +24,7 @@ fn assert_rational(value: Real, expected: i64) {
 }
 
 #[test]
+/// Regroup three signed combinations of sqrt(2), sqrt(3) and sqrt(5) and recover the residual seven.
 fn independent_radical_linear_forms_cancel_across_grouping_and_scaling() {
     let a = root(2);
     let b = root(3);
@@ -31,6 +37,7 @@ fn independent_radical_linear_forms_cancel_across_grouping_and_scaling() {
 }
 
 #[test]
+/// Expand radical sums and products, checking the rational square and cross terms.
 fn independent_radical_products_replay_exact_square_relations() {
     let a = root(2);
     let b = root(3);
@@ -43,6 +50,7 @@ fn independent_radical_products_replay_exact_square_relations() {
 }
 
 #[test]
+/// Check the circle tangency discriminant remains exactly zero after an irrational translation.
 fn exact_circle_tangency_survives_multiradical_translation() {
     let translation = root(2) + q(2, 3) * root(3);
     let radius = q(1, 1000);
@@ -56,6 +64,7 @@ fn exact_circle_tangency_survives_multiradical_translation() {
 }
 
 #[test]
+/// Require three sums or differences of independent radicals to decline rational projection and avoid a zero claim.
 fn distinct_radicals_remain_nonrational() {
     for value in [root(2) - root(3), root(2) + root(3), root(6) - root(10)] {
         assert!(value.exact_rational_normal_form().is_none());
@@ -64,6 +73,7 @@ fn distinct_radicals_remain_nonrational() {
 }
 
 #[test]
+/// Regroup an arctangent with radicals and cancel pi factors while retaining exact rational results.
 fn radical_cancellation_preserves_laurent_and_opaque_linear_terms() {
     let a = root(2);
     let b = root(3);
@@ -80,6 +90,7 @@ fn radical_cancellation_preserves_laurent_and_opaque_linear_terms() {
 }
 
 #[test]
+/// Recover the positive root 3+sqrt(2) after eliminating sqrt(3), checking both difference and quotient.
 fn cancelled_independent_radicals_do_not_hide_a_quadratic_square() {
     let a = root(2);
     let b = root(3);
@@ -91,7 +102,8 @@ fn cancelled_independent_radicals_do_not_hide_a_quadratic_square() {
 }
 
 #[test]
-fn twelfth_turn_trigonometry_is_exact_in_the_two_three_biquadratic_field() {
+/// Verify signed sin/cos values at selected multiples of pi/12 and the exact unit-circle identity at 51 multiples.
+fn fifteen_degree_steps_are_exact_in_the_two_three_biquadratic_field() {
     // Sampled circles and spheres at 15-degree steps need these values in
     // closed form: their coplanarity and orientation zeros are then exact
     // multiquadratic identities.

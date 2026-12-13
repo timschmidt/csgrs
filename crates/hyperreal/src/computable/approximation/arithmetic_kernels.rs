@@ -134,18 +134,20 @@ fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) 
     full_sum()
 }
 
-/// Return the leading-bit exponent of the dyadic sample `appr * 2^prec`.
-///
-/// For nonzero `appr`, this is `prec + bits(abs(appr)) - 1`, independent of
-/// sign. It describes the sample, not necessarily the exact child's binade.
-/// Callers supply nonzero samples: zero has no leading bit, though this helper
-/// would mechanically compute `prec - 1` when representable.
-///
-/// The shared wide arithmetic checks the final exponent and panics if it does
-/// not fit `Precision`; it never silently wraps that exponent.
-fn msd_from_appr(prec: Precision, appr: &BigInt) -> Precision {
-    crate::verified::word::checked_bit_length_msd(appr.magnitude().bits(), 1, false, prec)
-        .expect("Approximation magnitude is outside the precision range")
+/// Leading-bit exponent of a nonzero dyadic sample, kept wide for subsequent grid arithmetic.
+/// The exponent of the sample can exceed the native precision range even when the other
+/// operand's required grid fits. This is a size estimate for the sample, not a certified binade
+/// of the exact operand.
+pub(super) fn msd_from_appr(prec: Precision, appr: &BigInt) -> i128 {
+    crate::verified::word::wide_bit_length_msd(appr.bits(), 1, false, prec)
+}
+
+/// Convert a working grid derived from product magnitudes into a native sample request.
+/// Above the coarsest native grid, sample at that grid and retain its actual exponent for
+/// rescaling. A finer-than-representable grid panics before the child can publish a sample.
+fn product_child_precision(grid: i128) -> Precision {
+    Precision::try_from(grid.min(i128::from(Precision::MAX)))
+        .expect("product child precision below i32::MIN")
 }
 
 /// Approximate `known * other` using an established magnitude anchor for `known`.
@@ -158,18 +160,18 @@ fn msd_from_appr(prec: Precision, appr: &BigInt) -> Precision {
 ///
 /// The anchor must come from the caller's certified/magnitude-query path, not
 /// an arbitrary structural hint. Child samples carry `signal`; this helper adds
-/// no stop poll or work limit, and its precision arithmetic must fit.
+/// no stop poll or work limit. Both child requests follow `product_child_precision`.
 fn multiply_with_known_msd(
     signal: &Option<Signal>,
     known: &Computable,
-    known_msd: Precision,
+    known_msd: i128,
     other: &Computable,
     p: Precision,
 ) -> BigInt {
     // Evaluate the unknown-size operand first, then request only the precision
     // actually needed from the known-size operand. This asymmetric planning is
     // cheaper for products of exact scales and expensive transcendental nodes.
-    let prec_other = p - known_msd - 3;
+    let prec_other = product_child_precision(i128::from(p) - known_msd - 3);
     let appr_other = other.approx_signal(signal, prec_other);
 
     if appr_other.sign() == Sign::NoSign {
@@ -177,10 +179,10 @@ fn multiply_with_known_msd(
     }
 
     let msd_other = msd_from_appr(prec_other, &appr_other);
-    let prec_known = p - msd_other - 3;
+    let prec_known = product_child_precision(i128::from(p) - msd_other - 3);
     let appr_known = known.approx_signal(signal, prec_known);
 
-    let scale_digits = prec_known + prec_other - p;
+    let scale_digits = i64::from(prec_known) + i64::from(prec_other) - i64::from(p);
     scale(appr_known * appr_other, scale_digits)
 }
 
@@ -193,8 +195,8 @@ fn multiply_with_known_msd(
 /// the larger, preferring the left on a tie. The asymmetric helper evaluates
 /// the other operand first. These cutoffs are not exact-zero classifications.
 ///
-/// Magnitude queries use the children's attached signals and samples receive
-/// `signal`. Domain admission precedes these shortcuts. There is no local stop
+/// Magnitude probes and child samples use the same explicit evaluation signal.
+/// Domain admission precedes these shortcuts. There is no local stop
 /// poll, and fixed guard bits do not bound total work or precision arithmetic.
 fn multiply(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) -> BigInt {
     // Prefer the operand with known larger magnitude as the precision anchor.
@@ -206,8 +208,8 @@ fn multiply(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precis
     if sign1 == Some(Sign::NoSign) || sign2 == Some(Sign::NoSign) {
         return Zero::zero();
     }
-    let msd1 = msd1.flatten().or_else(|| c1.msd(half_prec));
-    let msd2 = msd2.flatten().or_else(|| c2.msd(half_prec));
+    let msd1 = msd1.flatten().map(i128::from).or_else(|| c1.wide_msd(signal, half_prec));
+    let msd2 = msd2.flatten().map(i128::from).or_else(|| c2.wide_msd(signal, half_prec));
 
     match (msd1, msd2) {
         (None, None) => Zero::zero(),
@@ -228,9 +230,9 @@ fn multiply(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precis
 /// the three rational products is thus accounted for before the final rounding,
 /// rather than building and rounding a separate general expression per term.
 ///
-/// Nonzero rational magnitudes and intermediate precision arithmetic must fit
-/// `i32`. The helper currently treats an unavailable rational magnitude as zero,
-/// including an out-of-range exponent; that case is not a valid zero proof.
+/// The aggregate guard grid and rational binades remain wide. Only actual
+/// coefficient requests need a native grid. Missing mandatory fine precision
+/// panics before the aggregate sample can be published.
 /// Zero weights skip their coefficients, so this kernel does not validate hidden
 /// domain errors. Child evaluation receives `signal`; rational integer work has
 /// no local cancellation poll, coefficient-size cap, or total work budget.
@@ -239,31 +241,44 @@ fn linear_combination3(signal: &Option<Signal>, form: &LinearCombination3, p: Pr
     ///
     /// Use the weight's binary magnitude to request eight coefficient guard bits,
     /// then multiply by its signed numerator and divide by its positive denominator
-    /// with the required binary shift. Integer division truncates toward zero.
-    /// An unavailable magnitude returns zero without evaluating the coefficient:
-    /// this covers exact zero but also the unsupported out-of-range exponent case.
-    /// The caller must ensure a representable magnitude for every nonzero weight.
+    /// with the required binary shift. Power-of-two magnitudes need only a shift
+    /// of the coefficient magnitude. Both paths truncate toward zero.
+    /// A zero weight skips sampling; a zero coefficient sample already contributes
+    /// within the term error allowance. Other weights retain their full signed binade.
     fn weighted(
         signal: &Option<Signal>,
         coefficient: &Computable,
         value: &Rational,
-        p: Precision,
+        p: i64,
     ) -> BigInt {
-        let Some(msd) = value.msd_exact() else {
+        let Some((msd, binary)) = value.wide_msd_exact_with_offset(0) else {
             return Zero::zero();
         };
         // Eight coefficient guard bits leave ample room for the rational
         // scale and the truncating integer division below.
-        let coefficient_precision = p - msd - 8;
+        let coefficient_precision = product_child_precision(i128::from(p) - msd - 8);
         let approximation = coefficient.approx_signal(signal, coefficient_precision);
+        if approximation.is_zero() {
+            return approximation;
+        }
+        if binary {
+            // The coefficient grid is at least eight bits finer after applying
+            // the weight. Shift the magnitude so negative terms truncate toward zero.
+            let discarded = i128::from(p) - i128::from(coefficient_precision) - msd;
+            if discarded >= i128::from(approximation.bits()) {
+                return BigInt::zero();
+            }
+            let (sign, magnitude) = approximation.into_parts();
+            return BigInt::from_biguint(sign * value.sign(), magnitude >> discarded as u64);
+        }
         let signed_numerator = BigInt::from_biguint(value.sign(), value.numerator().clone());
         let mut numerator = approximation * signed_numerator;
         let mut denominator = value.denominator().clone();
-        let shift = coefficient_precision - p;
+        let shift = i64::from(coefficient_precision) - p;
         if shift >= 0 {
-            numerator <<= shift as usize;
+            numerator <<= shift as u64;
         } else {
-            denominator <<= shift.unsigned_abs() as usize;
+            denominator <<= shift.unsigned_abs();
         }
         numerator / BigInt::from(denominator)
     }
@@ -272,7 +287,7 @@ fn linear_combination3(signal: &Option<Signal>, form: &LinearCombination3, p: Pr
     // truncating rational scales, the final division by sixteen keeps the
     // aggregate absolute error below one target unit.
     let guard = 4;
-    let precision = p - guard;
+    let precision = i64::from(p) - guard;
     let sum = weighted(signal, &form.coefficients[0], &form.values[0], precision)
         + weighted(signal, &form.coefficients[1], &form.values[1], precision)
         + weighted(signal, &form.coefficients[2], &form.values[2], precision);
@@ -288,9 +303,9 @@ fn linear_combination3(signal: &Option<Signal>, form: &LinearCombination3, p: Pr
 /// not an exact-zero proof. Querying the magnitude avoids compounding a binade
 /// error across repeated squares.
 ///
-/// Magnitude refinement uses the child's attached signal; the sample receives
-/// `signal`. This kernel has no separate stop poll or work limit, and the signed
-/// precision arithmetic must fit.
+/// Magnitude refinement and the child sample both receive `signal`.
+/// This kernel has no separate stop poll or work limit. The child grid follows
+/// `product_child_precision`; final rescaling uses the exponent of the actual sample.
 fn square(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Square can reuse one approximation of the child. Constructors create this
     // node for repeated powers so multiplication does not duplicate child work.
@@ -303,13 +318,13 @@ fn square(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // doubling that estimate compounds the error in power chains. Ask for the
     // child's certified/cached MSD here; exact bounds remain allocation-free,
     // while inexact square chains refine before choosing a working precision.
-    let msd = match c.msd(half_prec) {
+    let msd = match c.wide_msd(signal, half_prec) {
         None => {
             return Zero::zero();
         }
         Some(msd) => msd,
     };
-    let prec = p - msd - 3;
+    let prec = product_child_precision(i128::from(p) - msd - 3);
 
     let appr = c.approx_signal(signal, prec);
 
@@ -317,7 +332,7 @@ fn square(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return Zero::zero();
     }
 
-    let scale_digits = prec + prec - p;
+    let scale_digits = 2 * i64::from(prec) - i64::from(p);
     scale(&appr * &appr, scale_digits)
 }
 

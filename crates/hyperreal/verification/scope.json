@@ -56,6 +56,7 @@
     "verified::fraction::reduce",
     "verified::fraction::checked_factors_product",
     "verified::fraction::cross_cancelled_product",
+    "verified::word::wide_bit_length_msd",
     "verified::word::checked_bit_length_msd",
     "computable_bounds::BoundInfo::with_sign",
     "computable_bounds::BoundInfo::with_sign_msd",

@@ -29724,7 +29724,7 @@ Clippy, both warnings-denied private-doc builds, formatting and diff checks pass
 Full CI and performance/size benchmarks remain waived; no universal scalar closure
 or performance claim follows from this finite qualification corpus.
 
-Every line of the new reciprocal_exponent_boundary.rs file was reviewed; all five
+Every line of `crates/hyperreal/tests/reciprocal_exponent_boundary.rs` was reviewed; all five
 serde-enabled functions and three minimal-mode functions render with their full
 comments in standalone private Rustdoc copies with test gates removed. Changes to
 previously audited implementations were read with their consumers. This adds no
@@ -56940,11 +56940,63 @@ open. The private documentation inventory and these proofs have different
 scopes. All 115 integration review digests match. Of 3,204 tracked Rust
 files, 619 still lack an exact-path reference in this ledger.
 
+### Hyperreal product grids, rational weights and exact cancellation (2026-12-13)
+
+At `fe26371d5`, P1/P3/P4/P6 apply to native squares, binary products and
+three-term rational-weighted sums at every signed 32-bit output grid. The
+optimized square of one and the weighted sum of three ones each accepted
+a wrapped finest-grid request. Their regressions require refusal before
+publication and successful reuse of the same node at an ordinary precision.
+
+| Source | Current review |
+| --- | --- |
+| `crates/hyperreal/src/computable/approximation/arithmetic_kernels.rs` and `crates/hyperreal/src/computable/node/scale.rs` | Reviewed the asymmetric operand order, square magnitude query, three ordered rational terms and signed integer rounding. Child grids are narrowed after subtraction. A coarser demand uses the maximum native child grid and the exponent of the actual sample. Term truncation rounds toward zero. Final rounding sends ties toward positive infinity. |
+| `crates/hyperreal/src/rational/arithmetic/queries_conversion.rs` and `crates/hyperreal/src/verified/word.rs` | Rechecked borrowed numerator/denominator alignment, the exact binary-scale flag and narrow fact export. The new wide word operation and its checked wrapper share the signed bit-length difference, aligned comparison and offset. A nonzero weight outside the fact export range still contributes. |
+| `crates/hyperreal/src/computable/approximation/precision_tests.rs` | Checked signed product and square retries, representable final grids after wide arithmetic, coarse and fine operand grids, exact dyadic aggregation, signed halfway cases, both physical out-of-range weights and synthetic word widths through u64::MAX. |
+| `crates/hyperreal/src/computable/node/shared_square_quotient.rs` and `crates/hyperreal/src/computable/node/shared_square_quotient_tests.rs` | Followed both factor orders through the retained nonzero proof and signal reconciliation. Cancelling the complete reciprocal product inspects up to 32 handles. Square cancellation retains the operand graph. The fixtures cover zero, unknown, distinct allocations, shared and conflicting stops, descendants and subsequent evaluation. |
+| `crates/hyperreal/tests/determinant_product_cancellation.rs` and `crates/hyperreal/tests/affine_polynomial_cancellation.rs` | Reviewed sign/order variants, independent construction, rational displacements, empty products, concurrency, bounded versus extended proof attempts, cancellation and retry. The 12.345-degree fixture is 823/24,000 of a revolution. The test now asserts the reduced rotation order for all three angles. |
+| `crates/hyperreal/tests/quotient_polynomial_cancellation.rs` and `crates/hyperreal/tests/serde_arithmetic_domains.rs` | Reviewed guarded denominator cancellation, exact perturbations, proved versus unresolved zeros, and stable syntax across proofs. The import tests exercise seven rational spellings, five wrappers, zero scales, JSON/CBOR collections, valid replay and subsequent arithmetic. |
+| `crates/hyperreal/tests/exact_quadratic_normal_form.rs` and `crates/hyperreal/tests/multiquadratic_normal_form.rs` | Traced independent radical cancellations, reconstructed coefficient sign and square, the translated tangency residual, declined projections, positive-root selection and exact sine/cosine checks at multiples of pi/12. The test name now uses the actual 15-degree step. |
+| `crates/hyperreal/tests/dyadic_line_parameter_materialization.rs` and `crates/hyperreal/tests/product_sum_dimensions.rs` | Checked supporting-line parameter materialization beyond native quotient width, reconstruction on both lines, operand swaps and outside-segment results. Product-sum arities preserve exact values or report a dimension error before dispatch. |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` | Checked the explicit signal, the priority of certified, cached and fresh evidence, and the existing narrow query used by other callers. Reproduced a cached zero from a separated operand above the maximum exponent, and from atan(1/2) with an independently stopped child. The regressions exercise both product forms, cache publication and a subsequent request. |
+| `crates/hyperreal/tests/numerical_cross_reference.rs` and `crates/hyperreal/tests/support/mpfr_enclosure.rs` | Reviewed the integer, MPFR and binary64 comparisons, tolerances, domains and pole cases. For exponentials of exact decimals and positive Heron areas, bound each input and operation in both rounding directions. Compare the entire scaled MPFR interval with the sample’s one-unit allowance. The shared helper retains the unit test that rejects a partially overlapping interval. |
+| `crates/hyperreal/tests/cyclotomic_normal_form.rs` | Reviewed rational turns, exact radical and multiple-angle identities, the heptagon relation, affine sphere quads, size limits and repeated rational-form queries. The displaced equatorial vertex now requires a strictly positive certified determinant enclosure in addition to the declined rational form. Rechecked reciprocal composition and fresh-process replay in the boundary target reviewed above. |
+| `crates/hyperreal/verification/magnitude_model.rs` | Reviewed all magnitude definitions and proofs, including signed power-of-two composition, uniqueness of a binade and the assumptions connecting a shifted comparison to an exact exponent. The executable word proof takes bit lengths and the comparison result as inputs. |
+
+The resource fixtures retain the actual two-billion-bit numerator and
+denominator. The positive weight is 2^(2³¹); after multiplication by its
+small coefficient the integer sample at grid 16 is one. The negative weight
+is −2^(−2³¹−1); its coefficient is sampled on the maximum native grid, and
+the result at grid 16 is −4. These two fixtures run separately from the
+ordinary suite. In two optimized runs of the positive-weight fixture on
+this host, peak child RSS from the Cargo invocation fell from 1,315,556
+KiB using general multiplication/division to 267,448 KiB using the
+power-of-two shift. Each run produced the same required exact integer.
+These measurements cover that fixture only.
+
+All-feature Hyperreal checks passed 1,099 library tests, 91 tests in
+13 integration targets and 43 doctests. The two memory-intensive cases
+passed separately in the optimized profile, along with 25 ordinary
+optimized precision tests. Hyperlimit passed 259 library tests. A 32-bit
+WASI consumer imported both signs of the minimum-grid product, square and
+three-term sum, then sampled each result twice. Workspace formatting,
+all-target Hyperreal Clippy, both warnings-denied private documentation
+builds and 19 Rustdoc inventory checks passed. The all-feature compiler
+inventory found documentation on 109 of 109 named items in the six
+production source files checked. Reviewed the expanded unit harness and
+ten integration harnesses. All 115 integration review digests match.
+Of 3,205 tracked Rust files, 606 lack an exact-path reference here.
+The pinned Verus check passed 614 verification units, including 95
+production contracts and 119 arithmetic model theorems. The rejection
+suite caught all 191 arithmetic, bound, cache and structural mutations
+and the attempted assumption bypass. Thirteen proof obligation groups
+remain open.
+
 ## Next work
 
-Trace remaining precision arithmetic in asymmetric multiplication, weighted
-three-term sums and squares. Check magnitude-search exhaustion at the raw
-reciprocal boundary when the divisor lacks either a zero or nonzero proof.
+Check magnitude-search exhaustion at the raw reciprocal boundary when the
+divisor lacks either a zero or nonzero proof. Trace independently stopped
+child magnitude probes through addition and reciprocal evaluation.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

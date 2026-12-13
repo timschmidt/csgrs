@@ -1,7 +1,7 @@
 # Verus verification of Hyperreal
 
 The goal is a Verus proof of **all Hyperreal behavior**. It is not complete.
-The current proof target verifies ninety-four production contracts (eighty-six
+The current proof target verifies ninety-five production contracts (eighty-seven
 functions and eight constants) and one hundred nineteen arithmetic model theorems. The rest
 of the crate is still awaiting implementation refinement proofs. A passing
 Verus job must not be described as 100% verification of Hyperreal.
@@ -138,6 +138,7 @@ attribute implementation and disappear from normal builds.
 | `signed_add` | Exact signed sum, canonical zero sign, and overflow iff the mathematical magnitude exceeds `u128`. | Rational signed-word aggregates |
 | `checked_shift_left` | Exact multiplication by mathematical `2^shift`, or `None` for an unrepresentable factor or product. | Exact dyadic word scaling |
 | `floor_half` | Exact floor division by two for every signed 32-bit exponent, including negative odd values, with overflow safety. | Square-root magnitude metadata |
+| `wide_bit_length_msd` | Exact signed binade correction and offset over the full pair of u64 widths. | Product sampling and exact rational-weight precision planning |
 | `checked_bit_length_msd` | Exact bit-length difference minus the comparison correction plus a signed offset; returns `None` iff the final mathematical exponent is outside `i32`. Full-width inputs and intermediate exponents outside `i32` are covered. | Rational and scaled-real magnitude metadata |
 | `gcd_remainder` | Exact Euclidean remainder without overflow/underflow for `left >= right > u64::MAX`, including the high-limb quotient estimate. | `reduce_gcd_to_word` |
 | `reduce_gcd_to_word` | For every pair of `u128`s, returns an ordered pair with a word-sized second operand and the same mathematical GCD; loop termination and remainder-call preconditions are proved. | Rational two-limb GCD |

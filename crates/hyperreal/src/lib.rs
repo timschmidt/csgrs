@@ -129,6 +129,12 @@ pub use crate::problem::Problem;
 #[cfg(feature = "serde")]
 mod serde;
 
+/// Test-only interval oracle for integer samples checked against directed MPFR bounds.
+#[cfg(test)]
+#[path = "../tests/support/mpfr_enclosure.rs"]
+mod mpfr_enclosure;
+
+/// Register thread-local MPFR cleanup for library test oracles.
 #[cfg(test)]
 #[path = "../tests/support/mpfr.rs"]
 mod mpfr_test;

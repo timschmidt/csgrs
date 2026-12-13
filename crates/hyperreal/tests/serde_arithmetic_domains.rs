@@ -1,20 +1,26 @@
+//! Exercise arithmetic domain and kernel-range validation across native scalar readers and subsequent operations.
+
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use serde_json::{Value, json};
 
+/// Encode a fixture fraction with a positive denominator as the native rational payload.
 fn q(n: i64, d: u64) -> Value {
     serde_json::to_value(Rational::fraction(n, d).unwrap()).unwrap()
 }
 
+/// Wrap a named native Computable recipe and its argument without simplifying the expression.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Build an exact Ratio leaf in the wire format for a small rational operand.
 fn leaf(n: i64, d: u64) -> Value {
     node("Ratio", q(n, d))
 }
 
+/// Serialize a fixture in memory for CBOR byte and collection readers.
 fn cbor(value: &impl serde::Serialize) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
@@ -23,6 +29,7 @@ fn cbor(value: &impl serde::Serialize) -> Vec<u8> {
 
 // Each recipe has independently derived value n/d. Exercise every arithmetic
 // tag without relying on the implementation's rational normal-form result.
+/// Build seven native recipes for the same fixture fraction using arithmetic identities and exact nonzero denominators.
 fn spellings(n: i64, d: u64) -> Vec<Value> {
     vec![
         node("Add", json!([leaf(n, d), leaf(0, 1)])),
@@ -47,6 +54,7 @@ fn spellings(n: i64, d: u64) -> Vec<Value> {
     ]
 }
 
+/// Supply the extra root-degree or quantile seed fields required by those two native recipes.
 fn function(kind: &str, argument: Value) -> Value {
     match kind {
         "NthRoot" => node(kind, json!([argument, 3])),
@@ -55,6 +63,7 @@ fn function(kind: &str, argument: Value) -> Value {
     }
 }
 
+/// Insert each known bad rational argument into every arithmetic spelling for the selected operation.
 fn invalid_cases() -> Vec<Value> {
     let mut cases = Vec::new();
     for (kind, inputs) in [
@@ -84,6 +93,7 @@ fn invalid_cases() -> Vec<Value> {
 }
 
 #[test]
+/// Require both native decoders to reject each graph with a range or domain diagnostic.
 fn arithmetic_domain_and_kernel_range_violations_fail_native_import() {
     for graph in invalid_cases() {
         let json = serde_json::from_value::<Computable>(graph.clone()).unwrap_err();
@@ -99,6 +109,7 @@ fn arithmetic_domain_and_kernel_range_violations_fail_native_import() {
 }
 
 #[test]
+/// Hide invalid operands under zero weights, cancellation and three outer scales. Require rejection through standalone and nested readers.
 fn arithmetic_domain_errors_survive_identities_wrappers_and_collections() {
     for invalid in invalid_cases() {
         for graph in [
@@ -130,6 +141,7 @@ fn arithmetic_domain_errors_survive_identities_wrappers_and_collections() {
 }
 
 #[test]
+/// Replay valid expressions, check bounds derived from elementary inequalities, and verify a subsequent addition.
 fn valid_arithmetic_arguments_keep_their_graph_and_compose_after_import() {
     // These closed rational bounds follow elementary function inequalities,
     // not agreement between wrappers. For the quantiles, Phi(-1)<1/4 and
@@ -191,6 +203,7 @@ fn valid_arithmetic_arguments_keep_their_graph_and_compose_after_import() {
 }
 
 #[test]
+/// Check a direct negative integer rejects square root, valid large graphs replay, and a subsequent zero divisor still fails.
 fn large_leaves_keep_existing_checks_and_optional_proof_limits_do_not_reject_valid_graphs() {
     // Large direct leaves remain checked even beyond the rational proof's
     // 4096-bit coefficient limit. The same positive leaf remains importable.

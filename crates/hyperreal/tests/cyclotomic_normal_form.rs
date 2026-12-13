@@ -6,33 +6,39 @@
 
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
+/// Build an exact rational scale from a signed numerator and a nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Scale pi by the exact ratio. A numerator equal to its denominator gives half a revolution.
 fn turn(numerator: i64, denominator: u64) -> Real {
     Real::pi() * q(numerator, denominator)
 }
 
+/// Evaluate sine at the indicated rational multiple of pi.
 fn sin(numerator: i64, denominator: u64) -> Real {
     turn(numerator, denominator).sin()
 }
 
+/// Evaluate cosine at the indicated rational multiple of pi.
 fn cos(numerator: i64, denominator: u64) -> Real {
     turn(numerator, denominator).cos()
 }
 
+/// Require agreement between the rational zero normal form and the public zero classifier.
 fn assert_zero(value: Real) {
     assert_eq!(value.exact_rational_normal_form(), Some(Rational::zero()));
     assert_eq!(value.zero_status(), ZeroKnowledge::Zero);
 }
 
+/// Require the optional rational normal form to decline. This assertion alone admits either sign and zero.
 fn assert_unproved(value: Real) {
     assert_eq!(value.exact_rational_normal_form(), None);
 }
 
-// Unit-sphere vertex at longitude 2*pi*i/segments and colatitude pi*j/stacks,
-// built exactly as csgrs samples spheres.
+/// Construct a sphere vertex with the y coordinate along the polar axis. Longitude advances
+/// by 2*pi/segments and colatitude by pi/stacks, including the longitudinal wraparound.
 fn sphere_vertex(segments: u64, stacks: u64, i: i64, j: i64) -> [Real; 3] {
     let longitude = Real::tau() * q(i, segments);
     let colatitude = turn(j, stacks);
@@ -41,6 +47,7 @@ fn sphere_vertex(segments: u64, stacks: u64, i: i64, j: i64) -> [Real; 3] {
     [&lon_cos * &lat_sin, lat_cos, &lon_sin * &lat_sin]
 }
 
+/// Evaluate the oriented determinant with the first point as origin and the three other points in order.
 fn orient3(points: [&[Real; 3]; 4]) -> Real {
     let [a, b, c, d] = points;
     let difference = |p: &[Real; 3], k: usize| &p[k] - &a[k];
@@ -51,6 +58,7 @@ fn orient3(points: [&[Real; 3]; 4]) -> Real {
 }
 
 #[test]
+/// Prove the Pythagorean, double-angle and triple-angle residuals at four distinct rational angles.
 fn complementary_and_multiple_angle_identities_are_exact_zeros() {
     // cos(pi/5) is stored as sin(3 pi/10): the Pythagorean pair has
     // different arguments.
@@ -63,12 +71,14 @@ fn complementary_and_multiple_angle_identities_are_exact_zeros() {
 }
 
 #[test]
+/// Recover the rational half from the signed sum of three heptagon cosines.
 fn heptagon_cosine_relation_is_an_exact_zero() {
     // cos(pi/7) - cos(2 pi/7) + cos(3 pi/7) = 1/2 has no angle-sum structure.
     assert_zero(cos(1, 7) - cos(2, 7) + cos(3, 7) - q(1, 2));
 }
 
 #[test]
+/// Compare the angle difference at pi/12 and the squared sine at pi/8 with independent radical expressions.
 fn closed_form_radicals_meet_symbolic_trigonometry() {
     // sin(pi/12) has a closed form in sqrt(6) and sqrt(2); the angle
     // difference uses sqrt(3) and sqrt(2) separately.
@@ -80,6 +90,7 @@ fn closed_form_radicals_meet_symbolic_trigonometry() {
 }
 
 #[test]
+/// Cancel well-defined trigonometric quotients and recover the secant at pi/5 from its quadratic relation.
 fn proved_nonzero_reciprocals_cancel() {
     let tangent = (sin(1, 9) / cos(1, 9)).unwrap();
     assert_zero(tangent * cos(1, 9) - sin(1, 9));
@@ -92,6 +103,7 @@ fn proved_nonzero_reciprocals_cancel() {
 }
 
 #[test]
+/// Prove three grid quads and the south-pole coincidence coplanar, then certify the orientation of a neighbouring vertex.
 fn sampled_sphere_quads_and_stereographic_coincidences_are_coplanar() {
     // A latitude quad is an isosceles trapezoid.
     for (segments, stacks, i, j) in [(32, 16, 3, 5), (17, 9, 4, 2), (17, 9, 16, 7)] {
@@ -115,10 +127,14 @@ fn sampled_sphere_quads_and_stereographic_coincidences_are_coplanar() {
     assert_zero(orient3([&pole, &points[0], &points[1], &points[2]]));
     // The same configuration with a neighbouring point is not coplanar.
     let moved = sphere_vertex(32, 16, 12, 8);
-    assert_unproved(orient3([&pole, &points[0], &points[1], &moved]));
+    let determinant = orient3([&pole, &points[0], &points[1], &moved]);
+    assert_unproved(determinant.clone());
+    let [lower, _] = determinant.certified_rational_interval(-32).unwrap();
+    assert!(lower > Rational::zero());
 }
 
 #[test]
+/// Prove the zero determinant again after scaling and translating every sphere vertex by the same rational map.
 fn rational_affine_images_keep_coplanarity() {
     let scale = q(27, 20);
     let shift = [q(11, 20), q(1, 4), q(1, 5)];
@@ -134,8 +150,9 @@ fn rational_affine_images_keep_coplanarity() {
 }
 
 #[test]
+/// Require a declined normal form for distinct sines, a 2^-744 perturbation and an out-of-domain sine-addition identity.
 fn nonzero_and_unsupported_values_remain_unproved() {
-    // Distinct values, a zero perturbed below every refinement limit, and a
+    // Distinct values, an exact zero perturbed by 2^-744, and a
     // zero outside the cyclotomic domain (the sine addition identity at e).
     assert_unproved(sin(1, 5) - sin(1, 7));
     let tiny = (0..12).fold(Real::one(), |power, _| power * q(1, 1 << 62));
@@ -149,6 +166,7 @@ fn nonzero_and_unsupported_values_remain_unproved() {
 }
 
 #[test]
+/// Exercise a true double-angle identity whose reduced denominator exceeds the optional field recognizer’s order limit when doubled.
 fn field_order_limit_declines_without_claiming() {
     // Q(zeta_20014) exceeds the admitted field order; the identity is true
     // but stays unproved rather than exhausting an unbounded computation.
@@ -156,6 +174,7 @@ fn field_order_limit_declines_without_claiming() {
 }
 
 #[test]
+/// Repeat the heptagon identity through a clone that shares any evidence from the first query.
 fn proofs_are_stable_across_cold_and_warm_queries() {
     let value = cos(1, 7) - cos(2, 7) + cos(3, 7) - q(1, 2);
     let copy = value.clone();

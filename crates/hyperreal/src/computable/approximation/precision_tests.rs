@@ -23,7 +23,7 @@ fn approximation_msd_preserves_representable_endpoints() {
             let expected = i64::from(precision) + i64::from(bits) - 1;
             for magnitude in [&first, &last] {
                 for input in [magnitude.clone(), -magnitude] {
-                    assert_eq!(i64::from(msd_from_appr(precision, &input)), expected);
+                    assert_eq!(msd_from_appr(precision, &input), i128::from(expected));
                 }
             }
         }
@@ -31,12 +31,15 @@ fn approximation_msd_preserves_representable_endpoints() {
 }
 
 #[test]
-/// Require a panic for each sign of the two-bit sample at maximum precision.
-/// Its exponent is `i32::MAX + 1`; the checked helper must reject it rather than
-/// wrap. This verifies the existing panic contract, not a typed error outcome.
+/// A two-bit sample at maximum precision exceeds the public exponent range for either sign.
+/// Numerical planning retains the wide exponent; the narrow fact query must still decline it.
 fn approximation_msd_does_not_wrap_an_unrepresentable_exponent() {
     for input in [BigInt::from(-2), BigInt::from(2)] {
-        assert!(std::panic::catch_unwind(|| msd_from_appr(i32::MAX, &input)).is_err());
+        assert_eq!(msd_from_appr(i32::MAX, &input), i128::from(i32::MAX) + 1);
+        assert_eq!(
+            crate::verified::word::checked_bit_length_msd(input.bits(), 1, false, i32::MAX),
+            None
+        );
     }
 }
 
@@ -209,5 +212,258 @@ fn reciprocal_grid_planning_respects_both_precision_endpoints() {
         assert_eq!(inverse(&None, &denominator, i32::MAX), BigInt::zero());
         assert!(std::panic::catch_unwind(|| inverse(&None, &denominator, i32::MIN)).is_err());
         assert_eq!(inverse(&None, &denominator, -8), BigInt::from(n * 256));
+    }
+}
+
+/// Squaring or multiplying one at the finest grid needs guard bits below i32::MIN.
+/// A failed request must leave the root usable on an ordinary grid.
+#[test]
+fn product_and_square_fine_grid_failure_preserves_retry() {
+    for recipe in [
+        Approximation::Square(Computable::one()),
+        Approximation::Multiply(Computable::one(), Computable::one()),
+    ] {
+        let value = raw(recipe);
+        assert!(std::panic::catch_unwind(|| value.approx(i32::MIN)).is_err());
+        assert!(value.internal.cache_snapshot().is_none());
+        assert_eq!(value.approx(-4), BigInt::from(16));
+    }
+}
+
+/// A product of two tiny dyadics remains small even when the desired child
+/// grid lies above i32::MAX. Use the integer 16 on a grid where their product is exact.
+#[test]
+fn tiny_product_can_refine_after_a_coarse_request() {
+    for n in [-1, 1] {
+        let tiny = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            -1_000_000_000,
+        ));
+        let product = raw(Approximation::Multiply(tiny.clone(), tiny));
+        assert_eq!(product.approx(i32::MAX), BigInt::zero());
+        assert_eq!(product.approx(-2_000_000_004), BigInt::from(16));
+    }
+}
+
+/// Two representable child exponents can sum below i32::MIN while the output-grid
+/// adjustment is just six bits. Squaring and signed multiplication must both complete.
+#[test]
+fn product_rescaling_preserves_the_minimum_grid() {
+    let dyadic = |n: i32| {
+        raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MIN / 2,
+        ))
+    };
+    let negative = dyadic(-1_i32);
+    assert_eq!(
+        raw(Approximation::Square(negative.clone())).approx(i32::MIN),
+        BigInt::one()
+    );
+    let signed_product = raw(Approximation::Multiply(dyadic(1), negative));
+    assert_eq!(signed_product.approx(i32::MIN), BigInt::from(-1));
+}
+
+/// The second magnitude can exceed i32 even when both child requests fit and
+/// the product needs only a small integer. Test positive and negative samples.
+#[test]
+fn oversized_sample_binade_still_plans_a_representable_product() {
+    for n in [-4, 4] {
+        let large = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MAX,
+        ));
+        assert_eq!(
+            multiply_with_known_msd(&None, &Computable::one(), 0, &large, i32::MAX),
+            BigInt::from(n)
+        );
+    }
+}
+
+/// The right-shift distance may exceed the native precision width. Rounding small
+/// signed numerators at such a coarse grid needs no large integer allocation.
+#[test]
+fn wide_product_rounding_preserves_sign_and_halfway_convention() {
+    for shift in [i64::MIN, i64::from(i32::MIN) - 1, i64::from(i32::MIN)] {
+        for n in [-7, -1, 0, 1, 7] {
+            assert_eq!(scale(BigInt::from(n), shift), BigInt::zero());
+        }
+    }
+    for (n, rounded) in [(-3, -1), (-1, 0), (1, 1), (3, 2)] {
+        assert_eq!(scale(BigInt::from(n), -1_i64), BigInt::from(rounded));
+    }
+}
+
+/// A wrapped aggregate grid would cache zero for an exact sum of three. Require
+/// failure before publication and an ordinary exact sample on the same node.
+#[test]
+fn weighted_sum_fine_grid_failure_preserves_retry() {
+    let sum = Computable::linear_combination3(
+        std::array::from_fn(|_| Computable::one()),
+        std::array::from_fn(|_| Rational::one()),
+    );
+    assert!(std::panic::catch_unwind(|| sum.approx(i32::MIN)).is_err());
+    assert!(sum.internal.cache_snapshot().is_none());
+    assert_eq!(sum.approx(-4), BigInt::from(48));
+}
+
+/// The term grid can be finer than i32::MIN when its coefficient request still fits.
+/// Sum three independently scaled integer powers of two on the finest output grid.
+#[test]
+fn weighted_guards_can_cross_the_finest_output_grid() {
+    for sign in [-1, 1] {
+        let coefficients = [1, -3, 5].map(|n| {
+            raw(Approximation::Offset(
+                Computable::integer(BigInt::from(sign * n)),
+                i32::MIN + 16,
+            ))
+        });
+        let weights = [1, 2, 3].map(|n| Rational::fraction(n, 65536).unwrap());
+        let sum = Computable::linear_combination3(coefficients, weights);
+        assert_eq!(sum.approx(i32::MIN), BigInt::from(sign * (1 - 6 + 15)));
+    }
+}
+
+/// Exercise a physical integer weight whose binade exceeds i32::MAX. Keep the
+/// 256 MiB operand in the resource corpus; ordinary tests cover the same word planner.
+#[test]
+#[ignore = "allocates a weight with more than two billion bits"]
+fn out_of_range_rational_weight_contributes_to_the_sum() {
+    let weight = Rational::from_bigint(BigInt::one() << (1_u32 << 31));
+    assert!(weight.msd_exact().is_none());
+    assert_eq!(
+        weight.wide_msd_exact_with_offset(0),
+        Some((1_i128 << 31, true))
+    );
+    let coefficient = raw(Approximation::Offset(Computable::one(), i32::MIN + 16));
+    let sum = Computable::linear_combination3(
+        [coefficient, Computable::zero(), Computable::zero()],
+        [weight, Rational::zero(), Rational::zero()],
+    );
+    assert_eq!(sum.approx(16), BigInt::one());
+}
+
+/// On the one-sixteenth term grid, truncate each signed dyadic term toward
+/// zero before summation. Check the final rounding with Euclidean division.
+#[test]
+fn dyadic_weighted_terms_preserve_signed_truncation() {
+    for a in -12..=12_i64 {
+        for b in [-19, -7, 0, 7, 19] {
+            for c in [-9, 9] {
+                let coefficients = [a, b, c].map(|v| Computable::integer(v.into()));
+                let weights =
+                    [(-1, 32), (1, 64), (-1, 128)].map(|(n, d)| Rational::fraction(n, d).unwrap());
+                let terms = (-16 * a) / 32 + (16 * b) / 64 - (16 * c) / 128;
+                let sum = Computable::linear_combination3(coefficients, weights);
+                assert_eq!(sum.approx(0), BigInt::from((terms + 8).div_euclid(16)));
+            }
+        }
+    }
+}
+
+/// Pair a negative reciprocal power-of-two weight below the public binade range
+/// with a large positive coefficient. Even a clamped child grid must retain sign and scale.
+#[test]
+#[ignore = "allocates a denominator with more than two billion bits"]
+fn subrange_rational_weight_consumes_a_coarsest_grid_sample() {
+    let denominator = BigUint::one() << ((1_u32 << 31) + 1);
+    let weight = Rational::from_bigint_fraction(BigInt::from(-1), denominator).unwrap();
+    assert!(weight.msd_exact().is_none());
+    assert_eq!(
+        weight.wide_msd_exact_with_offset(1),
+        Some((i128::from(i32::MIN), true))
+    );
+    let coefficient = raw(Approximation::Offset(
+        Computable::integer((1 << 20).into()),
+        i32::MAX,
+    ));
+    let sum = Computable::linear_combination3(
+        [coefficient, Computable::zero(), Computable::zero()],
+        [weight, Rational::zero(), Rational::zero()],
+    );
+    // 2^(MAX+20) * -2^(-MAX-2) is -2^18, hence -4 on grid 2^16.
+    assert_eq!(sum.approx(16), BigInt::from(-4));
+}
+
+/// The word planner retains the signed bit-width difference, even when the
+/// magnitude exceeds i64. Compare every sign/correction case with unbounded integers.
+#[test]
+fn wide_binade_planning_matches_unbounded_integer_arithmetic() {
+    for numerator in [1, 32, 1 << 31, 1 << 63, u64::MAX] {
+        for denominator in [1, 65, (1 << 31) + 1, u64::MAX] {
+            for below in [false, true] {
+                for offset in [i32::MIN, -1, 0, 1, i32::MAX] {
+                    let expected = BigInt::from(numerator) - denominator - u8::from(below) + offset;
+                    let actual = crate::verified::word::wide_bit_length_msd(
+                        numerator,
+                        denominator,
+                        below,
+                        offset,
+                    );
+                    assert_eq!(BigInt::from(actual), expected);
+                    assert_eq!(
+                        crate::verified::word::checked_bit_length_msd(
+                            numerator,
+                            denominator,
+                            below,
+                            offset
+                        ),
+                        expected.to_i32()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A separated coarse sample may prove a large magnitude beyond the narrow fact range.
+/// It must not take the near-zero shortcut on a later product or square.
+#[test]
+fn oversized_cached_magnitude_cannot_publish_zero_products() {
+    let large = raw(Approximation::Offset(
+        Computable::integer(4.into()),
+        i32::MAX,
+    ));
+    assert_eq!(large.approx(i32::MAX), BigInt::from(4));
+    for recipe in [
+        Approximation::Square(large.clone()),
+        Approximation::Multiply(large.clone(), large.clone()),
+    ] {
+        let value = raw(recipe);
+        assert!(std::panic::catch_unwind(|| value.approx(0)).is_err());
+        assert!(value.internal.cache_snapshot().is_none());
+    }
+    let half = Computable::rational(Rational::fraction(-1, 2).unwrap());
+    for (a, b) in [(large.clone(), half.clone()), (half, large)] {
+        assert_eq!(
+            raw(Approximation::Multiply(a, b)).approx(i32::MAX),
+            BigInt::from(-2)
+        );
+    }
+}
+
+/// A product's explicit evaluation signal governs both magnitude probes and child
+/// samples. An unrelated stopped handle must never supply a near-zero observation.
+#[test]
+fn product_magnitude_queries_follow_the_evaluation_signal() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    for square in [false, true] {
+        let mut term = raw(Approximation::AtanRational(
+            Rational::fraction(1, 2).unwrap(),
+        ));
+        let stopped = Arc::new(AtomicBool::new(true));
+        term.abort(stopped.clone());
+        let value = raw(if square {
+            Approximation::Square(term)
+        } else {
+            Approximation::Multiply(term.clone(), term)
+        });
+        let _ = value.approx_signal(&Some(stopped), -8);
+        assert!(value.internal.cache_snapshot().is_none());
+        // Alternating bounds give 0.46364 < atan(1/2) < 0.46365.
+        // The scaled square lies strictly between 55 and 56.
+        let actual = value.approx_signal(&None, -8);
+        assert!(actual == 55.into() || actual == 56.into(), "{actual}");
+        assert_eq!(value.approx(-8), actual);
     }
 }

@@ -1,6 +1,9 @@
+//! Check reconstructed quadratic forms against exact rational coefficients, radical signs and cancellation.
+
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
 #[test]
+/// Recover a signed multiple of sqrt(6) plus an integer after expanding (sqrt(2)+sqrt(3))². Check the reconstructed difference is exactly zero.
 fn quadratic_normal_form_recovers_values_after_independent_radical_cancellation() {
     let two = Real::from(2).sqrt().unwrap();
     let three = Real::from(3).sqrt().unwrap();
@@ -20,6 +23,7 @@ fn quadratic_normal_form_recovers_values_after_independent_radical_cancellation(
 }
 
 #[test]
+/// Check the signed radical term after squaring (sqrt(5)−3)/7, the rational-only triple and three unsupported projections.
 fn quadratic_normal_form_handles_rational_scale_and_declines_other_exact_values() {
     let root = Real::from(5).sqrt().unwrap();
     let value = ((Real::from(-3) + root) / Real::from(7)).unwrap();
