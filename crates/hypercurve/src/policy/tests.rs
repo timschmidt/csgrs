@@ -511,3 +511,72 @@ fn compact_approximate_evaluation_cache_never_answers_strict() {
     assert_eq!(repeated.certainty, CurveCertainty::Approximate512Consumed);
     assert_eq!(repeated.value, Classification::Decided(&7));
 }
+
+/// A cold preview can request a borrowed carrier value, but its tolerance and
+/// binary64 signs cannot enter the shared certified slot in either cache.
+#[test]
+fn preview_cannot_publish_display_evidence_in_carrier_caches() {
+    for preview in [
+        CurvePreviewOptions::try_strict(0.1, 0.1).unwrap(),
+        CurvePreviewOptions::try_approximate_512(0.1, 0.1).unwrap(),
+    ] {
+        let evaluations = PolicyEvaluationCache::new();
+        let classifications = PolicyClassificationCache::new();
+        preview.evaluate(|| {
+            let context = principal_context();
+            let evidence = |attempt: &CurveContext| {
+                Ok::<_, ()>(Classification::Decided(
+                    attempt.is_edge_preview()
+                        || principal_context().is_edge_preview()
+                        || preview_tolerance().is_some(),
+                ))
+            };
+            assert_eq!(
+                resolve_cached_evaluation(&evaluations, &context, evidence).unwrap(),
+                Classification::Decided(&false)
+            );
+            assert_eq!(
+                resolve_cached_classification(&classifications, &context, evidence).unwrap(),
+                Classification::Decided(&false)
+            );
+            assert!(principal_context().is_edge_preview());
+        });
+        assert_eq!(evaluations.certified(), Some(&false));
+        assert_eq!(classifications.certified(), Some(&false));
+    }
+}
+
+/// Warm certified entries remain reusable after a denied read, and the
+/// refusal takes precedence over both lookup and fallback within its scope.
+#[test]
+fn denied_scope_blocks_borrowed_carrier_cache_hits() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let evaluations = PolicyEvaluationCache::new();
+    let classifications = PolicyClassificationCache::new();
+    evaluations.seed_certified(7);
+    classifications.certify(11);
+    let unexpected =
+        |_: &CurveContext| -> Result<Classification<i32>, ()> { panic!("cache is warm") };
+    let result = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        let blocked = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        assert_eq!(
+            resolve_cached_evaluation(&evaluations, &CurveContext::STRICT, unexpected).unwrap(),
+            blocked
+        );
+        assert_eq!(
+            resolve_cached_classification(&classifications, &CurveContext::STRICT, unexpected)
+                .unwrap(),
+            blocked
+        );
+    });
+    assert_eq!(result.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(
+        resolve_cached_evaluation(&evaluations, &CurveContext::STRICT, unexpected).unwrap(),
+        Classification::Decided(&7)
+    );
+    assert_eq!(
+        resolve_cached_classification(&classifications, &CurveContext::STRICT, unexpected).unwrap(),
+        Classification::Decided(&11)
+    );
+}

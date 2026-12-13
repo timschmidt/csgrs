@@ -1,3 +1,5 @@
+//! Native line and circular-arc string editing, exact region trims and finite display regressions.
+
 mod support;
 use hypercurve::{
     BulgeVertex2, CircularArc2, Classification, Contour2, CurveError, CurvePath2,
@@ -6,22 +8,27 @@ use hypercurve::{
     UncertaintyReason,
 };
 
+/// Lift an integer coordinate or bulge into the exact scalar domain.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a rational trim parameter or coordinate with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Pair two exact integer coordinates for a planar fixture.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Join distinct integer endpoints by a directed line segment.
 fn line_segment(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Segment2 {
     Segment2::Line(LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap())
 }
 
+/// Build the counterclockwise rectangular loop with zero bulges on all four edges.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(p(xmin, ymin), s(0)),
@@ -32,6 +39,7 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Admit one rectangle as material under strict predicates.
 fn rectangle_region(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> CurveRegion2 {
     crate::support::under(&policy(), || {
         CurveRegion2::try_from_native_material_contours(vec![rectangle(xmin, ymin, xmax, ymax)])
@@ -40,6 +48,7 @@ fn rectangle_region(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> CurveRegion2 
     .into_value()
 }
 
+/// Require a line and compare its two directed endpoints independently.
 fn assert_line(segment: &Segment2, start: Point2, end: Point2) {
     let Segment2::Line(line) = segment else {
         panic!("expected line segment");
@@ -48,6 +57,7 @@ fn assert_line(segment: &Segment2, start: Point2, end: Point2) {
     assert_eq!(line.end(), &end);
 }
 
+/// Require one retained trim fragment and compare its evaluated traversal endpoints.
 fn assert_trim_path_line(path: &CurvePathRegionTrim2, start: Point2, end: Point2) {
     let [fragment] = path.fragments() else {
         panic!("expected one retained fragment");
@@ -57,10 +67,13 @@ fn assert_trim_path_line(path: &CurvePathRegionTrim2, start: Point2, end: Point2
     assert_eq!(curve.end(), end.into());
 }
 
+/// Select strict predicates for editing, incidence and region queries.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Pass an unchecked zero-length segment through both checked constructors and require the
+/// line error.
 #[test]
 fn curve_string_and_contour_reject_forged_zero_length_segments() {
     let zero = Segment2::Line(LineSeg2::new_unchecked(p(0, 0), p(0, 0)));
@@ -80,6 +93,8 @@ fn curve_string_and_contour_reject_forged_zero_length_segments() {
     );
 }
 
+/// Check area, first moment and inside/outside winding for a translated full turn in both
+/// directions.
 #[test]
 fn full_circle_segments_retain_area_moment_and_winding_in_native_contours() {
     for clockwise in [false, true] {
@@ -114,6 +129,8 @@ fn full_circle_segments_retain_area_moment_and_winding_in_native_contours() {
     }
 }
 
+/// Compose a radius-two disk with itself, its unit dilation and a subsequent unit erosion, checking
+/// exact areas including the annulus.
 #[test]
 fn full_circle_native_regions_boolean_offset_and_repeat_exactly() {
     let contour = Contour2::try_new(vec![Segment2::Arc(
@@ -160,6 +177,7 @@ fn full_circle_native_regions_boolean_offset_and_repeat_exactly() {
     assert_eq!(area(&back), Some(Real::from(4) * Real::pi()));
 }
 
+/// Classify the end of one horizontal segment as the start of the next.
 #[test]
 fn curve_string_endpoint_connection_classifies_exactly() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)]).unwrap();
@@ -175,6 +193,7 @@ fn curve_string_endpoint_connection_classifies_exactly() {
         Classification::Decided(true)
     );
 }
+/// Count three native lines, three decided segment bounds and a decided box for their chain.
 #[test]
 fn curve_string_structural_facts_include_segment_box_counts() {
     let curve = CurveString2::try_new(vec![
@@ -190,6 +209,7 @@ fn curve_string_structural_facts_include_segment_box_counts() {
     assert!(facts.has_decided_curve_box);
 }
 
+/// Count all four rectangular edges and their bounds on the closed contour.
 #[test]
 fn contour_structural_facts_include_segment_box_counts() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -206,6 +226,7 @@ fn contour_structural_facts_include_segment_box_counts() {
     assert!(facts.has_decided_curve_box);
 }
 
+/// Combine each forward collinear run while retaining the intervening right angle.
 #[test]
 fn curve_string_merge_adjacent_collinear_lines() {
     let curve = CurveString2::try_new(vec![
@@ -230,6 +251,7 @@ fn curve_string_merge_adjacent_collinear_lines() {
     assert_line(&merged.segments()[1], p(5, 0), p(5, 6));
 }
 
+/// Keep both directed edges of a right angle through line merging.
 #[test]
 fn curve_string_merge_adjacent_collinear_lines_preserves_corners() {
     let curve =
@@ -249,6 +271,7 @@ fn curve_string_merge_adjacent_collinear_lines_preserves_corners() {
     assert_line(&merged.segments()[1], p(2, 0), p(2, 3));
 }
 
+/// Keep a semicircle following a line when merging straight runs.
 #[test]
 fn curve_string_line_merge_preserves_mixed_segment_kinds() {
     let curve = CurveString2::try_new(vec![
@@ -271,6 +294,7 @@ fn curve_string_line_merge_preserves_mixed_segment_kinds() {
     assert!(matches!(merged.segments()[1], Segment2::Arc(_)));
 }
 
+/// Retain the vertex where collinear traversal turns back over part of the line.
 #[test]
 fn curve_string_merge_adjacent_collinear_lines_preserves_reversal() {
     let curve =
@@ -290,6 +314,7 @@ fn curve_string_merge_adjacent_collinear_lines_preserves_reversal() {
     assert_line(&merged.segments()[1], p(2, 0), p(1, 0));
 }
 
+/// Cancel a line and its exact reverse while preserving the unrelated prefix and suffix.
 #[test]
 fn curve_string_remove_adjacent_reversed_duplicates() {
     let curve = CurveString2::try_new(vec![
@@ -310,6 +335,7 @@ fn curve_string_remove_adjacent_reversed_duplicates() {
     assert_line(&deduped.segments()[1], p(1, 0), p(3, 0));
 }
 
+/// Cancel reversed arcs and newly adjacent reversed lines, leaving one directed segment.
 #[test]
 fn curve_string_remove_adjacent_reversed_duplicates_handles_mixed_segment_kinds() {
     let arc = Segment2::Arc(CircularArc2::from_bulge(p(1, 0), p(3, 0), s(1)).unwrap());
@@ -331,6 +357,7 @@ fn curve_string_remove_adjacent_reversed_duplicates_handles_mixed_segment_kinds(
     assert_line(&deduped.segments()[0], p(0, 0), p(-1, 0));
 }
 
+/// Report the boundary blocker when all segment pairs cancel.
 #[test]
 fn curve_string_remove_adjacent_reversed_duplicates_evidence_empty_output_as_boundary() {
     let curve = CurveString2::try_new(vec![
@@ -347,6 +374,7 @@ fn curve_string_remove_adjacent_reversed_duplicates_evidence_empty_output_as_bou
     );
 }
 
+/// Preserve a partial backtrack whose endpoints differ from those of the forward edge.
 #[test]
 fn curve_string_remove_adjacent_reversed_duplicates_keeps_partial_backtrack() {
     let curve =
@@ -361,6 +389,7 @@ fn curve_string_remove_adjacent_reversed_duplicates_keeps_partial_backtrack() {
     assert_line(&deduped.segments()[0], p(0, 0), p(3, 0));
     assert_line(&deduped.segments()[1], p(3, 0), p(1, 0));
 }
+/// Link a line to a semicircle at their common endpoint and preserve both families.
 #[test]
 fn curve_string_link_preserves_mixed_segment_kinds() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)]).unwrap();
@@ -383,6 +412,7 @@ fn curve_string_link_preserves_mixed_segment_kinds() {
     ));
 }
 
+/// Reverse the second segment when the two supplied ends meet.
 #[test]
 fn curve_string_link_reverses_second_curve_for_end_to_end_match() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 2, 0)]).unwrap();
@@ -400,6 +430,8 @@ fn curve_string_link_reverses_second_curve_for_end_to_end_match() {
     assert_line(&linked.segments()[1], p(2, 0), p(4, 0));
 }
 
+/// Join an ordered chain with its middle segment reversed and compare owned and cloned-
+/// iterator inputs.
 #[test]
 fn curve_string_ordered_link_materializes_multistep_chain() {
     let curves = vec![
@@ -430,6 +462,7 @@ fn curve_string_ordered_link_materializes_multistep_chain() {
     assert_eq!(borrowed, linked);
 }
 
+/// Report a boundary blocker when the next ordered segment is disconnected.
 #[test]
 fn curve_string_ordered_link_evidence_disconnected_step() {
     let curves = vec![
@@ -445,6 +478,7 @@ fn curve_string_ordered_link_evidence_disconnected_step() {
     );
 }
 
+/// Insert a directed line across a gap while retaining the following circular arc.
 #[test]
 fn curve_string_connect_materializes_connector_and_preserves_geometry() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)]).unwrap();
@@ -465,6 +499,7 @@ fn curve_string_connect_materializes_connector_and_preserves_geometry() {
     assert!(matches!(connected.segments()[2], Segment2::Arc(_)));
 }
 
+/// Require an ambiguous boundary outcome for equally near connector endpoints.
 #[test]
 fn curve_string_connect_nearest_endpoints_evidence_tie_boundary() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 2, 0)]).unwrap();
@@ -477,6 +512,7 @@ fn curve_string_connect_nearest_endpoints_evidence_tie_boundary() {
     );
 }
 
+/// Reject a redundant connector between already coincident endpoints.
 #[test]
 fn curve_string_connect_end_to_start_blocks_already_connected_endpoints() {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)]).unwrap();
@@ -489,6 +525,7 @@ fn curve_string_connect_end_to_start_blocks_already_connected_endpoints() {
     );
 }
 
+/// Require the typed empty-string cause for both endpoint classification and connection.
 #[test]
 fn curve_string_connect_and_endpoint_classification_reject_empty_input() {
     let empty = CurveString2::new_unchecked(Vec::new());
@@ -516,6 +553,8 @@ fn curve_string_connect_and_endpoint_classification_reject_empty_input() {
     ));
 }
 
+/// Extend the first horizontal edge backwards while retaining the terminal vertex of the
+/// second edge.
 #[test]
 
 fn curve_string_extend_line_start_to_exact_target() {
@@ -536,6 +575,7 @@ fn curve_string_extend_line_start_to_exact_target() {
     assert_eq!(extended.end(), Some(&p(2, 2)));
 }
 
+/// Reject a line extension whose target lies inside the existing segment.
 #[test]
 fn curve_string_extend_line_evidence_interior_target_boundary() {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 4, 0)]).unwrap();
@@ -547,6 +587,7 @@ fn curve_string_extend_line_evidence_interior_target_boundary() {
     );
 }
 
+/// Reject an extension whose proposed target leaves the supporting line.
 #[test]
 fn curve_string_extend_line_evidence_off_support_boundary() {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 4, 0)]).unwrap();
@@ -557,6 +598,7 @@ fn curve_string_extend_line_evidence_off_support_boundary() {
         Classification::Uncertain(UncertaintyReason::Boundary)
     );
 }
+/// Reject a semicircle extension to a point on a different radius.
 #[test]
 fn curve_string_extend_arc_endpoint_evidence_off_circle_boundary() {
     let curve = CurveString2::try_new(vec![Segment2::Arc(
@@ -571,6 +613,7 @@ fn curve_string_extend_arc_endpoint_evidence_off_circle_boundary() {
     );
 }
 
+/// Reject an arc extension to a point already contained in the sweep.
 #[test]
 fn curve_string_extend_arc_endpoint_blocks_existing_arc_point() {
     let curve = CurveString2::try_new(vec![Segment2::Arc(
@@ -584,6 +627,7 @@ fn curve_string_extend_arc_endpoint_blocks_existing_arc_point() {
         Classification::Uncertain(UncertaintyReason::Boundary)
     );
 }
+/// Trim across three lines from the middle of the first edge to the middle of the last.
 #[test]
 fn curve_string_trim_materializes_across_line_segments_with_source_ranges() {
     let curve = CurveString2::try_new(vec![
@@ -609,6 +653,7 @@ fn curve_string_trim_materializes_across_line_segments_with_source_ranges() {
     assert_eq!(trimmed.end(), Some(&p(6, 4)));
 }
 
+/// Preserve the original semicircle when trimming its complete parameter interval.
 #[test]
 fn curve_string_trim_preserves_whole_arc_segment() {
     let arc = Segment2::Arc(CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap());
@@ -629,6 +674,8 @@ fn curve_string_trim_preserves_whole_arc_segment() {
     assert_eq!(trimmed.segments(), &[arc]);
 }
 
+/// Trim the middle half of a semicircle and check its radical endpoints, center, radius and
+/// orientation.
 #[test]
 fn curve_string_trim_materializes_exact_partial_arc_from_sweep_parameters() {
     let curve = CurveString2::try_new(vec![Segment2::Arc(
@@ -660,6 +707,8 @@ fn curve_string_trim_materializes_exact_partial_arc_from_sweep_parameters() {
     assert!(!trimmed_arc.is_clockwise());
 }
 
+/// Track seventh fractions of the source sweep through repeated and nested trims,
+/// including shared conic decomposition.
 #[test]
 fn curve_string_trim_retains_non_cardinal_arc_parameter_lineage() {
     let source_arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -775,6 +824,7 @@ fn curve_string_trim_retains_non_cardinal_arc_parameter_lineage() {
     );
 }
 
+/// Distinguish a reversed trim range from a parameter outside the unit interval.
 #[test]
 fn curve_string_trim_rejects_reversed_and_out_of_domain_ranges() {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 4, 0)]).unwrap();
@@ -802,6 +852,7 @@ fn curve_string_trim_rejects_reversed_and_out_of_domain_ranges() {
         }
     ));
 }
+/// Restrict a semicircle to two on-arc points and retain its native supporting circle.
 #[test]
 fn curve_string_trim_between_points_materializes_partial_arc() {
     let curve = CurveString2::try_new(vec![Segment2::Arc(
@@ -826,6 +877,7 @@ fn curve_string_trim_between_points_materializes_partial_arc() {
     assert_eq!(arc.radius_squared(), s(1));
 }
 
+/// Use a shared polyline vertex once when selecting the last edge by points.
 #[test]
 fn curve_string_trim_between_points_accepts_shared_vertex_once() {
     let curve =
@@ -844,6 +896,7 @@ fn curve_string_trim_between_points_accepts_shared_vertex_once() {
     assert_eq!(trimmed.end(), Some(&p(2, 2)));
 }
 
+/// Report ambiguity when the selected start point occurs at nonadjacent path positions.
 #[test]
 fn curve_string_trim_between_points_evidence_repeated_nonadjacent_point_boundary() {
     let curve = CurveString2::try_new(vec![
@@ -860,6 +913,7 @@ fn curve_string_trim_between_points_evidence_repeated_nonadjacent_point_boundary
         Classification::Uncertain(UncertaintyReason::Boundary)
     );
 }
+/// Require a boundary blocker when one cutter supplies two distinct trim candidates.
 #[test]
 fn curve_string_trim_between_curve_intersections_evidence_ambiguous_cutter_hits() {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 10, 0)]).unwrap();
@@ -879,6 +933,7 @@ fn curve_string_trim_between_curve_intersections_evidence_ambiguous_cutter_hits(
     );
 }
 
+/// Preserve the unsupported overlap outcome when a cutter lies along the path.
 #[test]
 fn curve_string_trim_between_curve_intersections_evidence_overlap_blocker() {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 10, 0)]).unwrap();
@@ -892,6 +947,7 @@ fn curve_string_trim_between_curve_intersections_evidence_overlap_blocker() {
         Classification::Uncertain(UncertaintyReason::Unsupported)
     );
 }
+/// Clip a line to two disjoint rectangles and check the two retained intervals independently.
 #[test]
 fn curve_path_trim_inside_region_splits_disconnected_inside_windows() {
     let curve =
@@ -914,6 +970,7 @@ fn curve_path_trim_inside_region_splits_disconnected_inside_windows() {
     assert_trim_path_line(&trimmed[1], p(4, 1), p(6, 1));
 }
 
+/// Exclude the hole from a horizontal trim and check both surviving directed intervals.
 #[test]
 fn curve_path_trim_inside_region_respects_holes() {
     let region = crate::support::under(&policy(), || {
@@ -935,6 +992,7 @@ fn curve_path_trim_inside_region_respects_holes() {
     assert_trim_path_line(&trimmed[1], p(6, 2), p(9, 2));
 }
 
+/// Retain the complete bottom edge and a source-boundary contact at each endpoint.
 #[test]
 fn curve_path_trim_inside_region_retains_boundary_overlap() {
     let region = rectangle_region(0, 0, 4, 4);
@@ -965,4 +1023,220 @@ fn curve_path_trim_inside_region_retains_boundary_overlap() {
             .iter()
             .any(|contact| contact.carrier().fragment_index() == 0)
     );
+}
+
+/// A circle must traverse each quadrant in order, including its return to the
+/// seam, whether projected alone or followed by a line.
+#[test]
+fn finite_arc_full_circle_keeps_traversal() {
+    let options = hypercurve::FiniteProjectionOptions::try_new(0.125).unwrap();
+    for clockwise in [false, true] {
+        let arc = CircularArc2::try_from_center(p(5, -2), p(5, -2), p(3, -2), clockwise).unwrap();
+        let contour = Contour2::try_new(vec![Segment2::Arc(arc.clone())]).unwrap();
+        let ring = contour.project_to_finite_ring(&options).unwrap();
+        let sign = if clockwise { -1.0 } else { 1.0 };
+        let mut vertices = ring.points().iter();
+        for cardinal in [
+            [5.0, -2.0],
+            [3.0, -2.0 + 2.0 * sign],
+            [1.0, -2.0],
+            [3.0, -2.0 - 2.0 * sign],
+            [5.0, -2.0],
+        ] {
+            assert!(vertices.any(|v| *v == cardinal), "missing {cardinal:?}");
+        }
+        let path =
+            CurveString2::try_new(vec![Segment2::Arc(arc), line_segment(5, -2, 7, -2)]).unwrap();
+        let sampled = path.project_to_finite_polyline(&options).unwrap();
+        assert_eq!(
+            &sampled.points()[..sampled.points().len() - 1],
+            ring.points()
+        );
+        assert_eq!(sampled.points().last(), Some(&[7.0, -2.0]));
+    }
+}
+
+/// The midpoint of every chord of this short unit-circle sweep must lie
+/// within its requested sagitta of the circle.
+#[test]
+fn finite_arc_small_angle_respects_requested_chord_error() {
+    let end = Point2::new(q(1048575, 1048577), q(2048, 1048577));
+    let arc = CircularArc2::try_from_center(p(1, 0), end, p(0, 0), false).unwrap();
+    let error = 1.0e-7;
+    let path = CurveString2::try_new(vec![Segment2::Arc(arc)]).unwrap();
+    let sampled = path
+        .project_to_finite_polyline(&hypercurve::FiniteProjectionOptions::try_new(error).unwrap())
+        .unwrap();
+    assert!(sampled.points().len() >= 2);
+    for pair in sampled.points().windows(2) {
+        let x = pair[0][0].midpoint(pair[1][0]);
+        let y = pair[0][1].midpoint(pair[1][1]);
+        let sagitta = 1.0 - x.hypot(y);
+        assert!(sagitta <= error, "sagitta {sagitta}");
+    }
+}
+
+/// A positive dyadic radius below machine epsilon still admits distinct
+/// binary64 endpoints and an ordinary relative display tolerance.
+#[test]
+fn finite_arc_sub_epsilon_radius_retains_endpoints() {
+    let radius = 2.0_f64.powi(-60);
+    let r = Real::try_from(radius).unwrap();
+    let arc = CircularArc2::try_from_center(
+        Point2::new(r.clone(), s(0)),
+        Point2::new(s(0), r),
+        p(0, 0),
+        false,
+    )
+    .unwrap();
+    let path = CurveString2::try_new(vec![Segment2::Arc(arc)]).unwrap();
+    let sampled = path
+        .project_to_finite_polyline(
+            &hypercurve::FiniteProjectionOptions::try_new(radius / 8.0).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(sampled.points().first(), Some(&[radius, 0.0]));
+    assert_eq!(sampled.points().last(), Some(&[0.0, radius]));
+    assert!(sampled.points().len() > 2);
+}
+
+/// A near-half turn has an ordinary geometric sampling cost even when its
+/// native half-angle tangent is enormous. The minor and major sweeps pass
+/// through opposite vertical half-planes.
+#[test]
+fn finite_arc_near_antipodal_sweeps_remain_resolvable() {
+    let k = Real::from(1_u64 << 63) * s(4);
+    let square = &k * &k;
+    let den = &square + Real::one();
+    let end = Point2::new(
+        ((Real::one() - &square) / &den).unwrap(),
+        ((s(2) * k) / den).unwrap(),
+    );
+    let options = hypercurve::FiniteProjectionOptions::try_new(0.05).unwrap();
+    for clockwise in [false, true] {
+        let arc = CircularArc2::try_from_center(p(1, 0), end.clone(), p(0, 0), clockwise).unwrap();
+        let path = CurveString2::try_new(vec![Segment2::Arc(arc)]).unwrap();
+        let image = path.project_to_finite_polyline(&options).unwrap();
+        let height = if clockwise { -1.0 } else { 1.0 };
+        assert!(image.points().iter().any(|v| v[1] * height > 0.95));
+        assert_eq!(
+            image.points().last(),
+            Some(&[
+                end.x().to_f64_lossy().unwrap(),
+                end.y().to_f64_lossy().unwrap()
+            ])
+        );
+    }
+}
+
+/// Refusing the requested subdivision depth or an active solver budget must
+/// leave the arc available for a complete projection on retry.
+#[test]
+fn finite_arc_exhaustion_preserves_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let path = CurveString2::try_new(vec![Segment2::Arc(
+        CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap(),
+    )])
+    .unwrap();
+    let sample = |error| {
+        path.project_to_finite_polyline(
+            &hypercurve::FiniteProjectionOptions::try_new(error).unwrap(),
+        )
+    };
+    let refusal = CurveError::UncertainFiniteCurveProjection {
+        reason: UncertaintyReason::BudgetExhausted,
+    };
+    assert_eq!(sample(1e-100).unwrap_err(), refusal);
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(sample(0.05).unwrap_err(), refusal);
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let image = sample(0.05).unwrap();
+    assert_eq!(image.points().first(), Some(&[1.0, 0.0]));
+    assert_eq!(image.points().last(), Some(&[0.0, 1.0]));
+}
+
+/// The quarter-turn determinant for radius 2⁻⁶⁰⁰ underflows in binary64.
+/// Its displayed endpoints and tolerance are still representable in a preview.
+#[test]
+fn finite_arc_preview_keeps_a_representable_tiny_quarter_turn() {
+    let radius = 2.0_f64.powi(-600);
+    let r = Real::try_from(radius).unwrap();
+    let arc = CircularArc2::try_from_center(
+        Point2::new(r.clone(), Real::zero()),
+        Point2::new(Real::zero(), r),
+        p(0, 0),
+        false,
+    )
+    .unwrap();
+    let path = CurveString2::try_new(vec![Segment2::Arc(arc)]).unwrap();
+    let options = hypercurve::FiniteProjectionOptions::try_new(radius / 8.0).unwrap();
+    let preview = hypercurve::CurvePreviewOptions::try_strict(1e-7, 1e-7).unwrap();
+    let project = || path.project_to_finite_polyline(&options).unwrap();
+    let projected = preview.evaluate(project);
+    assert_eq!(projected.points().first(), Some(&[radius, 0.0]));
+    assert_eq!(projected.points().last(), Some(&[0.0, radius]));
+    assert!(projected.points().len() > 2);
+    assert_eq!(projected, project());
+}
+
+/// Warming native decomposition in preview must preserve the exact major
+/// sweep. Its determinant rounds to zero while its negative dot product
+/// remains representable, which would misclassify a cold preview as a half turn.
+#[test]
+fn finite_arc_preview_cannot_publish_a_false_semicircle() {
+    let radius = Real::try_from(2.0_f64.powi(-515)).unwrap();
+    let k = Real::from(1_u64 << 60);
+    let square = &k * &k;
+    let den = Real::one() + &square;
+    let end = Point2::new(
+        (&radius * (Real::one() - square) / &den).unwrap(),
+        (&radius * s(2) * k / den).unwrap(),
+    );
+    let arc = CircularArc2::try_from_center(Point2::new(radius, Real::zero()), end, p(0, 0), true)
+        .unwrap();
+    let preview = hypercurve::CurvePreviewOptions::try_strict(1e-7, 1e-7).unwrap();
+    let _ = preview.evaluate(|| arc.rational_bezier_decomposition().unwrap());
+    assert_eq!(
+        arc.rational_bezier_decomposition().unwrap().spans().len(),
+        3
+    );
+}
+
+/// Leading line edges and neighboring circle charts do not consume a second
+/// circular segment’s allowance. Check the exact cutoff and retry on the same string.
+#[test]
+fn finite_arc_chord_limit_counts_each_circular_segment() {
+    let first = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
+    let second = CircularArc2::try_from_center(p(0, 1), p(-1, 0), p(0, 0), false).unwrap();
+    let options = hypercurve::FiniteProjectionOptions::try_new(0.05).unwrap();
+    let quarter = CurveString2::try_new(vec![Segment2::Arc(first.clone())]).unwrap();
+    let count = quarter
+        .project_to_finite_polyline(&options)
+        .unwrap()
+        .points()
+        .len()
+        - 1;
+    let path = CurveString2::try_new(vec![
+        line_segment(3, 0, 1, 0),
+        Segment2::Arc(first),
+        Segment2::Arc(second),
+    ])
+    .unwrap();
+    for limit in [0, count - 1] {
+        assert_eq!(
+            path.project_to_finite_polyline(&options.with_arc_chord_limit(limit))
+                .unwrap_err(),
+            CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            }
+        );
+    }
+    let result = path
+        .project_to_finite_polyline(&options.with_arc_chord_limit(count))
+        .unwrap();
+    assert_eq!(result.points().len(), 2 + 2 * count);
+    assert_eq!(result.points().first(), Some(&[3.0, 0.0]));
+    assert_eq!(result.points().last(), Some(&[-1.0, 0.0]));
 }

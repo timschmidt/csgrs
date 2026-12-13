@@ -6,8 +6,6 @@
 //! have their own projection rules, including display representatives for selected
 //! parameters. Exact topology and incidence use the original curves and regions.
 
-use std::f64::consts::PI;
-
 use crate::bezier_offset::algebraic_chord_endpoint_bounds_refined;
 use crate::bezier_parameter::BezierParameterRefinement2;
 use crate::bezier_split::BezierSelectedFiberSource2;
@@ -30,6 +28,8 @@ mod polynomial;
 pub struct FiniteProjectionOptions {
     /// Requested maximum distance from a curve to its display chords.
     chord_error: f64,
+    /// Maximum emitted edges per circular segment of a native string or contour.
+    arc_chord_limit: usize,
     /// Maximum polynomial subdivision level, with the root at zero.
     polynomial_max_depth: usize,
     /// Maximum number of polynomial parameter boxes visited across a path.
@@ -66,12 +66,22 @@ impl FiniteProjectionOptions {
         if chord_error.is_finite() && chord_error > 0.0 {
             Ok(Self {
                 chord_error,
+                arc_chord_limit: 65_536,
                 polynomial_max_depth: 128,
                 polynomial_max_boxes: 65_536,
             })
         } else {
             Err(CurveError::InvalidFiniteProjectionOptions)
         }
+    }
+
+    /// Limit the number of chords emitted per circular segment by
+    /// [`CurveString2::project_to_finite_polyline`] and [`Contour2::project_to_finite_ring`].
+    /// The default is 65,536. An arc requiring more chords fails the projection.
+    /// The independent subdivision depth limit is 32 per rational chart.
+    pub const fn with_arc_chord_limit(mut self, chords: usize) -> Self {
+        self.arc_chord_limit = chords;
+        self
     }
 
     /// Bounds polynomial graph projection by subdivision depth and total
@@ -475,9 +485,11 @@ fn checked_shoelace_sum(sum: f64, start: [f64; 2], end: [f64; 2]) -> CurveResult
 impl CurveString2 {
     /// Projects this curve string to a finite polyline for IO and display.
     ///
-    /// This is a lossy boundary view: circular arcs are sampled by chord error,
-    /// and the returned `f64` vertices must not be used as the source of exact
-    /// topology decisions.
+    /// Lines emit rounded endpoints. Arcs use rational circle charts and accept
+    /// each chord when its error capsule contains the chart’s control hull.
+    /// The arc and chord checks use strict predicates even inside a display preview.
+    /// Subdivision reports exhaustion at depth 32 or on exceeding the selected
+    /// chord limit (65,536 per arc by default). Exact topology uses the source segments.
     pub fn project_to_finite_polyline(
         &self,
         options: &FiniteProjectionOptions,
@@ -603,6 +615,7 @@ impl CurvePath2 {
                         policy,
                         limit,
                         0,
+                        None,
                     )?;
                 }
             }
@@ -1133,7 +1146,8 @@ impl Contour2 {
     ///
     /// The contour itself remains authoritative for area, containment, and
     /// winding. This method only emits a finite boundary ring after all points
-    /// can cross the API boundary as `f64`.
+    /// can cross the API boundary as `f64`. Circular segments use the chord-error
+    /// checks and resource limits of [`CurveString2::project_to_finite_polyline`].
     pub fn project_to_finite_ring(
         &self,
         options: &FiniteProjectionOptions,
@@ -1154,13 +1168,16 @@ fn project_curve_string(
     let mut points = Vec::with_capacity(curve.len() + 1);
     push_if_new(&mut points, finite_point(first)?);
 
-    for segment in curve.segments() {
+    for (index, segment) in curve.segments().iter().enumerate() {
         match segment {
             Segment2::Line(line) => {
                 push_if_new(&mut points, finite_point(line.end())?);
             }
             Segment2::Arc(arc) => {
-                append_arc_samples(&mut points, arc, options.chord_error)?;
+                let terminal = (close && index + 1 == curve.len()).then(|| points[0]);
+                crate::with_strict_topology(|| {
+                    append_arc_samples(&mut points, arc, options, terminal)
+                })?;
             }
         }
     }
@@ -1222,7 +1239,7 @@ fn append_curve_fragment_samples(
             });
         }
         BezierSplitFragment2::Materialized { curve, .. } => {
-            append_bezier_subcurve_samples(points, curve, options, policy, limit, 0)?;
+            append_bezier_subcurve_samples(points, curve, options, policy, limit, 0, None)?;
         }
         BezierSplitFragment2::RetainedBezier {
             reversed,
@@ -1246,7 +1263,7 @@ fn append_curve_fragment_samples(
             } else {
                 subcurve
             };
-            append_bezier_subcurve_samples(points, &subcurve, options, policy, limit, 0)?;
+            append_bezier_subcurve_samples(points, &subcurve, options, policy, limit, 0, None)?;
         }
         BezierSplitFragment2::AnalyticParallel(fragment) => {
             append_analytic_parallel_samples(points, fragment, options, policy, limit)?;
@@ -2022,9 +2039,11 @@ fn append_bezier_subcurve_samples(
     policy: &CurveContext,
     limit: usize,
     depth: usize,
+    terminal: Option<[f64; 2]>,
 ) -> CurveResult<()> {
     /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
+    projection_decision(Classification::Decided(()))?;
     if points.len().saturating_sub(1) > limit {
         return Ok(());
     }
@@ -2034,15 +2053,19 @@ fn append_bezier_subcurve_samples(
             Some(shared) => *shared,
             None => finite_point(curve.start())?,
         };
-        let end = finite_point(curve.end())?;
+        let end = match terminal {
+            Some(end) => end,
+            None => finite_point(curve.end())?,
+        };
         let error = capsule::real(options.chord_error)?;
-        if capsule::contains_hull(
+        let fits = capsule::contains_hull(
             controls.into_iter().map(|p| (p.x(), p.y())),
             start,
             end,
             &error,
             &strict,
-        )? {
+        )?;
+        if projection_decision(Classification::Decided(fits))? {
             if points.is_empty() {
                 points.push(start);
             }
@@ -2057,24 +2080,10 @@ fn append_bezier_subcurve_samples(
     }
 
     let half = (Real::one() / Real::from(2_u8))?;
-    let left = match curve.subcurve_between_exact(&Real::zero(), &half, policy)? {
-        Classification::Decided(curve) => curve,
-        Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite projection could not split higher-order curve: {reason:?}"
-            )));
-        }
-    };
-    let right = match curve.subcurve_between_exact(&half, &Real::one(), policy)? {
-        Classification::Decided(curve) => curve,
-        Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite projection could not split higher-order curve: {reason:?}"
-            )));
-        }
-    };
-    append_bezier_subcurve_samples(points, &left, options, policy, limit, depth + 1)?;
-    append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1)
+    let left = projection_decision(curve.subcurve_between_exact(&Real::zero(), &half, policy)?)?;
+    let right = projection_decision(curve.subcurve_between_exact(&half, &Real::one(), policy)?)?;
+    append_bezier_subcurve_samples(points, &left, options, policy, limit, depth + 1, None)?;
+    append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1, terminal)
 }
 
 /// Apply odd–even horizontal ray crossing to consecutive projected ring edges. Callers
@@ -2109,50 +2118,59 @@ fn finite_real(value: &Real) -> CurveResult<f64> {
         .ok_or(CurveError::NonFiniteProjectionPoint)
 }
 
-/// Sample the directed sweep about the projected center. When choosing the number
-/// of chords, the maximum step angle is clamped to at least 0.002 radians. Nonfinite
-/// coordinates and radii at or below machine epsilon fail.
+/// Subdivide exact rational circle charts against their emitted binary64 chords.
+/// The final span of a contour uses the already emitted seam for its end cap.
 fn append_arc_samples(
     points: &mut Vec<[f64; 2]>,
     arc: &CircularArc2,
-    chord_error: f64,
-) -> CurveResult<usize> {
-    let start = finite_point(arc.start())?;
-    let end = finite_point(arc.end())?;
-    let center = finite_point(arc.center())?;
-
-    let radius = ((start[0] - center[0]).powi(2) + (start[1] - center[1]).powi(2)).sqrt();
-    if !radius.is_finite() || radius <= f64::EPSILON {
-        return Err(CurveError::NonFiniteProjectionPoint);
+    options: &FiniteProjectionOptions,
+    terminal: Option<[f64; 2]>,
+) -> CurveResult<()> {
+    let policy = CurveContext::STRICT;
+    projection_decision(Classification::Decided(()))?;
+    let charts = crate::arc_bezier::display_charts(arc, &policy).map_err(projection_error)?;
+    let charts = projection_decision(charts)?;
+    // All chart seams must cross the display boundary. Check them before
+    // spending subdivision work on a prefix of an unrepresentable arc.
+    for span in charts.spans() {
+        finite_point(span.curve().end())?;
     }
-
-    let a0 = (start[1] - center[1]).atan2(start[0] - center[0]);
-    let a1 = (end[1] - center[1]).atan2(end[0] - center[0]);
-    let mut sweep = a1 - a0;
-    if arc.is_clockwise() {
-        if sweep > 0.0 {
-            sweep -= 2.0 * PI;
+    let limit = points
+        .len()
+        .saturating_sub(1)
+        .saturating_add(options.arc_chord_limit);
+    for (index, span) in charts.spans().iter().enumerate() {
+        let end = if index + 1 == charts.spans().len() {
+            terminal
+        } else {
+            None
+        };
+        append_bezier_subcurve_samples(
+            points,
+            &BezierSubcurve2::RationalQuadratic(span.curve().clone()),
+            options,
+            &policy,
+            limit,
+            0,
+            end,
+        )?;
+        if points.len().saturating_sub(1) > limit {
+            return Err(CurveError::UncertainFiniteCurveProjection {
+                reason: crate::UncertaintyReason::BudgetExhausted,
+            });
         }
-    } else if sweep < 0.0 {
-        sweep += 2.0 * PI;
     }
+    Ok(())
+}
 
-    let max_angle = (1.0 - (chord_error / radius).min(1.0)).acos().max(1e-3) * 2.0;
-    let steps = ((sweep.abs() / max_angle).ceil() as usize).max(1);
-    let before = points.len();
-    for step in 1..=steps {
-        let t = step as f64 / steps as f64;
-        let angle = a0 + sweep * t;
-        let point = [
-            center[0] + radius * angle.cos(),
-            center[1] + radius * angle.sin(),
-        ];
-        if !point[0].is_finite() || !point[1].is_finite() {
-            return Err(CurveError::NonFiniteProjectionPoint);
+/// Propagate a projection predicate’s refusal, including work denied in a nested query.
+fn projection_decision<T>(result: Classification<T>) -> CurveResult<T> {
+    match crate::policy::classification_after_work(result) {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(reason) => {
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
         }
-        push_if_new(points, point);
     }
-    Ok(points.len() - before)
 }
 
 /// Close an already sampled, certified cycle by reusing its first projected vertex.
@@ -2383,7 +2401,7 @@ mod tests {
         let options = FiniteProjectionOptions::try_new(0.125).unwrap();
         let strict = &CurveContext::STRICT;
         let mut prefix = Vec::new();
-        append_bezier_subcurve_samples(&mut prefix, &span, &options, strict, 1, 0).unwrap();
+        append_bezier_subcurve_samples(&mut prefix, &span, &options, strict, 1, 0, None).unwrap();
         assert_eq!(prefix.len(), 3);
         let path = CurvePath2::try_new(vec![arch.into()]).unwrap();
         assert!(

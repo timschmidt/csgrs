@@ -54958,13 +54958,78 @@ items. The expanded harness separately retained descriptions on all ten tests.
 The tracked-file inventory found 821 Rust sources without an exact ledger
 reference. Repository-wide semantic and configuration review continues.
 
+## Native circular chords and borrowed carrier facts
+
+On `96c41a1cc`, finite projection of a single native full circle lost its
+traversal. A quarter turn of radius 2⁻⁶⁰ returned a nonfinite-point error.
+For the unit arc ending at (1048575/1048577, 2048/1048577), the midpoint of
+the emitted chord was about 4.77 × 10⁻⁷ inside the circle at a requested
+error of 10⁻⁷. These failures belong to the Hypercurve finite export under
+P6, P26, P29 and P35.
+
+- `crates/hypercurve/src/arc_bezier.rs` shares its circle validation, sweep
+  classification and rational chart construction with the display sampler.
+  For sampling, an obtuse final minor arc can be split at a directed quarter
+  turn. This avoids an arbitrarily large half-angle tangent near a half turn.
+  The native API retains its existing parameter intervals.
+- `crates/hypercurve/src/finite_projection.rs` checks each chart’s affine
+  control hull against the error capsule about the actual binary64 chord.
+  The last circular segment in a closed contour checks against the first
+  emitted vertex. Sampling has a depth limit of 32 and an output limit of
+  65,536 chords per circular segment by default. The chord limit is configurable.
+  A two-arc string with a leading line checks an exact-limit retry.
+- On a separate near-antipodal major arc, native decomposition first read in
+  preview left two spans in the cache for a later strict query. The native
+  major sweep requires three. Reviewed both borrowed-result caches in
+  `crates/hypercurve/src/policy.rs`. Cache publication excludes preview
+  signs from the explicit callback context and nested principal operations.
+  The borrowed value still carries its strict blocker when a terminal
+  fallback was required. A denied work scope stops even a warm read.
+  `crates/hypercurve/src/policy/tests.rs` exercises isolation, warm denial
+  and retry at both cache interfaces.
+- Reviewed all helpers and tests in
+  `crates/hypercurve/tests/hypercurve_curve_string.rs`. They cover exact
+  directed joins, simplification, extension and trimming, explicit ambiguous
+  and invalid cases, full-turn mass properties, and clipping through holes,
+  disconnected components and a shared boundary. Projection witnesses include
+  signed traversal in a closed ring and a mixed string, chord sagitta,
+  near-antipodal conditioning, representable tiny radii, exhaustion, retry
+  and a preview-first read followed by a strict read.
+- Reviewed the Hyperpath strict arrangement fuzz harnesses
+  `crates/hyperpath/fuzz/fuzz_targets/line_arc_arrangement.rs` and
+  `crates/hyperpath/fuzz/fuzz_targets/explicit_arc_arrangement.rs`.
+  The line/circle harness checks the degenerate input against the actual
+  pair of endpoints and verifies the four cardinal intersections of two secants.
+  The arc-pair harness checks both intersection coordinates of two radius-5s
+  circles separated by 6s. Both retain the independent full-circle face area.
+
+The default Hypercurve checks passed 52 library tests across policy, finite
+projection, native string projection and circular Bézier charts, plus all 92
+tests in the five curve-string, arc, contour, modeling-sampling and qualified
+region query targets. With `svg,dispatch-trace`, the curve-string, contour
+fragment, NURBS interpolation and similarity policy targets passed 78 tests.
+The generated contour properties used eight cases at seed 12132026. The three
+csgrs curve-only qualified-region tests passed. Both Hyperpath fuzz targets
+ran 68 fixed inputs each (four boundary fixtures and 64 seeded byte strings).
+Workspace and fuzz-manifest formatting and focused Clippy passed.
+
+Private Hypercurve HTML and JSON built with warnings denied. Across the three
+changed library sources, the JSON recorded prose on 269 named items and 49
+derived trait members without attached prose. The curve-string fixture had
+prose on all ten named items emitted for its own source. Its expanded harness
+separately retained all 48 test descriptions. Each Hyperpath target's private
+JSON documented its module and three helpers. Expansion also showed the
+libFuzzer-generated entry point and callback inside an anonymous constant.
+The tracked-file inventory lists 818 Rust sources without an exact ledger
+reference. The repository-wide semantic and configuration audit remains open.
+
 ## Next work
 
 Check preview cache isolation across endpoint reads and continue the specialized
 chord predicate review. Follow resource propagation during selected-circle
 endpoint sampling, parameter-interval refinement, projected region ownership
-and finite path connectivity. Check the circular arc sampler’s angular step
-floor and radius threshold against its public chord-error description.
+and finite path connectivity. Check denied warm hits at bounded result caches and
+explicitly seeded endpoint facts outside the borrowed carrier caches.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source

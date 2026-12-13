@@ -1,4 +1,7 @@
 #![no_main]
+//! Vary exact integer translations and scales of overlapping semicircle and
+//! quarter-circle supports, a pair of 3–4–5 circle intersections, and a full
+//! turn. Eight input bytes select the fixtures under strict predicates.
 
 use hyperlimit::PredicatePolicy;
 use hyperpath::{
@@ -8,14 +11,17 @@ use hyperpath::{
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
+/// Lift an integer length or coordinate to an exact rational scalar.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Construct a planar point with exact integer coordinates.
 fn p(x: i64, y: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(r(x), r(y))
 }
 
+/// Interpret a fuzz byte as a signed eight-bit coordinate, then widen it for translation.
 fn signed(byte: u8) -> i64 {
     i64::from(i8::from_ne_bytes([byte]))
 }
@@ -87,6 +93,9 @@ fuzz_target!(|data: &[u8]| {
         ExplicitArcArrangementClass::DifferentCircleTwoPoints
     );
     assert_eq!(report.events[0].points.len(), 2);
+    for y in [center_y - 4 * scale, center_y + 4 * scale] {
+        assert!(report.events[0].points.contains(&p(signed(data[3]), y)));
+    }
     assert_eq!(report.breakpoints[0].len(), 4);
     assert_eq!(report.breakpoints[1].len(), 4);
     assert_eq!(

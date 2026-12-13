@@ -1080,6 +1080,23 @@ impl<T> PolicyEvaluationCache<T> {
     }
 }
 
+/// Evaluate one publishable carrier fact under its requested predicate policy.
+/// The stored slots can retain a certified proof or an observed terminal fallback.
+/// Both the explicit context and nested principal queries must exclude preview signs.
+fn evaluate_carrier_fact<T, E>(
+    context: &CurveContext,
+    evaluate: &mut impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
+) -> Result<Classification<T>, E> {
+    decided!(decided_after_work(()), Ok);
+    let base = CurveContext(context.0 & !EDGE_PREVIEW_CONTEXT);
+    let result = if principal_context() == base {
+        evaluate(&base)
+    } else {
+        evaluate_under(base.predicate_policy(), || evaluate(&base)).into_unverified()
+    };
+    result.map(classification_after_work)
+}
+
 #[inline]
 /// Reuse the immutable slot under the requested policy or populate it on a decided evaluation.
 pub(crate) fn resolve_cached_evaluation<'a, T, E>(
@@ -1087,6 +1104,7 @@ pub(crate) fn resolve_cached_evaluation<'a, T, E>(
     policy: &CurveContext,
     evaluate: impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<&'a T>, E> {
+    decided!(decided_after_work(()), Ok);
     if let Some(resolved) = cache.resolved.get() {
         return Ok(classify_cached_evaluation(resolved, policy));
     }
@@ -1101,15 +1119,7 @@ fn resolve_uncached_evaluation<'a, T, E>(
     policy: &CurveContext,
     mut evaluate: impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<&'a T>, E> {
-    let mut evaluate = |context: &CurveContext| {
-        if hypersolve::work_budget::exhaustion().is_some() {
-            Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ))
-        } else {
-            evaluate(context).map(classification_after_work)
-        }
-    };
+    let mut evaluate = |context: &CurveContext| evaluate_carrier_fact(context, &mut evaluate);
     let resolved = if policy.permits_approximate_512() {
         match evaluate(&policy.strict_counterpart())? {
             Classification::Decided(value) => (value, None),
@@ -1165,6 +1175,7 @@ pub(crate) fn resolve_cached_classification<'a, T, E>(
     policy: &CurveContext,
     evaluate: impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<&'a T>, E> {
+    decided!(decided_after_work(()), Ok);
     if let Some(value) = cache.certified.get() {
         return Ok(Classification::Decided(value));
     }
@@ -1188,15 +1199,7 @@ fn resolve_uncached_classification<'a, T, E>(
     policy: &CurveContext,
     mut evaluate: impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<&'a T>, E> {
-    let mut evaluate = |context: &CurveContext| {
-        if hypersolve::work_budget::exhaustion().is_some() {
-            Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ))
-        } else {
-            evaluate(context).map(classification_after_work)
-        }
-    };
+    let mut evaluate = |context: &CurveContext| evaluate_carrier_fact(context, &mut evaluate);
     if policy.permits_approximate_512() {
         match evaluate(&policy.strict_counterpart())? {
             Classification::Decided(value) => {

@@ -1,4 +1,7 @@
 #![no_main]
+//! Check a full circle against an arbitrary integer segment and two axis-aligned
+//! secants. Inputs of at least twelve bytes exercise strict incidence, per-source
+//! breakpoints, half-edges and the area of the circle-only bounded face.
 
 use hyperlimit::PredicatePolicy;
 use hyperpath::{
@@ -8,14 +11,17 @@ use hyperpath::{
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
+/// Lift an integer length or coordinate to an exact rational scalar.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Construct a planar point with exact integer coordinates.
 fn p(x: i64, y: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(r(x), r(y))
 }
 
+/// Interpret a fuzz byte as a signed eight-bit coordinate, then widen it for translation.
 fn signed(byte: u8) -> i64 {
     i64::from(i8::from_ne_bytes([byte]))
 }
@@ -38,6 +44,7 @@ fuzz_target!(|data: &[u8]| {
     )
     .unwrap();
 
+    let coincident = data[3] == data[5] && data[4] == data[6];
     let arbitrary = LinePathSegment::new(
         p(signed(data[3]), signed(data[4])),
         p(signed(data[5]), signed(data[6])),
@@ -46,10 +53,11 @@ fuzz_target!(|data: &[u8]| {
     .expect("strict fuzz segment");
     match arrange_line_segments_with_explicit_arcs(
         &[arbitrary],
-        &[arc.clone()],
+        std::slice::from_ref(&arc),
         PredicatePolicy::STRICT,
     ) {
         Ok(report) => {
+            assert!(!coincident);
             assert_eq!(report.events.len(), 1);
             assert_eq!(report.line_breakpoints.len(), 1);
             assert_eq!(report.arc_breakpoints.len(), 1);
@@ -73,7 +81,10 @@ fuzz_target!(|data: &[u8]| {
                 );
             }
         }
-        Err(LineArrangementError::DegenerateSegment { .. }) => {}
+        Err(LineArrangementError::DegenerateSegment { segment }) => {
+            assert!(coincident);
+            assert_eq!(segment, 0);
+        }
         Err(error) => panic!("unexpected exact line/arc arrangement error: {error:?}"),
     }
 
@@ -92,7 +103,7 @@ fuzz_target!(|data: &[u8]| {
     .expect("strict fuzz segment");
     let report = arrange_line_segments_with_explicit_arcs(
         &[horizontal, vertical],
-        &[arc.clone()],
+        std::slice::from_ref(&arc),
         PredicatePolicy::STRICT,
     )
     .unwrap();
@@ -100,6 +111,13 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(report.events.len(), 2);
     assert_eq!(report.events[0].class, LineArcArrangementEventClass::Secant);
     assert_eq!(report.events[1].class, LineArcArrangementEventClass::Secant);
+    for (event, points) in report.events.iter().zip([
+        [p(cx - radius, cy), p(cx + radius, cy)],
+        [p(cx, cy - radius), p(cx, cy + radius)],
+    ]) {
+        assert_eq!(event.points.len(), 2);
+        assert!(points.iter().all(|point| event.points.contains(point)));
+    }
     assert_eq!(report.line_breakpoints[0].len(), 4);
     assert_eq!(report.line_breakpoints[1].len(), 4);
     assert_eq!(report.arc_breakpoints[0].len(), 4);

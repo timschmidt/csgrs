@@ -90,7 +90,7 @@ impl CircularArc2 {
         resolve_cached_evaluation(
             &self.retained_facts.bezier_decomposition,
             policy,
-            |attempt| compute_circular_arc_decomposition(self, attempt),
+            |attempt| build_arc_charts(self, attempt, false),
         )
     }
 }
@@ -151,17 +151,27 @@ pub(crate) fn decompose_circular_arc(
         .map(|classification| classification.map(Clone::clone))
 }
 
-/// Validate the circle and split the sweep into minor arcs. Give each chart an equal
-/// global parameter interval and the same supporting conic.
-fn compute_circular_arc_decomposition(
+/// Build rational charts for finite subdivision. A proved obtuse final minor
+/// arc is split at a quarter turn to avoid an ill-conditioned half-angle chart.
+pub(crate) fn display_charts(
     arc: &CircularArc2,
     policy: &CurveContext,
+) -> ExactCurveResult<Classification<CircularArcBezierDecomposition2>> {
+    build_arc_charts(arc, policy, true)
+}
+
+/// Use the native chart partition unless display subdivision needs to split its
+/// last minor arc. Each chart retains the same circle and traverses its source once.
+fn build_arc_charts(
+    arc: &CircularArc2,
+    policy: &CurveContext,
+    split_obtuse: bool,
 ) -> ExactCurveResult<Classification<CircularArcBezierDecomposition2>> {
     if let Classification::Uncertain(reason) = validate_radius(arc, policy)? {
         return Ok(Classification::Uncertain(reason));
     }
     let kind = decided!(classify_sweep_with_policy(arc, policy)?, Ok);
-    let points = match kind {
+    let mut points = match kind {
         ArcSweepKind::Minor => vec![arc.start().clone(), arc.end().clone()],
         ArcSweepKind::Semicircle => vec![
             arc.start().clone(),
@@ -179,6 +189,17 @@ fn compute_circular_arc_decomposition(
         }
         ArcSweepKind::FullCircle => full_circle_quarter_points(arc),
     };
+    if split_obtuse && matches!(kind, ArcSweepKind::Minor | ArcSweepKind::Major) {
+        let index = points.len() - 1;
+        let start = points[index - 1].delta_from(arc.center());
+        let end = arc.end().delta_from(arc.center());
+        let dot = &start.0 * &end.0 + &start.1 * &end.1;
+        if crate::classify::real_sign(&dot, &policy.strict_counterpart())
+            == Some(RealSign::Negative)
+        {
+            points.insert(index, quarter_turn(arc, start));
+        }
+    }
     let span_count = points.len() - 1;
     let denominator = Real::from(span_count as u8);
     let (implicit_quadratic_conic, circular_conic) = circular_conic_provenance(arc);
@@ -344,7 +365,11 @@ fn classify_sweep_uncached(
 /// Rotate the start radius a quarter turn in traversal order. This is the angular
 /// midpoint of a semicircle.
 fn perpendicular_midpoint(arc: &CircularArc2) -> Point2 {
-    let radius = arc.start().delta_from(arc.center());
+    quarter_turn(arc, arc.start().delta_from(arc.center()))
+}
+
+/// Rotate a radius vector by a directed quarter turn and translate it to the center.
+fn quarter_turn(arc: &CircularArc2, radius: (Real, Real)) -> Point2 {
     let (x, y) = if arc.is_clockwise() {
         (radius.1, -radius.0)
     } else {
