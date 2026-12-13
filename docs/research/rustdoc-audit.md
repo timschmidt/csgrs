@@ -53865,6 +53865,31 @@ observations matched the baseline in every field except elapsed time,
 including the complete dispatch rows. Package and standalone fuzz Clippy,
 both format checks and the 18 audit-tool tests passed.
 
+## Hyperspatial directed observation identity (12 December 2026)
+
+Reviewed the probe invocation, score filtering, raw failure capture and corpus
+publication in `crates/hyperspatial/scripts/directed.py`. With the baseline
+driver, 44 successful responses echoing a different key produced 22 winning
+selections and zero reported failures. A JSON array stopped the campaign
+before it could publish a failure record. An unrelated file in a reused
+corpus directory was reported as a current winner.
+
+The driver now checks the echoed case and terminal status before scoring.
+It verifies the family pair, nonnegative integer scores, positive receipt
+depth and the total of the labeled dispatch counts. Invalid responses retain
+their stdout and the submitted six bytes. The summary lists only keys
+selected in this run and preserves older files on disk. Replay metadata now
+includes the predicate implementation and direct Hyper crate manifests.
+The CLI rejects nonfinite wall limits before building.
+
+Four regressions in `crates/hyperspatial/scripts/test_directed.py` passed
+and run from `crates/hyperspatial/scripts/checks.sh`. The two previous
+Python test modules passed, and the shell driver passed syntax validation.
+A native one-generation Jacobi campaign completed all 44 observations.
+All 22 distinct winners matched their six-byte files, the old seed was
+excluded and all 268 recorded source digests matched. The replay contract
+is documented beside the historical E1 campaign.
+
 ## Next work
 
 Follow diagnostic formatting through higher-level geometric source records that

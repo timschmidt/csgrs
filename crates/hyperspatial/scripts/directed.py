@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -16,11 +17,45 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates/hyperspatial"
+WORKLOADS = ("normal_offset", "mercator", "inverse_isometric", "ellipsoidal_mercator",
+             "transverse_mercator", "elliptic", "inverse_legendre", "jacobi",
+             "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings")
 METRICS = ("evaluation_ns", "dispatch_count", "steps")
 
 
 def run_text(*command):
+    """Read a successful metadata command in the repository root."""
     return subprocess.check_output(command, cwd=ROOT, text=True).strip()
+
+
+def valid_scores(row):
+    """Check the inputs to selection and reconcile the dispatch score with its trace."""
+    families = row.get("families")
+    paths = row.get("dispatch")
+    return (isinstance(families, list) and len(families) == 2
+            and all(isinstance(name, str) and name for name in families)
+            and all(type(row.get(key)) is int and row[key] >= 0 for key in METRICS)
+            and type(row.get("receipt_depth")) is int and row["receipt_depth"] > 0
+            and isinstance(paths, list)
+            and all(isinstance(path, dict) and type(path.get("count")) is int
+                    and path["count"] >= 0
+                    and all(isinstance(path.get(key), str) for key in ("layer", "operation", "path"))
+                    for path in paths)
+            and sum(path["count"] for path in paths) == row["dispatch_count"])
+
+
+def probe_observation(process, case):
+    """Bind a terminal response to its case and exit status, retaining malformed output for replay."""
+    try:
+        row = json.loads(process.stdout)
+    except (ValueError, RecursionError):
+        row = None
+    if isinstance(row, dict) and row.get("case") == case:
+        if row.get("status") == "certified_completion" and process.returncode == 0 and valid_scores(row):
+            return row
+        if row.get("status") == "native_error" and process.returncode == 2 and isinstance(row.get("error"), str):
+            return row
+    return {"status": "invalid_probe_output", "stdout": process.stdout}
 
 
 def select_worst(rows, rng):
@@ -40,16 +75,17 @@ def select_worst(rows, rng):
 
 
 def main():
+    """Run one search, persist all observations and publish the current winners and failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/hyperspatial-directed")
     parser.add_argument("--seed", type=int, default=20261018)
-    parser.add_argument("--workload", choices=("normal_offset", "mercator", "inverse_isometric", "ellipsoidal_mercator", "transverse_mercator", "elliptic", "inverse_legendre", "jacobi", "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings"), default="normal_offset")
+    parser.add_argument("--workload", choices=WORKLOADS, default="normal_offset")
     parser.add_argument("--candidates", type=int, default=4)
     parser.add_argument("--generations", type=int, default=2)
     parser.add_argument("--timeout", type=float, default=15)
     args = parser.parse_args()
-    if args.candidates < 2 or args.generations < 1 or args.timeout <= 0:
-        parser.error("use at least two candidates, one generation and a positive timeout")
+    if args.candidates < 2 or args.generations < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("use at least two candidates, one generation and a finite positive timeout")
     args.output.mkdir(parents=True, exist_ok=True)
     corpus = args.output / "corpus"
     corpus.mkdir(exist_ok=True)
@@ -59,11 +95,16 @@ def main():
     metadata = json.loads(run_text("cargo", "metadata", "--no-deps", "--format-version", "1"))
     executable = Path(metadata["target_directory"]) / "release/examples/e1_probe"
     source_files = sorted((CRATE / "src").glob("*.rs")) + [
-        CRATE / "dev/normal_offset.rs", CRATE / "dev/mercator.rs", CRATE / "dev/ellipsoidal_mercator.rs", CRATE / "dev/inverse_isometric.rs", CRATE / "dev/transverse_mercator.rs", CRATE / "dev/elliptic.rs", CRATE / "dev/inverse_legendre.rs", CRATE / "dev/jacobi.rs", CRATE / "dev/complex_jacobi.rs", CRATE / "dev/jacobi_epsilon.rs", CRATE / "dev/complex_atanh.rs", CRATE / "dev/parameter_encodings.rs",
+        *(CRATE / "dev" / f"{name}.rs" for name in WORKLOADS),
         CRATE / "examples/e1_probe.rs",
         Path(__file__).resolve(), CRATE / "Cargo.toml", ROOT / "Cargo.lock",
         ROOT / "crates/hyperreal/tests/support/representations.rs",
-    ] + sorted((ROOT / "crates/hyperreal/src").rglob("*.rs")) + sorted((ROOT / "crates/hyperlattice/src").rglob("*.rs"))
+        ROOT / "Cargo.toml",
+    ]
+    for dependency in ("hyperreal", "hyperlattice", "hyperlimit"):
+        package = ROOT / "crates" / dependency
+        source_files.append(package / "Cargo.toml")
+        source_files.extend(sorted((package / "src").rglob("*.rs")))
     report = {
         "schema": 1, "seed": args.seed, "workload": args.workload, "build": build,
         "compiler": run_text("rustc", "-vV"), "platform": platform.platform(),
@@ -74,7 +115,7 @@ def main():
                           for p in source_files},
         "features": ["dispatch-trace", "dev:hyperreal/serde"],
         "cache": ("fresh process per case; optional display warming from byte 5 "
-                  + ("bit 2" if args.workload in ("mercator", "ellipsoidal_mercator", "transverse_mercator", "elliptic", "inverse_legendre", "jacobi", "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings") else "bit 1")
+                  + ("bit 1" if args.workload in ("normal_offset", "inverse_isometric") else "bit 2")
                   + "; scalar global caches follow native defaults"),
         "policy": "STRICT", "families": 22,
         "candidates_per_family": args.candidates, "generations": args.generations,
@@ -106,11 +147,8 @@ def main():
                     encoded = data.hex()
                     try:
                         process = subprocess.run([str(executable), encoded, args.workload], cwd=ROOT,
-                                                 capture_output=True, text=True, timeout=args.timeout)
-                        try:
-                            row = json.loads(process.stdout)
-                        except json.JSONDecodeError:
-                            row = {"status": "invalid_probe_output", "stdout": process.stdout}
+                                                 capture_output=True, text=True, errors="backslashreplace", timeout=args.timeout)
+                        row = probe_observation(process, encoded)
                         row.update(returncode=process.returncode, stderr=process.stderr)
                     except subprocess.TimeoutExpired as error:
                         row = {"status": "timeout", "stdout": (error.stdout or b"").decode(errors="replace"),
@@ -132,7 +170,7 @@ def main():
                     (corpus / winner["case"]).write_bytes(bytes.fromhex(winner["case"]))
                 print(f"generation={generation} family={family} completed={len(rows)}/{args.candidates}", flush=True)
     report["elapsed_seconds"] = time.monotonic() - start
-    report["selected_corpus"] = sorted(p.name for p in corpus.iterdir() if p.is_file())
+    report["selected_corpus"] = sorted({row["case"] for row in report["selections"]})
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     return 1 if report["failures"] else 0
 

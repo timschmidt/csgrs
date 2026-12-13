@@ -69,6 +69,18 @@ retain every outcome and dispatch path across seven native layers. Hardware:
 Intel Xeon E5-2680 v2 @ 2.80 GHz, x86_64 Linux. Failures/timeouts are retained and
 fail the driver; they cannot be selected as fast successful computations.
 
+## Replaying a current selection
+
+Use the `selected_corpus` array in `report.json` to replay the distinct
+winners from that run. Each entry names a six-byte file under `corpus/`.
+Reusing an output directory preserves older seed files there.
+
+A successful observation must echo the requested case, exit successfully and
+supply valid selection scores. Its dispatch total must equal the sum of its
+path counts. The driver records mismatches as `invalid_probe_output`, retains
+the response in the raw observations and writes the requested bytes as a
+failure fixture. A native error and a process timeout have separate outcomes.
+
 ## Executed checks
 
 The corpus now contains 36 integration tests plus the README doctest. All

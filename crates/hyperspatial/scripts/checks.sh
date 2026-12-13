@@ -6,6 +6,7 @@ cd "$repo_dir"
 
 cargo fmt --all -- --check
 cargo fmt --manifest-path crates/hyperspatial/fuzz/Cargo.toml -- --check
+python3 crates/hyperspatial/scripts/test_directed.py
 python3 crates/hyperspatial/scripts/test_fuzz_smoke.py
 python3 crates/hyperspatial/scripts/test_function_coverage.py
 cargo check --locked -p hyperspatial --all-targets --all-features
