@@ -346,11 +346,13 @@ pub use nonlinear::{
     PiecewiseLinearSolveError, PiecewiseLinearSolveReport, ShockleyDiode, SwitchState,
     solve_piecewise_linear, solve_shockley_diode_newton,
 };
+/// Portable library artifacts, verified store access, publication receipts and filesystem diagnostics.
 #[cfg(feature = "interchange")]
 pub use package::{
     CIRCUIT_LIBRARY_ARTIFACT_SCHEMA, CIRCUIT_LIBRARY_ARTIFACT_VERSION, CircuitLibraryArtifact,
     CircuitPackageStore, PART_LIBRARY_ARTIFACT_SCHEMA, PART_LIBRARY_ARTIFACT_VERSION,
-    PartLibraryArtifact, PortablePartDefinition, PublishedCircuitLibrary, PublishedPartLibrary,
+    PackageFileError, PartLibraryArtifact, PortablePartDefinition, PublishedCircuitLibrary,
+    PublishedPartLibrary,
 };
 pub use package::{
     CIRCUIT_PACKAGE_LOCK_SCHEMA, CIRCUIT_PACKAGE_LOCK_VERSION, CircuitPackageCatalog,

@@ -8,11 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 #[cfg(feature = "interchange")]
-use std::fs::{self, OpenOptions};
-#[cfg(feature = "interchange")]
-use std::io::Write;
+mod storage;
 #[cfg(feature = "interchange")]
 use std::path::{Path, PathBuf};
+/// Filesystem path and native cause retained by package operations.
+#[cfg(feature = "interchange")]
+pub use storage::PackageFileError;
 
 use semver::{Version, VersionReq};
 #[cfg(feature = "interchange")]
@@ -522,11 +523,7 @@ impl PartLibraryArtifact {
 
     /// Computes the canonical SHA-256 content identity.
     pub fn digest(&self) -> Result<PackageDigest, PackageResolutionError> {
-        let bytes = self.canonical_bytes()?;
-        Ok(PackageDigest {
-            algorithm: "sha256".into(),
-            value: format!("{:x}", Sha256::digest(bytes)),
-        })
+        Ok(PackageDigest::sha256(&self.canonical_bytes()?))
     }
 
     /// Produces resolver catalog metadata for this exact artifact.
@@ -534,11 +531,20 @@ impl PartLibraryArtifact {
         &self,
         source: PackageSource,
     ) -> Result<CircuitPackageRelease, PackageResolutionError> {
-        Ok(CircuitPackageRelease {
+        Ok(self.release_with_digest(source, self.digest()?))
+    }
+
+    /// Describe the exports and requirements using the digest of the validated canonical bytes.
+    fn release_with_digest(
+        &self,
+        source: PackageSource,
+        digest: PackageDigest,
+    ) -> CircuitPackageRelease {
+        CircuitPackageRelease {
             name: self.package.clone(),
             version: self.version.clone(),
             source,
-            digest: self.digest()?,
+            digest,
             exports: self
                 .parts
                 .iter()
@@ -548,7 +554,7 @@ impl PartLibraryArtifact {
                 })
                 .collect(),
             dependencies: self.dependencies.clone(),
-        })
+        }
     }
 
     /// Selects one named portable part export.
@@ -669,10 +675,7 @@ impl CircuitLibraryArtifact {
 
     /// Computes the canonical SHA-256 content identity.
     pub fn digest(&self) -> Result<PackageDigest, PackageResolutionError> {
-        Ok(PackageDigest {
-            algorithm: "sha256".into(),
-            value: format!("{:x}", Sha256::digest(self.canonical_bytes()?)),
-        })
+        Ok(PackageDigest::sha256(&self.canonical_bytes()?))
     }
 
     /// Produces resolver catalog metadata for each reusable circuit definition.
@@ -680,11 +683,20 @@ impl CircuitLibraryArtifact {
         &self,
         source: PackageSource,
     ) -> Result<CircuitPackageRelease, PackageResolutionError> {
-        Ok(CircuitPackageRelease {
+        Ok(self.release_with_digest(source, self.digest()?))
+    }
+
+    /// Describe the exports and requirements using the digest of the validated canonical bytes.
+    fn release_with_digest(
+        &self,
+        source: PackageSource,
+        digest: PackageDigest,
+    ) -> CircuitPackageRelease {
+        CircuitPackageRelease {
             name: self.package.clone(),
             version: self.version.clone(),
             source,
-            digest: self.digest()?,
+            digest,
             exports: self
                 .library
                 .circuits
@@ -695,7 +707,7 @@ impl CircuitLibraryArtifact {
                 })
                 .collect(),
             dependencies: self.dependencies.clone(),
-        })
+        }
     }
 }
 
@@ -726,7 +738,10 @@ pub struct PublishedCircuitLibrary {
 /// Content-addressed filesystem store for portable part and circuit libraries.
 /// Loads check the bytes, canonical encoding, name and version. Verified lock
 /// loads also check catalog metadata and the stored dependencies. These checks
-/// rely on the caller to supply trusted lock and catalog data.
+/// rely on the caller to supply trusted lock and catalog data. Publication writes
+/// and syncs a staging file in the version directory, then installs it without
+/// overwriting a competing writer. Terminating the process can leave an unreferenced
+/// staging file. Readers open only the final digest path.
 #[cfg(feature = "interchange")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CircuitPackageStore {
@@ -752,34 +767,10 @@ impl CircuitPackageStore {
         artifact: &PartLibraryArtifact,
         source: PackageSource,
     ) -> Result<PublishedPartLibrary, PackageResolutionError> {
-        let release = artifact.release(source)?;
         let bytes = artifact.canonical_bytes()?;
+        let release = artifact.release_with_digest(source, PackageDigest::sha256(&bytes));
         let path = self.artifact_path(&release.name, &release.version, &release.digest)?;
-        let Some(parent) = path.parent() else {
-            return Err(PackageResolutionError::ArtifactIo(
-                "artifact path has no parent".into(),
-            ));
-        };
-        fs::create_dir_all(parent)
-            .map_err(|error| PackageResolutionError::ArtifactIo(error.to_string()))?;
-        let created = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
-                    let _ = fs::remove_file(&path);
-                    return Err(PackageResolutionError::ArtifactIo(error.to_string()));
-                }
-                true
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let existing = fs::read(&path)
-                    .map_err(|read| PackageResolutionError::ArtifactIo(read.to_string()))?;
-                if existing != bytes {
-                    return Err(PackageResolutionError::ArtifactDigestCollision);
-                }
-                false
-            }
-            Err(error) => return Err(PackageResolutionError::ArtifactIo(error.to_string())),
-        };
+        let created = storage::publish(&path, &bytes)?;
         Ok(PublishedPartLibrary {
             release,
             path,
@@ -794,34 +785,10 @@ impl CircuitPackageStore {
         artifact: &CircuitLibraryArtifact,
         source: PackageSource,
     ) -> Result<PublishedCircuitLibrary, PackageResolutionError> {
-        let release = artifact.release(source)?;
         let bytes = artifact.canonical_bytes()?;
+        let release = artifact.release_with_digest(source, PackageDigest::sha256(&bytes));
         let path = self.artifact_path(&release.name, &release.version, &release.digest)?;
-        let Some(parent) = path.parent() else {
-            return Err(PackageResolutionError::ArtifactIo(
-                "artifact path has no parent".into(),
-            ));
-        };
-        fs::create_dir_all(parent)
-            .map_err(|error| PackageResolutionError::ArtifactIo(error.to_string()))?;
-        let created = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
-                    let _ = fs::remove_file(&path);
-                    return Err(PackageResolutionError::ArtifactIo(error.to_string()));
-                }
-                true
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let existing = fs::read(&path)
-                    .map_err(|read| PackageResolutionError::ArtifactIo(read.to_string()))?;
-                if existing != bytes {
-                    return Err(PackageResolutionError::ArtifactDigestCollision);
-                }
-                false
-            }
-            Err(error) => return Err(PackageResolutionError::ArtifactIo(error.to_string())),
-        };
+        let created = storage::publish(&path, &bytes)?;
         Ok(PublishedCircuitLibrary {
             release,
             path,
@@ -835,18 +802,13 @@ impl CircuitPackageStore {
         locked: &LockedCircuitPackage,
     ) -> Result<PartLibraryArtifact, PackageResolutionError> {
         let path = self.artifact_path(&locked.name, &locked.version, &locked.digest)?;
-        let bytes = fs::read(path)
-            .map_err(|error| PackageResolutionError::ArtifactIo(error.to_string()))?;
-        let actual = PackageDigest {
-            algorithm: "sha256".into(),
-            value: format!("{:x}", Sha256::digest(&bytes)),
-        };
+        let bytes = storage::read(&path)?;
+        let actual = PackageDigest::sha256(&bytes);
         if actual != locked.digest {
             return Err(PackageResolutionError::DigestMismatch(locked.name.clone()));
         }
         let artifact: PartLibraryArtifact = serde_json::from_slice(&bytes)
             .map_err(|error| PackageResolutionError::ArtifactJson(error.to_string()))?;
-        artifact.validate()?;
         if artifact.canonical_bytes()? != bytes {
             return Err(PackageResolutionError::InvalidArtifact(
                 "stored artifact is not in canonical encoding".into(),
@@ -864,18 +826,13 @@ impl CircuitPackageStore {
         locked: &LockedCircuitPackage,
     ) -> Result<CircuitLibraryArtifact, PackageResolutionError> {
         let path = self.artifact_path(&locked.name, &locked.version, &locked.digest)?;
-        let bytes = fs::read(path)
-            .map_err(|error| PackageResolutionError::ArtifactIo(error.to_string()))?;
-        let actual = PackageDigest {
-            algorithm: "sha256".into(),
-            value: format!("{:x}", Sha256::digest(&bytes)),
-        };
+        let bytes = storage::read(&path)?;
+        let actual = PackageDigest::sha256(&bytes);
         if actual != locked.digest {
             return Err(PackageResolutionError::DigestMismatch(locked.name.clone()));
         }
         let artifact: CircuitLibraryArtifact = serde_json::from_slice(&bytes)
             .map_err(|error| PackageResolutionError::ArtifactJson(error.to_string()))?;
-        artifact.validate()?;
         if artifact.canonical_bytes()? != bytes {
             return Err(PackageResolutionError::InvalidArtifact(
                 "stored artifact is not in canonical encoding".into(),
@@ -1087,8 +1044,8 @@ pub enum PackageResolutionError {
     /// Artifact I/O failed.
     #[cfg(feature = "interchange")]
     ArtifactIo(
-        /// Filesystem diagnostic retained as text.
-        String,
+        /// Attempted operation, path and original I/O failure.
+        PackageFileError,
     ),
     /// Store supports only canonical SHA-256 artifact coordinates.
     #[cfg(feature = "interchange")]
@@ -1157,7 +1114,7 @@ impl Display for PackageResolutionError {
             #[cfg(feature = "interchange")]
             Self::InvalidArtifact(message) => write!(formatter, "invalid part artifact: {message}"),
             #[cfg(feature = "interchange")]
-            Self::ArtifactIo(message) => write!(formatter, "part artifact I/O failed: {message}"),
+            Self::ArtifactIo(error) => Display::fmt(error, formatter),
             #[cfg(feature = "interchange")]
             Self::UnsupportedArtifactDigest => {
                 formatter.write_str("unsupported part artifact digest")
@@ -1174,7 +1131,16 @@ impl Display for PackageResolutionError {
     }
 }
 
-impl std::error::Error for PackageResolutionError {}
+impl std::error::Error for PackageResolutionError {
+    /// Expose the native filesystem cause for a failed package read or publication.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            #[cfg(feature = "interchange")]
+            Self::ArtifactIo(error) => error.source(),
+            _ => None,
+        }
+    }
+}
 
 impl CircuitPackageCatalog {
     /// Resolves roots and transitive dependencies using deterministic

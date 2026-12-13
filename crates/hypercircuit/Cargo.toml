@@ -41,6 +41,7 @@ interchange = [
     "dep:serde_json",
     "dep:sha2",
     "dep:toml",
+    "dep:tempfile",
     "dep:ring",
     "dep:zip",
     "dep:quick-xml",
@@ -69,6 +70,8 @@ ring = { version = "0.17.14", optional = true }
 zip = { version = "2.4.2", default-features = false, features = ["deflate"], optional = true }
 quick-xml = { version = "0.42", optional = true }
 unicode-normalization = { version = "0.1.24", optional = true }
+tempfile = { version = "3", default-features = false, optional = true }
+
 [dev-dependencies]
 tempfile = { version = "3", default-features = false }
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
