@@ -11872,6 +11872,15 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
     decided!(crate::policy::classification_after_work(
         Classification::Decided(())
     ));
+    if matches!(
+        &endpoint.0,
+        CurvePointData2::AlgebraicChordPair(_) | CurvePointData2::AlgebraicChordParallel(_)
+    ) {
+        match endpoint.validate_image(policy) {
+            Ok(valid) => decided!(valid),
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
+        }
+    }
     let composite = match endpoint {
         CurvePoint2(CurvePointData2::RationalImage(point)) => {
             Some(point.bounds(refinement_steps, policy))

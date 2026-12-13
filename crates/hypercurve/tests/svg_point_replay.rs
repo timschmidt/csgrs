@@ -960,6 +960,44 @@ fn displacement_recipes_validate_references_and_share_endpoint_selections() {
     );
 }
 
+/// Decode both historical endpoint bits for one explicit-origin recipe.
+/// The chosen point and its re-exported graph are identical in both cases.
+#[test]
+fn explicit_origin_displacement_canonicalizes_both_wire_selectors() {
+    let canonical = [false, true].map(|at_end| {
+        let nodes = vec![
+            wire_point(0, 0),
+            wire_point(3, 4),
+            wire_support(0, 1),
+            wire_range(2, 0, 1),
+            wire_point(7, 11),
+            wire_displacement(3, Some(4), true),
+            wire_displaced_point(5, at_end),
+            wire_point(20, 20),
+            wire_support(6, 7),
+            wire_range(8, 6, 7),
+        ];
+        let model = import_svg_document(&wire(nodes, &[9])).unwrap();
+        let start = model.paths()[0].curves()[0].start();
+        // (7,11) + (5/2)*(-4/5,3/5) + (7/3,-1/2).
+        assert!(
+            start
+                .coincides_with(&Point2::new(q(22, 3), 12.into()).into())
+                .unwrap()
+        );
+        assert!(matches!(
+            start.definition().unwrap(),
+            CurvePointDefinition2::ChordDisplacement {
+                origin: Some(_),
+                at_end: false,
+                ..
+            }
+        ));
+        export_svg_document(&model).unwrap()
+    });
+    assert_eq!(canonical[0], canonical[1]);
+}
+
 /// Validate reference kinds and poles, then recover both independent fiber ordinates and their denominators.
 #[test]
 fn rational_query_pair_records_replay_both_sources_and_original_guards() {

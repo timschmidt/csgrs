@@ -3,20 +3,15 @@
 use super::*;
 
 impl BezierAlgebraicChordPairPoint2 {
-    /// Replay needs only the two nonzero supporting lines. Stored side and
-    /// anchor-order certificates must be established again by the consumer.
-    pub(crate) fn strict_support_endpoints(&self) -> Option<[[CurvePoint2; 2]; 2]> {
-        self.accepts_policy(&CurveContext::STRICT).then(|| {
-            [&self.data.first, &self.data.second].map(|line| {
-                let support = line.retained_support();
-                [support.start().clone(), support.end().clone()]
-            })
-        })
-    }
-    pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
+    /// Admit the construction and its supporting chords in the current predicate pass.
+    /// A permitted qualified dependency contributes to the caller's certainty receipt.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(policy.consume_retained_policy(self.data.policy));
+        decided!(policy.consume_retained_policy(self.data.first.policy()));
+        policy.consume_retained_policy(self.data.second.policy())
     }
 
+    /// Check policy compatibility without consuming the construction in a predicate.
     pub(in crate::bezier_offset) fn accepts_policy(&self, policy: &CurveContext) -> bool {
         policy.accepts_retained_policy(self.data.policy)
     }
@@ -396,17 +391,15 @@ impl BezierAlgebraicChordPairPoint2 {
         ))
     }
 
+    /// Translate both supports and retain their crossing location. Consume the
+    /// original evidence before publishing the translated point.
     pub(in crate::bezier_offset) fn translated(
         &self,
         delta_x: &Real,
         delta_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        if !self.accepts_policy(policy) {
-            return Err(CurveError::Topology(
-                "correlated chord point was translated under a different predicate policy".into(),
-            ));
-        }
+        decided!(self.consume_policy(policy), Ok);
         let first = decided!(self.data.first.translated(delta_x, delta_y, policy)?, Ok);
         let second = decided!(self.data.second.translated(delta_x, delta_y, policy)?, Ok);
         Ok(Classification::Decided(Self::new_with_location(
@@ -433,11 +426,7 @@ impl BezierAlgebraicChordPairPoint2 {
         mut similarity_cache: Option<&mut BezierAlgebraicCuspSemicircleSimilarityCache2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        if !self.accepts_policy(policy) {
-            return Err(CurveError::Topology(
-                "correlated chord point was transformed under a different predicate policy".into(),
-            ));
-        }
+        decided!(self.consume_policy(policy), Ok);
         let determinant = Real::diff_of_products(m00, m11, m01, m10);
         let reverses_orientation = match real_sign(&determinant, &CurveContext::STRICT) {
             Some(RealSign::Positive) => false,
@@ -2559,83 +2548,14 @@ impl BezierAlgebraicChordPairPoint2 {
 }
 
 impl BezierAlgebraicChordParallelPoint2 {
-    pub(crate) fn strict_definition(&self) -> Option<crate::CurvePointDefinition2> {
-        self.accepts_policy(&CurveContext::STRICT).then(|| {
-            crate::CurvePointDefinition2::ChordDisplacement {
-                source: self.data.source.clone().into(),
-                origin: self.data.source_point.as_deref().cloned(),
-                at_end: self.at_end,
-                distance: self.data.distance.clone(),
-                translation: [
-                    self.data.translation_x.clone(),
-                    self.data.translation_y.clone(),
-                ],
-                left_normal: self.data.direction
-                    == BezierAlgebraicChordUnitDisplacement2::LeftNormal,
-            }
-        })
+    /// Admit the construction and its supporting chords in the current predicate pass.
+    /// A permitted qualified dependency contributes to the caller's certainty receipt.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(policy.consume_retained_policy(self.data.policy));
+        policy.consume_retained_policy(self.data.source.policy())
     }
 
-    pub(crate) fn from_replay_definition(
-        source: crate::Curve2,
-        origin: Option<CurvePoint2>,
-        at_end: bool,
-        distance: Real,
-        translation: [Real; 2],
-        left_normal: bool,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Self>> {
-        let source = if let Some(crate::BezierSplitFragment2::AlgebraicChord(source)) =
-            source.retained_fragment()
-        {
-            source.clone()
-        } else if let Some(crate::CurveGeometry2::Line(line)) = source.geometry() {
-            decided!(
-                BezierAlgebraicChord2::try_new(
-                    line.start().clone().into(),
-                    line.end().clone().into(),
-                    policy,
-                )?,
-                Ok
-            )
-        } else {
-            return Err(CurveError::InvalidCurveParameter);
-        };
-        source.validate_policy(policy)?;
-        let [translation_x, translation_y] = translation;
-        Ok(Classification::Decided(Self {
-            data: Arc::new(BezierAlgebraicChordParallelData2 {
-                source,
-                source_point: origin.map(Arc::new),
-                distance,
-                translation_x,
-                translation_y,
-                direction: if left_normal {
-                    BezierAlgebraicChordUnitDisplacement2::LeftNormal
-                } else {
-                    BezierAlgebraicChordUnitDisplacement2::Tangent
-                },
-                policy: policy.retained_object_policy(),
-                recursive_points: OnceLock::new(),
-                selected_points: OnceLock::new(),
-                bounds: Mutex::default(),
-                joint_field: OnceLock::new(),
-            }),
-            at_end,
-        }))
-    }
-    pub(crate) fn replay_storage_key(&self) -> (bool, *const ()) {
-        (self.at_end, Arc::as_ptr(&self.data).cast())
-    }
-
-    #[cfg(feature = "svg")]
-    pub(crate) fn replay_endpoint(&self, at_end: bool) -> Self {
-        Self {
-            data: Arc::clone(&self.data),
-            at_end,
-        }
-    }
-
+    /// Check policy compatibility without consuming the construction in a predicate.
     pub(in crate::bezier_offset) fn accepts_policy(&self, policy: &CurveContext) -> bool {
         policy.accepts_retained_policy(self.data.policy)
     }
@@ -2753,7 +2673,8 @@ impl BezierAlgebraicChordParallelPoint2 {
             .then(|| self.source_endpoint())
     }
 
-    pub(in crate::bezier_offset) fn source_endpoint(&self) -> &CurvePoint2 {
+    /// Return the explicit displacement origin, or the selected source endpoint.
+    pub(crate) fn source_endpoint(&self) -> &CurvePoint2 {
         if let Some(point) = self.data.source_point.as_deref() {
             return point;
         }
@@ -4353,17 +4274,16 @@ impl BezierAlgebraicChordParallelPoint2 {
         Ok(Classification::Decided(Some(side)))
     }
 
+    /// Add to the world translation while retaining the origin, frame, and signed
+    /// distance. Incompatible construction evidence makes the translation fail.
     pub(in crate::bezier_offset) fn translated(
         &self,
         delta_x: &Real,
         delta_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        if !self.accepts_policy(policy) {
-            return Err(CurveError::Topology(
-                "algebraic chord parallel point was translated under a different predicate policy"
-                    .into(),
-            ));
+        if !self.consume_policy(policy).is_decided() {
+            return Err(CurveError::IncompatiblePredicatePolicy);
         }
         Ok(Self {
             data: Arc::new(BezierAlgebraicChordParallelData2 {
@@ -4383,18 +4303,15 @@ impl BezierAlgebraicChordParallelPoint2 {
         })
     }
 
+    /// Transform the source and origin, scale the signed distance and reverse
+    /// the left-normal sign under reflection. Rebuild caches for the new frame.
     pub(in crate::bezier_offset) fn transform_similarity_cached(
         &self,
         transform: &Similarity2,
         policy: &CurveContext,
         cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2,
     ) -> CurveResult<Classification<Self>> {
-        if !self.accepts_policy(policy) {
-            return Err(CurveError::Topology(
-                "algebraic chord parallel point was transformed under a different predicate policy"
-                    .into(),
-            ));
-        }
+        decided!(self.consume_policy(policy), Ok);
         let source = decided!(cache.chord(&self.data.source, transform, policy)?, Ok);
         let mut distance = &self.data.distance * transform.scale();
         if self.data.direction == BezierAlgebraicChordUnitDisplacement2::LeftNormal
@@ -7300,74 +7217,5 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 )
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod replay_tests {
-    use super::*;
-
-    #[test]
-    fn chord_displacement_replay_preserves_policy_barriers() {
-        let build = |policy: &CurveContext| {
-            let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
-                Point2::from_values(0, 0).into(),
-                Point2::from_values(3, 4).into(),
-                policy,
-            )
-            .unwrap() else {
-                panic!("the exact nonzero chord must construct")
-            };
-            chord
-        };
-        let strict = build(&CurveContext::STRICT);
-        let outcome =
-            crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
-                policy.observe_approximate_512();
-                let chord = build(policy);
-                let point = BezierAlgebraicChordParallelPoint2::new_pair(
-                    strict.clone(),
-                    1.into(),
-                    0.into(),
-                    0.into(),
-                    policy,
-                )
-                .0;
-                Ok::<_, CurveError>((chord, point))
-            })
-            .unwrap();
-        assert_eq!(
-            outcome.certainty,
-            crate::CurveCertainty::Approximate512Consumed
-        );
-        let (qualified_source, qualified_point) = outcome.into_value();
-        assert!(qualified_point.strict_definition().is_none());
-        let replay = |source| {
-            crate::CurvePointDefinition2::ChordDisplacement {
-                source,
-                origin: None,
-                at_end: false,
-                distance: 1.into(),
-                translation: [0.into(), 0.into()],
-                left_normal: true,
-            }
-            .into_point()
-        };
-        assert!(replay(qualified_source.into()).is_err());
-        let point = replay(strict.into()).unwrap();
-        assert!(
-            point
-                .coincides_with(&Point2::new(r!(-4 / 5), r!(3 / 5),).into())
-                .unwrap()
-        );
-        assert!(
-            point
-                .definition()
-                .unwrap()
-                .into_point()
-                .unwrap()
-                .coincides_with(&point)
-                .unwrap()
-        );
     }
 }

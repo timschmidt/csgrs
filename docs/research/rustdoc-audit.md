@@ -54839,10 +54839,46 @@ tests passed. Zizmor 1.33.1 reported no findings. Cargo emitted existing
 manifest metadata warnings. Desktop rendering and skybox asset loading
 were outside this check.
 
+## Chord-point certainty and displacement selectors
+
+The Hypercurve point layer owns the certainty of retained intersections and
+displacements (P8, P9, P19), and native replay must preserve the selected
+point. P35 requires permanent regression witnesses for these failures. At `f46fd0702`, strict coordinate comparison of a qualified
+chord intersection reported a topology error. Self-identity could bypass the
+construction policy. Translation in a fresh permitted observation could issue
+a certified receipt for a qualified input. Two replays of one explicit
+displacement origin could also compare unequal when their endpoint bits differed.
+
+| Reviewed source | Behavior and evidence |
+| --- | --- |
+| `crates/hypercurve/src/curve_point.rs` | Reviewed the carrier payloads, lazy endpoint resolution, cache admission, identity, coordinate comparison and representation dispatch. Identity and cardinal comparison now consume intersection and displacement policies. Displacement validation follows its chosen origin. |
+| `crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay.rs` | Strict export checks the point and its supports. Replay of an explicit origin normalizes the redundant endpoint bit on both the definition and SVG graph paths. Endpoint-based displacements keep their selector. |
+| `crates/hypercurve/src/bezier_offset/algebraic_chord/selected_points.rs` | Selected-coordinate import consumes construction evidence before a cache hit. Both coordinates of the intersection retain their common field, and the displacement retains its positive-speed selection. |
+| `crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay/tests.rs` | Strict, approximate and suppressed-terminal observations exercise equality, order, enclosure, cold and warm field imports, translation and strict export. A 3–4–5 source checks explicit origins and both ordinary endpoints against independently calculated coordinates. |
+| `crates/hypercurve/src/bezier_offset/projective_gauge_tests.rs` | Reviewed all three sign regressions and their selected parameter fixture. Independent homogeneous gauges, reversal of each chord and cardinal displacement preserve affine orientation, order and equality. |
+| `crates/hypercurve/tests/svg_point_replay.rs` | Extended the existing wire fixtures with both selector bits for an explicit origin. Each decodes to the same independently calculated point and exports identical graph bytes. This row covers the changed fixture. |
+
+Also reviewed the changed chord policy, transport and bounds paths in the
+larger point and offset modules. The three reproduced failures are covered by
+permanent regressions. The ledger still tracks other consumers separately.
+
+The three point replay tests passed with defaults and with `svg,dispatch-trace`.
+The latter configuration also passed all three gauge tests, all 16 SVG point
+replay tests, all nine general point tests and all nine selected-definition
+tests. Focused library Clippy and the private HTML and JSON builds passed with
+warnings denied. The three reviewed production files emitted 84 named items.
+All 77 authored items carried docs, including all 15 fields in the point
+carrier file. The checker also reported seven compiler-derived `clone`, `eq`
+and `fmt` methods without directly attached prose. The workspace format check
+and all 19 field and scope audit-script tests passed. The tracked-file scan
+found 825 Rust sources without an exact ledger reference. Repository-wide
+semantic review and configuration coverage remain in progress.
+
 ## Next work
 
-Continue the Hypercurve audit with retained chord-point policy acceptance and
-its use in projection, order and replay.
+Follow inherited policy through lazy fragment endpoints and the remaining
+specialized chord predicates. Trace work refusals through fragment endpoint
+bounds and the two-coordinate equality fallback.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source

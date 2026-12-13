@@ -58,21 +58,16 @@ impl BezierAlgebraicChordParallelPoint2 {
     }
 
     /// Return the chosen translated or displaced endpoint in selected-field coordinates.
-    /// Check source policy and work state before cache reuse. Only a successful strict
+    /// Consume the displacement, chord and origin evidence before cache reuse. Only a successful strict
     /// construction of the immutable endpoint pair enters the shared cache.
     pub(crate) fn selected_field_values(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
-        if !self.accepts_policy(policy) {
-            return Err(field::FieldError::Uncertain(UncertaintyReason::Unsupported));
-        }
-        self.data
-            .source
-            .validate_policy(policy)
-            .map_err(field::FieldError::Context)?;
+        field::decided(self.consume_policy(policy))?;
         if hypersolve::work_budget::exhaustion().is_some() {
             return Err(field::FieldError::Uncertain(
                 UncertaintyReason::BudgetExhausted,
             ));
         }
+        field::curve(self.source_endpoint().validate_image(policy))?;
         if let Some(values) = self.data.selected_points.get() {
             return Ok(values[usize::from(self.at_end)].clone());
         }
@@ -191,21 +186,11 @@ impl BezierAlgebraicChordPairPoint2 {
         })
     }
 
-    /// Return the two selected coordinates of the support intersection. Check both
-    /// source policies and work state before cache reuse. Only successful strict
+    /// Return the two selected coordinates of the support intersection. Consume the point and both
+    /// support policies before returning a fresh or cached value. Only successful strict
     /// coordinate construction enters the immutable point cache.
     pub(crate) fn selected_field_values(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
-        if !self.accepts_policy(policy) {
-            return Err(field::FieldError::Uncertain(UncertaintyReason::Unsupported));
-        }
-        self.data
-            .first
-            .validate_policy(policy)
-            .map_err(field::FieldError::Context)?;
-        self.data
-            .second
-            .validate_policy(policy)
-            .map_err(field::FieldError::Context)?;
+        field::decided(self.consume_policy(policy))?;
         if hypersolve::work_budget::exhaustion().is_some() {
             return Err(field::FieldError::Uncertain(
                 UncertaintyReason::BudgetExhausted,

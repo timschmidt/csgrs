@@ -11,9 +11,13 @@ mod affine;
 mod definition;
 mod rational;
 mod rational_image;
+/// Affine scalar query bound to one retained planar point.
 pub use affine::CurvePointAffineForm2;
+/// Reconstructible source definition for a supported exact point.
 pub use definition::CurvePointDefinition2;
+/// Quotient of polynomial queries over the same point, with its original denominator guard.
 pub use rational::CurvePointRationalForm2;
+/// Retained planar map sharing one source across its coordinate queries.
 pub(crate) use rational_image::RationalPointImage2;
 
 /// An exact affine point with shared scalar or selected geometric evidence.
@@ -30,12 +34,16 @@ pub struct CurvePoint2(
 /// no reverse reference, so cached points cannot create allocation cycles.
 #[derive(Debug)]
 pub(crate) struct CurveEndpoint2 {
+    /// Directed boundary piece whose parameter chart selects the endpoint.
     pub(crate) fragment: std::sync::Arc<crate::BezierSplitFragment2>,
+    /// Select the traversal start when true and the traversal end otherwise.
     pub(crate) start: bool,
+    /// First endpoint successfully projected under the strict counterpart policy.
     resolved: std::sync::OnceLock<CurvePoint2>,
 }
 
 impl PartialEq for CurveEndpoint2 {
+    /// Compare the selector and fragment definition independently of the projection cache.
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start
             && (std::sync::Arc::ptr_eq(&self.fragment, &other.fragment)
@@ -44,6 +52,8 @@ impl PartialEq for CurveEndpoint2 {
 }
 
 impl CurveEndpoint2 {
+    /// Reuse a strictly resolved point or attempt strict projection first. A more
+    /// permissive caller can retry an unsuccessful projection under its own policy.
     pub(crate) fn resolve(
         &self,
         policy: &CurveContext,
@@ -67,6 +77,8 @@ impl CurveEndpoint2 {
         crate::bezier_region::curve_fragment_endpoint_point(&self.fragment, self.start, policy)
     }
 
+    /// Refine the resolved endpoint enclosure. If projection supplies no point,
+    /// use the containing fragment's conservative query bounds.
     pub(crate) fn bounds(
         &self,
         refinement_steps: usize,
@@ -84,6 +96,7 @@ impl CurveEndpoint2 {
 }
 
 impl CurvePoint2 {
+    /// Share a fragment and select its traversal endpoint without projecting coordinates.
     pub(crate) fn from_endpoint(
         fragment: std::sync::Arc<crate::BezierSplitFragment2>,
         start: bool,
@@ -109,19 +122,24 @@ impl CurvePoint2 {
     }
 
     /// Check the construction evidence used even by identity and constant
-    /// queries. Similarities can retain a policy barrier beneath a locally
-    /// certified transform. Rational images also require the original guard.
+    /// queries. Follow transforms and displacements to the original point,
+    /// consuming each construction policy before checking a rational image's denominator.
     pub(crate) fn validate_image(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
         let mut point = self;
-        while let CurvePointData2::Similarity(image) = &point.0 {
-            if let Classification::Uncertain(reason) = image.consume_policy(policy) {
-                return Ok(Classification::Uncertain(reason));
+        loop {
+            match &point.0 {
+                CurvePointData2::Similarity(image) => {
+                    decided!(image.consume_policy(policy), Ok);
+                    point = image.source();
+                }
+                CurvePointData2::AlgebraicChordPair(pair) => return Ok(pair.consume_policy(policy)),
+                CurvePointData2::AlgebraicChordParallel(displaced) => {
+                    decided!(displaced.consume_policy(policy), Ok);
+                    point = displaced.source_endpoint();
+                }
+                CurvePointData2::RationalImage(image) => return image.validate(policy),
+                _ => return Ok(Classification::Decided(())),
             }
-            point = image.source();
-        }
-        match &point.0 {
-            CurvePointData2::RationalImage(image) => image.validate(policy),
-            _ => Ok(Classification::Decided(())),
         }
     }
 
@@ -203,9 +221,11 @@ impl CurvePoint2 {
     }
 }
 
+/// Wrap native point evidence in its matching carrier while preserving the construction.
 macro_rules! point_from_evidence {
     ($($source:ty => $variant:ident),* $(,)?) => {
         $(impl From<$source> for CurvePoint2 {
+            /// Move the retained evidence into its point carrier without evaluating it.
             fn from(point: $source) -> Self {
                 Self(CurvePointData2::$variant(point))
             }
@@ -228,7 +248,10 @@ point_from_evidence! {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CurvePointData2 {
     /// The contact point is represented directly by [`Real`](crate::Real) coordinates.
-    Exact(Point2),
+    Exact(
+        /// Authored scalar coordinates or coordinates constructed directly in the real scalar layer.
+        Point2,
+    ),
     /// A point on a selected polynomial fiber, a root over selected
     /// coefficients, or a pair of rational queries in a common field.
     Polynomial(
@@ -236,38 +259,65 @@ pub(crate) enum CurvePointData2 {
         std::sync::Arc<crate::polynomial_point::PolynomialPoint2>,
     ),
     /// A shared rational map of an exact point, retaining its original poles.
-    RationalImage(std::sync::Arc<RationalPointImage2>),
+    RationalImage(
+        /// Shared source, coordinate numerators and original denominator.
+        std::sync::Arc<RationalPointImage2>,
+    ),
     /// The contact point is retained as exact algebraic point evidence.
     ///
     /// A retained rational-expression status may defer coordinate images
     /// while preserving the exact source curve and parameter.
-    Algebraic(RationalBezierAlgebraicPointImage2),
+    Algebraic(
+        /// Selected parameter and its retained coordinate images or rational expressions.
+        RationalBezierAlgebraicPointImage2,
+    ),
     /// A unique nonparallel intersection of two retained algebraic chords.
     ///
-    /// The four endpoint fields remain separate and are refined only when a
-    /// coordinate comparison or enclosure is requested.
-    AlgebraicChordPair(crate::BezierAlgebraicChordPairPoint2),
+    /// The construction retains all four endpoints. Predicates may refine their
+    /// enclosures or join their fields when the supporting lines require it.
+    AlgebraicChordPair(
+        /// Nonparallel supports and the retained crossing evidence.
+        crate::BezierAlgebraicChordPairPoint2,
+    ),
     /// A selected algebraic-circle contact with a certified axis-aligned
     /// retained chord.  Both selected fields and the square-root branch remain
     /// exact until a terminal predicate policy permits approximation.
-    AlgebraicCuspChord(crate::BezierAlgebraicCuspChordPoint2),
+    AlgebraicCuspChord(
+        /// Shared selected-circle parameter and chord contact evidence.
+        crate::BezierAlgebraicCuspChordPoint2,
+    ),
     /// An exact affine derivative of a retained selected-circle/axis-chord
     /// contact, such as one endpoint of an axis-aligned parallel.
-    AlgebraicCuspChordDerived(crate::BezierAlgebraicCuspChordDerivedPoint2),
+    AlgebraicCuspChordDerived(
+        /// Retained construction based on the selected contact.
+        crate::BezierAlgebraicCuspChordDerivedPoint2,
+    ),
     /// One endpoint displaced along an exact unit normal or tangent of a
     /// retained algebraic chord whose normalized direction spans selected
     /// endpoint fields.
-    AlgebraicChordParallel(crate::BezierAlgebraicChordParallelPoint2),
+    AlgebraicChordParallel(
+        /// Directed chord, displacement, translation and selected origin.
+        crate::BezierAlgebraicChordParallelPoint2,
+    ),
     /// One exact point on an analytic Bezier parallel at a retained source
     /// parameter. The normalized direction is evaluated only by predicates.
-    AnalyticParallel(crate::BezierAnalyticParallelPoint2),
+    AnalyticParallel(
+        /// Source span, parameter and signed parallel construction.
+        crate::BezierAnalyticParallelPoint2,
+    ),
     /// One exact retained point transported by a certified planar similarity.
     ///
     /// The source evidence remains correlated and is evaluated lazily rather
     /// than flattened into independently reconstructed coordinates.
-    Similarity(crate::BezierSimilarityPoint2),
+    Similarity(
+        /// Exact similarity and its retained source point.
+        crate::BezierSimilarityPoint2,
+    ),
     /// A curve endpoint whose selected chart remains the point authority.
-    Endpoint(std::sync::Arc<CurveEndpoint2>),
+    Endpoint(
+        /// Shared fragment, traversal selector and cached strict projection.
+        std::sync::Arc<CurveEndpoint2>,
+    ),
 }
 
 impl CurvePoint2 {
@@ -293,9 +343,9 @@ impl CurvePoint2 {
                 .shares_storage(other.zero_displacement_origin())
     }
 
-    /// Returns a constant-time positive identity certificate for retained
-    /// point evidence. Distinct storage may still describe the same point and
-    /// must continue through the exact geometric predicates.
+    /// Recognize shared point evidence. Similarity images can also compare
+    /// their maps and recurse into the underlying source. A negative answer
+    /// leaves geometric equality open.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         match (self, other) {
             (Self(CurvePointData2::Endpoint(first)), Self(CurvePointData2::Endpoint(second))) => {
@@ -363,6 +413,8 @@ impl CurvePoint2 {
         }
     }
 
+    /// Compare both cardinal projections. Either strict inequality separates the
+    /// points, both equalities identify them, and remaining cases decline.
     pub(crate) fn same_point_by_coordinate_evidence(
         &self,
         other: &Self,

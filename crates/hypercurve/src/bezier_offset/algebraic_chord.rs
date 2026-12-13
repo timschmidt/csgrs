@@ -4,6 +4,7 @@ use super::*;
 
 mod chord_kernel;
 mod parallel_kernel;
+mod point_replay;
 mod points;
 mod rational_kernel;
 #[cfg(feature = "svg")]

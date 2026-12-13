@@ -1,6 +1,8 @@
 //! A homogeneous sign change preserves the affine point and its predicates.
 use super::*;
 
+/// Encode `(t + x_offset, y)` with homogeneous weight `gauge * t`, where
+/// `t` is the positive root of `2t² = 1`. Callers supply a nonzero gauge.
 fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
     let half = r!(1 / 2);
     let parameter = BezierAlgebraicParameter2::try_isolate(
@@ -27,6 +29,8 @@ fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
     CurvePoint2(CurvePointData2::Algebraic(image))
 }
 
+/// Vary all three weight signs independently. Reversing the segment exchanges
+/// left and right while independent encodings of the same point compare equal.
 #[test]
 fn signed_algebraic_gauges_preserve_orientation_order_and_equality() {
     use crate::classify::LineSide;
@@ -120,6 +124,8 @@ fn signed_algebraic_gauges_preserve_orientation_order_and_equality() {
 
 use crate::test_support::{decided, decided_ok};
 
+/// Reverse either support of the crossing at `(t + 1, 0)`. Both the first
+/// projection and its cached replay must give a positive denominator.
 #[test]
 fn reversed_support_intersections_keep_positive_recursive_weights() {
     use crate::classify::LineSide::{Left, Right};
@@ -226,6 +232,8 @@ fn reversed_support_intersections_keep_positive_recursive_weights() {
     }
 }
 
+/// Translate a horizontal segment one unit to its left. Compare each retained
+/// weight sign with its imported denominator and check the affine image and side.
 #[test]
 fn cardinal_displacements_retain_the_imported_weight_sign() {
     use crate::classify::LineSide::Left;
