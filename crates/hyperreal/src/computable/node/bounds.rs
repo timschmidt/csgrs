@@ -167,6 +167,7 @@ pub(crate) open spec fn sum_bound(left: BoundInfo, right: BoundInfo) -> BoundInf
 }
 }
 
+/// Construct, transport and query sign and magnitude evidence for predicates and sampling.
 impl BoundInfo {
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -295,12 +296,13 @@ impl BoundInfo {
                     None => None,
                 },
             },
-            _ => self,
+            _ => Self::Unknown,
         },
     ))]
     /// Retain nonzero sign and map any exponent e to the checked estimate `1-e`.
-    /// The result is always inexact for NonZero. Zero and Unknown pass through: this
-    /// is metadata transport for a caller-validated inverse, not admission of reciprocal zero.
+    /// Mark the estimate inexact. A zero denominator has no real reciprocal,
+    /// and an unknown denominator provides no sign or magnitude to transport.
+    /// Both yield Unknown. Checked admission reports a proved zero divisor separately.
     fn inverse(self) -> Self {
         match self {
             Self::NonZero { sign, msd, .. } => Self::NonZero {
@@ -313,7 +315,7 @@ impl BoundInfo {
                 ),
                 exact_msd: false,
             },
-            other => other,
+            Self::Zero | Self::Unknown => Self::Unknown,
         }
     }
 
@@ -602,6 +604,7 @@ impl BoundInfo {
 }
 
 #[cfg(not(verus_keep_ghost))]
+/// Supply fixed rational brackets and exact binary ranges for the named constants.
 impl SharedConstant {
     /// Return a positive sign and exact binade for each of the eighteen shared constants.
     /// These fixed mathematical bounds require no numerical approximation or cache

@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal structural facts for the reciprocal of zero (2026-12-13)
+
+An unchecked `Computable::zero().inverse()` retains an undefined recipe.
+Its `zero_status()` now returns `ZeroKnowledge::Unknown`, and its structural
+facts have no sign or magnitude. Earlier versions incorrectly reported a
+zero result. Use `zero.inverse_until(min_precision)` on the original
+denominator for the typed `Problem::DivideByZero` diagnostic. Sampling the
+unchecked recipe still reaches the kernel’s domain failure.
+
 ## Hyperreal fixed display on interruption (2026-12-13)
 
 Native `Computable` display and `Real::fixed_decimal` print `[Exhausted]`

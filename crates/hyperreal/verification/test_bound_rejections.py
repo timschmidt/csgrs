@@ -23,6 +23,7 @@ MUTATIONS = [
     ('negate', '} => Self::NonZero {\n                sign: Some(Sign::Minus),',
      '} => Self::NonZero {\n                sign: Some(Sign::Plus),'),
     ('inverse', '1_i32.checked_sub(value)', '1_i32.checked_add(value)'),
+    ('inverse', 'Self::Zero | Self::Unknown => Self::Unknown,', 'other => other,'),
     ('square', 'match (exact_msd, msd)', 'match (true, msd)'),
     ('square', 'value.checked_mul(2)', 'value.checked_mul(3)'),
     ('square', 'sign: Some(Sign::Plus),', 'sign: Some(Sign::Minus),'),
@@ -69,8 +70,10 @@ MODEL_MUTATIONS = [
      'approximation >= 1 || approximation <= -1,'),
     ('negation denotation', 'ensures bound_denotes(result, -value),',
      'ensures bound_denotes(result, value),'),
-    ('reciprocal sign', 'ensures bound_denotes(result, 1real / value),',
-     'ensures bound_denotes(result, -1real / value),'),
+    ('reciprocal sign', 'value != 0real ==> bound_denotes(result, 1real / value),',
+     'value != 0real ==> bound_denotes(result, -1real / value),'),
+    ('undefined reciprocal', 'value == 0real ==> result == BoundInfo::Unknown,',
+     'value == 0real ==> result == BoundInfo::Zero,'),
     ('square sign', 'ensures bound_denotes(result, value * value),',
      'ensures bound_denotes(result, -(value * value)),'),
     ('product sign', 'ensures bound_denotes(result, x * y),',
@@ -99,6 +102,7 @@ MODEL_MUTATIONS = [
 
 
 def mutate_body(source, method, before, after):
+    """Replace a unique fragment inside the named method body while retaining its production contract."""
     anchor = 'fn ' + method + '('
     if source.count(anchor) != 1:
         raise RuntimeError('Bound mutation method is not unique: ' + method)
@@ -114,6 +118,7 @@ def mutate_body(source, method, before, after):
 
 
 def run_rejections(verus, dependency_args):
+    """Verify an isolated baseline, then require proof failures for each independently changed body or theorem."""
     with tempfile.TemporaryDirectory(prefix='hyperreal-bound-rejections-') as temporary:
         root = Path(temporary)
         (root / 'src/computable/node').mkdir(parents=True)
@@ -163,6 +168,7 @@ def run_rejections(verus, dependency_args):
 
 
 def main():
+    """Build the pinned proof dependencies, run the bound mutations and recheck the dependency digests."""
     verus = verifier()
     args, evidence = prepare_dependencies(ROOT, PIN, REPORTS / 'bound-rejections')
     run_rejections(verus, args)

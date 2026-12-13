@@ -4,15 +4,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import verus_dependencies as dependencies  # noqa: E402
+from verify_verus import unpack_archive  # noqa: E402
 
 
 class DependencyIdentityTests(unittest.TestCase):
+    """Isolate package sources, artifacts and archive staging in a fresh temporary directory for each check."""
     def setUp(self):
+        """Seed one source and one artifact and record their original digests."""
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -28,6 +32,7 @@ class DependencyIdentityTests(unittest.TestCase):
                          'artifacts': {str(self.binary): dependencies.sha256(self.binary)}}
 
     def test_source_changes_and_additions_invalidate_identity(self):
+        """Detect both modification of a recorded file and addition of a previously unrecorded build input."""
         dependencies.check_dependency_identity(self.evidence)
         self.source.write_text('pub enum Sign { Minus, Zero, Plus, Extra }\n')
         with self.assertRaisesRegex(RuntimeError, 'sources changed'):
@@ -38,11 +43,25 @@ class DependencyIdentityTests(unittest.TestCase):
             dependencies.check_dependency_identity(self.evidence)
 
     def test_artifact_changes_invalidate_identity(self):
+        """Reject a substituted binary even when the recorded source tree still matches."""
         self.binary.write_bytes(b'replacement fixture artifact')
         with self.assertRaisesRegex(RuntimeError, 'artifacts changed'):
             dependencies.check_dependency_identity(self.evidence)
 
+    def test_verifier_archive_under_redirected_build_directory(self):
+        """Extract an ordinary release member below a symlink to the build volume."""
+        target = self.root / 'target'
+        target.symlink_to(self.root / 'package', target_is_directory=True)
+        destination = target / 'unpacked'
+        destination.mkdir()
+        archive = self.root / 'release.zip'
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('verus-x86-linux/verus', b'verifier fixture')
+        unpack_archive(archive, destination)
+        self.assertEqual((destination / 'verus-x86-linux/verus').read_bytes(), b'verifier fixture')
+
     def test_wrong_pin_is_rejected_before_cargo(self):
+        """Reject a changed dependency checksum before attempting dependency resolution or compilation."""
         folder = self.root / 'verification/dependencies'
         folder.mkdir(parents=True)
         (folder / 'Cargo.toml').write_text('[package]\nname="fixture"\nversion="0.1.0"\n')

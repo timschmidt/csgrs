@@ -1,20 +1,26 @@
+//! Private trigonometric kernel ranges, inverse endpoints and domain-preserving native replay.
+
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real, RealSign, ZeroKnowledge};
 use serde_json::{Value, json};
 
+/// Encode a signed rational fixture with a nonzero denominator using its native wire form.
 fn q(n: i64, d: u64) -> Value {
     serde_json::to_value(Rational::fraction(n, d).unwrap()).unwrap()
 }
 
+/// Wrap the exact rational as a native Ratio leaf.
 fn leaf(n: i64, d: u64) -> Value {
     json!({"internal": {"Ratio": q(n, d)}})
 }
 
+/// Give a serialized approximation tag its operand without running constructor simplifications.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Produce equivalent CBOR bytes for the JSON-shaped scalar or collection fixture.
 fn cbor(value: &Value) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
@@ -22,6 +28,7 @@ fn cbor(value: &Value) -> Vec<u8> {
 }
 
 #[test]
+/// Reject out-of-range kernel parameters across direct and nested imports, including zero products and outer scales.
 fn imported_private_trig_kernels_require_their_stored_parameter_ranges() {
     let mut invalid = Vec::new();
     // These dedicated rational kernels store |r| < 1; public constructors
@@ -88,6 +95,7 @@ fn imported_private_trig_kernels_require_their_stored_parameter_ranges() {
 }
 
 #[test]
+/// Check acos(1) and acosh(1) for several spellings of one. The restored zero refuses inversion and adds as zero.
 fn inverse_cosine_endpoints_preserve_zero_facts_and_downstream_failure() {
     let one = leaf(1, 1);
     let sum_one = node("Add", json!([leaf(2, 1), leaf(-1, 1)]));
@@ -133,19 +141,23 @@ fn inverse_cosine_endpoints_preserve_zero_facts_and_downstream_failure() {
 }
 
 #[test]
+/// Reject a reciprocal of 1 − 1 before multiplication by zero or an acosh endpoint can hide it.
 fn endpoint_proofs_reject_undefined_rational_arithmetic_children() {
     let denominator = node("Add", json!([leaf(1, 1), leaf(-1, 1)]));
     let invalid = node("Inverse", denominator);
     let hidden = node("Multiply", json!([leaf(0, 1), invalid]));
     assert!(serde_json::from_value::<Computable>(hidden.clone()).is_err());
+    assert!(ciborium::de::from_reader::<Computable, _>(cbor(&hidden).as_slice()).is_err());
     let argument = node("Add", json!([hidden, leaf(1, 1)]));
     for kind in ["AcoshNearOne", "AcoshDirect"] {
         let graph = node(kind, argument.clone());
+        assert!(ciborium::de::from_reader::<Computable, _>(cbor(&graph).as_slice()).is_err());
         assert!(serde_json::from_value::<Computable>(graph).is_err());
     }
 }
 
 #[test]
+/// Reject a reciprocal of a stored sine minus itself inside both acosh endpoint graphs.
 fn endpoint_import_rejects_symbolically_zero_denominators() {
     // Retain the original regression: its reciprocal is undefined whether
     // the opaque sine denotes a real value or has an invalid stored range.
@@ -154,13 +166,17 @@ fn endpoint_import_rejects_symbolically_zero_denominators() {
     let invalid = node("Inverse", denominator);
     let hidden = node("Multiply", json!([leaf(0, 1), invalid]));
     assert!(serde_json::from_value::<Computable>(hidden.clone()).is_err());
+    assert!(ciborium::de::from_reader::<Computable, _>(cbor(&hidden).as_slice()).is_err());
     for kind in ["AcoshNearOne", "AcoshDirect"] {
         let argument = node("Add", json!([hidden, leaf(1, 1)]));
-        assert!(serde_json::from_value::<Computable>(node(kind, argument)).is_err());
+        let graph = node(kind, argument);
+        assert!(ciborium::de::from_reader::<Computable, _>(cbor(&graph).as_slice()).is_err());
+        assert!(serde_json::from_value::<Computable>(graph).is_err());
     }
 }
 
 #[test]
+/// Retain an unresolved square-root recipe through a zero product and acosh wrappers when forming a sum.
 fn endpoint_proofs_do_not_erase_unresolved_domain_obligations() {
     // sqrt(-atan(1)) is undefined but is not a rational-domain contradiction
     // recognized by this bounded proof. Conditional cancellation may refute
@@ -187,6 +203,7 @@ fn endpoint_proofs_do_not_erase_unresolved_domain_obligations() {
 }
 
 #[test]
+/// Check accepted interior and boundary kernel parameters, native serialization stability, certified enclosures and subsequent translation.
 fn valid_private_parameters_and_public_trig_outputs_remain_consumable() {
     let mut graphs = Vec::new();
     for kind in [

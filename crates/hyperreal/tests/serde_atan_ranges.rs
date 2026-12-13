@@ -1,16 +1,21 @@
+//! Native replay and domain admission for arctangent graphs outside the small-argument series range.
+
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real, RealSign};
 use serde_json::{Value, json};
 
+/// Encode an integer using the native rational wire representation.
 fn q(n: i64) -> Value {
     serde_json::to_value(Rational::new(n)).unwrap()
 }
 
+/// Build a tagged native expression so import exercises the stored recipe directly.
 fn node(kind: &str, value: Value) -> Value {
     json!({"internal": {kind: value}})
 }
 
+/// Encode a JSON-shaped scalar or collection as CBOR for replay.
 fn bytes(value: &Value) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
@@ -18,6 +23,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 
 #[test]
+/// Enclose signed atan(x) for six argument recipes with magnitude at least two. Check native replay, scale, sign and translation.
 fn imported_atan_preserves_refinement_interchange_and_following_arithmetic() {
     // For x >= 2, atan(x) = pi/2 - atan(1/x), 3 < pi < 4, and
     // 0 < atan(1/x) < 1/x <= 1/2 give 1 < atan(x) < 2.
@@ -116,6 +122,7 @@ fn imported_atan_preserves_refinement_interchange_and_following_arithmetic() {
 }
 
 #[test]
+/// Reject invalid square-root, reciprocal and logarithm children across direct, zero-masked and collection imports.
 fn imported_atan_preserves_typed_rejection_of_invalid_children() {
     for child in [
         node("Sqrt", node("Ratio", q(-1))),

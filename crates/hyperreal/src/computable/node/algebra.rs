@@ -1982,8 +1982,8 @@ impl Computable {
     /// moving an offset. Otherwise retain an Inverse node with any valid nonzero sign,
     /// invalid magnitude evidence and no outer abort signal.
     ///
-    /// A zero input can retain an invalid Inverse(0) expression. Sampling a proved
-    /// zero divisor panics. Use [`Self::inverse_until`] for checked admission and
+    /// A zero input can retain an invalid Inverse(0) expression. Its reciprocal
+    /// bound supplies no sign or zero certificate. Sampling a proved zero divisor panics. Use [`Self::inverse_until`] for checked admission and
     /// a typed division-by-zero error. Unresolved sign alone cannot establish a domain error.
     /// Nested recognition/evaluation has no new total-work or allocation budget.
     pub fn inverse(self) -> Computable {

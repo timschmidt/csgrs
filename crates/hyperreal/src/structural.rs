@@ -261,8 +261,11 @@ impl CertifiedRealEquality {
 /// form or a cost bound: equal values can have different representations.
 /// Shared expression nodes count once; named classes exclude materialized payloads.
 /// Rational widths use canonical parts and can trigger lazy reduction/cache population.
-/// This is not raw retained-byte accounting. Reported by
-/// [`Real::representation_size`](crate::Real::representation_size).
+/// The report measures graph size and coefficient width rather than retained bytes.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    doc = "See [`crate::Real::representation_size`]."
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RepresentationSize {
     /// Distinct expression nodes. An exact rational has none; a recognized
@@ -309,8 +312,11 @@ pub struct MagnitudeBits {
 /// - `zero = Zero` implies `sign = Some(RealSign::Zero)`.
 /// - `zero = NonZero` means exact zero has been ruled out.
 /// - `magnitude = Some(...)` is reported only for known nonzero values.
-/// - `exact_rational` means an owned exact rational value can be obtained from
-///   [`crate::Real::exact_rational`].
+/// - `exact_rational` records that the producer has an exact fraction available.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    doc = "\nFor the Real producer, see [`crate::Real::exact_rational`]."
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RealStructuralFacts {
@@ -393,7 +399,7 @@ pub enum ExpressionDegree {
     Unknown,
 }
 
-/// Opaque bit mask of symbolic dependencies visible in a [`Real`](crate::Real).
+/// Opaque bit mask of the symbolic dependency families retained by an exact scalar.
 ///
 /// The mask records dependency families, not object identities. It is intended
 /// for low-cost scheduling and solver prechecks: for example, a residual block
@@ -404,6 +410,7 @@ pub enum ExpressionDegree {
 /// variable identity. Zero scales and further identities can remove mathematical
 /// dependence without clearing the class's bits. Default is the empty mask;
 /// unknown raw bits are retained rather than rejected.
+#[cfg_attr(not(verus_keep_ghost), doc = "\nSee [`crate::Real`].")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SymbolicDependencyMask(

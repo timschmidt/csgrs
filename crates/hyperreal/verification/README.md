@@ -122,7 +122,7 @@ attribute implementation and disappear from normal builds.
 | --- | --- | --- |
 | `BoundInfo::with_sign`, `BoundInfo::with_sign_msd` | Complete typed constructor result, including nonzero signs with unavailable exponents. | Computable structural bound construction |
 | `BoundInfo::map_msd` | Preserves every non-magnitude field and maps exactly the available exponent through the callback's contract; zero, unknown and unavailable exponents retain their distinct states. | Binary-offset bound propagation |
-| `BoundInfo::negate`, `BoundInfo::inverse`, `BoundInfo::sqrt`, `negate_sign` | Exact sign/metadata transformation; inverse exponent overflow remains unavailable; square-root exponents use floor division. | Computable bound propagation |
+| `BoundInfo::negate`, `BoundInfo::inverse`, `BoundInfo::sqrt`, `negate_sign` | Exact sign and metadata transfer. A zero divisor yields Unknown. An overflowing reciprocal estimate is absent. Square-root exponents use floor division. | Computable bound propagation |
 | `BoundInfo::square`, `BoundInfo::multiply`, `BoundInfo::add` | Complete typed propagation, including overflow, zero, absent exponents and unknown signs. Conditional denotation lemmas prove nonzero/sign facts and retained exact certificates. Addition's opposite-sign shortcut requires distinct exact binades; all new magnitude estimates remain explicitly inexact. | Computable bound propagation; producer and graph invariants remain open |
 | `BoundInfo::known_msd`, `BoundInfo::planning_msd`, `BoundInfo::known_sign` | Zero sentinel iff the bound is `Zero`, and returned exponents/signs match the stored metadata. | Computable magnitude/sign queries |
 | `BoundInfo::magnitude_bits`, `public_sign`, `private_sign` | Complete public magnitude export with the exactness flag preserved, and lossless conversion of negative, zero and positive signs. Conditional denotation lemmas preserve valid certificates without certifying an inexact magnitude. | Public structural facts and private sign import |
@@ -250,8 +250,10 @@ establish code-generation or performance parity.
 The `floor_half` contract covers the integer exponent calculation.
 [`bound_denotation.rs`](bound_denotation.rs) proves the positive-root binade
 identity and connects it to the actual `BoundInfo::sqrt` contract, including
-negative odd exponents. Constructor, negation and reciprocal contracts preserve
-valid sign and exact-magnitude certificates. A separated approximation yields
+negative odd exponents. Construction and negation preserve justified sign and
+exact magnitude. A reciprocal preserves a proved nonzero sign and can return
+an inexact magnitude estimate. If the input value is zero, the reciprocal
+bound is Unknown. A separated approximation yields
 a sound sign/nonzero bound, and bound queries return sound certificates.
 Each lemma names the checked production method through `call_ensures`; no
 copied implementation supplies those contracts. Inexact planning magnitudes

@@ -293,6 +293,8 @@ impl Computable {
     /// exact-rational bounds in that order. A sign establishes zero/nonzero status;
     /// unsigned nonzero bounds can also prove nonzero while leaving sign unknown.
     /// Magnitude comes from bounds and retains its exactness qualification.
+    /// Arithmetic identities assume defined operands. These facts do not validate
+    /// all domains in an unchecked graph. A direct reciprocal of zero supplies no sign.
     /// No new approximation is requested here, but structural traversal, rational
     /// recognition and cache updates can occur. This is not allocation-free or a
     /// source-bound proof receipt; absent rational evidence does not prove irrationality.
@@ -380,6 +382,8 @@ impl Computable {
 
     /// Conservatively report Zero, NonZero or Unknown using exact-sign analysis, then cheap bounds.
     /// Both analyses can derive and retain facts without requesting a new approximation.
+    /// Their arithmetic rules assume defined operands. The unchecked reciprocal of
+    /// zero yields Unknown here, while checked reciprocal construction rejects zero.
     /// This narrower path does not perform structural_facts' separate numeric-cache
     /// inspection or general algebraic reduction; Unknown is not a nonzero answer.
     #[inline]

@@ -57112,11 +57112,55 @@ Clippy, workspace formatting, and 19 audit-script tests passed. All 115
 integration review digests match. Of 3,205 tracked Rust files, 590
 lack an exact-path reference here.
 
+## Hyperreal reciprocal facts and their proof models (13 December 2026)
+
+On `7dba9e606`, `Computable::zero().inverse().zero_status()` returned
+`Zero`. The direct sign walk declined to assign a sign, but the subsequent
+bound walk copied the denominator’s zero claim to the undefined reciprocal.
+Under P3, P4 and P6 the bound now yields Unknown. The checked constructor
+reports DivideByZero on the original denominator. Structural facts assume
+defined operands when applying identities elsewhere in the graph.
+
+| Source | Review and evidence |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/bounds.rs` | Reviewed the bound and sign cache states, all metadata transfers and queries, the rational intervals and binades for the 18 named constants, and the shared cancellation and approximation slots. A reciprocal preserves nonzero evidence and drops an unrepresentable estimate. A zero operand supplies no sign or magnitude. |
+| `crates/hyperreal/src/computable/node/structural_analysis.rs`, `crates/hyperreal/src/computable/node/approximation_queries.rs` and `crates/hyperreal/src/computable/node/algebra.rs` | Traced the shallow and explicit-stack reciprocal bound transfers, exact-sign and cheap-bound fallback, both public structural queries, and checked admission. The raw constructor can retain a zero divisor for which sampling panics. |
+| `crates/hyperreal/tests/computable_inverse.rs` and `crates/hyperreal/src/computable/approximation/precision_tests.rs` | Tested the two public query orders, a shared clone, the absence of rational and sign evidence and the unchanged unknown status after sampling fails. A 32-negation fixture reaches the iterative traversal and checks repeated requests without publishing a numeric sample. |
+| `crates/hyperreal/verification/bound_denotation.rs` and `crates/hyperreal/verification/cache_encoding_model.rs` | Reviewed and documented all 23 real-denotation definitions and proofs and all 12 cache-word definitions and proofs. The reciprocal theorem covers valid incoming bounds at zero as well as nonzero values. The cache proof concerns packing, decoding and field isolation. Correct atomic publication and validation of arbitrary input graphs remain separate obligations. |
+| `crates/hyperreal/tests/serde_kernel_invariants.rs` and `crates/hyperreal/tests/serde_atan_ranges.rs` | Reviewed direct and collection imports, rational kernel bounds, zero outer scales and subsequent exact arithmetic. Both native encodings reject the hidden reciprocals of a rational cancellation and of a sine minus itself. The stored atan tests also cover signed wide arguments and typed rejection of invalid children. |
+| `crates/hyperreal/tests/serde_acos_complement_ranges.rs`, `crates/hyperreal/tests/serde_atan_pi_anchors.rs` and `crates/hyperreal/tests/serde_atanh_rational_ranges.rs` | Reviewed the directed MPFR complement and legacy signed-root oracles, independent rational bounds, signed period shifts and scale/replay paths. The translated acos enclosure now contains the translated oracle interval. Anchor sine/cosine signs are checked separately from their squares. The near-pole atanh native fixture requires fine enclosure containment as well as coarse overlap. |
+| `crates/hyperreal/scripts/verify_verus.py`, `crates/hyperreal/verification/test_bound_rejections.py` and `crates/hyperreal/verification/test_dependency_identity.py` | Reviewed release pin and dependency checks, proof input snapshots, mutation isolation and the evidence gate. Using a symlinked target directory previously caused the installer to reject the first valid archive directory after verifying the digest. Resolving the extraction root makes the containment check work on the same filesystem path as the member. A regression exercises redirected staging. |
+
+The pinned Verus run verified 614 units with zero errors (95 production
+contracts and 119 named model theorems). Thirteen full-crate obligation
+groups remain open. The bound rejection suite rejected 39 executable and
+17 model mutations, including restoration of the original reciprocal rule
+and the claim that a zero divisor produces zero. All 11 acceptance-script
+tests passed. The Linux installer also completed a fresh pinned installation
+through the redirected target directory.
+
+Built the proof crate’s private HTML with the pinned Rust toolchain, both
+ghost configuration flags, `VERUSDOC=1`, the verified dependency arguments
+and the release’s Verusdoc postprocessor. Checked the rendered prose of
+all 35 audited proof items. The baseline emitted three broken links to
+ordinary Real APIs plus 874 parentheses and empty-code-block warnings
+from the proof documentation build. The final build passed with broken
+links denied and retained those 874 warnings. The default and all-feature
+Hyperreal library private docs passed with all warnings denied.
+
+All-feature execution passed 1,116 Hyperreal library tests (two ignored),
+31 tests in eight integration targets, 43 doctests and 259 Hyperlimit
+library tests. The six reciprocal acceptance tests passed with default
+features disabled. A 32-bit WASI consumer checked both public query
+orders, signed nonzero reciprocals, checked zero rejection and native
+import rejection of the unchecked recipe, including a zero Real scale.
+Reviewed six expanded integration harnesses. All-target Hyperreal Clippy,
+workspace formatting and 19 audit-script tests passed. All 115 integration
+review digests match. Of 3,205 tracked Rust files, 582 lack an
+exact-path reference here.
+
 ## Next work
 
-Trace the zero metadata of an unchecked raw reciprocal through both
-`BoundInfo::inverse` and the public `Computable::zero_status` query.
-Check cold and warmed facts, checked admission, and sampling failure.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

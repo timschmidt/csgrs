@@ -25,11 +25,13 @@ REPORTS = ROOT / "target/verification"
 
 
 def sha256(path):
+    """Hash the file bytes for comparison with a release pin or a verification snapshot."""
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def verifier():
+    """Locate the executable and require its reported version and commit to match the pin."""
     path = Path(os.environ.get("VERUS", DEFAULT_VERUS)).expanduser().resolve()
     if not path.is_file():
         raise RuntimeError("Verus is missing; run python3 scripts/verify_verus.py install or set VERUS")
@@ -42,7 +44,22 @@ def verifier():
     return path
 
 
+def unpack_archive(archive, unpacked):
+    """Extract the checksum-verified release below a single resolved directory."""
+    unpacked = unpacked.resolve()
+    with zipfile.ZipFile(archive) as bundle:
+        for entry in bundle.infolist():
+            destination = (unpacked / entry.filename).resolve()
+            if not destination.is_relative_to(unpacked):
+                raise RuntimeError(f"Invalid archive path: {entry.filename}")
+            bundle.extract(entry, unpacked)
+            if not entry.is_dir():
+                # Keep only ordinary file permission bits from the archive.
+                destination.chmod((entry.external_attr >> 16) & 0o777 or 0o644)
+
+
 def install(archive):
+    """Install the pinned Linux x86-64 release under target/verus. Check the archive digest before extracting into staging."""
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         raise RuntimeError("The checked-in installer currently pins Linux x86_64 only")
     installed = subprocess.run(
@@ -75,15 +92,7 @@ def install(archive):
             raise RuntimeError("Verus archive SHA-256 does not match the pinned upstream asset")
         unpacked = temporary / "unpacked"
         unpacked.mkdir()
-        with zipfile.ZipFile(archive) as bundle:
-            for entry in bundle.infolist():
-                destination = (unpacked / entry.filename).resolve()
-                if not destination.is_relative_to(unpacked):
-                    raise RuntimeError(f"Invalid archive path: {entry.filename}")
-                bundle.extract(entry, unpacked)
-                if not entry.is_dir():
-                    # Keep only ordinary file permission bits from the archive.
-                    destination.chmod((entry.external_attr >> 16) & 0o777 or 0o644)
+        unpack_archive(archive, unpacked)
         for name in ["verus", "rust_verify", "z3", "cargo-verus"]:
             (unpacked / "verus-x86-linux" / name).chmod(0o755)
         shutil.move(str(unpacked), INSTALL)
@@ -91,8 +100,10 @@ def install(archive):
 
 
 def verify(require_complete):
+    """Verify the connected production kernels and models, check proof and dependency identity, and write the report. The completion gate additionally requires baseline qualification."""
     path = verifier()
     def source_hashes():
+        """Snapshot production, proof and build inputs so an edit during verification invalidates the report."""
         sources = sorted(ROOT.glob("src/**/*.rs")) + sorted(ROOT.glob("verification/**/*"))
         sources += [Path(__file__).resolve(), ROOT / "scripts/check_verification_acceptance.py",
                     ROOT / "scripts/verus_dependencies.py",
@@ -158,6 +169,7 @@ def verify(require_complete):
 
 
 def main():
+    """Dispatch the install and verify commands with their optional local archive or completion gate."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     installer = commands.add_parser("install", help="install the pinned official Verus release")

@@ -1,3 +1,5 @@
+//! Replay of negative rational arccosine through its stored positive-magnitude complement representation.
+
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real, RealSign};
@@ -5,18 +7,22 @@ use rug::{Float, float::Round};
 use serde_json::{Value, json};
 
 #[path = "support/mpfr.rs"]
+/// Release thread-local MPFR storage after the independent oracle runs.
 mod mpfr;
 
+/// Build the tagged native graph without applying the direct constructor’s special-angle recognition.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Encode the object or collection fixture as CBOR for the alternate native reader.
 fn bytes(value: &Value) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
     bytes
 }
 
+/// Enclose acos of the negated rational with directed 2048-bit MPFR rounding. Monotone decrease reverses the endpoint order.
 fn oracle(magnitude: &Rational) -> [Rational; 2] {
     let x: rug::Rational = (-magnitude.clone()).to_string().parse().unwrap();
     // acos reverses the input bounds because it is decreasing.
@@ -28,6 +34,7 @@ fn oracle(magnitude: &Rational) -> [Rational; 2] {
 }
 
 #[test]
+/// Warm π on the adjacent grid, then enclose acos(−49/50) and acos(−1/2) before and after refinement through native and scaled Real imports.
 fn acos_complement_preserves_adjacent_pi_cache_enclosures() {
     mpfr::cleanup_on_thread_exit();
     // acos(-49/50)=pi-2*atan(1/sqrt(99)) lies between 5/2 and 3:
@@ -153,6 +160,7 @@ fn acos_complement_preserves_adjacent_pi_cache_enclosures() {
                     .certified_rational_interval(-32)
                     .unwrap();
                 assert!(lo >= &lo_bound + Rational::one() && hi <= &hi_bound + Rational::one());
+                assert!(lo <= &oracle_lo + Rational::one() && hi >= &oracle_hi + Rational::one());
                 assert_eq!(value.to_json(), json);
                 assert_eq!(value.to_bytes(), cbor);
             }
@@ -161,6 +169,7 @@ fn acos_complement_preserves_adjacent_pi_cache_enclosures() {
 }
 
 #[test]
+/// Distinguish public acos domain errors from invalid stored magnitudes at native, scaled and collection import boundaries.
 fn negative_acos_import_preserves_typed_magnitude_failures() {
     for argument in [-2, 2] {
         assert!(matches!(

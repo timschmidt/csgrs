@@ -64,7 +64,7 @@ fn sine_square(denominator: u64) -> Rational {
 
 #[test]
 /// Exercise eighteen signed/period-shifted anchor angles through five native carriers and four scales through six Real import routes.
-/// Before and after explicit warming, verify sine/cosine squares after further
+/// Before and after explicit warming, check signed native sine and cosine and verify their squares after further
 /// JSON/CBOR replay. Checked Real paths also verify the unit-circle relation,
 /// cotangent-square and cotangent*sine=cosine, or typed rejection of cotangent
 /// at scale zero. Preserve original angle serialization independently of these
@@ -93,10 +93,20 @@ fn atan_pi_anchors_retain_trig_facts_through_interchange() {
                         if warm {
                             let _ = angle.approx(-128);
                         }
+                        // sin and cos both reverse sign on a shift by ±π.
+                        let flip = period != 0;
+                        let signs = [sign < 0, false].map(|negative| {
+                            if negative != flip {
+                                RealSign::Negative
+                            } else {
+                                RealSign::Positive
+                            }
+                        });
                         for (i, value) in [angle.clone().sin(), angle.clone().cos()]
                             .into_iter()
                             .enumerate()
                         {
+                            assert_eq!(value.sign_until(-64), Some(signs[i]));
                             let wire = serde_json::to_value(&value).unwrap();
                             native_square(value.clone(), &expected[i]);
                             native_square(

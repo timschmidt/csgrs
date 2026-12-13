@@ -700,3 +700,19 @@ fn scientific_zero_bound_cannot_hide_an_invalid_reciprocal() {
     assert!(std::panic::catch_unwind(|| format!("{invalid:e}")).is_err());
     assert!(invalid.internal.cache_snapshot().is_none());
 }
+
+/// The iterative metadata traversal must also decline a zero denominator. Raw
+/// negations retain the deep graph that public negation would simplify.
+#[test]
+fn deep_zero_reciprocal_has_no_magnitude_or_sign() {
+    let mut zero = Computable::zero();
+    for _ in 0..32 {
+        zero = raw(Approximation::Negate(zero));
+    }
+    let reciprocal = raw(Approximation::Inverse(zero));
+    for _ in 0..2 {
+        assert_eq!(reciprocal.certified_sign_and_msd(), (None, None));
+        assert_eq!(reciprocal.zero_status(), crate::ZeroKnowledge::Unknown);
+    }
+    assert!(reciprocal.internal.cache_snapshot().is_none());
+}

@@ -1,5 +1,5 @@
 //! Admission of native reciprocal recipes for defined operands with caller-selected precision.
-use hyperreal::{Computable, Problem, Rational, RealSign};
+use hyperreal::{Computable, Problem, Rational, RealSign, ZeroKnowledge};
 use std::sync::{Arc, atomic::AtomicBool};
 
 /// Reject exact and constructed zeros before exposing an evaluable reciprocal node.
@@ -94,4 +94,32 @@ fn stopped_sign_sample_cannot_poison_later_reciprocal() {
     let sample = inverse.approx(-8);
     assert!(sample >= 24.into() && sample <= 128.into());
     assert!(matches!(interrupted, None | Some(RealSign::Positive)));
+}
+
+/// An unchecked reciprocal of zero has no real sign or magnitude. Repeating
+/// either structural query on a shared node must preserve that lack of evidence.
+#[test]
+fn unchecked_zero_reciprocal_never_acquires_a_zero_certificate() {
+    for facts_first in [false, true] {
+        let zero = Computable::zero();
+        assert!(matches!(
+            zero.clone().inverse_until(-32),
+            Err(Problem::DivideByZero)
+        ));
+        let invalid = zero.inverse();
+        if !facts_first {
+            assert_eq!(invalid.zero_status(), ZeroKnowledge::Unknown);
+        }
+        let shared = invalid.clone();
+        for value in [&invalid, &shared] {
+            let facts = value.structural_facts();
+            assert_eq!(facts.sign, None);
+            assert_eq!(facts.zero, ZeroKnowledge::Unknown);
+            assert_eq!(facts.magnitude, None);
+            assert!(!facts.exact_rational);
+            assert_eq!(value.zero_status(), ZeroKnowledge::Unknown);
+        }
+        assert!(std::panic::catch_unwind(|| invalid.approx(0)).is_err());
+        assert_eq!(invalid.zero_status(), ZeroKnowledge::Unknown);
+    }
 }

@@ -20,7 +20,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 /// Replay both signs of two rational atanh inputs, including one extremely close to one.
 ///
 /// Use exact log-ratio identities and independent exponential inequalities for
-/// broad bounds. Four native import routes check overlap with those bounds and
+/// broad bounds. Four native import routes check coarse overlap and fine containment, plus
 /// unchanged graph JSON. Three outer scales and six Real routes also check fine
 /// containment, certified signs, subsequent addition and stable JSON/CBOR bytes.
 /// Zero outer scales have explicit zero-interval expectations. These finite
@@ -82,6 +82,9 @@ fn imported_rational_atanh_preserves_enclosures_and_following_arithmetic() {
                     };
                     let center = a * &unit;
                     assert!(&center - &unit < upper && &center + &unit > lower);
+                    if p == -64 {
+                        assert!(&center - &unit > lower && &center + &unit < upper);
+                    }
                 }
                 assert_eq!(serde_json::to_value(value).unwrap(), graph);
             }

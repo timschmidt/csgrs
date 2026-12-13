@@ -1,10 +1,12 @@
 // Wire-format specifications and lossless packing of actual cache metadata.
 // These results do not establish atomic publication or cache validity.
 verus! {
+/// Encode the optional sign of a nonzero bound as a two-bit field.
 spec fn bound_sign_bits(sign: Option<Sign>) -> u64 {
     match sign { None => 0, Some(Sign::Plus) => 1, Some(Sign::Minus) => 2, Some(Sign::NoSign) => 3 }
 }
 
+/// Decode the bound tag and, for nonzero bounds, the optional sign, signed exponent and exactness flag.
 spec fn bound_word(value: u64) -> BoundCache {
     match value & 3 {
         0 => BoundCache::Invalid,
@@ -20,6 +22,7 @@ spec fn bound_word(value: u64) -> BoundCache {
     }
 }
 
+/// Pack a bound into its assigned bits, preserving exponent presence and exactness separately.
 spec fn encoded_bound_bits(value: BoundCache) -> u64 {
     match value {
         BoundCache::Invalid => 0,
@@ -36,6 +39,7 @@ spec fn encoded_bound_bits(value: BoundCache) -> u64 {
     }
 }
 
+/// Recover each field from a packed nonzero bound for all two-bit sign codes and signed exponents.
 proof fn packed_bound_fields(sign: u64, magnitude: i32, present: bool, exact: bool)
     requires sign <= 3,
     ensures ({
@@ -63,6 +67,7 @@ proof fn packed_bound_fields(sign: u64, magnitude: i32, present: bool, exact: bo
     }) by (bit_vector) requires sign <= 3u64;
 }
 
+/// Recover the original bound from the production encoding and prove that bits 6 through 31 stay clear.
 proof fn encoded_bound_round_trip(value: BoundCache, result: u64)
     requires call_ensures(AtomicFacts::encode_bound, (value,), result),
     ensures bound_word(result) == value, result & 0xffff_ffc0u64 == 0,
@@ -84,6 +89,7 @@ proof fn encoded_bound_round_trip(value: BoundCache, result: u64)
     }
 }
 
+/// Decode the separate sign cache from bits 6 through 8, including the positive fallback for codes 4 through 7.
 spec fn exact_sign_denotation(value: u64) -> ExactSignCache {
     match (value >> 6) & 7 {
         0 => ExactSignCache::Invalid,
@@ -96,6 +102,7 @@ spec fn exact_sign_denotation(value: u64) -> ExactSignCache {
 
 // The production compare-exchange loops use these exact word expressions.
 // Proving the expressions does not verify the atomic operations or loop invariant.
+/// Establish the concrete non-bound and exact-sign masks and disjointness of the non-bound and bound fields.
 proof fn cache_field_masks()
     ensures AtomicFacts::NON_BOUND_MASK == 0xffff_07c0u64,
         AtomicFacts::EXACT_SIGN_MASK == 0x1c0u64,
@@ -106,6 +113,7 @@ proof fn cache_field_masks()
     assert(0xffff_07c0u64 & 0xffff_ffff_0000_003fu64 == 0u64) by (bit_vector);
 }
 
+/// Words agreeing on every bit read by the bound decoder produce equal bounds.
 proof fn bound_denotation_ignores_other_fields(left: u64, right: u64)
     requires left & 0xffff_ffff_0000_003fu64 == right & 0xffff_ffff_0000_003fu64,
     ensures bound_word(left) == bound_word(right),
@@ -120,6 +128,7 @@ proof fn bound_denotation_ignores_other_fields(left: u64, right: u64)
         requires left & 0xffff_ffff_0000_003fu64 == right & 0xffff_ffff_0000_003fu64;
 }
 
+/// Installing an encoded bound retains the original non-bound fields, including the separate sign cache.
 proof fn bound_update_preserves_other_fields(current: u64, value: BoundCache, encoded: u64)
     requires call_ensures(AtomicFacts::encode_bound, (value,), encoded),
     ensures bound_word((current & AtomicFacts::NON_BOUND_MASK) | encoded) == value,
@@ -144,6 +153,7 @@ proof fn bound_update_preserves_other_fields(current: u64, value: BoundCache, en
         requires updated & 0xffff_07c0u64 == current & 0xffff_07c0u64;
 }
 
+/// Installing a canonical sign code preserves the bound and every bit outside the sign mask.
 proof fn exact_sign_update_preserves_bound(current: u64, value: ExactSignCache, encoded: u64)
     requires call_ensures(AtomicFacts::encode_exact_sign, (value,), encoded),
     ensures bound_word((current & !AtomicFacts::EXACT_SIGN_MASK) | encoded) == bound_word(current),
@@ -163,12 +173,14 @@ proof fn exact_sign_update_preserves_bound(current: u64, value: ExactSignCache, 
         requires updated == (current & !0x1c0u64) | encoded;
 }
 
+/// Compose bound and sign encodings with signed demand and the inverse-trig or π presence flags.
 spec fn initial_fact_word(bound: u64, sign: u64, inverse_trig: bool, demand: i16) -> u64 {
     bound | sign | ((demand as u16 as u64) << AtomicFacts::LINEAR_DEMAND_SHIFT)
         | AtomicFacts::INVERSE_TRIG_OR_PI_KNOWN
         | if inverse_trig { AtomicFacts::CONTAINS_INVERSE_TRIG_OR_PI } else { 0 }
 }
 
+/// Recover all initialized fields from a word assembled using both production encoders.
 proof fn initial_cache_word_preserves_all_fields(
     bound: BoundCache, sign: ExactSignCache, bound_bits: u64, sign_bits: u64,
     inverse_trig: bool, demand: i16,
