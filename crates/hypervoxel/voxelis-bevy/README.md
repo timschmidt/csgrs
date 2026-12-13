@@ -9,10 +9,26 @@ cargo run -p voxelis-bevy --example lod --release
 cargo run -p voxelis-bevy --example greedy_meshing --release
 ```
 
-The examples demonstrate `VoxModel`, `Lod`, greedy mesh arrays, Bevy mesh
-assets, orbit controls, wireframes, and runtime memory/performance diagnostics.
-They require a graphics-capable desktop environment and the assets expected by
-the example code.
+Both examples mesh a `VoxChunk` at a selected `Lod` and display the
+result as a Bevy mesh asset with an orbit camera. The comparison example
+also offers wireframe rendering, triangle counts and CPU extraction times.
+Interactive rendering requires a graphics-capable desktop environment. Both
+examples request `environment_maps/pisa_specular_rgb9e5_zstd.ktx2` from
+Bevy’s asset directory for the skybox.
+
+In `greedy_meshing`, the left preview shows the naive mesh and the right
+preview shows the greedy mesh of the same chunk. Depth selects 4 through 64
+voxels per side. LOD coarsens both previews while the shape stays at full
+resolution. Terrain has a scale control. The 3D OpenSimplex2 fixture has
+offset, scale and threshold controls. **Reset Params** restores the selected
+noise fixture’s defaults.
+
+Triangle reduction is the percentage of naive triangles saved. It is negative
+if the greedy mesh has more triangles and unavailable if the naive mesh is
+empty. The six plane switches suppress exterior faces on the greedy mesh
+only, so the reported reduction includes those faces. Mesh array time covers
+CPU extraction. Bevy asset conversion is listed separately when detailed
+timings are enabled.
 
 Features:
 

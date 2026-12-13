@@ -54786,10 +54786,63 @@ checks and 19 audit-script tests passed. Cargo reported existing manifest
 metadata warnings. The inventory contains 827 tracked Rust sources without
 an exact ledger reference.
 
+## Voxelis interactive greedy-mesh comparison
+
+Reviewed `crates/hypervoxel/voxelis-bevy/examples/greedy_meshing.rs` and
+`crates/hypervoxel/voxelis-bevy/examples/greedy_meshing/tests.rs` from
+shape selection through voxel writes, LOD extraction, Bevy asset replacement,
+entity placement, culling and UI readback. The example owns these display
+contracts (P35, P37). The native lattice and noise generators own occupancy.
+
+At `197944d4b` the triangle statistic divided the naive count by the greedy
+count and clamped the denominator to one. Halving the triangle count thus
+displayed 200%. The percent now uses the naive count as the baseline,
+reports increases as negative and displays N/A for an empty baseline.
+The greedy face switches also count toward the difference. The time column
+covers array extraction and the detailed panel distinguishes the sum of
+instrumented stages. The LOD diagnostic formerly used the depth-six ceiling
+even for shallower chunks. Shape generation now reads the chunk’s native
+finest resolution, and both meshers and the diagnostic share the selected LOD.
+
+The earlier fixed-shape reset rewrote unused parameters and requested a
+rebuild. The example now offers reset in the terrain and 3D noise editors.
+Removed the unused parameter bags, window state and retained edit batch.
+The 3D fixture uses the native generator’s normalized OpenSimplex2 samples.
+The package README describes these controls and the skybox asset path.
+
+Bevy’s bounds system computed an upper corner of (1.16, 1.16, 1.16) on
+the depth-five sparse fixture. It skips entities which already have bounds,
+including after mesh replacement. A subsequent uniform fill reaches 1.28
+on each axis. Both preview entities now carry the full local chunk bounds.
+The ECS regression checks both transforms and retained handles, then publishes
+the full cube with one exterior plane suppressed on the greedy path. The
+resulting assets contain 12 naive and 10 greedy triangles.
+
+The other four regressions cover signed and undefined reductions, decreasing
+and increasing depth, the occupied cells of all six fixed patterns, the noise
+threshold at the origin, and reset visibility and clicks on the actual egui
+controls. The Hypervoxel job in `.github/workflows/workspace.yml` now runs
+the comparison example tests alongside the LOD startup test. Every tracked
+Rust source in the Hypervoxel subtree has an exact ledger reference. The
+repository-wide inventory still has 826 Rust sources without one.
+
+The private all-feature Rustdoc JSON build, with test configuration enabled,
+contained 99 named records. All 86 authored records had documentation. The
+other 13 were derived trait members. Rustdoc included the test module and
+its egui helper. The five test functions were reviewed in source and run
+through Cargo. The updated CI command passed the five comparison tests and
+the existing LOD test without a display. The five comparison tests also
+passed in default, no-default and all-feature builds. Private HTML built
+with all features and with defaults disabled, with warnings denied. Focused
+all-feature Clippy, both workspace format checks and the 19 audit-script
+tests passed. Zizmor 1.33.1 reported no findings. Cargo emitted existing
+manifest metadata warnings. Desktop rendering and skybox asset loading
+were outside this check.
+
 ## Next work
 
-Continue the Hypervoxel audit with the interactive greedy-meshing example.
-Check which settings reach the geometry generator.
+Continue the Hypercurve audit with retained chord-point policy acceptance and
+its use in projection, order and replay.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source
