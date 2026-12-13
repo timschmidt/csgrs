@@ -6,22 +6,27 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Build exact knot values and expected parameters from integer ratios.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Package exact coordinates, including algebraic expectations on the sphere.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Lift a lattice point into the exact spatial coordinate field.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Use a finite segment with the unit interval as its parameter chart.
 fn line(start: Point3, end: Point3) -> Curve3 {
     Curve3::line(start, end).unwrap()
 }
 
+/// Sweep the complete profile about the z-axis through the origin.
 fn revolve(profile: Curve3) -> Surface {
     Surface::revolution(profile, Point3::origin(), Vector3::z()).unwrap()
 }
@@ -49,6 +54,7 @@ fn zone() -> Surface {
     )
 }
 
+/// Require isolated contacts and verify incidence on the queried spatial curve.
 fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     match surface.intersect_curve(curve).unwrap() {
         CurveSurfaceIntersection::Points(points) => {
@@ -66,6 +72,7 @@ fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     }
 }
 
+/// Compare the ordered answers against independent exact parameters and contact kinds.
 fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfaceContactKind)]) {
     assert_eq!(points.len(), expected.len());
     for (point, (parameter, kind)) in points.iter().zip(expected) {
@@ -80,6 +87,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
     }
 }
 
+/// Compare both ends of a coincident interval in the spatial curve chart.
 fn assert_range(range: &ParameterRange, start: Real, end: Real) {
     assert_eq!(
         range.start().compare(&Parameter::from_real(start)).unwrap(),
@@ -91,6 +99,7 @@ fn assert_range(range: &ParameterRange, start: Real, end: Real) {
     );
 }
 
+/// Decode and validate a fresh model in this process and check its native JSON round trip.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -171,8 +180,7 @@ fn sphere_zone_contacts_are_complete_tangent_and_irrational() {
 /// A latitude circle and a rotated meridian both lie on the zone.
 #[test]
 fn latitude_and_meridian_arcs_are_contained() {
-    // Radius-4 circle at height 3 with the same rational weights as the arc
-    // construction above, scaled from cos(θ/2) = 3/5.
+    // Radius-4 latitude at height 3, with cos(θ/2) = 3/5.
     let latitude = Curve3::rational_bezier(
         vec![
             pi(4, 0, 3),
@@ -224,6 +232,8 @@ fn nurbs_curve_and_profile_keep_authored_knot_parameters() {
     );
 }
 
+/// Split at the positive root on the sphere zone, then recover both contact
+/// parameters from the reloaded spatial curve.
 #[test]
 fn selected_contact_splits_an_edge_and_replays() {
     let curve = line(pi(-6, 1, 3), pi(6, 1, 3));
@@ -263,6 +273,8 @@ fn selected_contact_splits_an_edge_and_replays() {
     }
 }
 
+/// Check typed refusal for a native angular arc and retry the same wall and
+/// transverse segment after a zero-work query.
 #[test]
 fn unsupported_families_remain_typed_and_budgets_recover() {
     let circle = Curve3::circle_arc(
@@ -274,15 +286,19 @@ fn unsupported_families_remain_typed_and_budgets_recover() {
         Real::one(),
     )
     .unwrap();
+    let surface = wall();
     assert!(matches!(
-        wall().intersect_curve(&circle),
+        surface.intersect_curve(&circle),
         Err(GeometryError::UnsupportedIntersection)
     ));
     let curve = line(pi(-2, 0, 1), pi(2, 0, 1));
     let denied =
-        OperationContext::strict(WorkBudget::ZERO).evaluate(|| wall().intersect_curve(&curve));
+        OperationContext::strict(WorkBudget::ZERO).evaluate(|| surface.intersect_curve(&curve));
     assert_eq!(denied.result.unwrap_err().limit(), 0);
-    assert_eq!(contacts(&wall(), &curve).len(), 2);
+    assert_parameters(
+        &contacts(&surface, &curve),
+        &[(q(1, 4), Simple), (q(3, 4), Simple)],
+    );
 }
 
 /// The same unit wall about the x-directed axis through (1, 2, 3): the profile

@@ -2251,16 +2251,24 @@ impl SurfaceIntersectionComponents {
 
 /// One exact finite surface/surface intersection curve and its two pcurves.
 ///
-/// Set incidence alone does not certify a transverse crossing. Plane/tensor
-/// sections also expose their checked [`Self::polynomial_contact_exponent`].
+/// Each available pcurve maps the spatial parameter into its operand's chart.
+/// [`Self::polynomial_contact_exponent`] exposes factor multiplicity when the
+/// section retains that evidence.
 #[derive(Clone, Debug)]
 pub struct SurfaceIntersectionCurve {
+    /// Spatial image and common parameter domain used by both pcurves.
     curve: Curve3,
+    /// Parameter mapping on the first operand, which can be unavailable.
     first_pcurve: SurfaceIntersectionPcurve,
+    /// Parameter mapping on the second operand, which can be unavailable.
     second_pcurve: SurfaceIntersectionPcurve,
+    /// Whole-image correspondence established for each operand, in argument order.
     image_certificates: [bool; 2],
+    /// Multiplicity supplied by the selected pullback branch, when known.
     polynomial_contact_exponent: Option<usize>,
+    /// Contacts of the section endpoints with trimming edges on the first operand.
     first_boundary_contacts: SurfaceIntersectionBoundaryContacts,
+    /// Contacts of the section endpoints with trimming edges on the second operand.
     second_boundary_contacts: SurfaceIntersectionBoundaryContacts,
 }
 
@@ -3238,8 +3246,23 @@ impl Surface {
 
     /// Constructs the unbounded linear extrusion of a finite profile curve.
     ///
-    /// `u` is the profile parameter and `v` is the signed coefficient of the
-    /// authored direction: `S(u, v) = profile(u) + v * direction`.
+    /// In `S(u, v) = profile(u) + v * direction`, `u` retains the profile's
+    /// closed parameter domain and `v` ranges over all reals. The direction
+    /// retains its length, so one unit of `v` moves by the authored vector.
+    /// A zero direction gives [`GeometryError::DegenerateExtrusionDirection`].
+    ///
+    /// ```
+    /// use hyperbrep::{Curve3, GeometryResult, Point3, Surface, Vector3};
+    ///
+    /// # fn main() -> GeometryResult<()> {
+    /// let profile = Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into()))?;
+    /// let wall = Surface::extrusion(profile, Vector3::new([0.into(), 0.into(), 3.into()]))?;
+    /// let uv = hypercurve::Point2::new(1.into(), (-2).into());
+    /// let point = wall.point_at(&uv.into())?;
+    /// assert!(point.coincides_with(&Point3::new(1.into(), 0.into(), (-6).into()).into())?);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn extrusion(profile: Curve3, direction: Vector3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             if decided_order(compare_reals(
@@ -7576,6 +7599,10 @@ fn linear_tensor_v_direction(
     Ok(Some(direction))
 }
 
+/// Section a patch whose rulings are translates of one direction. A plane
+/// parallel to that direction selects whole rulings through profile contacts.
+/// Otherwise project the profile along the direction and clip the resulting
+/// graph to the patch's coefficient interval.
 fn intersect_plane_linear_tensor_graph(
     plane: &PlaneSurface,
     profile: Curve3,

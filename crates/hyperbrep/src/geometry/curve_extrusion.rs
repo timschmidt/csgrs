@@ -4,8 +4,9 @@
 //! lies on it exactly when its image under any linear map with kernel `span(d)`
 //! lies on the projected profile. Projecting a line, rational Bézier or NURBS
 //! curve by such a map preserves its family, weights, knots and parameters.
-//! Hypercurve's complete planar curve/curve incidence then returns every
-//! contact and coincident range in the spatial curve's own chart.
+//! Planar contacts are lifted at their spatial source parameters. Closed
+//! coincident ranges are clipped to the source domain. An unresolved planar
+//! pair blocks publication of the contact set.
 
 use super::curve_plane::{assemble, classify_derivative};
 use super::*;
@@ -17,11 +18,15 @@ use hyperreal::RealSign;
 
 /// Exact linear map `p -> (p·e1, p·e2)` whose kernel is the extrusion direction.
 struct Projection {
+    /// First coordinate form, perpendicular to the ruling and a coordinate axis.
     first: Vector3,
+    /// Second coordinate form, the ruling crossed with the first form.
     second: Vector3,
 }
 
 impl Projection {
+    /// Build the two forms for a validated nonzero ruling. If it is parallel
+    /// to the x-axis, use the y-axis. Propagate an undecided parallelism test.
     fn along(direction: &Vector3) -> GeometryResult<Self> {
         // e1 = d x a is nonzero for a coordinate axis a not parallel to d;
         // e2 = d x e1 is orthogonal to both. Neither needs normalization.
@@ -33,6 +38,7 @@ impl Projection {
         Ok(Self { first, second })
     }
 
+    /// Project a spatial control point with the same two forms used for the profile.
     fn point(&self, point: &Point3) -> CurvePoint2 {
         let vector = Vector3::from(point.clone());
         CurvePoint2::new(self.first.dot(&vector), self.second.dot(&vector))
@@ -91,12 +97,21 @@ impl Projection {
     }
 }
 
+/// Image of the spatial controls in the plane transverse to the ruling.
 enum ProjectedCurve {
     /// The whole spatial curve lies on one line parallel to the direction.
-    Point(CurvePoint2),
-    Curve(Curve2),
+    Point(
+        /// Common projection used for a point-location query on the profile.
+        CurvePoint2,
+    ),
+    /// A native planar curve with the source parameterization.
+    Curve(
+        /// Planar operand for span incidence and one-sided tangent comparisons.
+        Curve2,
+    ),
 }
 
+/// Decide whether the candidate cross product vanishes under strict predicates.
 fn is_zero_vector(vector: &Vector3) -> GeometryResult<bool> {
     Ok(decided_order(compare_reals(
         &vector.norm_squared(),
@@ -105,6 +120,7 @@ fn is_zero_vector(vector: &Vector3) -> GeometryResult<bool> {
     ))? == Ordering::Equal)
 }
 
+/// Test both projected coordinates for exact equality before collapsing controls.
 fn same_point(first: &CurvePoint2, second: &CurvePoint2) -> GeometryResult<bool> {
     let x = decided_order(compare_reals(
         first.x(),
@@ -138,6 +154,9 @@ pub(super) fn intersect_rational_curve_extrusion(
     Some(intersect_projected(curve, projected, profile))
 }
 
+/// Locate a collapsed query point on the profile, or intersect two planar
+/// curves and lift the complete result. A collapsed profile, an open overlap
+/// or an unsupported parameter component declines with a typed error.
 fn intersect_projected(
     curve: &Curve3,
     projected: ProjectedCurve,
@@ -252,6 +271,7 @@ fn intersect_projected(
     assemble(curve, points, overlaps)
 }
 
+/// Identify families whose interior knots can have distinct one-sided tangents.
 fn is_spline(curve: &Curve2) -> bool {
     matches!(
         curve.family(),

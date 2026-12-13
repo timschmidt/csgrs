@@ -57876,6 +57876,57 @@ The ledger now mentions 2,700 of 3,205 tracked Rust paths by
 exact path, leaving 505 without a reference. Exact-path references include
 partial and historical reviews.
 
+## Extrusion and revolution contact charts (13 December 2026)
+
+Reviewed the two HyperBREP contact implementations and their public fixtures
+on the source based at `45aa50149`. For P6, P17 and P19 the witnesses distinguish
+an unsupported query from a failed fixture, preserve the spatial parameter
+through incidence and replay, and exercise retry on the original operands.
+
+- `crates/hyperbrep/src/geometry/curve_extrusion.rs` projects along the
+  unbounded ruling. A query whose projected controls coincide has one image
+  point for its whole domain. A collapsed profile is unsupported. On a varying
+  image the routine clips closed parameter ranges and checks one-sided
+  tangents at spline joints.
+- `crates/hyperbrep/src/geometry/curve_revolution.rs` forms the squared
+  radius and height about the authored axis by Bernstein products. A latitude
+  span can map to a single point while retaining its full source interval.
+  NURBS hits return through an affine map into the knot chart. The owner
+  inspects each span pair before assembling the result.
+- `crates/hyperbrep/tests/extrusion_contacts.rs` and
+  `crates/hyperbrep/tests/revolution_contacts.rs` cover finite profiles,
+  exact incidence, tangent classification, knot parameters, overlap bounds,
+  selected edge splits and validated in-process reloads. Both zero-work tests
+  now retry on the same curve and surface and require the independent exact
+  parameters and kinds. In a scratch copy, changing the angular arc radius
+  from one to zero made the previous extrusion test pass without exercising
+  its unsupported-family assertion. The revised test failed with
+  `InvalidRadius` under the same mutation.
+- Reviewed the section fields and the parallel-ruling branch in
+  `crates/hyperbrep/src/geometry.rs` and the exponent accessor in
+  `crates/hyperbrep/src/geometry/plane_tensor.rs`. A minimal unit-weight
+  patch with control rows `[(0,v,1),(1,v,-1),(2,v,1)]` for `v=0,1`
+  reproduces the unreported exponent. The parallel-ruling path obtains an
+  isolated profile hit, builds a spatial line and an iso pcurve, and leaves
+  the factor exponent unset. The existing degree-elevated polynomial-branch
+  fixture takes a different path and retains exponent two on cold replay.
+  Multiplying the minimal patch height by `2v−1` gives four section pieces
+  with the expected factor exponents one and two.
+  The public extrusion doctest also exercises a nonunit ruling at a negative
+  coefficient, with the expected spatial point computed independently.
+
+All 26 native integration tests across the two contact fixtures and plane/tensor
+sections passed with all features. Both contact fixtures passed all 16 tests
+on 32-bit WASI. All six HyperBREP doctests passed. Private Rustdoc built with
+warnings denied. Its JSON inventory found attached prose on all 35 named
+items in the two contact modules and all seven fields of the section curve.
+Standalone private Rustdoc covered all 22 emitted items in the test fixtures.
+The expanded harnesses registered eight tests each. Workspace formatting,
+warning-denied HyperBREP test-target Clippy and all 19 audit-script tests passed.
+
+The ledger references 2,704 of 3,205 tracked Rust paths, with 501 still
+unreferenced. This count includes partial and historical reviews.
+
 ## Next work
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
@@ -57889,12 +57940,9 @@ consumer’s clipping and one-sided knot validation. Check apex preimages
 spanning whole spline intervals.
 Trace denied polynomial identity proofs through
 the section-image fallback.
-A separate surface/surface probe on the unit square maps
-`(u,v) ↦ (2u,v,(2u−1)²)` and intersects it with z=0. The single
-vertical section has no reported polynomial exponent. Multiplying the
-height by `2v−1` gives four section pieces with the expected exponents
-one and two. Trace the missing exponent across conversion to a scalar
-iso-chord and preserve it through section restriction and reversal. Follow
+For the minimal parallel-ruling patch above, establish the profile root order
+from the original homogeneous residual and carry it through section
+construction, restriction and reversal. Follow
 resource refusals across the individual fragment attempts in the general
 planar simple-loop orientation fallback.
 Check whether grouped power-of-ten scaling can reduce the measured

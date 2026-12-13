@@ -473,15 +473,17 @@ impl Surface {
 }
 
 impl SurfaceIntersectionCurve {
-    /// Defining-factor exponent of a checked plane/tensor pullback branch.
+    /// Multiplicity of the selected factor in the polynomial pullback equation.
     ///
-    /// Where both sides of a regular open arc belong to the parameter domain,
-    /// even exponents keep the signed plane value on the same side and odd
-    /// exponents change side. An exponent above one does not
-    /// certify transversality. This is not a local order at a singular endpoint.
-    /// `None` means this evidence was not established for the construction.
-    /// Restrictions, reversal and operand exchange preserve it. Native pcurves
-    /// retain the source polynomial and reconstruct its factor evidence on replay.
+    /// At a regular interior point of the factor, away from other factors,
+    /// the sign of the residual across the arc changes for odd multiplicity
+    /// and stays the same for even multiplicity. At a crossing or a singular
+    /// endpoint, the local contact order can differ from the factor exponent.
+    ///
+    /// A section built directly as a straight ruling can return `None` even
+    /// at a tangent contact. Restriction, reversal and operand exchange carry
+    /// the available evidence forward. A native pcurve retaining the selected
+    /// polynomial branch reconstructs its factor evidence on replay.
     pub const fn polynomial_contact_exponent(&self) -> Option<usize> {
         self.polynomial_contact_exponent
     }

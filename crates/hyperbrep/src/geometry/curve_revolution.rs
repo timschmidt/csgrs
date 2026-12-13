@@ -5,9 +5,9 @@
 //! point. The quotient map `p -> (rho^2, z)` sends a positive-weight rational
 //! span of degree `n` to a positive-weight rational planar span of degree `2n`
 //! in the same parameter: with `D = X - W o`, its homogeneous coordinates are
-//! `(|D|^2 - (a·D)^2, (a·D) W, W^2)`. Hypercurve's complete planar incidence
-//! between the curve image and the profile image therefore returns every
-//! contact and coincident range of the spatial curve, in its own chart.
+//! `(|D|^2 - (a·D)^2, (a·D) W, W^2)`. Each isolated contact or closed overlap
+//! between quotient spans maps back to the spatial curve's parameter chart.
+//! A blocked span pair prevents publication of the assembled contact set.
 
 use super::curve_extrusion::classify_one_sided;
 use super::curve_plane::{assemble, classify_derivative};
@@ -16,12 +16,16 @@ use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePoi
 
 /// One positive-weight rational Bézier span and its map into the curve chart.
 struct Span {
+    /// Weighted spatial numerator coordinates and denominator in Bernstein form.
     controls: Vec<HomogeneousPoint3>,
+    /// Parameter of the first control endpoint in the authored curve chart.
     start: Real,
+    /// Width of the authored interval corresponding to this unit span.
     length: Real,
 }
 
 impl Span {
+    /// Use the identity parameter map for a native line or rational Bézier.
     fn unit(controls: Vec<HomogeneousPoint3>) -> Self {
         Self {
             controls,
@@ -30,6 +34,7 @@ impl Span {
         }
     }
 
+    /// Lift a local contact using the exact affine map into the authored chart.
     fn global(&self, local: Parameter) -> GeometryResult<Parameter> {
         local.affine_image(&self.length, &self.start)
     }
@@ -73,10 +78,20 @@ fn spans(curve: &Curve3) -> GeometryResult<Option<Vec<Span>>> {
 /// Exact quotient image of one span.
 enum Image {
     /// The span lies on one latitude circle (or one axis point).
-    Point(CurvePoint2),
-    Curve(Curve2),
+    Point(
+        /// The common squared radius and axial height for every span parameter.
+        CurvePoint2,
+    ),
+    /// A varying radius-squared or height, parameterized by the original span.
+    Curve(
+        /// Rational Bézier image whose local parameters lift via the span map.
+        Curve2,
+    ),
 }
 
+/// Form the three homogeneous quotient polynomials by Bernstein products about
+/// the authored unit axis. Certify a constant image by comparing every
+/// dehomogenized control, propagating arithmetic and comparison failures.
 fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> GeometryResult<Image> {
     let origin = &surface.axis_origin;
     let axis = &surface.axis;
@@ -176,6 +191,10 @@ pub(super) fn intersect_rational_curve_revolution(
     ))
 }
 
+/// Locate constant query images on each profile and intersect all varying
+/// image pairs. A constant profile image is unsupported. Adjacent span hits
+/// meet in the authored chart, where assembly merges duplicate parameters and
+/// touching overlap ranges.
 fn intersect_spans(
     curve: &Curve3,
     surface: &RevolutionSurface,

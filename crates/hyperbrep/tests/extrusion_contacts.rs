@@ -6,18 +6,22 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Form an exact fixture ratio with nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Package exact coordinates for the weighted and polynomial curve controls.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Lift an integer lattice point into the model coordinate field.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Build the closed unit-parameter segment between distinct fixture points.
 fn line(start: Point3, end: Point3) -> Curve3 {
     Curve3::line(start, end).unwrap()
 }
@@ -41,6 +45,7 @@ fn arc_wall(r: i64) -> Surface {
     Surface::extrusion(arc(r), Vector3::z()).unwrap()
 }
 
+/// Require isolated contacts and verify each returned point on its spatial source.
 fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     match surface.intersect_curve(curve).unwrap() {
         CurveSurfaceIntersection::Points(points) => {
@@ -58,6 +63,7 @@ fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     }
 }
 
+/// Check the complete ordered list of exact parameters and contact kinds.
 fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfaceContactKind)]) {
     assert_eq!(points.len(), expected.len());
     for (point, (parameter, kind)) in points.iter().zip(expected) {
@@ -72,6 +78,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
     }
 }
 
+/// Decode and validate a new model in this process and require identical JSON on export.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -291,6 +298,8 @@ fn nurbs_curves_and_profiles_keep_authored_knot_parameters() {
     );
 }
 
+/// Require a valid angular arc to reach the unsupported-family branch. Retry
+/// the same transverse line and wall after a zero-work intersection.
 #[test]
 fn unsupported_families_remain_typed_and_budgets_recover() {
     let circle = Curve3::circle_arc(
@@ -300,16 +309,16 @@ fn unsupported_families_remain_typed_and_budgets_recover() {
         Real::one(),
         Real::zero(),
         Real::one(),
-    );
-    if let Ok(circle) = circle {
-        assert!(matches!(
-            arc_wall(5).intersect_curve(&circle),
-            Err(GeometryError::UnsupportedIntersection)
-        ));
-    }
+    )
+    .expect("a unit circle with orthonormal axes admits a one-radian arc");
+    let wall = arc_wall(5);
+    assert!(matches!(
+        wall.intersect_curve(&circle),
+        Err(GeometryError::UnsupportedIntersection)
+    ));
     let curve = line(pi(0, 0, -1), pi(6, 8, 1));
     let denied =
-        OperationContext::strict(WorkBudget::ZERO).evaluate(|| arc_wall(5).intersect_curve(&curve));
+        OperationContext::strict(WorkBudget::ZERO).evaluate(|| wall.intersect_curve(&curve));
     assert_eq!(denied.result.unwrap_err().limit(), 0);
-    assert_eq!(contacts(&arc_wall(5), &curve).len(), 1);
+    assert_parameters(&contacts(&wall, &curve), &[(q(1, 2), Simple)]);
 }
