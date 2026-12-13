@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Physical parameter admission and report status (2026-12-13)
+
+Handle `PhysicsError::UndecidedParameter { parameter, needed, stage }` for
+strict parameter sign and fraction checks. The parameter name identifies the
+quantity under test. Contact material admission uses this diagnostic for
+unresolved friction and restitution. Density retains its own diagnostic.
+
+Thermal, optical, mechanical integration, shear-modulus and photochemical
+formula errors can return `PhysicsError::ScalarOperation { operation, source }`.
+The scalar cause is available through the standard error chain. A proved
+negative optical depth gives `NegativeOpticalDepth`. A negative heat-generation
+input gives `NegativeHeatGeneration`.
+
+Replay checks the current public operands of the thermal slab and lumped steps,
+Snell and Fresnel formulas, passive attenuation, working curve and diffusion
+numbers. The linear isotropic electric response inherits the material status,
+including `Lossy` and `BoundedUnknown`.
+
 ## Mass-property diagnostics and mesh history (2026-12-13)
 
 On `PhysicsError`, handle `UndecidedDensity { needed, stage }` when strict

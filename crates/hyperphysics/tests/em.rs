@@ -1,3 +1,5 @@
+//! Material domains, field provenance and componentwise electric response.
+
 use hyperphysics::{
     AxisAlignedBox3, BoundaryConditionKind, ElectromagneticBoundaryCondition3,
     ElectromagneticFieldRegion3, ElectromagneticMaterial, ElectromagneticRegime,
@@ -5,14 +7,17 @@ use hyperphysics::{
 };
 use proptest::prelude::*;
 
+/// Lift a fixture integer to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build an exact Cartesian vector from integer components.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
+/// Exercise zero permittivity, zero permeability and a negative conductivity separately.
 #[test]
 fn electromagnetic_material_rejects_invalid_domains() {
     assert_eq!(
@@ -29,6 +34,7 @@ fn electromagnetic_material_rejects_invalid_domains() {
     );
 }
 
+/// Check D and J on three signed field components and retain the named linear assumption.
 #[test]
 fn linear_isotropic_response_is_exact_componentwise() {
     let material = ElectromagneticMaterial::new("copper-ish", r(2), r(3), r(5)).unwrap();
@@ -41,6 +47,7 @@ fn linear_isotropic_response_is_exact_componentwise() {
     assert!(report.assumption.contains("D = epsilon E"));
 }
 
+/// Recover the original dielectric bounds, material and attached ground boundary.
 #[test]
 fn field_region_keeps_bounds_regime_and_boundary_conditions() {
     let material = ElectromagneticMaterial::new("dielectric", r(4), r(1), Real::zero()).unwrap();
@@ -70,6 +77,7 @@ fn field_region_keeps_bounds_regime_and_boundary_conditions() {
 }
 
 proptest! {
+    /// Compare all six electric response components against integer products.
     #[test]
     fn generated_isotropic_response_scales_exactly(
         eps in 1_i32..1000_i32,
@@ -88,5 +96,23 @@ proptest! {
             report.conduction_current_density,
             v(ex * sigma, ey * sigma, ez * sigma)
         );
+    }
+}
+
+/// Exact multiplication of a field by a material coefficient retains its source status.
+#[test]
+fn electric_response_preserves_material_status() {
+    let mut material = ElectromagneticMaterial::new("adapter", r(3), r(1), r(2)).unwrap();
+    for status in [
+        ElectromagneticReportStatus::Lossy,
+        ElectromagneticReportStatus::BoundedUnknown,
+        ElectromagneticReportStatus::Certified,
+        ElectromagneticReportStatus::Exact,
+    ] {
+        material.status = status;
+        let report = material.linear_isotropic_electric_response(v(1, -2, 0));
+        assert_eq!(report.displacement_field, v(3, -6, 0));
+        assert_eq!(report.conduction_current_density, v(2, -4, 0));
+        assert_eq!(report.status, status);
     }
 }

@@ -17,7 +17,8 @@ use std::cmp::Ordering;
 use hyperlattice::Vector3;
 use hyperreal::Real;
 
-use crate::em::require_positive;
+use crate::error::scalar_result;
+use crate::parameter::require_positive;
 use crate::{PhysicsError, PhysicsResult};
 
 /// Source/provenance reference for property data.
@@ -370,11 +371,21 @@ impl MaterialPropertyGraph {
         let Some(PropertyValue::ExactScalar(poisson_value)) = poisson.value else {
             return Ok(None);
         };
-        require_positive(young_value.as_ref(), PhysicsError::InvalidElasticConstant)?;
+        require_positive(
+            "young_modulus",
+            young_value.as_ref(),
+            PhysicsError::InvalidElasticConstant,
+        )?;
         let denominator = Real::from(2) * (Real::one() + poisson_value.as_ref().clone());
-        require_positive(&denominator, PhysicsError::InvalidElasticConstant)?;
-        let value = (young_value.as_ref() / &denominator)
-            .map_err(|_| PhysicsError::InvalidElasticConstant)?;
+        require_positive(
+            "elastic_denominator",
+            &denominator,
+            PhysicsError::InvalidElasticConstant,
+        )?;
+        let value = scalar_result(
+            "isotropic shear modulus",
+            young_value.as_ref() / &denominator,
+        )?;
         Ok(Some(ElasticDerivationReport {
             kind: MaterialPropertyKind::ShearModulus,
             value,

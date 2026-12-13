@@ -10,6 +10,13 @@
 
 ### Breaking
 
+- Exhaustive error matches must handle `UndecidedParameter`,
+  `ScalarOperation`, `NegativeHeatGeneration` and `NegativeOpticalDepth`.
+  Unresolved physical sign and fraction checks carry the predicate receipt.
+- Thermal, optical and photochemical formulas recheck current operands after
+  public-field edits. Electric constitutive responses inherit the supplied
+  material's qualification.
+
 - Mass certificates carry mesh construction evidence across cache hits.
   Raw triangle lists have untracked source history.
 - Exhaustive matches on `PhysicsError` must handle `UndecidedDensity` and

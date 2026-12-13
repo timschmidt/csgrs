@@ -22,6 +22,7 @@ pub mod integration;
 pub mod mass;
 pub mod material;
 pub mod optics;
+mod parameter;
 pub mod photochemistry;
 pub mod property;
 pub mod residual;

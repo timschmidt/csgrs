@@ -3,6 +3,14 @@
 /// Result alias used by `hyperphysics`.
 pub type PhysicsResult<T> = Result<T, PhysicsError>;
 
+/// Preserve the scalar cause and the calculation that requested it.
+pub(crate) fn scalar_result(
+    operation: &'static str,
+    result: Result<hyperreal::Real, hyperreal::Problem>,
+) -> PhysicsResult<hyperreal::Real> {
+    result.map_err(|source| PhysicsError::ScalarOperation { operation, source })
+}
+
 /// Errors surfaced by exact-aware physics carriers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhysicsError {
@@ -25,6 +33,22 @@ pub enum PhysicsError {
         needed: hyperlimit::RefinementNeed,
         /// Stage where the decision stopped.
         stage: hyperlimit::Escalation,
+    },
+    /// A strict comparison could not establish a physical parameter's domain.
+    UndecidedParameter {
+        /// Name of the parameter or derived quantity under test.
+        parameter: &'static str,
+        /// Further capability requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage where the decision stopped.
+        stage: hyperlimit::Escalation,
+    },
+    /// A checked scalar operation failed during evaluation of a physical model.
+    ScalarOperation {
+        /// Calculation that requested the scalar operation.
+        operation: &'static str,
+        /// Original Hyperreal diagnostic.
+        source: hyperreal::Problem,
     },
     /// Checked scalar division failed while integrating mass properties.
     MassPropertyDivision(
@@ -57,6 +81,8 @@ pub enum PhysicsError {
     NonPositiveRefractiveIndex,
     /// An absorption coefficient was certified negative.
     NegativeAbsorptionCoefficient,
+    /// A passive slab report contained a proved negative optical depth.
+    NegativeOpticalDepth,
     /// A ray/interface classification could not certify a sign.
     UnknownOpticalClassification,
     /// A strict comparison proved that a minimum box coordinate exceeds its maximum.
@@ -71,6 +97,8 @@ pub enum PhysicsError {
     NonPositiveLayerThickness,
     /// A concentration was certified negative.
     NegativeConcentration,
+    /// The local heat generation of the reaction-diffusion state was proved negative.
+    NegativeHeatGeneration,
     /// A photochemical comparison could not certify an ordering.
     UnknownPhotochemicalDecision,
     /// A property interval had `lower > upper` or could not certify `lower <= upper`.
@@ -83,7 +111,7 @@ pub enum PhysicsError {
     NonPositivePermeability,
     /// An electrical conductivity value was certified negative.
     NegativeElectricalConductivity,
-    /// A photochemical conversion/fraction was outside `[0, 1]` or undecidable.
+    /// A photochemical conversion or fraction was proved outside `[0, 1]`.
     InvalidFraction,
     /// A diffusion coefficient was certified negative.
     NegativeDiffusionCoefficient,
@@ -99,7 +127,7 @@ pub enum PhysicsError {
     NonPositiveSmoothingLength,
     /// A friction coefficient was certified negative.
     NegativeFrictionCoefficient,
-    /// A restitution coefficient was outside `[0, 1]` or undecidable.
+    /// A restitution coefficient was proved outside `[0, 1]`.
     InvalidRestitutionCoefficient,
 }
 
@@ -114,11 +142,39 @@ impl std::error::Error for PhysicsError {
     /// Expose native scalar failures and solver work-denial receipts for downcasting.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::MassPropertyDivision(problem) => Some(problem),
+            Self::MassPropertyDivision(problem)
+            | Self::ScalarOperation {
+                source: problem, ..
+            } => Some(problem),
             Self::SimplexProjection(hypersolve::SimplexProjectionError::WorkDenied(reason)) => {
                 Some(reason)
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+/// Scalar error transport at the physical calculation boundary.
+mod tests {
+    use super::*;
+    use hyperreal::{Problem, Real};
+    use std::error::Error;
+
+    /// Extract the native rejection from a failed physical quotient by downcast.
+    #[test]
+    fn quotient_failure_retains_its_operation_and_source() {
+        let error = scalar_result("test quotient", Real::one() / Real::zero()).unwrap_err();
+        assert_eq!(
+            error,
+            PhysicsError::ScalarOperation {
+                operation: "test quotient",
+                source: Problem::DivideByZero
+            }
+        );
+        assert_eq!(
+            error.source().and_then(|e| e.downcast_ref::<Problem>()),
+            Some(&Problem::DivideByZero)
+        );
     }
 }

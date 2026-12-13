@@ -1,3 +1,5 @@
+//! Steady conduction and lumped thermal steps with independently calculated heat flows.
+
 use hyperphysics::{
     HeatSource3, LumpedRcThermalStepReport, LumpedThermalNode, PhysicsError, Real,
     SteadySlabConductionReport, TemperatureField3, ThermalContactPair3, ThermalMaterial,
@@ -6,14 +8,17 @@ use hyperphysics::{
 use hyperreal::Rational;
 use proptest::prelude::*;
 
+/// Lift a fixture integer to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a rational expectation with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Check the equivalent resistance and steady heat rate for the given copper layer.
 #[test]
 fn exact_slab_conduction_matches_fourier_closed_form() {
     let copper = ThermalMaterial::new("copper", r(400)).unwrap();
@@ -26,6 +31,7 @@ fn exact_slab_conduction_matches_fourier_closed_form() {
     assert_eq!(report.status, ThermalReportStatus::Exact);
 }
 
+/// Add a series contact resistance to give one unit of total thermal resistance.
 #[test]
 fn contact_resistance_reduces_heat_rate_exactly() {
     let material = ThermalMaterial::new("fixture", r(10)).unwrap();
@@ -37,6 +43,7 @@ fn contact_resistance_reduces_heat_rate_exactly() {
     assert_eq!(report.heat_rate, r(10));
 }
 
+/// Check resistive power and its transport through a named circuit port.
 #[test]
 fn joule_heating_and_thermal_ports_keep_coupling_handles() {
     let source = SteadySlabConductionReport::joule_heating("trace-r1", r(3), r(2)).unwrap();
@@ -60,6 +67,7 @@ fn joule_heating_and_thermal_ports_keep_coupling_handles() {
     assert_eq!(port.heat_source.unwrap().power, r(18));
 }
 
+/// Check domain errors for zero conductivity or area and negative contact resistance.
 #[test]
 fn invalid_thermal_inputs_are_rejected_before_report_creation() {
     assert_eq!(
@@ -84,6 +92,7 @@ fn invalid_thermal_inputs_are_rejected_before_report_creation() {
     );
 }
 
+/// Verify the exact temperature increment and updated lumped state.
 #[test]
 fn transient_energy_balance_step_is_exact() {
     let node = LumpedThermalNode::new("chip", r(300), r(10)).unwrap();
@@ -96,6 +105,7 @@ fn transient_energy_balance_step_is_exact() {
     assert_eq!(report.status, ThermalReportStatus::Exact);
 }
 
+/// Verify conduction, applied power balance and the resulting temperature.
 #[test]
 fn lumped_rc_step_reports_conduction_and_source_terms() {
     let node = LumpedThermalNode::new("resistor", r(330), r(10)).unwrap();
@@ -110,6 +120,7 @@ fn lumped_rc_step_reports_conduction_and_source_terms() {
     assert_eq!(report.policy, ThermalPolicy::LumpedRcNetwork);
 }
 
+/// Reject zero heat capacity, time step and RC resistance.
 #[test]
 fn transient_reports_reject_invalid_domains() {
     assert_eq!(
@@ -128,6 +139,7 @@ fn transient_reports_reject_invalid_domains() {
 }
 
 proptest! {
+    /// Compute the expected no-contact heat rate directly as conductivity times area times temperature difference over thickness.
     #[test]
     fn generated_slab_heat_rate_matches_exact_formula(
         conductivity in 1_i32..50,
@@ -151,6 +163,7 @@ proptest! {
         prop_assert_eq!(report.heat_rate, expected);
     }
 
+    /// Check both signed conduction and the temperature step against the generated RC balance.
     #[test]
     fn generated_lumped_rc_matches_energy_balance(
         heat_capacity in 1_i32..100,
@@ -176,4 +189,31 @@ proptest! {
         prop_assert_eq!(report.net_heat_rate, expected_net);
         prop_assert_eq!(report.temperature_delta, expected_delta.unwrap());
     }
+}
+
+/// A positive series resistance cannot repair a negative material conductivity.
+#[test]
+fn slab_rechecks_conductivity_before_combining_resistances() {
+    let mut material = ThermalMaterial::new("edited", r(1)).unwrap();
+    material.conductivity = r(-1);
+    assert_eq!(
+        SteadySlabConductionReport::through_slab(material, r(1), r(1), r(310), r(300), r(2))
+            .unwrap_err(),
+        PhysicsError::NonPositiveThermalConductivity
+    );
+}
+
+/// Both transient entry points consume the current heat capacity.
+#[test]
+fn transient_reports_recheck_edited_heat_capacity() {
+    let mut node = LumpedThermalNode::new("edited", r(300), r(2)).unwrap();
+    node.heat_capacity = r(-2);
+    assert_eq!(
+        TransientThermalStepReport::energy_balance_step(node.clone(), r(1), r(4)).unwrap_err(),
+        PhysicsError::NonPositiveThermalCapacitance
+    );
+    assert_eq!(
+        LumpedRcThermalStepReport::explicit_euler_step(node, r(300), r(1), r(4), r(1)).unwrap_err(),
+        PhysicsError::NonPositiveThermalCapacitance
+    );
 }

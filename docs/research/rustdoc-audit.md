@@ -58872,13 +58872,69 @@ migration register records the reviewed change to the public diagnostics
 and certificate. The scope inventory references 2,800 of 3,207 Rust paths,
 including partial reviews.
 
+## Hyperphysics physical parameter admission and replay (2026-12-13)
+
+At `3250f1980` a vanishing sine-addition identity plus the exact decimal
+1e-700 was positive, while strict classification returned an unresolved
+predicate. Thermal conductivity, permittivity and viscosity constructors
+returned domain errors. A fraction strictly inside its allowed range gave
+`InvalidFraction` for monomer conversion and `UnknownShapeQuery` for
+restitution. The public regression uses the exact value and its complement
+to exercise both ends of the interval. It compares the parameter name,
+refinement need and stopping stage with the native predicate. Existing
+zero, negative and out-of-range controls still require their specific errors.
+
+Reviewed `crates/hyperphysics/src/parameter.rs` and
+`crates/hyperphysics/tests/parameter_domains.rs` under P6, P8 and P30.
+The shared sign guards run the strict Hyperlimit sign classifier. Contact
+coefficients retain their ordering-against-zero route. Photochemical
+fractions compare both endpoints in order. The check for restitution still
+stops before the upper comparison if the lower ordering is unresolved.
+Revisited the error and fluid admission paths in
+`crates/hyperphysics/src/error.rs`, `crates/hyperphysics/src/fluid.rs` and
+the shear-modulus formulas in `crates/hyperphysics/src/property.rs`.
+Checked scalar failures carry their original Hyperreal problem in the
+error chain. The sign refinement floor does not bound total work.
+
+Reviewed the implementations and fixtures in these file pairs:
+
+| Implementation | Public fixtures | Behavior checked |
+| --- | --- | --- |
+| `crates/hyperphysics/src/em.rs` | `crates/hyperphysics/tests/em.rs` | Linear isotropic products, all four material statuses, region and boundary metadata. The old response reported Exact for a Lossy material. |
+| `crates/hyperphysics/src/integration.rs` | `crates/hyperphysics/tests/integration.rs` | Both Euler labels use the new velocity in the position step. The shared force scale precedes momentum and kinetic-energy reporting. |
+| `crates/hyperphysics/src/photochemistry.rs` | `crates/hyperphysics/tests/photochemistry.rs` | All four species use the same time and grid scale. Working-curve replay checks the current positive inputs before taking the logarithm. The old path cleared a layer with a negative thickness. Negative heat generation previously produced a concentration diagnostic. |
+| `crates/hyperphysics/src/optics.rs` | `crates/hyperphysics/tests/optics.rs` | Normal-incidence reports validate each current refractive index. Passive attenuation checks current absorption and stored depth. A positive index sum alone can admit a negative constituent and yield reflectance above one. |
+| `crates/hyperphysics/src/thermal.rs` | `crates/hyperphysics/tests/thermal.rs` | The old slab path admitted a negative conductivity when a positive contact resistance hid it. Both transient entry points now validate current heat capacity. The closed-form heat rate and signed lumped balance fixtures remain in place. |
+
+Rechecked the contact coefficient helpers in
+`crates/hyperphysics/src/contact.rs`. The EM response describes arithmetic
+on the caller's current coefficient values and inherits the material status.
+The optical, photochemical and thermal mutation regressions cover parameters
+consumed by those formulas. They do not establish validation of every public
+field in every physics report.
+
+All 106 Hyperphysics tests passed with all features. The six affected
+integration targets passed 39 tests with default features. All 39 also ran
+in WASI Preview 1 guests with all features, after matching their inventories
+with native builds. The seven expanded property-test functions retained
+their documentation. The downstream Hypercircuit impedance-material release
+fixture and both CSGRS mass-report fixtures passed.
+
+Private all-feature Rustdoc built with warnings denied. Its JSON inventory
+for the five implementations in the table, contact, parameter and error
+contained attached prose on all 406 declarations and both manual trait
+methods. The 148 derived methods had no separate attached prose. Workspace
+formatting, all-target all-feature Hyperphysics Clippy with warnings denied
+and the 19 audit script tests passed. The scope inventory references 2,813
+of 3,209 tracked Rust paths including partial reviews.
+
 ## Next work
 
-Trace the shared positive and nonnegative sign checks for viscosity, particle
-mass and other fluid, EM and thermal quantities. Several callers map an
-undecided sign to the same error as a proved domain violation. Check contact
-and photochemical fraction admission and the signed-volume precision receipt
-at downstream boundaries.
+Trace the signed-volume precision receipt at downstream boundaries. Check
+zero normals and zero ray directions in optical classification. Audit source
+units and state selection in the property graph, interval construction and
+resolution of directly populated or conflicting intervals. Inspect the cure
+decision's retained margin and comparison receipt when layer ordering declines.
 
 Trace comparisons whose surviving rational log weights are fractional, and
 cases in which widening the coefficient budget would expand a power that an

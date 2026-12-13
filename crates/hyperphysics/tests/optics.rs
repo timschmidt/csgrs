@@ -1,3 +1,5 @@
+//! Ray/plane relations, two-medium reports and passive slab attenuation.
+
 use hyperphysics::{
     BeerLambertSlabReport, FresnelNormalReport, OpticalInterface3, OpticalMedium, OpticalRay3,
     OpticalReportStatus, PhysicsError, RayInterfaceClassification, Real, SnellNormalReport,
@@ -6,22 +8,27 @@ use hyperphysics::{
 use hyperreal::Rational;
 use proptest::prelude::*;
 
+/// Lift a fixture integer to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a rational expectation with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Build an exact Cartesian vector from integer components.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
+/// Construct an admitted optical medium for the report fixtures.
 fn medium(name: &str, n: Real, absorption: Real) -> OpticalMedium {
     OpticalMedium::new(name, n, absorption).unwrap()
 }
 
+/// Distinguish the four ray classifications for a plane through the origin.
 #[test]
 fn exact_ray_interface_classification_uses_plane_signs() {
     let air = medium("air", r(1), Real::zero());
@@ -68,6 +75,7 @@ fn exact_ray_interface_classification_uses_plane_signs() {
     );
 }
 
+/// Check index ratio, zero sine invariant and reflected and transmitted fractions for indices 1 and 3/2.
 #[test]
 fn normal_snell_and_fresnel_reports_are_exact() {
     let air = medium("air", r(1), Real::zero());
@@ -83,6 +91,7 @@ fn normal_snell_and_fresnel_reports_are_exact() {
     assert_eq!(fresnel.transmittance, q(24, 25));
 }
 
+/// Recover unit optical depth and verify the logarithm of the transmitted fraction.
 #[test]
 fn beer_lambert_slab_keeps_exact_optical_depth() {
     let dye = medium("absorber", q(3, 10), q(2, 5));
@@ -94,6 +103,7 @@ fn beer_lambert_slab_keeps_exact_optical_depth() {
     assert_eq!(report.status, OpticalReportStatus::Exact);
 }
 
+/// Exercise zero index, negative absorption and zero path length at their public entry points.
 #[test]
 fn invalid_optical_inputs_are_rejected() {
     assert_eq!(
@@ -112,6 +122,7 @@ fn invalid_optical_inputs_are_rejected() {
 }
 
 proptest! {
+    /// Check rational slab depth with the product of the generated numerators over 35.
     #[test]
     fn generated_beer_lambert_depth_is_absorption_times_thickness(
         absorption_num in 0_i32..20,
@@ -126,4 +137,39 @@ proptest! {
             q(i64::from(absorption_num * thickness_num), 35)
         );
     }
+}
+
+/// A positive sum can hide a negative index and produce reflectance above one.
+#[test]
+fn normal_reports_recheck_each_refractive_index() {
+    let valid = medium("valid", r(2), r(0));
+    let mut edited = valid.clone();
+    edited.refractive_index = r(-1);
+    for (a, b) in [(valid.clone(), edited.clone()), (edited, valid)] {
+        assert_eq!(
+            SnellNormalReport::new(a.clone(), b.clone()).unwrap_err(),
+            PhysicsError::NonPositiveRefractiveIndex
+        );
+        assert_eq!(
+            FresnelNormalReport::new(a, b).unwrap_err(),
+            PhysicsError::NonPositiveRefractiveIndex
+        );
+    }
+}
+
+/// A passive medium cannot publish optical gain after its absorption was edited.
+#[test]
+fn slab_rechecks_absorption_and_transmittance_checks_depth() {
+    let mut edited = medium("edited", r(2), r(1));
+    let mut report = BeerLambertSlabReport::through_slab(edited.clone(), r(1)).unwrap();
+    edited.absorption_coefficient = r(-1);
+    assert_eq!(
+        BeerLambertSlabReport::through_slab(edited, r(1)).unwrap_err(),
+        PhysicsError::NegativeAbsorptionCoefficient
+    );
+    report.optical_depth = r(-1);
+    assert_eq!(
+        report.transmittance().unwrap_err(),
+        PhysicsError::NegativeOpticalDepth
+    );
 }

@@ -11,9 +11,10 @@
 //! policies are named in the integration module, while this module only
 //! provides the exact geometric and material facts those solvers consume.
 
+use crate::parameter::decided_parameter;
 use hyperlattice::Vector3;
 use hyperlimit::{Aabb3Intersection, PredicateOutcome};
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{AxisAlignedBox3, PhysicsError, PhysicsResult};
 
@@ -61,8 +62,10 @@ impl ContactMaterial {
         friction: Real,
         restitution: Real,
     ) -> PhysicsResult<Self> {
-        require_nonnegative(&friction, PhysicsError::NegativeFrictionCoefficient)?;
-        require_fraction(&restitution)?;
+        if parameter_order("friction", &friction, &Real::zero())? == core::cmp::Ordering::Less {
+            return Err(PhysicsError::NegativeFrictionCoefficient);
+        }
+        require_restitution(&restitution)?;
         Ok(Self {
             source: source.into(),
             friction,
@@ -137,39 +140,33 @@ fn min_real(left: Real, right: Real) -> PhysicsResult<Real> {
     }
 }
 
-/// Reject a proved negative coefficient with the caller’s error and propagate an undecided sign.
-fn require_nonnegative(value: &Real, error: PhysicsError) -> PhysicsResult<()> {
-    match sign(value)? {
-        RealSign::Positive | RealSign::Zero => Ok(()),
-        RealSign::Negative => Err(error),
+/// Compare the two inclusive endpoints in order. An unresolved lower comparison
+/// returns before attempting the upper one.
+fn require_restitution(value: &Real) -> PhysicsResult<()> {
+    let lower = parameter_order("restitution", value, &Real::zero())?;
+    let upper = parameter_order("restitution", value, &Real::one())?;
+    if lower.is_lt() || upper.is_gt() {
+        Err(PhysicsError::InvalidRestitutionCoefficient)
+    } else {
+        Ok(())
     }
 }
 
-/// Require a restitution coefficient between zero and one inclusive using strict comparisons.
-fn require_fraction(value: &Real) -> PhysicsResult<()> {
-    let lower = sign(value)?;
-    let upper = compare(value, &Real::one())?;
-    match (lower, upper) {
-        (
-            RealSign::Positive | RealSign::Zero,
-            core::cmp::Ordering::Less | core::cmp::Ordering::Equal,
-        ) => Ok(()),
-        _ => Err(PhysicsError::InvalidRestitutionCoefficient),
-    }
+/// Keep contact material order queries on the strict comparison path.
+fn parameter_order(
+    parameter: &'static str,
+    left: &Real,
+    right: &Real,
+) -> PhysicsResult<core::cmp::Ordering> {
+    decided_parameter(
+        parameter,
+        hyperlimit::compare_reals(left, right, crate::STRICT_PREDICATE_POLICY),
+    )
 }
 
 /// Decide strict inequality or propagate an unknown shape query.
 fn less(left: &Real, right: &Real) -> PhysicsResult<bool> {
     Ok(compare(left, right)? == core::cmp::Ordering::Less)
-}
-
-/// Classify the scalar by its strict ordering against zero.
-fn sign(value: &Real) -> PhysicsResult<RealSign> {
-    match compare(value, &Real::zero())? {
-        core::cmp::Ordering::Less => Ok(RealSign::Negative),
-        core::cmp::Ordering::Equal => Ok(RealSign::Zero),
-        core::cmp::Ordering::Greater => Ok(RealSign::Positive),
-    }
 }
 
 /// Extract a strict scalar comparison, translating an unresolved decision to the physics error.

@@ -15,8 +15,9 @@
 use hyperlattice::Vector3;
 use hyperreal::{Real, RealSign};
 
-use crate::em::require_nonnegative;
-use crate::em::require_positive;
+use crate::error::scalar_result;
+use crate::parameter::require_nonnegative;
+use crate::parameter::require_positive;
 use crate::{PhysicsError, PhysicsResult};
 
 /// Status of an optical report.
@@ -129,9 +130,15 @@ impl BeerLambertSlabReport {
     /// Optical depth remains the compact retained fact; the transcendental
     /// expression is built only for callers that need transmitted intensity.
     pub fn transmittance(&self) -> PhysicsResult<Real> {
-        (-self.optical_depth.clone())
-            .exp()
-            .map_err(|_| PhysicsError::UnknownOpticalClassification)
+        require_nonnegative(
+            "optical_depth",
+            &self.optical_depth,
+            PhysicsError::NegativeOpticalDepth,
+        )?;
+        scalar_result(
+            "Beer-Lambert transmittance",
+            (-self.optical_depth.clone()).exp(),
+        )
     }
 }
 
@@ -142,8 +149,13 @@ impl OpticalMedium {
         refractive_index: Real,
         absorption_coefficient: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&refractive_index, PhysicsError::NonPositiveRefractiveIndex)?;
+        require_positive(
+            "refractive_index",
+            &refractive_index,
+            PhysicsError::NonPositiveRefractiveIndex,
+        )?;
         require_nonnegative(
+            "absorption_coefficient",
             &absorption_coefficient,
             PhysicsError::NegativeAbsorptionCoefficient,
         )?;
@@ -159,7 +171,8 @@ impl OpticalInterface3 {
     /// Classifies a ray against this exact plane interface.
     ///
     /// The signs of `(origin - point) dot normal` and `direction dot normal`
-    /// are exact sign queries. No primitive-float epsilon is used for topology.
+    /// are strict sign queries. The caller supplies a nonzero plane normal
+    /// and ray direction. Classification uses the supplied vectors directly.
     pub fn classify_ray(&self, ray: &OpticalRay3) -> PhysicsResult<RayInterfaceClassification> {
         let offset = &ray.origin - &self.point;
         let signed_distance = offset.dot(&self.normal);
@@ -181,10 +194,31 @@ impl OpticalInterface3 {
     }
 }
 
+/// Ensure the two indices used by the normal-incidence formulas are currently positive.
+fn validate_interface_indices(
+    incident: &OpticalMedium,
+    transmitted: &OpticalMedium,
+) -> PhysicsResult<()> {
+    require_positive(
+        "incident_refractive_index",
+        &incident.refractive_index,
+        PhysicsError::NonPositiveRefractiveIndex,
+    )?;
+    require_positive(
+        "transmitted_refractive_index",
+        &transmitted.refractive_index,
+        PhysicsError::NonPositiveRefractiveIndex,
+    )
+}
+
 impl SnellNormalReport {
-    /// Reports normal-incidence Snell data for two known media.
+    /// Check both current refractive indices and report their ratio at normal incidence.
     pub fn new(incident: OpticalMedium, transmitted: OpticalMedium) -> PhysicsResult<Self> {
-        let refractive_ratio = div_real(&incident.refractive_index, &transmitted.refractive_index)?;
+        validate_interface_indices(&incident, &transmitted)?;
+        let refractive_ratio = scalar_result(
+            "Snell refractive ratio",
+            &incident.refractive_index / &transmitted.refractive_index,
+        )?;
         Ok(Self {
             incident,
             transmitted,
@@ -196,12 +230,17 @@ impl SnellNormalReport {
 }
 
 impl FresnelNormalReport {
-    /// Computes exact normal-incidence Fresnel reflectance.
+    /// Require two positive indices before computing the squared Fresnel amplitude.
     pub fn new(incident: OpticalMedium, transmitted: OpticalMedium) -> PhysicsResult<Self> {
+        validate_interface_indices(&incident, &transmitted)?;
         let numerator = incident.refractive_index.clone() - transmitted.refractive_index.clone();
         let denominator = incident.refractive_index.clone() + transmitted.refractive_index.clone();
-        require_positive(&denominator, PhysicsError::NonPositiveRefractiveIndex)?;
-        let amplitude = div_real(&numerator, &denominator)?;
+        require_positive(
+            "refractive_index_sum",
+            &denominator,
+            PhysicsError::NonPositiveRefractiveIndex,
+        )?;
+        let amplitude = scalar_result("Fresnel amplitude", &numerator / &denominator)?;
         let reflectance = &amplitude * &amplitude;
         let transmittance = Real::one() - reflectance.clone();
         Ok(Self {
@@ -215,9 +254,14 @@ impl FresnelNormalReport {
 }
 
 impl BeerLambertSlabReport {
-    /// Computes exact Beer-Lambert optical depth through a slab.
+    /// Check positive thickness and the current nonnegative absorption before forming their product.
     pub fn through_slab(medium: OpticalMedium, thickness: Real) -> PhysicsResult<Self> {
-        require_positive(&thickness, PhysicsError::NonPositiveThickness)?;
+        require_positive("thickness", &thickness, PhysicsError::NonPositiveThickness)?;
+        require_nonnegative(
+            "absorption_coefficient",
+            &medium.absorption_coefficient,
+            PhysicsError::NegativeAbsorptionCoefficient,
+        )?;
         let optical_depth = &medium.absorption_coefficient * &thickness;
         Ok(Self {
             medium,
@@ -227,8 +271,4 @@ impl BeerLambertSlabReport {
             status: OpticalReportStatus::Exact,
         })
     }
-}
-
-fn div_real(lhs: &Real, rhs: &Real) -> PhysicsResult<Real> {
-    (lhs / rhs).map_err(|_| PhysicsError::NonPositiveRefractiveIndex)
 }

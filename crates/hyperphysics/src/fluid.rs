@@ -14,8 +14,8 @@
 use hyperlattice::Vector3;
 use hyperreal::Real;
 
-use crate::em::require_nonnegative;
-use crate::em::require_positive;
+use crate::parameter::require_nonnegative;
+use crate::parameter::require_positive;
 use crate::{AxisAlignedBox3, PhysicsError, PhysicsResult};
 
 /// Fluid report or diagnostic status.
@@ -149,14 +149,14 @@ pub struct FluidConservationReport3 {
 impl FluidMaterial {
     /// Require positive rest density, then nonnegative viscosity. An unresolved
     /// density sign carries its native decision stage and refinement request.
-    /// The viscosity check retains the existing single rejection category.
+    /// An unresolved viscosity sign identifies `viscosity` in the parameter error.
     pub fn new(
         source: impl Into<String>,
         rest_density: Real,
         viscosity: Real,
     ) -> PhysicsResult<Self> {
         crate::material::require_positive_density(&rest_density)?;
-        require_nonnegative(&viscosity, PhysicsError::NegativeViscosity)?;
+        require_nonnegative("viscosity", &viscosity, PhysicsError::NegativeViscosity)?;
         Ok(Self {
             source: source.into(),
             rest_density,
@@ -168,7 +168,7 @@ impl FluidMaterial {
 
 impl FluidParticle3 {
     /// Require a positive mass and smoothing length in that order. Each
-    /// parameter has one rejection category for invalid or unresolved signs.
+    /// parameter retains the strict decision receipt when its sign is unresolved.
     /// The position, velocity and handle are retained as supplied.
     pub fn new(
         handle: impl Into<String>,
@@ -177,8 +177,12 @@ impl FluidParticle3 {
         mass: Real,
         smoothing_length: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&mass, PhysicsError::NonPositiveParticleMass)?;
-        require_positive(&smoothing_length, PhysicsError::NonPositiveSmoothingLength)?;
+        require_positive("mass", &mass, PhysicsError::NonPositiveParticleMass)?;
+        require_positive(
+            "smoothing_length",
+            &smoothing_length,
+            PhysicsError::NonPositiveSmoothingLength,
+        )?;
         Ok(Self {
             handle: handle.into(),
             position,

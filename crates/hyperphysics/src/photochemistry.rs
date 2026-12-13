@@ -22,8 +22,9 @@ use std::cmp::Ordering;
 
 use hyperreal::Real;
 
-use crate::em::require_nonnegative;
-use crate::em::require_positive;
+use crate::error::scalar_result;
+use crate::parameter::require_positive;
+use crate::parameter::{decided_parameter, require_nonnegative};
 use crate::{PhysicsError, PhysicsResult};
 
 /// Exposure policy for a photochemical process.
@@ -157,7 +158,7 @@ pub enum CureStatus {
 pub struct CureDecision {
     /// Certified status.
     pub status: CureStatus,
-    /// Exact margin `cure_depth - layer_thickness` when available.
+    /// Exact margin for a decided comparison. Unknown decisions leave this field empty.
     pub margin: Option<Real>,
 }
 
@@ -186,8 +187,13 @@ impl PhotochemicalConcentrations {
         oxygen: Real,
         inhibitor: Real,
     ) -> PhysicsResult<Self> {
-        for value in [&absorber, &initiator, &oxygen, &inhibitor] {
-            require_nonnegative(value, PhysicsError::NegativeConcentration)?;
+        for (parameter, value) in [
+            ("absorber", &absorber),
+            ("initiator", &initiator),
+            ("oxygen", &oxygen),
+            ("inhibitor", &inhibitor),
+        ] {
+            require_nonnegative(parameter, value, PhysicsError::NegativeConcentration)?;
         }
         Ok(Self {
             absorber,
@@ -209,11 +215,19 @@ impl ReactionDiffusionState {
         shrinkage: Real,
         gel_threshold: Real,
     ) -> PhysicsResult<Self> {
-        require_fraction(&monomer_conversion)?;
-        require_nonnegative(&radical_concentration, PhysicsError::NegativeConcentration)?;
-        require_nonnegative(&heat_generation, PhysicsError::NegativeConcentration)?;
-        require_fraction(&shrinkage)?;
-        require_fraction(&gel_threshold)?;
+        require_fraction("monomer_conversion", &monomer_conversion)?;
+        require_nonnegative(
+            "radical_concentration",
+            &radical_concentration,
+            PhysicsError::NegativeConcentration,
+        )?;
+        require_nonnegative(
+            "heat_generation",
+            &heat_generation,
+            PhysicsError::NegativeHeatGeneration,
+        )?;
+        require_fraction("shrinkage", &shrinkage)?;
+        require_fraction("gel_threshold", &gel_threshold)?;
         Ok(Self {
             source: source.into(),
             concentrations,
@@ -234,20 +248,28 @@ impl ReactionDiffusionTransport {
         oxygen_diffusion: Real,
         inhibitor_diffusion: Real,
     ) -> PhysicsResult<Self> {
-        for value in [
-            &absorber_diffusion,
-            &initiator_diffusion,
-            &oxygen_diffusion,
-            &inhibitor_diffusion,
-        ] {
-            require_nonnegative(value, PhysicsError::NegativeDiffusionCoefficient)?;
-        }
-        Ok(Self {
+        let transport = Self {
             absorber_diffusion,
             initiator_diffusion,
             oxygen_diffusion,
             inhibitor_diffusion,
-        })
+        };
+        transport.validate()?;
+        Ok(transport)
+    }
+
+    /// Require a nonnegative coefficient for every species, including coefficients
+    /// edited since construction, before returning diffusion numbers.
+    fn validate(&self) -> PhysicsResult<()> {
+        for (parameter, value) in [
+            ("absorber_diffusion", &self.absorber_diffusion),
+            ("initiator_diffusion", &self.initiator_diffusion),
+            ("oxygen_diffusion", &self.oxygen_diffusion),
+            ("inhibitor_diffusion", &self.inhibitor_diffusion),
+        ] {
+            require_nonnegative(parameter, value, PhysicsError::NegativeDiffusionCoefficient)?;
+        }
+        Ok(())
     }
 
     /// Reports exact Fickian `D dt / h^2` diffusion numbers without advancing state.
@@ -256,10 +278,15 @@ impl ReactionDiffusionTransport {
         time_step: Real,
         grid_spacing: Real,
     ) -> PhysicsResult<DiffusiveCourantReport> {
-        require_positive(&time_step, PhysicsError::NonPositiveTimeStep)?;
-        require_positive(&grid_spacing, PhysicsError::NonPositiveGridSpacing)?;
+        require_positive("time_step", &time_step, PhysicsError::NonPositiveTimeStep)?;
+        require_positive(
+            "grid_spacing",
+            &grid_spacing,
+            PhysicsError::NonPositiveGridSpacing,
+        )?;
+        self.validate()?;
         let h_squared = &grid_spacing * &grid_spacing;
-        let scale = div_real(&time_step, &h_squared)?;
+        let scale = scalar_result("diffusive Courant scale", &time_step / &h_squared)?;
         Ok(DiffusiveCourantReport {
             transport: self.clone(),
             time_step,
@@ -285,13 +312,12 @@ impl VatPhotopolymerWorkingCurve {
         concentrations: PhotochemicalConcentrations,
         mode: ExposureMode,
     ) -> PhysicsResult<Self> {
-        require_positive(&exposure, PhysicsError::NonPositiveExposure)?;
-        require_positive(&critical_exposure, PhysicsError::NonPositiveExposure)?;
-        require_positive(
+        validate_working_curve(
+            &exposure,
+            &critical_exposure,
             &penetration_depth,
-            PhysicsError::NonPositivePenetrationDepth,
+            &layer_thickness,
         )?;
-        require_positive(&layer_thickness, PhysicsError::NonPositiveLayerThickness)?;
         Ok(Self {
             source: source.into(),
             exposure,
@@ -303,14 +329,23 @@ impl VatPhotopolymerWorkingCurve {
         })
     }
 
-    /// Replays the exact Jacobs working-curve formula.
+    /// Check the four current positive formula inputs, construct the Jacobs depth
+    /// and compare it with the layer thickness. An unresolved margin leaves
+    /// the decision unknown. Concentrations and exposure mode are carried as
+    /// setup metadata and do not change the formula.
     pub fn replay(&self) -> PhysicsResult<WorkingCurveReport> {
-        let exposure_ratio = div_real(&self.exposure, &self.critical_exposure)?;
-        let cure_depth = &self.penetration_depth
-            * &exposure_ratio
-                .clone()
-                .ln()
-                .map_err(|_| PhysicsError::NonPositiveExposure)?;
+        validate_working_curve(
+            &self.exposure,
+            &self.critical_exposure,
+            &self.penetration_depth,
+            &self.layer_thickness,
+        )?;
+        let exposure_ratio = scalar_result(
+            "working-curve exposure ratio",
+            &self.exposure / &self.critical_exposure,
+        )?;
+        let logarithm = scalar_result("working-curve logarithm", exposure_ratio.clone().ln())?;
+        let cure_depth = &self.penetration_depth * &logarithm;
         let margin = cure_depth.clone() - self.layer_thickness.clone();
         let status = match crate::strict_real_cmp(&margin, &Real::zero()) {
             Some(Ordering::Less) => CureStatus::UnderCured,
@@ -333,18 +368,41 @@ impl VatPhotopolymerWorkingCurve {
     }
 }
 
-fn require_fraction(value: &Real) -> PhysicsResult<()> {
-    match (
-        crate::strict_real_cmp(value, &Real::zero()),
-        crate::strict_real_cmp(value, &Real::one()),
-    ) {
-        (Some(Ordering::Greater | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
-            Ok(())
-        }
-        _ => Err(PhysicsError::InvalidFraction),
-    }
+/// Validate the four operands consumed by the Jacobs formula and its layer comparison.
+fn validate_working_curve(
+    exposure: &Real,
+    critical_exposure: &Real,
+    penetration_depth: &Real,
+    layer_thickness: &Real,
+) -> PhysicsResult<()> {
+    require_positive("exposure", exposure, PhysicsError::NonPositiveExposure)?;
+    require_positive(
+        "critical_exposure",
+        critical_exposure,
+        PhysicsError::NonPositiveExposure,
+    )?;
+    require_positive(
+        "penetration_depth",
+        penetration_depth,
+        PhysicsError::NonPositivePenetrationDepth,
+    )?;
+    require_positive(
+        "layer_thickness",
+        layer_thickness,
+        PhysicsError::NonPositiveLayerThickness,
+    )?;
+    Ok(())
 }
 
-fn div_real(lhs: &Real, rhs: &Real) -> PhysicsResult<Real> {
-    (lhs / rhs).map_err(|_| PhysicsError::NonPositiveExposure)
+/// Compare both inclusive endpoints in order. Either proved violation suffices;
+/// otherwise preserve the first undecided comparison and its parameter.
+fn require_fraction(parameter: &'static str, value: &Real) -> PhysicsResult<()> {
+    let lower = hyperlimit::compare_reals(value, &Real::zero(), crate::STRICT_PREDICATE_POLICY);
+    let upper = hyperlimit::compare_reals(value, &Real::one(), crate::STRICT_PREDICATE_POLICY);
+    if lower.value() == Some(Ordering::Less) || upper.value() == Some(Ordering::Greater) {
+        return Err(PhysicsError::InvalidFraction);
+    }
+    decided_parameter(parameter, lower)?;
+    decided_parameter(parameter, upper)?;
+    Ok(())
 }

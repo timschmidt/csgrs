@@ -14,8 +14,9 @@
 //! material and field assumptions instead of folding them into an opaque
 //! mesh-solver input.
 
+use crate::parameter::{require_nonnegative, require_positive};
 use hyperlattice::Vector3;
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{AxisAlignedBox3, PhysicsError, PhysicsResult};
 
@@ -52,7 +53,10 @@ pub enum ElectromagneticRegime {
     /// Method-of-moments adapter boundary.
     Mom,
     /// External black-box adapter boundary.
-    External(String),
+    External(
+        /// Caller-supplied solver identifier.
+        String,
+    ),
 }
 
 /// Region role for EM field setup.
@@ -69,7 +73,10 @@ pub enum FieldRegionKind {
     /// Boundary-only region.
     Boundary,
     /// Source-specific region class.
-    Custom(String),
+    Custom(
+        /// Region classification retained from the source.
+        String,
+    ),
 }
 
 /// Boundary condition role for EM adapters.
@@ -90,7 +97,10 @@ pub enum BoundaryConditionKind {
     /// Periodic boundary condition.
     Periodic,
     /// Source-specific boundary class.
-    Custom(String),
+    Custom(
+        /// Boundary classification retained from the source.
+        String,
+    ),
 }
 
 /// Exact scalar electromagnetic material data.
@@ -153,7 +163,7 @@ pub struct LinearIsotropicElectricReport3 {
     pub conduction_current_density: Vector3,
     /// Assumption text.
     pub assumption: String,
-    /// Report status.
+    /// Qualification inherited from the material used by the two products.
     pub status: ElectromagneticReportStatus,
 }
 
@@ -165,9 +175,21 @@ impl ElectromagneticMaterial {
         permeability: Real,
         conductivity: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&permittivity, PhysicsError::NonPositivePermittivity)?;
-        require_positive(&permeability, PhysicsError::NonPositivePermeability)?;
-        require_nonnegative(&conductivity, PhysicsError::NegativeElectricalConductivity)?;
+        require_positive(
+            "permittivity",
+            &permittivity,
+            PhysicsError::NonPositivePermittivity,
+        )?;
+        require_positive(
+            "permeability",
+            &permeability,
+            PhysicsError::NonPositivePermeability,
+        )?;
+        require_nonnegative(
+            "conductivity",
+            &conductivity,
+            PhysicsError::NegativeElectricalConductivity,
+        )?;
         Ok(Self {
             source: source.into(),
             permittivity,
@@ -177,7 +199,10 @@ impl ElectromagneticMaterial {
         })
     }
 
-    /// Reports exact linear isotropic `D = epsilon E` and `J = sigma E`.
+    /// Multiply the current electric field by the current permittivity and
+    /// conductivity. The report inherits the material status even when the
+    /// products simplify to rationals. This calculation does not revalidate
+    /// edited material fields or solve a boundary-value problem.
     pub fn linear_isotropic_electric_response(
         &self,
         electric_field: Vector3,
@@ -191,7 +216,7 @@ impl ElectromagneticMaterial {
             conduction_current_density,
             assumption: "linear isotropic macroscopic EM material: D = epsilon E, J = sigma E"
                 .into(),
-            status: ElectromagneticReportStatus::Exact,
+            status: self.status,
         }
     }
 }
@@ -241,19 +266,5 @@ impl ElectromagneticBoundaryCondition3 {
             normal,
             status,
         }
-    }
-}
-
-pub(crate) fn require_positive(value: &Real, error: PhysicsError) -> PhysicsResult<()> {
-    match crate::strict_real_sign(value) {
-        Some(RealSign::Positive) => Ok(()),
-        Some(RealSign::Negative | RealSign::Zero) | None => Err(error),
-    }
-}
-
-pub(crate) fn require_nonnegative(value: &Real, error: PhysicsError) -> PhysicsResult<()> {
-    match crate::strict_real_sign(value) {
-        Some(RealSign::Positive | RealSign::Zero) => Ok(()),
-        Some(RealSign::Negative) | None => Err(error),
     }
 }

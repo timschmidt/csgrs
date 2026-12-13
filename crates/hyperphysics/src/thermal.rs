@@ -20,8 +20,9 @@
 use hyperlattice::Vector3;
 use hyperreal::Real;
 
-use crate::em::require_nonnegative;
-use crate::em::require_positive;
+use crate::error::scalar_result;
+use crate::parameter::require_nonnegative;
+use crate::parameter::require_positive;
 use crate::{PhysicsError, PhysicsResult};
 
 /// Status of a thermal report.
@@ -51,7 +52,10 @@ pub enum ThermalPolicy {
     /// Finite-volume adapter boundary.
     FvmAdapter,
     /// External black-box adapter boundary.
-    External(String),
+    External(
+        /// External solver or adapter name.
+        String,
+    ),
 }
 
 /// Thermal material data.
@@ -211,7 +215,11 @@ pub struct LumpedRcThermalStepReport {
 impl ThermalMaterial {
     /// Creates a thermal material after certifying positive conductivity.
     pub fn new(source: impl Into<String>, conductivity: Real) -> PhysicsResult<Self> {
-        require_positive(&conductivity, PhysicsError::NonPositiveThermalConductivity)?;
+        require_positive(
+            "conductivity",
+            &conductivity,
+            PhysicsError::NonPositiveThermalConductivity,
+        )?;
         Ok(Self {
             source: source.into(),
             conductivity,
@@ -226,7 +234,11 @@ impl LumpedThermalNode {
         temperature: Real,
         heat_capacity: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&heat_capacity, PhysicsError::NonPositiveThermalCapacitance)?;
+        require_positive(
+            "heat_capacity",
+            &heat_capacity,
+            PhysicsError::NonPositiveThermalCapacitance,
+        )?;
         Ok(Self {
             handle: handle.into(),
             temperature,
@@ -243,8 +255,8 @@ impl ThermalContactPair3 {
         area: Real,
         resistance: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&area, PhysicsError::NonPositiveArea)?;
-        require_nonnegative(&resistance, PhysicsError::NegativeResistance)?;
+        require_positive("area", &area, PhysicsError::NonPositiveArea)?;
+        require_nonnegative("resistance", &resistance, PhysicsError::NegativeResistance)?;
         Ok(Self {
             left: left.into(),
             right: right.into(),
@@ -264,19 +276,29 @@ impl SteadySlabConductionReport {
         cold_temperature: Real,
         contact_resistance: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&thickness, PhysicsError::NonPositiveThickness)?;
-        require_positive(&area, PhysicsError::NonPositiveArea)?;
-        require_nonnegative(&contact_resistance, PhysicsError::NegativeResistance)?;
+        require_positive("thickness", &thickness, PhysicsError::NonPositiveThickness)?;
+        require_positive("area", &area, PhysicsError::NonPositiveArea)?;
+        require_nonnegative(
+            "contact_resistance",
+            &contact_resistance,
+            PhysicsError::NegativeResistance,
+        )?;
 
+        require_positive(
+            "conductivity",
+            &material.conductivity,
+            PhysicsError::NonPositiveThermalConductivity,
+        )?;
         let conductance_area = &material.conductivity * &area;
-        let slab_resistance = div_real(&thickness, &conductance_area)?;
+        let slab_resistance = scalar_result("slab resistance", &thickness / &conductance_area)?;
         let equivalent_resistance = slab_resistance + contact_resistance.clone();
         require_positive(
+            "equivalent_resistance",
             &equivalent_resistance,
             PhysicsError::InvalidThermalDenominator,
         )?;
         let delta_t = hot_temperature.clone() - cold_temperature.clone();
-        let heat_rate = div_real(&delta_t, &equivalent_resistance)?;
+        let heat_rate = scalar_result("slab heat rate", &delta_t / &equivalent_resistance)?;
 
         Ok(Self {
             material,
@@ -297,7 +319,7 @@ impl SteadySlabConductionReport {
         current: Real,
         resistance: Real,
     ) -> PhysicsResult<HeatSource3> {
-        require_nonnegative(&resistance, PhysicsError::NegativeResistance)?;
+        require_nonnegative("resistance", &resistance, PhysicsError::NegativeResistance)?;
         let power = (&current * &current) * resistance;
         Ok(HeatSource3 {
             source: source.into(),
@@ -308,22 +330,31 @@ impl SteadySlabConductionReport {
 }
 
 impl TransientThermalStepReport {
-    /// Replays an exact explicit transient energy-balance step.
+    /// Require positive time and current heat capacity before applying the explicit energy balance.
     pub fn energy_balance_step(
         node: LumpedThermalNode,
         time_step: Real,
         net_heat_rate: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&time_step, PhysicsError::NonPositiveTimeStep)?;
+        require_positive("time_step", &time_step, PhysicsError::NonPositiveTimeStep)?;
         Self::energy_balance_step_after_time_validation(node, time_step, net_heat_rate)
     }
 
+    /// Admit the node’s current capacity before dividing the supplied energy increment by it.
     fn energy_balance_step_after_time_validation(
         node: LumpedThermalNode,
         time_step: Real,
         net_heat_rate: Real,
     ) -> PhysicsResult<Self> {
-        let temperature_delta = div_real(&(&time_step * &net_heat_rate), &node.heat_capacity)?;
+        require_positive(
+            "heat_capacity",
+            &node.heat_capacity,
+            PhysicsError::NonPositiveThermalCapacitance,
+        )?;
+        let temperature_delta = scalar_result(
+            "thermal energy balance",
+            (&time_step * &net_heat_rate) / &node.heat_capacity,
+        )?;
         let next_temperature = node.temperature.clone() + temperature_delta.clone();
         Ok(Self {
             node,
@@ -347,10 +378,17 @@ impl LumpedRcThermalStepReport {
         heat_source: Real,
         time_step: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&thermal_resistance, PhysicsError::InvalidThermalDenominator)?;
-        require_positive(&time_step, PhysicsError::NonPositiveTimeStep)?;
+        require_positive(
+            "thermal_resistance",
+            &thermal_resistance,
+            PhysicsError::InvalidThermalDenominator,
+        )?;
+        require_positive("time_step", &time_step, PhysicsError::NonPositiveTimeStep)?;
         let temperature_difference = node.temperature.clone() - ambient_temperature.clone();
-        let conductive_heat_rate = -div_real(&temperature_difference, &thermal_resistance)?;
+        let conductive_heat_rate = -scalar_result(
+            "RC conductive heat rate",
+            &temperature_difference / &thermal_resistance,
+        )?;
         let net_heat_rate = heat_source.clone() + conductive_heat_rate.clone();
         let balance = TransientThermalStepReport::energy_balance_step_after_time_validation(
             node.clone(),
@@ -372,8 +410,4 @@ impl LumpedRcThermalStepReport {
             status: ThermalReportStatus::Exact,
         })
     }
-}
-
-fn div_real(lhs: &Real, rhs: &Real) -> PhysicsResult<Real> {
-    (lhs / rhs).map_err(|_| PhysicsError::InvalidThermalDenominator)
 }

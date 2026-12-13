@@ -12,7 +12,8 @@
 use hyperlattice::Vector3;
 use hyperreal::Real;
 
-use crate::em::require_positive;
+use crate::error::scalar_result;
+use crate::parameter::require_positive;
 use crate::{PhysicsError, PhysicsResult};
 
 /// Solver or co-simulation policy used to generate a step proposal.
@@ -78,6 +79,7 @@ pub struct ForceContribution3 {
 /// Exact force accumulator.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ForceAccumulator3 {
+    /// Individual contributions in their summation and provenance order.
     contributions: Vec<ForceContribution3>,
 }
 
@@ -185,6 +187,7 @@ impl StepReplayReport3 {
         )
     }
 
+    /// Admit mass and time step before sharing their quotient across the force vector.
     fn velocity_first_euler_replay(
         policy: IntegrationPolicy,
         mass: Real,
@@ -193,13 +196,13 @@ impl StepReplayReport3 {
         initial_velocity: Vector3,
         forces: &ForceAccumulator3,
     ) -> PhysicsResult<Self> {
-        require_positive(&mass, PhysicsError::NonPositiveMass)?;
-        require_positive(&dt, PhysicsError::NonPositiveTimeStep)?;
+        require_positive("mass", &mass, PhysicsError::NonPositiveMass)?;
+        require_positive("dt", &dt, PhysicsError::NonPositiveTimeStep)?;
         let accumulated_force = forces.total_force();
         // Share the exact `dt / mass` quotient across all force components.
         // This is algebraically identical to `(F / mass) * dt` but performs
         // one rational division per step instead of one per axis.
-        let velocity_delta_scale = div_real(&dt, &mass)?;
+        let velocity_delta_scale = scalar_result("Euler velocity scale", &dt / &mass)?;
         let proposed_velocity =
             initial_velocity.clone() + (accumulated_force.clone() * &velocity_delta_scale);
         let proposed_position = initial_position.clone() + (proposed_velocity.clone() * &dt);
@@ -223,22 +226,19 @@ impl StepReplayReport3 {
 impl SystemDiagnostics3 {
     /// Computes exact translational momentum and kinetic energy.
     pub fn from_mass_velocity(mass: &Real, velocity: &Vector3) -> PhysicsResult<Self> {
-        require_positive(mass, PhysicsError::NonPositiveMass)?;
+        require_positive("mass", mass, PhysicsError::NonPositiveMass)?;
         Self::from_positive_mass_velocity(mass, velocity)
     }
 
+    /// Compute momentum and half the mass-weighted squared speed for an admitted mass.
     fn from_positive_mass_velocity(mass: &Real, velocity: &Vector3) -> PhysicsResult<Self> {
         let momentum = velocity.clone() * mass;
         let speed_squared = velocity.dot(velocity);
         let kinetic_energy = (mass * &speed_squared) / Real::from(2);
         Ok(Self {
             momentum,
-            kinetic_energy: kinetic_energy.map_err(|_| PhysicsError::UnknownDiagnostic)?,
+            kinetic_energy: scalar_result("kinetic energy", kinetic_energy)?,
             status: DiagnosticStatus::Exact,
         })
     }
-}
-
-fn div_real(lhs: &Real, rhs: &Real) -> PhysicsResult<Real> {
-    (lhs / rhs).map_err(|_| PhysicsError::NonPositiveMass)
 }
