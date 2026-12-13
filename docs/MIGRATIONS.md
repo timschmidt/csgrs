@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal native scientific display diagnostics (2026-12-13)
+
+The Rust `e` and `E` formatters for `Computable` and `Real` can now emit
+`[UnknownZero]` when their magnitude search cannot distinguish zero.
+An observed stop or a known nonzero value whose leading bit remains
+unresolved produces `[Exhausted]`. A leading exponent or requested
+mantissa grid outside the formatter’s native range produces `[OutOfRange]`.
+The scientific branch of alternate `Real` display follows the same rules.
+Previously a stopped evaluation of pi could print `0.000e0`.
+
+Use `Real::try_scientific` to receive a rounded string or a typed
+`Problem`. Exact rational inputs to that API can still be rounded
+directly while a numerical refinement signal is set.
+
 ## Hyperreal reciprocal magnitude search (2026-12-13)
 
 Recompute externally saved integer samples of a reciprocal if its divisor

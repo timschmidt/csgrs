@@ -60,7 +60,8 @@ impl Real {
 
 /// Approximate uppercase scientific display of the folded value.
 /// Delegates leading-bit search, digits and formatter flags to Computable; it
-/// does not provide the checked rounding/failure contract of [`Real::try_scientific`].
+/// emits a bracketed diagnostic for unresolved magnitude, an observed stop or a
+/// formatter range limit. [`Real::try_scientific`] provides checked rounding.
 impl fmt::UpperExp for Real {
     /// Include the rational scale and delegate to the matching computable formatter.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -71,7 +72,8 @@ impl fmt::UpperExp for Real {
 
 /// Approximate lowercase scientific display of the folded value.
 /// Delegates leading-bit search, digits and formatter flags to Computable; it
-/// does not provide the checked rounding/failure contract of [`Real::try_scientific`].
+/// emits a bracketed diagnostic for unresolved magnitude, an observed stop or a
+/// formatter range limit. [`Real::try_scientific`] provides checked rounding.
 impl fmt::LowerExp for Real {
     /// Include the rational scale and delegate to the matching computable formatter.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

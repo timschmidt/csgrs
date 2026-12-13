@@ -57027,12 +57027,44 @@ new unit tests and the seven reviewed integration harnesses in compiler
 expansion. All 115 reviewed integration digests match. Of 3,205 tracked
 Rust files, 599 still lack an exact-path reference in this ledger.
 
+## Hyperreal scientific display and decimal consumers (13 December 2026)
+
+On `162c7d596`, stopped evaluation of π printed `0.000e0`. A cached
+zero sample of sin²(e) + cos²(e) − 1 also produced numeric text although
+the evaluator could not certify its leading digit or prove zero. The two
+regressions now require `[Exhausted]` and `[UnknownZero]`, respectively.
+Clearing the stop flag on the first value restores the expected digits.
+
+| Source | Review and evidence |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` and `crates/hyperreal/src/computable/node/tests.rs` | Traced the fixed and scientific magnitude searches. Scientific output accepts a separated exponent equal to the ordinary search floor. A final guarded probe can also separate a smaller value. An unsuccessful search of a known nonzero input reports exhaustion. |
+| `crates/hyperreal/src/computable/format.rs` and `crates/hyperreal/src/computable/approximation/precision_tests.rs` | Checked both exponent cases, fractional places, cached wide signed samples, the minimum native exponent and the last representable guard count. Decimal extraction now takes the actual binary sample grid. A structural zero uses the units grid before writing digits. The raw inverse-of-zero regression checks that this still triggers the evaluator's domain failure and leaves its cache empty. |
+| `crates/hyperreal/src/real/arithmetic/format_parse.rs` and `crates/hyperreal/tests/checked_scientific.rs` | Traced scale folding, both scientific format traits and alternate display. Checked negative scaled π on stop and retry. The checked scientific API can round exact rational zero and 1/8 under an active stop, with the requested places and exponent case. |
+| `crates/hyperreal/tests/checked_decimal.rs` and `crates/hyperreal/tests/fixed_decimal.rs` | Reviewed the checked rounding and fixed display tests, including precision requests, rounding boundaries, scientific notation selection and bounded sample demand. The native fixed view still uses approximate digit extraction. |
+| `crates/hyperreal/tests/calculator_diagnostics.rs` and `crates/hyperreal/tests/cli.rs` | Reviewed both calculator harnesses. The diagnostics test checks the unresolved first answer and the exact second answer on separate numbered lines in the same session. |
+| `crates/hyperreal/tests/numeric_roundtrip_formats.rs` | Reviewed exact JSON and CBOR replay for rational and real inputs. Added the minimum signed 128-bit integer and replay of the CBOR numeric forms. Generated six-place decimal inputs now have an independent signed numerator in millionths. |
+
+All-feature verification passed 1,115 Hyperreal library tests (two
+ignored), 38 tests in the six integration targets, 43 doctests and 259
+Hyperlimit library tests. Twelve selected optimized tests and 25 integration
+tests with default features disabled passed. A 32-bit WASI consumer
+exercised signed oversized exponents, alternate and
+scientific display, exact zero, stop/retry and the checked maximum-place
+request. Both warnings-denied private documentation builds, all-target
+Hyperreal Clippy, workspace formatting and 19 audit-script tests passed.
+All six integration harnesses were expanded. The three production source
+files contributed 54 named items to the private Rustdoc inventory. It
+found attached prose for 52. The other two are derived implementations
+of Clone and Debug for the private decimal placement request, whose type
+documentation records their behavior. All 115 reviewed integration
+digests match. Of 3,205 tracked Rust files, 594 lack an
+exact-path reference in this ledger. That count measures references only.
+
 ## Next work
 
-Trace the remaining scientific-formatting consumers of the default magnitude
-search through zero, an unresolved probe and a separated exponent outside
-the native range. Check checked formatting separately from the Rust format
-traits.
+Trace stopped computations through native fixed display and measure the
+cost of mantissa normalization at very large representable exponents.
+Check other consumers of structural zero metadata on raw partial functions.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

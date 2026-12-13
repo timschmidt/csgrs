@@ -1048,9 +1048,8 @@ impl Computable {
         }
     }
 
-    /// Default stopping exponent and unresolved sentinel for magnitude search.
-    /// It is neither a smallest nonzero magnitude nor a total resource limit; iter_msd
-    /// uses the same value to represent an unresolved search.
+    /// Last ordinary magnitude-search grid for approximate scientific presentation.
+    /// The formatter can also probe at the grid of its final guarded sample.
     const STOP_PRECISION: Precision = Precision::MIN / 3;
 
     /// Search for a magnitude at requests 0, -16, -40, -76, then finally p when the next step reaches it.
@@ -1061,10 +1060,17 @@ impl Computable {
     /// known zero and unresolved magnitude. Nested approximation has its own
     /// precision and resource requirements.
     pub(crate) fn iter_msd_stop(&self, p: Precision) -> Option<Precision> {
+        self.search_msd(p, |grid| self.msd(grid))
+    }
+
+    /// Advance the native search schedule until the requested magnitude query
+    /// succeeds. Both narrow metadata and wide formatting queries use the
+    /// final grid after an observed stop or after reaching the supplied floor.
+    fn search_msd<T>(&self, p: Precision, probe: impl Fn(Precision) -> Option<T>) -> Option<T> {
         let mut prec = 0;
 
         loop {
-            let msd = self.msd(prec);
+            let msd = probe(prec);
             if msd.is_some() {
                 return msd;
             }
@@ -1076,15 +1082,41 @@ impl Computable {
                 break;
             }
         }
-        self.msd(p)
+        probe(p)
     }
 
-    /// Search using STOP_PRECISION and return that sentinel when no magnitude is obtained.
-    /// The plain integer result does not distinguish a real exponent equal to the
-    /// sentinel from known zero or unresolved search. The uppercase and lowercase
-    /// scientific formatters use this estimate to position the mantissa.
-    pub(super) fn iter_msd(&self) -> Precision {
-        self.iter_msd_stop(Self::STOP_PRECISION)
-            .unwrap_or(Self::STOP_PRECISION)
+    /// Resolve the exponent for scientific display, or return a proved zero.
+    /// After the ordinary search, a final probe includes the guard bits the
+    /// formatter would have used for its mantissa. Its exponent must come from
+    /// evidence even when it happens to equal the search floor.
+    ///
+    /// An observed stop or a proved nonzero value without a resolved magnitude
+    /// returns Exhausted. An unresolved zero test returns UnknownZero. A
+    /// separated exponent outside the formatter’s native range returns OutOfRange.
+    pub(super) fn scientific_msd(&self, guard: Precision) -> Result<Option<Precision>, crate::Problem> {
+        use crate::{Problem, ZeroKnowledge};
+        if should_stop(&self.signal) {
+            return Err(Problem::Exhausted);
+        }
+        let (_, known) = self.certified_sign_and_msd();
+        if let Some(msd) = known {
+            return Ok(msd);
+        }
+        let probe = |grid| self.wide_msd(&self.signal, grid);
+        let msd = self.search_msd(Self::STOP_PRECISION, probe).or_else(|| {
+            let grid = Self::STOP_PRECISION.saturating_sub(guard);
+            probe(grid + 1)
+        });
+        if should_stop(&self.signal) {
+            return Err(Problem::Exhausted);
+        }
+        match msd {
+            Some(m) => Ok(Some(m.try_into().map_err(|_| Problem::OutOfRange)?)),
+            None => match self.zero_status() {
+                ZeroKnowledge::Zero => Ok(None),
+                ZeroKnowledge::NonZero => Err(Problem::Exhausted),
+                ZeroKnowledge::Unknown => Err(Problem::UnknownZero),
+            },
+        }
     }
 }

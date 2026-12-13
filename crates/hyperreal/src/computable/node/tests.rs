@@ -2411,15 +2411,16 @@ mod tests {
     /// Check iterative magnitude results for one, pi and exp(5).
     ///
     /// Require exponents 0,1,7 respectively. These separated positive examples do
-    /// not test the unresolved sentinel, zero, cancellation or a total-work bound.
-    fn iter_msd() {
+    /// not exercise an unresolved search. Proved zero has its own success outcome.
+    fn scientific_msd() {
         let one = Computable::one();
-        assert_eq!(one.iter_msd(), 0);
+        assert_eq!(one.scientific_msd(128), Ok(Some(0)));
+        assert_eq!(Computable::zero().scientific_msd(128), Ok(None));
         let pi = Computable::pi();
-        assert_eq!(pi.iter_msd(), 1);
+        assert_eq!(pi.scientific_msd(128), Ok(Some(1)));
         let five = Rational::new(5);
         let e = Computable::exp_rational(five);
-        assert_eq!(e.iter_msd(), 7);
+        assert_eq!(e.scientific_msd(128), Ok(Some(7)));
     }
 
     #[test]

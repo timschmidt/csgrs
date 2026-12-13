@@ -292,13 +292,20 @@ fn final_value_abort_is_honored_after_warming_and_clearing() {
 
 #[test]
 /// Require successful direct formatting of zero and 1/8 despite an asserted abort flag.
-/// This test checks success only, not the returned strings or a measured absence of work.
+/// Compare the exact lower- and uppercase strings while the flag remains asserted.
 fn direct_rational_output_does_not_require_numeric_refinement() {
     let flag = Arc::new(AtomicBool::new(true));
-    for input in ["0", "1/8"] {
+    for (input, expected) in [("0", "0.000000e0"), ("1/8", "1.250000e-1")] {
         let mut value = scalar(input);
         value.abort(flag.clone());
-        assert!(value.try_scientific(6, 0, ScientificCase::Lower).is_ok());
+        assert_eq!(
+            value.try_scientific(6, 0, ScientificCase::Lower),
+            Ok(expected.into())
+        );
+        assert_eq!(
+            value.try_scientific(6, 0, ScientificCase::Upper),
+            Ok(expected.replace('e', "E"))
+        );
     }
 }
 
@@ -347,4 +354,22 @@ fn existing_fixed_decimal_view_remains_separate() {
         tiny.try_scientific(6, -128, ScientificCase::Lower),
         Ok("-1.000000e-400".into())
     );
+}
+
+/// The standard Real formatters carry an attached stop through rational-scale
+/// folding. An interrupted read on a clone must leave a clean retry available.
+#[test]
+fn native_scientific_stop_survives_folding_and_retry() {
+    let mut value = Real::pi() * scalar("-1/2");
+    let stop = Arc::new(AtomicBool::new(true));
+    value.abort(stop.clone());
+    assert_eq!(format!("{value:+.3E}"), "[Exhausted]");
+    assert_eq!(format!("{:.3e}", value.clone()), "[Exhausted]");
+    assert_eq!(
+        value.try_scientific(3, -128, ScientificCase::Lower),
+        Err(Problem::Exhausted)
+    );
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(format!("{value:.3E}"), "-1.571E0");
+    assert_eq!(format!("{value:.3e}"), "-1.571e0");
 }

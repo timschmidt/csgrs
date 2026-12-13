@@ -647,3 +647,56 @@ fn reciprocal_magnitude_refusal_allows_a_coarser_retry() {
     assert!(sample == 34.into() || sample == 35.into(), "{sample}");
     assert_eq!(reciprocal.approx(1020), sample);
 }
+
+/// A raw offset of zero has a zero certificate even when scheduling a child
+/// at the former fallback grid would underflow. The domain check uses grid zero.
+#[test]
+fn scientific_proved_zero_checks_only_the_units_grid() {
+    let value = raw(Approximation::Offset(Computable::zero(), i32::MAX));
+    assert_eq!(format!("{value:+.2E}"), "+0.00E0");
+    assert_eq!(format!("{value:e}"), "0e0");
+    assert_eq!(value.internal.cache_snapshot(), Some((0, BigInt::zero())));
+}
+
+/// Scientific display reports a native range limit for a separated oversized
+/// exponent or an unrepresentable mantissa grid. Both exact graphs remain usable.
+#[test]
+fn scientific_native_range_does_not_wrap_or_erase_the_value() {
+    for n in [-4, 4] {
+        let large = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MAX,
+        ));
+        assert_eq!(large.approx(i32::MAX), BigInt::from(n));
+        assert_eq!(format!("{large:.2e}"), "[OutOfRange]");
+        assert_eq!(large.approx(i32::MAX), BigInt::from(n));
+    }
+    let tiny = raw(Approximation::Offset(Computable::one(), i32::MIN));
+    assert_eq!(format!("{tiny:.1E}"), "[OutOfRange]");
+    assert_eq!(tiny.approx(i32::MIN), BigInt::one());
+}
+
+/// Distinguish the default search floor from the same numerical exponent.
+/// A positive value just below the floor separates on the final guarded probe.
+#[test]
+fn scientific_search_floor_is_not_a_magnitude_fact() {
+    let floor = i32::MIN / 3;
+    let power = raw(Approximation::Offset(Computable::one(), floor));
+    assert_eq!(power.scientific_msd(32), Ok(Some(floor)));
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let value = raw(Approximation::Offset(angle, floor - 32));
+    assert_eq!(format!("{value:.0E}"), "[Exhausted]");
+    // atan(1/2) lies in (1/4, 1/2).
+    assert_eq!(value.scientific_msd(96), Ok(Some(floor - 34)));
+}
+
+/// Structural zero metadata propagates through some unchecked raw recipes.
+/// Scientific display must still reach the domain failure of a zero divisor.
+#[test]
+fn scientific_zero_bound_cannot_hide_an_invalid_reciprocal() {
+    let invalid = raw(Approximation::Inverse(Computable::zero()));
+    assert!(std::panic::catch_unwind(|| format!("{invalid:e}")).is_err());
+    assert!(invalid.internal.cache_snapshot().is_none());
+}

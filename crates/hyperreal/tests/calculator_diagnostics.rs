@@ -1,7 +1,7 @@
 //! End-to-end diagnostic recovery through the simple-feature calculator binary.
 //!
 //! A fixed two-line input checks that unresolved display does not stop later work;
-//! substring assertions do not specify the calculator's entire transcript.
+//! each expected result is checked on its numbered answer line.
 
 #![cfg(feature = "simple")]
 
@@ -43,6 +43,12 @@ fn unresolved_decimal_answer_does_not_prevent_the_next_calculation() {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("[UnknownZero]"), "{text}");
-    assert!(text.contains("#2:") && text.contains("0.125"), "{text}");
+    let mut lines = text.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("#1:") && line.ends_with("[UnknownZero]")),
+        "{text}"
+    );
+    assert_eq!(lines.next(), Some("#2: 1/8 = 0.125"), "{text}");
 }

@@ -1,3 +1,5 @@
+//! Public diagnostics and answer handling through the line-oriented calculator.
+
 #![cfg(feature = "simple")]
 
 use std::{
@@ -5,6 +7,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+/// Feed a complete UTF-8 session to the Cargo-built binary, close stdin and capture both output streams.
 fn run_calculator(input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hyperreal"))
         .stdin(Stdio::piped())
@@ -22,6 +25,7 @@ fn run_calculator(input: &str) -> Output {
 }
 
 #[test]
+/// Submit four valid expressions and follow them with arity, name, division, root and syntax errors.
 fn calculator_covers_answer_forms_names_and_recoverable_errors() {
     let output = run_calculator(
         "(+ 1 2)\n\
@@ -57,6 +61,7 @@ fn calculator_covers_answer_forms_names_and_recoverable_errors() {
 }
 
 #[test]
+/// Check how callers display and inspect an unresolved-zero error through the standard Error trait.
 fn public_problem_display_and_error_contract_is_available_to_cli_callers() {
     let problem = hyperreal::Problem::UnknownZero;
     assert_eq!(problem.to_string(), "UnknownZero");

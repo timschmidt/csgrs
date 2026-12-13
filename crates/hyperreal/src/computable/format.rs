@@ -8,8 +8,10 @@
 //!
 //! Fixed formatting bounds leading-bit search by its output precision; scientific
 //! formatting uses the much deeper default magnitude search. Neither bounds total
-//! child work, allocation or output size. Attached cancellation follows the native
-//! approximation machinery without a formatting receipt. Width, alignment, fill,
+//! child work, allocation or output size. Scientific output distinguishes proved
+//! zero from unresolved magnitude, an observed stop and a native range limit
+//! using bracketed diagnostics. Fixed output can round a nonzero value to zero.
+//! Width, alignment, fill,
 //! zero padding and alternate flags are not implemented; precision and explicit
 //! plus are consumed. A displayed zero is not an exact-zero proof.
 
@@ -71,25 +73,12 @@ fn up(num: &mut Vec<u8>) -> bool {
 /// Unspecified precision also enables trailing-zero suppression.
 const DEFAULT_PRECISION: usize = 32;
 
-/// Plan guarded binary sample bits from decimal places and a leading-bit estimate.
-/// Use `floor((places+4)*32/9)`, with 32 default places, and add only a positive
-/// msd. This supports a fixed absolute precision when Display clamps a tiny
-/// magnitude to zero; it is not a proof of correctly rounded decimal output.
-/// Unchecked usize arithmetic and positive-msd addition can overflow, and the
-/// conversion to Precision panics when it does not fit. No resource receipt
-/// or total-work bound is returned.
-fn enough_bits(msd: Precision, prec: Option<usize>) -> Precision {
-    /// Convert decimal places to the formatter's integer guard-bit estimate.
-    /// Evaluate `(p+4)*32/9` before the checked conversion to Precision. Oversized
-    /// requests can overflow the usize intermediates or panic at conversion;
-    /// this nested planner does not validate a resource envelope.
-    fn bits(p: usize) -> Precision {
-        let b = ((p + 4) * 32) / 9;
-        b.try_into().expect("Bits of precision should fit")
-    }
-
-    let bits = bits(prec.unwrap_or(DEFAULT_PRECISION)) as Precision;
-    if msd > 0 { bits + msd } else { bits }
+/// Convert the fractional place count to the native formatter’s guard bits.
+/// Compute floor((places+4)*32/9) in wide arithmetic. Even on a 32-bit target
+/// a representable quotient can require a wider intermediate. An unrepresentable
+/// guard count prevents a native sample request.
+fn decimal_guard_bits(places: usize) -> Option<Precision> {
+    Precision::try_from(((places as u128 + 4) * 32) / 9).ok()
 }
 
 /// Decimal placement request independent of the binary approximation precision.
@@ -111,18 +100,15 @@ enum Places {
 /// Translate a placement request into the extracted significant-digit count.
 impl Places {
     /// Return n+1 for scientific notation, or max(n+exp+1,0) for fixed notation.
-    /// The fixed branch casts usize to i32 and adds without checked overflow;
-    /// callers must keep the request and exponent in the usable arithmetic range.
+    /// The guard-bit planner bounds n before extraction. Applying the signed
+    /// exponent in i64 retains a count that crosses the native precision range.
     /// Zero count sends digit extraction to its separate rounding branch.
     fn digits(self, exp: i32) -> usize {
         use Places::*;
 
         match self {
             Exp(n) => n + 1,
-            Zero(n) => {
-                let places = n as i32 + exp + 1;
-                if places < 0 { 0 } else { places as usize }
-            }
+            Zero(n) => (n as i64 + i64::from(exp) + 1).max(0) as usize,
         }
     }
 }
@@ -141,7 +127,7 @@ fn zeroes(places: Places, stop: bool) -> (Vec<u8>, i32) {
 }
 
 /// Extract numeric decimal mantissa digits and a leading exponent from a binary sample.
-/// The sampled magnitude denotes `magn * 2^(msd-bits)`. Normalize an integer
+/// The sampled magnitude denotes `magn * 2^grid`. Normalize an integer
 /// divisor by powers of two, five and ten, then extract the requested count
 /// with integer quotient/remainder operations. Integer division while shrinking
 /// the divisor discards remainders; this is not exact rational decimal scaling.
@@ -158,16 +144,10 @@ fn zeroes(places: Places, stop: bool) -> (Vec<u8>, i32) {
 /// nonzero for extraction and digits in range. Arithmetic, vector reservation
 /// and byte conversion are not typed numerical/resource failures. This helper
 /// does not account for the source sample's uncertainty or poll cancellation.
-fn digits(
-    magn: &BigUint,
-    places: Places,
-    bits: Precision,
-    msd: Precision,
-    stop: bool,
-) -> (Vec<u8>, i32) {
+fn digits(magn: &BigUint, places: Places, grid: Precision, stop: bool) -> (Vec<u8>, i32) {
     let mut exp: i32 = 0;
     let mut divisor = unsigned::ONE.clone();
-    let mut excess = msd - bits;
+    let mut excess = grid;
 
     if *magn == BigUint::zero() {
         return zeroes(places, stop);
@@ -175,7 +155,7 @@ fn digits(
 
     // If we have enough bits already then just divide off the powers of two
     if excess < 0 {
-        divisor <<= bits - msd;
+        divisor <<= grid.unsigned_abs();
     }
 
     // Regardless, adjust until we've calculated the decimal exponent
@@ -250,28 +230,26 @@ fn digits(
 /// for checked rounding (with its own notation-selection contract).
 impl fmt::Display for Computable {
     /// Bound leading-bit search by the guarded fixed output precision, sample and write digits.
-    /// Clamp the magnitude estimate at zero and pad explicit fractional places.
+    /// Use the absolute guarded grid and pad explicit fractional places.
     /// Propagate only formatter write errors; native evaluation can still panic or
     /// produce unqualified interrupted output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Fixed decimal places need an absolute error bound, not a proof that
-        // the value is nonzero. Stop the leading-bit search below the guarded
-        // output precision so cancellation and arbitrarily tiny values remain
-        // productive. Zero is also a safe scale when no leading bit is found.
-        let stop = -enough_bits(0, f.precision());
-        // A retained exact MSD can be far below `stop`. Fixed decimal places
-        // still need only the absolute output precision, even in that case.
-        let msd = self.iter_msd_stop(stop).unwrap_or(0).max(0);
-        let bits = enough_bits(msd, f.precision());
-        let appr = self.approx(msd - bits);
-        if self.sign_until(msd - bits) == Some(RealSign::Negative) {
+        let Some(guard) = decimal_guard_bits(f.precision().unwrap_or(DEFAULT_PRECISION)) else {
+            return f.write_str("[OutOfRange]");
+        };
+        // Fixed places always use the absolute grid −guard. Retain the
+        // bounded magnitude probe that prepares shared child caches.
+        let grid = -guard;
+        let _ = self.iter_msd_stop(grid);
+        let appr = self.approx(grid);
+        if self.sign_until(grid) == Some(RealSign::Negative) {
             f.write_str("-")?;
         } else if f.sign_plus() {
             // Even for zero
             f.write_str("+")?;
         }
         let mut dp = f.precision().unwrap_or(DEFAULT_PRECISION);
-        let (num, mut exp) = digits(appr.magnitude(), Places::Zero(dp), bits, msd, true);
+        let (num, mut exp) = digits(appr.magnitude(), Places::Zero(dp), grid, true);
         let mut num = num.into_iter().peekable();
 
         if exp < 0 {
@@ -314,90 +292,75 @@ impl fmt::Display for Computable {
     }
 }
 
-/// Approximate scientific presentation with an uppercase E exponent marker.
-/// Use explicit mantissa places or default 32 with trailing zeros suppressed.
-/// The default leading-bit search can demand deep refinement for tiny or
-/// unresolved values; it supplies no total-work or memory bound. Only precision
-/// and explicit plus are honored among the formatting controls used here.
-/// Use [`crate::Real::try_scientific`] for checked rounding and typed failures.
-impl fmt::UpperExp for Computable {
-    /// Find the leading-bit estimate, sample, extract mantissa digits and write the exponent.
-    /// Explicit precision preserves mantissa zeros; default precision trims them.
-    /// Propagate writer errors only, with no independent cancellation or numerical
-    /// validation step around the underlying approximation.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let msd = self.iter_msd();
-        let precision = f.precision();
-        // Precision does not include the first digit before the decimal point
-        let exact = precision.unwrap_or(DEFAULT_PRECISION);
-        let bits = enough_bits(msd, f.precision());
-        let appr = self.approx(msd - bits);
-        if self.sign_until(msd - bits) == Some(RealSign::Negative) {
-            f.write_str("-")?;
-        } else if f.sign_plus() {
-            // Even for zero
-            f.write_str("+")?;
+/// Write approximate scientific digits in either exponent case. For a zero
+/// bound, evaluate on the units grid to preserve raw kernel domain failures.
+/// A completed nonzero search supplies the grid for
+/// the mantissa. Emit a nonnumeric diagnostic for a failed search, a grid
+/// outside native precision, or a stop observed before writing the result.
+/// The number of guard bits bounds the grid request, not expression work.
+fn scientific(value: &Computable, f: &mut fmt::Formatter<'_>, marker: char) -> fmt::Result {
+    let places = f.precision().unwrap_or(DEFAULT_PRECISION);
+    let Some(guard) = decimal_guard_bits(places) else {
+        return f.write_str("[OutOfRange]");
+    };
+    let trim = f.precision().is_none();
+    let (negative, num, exp) = match value.scientific_msd(guard) {
+        Err(problem) => return write!(f, "[{problem:?}]"),
+        Ok(None) => {
+            // A structural bound assumes a defined graph. In particular an
+            // unchecked reciprocal of zero must still reach its domain check.
+            let _ = value.approx(0);
+            let (num, exp) = zeroes(Places::Exp(places), trim);
+            (false, num, exp)
         }
-
-        let (num, exp) = digits(
-            appr.magnitude(),
-            Places::Exp(exact),
-            bits,
-            msd,
-            precision.is_none(),
-        );
-
-        for (n, digit) in num.into_iter().enumerate() {
-            if n == 1 {
-                f.write_str(".")?;
+        Ok(Some(msd)) => {
+            // For large values the historical sample uses fixed absolute
+            // precision. For small ones the precision is relative to the binade.
+            let Some(grid) = msd.min(0).checked_sub(guard) else {
+                return f.write_str("[OutOfRange]");
+            };
+            let sample = value.approx(grid);
+            let negative = value.sign_until(grid) == Some(RealSign::Negative);
+            if super::should_stop(&value.signal) {
+                return f.write_str("[Exhausted]");
             }
-            write!(f, "{digit}")?;
+            let (num, exp) = digits(sample.magnitude(), Places::Exp(places), grid, trim);
+            (negative, num, exp)
         }
-        write!(f, "E{exp}")?;
-        Ok(())
+    };
+    if super::should_stop(&value.signal) {
+        return f.write_str("[Exhausted]");
+    }
+    if negative {
+        f.write_str("-")?;
+    } else if f.sign_plus() {
+        f.write_str("+")?;
+    }
+    for (index, digit) in num.into_iter().enumerate() {
+        if index == 1 {
+            f.write_str(".")?;
+        }
+        write!(f, "{digit}")?;
+    }
+    write!(f, "{marker}{exp}")
+}
+
+/// Approximate scientific presentation with an uppercase E exponent marker.
+/// Explicit precision retains mantissa zeros. The default trims trailing
+/// zeros. Use [`crate::Real::try_scientific`] for certified rounding.
+impl fmt::UpperExp for Computable {
+    /// Use the shared scientific sample and diagnostics with uppercase E.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        scientific(self, f, 'E')
     }
 }
 
 /// Approximate scientific presentation with a lowercase e exponent marker.
-/// Share the uppercase formatter's sample/digit strategy and default precision,
-/// including deep leading-bit search and its resource limitations. Width,
-/// alignment, fill, zero padding and alternate flags are ignored.
-/// Use [`crate::Real::try_scientific`] for checked decimal rounding/failure receipts.
+/// The precision, sign, resource limits and diagnostics match uppercase output.
 impl fmt::LowerExp for Computable {
-    /// Find the leading-bit estimate, sample, extract mantissa digits and write the exponent.
-    /// Explicit precision preserves mantissa zeros; default precision trims them.
-    /// Propagate writer errors only, with no independent cancellation or numerical
-    /// validation step around the underlying approximation.
+    /// Use the shared scientific sample and diagnostics with lowercase e.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let msd = self.iter_msd();
-        let precision = f.precision();
-        // Precision does not include the first digit before the decimal point
-        let exact = precision.unwrap_or(DEFAULT_PRECISION);
-        let bits = enough_bits(msd, f.precision());
-        let appr = self.approx(msd - bits);
-        if self.sign_until(msd - bits) == Some(RealSign::Negative) {
-            f.write_str("-")?;
-        } else if f.sign_plus() {
-            // Even for zero
-            f.write_str("+")?;
-        }
-
-        let (num, exp) = digits(
-            appr.magnitude(),
-            Places::Exp(exact),
-            bits,
-            msd,
-            precision.is_none(),
-        );
-
-        for (n, digit) in num.into_iter().enumerate() {
-            if n == 1 {
-                f.write_str(".")?;
-            }
-            write!(f, "{digit}")?;
-        }
-        write!(f, "e{exp}")?;
-        Ok(())
+        scientific(self, f, 'e')
     }
 }
 
@@ -571,6 +534,60 @@ mod tests {
         assert_eq!(format!("{zero:.0e}"), "0e0");
     }
 
+    /// Check the last representable guard count and its two neighbours without
+    /// allocating the corresponding digit strings. The numerator of this plan
+    /// exceeds 32 bits on all three inputs.
+    #[test]
+    fn decimal_guard_bit_boundary_uses_the_final_quotient() {
+        let first_invalid = ((i32::MAX as u64 + 1) * 9).div_ceil(32) as usize - 4;
+        for places in [
+            first_invalid - 2,
+            first_invalid - 1,
+            first_invalid,
+            usize::MAX,
+        ] {
+            let expected = i32::try_from((places as u128 + 4) * 32 / 9).ok();
+            assert_eq!(decimal_guard_bits(places), expected);
+        }
+        assert!(decimal_guard_bits(first_invalid - 1).is_some());
+        assert!(decimal_guard_bits(first_invalid).is_none());
+    }
+
+    /// An opaque but mathematically zero sum has a valid cached zero sample
+    /// at every grid. A finite scientific search cannot supply a leading digit.
+    #[test]
+    fn scientific_unseparated_sample_is_not_a_zero_certificate() {
+        let sine = Computable::e().sin();
+        let cosine = Computable::e().cos();
+        let value = sine
+            .square()
+            .add(cosine.square())
+            .add(Computable::one().negate());
+        assert_ne!(
+            value.certified_sign_and_msd().0,
+            Some(num::bigint::Sign::NoSign)
+        );
+        value.internal.store_cache_value(i32::MIN, 0.into());
+        assert_eq!(format!("{value:.4e}"), "[UnknownZero]");
+        assert_eq!(format!("{value:+.4E}"), "[UnknownZero]");
+    }
+
+    /// A stopped symbolic value must never publish numeric text from an
+    /// interrupted sample. Clearing the same flag restores scientific output.
+    #[test]
+    fn scientific_stop_and_retry() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let flag = Arc::new(AtomicBool::new(true));
+        let mut value = Computable::pi();
+        value.abort(flag.clone());
+        assert_eq!(format!("{value:.3e}"), "[Exhausted]");
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(format!("{value:.3E}"), "3.142E0");
+    }
+
     #[test]
     /// Check fixed text and sampled precision for sqrt(2)^2-2 at five place counts.
     /// Assert ordinary/explicit-plus zero strings and a cached precision no finer
@@ -591,7 +608,7 @@ mod tests {
             assert_eq!(format!("{zero:.places$}"), expected);
             assert_eq!(format!("{zero:+.places$}"), format!("+{expected}"));
             let (precision, _) = zero.internal.cache_snapshot().unwrap();
-            assert!(precision >= -enough_bits(0, Some(places)) - 2);
+            assert!(precision >= -decimal_guard_bits(places).unwrap() - 2);
         }
     }
 
@@ -609,7 +626,7 @@ mod tests {
             let expected = if negative { "-0.00" } else { "0.00" };
             assert_eq!(format!("{tiny:.2}"), expected);
             let (precision, _) = tiny.internal.cache_snapshot().unwrap();
-            assert!(precision >= -enough_bits(0, Some(2)) - 2);
+            assert!(precision >= -decimal_guard_bits(2).unwrap() - 2);
             let _ = tiny.approx(-4200);
             assert_eq!(format!("{tiny:.2}"), expected);
             assert_eq!(format!("{tiny}"), if negative { "-0" } else { "0" });
@@ -700,7 +717,7 @@ mod tests {
     /// The integer fixture is 2^129-1 in units of 2^-129.
     fn digits_round_exp_false() {
         let magn: BigUint = "680564733841876926926749214863536422911".parse().unwrap();
-        let (v, exp) = digits(&magn, Places::Exp(32), 128, -1, false);
+        let (v, exp) = digits(&magn, Places::Exp(32), -129, false);
         assert_eq!(exp, 0);
         assert_eq!(
             v,
@@ -716,7 +733,7 @@ mod tests {
     /// Require exponent zero and a single retained one after the carry.
     fn digits_round_zero_true() {
         let magn: BigUint = "680564733841876926926749214863536422911".parse().unwrap();
-        let (v, exp) = digits(&magn, Places::Zero(32), 128, -1, true);
+        let (v, exp) = digits(&magn, Places::Zero(32), -129, true);
         assert_eq!(exp, 0);
         assert_eq!(v, [1]);
     }

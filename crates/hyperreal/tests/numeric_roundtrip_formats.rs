@@ -32,9 +32,8 @@ fn assert_lossless_real_roundtrip(value: Real) {
 }
 
 #[test]
-/// Check ten signed cases and five unsigned maxima after widening to i128/u128.
-/// These exercise the wide integer constructors, not each narrow From implementation;
-/// the lowest signed fixture is i128::MIN+1. Require exact rational values and both replay formats.
+/// Check eleven signed cases, including both i128 endpoints, and five unsigned
+/// maxima after widening. Require exact rational values and both replay formats.
 fn integer_primitives_roundtrip_losslessly_through_real() {
     let signed_cases = [
         i128::from(i8::MIN),
@@ -45,6 +44,7 @@ fn integer_primitives_roundtrip_losslessly_through_real() {
         i128::from(i32::MAX),
         i128::from(i64::MIN),
         i128::from(i64::MAX),
+        i128::MIN,
         i128::MIN + 1,
         i128::MAX,
     ];
@@ -132,26 +132,25 @@ fn non_finite_float_imports_are_rejected_losslessly() {
 }
 
 #[test]
-/// Check four CBOR Value ingress forms against exact values: integer, dyadic float, fraction text and pair.
-/// Despite the test name, these assertions do not encode or reimport the resulting Real.
+/// Decode integer, dyadic float, fraction text and rational-pair inputs.
+/// Check each exact value, then replay it through both native scalar formats.
 fn cbor_value_numeric_forms_roundtrip_losslessly() {
-    let integer = Value::Integer(123_i64.into());
-    assert_eq!(Real::try_from(&integer).unwrap(), Real::from(123_i64));
-
-    let float = Value::Float(0.125);
-    assert_eq!(Real::try_from(&float).unwrap(), Real::new(q(1, 8)));
-
-    let text = Value::Text("-7/11".to_string());
-    assert_eq!(Real::try_from(&text).unwrap(), Real::new(q(-7, 11)));
-
-    let rational_pair = Value::Array(vec![
-        Value::Integer((-9_i64).into()),
-        Value::Integer(14_i64.into()),
-    ]);
-    assert_eq!(
-        Real::try_from(&rational_pair).unwrap(),
-        Real::new(q(-9, 14))
-    );
+    for (input, expected) in [
+        (Value::Integer(123_i64.into()), Real::from(123_i64)),
+        (Value::Float(0.125), Real::new(q(1, 8))),
+        (Value::Text("-7/11".to_owned()), Real::new(q(-7, 11))),
+        (
+            Value::Array(vec![
+                Value::Integer((-9_i64).into()),
+                Value::Integer(14_i64.into()),
+            ]),
+            Real::new(q(-9, 14)),
+        ),
+    ] {
+        let value = Real::try_from(&input).unwrap();
+        assert_eq!(value, expected);
+        assert_lossless_real_roundtrip(value);
+    }
 }
 
 /// Generate arbitrary binary32 bit patterns, filtering out infinities and NaNs.
@@ -211,10 +210,13 @@ proptest! {
 
     #[test]
     /// Generate signed whole parts in +/-1,000,000 with six fractional digits and compare both exact parsers.
-    /// Require rational extraction and JSON/CBOR replay; agreement between these parsers is not an independent decimal oracle.
+    /// Compute the expected numerator in millionths from the generator inputs, then check rational extraction and both replay formats.
     fn generated_decimal_text_roundtrips_as_exact_rational(whole in -1_000_000_i64..=1_000_000, fractional in 0_u32..1_000_000) {
         let text = format!("{whole}.{fractional:06}");
+        let fraction = i64::from(fractional);
+        let expected = q(whole * 1_000_000 + if whole < 0 { -fraction } else { fraction }, 1_000_000);
         let rational: Rational = text.parse().unwrap();
+        prop_assert_eq!(&rational, &expected);
         let real: Real = text.parse().unwrap();
 
         prop_assert_eq!(real.clone(), rational.clone());
