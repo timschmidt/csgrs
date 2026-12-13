@@ -9,10 +9,14 @@
 //! third surface without fitting, sampling or materializing coordinates.
 
 use super::curve_implicit::ImplicitCarrier;
-use super::curve_plane::{assemble, classify_derivative};
+use super::curve_plane::assemble;
 use super::*;
 use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2};
 use hypersolve::BivariatePolynomial;
+use hypersolve::CurveResultantParameter::{First, Second};
+use hypersolve::bivariate_arithmetic::{
+    bivariate_add, bivariate_parameter_derivative, bivariate_scale,
+};
 
 /// Complete exact contacts of a tensor-image curve with a plane, sphere,
 /// cylinder, cone or ring torus. Returns `None` for other surface families.
@@ -75,6 +79,9 @@ fn intersect(
         Parameter::from_curve(source)?.affine_image(&inverse, &offset)
     };
     let source = &image.source;
+    let gradient = std::cell::LazyCell::new(|| {
+        [First, Second].map(|axis| bivariate_parameter_derivative(equation, axis))
+    });
     let mut points = Vec::new();
     let mut overlaps = Vec::new();
     let push = |parameter: Parameter,
@@ -115,16 +122,20 @@ fn intersect(
             });
         }
         for contact in intersection.contacts() {
-            let parameter = spatial(&contact.first().parameter()?)?;
-            // The zero set's gradient is normal to each regular branch, so a
-            // UV tangency is a zero derivative of G along the source. Without
-            // a certified sign or transversality, no tangency is claimed.
-            let kind = match contact.tangent_cross_sign() {
-                Some(sign) => classify_derivative(sign),
-                None if contact.is_certified_transverse() => CurveSurfaceContactKind::Simple,
-                None => classify_by_gradients(source, equation, contact.point())?,
-            };
-            push(parameter, kind, &mut points)?;
+            let visit = contact.first().parameter()?;
+            let transverse = contact.tangent_cross_sign().map_or_else(
+                || contact.is_certified_transverse(),
+                |sign| sign != hyperreal::RealSign::Zero,
+            );
+            let kind = contact_kind(
+                source,
+                &visit,
+                contact.point(),
+                equation,
+                &gradient,
+                transverse,
+            )?;
+            push(spatial(&visit)?, kind, &mut points)?;
         }
         let mut append_range = |index, range: &hypercurve::CurveParameterRange2| {
             let first = spatial(&source.parameter_from_span(index, range.start())?)?;
@@ -159,19 +170,38 @@ fn intersect(
         }
     }
     for isolated in &set.points {
-        // G keeps one sign around an isolated real zero, so its derivative
-        // along any curve through that point vanishes.
+        let mut add_visit = |visit: hypercurve::CurveParameter2| -> GeometryResult<()> {
+            let kind = contact_kind(source, &visit, isolated, equation, &gradient, false)?;
+            push(spatial(&visit)?, kind, &mut points)
+        };
         match source.point_locations(isolated)? {
-            CurvePointLocations2::Components(_) => {
-                return Err(GeometryError::UnsupportedIntersection);
-            }
-            CurvePointLocations2::EntireCurve => {
-                unreachable!("a noncollapsed source is not one point")
+            CurvePointLocations2::EntireCurve => overlaps.push(domain.clone()),
+            CurvePointLocations2::Components(parts) => {
+                for part in parts {
+                    if part.endpoint_inclusion() != [true, true] {
+                        return Err(GeometryError::UnsupportedIntersection);
+                    }
+                    match part.parameters()? {
+                        CurveParameterSet2::Single(visit) => add_visit(visit)?,
+                        CurveParameterSet2::Range(range) => {
+                            let mut a = spatial(range.start())?;
+                            let mut b = spatial(range.end())?;
+                            if a.compare(&b)?.is_gt() {
+                                std::mem::swap(&mut a, &mut b);
+                            }
+                            for end in [range.start(), range.end()] {
+                                if !source.point_at(end)?.coincides_with(isolated)? {
+                                    return Err(GeometryError::UnsupportedIntersection);
+                                }
+                            }
+                            overlaps.push(ParameterRange::new(a, b)?);
+                        }
+                    }
+                }
             }
             CurvePointLocations2::Locations(locations) => {
                 for location in locations {
-                    let parameter = spatial(&location.parameter()?)?;
-                    push(parameter, CurveSurfaceContactKind::Repeated, &mut points)?;
+                    add_visit(location.parameter()?)?;
                 }
             }
         }
@@ -300,48 +330,86 @@ fn finish_contacts(
     assemble(curve, points, retained)
 }
 
-/// Exact contact kind at a point `P` where Hypercurve supplies no crossing
-/// certificate, such as a topology event at a branch endpoint.
-///
-/// Near a regular point of the source's defining equation `f = 0`, the source
-/// is a smooth arc with tangent `(-f_v, f_u)`, so `dG/dt` vanishes exactly when
-/// `f_u G_v - f_v G_u = 0`. At a singular point of `f` the arc's tangent is not
-/// determined by `f`, and no classification is claimed.
-fn classify_by_gradients(
-    source: &Curve2,
-    equation: &BivariatePolynomial,
+/// Test a polynomial at the joint UV point, retaining its selected field.
+fn vanishes(
+    polynomial: &BivariatePolynomial,
     point: &hypercurve::CurvePoint2,
+) -> GeometryResult<bool> {
+    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    Ok(point
+        .rational_form(polynomial.clone(), one)?
+        .compare_to_real(&Real::zero())?
+        == Ordering::Equal)
+}
+
+/// Classify the original residual G along the source. Crossing a component
+/// of its zero set proves a simple contact only where ∇G is nonzero.
+/// An isolated zero on the chart boundary can also have nonzero gradient.
+fn contact_kind(
+    source: &Curve2,
+    visit: &hypercurve::CurveParameter2,
+    point: &hypercurve::CurvePoint2,
+    equation: &BivariatePolynomial,
+    gradient: &[BivariatePolynomial; 2],
+    transverse: bool,
 ) -> GeometryResult<CurveSurfaceContactKind> {
-    use hypersolve::CurveResultantParameter::{First, Second};
-    use hypersolve::bivariate_arithmetic::{
-        bivariate_multiply, bivariate_parameter_derivative, bivariate_subtract,
-    };
-    let source = source
+    let [gu, gv] = gradient;
+    if vanishes(gu, point)? && vanishes(gv, point)? {
+        // The chain rule requires a finite source velocity. A singular chart
+        // can have an unbounded derivative even when both partials vanish.
+        source.derivatives_at_side(visit, 1, hypercurve::CurveParameterSide2::Left)?;
+        return Ok(CurveSurfaceContactKind::Repeated);
+    }
+    let original = source
         .source_restriction()
         .map_or(source, |(original, _, _)| original);
-    let Some(branch) = source.polynomial_branch() else {
-        return Err(GeometryError::UnsupportedIntersection);
-    };
-    let defining = branch.topology().geometric_equation();
-    let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-    let vanishes = |polynomial: &BivariatePolynomial| -> GeometryResult<bool> {
-        Ok(point
-            .rational_form(polynomial.clone(), one.clone())?
-            .compare_to_real(&Real::zero())?
-            == Ordering::Equal)
-    };
-    let fu = bivariate_parameter_derivative(defining, First);
-    let fv = bivariate_parameter_derivative(defining, Second);
-    if vanishes(&fu)? && vanishes(&fv)? {
-        return Err(GeometryError::UnsupportedIntersection);
+    if transverse
+        && !matches!(
+            original.family(),
+            CurveFamily2::Nurbs | CurveFamily2::PolynomialBSpline
+        )
+    {
+        return Ok(CurveSurfaceContactKind::Simple);
     }
-    let jacobian = bivariate_subtract(
-        &bivariate_multiply(&fu, &bivariate_parameter_derivative(equation, Second)),
-        &bivariate_multiply(&fv, &bivariate_parameter_derivative(equation, First)),
-    );
-    Ok(if vanishes(&jacobian)? {
-        CurveSurfaceContactKind::Repeated
-    } else {
-        CurveSurfaceContactKind::Simple
-    })
+    if original.polynomial_branch().is_some() {
+        // Differentiate G(c(t)) in the original source chart, including any
+        // rational image or transform retained by c. The differential owner
+        // checks the fiber and its graph denominator before division.
+        let residual = original.rational_image(&hypercurve::RationalMap2::new(
+            [equation.clone(), BivariatePolynomial::new(vec![])],
+            BivariatePolynomial::new(vec![vec![Real::one()]]),
+        ))?;
+        let derivative = residual.derivatives_at(visit, 1)?;
+        return Ok(super::curve_plane::classify_derivative(
+            derivative[0].coordinate_sign(hypercurve::Axis2::X)?,
+        ));
+    }
+    // A knot may have two incident velocities. A single stationary side is
+    // sufficient for a repeated contact even if the other side crosses.
+    for side in [
+        hypercurve::CurveParameterSide2::Left,
+        hypercurve::CurveParameterSide2::Right,
+    ] {
+        let tangent = source.derivatives_at_side(visit, 1, side)?;
+        let zero = if let Some(uv) = point.coordinates() {
+            let [a, b] = gradient
+                .each_ref()
+                .map(|g| hypersolve::exact_factor::bivariate_evaluate_exact(g, uv.x(), uv.y()));
+            tangent[0].compare_linear_form(&a, &b, &Real::zero())? == Ordering::Equal
+        } else if let Some((dx, dy)) = tangent[0].represented_coordinates() {
+            vanishes(
+                &bivariate_add(
+                    &bivariate_scale(gu.clone(), dx),
+                    &bivariate_scale(gv.clone(), dy),
+                ),
+                point,
+            )?
+        } else {
+            return Err(GeometryError::UnsupportedIntersection);
+        };
+        if zero {
+            return Ok(CurveSurfaceContactKind::Repeated);
+        }
+    }
+    Ok(CurveSurfaceContactKind::Simple)
 }

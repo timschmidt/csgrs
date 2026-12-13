@@ -5,6 +5,7 @@ use crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2;
 use crate::{BezierParallelSource2, BezierSplitFragment2, CurveParameterRange2, UncertaintyReason};
 use std::cmp::Ordering;
 
+/// Turn an unresolved evaluation predicate into a blocker on its originating family.
 fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResult<T> {
     match value {
         Classification::Decided(value) => Ok(value),
@@ -16,8 +17,33 @@ fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResul
     }
 }
 
+/// Preserve the original construction error while identifying the failed evaluation.
 fn evaluation_error(family: CurveFamily2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Evaluation, family, cause)
+}
+
+/// Return the directed endpoint difference and a zero tail for a validated
+/// affine line parameter. Report output storage refusal before publication.
+pub(super) fn line_derivatives(
+    line: &LineSeg2,
+    max_order: usize,
+) -> ExactCurveResult<Vec<CurveVector2>> {
+    let mut derivatives = Vec::new();
+    derivatives.try_reserve_exact(max_order).map_err(|_| {
+        ExactCurveError::blocked(
+            CurveOperation2::Evaluation,
+            CurveFamily2::Line,
+            UncertaintyReason::StorageUnavailable,
+        )
+    })?;
+    if max_order > 0 {
+        let (dx, dy) = line.delta();
+        derivatives.push(CurveVector2::represented(CurveDerivative2::new(dx, dy)));
+        derivatives.resize_with(max_order, || {
+            CurveVector2::represented(CurveDerivative2::new(Real::zero(), Real::zero()))
+        });
+    }
+    Ok(derivatives)
 }
 
 impl Curve2 {
@@ -229,22 +255,7 @@ impl Curve2 {
                     policy,
                 )?;
             }
-            let mut derivatives = Vec::new();
-            derivatives.try_reserve_exact(max_order).map_err(|_| {
-                ExactCurveError::blocked(
-                    CurveOperation2::Evaluation,
-                    family,
-                    UncertaintyReason::StorageUnavailable,
-                )
-            })?;
-            if max_order > 0 {
-                let (dx, dy) = line.delta();
-                derivatives.push(CurveVector2::represented(CurveDerivative2::new(dx, dy)));
-                derivatives.resize_with(max_order, || {
-                    CurveVector2::represented(CurveDerivative2::new(Real::zero(), Real::zero()))
-                });
-            }
-            return Ok(derivatives);
+            return line_derivatives(&line, max_order);
         }
         let scalar_circle_parameter;
         let parameter = if matches!(fragment, BezierSplitFragment2::AlgebraicCuspSemicircle(_))
@@ -1052,6 +1063,51 @@ mod tests {
                 assert_eq!(order.certainty, CurveCertainty::Certified);
                 assert_eq!(order.value, Classification::Decided(expected));
             }
+        }
+    }
+
+    /// A selected fiber inside a native affine line has the same constant
+    /// velocity in either policy. Moving the selector beyond the segment
+    /// must still fail even when no derivatives are requested.
+    #[test]
+    fn native_line_derivatives_at_a_selected_fiber_validate_the_interval() {
+        let parameter = CurveParameter2::from_selected_fiber(
+            crate::bezier_offset::degree_nine_selected_fiber_parameter_for_test(
+                r!(1 / 2),
+                2,
+                &CurveContext::STRICT,
+            ),
+        );
+        let line = Curve2::from(
+            LineSeg2::try_new(Point2::from_values(1, 2), Point2::from_values(4, 6)).unwrap(),
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let result = line
+                .derivatives_at_with_policy(&parameter, 3, &policy)
+                .unwrap();
+            assert_eq!(result.certainty, CurveCertainty::Certified);
+            assert_eq!(result.value.len(), 3);
+            for (d, (dx, dy)) in result.value.iter().zip([(3, 4), (0, 0), (0, 0)]) {
+                assert_eq!(
+                    d.represented_coordinates(),
+                    Some((&Real::from(dx), &Real::from(dy)))
+                );
+            }
+            let outside = parameter
+                .affine_image(&Real::one(), &Real::from(2))
+                .unwrap();
+            assert!(matches!(
+                line.derivatives_at_with_policy(&outside, 0, &policy),
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Evaluation,
+                    family: Some(CurveFamily2::Line),
+                    cause: CurveError::InvalidCurveParameter,
+                })
+            ));
+            assert!(matches!(
+                line.derivatives_at_with_policy(&parameter, usize::MAX, &policy),
+                Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::StorageUnavailable
+            ));
         }
     }
 

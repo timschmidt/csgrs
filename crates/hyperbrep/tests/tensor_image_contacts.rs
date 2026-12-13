@@ -556,3 +556,127 @@ fn cone_overlap_preserves_a_discontinuous_knot_blocker() {
         Err(GeometryError::UnsupportedIntersection)
     ));
 }
+
+/// On the UV diagonal, the plane residual is (2t−1)² for both patches.
+/// One has a repeated ruling and the other has two distinct crossing rulings.
+#[test]
+fn plane_contact_uses_the_original_tensor_residual_at_a_multiple_zero() {
+    let square = Surface::rational_bezier(
+        [0, 1]
+            .map(|y| vec![pi(0, y, 1), pi(1, y, -1), pi(2, y, 1)])
+            .to_vec(),
+        vec![vec![Real::one(); 3]; 2],
+    )
+    .unwrap();
+    let product = Surface::rational_bezier(
+        vec![
+            vec![pi(0, 0, 1), pi(2, 0, -1)],
+            vec![pi(0, 1, -1), pi(2, 1, 1)],
+        ],
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    let source = hypercurve::LineSeg2::try_new(
+        hypercurve::Point2::from_values(0, 0),
+        hypercurve::Point2::from_values(1, 1),
+    )
+    .unwrap();
+    let plane = plane(Point3::origin(), Vector3::x(), Vector3::y());
+    for patch in [square, product] {
+        let curve = Curve3::tensor_image(patch, source.clone().into()).unwrap();
+        for curve in [curve.clone(), curve.reversed().unwrap()] {
+            let hits = contacts(&plane, &curve);
+            assert_eq!(hits.len(), 1);
+            assert!(equal(&hits[0].parameter, q(1, 2)));
+            assert!(
+                hits[0]
+                    .point
+                    .coincides_with(&p(1.into(), q(1, 2), 0.into()).into())
+                    .unwrap()
+            );
+            assert_eq!(hits[0].kind, CurveSurfaceContactKind::Repeated);
+            let split = edge_model(&curve)
+                .edges()
+                .next()
+                .unwrap()
+                .split(hits[0].parameter.clone())
+                .unwrap();
+            let cold = reload(split.model());
+            assert_eq!(cold.edges().count(), 2);
+            let again = contacts(&plane, cold.curves().next().unwrap().geometry());
+            assert_eq!(again.len(), 1);
+            assert_eq!(again[0].kind, CurveSurfaceContactKind::Repeated);
+            assert!(equal(&again[0].parameter, q(1, 2)));
+        }
+    }
+}
+
+/// The pullback u+v has one zero on the closed chart. Its derivative is two
+/// along the diagonal and the entire parameter interval survives on a point source.
+#[test]
+fn isolated_chart_corner_preserves_the_source_derivative_and_preimage() {
+    let patch = Surface::rational_bezier(
+        [0, 1]
+            .map(|v| [0, 1].map(|u| pi(u, v, u + v)).to_vec())
+            .to_vec(),
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    let plane = plane(Point3::origin(), Vector3::x(), Vector3::y());
+    let origin = hypercurve::Point2::from_values(0, 0);
+    let constant =
+        hypercurve::RationalBezier2::try_new(vec![origin.clone(); 2], vec![Real::one(); 2])
+            .unwrap();
+    let curve = Curve3::tensor_image(patch.clone(), constant.into()).unwrap();
+    assert!(matches!(
+        plane.intersect_curve(&curve).unwrap(),
+        CurveSurfaceIntersection::Contained
+    ));
+    let diagonal =
+        hypercurve::LineSeg2::try_new(origin.clone(), hypercurve::Point2::from_values(1, 1))
+            .unwrap();
+    let curve = Curve3::tensor_image(patch.clone(), diagonal.into()).unwrap();
+    let hits = contacts(&plane, &curve);
+    assert_eq!(hits.len(), 1);
+    assert!(equal(&hits[0].parameter, Real::zero()));
+    assert_eq!(hits[0].kind, CurveSurfaceContactKind::Simple);
+
+    // The first span stays at the corner. The last span visits it again.
+    let spline = hypercurve::Curve2::try_nurbs(
+        1,
+        vec![
+            origin.clone(),
+            origin.clone(),
+            hypercurve::Point2::from_values(1, 1),
+            origin,
+        ],
+        vec![Real::one(); 4],
+        [2, 2, 3, 5, 7, 7].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let curve = Curve3::tensor_image(patch, spline).unwrap();
+    for (operand, start, end, isolated) in [
+        (curve.clone(), Real::zero(), q(1, 5), Real::one()),
+        (
+            curve.reversed().unwrap(),
+            q(4, 5),
+            Real::one(),
+            Real::zero(),
+        ),
+    ] {
+        let CurveSurfaceIntersection::Components(parts) = plane.intersect_curve(&operand).unwrap()
+        else {
+            panic!("one closed span and one separate endpoint")
+        };
+        let [range] = parts.overlaps() else {
+            panic!("one interval")
+        };
+        assert!(equal(range.start(), start));
+        assert!(equal(range.end(), end));
+        let [hit] = parts.points() else {
+            panic!("one isolated endpoint")
+        };
+        assert!(equal(&hit.parameter, isolated));
+        assert_eq!(hit.kind, CurveSurfaceContactKind::Simple);
+    }
+}

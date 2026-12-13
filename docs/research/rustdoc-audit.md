@@ -57811,6 +57811,71 @@ all 19 audit-script tests passed. The ledger mentions 2,696 of 3,205
 tracked Rust paths by exact path. The remaining 509 lack a reference.
 Those counts include historical and partial reviews.
 
+## Tensor residuals and plane-contact acceptance (13 December 2026)
+
+At `54ad79b7a`, a UV diagonal crossing the repeated ruling of the tensor
+height `(2u−1)²` produced a simple plane contact at the correct parameter,
+one half. The height `u+v` produced the converse error. Its sole zero on
+the unit square is the origin, but along the diagonal its derivative is two.
+A constant UV source at that same corner reached a panic. These are P6,
+P17 and P19 obligations of the spatial contact classifier and its planar
+source-parameter evaluator.
+
+- Reviewed the classifier changes in
+  `crates/hyperbrep/src/geometry/curve_tensor_image.rs`. Multiplicity depends
+  on the original residual. A transverse crossing of its reduced zero set
+  can establish simplicity only at a regular residual point. A zero gradient
+  and a finite source velocity give a repeated contact. Constant source
+  spans at isolated chart zeros retain their parameter extent.
+- Extended `crates/hyperbrep/tests/tensor_image_contacts.rs` with
+  independent equations for a repeated factor and for two distinct factors
+  meeting at the same parameter. Both heights restrict to `(2t−1)²`.
+  Each selected contact splits an edge, and the replayed curve recovers the
+  same parameter and repeated kind.
+  The chart-corner cases include a simple visit, a whole-domain visit and
+  a return to the same spatial point after an interval of coincidence,
+  under both spline traversals.
+- In `crates/hypercurve/src/curve.rs` and
+  `crates/hypercurve/src/curve_evaluation.rs`, reviewed the native line's
+  derivative dispatch for a retained scalar, including the interval and
+  storage checks shared with represented chords. The public tensor fixture
+  reaches this path with a selected fiber. The owner test also checks a
+  degree-nine fiber, both predicate policies, rejection outside the unit
+  range at order zero and typed storage refusal at the maximum order.
+- Reviewed all of `crates/hyperbrep/tests/plane_contacts.rs` and
+  `crates/hyperbrep/tests/support/plane_contacts.rs`. Their independent
+  expectations include positive-weight and signed-weight curves, finite
+  trims around a pole, one-sided NURBS derivatives, a reflected affine
+  frame, plane separations down to 10⁻¹⁰⁰⁰, archive validation, shared edge
+  splits and Boolean recombination of the split cap.
+- Reviewed `crates/hyperbrep/tests/parallel_profile_extrusion.rs` and
+  `crates/hyperbrep/tests/support/parallel_profile_extrusion.rs`, including
+  the native-only JSON export counter. The shared cap uses a reversed normal
+  parallel and three straight quadratic Béziers. The tests follow the retained
+  source chart through derivatives, solid membership, holes, split edges,
+  transformed replay and repeated slab Booleans. The archive corruption
+  fixture changes the curve interior while preserving both endpoints.
+
+All 404 HyperBREP library tests and 80 tests across seven native integration
+targets passed with all features. These covered implicit contacts, plane
+contacts, parallel-profile extrusion, plane/tensor sections, face splits,
+tensor-image contacts and selected tensor inverses. The native line-owner
+suite passed all ten evaluation tests. The Hypercurve library filter
+`derivative` passed 39 tests. On 32-bit WASI the three public
+contact and extrusion fixtures passed all 37 tests, and the selected-fiber
+line derivative passed its domain and output-size checks.
+
+Private Rustdoc built with warnings denied for Hypercurve and HyperBREP.
+All six named items in the tensor contact module have attached prose. The
+three fixture builds cover 66 documented named items in private Rustdoc JSON.
+The compiled harnesses register 14 plane-contact, 12 tensor-image and 11
+parallel-extrusion tests. The optional native export counter was reviewed
+in source. Workspace formatting, warning-denied Clippy for the affected
+libraries and HyperBREP tests, and all 19 audit-script tests passed.
+The ledger now mentions 2,700 of 3,205 tracked Rust paths by
+exact path, leaving 505 without a reference. Exact-path references include
+partial and historical reviews.
+
 ## Next work
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
@@ -57821,12 +57886,15 @@ pairs. Check whether two complete projections covering all three axes suffice
 to certify a whole-domain inverse after the third projection declines.
 Compare tensor overlap endpoints on a proper spatial trim with the plane
 consumer’s clipping and one-sided knot validation. Check apex preimages
-spanning whole spline intervals and contact
-multiplicity when a pullback has a repeated support factor.
+spanning whole spline intervals.
 Trace denied polynomial identity proofs through
 the section-image fallback.
-Check how axis-factor fallback transports the multiplicity
-of a repeated vertical component when using a scalar chord. Follow
+A separate surface/surface probe on the unit square maps
+`(u,v) ↦ (2u,v,(2u−1)²)` and intersects it with z=0. The single
+vertical section has no reported polynomial exponent. Multiplying the
+height by `2v−1` gives four section pieces with the expected exponents
+one and two. Trace the missing exponent across conversion to a scalar
+iso-chord and preserve it through section restriction and reversal. Follow
 resource refusals across the individual fragment attempts in the general
 planar simple-loop orientation fallback.
 Check whether grouped power-of-ten scaling can reduce the measured

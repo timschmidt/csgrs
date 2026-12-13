@@ -1,17 +1,23 @@
+//! Geometry, replay and certainty checks for the public plane-contact integration tests.
+
 use hyperbrep::*;
 use hypercurve::{BezierParameter2, BezierParameterRange2, Curve2, Point2 as Uv, QuadraticBezier2};
 use std::cmp::Ordering;
 
+/// Supplies the original offset-bounded cap used to check solid replay after an edge split.
 #[allow(dead_code)]
 #[path = "parallel_profile_extrusion.rs"]
 pub(crate) mod prior;
 
+/// Build an exact ratio with a nonzero fixture denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Use z = 0 to read the roots of a curve’s homogeneous height numerator.
 fn xy_plane() -> Surface {
     Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
+/// Cut at the specified x coordinate, with y and z as the plane directions.
 fn x_plane(x: Real) -> Surface {
     Surface::plane(
         Point3::new(x, 0.into(), 0.into()),
@@ -20,6 +26,7 @@ fn x_plane(x: Real) -> Surface {
     )
     .unwrap()
 }
+/// Cut at the specified y coordinate, with z and x as the plane directions.
 fn y_plane(y: Real) -> Surface {
     Surface::plane(
         Point3::new(0.into(), y, 0.into()),
@@ -29,6 +36,7 @@ fn y_plane(y: Real) -> Surface {
     .unwrap()
 }
 
+/// Require a nonempty finite list of isolated contacts and replay every parameter on its curve.
 fn points(plane: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     let CurveSurfaceIntersection::Points(points) = plane.intersect_curve(curve).unwrap() else {
         panic!("isolated contacts required");
@@ -45,6 +53,7 @@ fn points(plane: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     points
 }
 
+/// Give the curve the requested homogeneous z coefficients by dividing each control height by its positive weight.
 fn native(coefficients: &[Real], weights: &[Real]) -> Curve3 {
     Curve3::rational_bezier(
         coefficients
@@ -58,10 +67,13 @@ fn native(coefficients: &[Real], weights: &[Real]) -> Curve3 {
     .unwrap()
 }
 
+/// Build a unit-weight cubic with height 2t³−1 and strictly increasing x = 3t.
 fn cubic() -> Curve3 {
     native(&[-1, -1, -1, 1].map(Real::from), &vec![Real::one(); 4])
 }
 
+/// Read the model through archive limits, validate it and compare its serialized bytes.
+/// Native runs optionally save the input JSON under the supplied fixture name.
 fn reload(model: &Model, name: &str) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -80,6 +92,7 @@ fn reload(model: &Model, name: &str) -> Model {
     cold
 }
 
+/// Check the selected root of 2t³−1 for both unit and unequal weights, including its location after reversal and archive validation.
 pub fn cubic_contacts_retain_original_source_and_certify_independent_equations() {
     for (i, weights) in [vec![Real::one(); 4], (1..=4).map(Real::from).collect()]
         .into_iter()
@@ -160,6 +173,7 @@ pub fn cubic_contacts_retain_original_source_and_certify_independent_equations()
     }
 }
 
+/// Check the complete parameter lists for three simple roots, a triple root, endpoint contacts and two visits to the same spatial point.
 pub fn complete_root_sets_keep_repeated_roots_endpoints_and_distinct_visits() {
     // 6(4t-1)(2t-1)(4t-3) has Bernstein coefficients [-18,26,-26,18].
     let curve = native(&[-18, 26, -26, 18].map(Real::from), &vec![Real::one(); 4]);
@@ -233,6 +247,7 @@ pub fn complete_root_sets_keep_repeated_roots_endpoints_and_distinct_visits() {
     );
 }
 
+/// Distinguish empty and contained quintics from the unique selected positive root of 32t⁵−2t−1.
 pub fn high_degree_empty_and_contained_results_are_complete() {
     for coefficients in [vec![Real::one(); 6], vec![Real::zero(); 6]] {
         let curve = native(&coefficients, &vec![Real::one(); 6]);
@@ -259,6 +274,7 @@ pub fn high_degree_empty_and_contained_results_are_complete() {
     assert_eq!(contacts[0].kind, CurveSurfaceContactKind::Simple);
 }
 
+/// Locate a cubic contact in the authored knot interval from two to five and replay its selected NURBS point.
 pub fn nonunit_nurbs_contacts_use_original_curve_parameters() {
     let controls = (0..4)
         .zip([-1, -1, -1, 1])
@@ -307,6 +323,7 @@ pub fn nonunit_nurbs_contacts_use_original_curve_parameters() {
     );
 }
 
+/// Build a linear spline with two on-plane spans and an isolated crossing at knot parameter six.
 fn mixed_nurbs() -> Curve3 {
     Curve3::nurbs(
         1,
@@ -320,6 +337,7 @@ fn mixed_nurbs() -> Curve3 {
     .unwrap()
 }
 
+/// Check both end overlaps and the interior crossing of the nonuniform spline, then check how adjacent coincident spans merge.
 pub fn nurbs_coincidence_keeps_all_ranges_and_isolated_contacts() {
     let curve = mixed_nurbs();
     let CurveSurfaceIntersection::Components(components) =
@@ -375,6 +393,7 @@ pub fn nurbs_coincidence_keeps_all_ranges_and_isolated_contacts() {
     }
 }
 
+/// Preserve a stationary one-sided derivative at a joint and propagate an ambiguous discontinuous knot in either traversal.
 pub fn nurbs_joint_classification_preserves_each_incident_span() {
     let curve = Curve3::nurbs(
         2,
@@ -485,6 +504,7 @@ pub fn nurbs_joint_classification_preserves_each_incident_span() {
     }
 }
 
+/// Take the unit left parallel of a quadratic on the oriented source interval from a to b.
 fn parallel(a: i32, b: i32) -> Curve2 {
     Curve2::try_analytic_parallel(
         QuadraticBezier2::new(
@@ -502,15 +522,18 @@ fn parallel(a: i32, b: i32) -> Curve2 {
     )
     .unwrap()
 }
+/// Embed the UV source in the xy plane with its native affine parameter correspondence.
 fn lift(source: Curve2) -> Curve3 {
     Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
+/// Transform a one-curve model and retrieve its mapped curve with the model’s provenance.
 fn map_curve(curve: &Curve3, transform: &Matrix4) -> Curve3 {
     let mut builder = ModelBuilder::new();
     builder.curve(curve.clone()).unwrap();
     let model = builder.finish().unwrap().transformed(transform).unwrap();
     model.curves().next().unwrap().geometry().clone()
 }
+/// Transform a one-surface model and borrow its mapped definition long enough to clone it.
 fn map_surface(surface: &Surface, transform: &Matrix4) -> Surface {
     let mut builder = ModelBuilder::new();
     builder.surface(surface.clone()).unwrap();
@@ -518,6 +541,7 @@ fn map_surface(surface: &Surface, transform: &Matrix4) -> Surface {
     model.surfaces().next().unwrap().geometry().clone()
 }
 
+/// Use a nonsingular orientation-reversing affine frame with translation and shear.
 fn transform() -> Matrix4 {
     Matrix4::from_row_major([
         (-2).into(),
@@ -539,6 +563,7 @@ fn transform() -> Matrix4 {
     ])
 }
 
+/// Check a restricted and reversed normal parallel in two plane frames, then test its horizontal tangency and a refused nonuniform pcurve map.
 pub fn parallel_plane_contacts_preserve_reversal_frame_and_tangency() {
     let mut original = None;
     for (i, (a, b)) in [(0, 1), (1, 0), (-1, 2), (2, -1)].into_iter().enumerate() {
@@ -702,6 +727,7 @@ pub fn parallel_plane_contacts_preserve_reversal_frame_and_tangency() {
     );
 }
 
+/// Compare both overlap intervals and the isolated crossing before and after trimming a lifted nonuniform spline.
 pub fn planar_nurbs_overlaps_use_authored_spans_before_spatial_transport() {
     let source = Curve2::try_nurbs(
         1,
@@ -761,6 +787,7 @@ pub fn planar_nurbs_overlaps_use_authored_spans_before_spatial_transport() {
     }
 }
 
+/// Translate geometry by exact decimal heights down to 10⁻¹⁰⁰⁰ and distinguish the translated plane from the original.
 pub fn plane_contacts_keep_tiny_exact_separations() {
     for (i, tiny) in ["1e-12", "1e-1000"].into_iter().enumerate() {
         let tiny: Real = tiny.parse().unwrap();
@@ -814,6 +841,7 @@ pub fn plane_contacts_keep_tiny_exact_separations() {
     }
 }
 
+/// Split a shared solid edge at its selected plane contact, replay the uses, then check subsequent Boolean and affine operations.
 pub fn contact_parameters_split_shared_edges_and_replay_solid_operations() {
     let bodies =
         builder::extrude_curve_region(&prior::original_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -889,6 +917,7 @@ pub fn contact_parameters_split_shared_edges_and_replay_solid_operations() {
     }
 }
 
+/// Check a zero-work refusal and the certified result of fresh cubic queries under both predicate policies.
 pub fn plane_contact_policies_exhaustion_and_recovery_preserve_certainty() {
     let denied = OperationContext::strict(WorkBudget::ZERO)
         .evaluate(|| xy_plane().intersect_curve(&cubic()));
@@ -908,6 +937,7 @@ pub fn plane_contact_policies_exhaustion_and_recovery_preserve_certainty() {
     assert_eq!(points(&xy_plane(), &cubic()).len(), 1);
 }
 
+/// Reject a signed-weight pole inside the consumed interval and recover exact results on the finite restriction in both orientations.
 pub fn plane_contacts_reject_poles_before_empty_or_contained_shortcuts() {
     let source = Curve2::from(
         hypercurve::RationalBezier2::try_new(
@@ -994,6 +1024,7 @@ pub fn plane_contacts_reject_poles_before_empty_or_contained_shortcuts() {
     assert_eq!(points(&x_plane(1.into()), &lift(parallel(0, 1))).len(), 1);
 }
 
+/// Distinguish a constant curve from a spline with a constant first span and a separate isolated endpoint.
 pub fn collapsed_planar_spans_keep_parameter_components() {
     let source = Curve2::from(
         hypercurve::RationalBezier2::try_new(vec![Uv::from_values(1, 2); 4], vec![Real::one(); 4])
@@ -1047,6 +1078,7 @@ pub fn collapsed_planar_spans_keep_parameter_components() {
     );
 }
 
+/// Check that opposite-nappe clipping leaves a boundary contact at the apex and the upper generator is contained.
 pub fn finite_cone_boundary_contacts_are_not_claimed_as_equation_roots() {
     let cone = Surface::cone(
         Point3::origin(),

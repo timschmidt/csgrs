@@ -1991,8 +1991,10 @@ impl Curve2 {
     /// with represented unit frames retain this same source-chart convention.
     /// Their represented or shared polynomial-point parameters return exact
     /// coordinate images, including derivative magnitude, without reconstructing
-    /// an angular root. A retained chord with represented endpoints accepts a
-    /// normalized affine parameter in `[0, 1]` or a point-ordered parameter on
+    /// an angular root. Native affine lines also accept retained scalar fibers in
+    /// their unit interval for all derivative orders. A retained chord with
+    /// represented endpoints accepts a normalized affine parameter in `[0, 1]`
+    /// or a point-ordered parameter on
     /// that finite chord. Its first derivative is the directed endpoint difference
     /// and higher derivatives are zero. It checks the parameter even at order zero.
     /// Checked output or workspace reservations that cannot fit report
@@ -2078,6 +2080,10 @@ impl Curve2 {
         self.selected_derivatives_at(parameter, max_order, side, policy)
     }
 
+    /// Evaluate a native derivative in the selected parameter’s chart. For a
+    /// retained scalar on a line, interval membership suffices. Other curves
+    /// select a rational span, preserve the knot side at a span boundary,
+    /// and apply its chart scale at each order.
     fn selected_derivatives_at(
         &self,
         parameter: &CurveParameter2,
@@ -2089,6 +2095,7 @@ impl Curve2 {
         let invalid = |cause| ExactCurveError::invalid(CurveOperation2::Evaluation, family, cause);
         let blocked =
             |reason| ExactCurveError::blocked(CurveOperation2::Evaluation, family, reason);
+        /// Attach the native family and evaluation stage to an undecided span predicate.
         fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResult<T> {
             match value {
                 Classification::Decided(value) => Ok(value),
@@ -2098,6 +2105,20 @@ impl Curve2 {
                     reason,
                 )),
             }
+        }
+        if let Some(CurveGeometry2::Line(line)) = self.geometry()
+            && (parameter.as_selected_fiber().is_some()
+                || parameter.as_recursive_projective().is_some())
+        {
+            if !decided(
+                CurveParameterDomain2::new(self.parameter_domain(), None)
+                    .contains_finite_parameter(parameter, policy)
+                    .map_err(invalid)?,
+                family,
+            )? {
+                return Err(invalid(CurveError::InvalidCurveParameter));
+            }
+            return curve_evaluation::line_derivatives(line, max_order);
         }
         let fragments =
             self.native_bezier_fragments_for_operation(policy, CurveOperation2::Evaluation)?;

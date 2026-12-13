@@ -1,11 +1,13 @@
+//! Exact construction and replay of planar lifts and solids bounded by a quadratic normal parallel.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierParameter2, BezierParameterRange2, Curve2, CurveCertainty, CurvePath2, CurveRegion2,
     CurveRegionLoopRole, FillRule, Point2, PredicatePolicy, QuadraticBezier2, Real,
 };
 
-// Original full parallel-cap diagnostic, including its quadratic straight
-// closing segments. A native-line simplification is not this acceptance input.
+/// Close the reversed unit left parallel of the arch with three straight quadratic
+/// Bézier spans and admit the resulting material loop under nonzero winding.
 pub fn original_parallel_cap() -> CurveRegion2 {
     let parallel = QuadraticBezier2::new(
         Point2::from_values(0, 0),
@@ -46,6 +48,7 @@ pub fn original_parallel_cap() -> CurveRegion2 {
     .unwrap()
 }
 
+/// Extrude the original offset-bounded cap under strict predicates and validate its adjacent wire contacts and archive.
 pub fn original_nonlinear_parallel_cap_extrudes_and_replays() {
     let region = original_parallel_cap();
     let outcome = hypercurve::evaluate_under(PredicatePolicy::STRICT, || {
@@ -92,10 +95,12 @@ pub fn original_nonlinear_parallel_cap_extrudes_and_replays() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
+/// Build an exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require the strict scalar predicate to decide equality.
 fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, STRICT_PREDICATES).value(),
@@ -103,12 +108,14 @@ fn equal(a: &Real, b: &Real) {
     );
 }
 
+/// Check the three represented spatial coordinates independently.
 fn point_equal(a: &Point3, b: &Point3) {
     equal(&a.x, &b.x);
     equal(&a.y, &b.y);
     equal(&a.z, &b.z);
 }
 
+/// Validate a fresh parse of the archive, require deterministic reserialization and optionally save the native fixture JSON.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -119,6 +126,7 @@ fn replay(model: &Model) -> Model {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(directory) = std::env::var_os("HYPERBREP_PLANAR_LIFT_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Next process-local sequence number for optional native JSON exports.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(
@@ -133,6 +141,7 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Restrict the quadratic arch’s unit left normal parallel to the supplied oriented interval.
 fn arch(a: Real, b: Real) -> Curve2 {
     Curve2::try_analytic_parallel(
         QuadraticBezier2::new(
@@ -148,6 +157,7 @@ fn arch(a: Real, b: Real) -> Curve2 {
     .unwrap()
 }
 
+/// Check the oriented source chart, midpoint derivative, inverse and bounds of a planar lift in an oblique frame.
 pub fn planar_images_preserve_exact_frame_and_chart() {
     for (a, b) in [(0, 1), (1, 0), (-1, 2), (2, -1)] {
         let source = arch(a.into(), b.into());
@@ -232,6 +242,7 @@ pub fn planar_images_preserve_exact_frame_and_chart() {
     }
 }
 
+/// Classify membership in the union of model solids, keeping boundary when none contains the point in its interior.
 fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     let mut result = SolidPointLocation::Outside;
     for solid in model.solids() {
@@ -244,6 +255,7 @@ fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     result
 }
 
+/// Check the cap, side and nearby points in the supplied frame, then check both directed uses of every edge.
 fn check_cap(model: &Model, transform: Option<&Matrix4>) {
     let gap: Real = "1e-12".parse().unwrap();
     for (y, z, expected) in [
@@ -270,6 +282,7 @@ fn check_cap(model: &Model, transform: Option<&Matrix4>) {
     }
 }
 
+/// Split a lifted edge and check solid membership and directed edge uses before and after archive validation.
 pub fn parallel_cap_classification_and_edge_split() {
     let bodies =
         builder::extrude_curve_region(&original_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -284,6 +297,7 @@ pub fn parallel_cap_classification_and_edge_split() {
     check_cap(&replay(split.model()), None);
 }
 
+/// Transport the cap through reflection, shear and translation and repeat the same membership and incidence checks after reload.
 pub fn parallel_cap_affine_transform_and_cold_replay() {
     let bodies =
         builder::extrude_curve_region(&original_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -310,6 +324,7 @@ pub fn parallel_cap_affine_transform_and_cold_replay() {
     check_cap(&replay(&transformed), Some(&transform));
 }
 
+/// Cut and reassemble two slabs twice, checking both set differences against the original and reusing empty operands.
 pub fn parallel_cap_repeated_slab_booleans() {
     let region = original_parallel_cap();
     let original = builder::extrude_curve_region(&region, 0.into(), 3.into()).unwrap();
@@ -365,6 +380,7 @@ pub fn parallel_cap_repeated_slab_booleans() {
     );
 }
 
+/// Recover the extrusion distance and the reversed profile parameter, and reject an off-profile point.
 pub fn parallel_extrusion_point_queries() {
     let profile = Curve3::planar_image(
         arch(1.into(), 0.into()),
@@ -393,6 +409,7 @@ pub fn parallel_extrusion_point_queries() {
     assert!(matches!(outside, CurveParameterLocation::None));
 }
 
+/// Exercise the three path extrusion constructors and the planar face constructor in both traversals.
 pub fn authored_parallel_paths_share_admission() {
     let region = original_parallel_cap();
     let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -413,6 +430,7 @@ pub fn authored_parallel_paths_share_admission() {
     }
 }
 
+/// Reject a changed interior with both endpoints preserved, a singular frame, forged source charts and a stale selector.
 pub fn planar_image_archives_reject_forged_interior_and_frames() {
     use serde_json::{Value, json};
     let bodies =
@@ -457,6 +475,7 @@ pub fn planar_image_archives_reject_forged_interior_and_frames() {
     check_cap(&replay(bodies.model()), None);
 }
 
+/// Check nested archive charges, selected endpoint replay, unsupported queries and recovery under a fresh operation scope.
 pub fn planar_image_limits_and_typed_frontiers_recover() {
     use serde_json::json;
     let image = Curve3::planar_image(
@@ -607,6 +626,7 @@ pub fn planar_image_limits_and_typed_frontiers_recover() {
     check_cap(&replay(bodies.model()), None);
 }
 
+/// Preserve a hole and a separate material component after extrusion, and reject self-crossing closure segments.
 pub fn parallel_caps_keep_holes_and_components() {
     let outer = CurvePath2::try_new(
         original_parallel_cap().boundary_loops()[0]
@@ -695,6 +715,7 @@ pub fn parallel_caps_keep_holes_and_components() {
     assert!(builder::extrude_path(&crossing, 0.into(), 3.into()).is_err());
 }
 
+/// Compare six native planar families with their lifted points and check derivative, bounds, subdivision and archive limits.
 pub fn planar_lifts_share_native_source_evaluation() {
     let p = Point2::from_values;
     let sources = vec![

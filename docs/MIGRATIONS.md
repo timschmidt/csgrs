@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep tensor-image contact classification (2026-12-13)
+
+A tensor-image curve crossing a repeated factor or the meeting point of two
+factors can now report `Repeated`. The contact kind refers to the first
+derivative of the original surface equation along the curve. A plane that
+meets the closed tensor chart at just one corner can still give a `Simple`
+contact at a curve endpoint. A curve remaining at that corner can give
+`Contained`, or a closed overlap if only some parameters remain there.
+Consumers matching on contact kind should handle these outcomes when
+recomputing an intersection.
+
+Hypercurve now accepts retained scalar selectors in the unit interval when
+evaluating derivatives of a native line. The first derivative is the directed
+endpoint difference and all higher derivatives are zero. Domain validation
+also applies to requests for zero derivatives.
+
 ## Hyperbrep tensor contacts and represented root recovery (2026-12-13)
 
 A tensor-image overlap with a native cone now includes only the portion on
