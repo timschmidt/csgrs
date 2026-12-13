@@ -25,9 +25,10 @@ impl Real {
 
 /// Conservative representation equality: equal rational scales and matching symbolic bases.
 /// Named bases compare their class parameters; opaque bases compare retained graph
-/// structure. False means this test did not establish equality, not a proof of
-/// distinct mathematical values. Use Real::certified_eq_until for a qualified
-/// semantic decision; this implementation deliberately does not provide Eq.
+/// structure. Independently built three-term dot products match when their exact
+/// weights and coefficient graphs match lane by lane. A failed match leaves
+/// semantic equality open. Use [`Real::certified_eq_until`] for a qualified
+/// semantic decision.
 impl PartialEq for Real {
     /// Compare scales first, then basis identity; do not run numerical refinement.
     fn eq(&self, other: &Self) -> bool {

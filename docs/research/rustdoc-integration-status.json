@@ -550,9 +550,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5d5848e14b306ecf9b23600cbdc2f889455dbad8c4ed948656e631fa11560412",
-      "generated_scope": "Read the release notes, checked the public migration and recovered the source and historical measurement behind the spring-retention account. Distinguished per-target magnitude limits from total graph size, and the measured spring runs from a general storage bound. Checked the integer-rounding entry against both zero-cell bounds, scaled values, observed cancellation and retry.",
+      "generated_scope": "Read the release notes, checked the public migration and recovered the source and historical measurement behind the spring-retention account. Distinguished per-target magnitude limits from total graph size, and the measured spring runs from a general storage bound. Checked the integer-rounding entry against both zero-cell bounds, scaled values, observed cancellation and retry. Verified the structural comparison entry against independent and reimported three-term dot products, including signed weights, changed coefficients and exact subtraction.",
       "review_base_revision": "2609a423d",
-      "reviewed_sha256": "1f38aacb76a90c1d6400b615ce8f0057651d55e4fda219a226fbd43df85859cf"
+      "reviewed_sha256": "d13d8ae15daf9b6d4e266e7608938e3a9badbfb870cd4e89536be00ad4e3d5da"
     },
     {
       "path": "crates/hyperreal/examples/perf_atlas.rs",

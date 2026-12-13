@@ -2,7 +2,8 @@
 //!
 //! Empty and zero-valued operands still have dimensions. Equal-length cases span
 //! the empty, singleton, fixed-width and generic accumulation paths and compare
-//! with an independently specified rational sum.
+//! with an independently specified rational sum. Retained three-term products
+//! also exercise structural equality after reconstruction and native replay.
 
 use hyperreal::{Problem, Rational, Real};
 
@@ -64,4 +65,38 @@ fn dimension_rejection_precedes_scalar_dispatch() {
     let result = with_recording(|| Real::sum_products(&left, &right));
     assert_eq!(result, Err(Problem::DimensionMismatch));
     assert_eq!(snapshot_trace(), before);
+}
+
+/// Independently constructed retained dot products have the same ordered definition.
+/// Changing one weight or symbolic coefficient breaks that structural match.
+/// JSON and CBOR replay must recover the original definition for subtraction.
+#[test]
+fn retained_dot_product_recognizes_independent_and_replayed_operands() {
+    let coefficients = [Real::pi(), Real::e(), Real::from(2).sqrt().unwrap()];
+    let weights = [Real::from(2), Real::from(-3), Real::from(5)];
+    let dot = |c: &[Real; 3], w: &[Real; 3]| Real::active_dot3_refs(c.each_ref(), w.each_ref());
+    let original = dot(&coefficients, &weights);
+    let independent = dot(&coefficients, &weights);
+    assert_eq!(original, independent);
+
+    for i in 0..3 {
+        let mut changed = weights.clone();
+        changed[i] = &changed[i] + Real::one();
+        assert_ne!(original, dot(&coefficients, &changed));
+        let mut changed = coefficients.clone();
+        changed[i] = Real::from(3).sqrt().unwrap();
+        assert_ne!(original, dot(&changed, &weights));
+    }
+
+    #[cfg(feature = "serde")]
+    for replay in [
+        Real::from_json(&original.to_json()).unwrap(),
+        Real::from_bytes(&original.to_bytes()).unwrap(),
+    ] {
+        assert_eq!(original, replay);
+        assert_eq!(
+            (&original - replay).exact_rational_normal_form(),
+            Some(Rational::zero())
+        );
+    }
 }

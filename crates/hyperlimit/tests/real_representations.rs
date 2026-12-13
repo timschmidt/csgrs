@@ -1395,3 +1395,26 @@ fn every_computable_node_and_shared_constant_representation_crosses_predicates()
         );
     }
 }
+
+/// A newly constructed mixed dot product must compare equal to the same
+/// ordered three terms under either policy, with a structural proof receipt.
+#[test]
+fn independent_mixed_dot_products_keep_their_structural_ordering_receipt() {
+    let make = || {
+        Real::active_dot3_refs(
+            [&Real::pi(), &Real::e(), &Real::from(2).sqrt().unwrap()],
+            [&Real::from(2), &Real::from(-3), &Real::from(5)],
+        )
+    };
+    let (left, right) = (make(), make());
+    for policy in [STRICT, APPROX, STRICT] {
+        assert_eq!(
+            compare_reals(&left, &right, policy),
+            PredicateOutcome::decided(
+                Ordering::Equal,
+                hyperlimit::Certainty::Exact,
+                hyperlimit::Escalation::Structural
+            )
+        );
+    }
+}

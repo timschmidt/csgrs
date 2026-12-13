@@ -19,8 +19,9 @@ impl Computable {
     /// handled tags, exact payloads and ordered children, ignoring caches and
     /// wrapper signals. This is a sufficient recognition test on valid graphs,
     /// not value inequality when false: algebraically equivalent forms can differ,
-    /// quantile seeds must match, and independently allocated `LinearCombination3`
-    /// nodes have no matching arm. No domain validity is established here.
+    /// quantile seeds must match, and a three-term linear combination compares
+    /// all rational weights and coefficient graphs in order, including zero-weight
+    /// lanes. Domain admission remains a separate obligation.
     ///
     /// Try at most 64 non-pointer-shortcut comparisons recursively, then restart
     /// with an iterative stack and a set of visited node-identity pairs. The limit
@@ -47,7 +48,7 @@ impl Computable {
                 /// Second pair, required only after the first matches.
                 (&'a Computable, &'a Computable),
             ),
-            /// Three ordered obligations for a Carlson-integral payload.
+            /// Three ordered obligations for a Carlson integral or weighted linear combination.
             Three(
                 /// Corresponding children in their retained payload order.
                 [(&'a Computable, &'a Computable); 3],
@@ -55,7 +56,7 @@ impl Computable {
         }
 
         /// Compare matching tag payloads and emit remaining ordered child obligations.
-        /// Quantile hints participate; LinearCombination3 has no structural arm.
+        /// Quantile hints and the three rational weights participate in payload equality.
         /// This helper performs neither recursion nor a pointer-identity shortcut.
         #[inline(always)]
         fn compare_nodes<'a>(left: &'a Computable, right: &'a Computable) -> NodeComparison<'a> {
@@ -203,6 +204,13 @@ impl Computable {
                         log_axis_ratio: rr,
                     },
                 ) => NodeComparison::Two((l, r), (lr, rr)),
+                (Approximation::LinearCombination3(left), Approximation::LinearCombination3(right))
+                    if left.values == right.values =>
+                {
+                    NodeComparison::Three(std::array::from_fn(|i| {
+                        (&left.coefficients[i], &right.coefficients[i])
+                    }))
+                }
                 (Approximation::EllipticRf(left), Approximation::EllipticRf(right))
                 | (Approximation::EllipticRd(left), Approximation::EllipticRd(right)) => {
                     NodeComparison::Three(std::array::from_fn(|i| (&left[i], &right[i])))

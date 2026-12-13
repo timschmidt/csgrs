@@ -280,3 +280,32 @@ fn tiny_opaque_divisor_replays_and_composes_on_a_coarse_grid() {
         }
     }
 }
+
+/// Checked replay must visit each dot-product coefficient even when its weight
+/// is zero. Its reciprocal of π is admissible, yielding an exact sum of two.
+/// A reciprocal of sqrt(2)² − 2 has no real value.
+#[test]
+fn zero_weight_cannot_admit_an_undefined_dot_product_coefficient() {
+    for i in 0..3 {
+        let mut weights = [q(1, 1), q(1, 1), q(1, 1)];
+        weights[i] = q(0, 1);
+        for (denominator, defined) in [(pi(), true), (hidden_zero(), false)] {
+            let mut coefficients = [leaf(1, 1), leaf(1, 1), leaf(1, 1)];
+            coefficients[i] = node("Inverse", denominator);
+            let graph = node(
+                "LinearCombination3",
+                json!({"coefficients": coefficients, "values": weights}),
+            );
+            for outcome in import_outcomes(&wire(1, &graph)) {
+                if defined {
+                    assert_eq!(
+                        outcome.unwrap().exact_rational_normal_form(),
+                        Some(Rational::from(2))
+                    );
+                } else {
+                    assert_eq!(outcome.map(|_| ()), Err(Problem::ParseError));
+                }
+            }
+        }
+    }
+}

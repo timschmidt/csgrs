@@ -29,6 +29,10 @@
 
 ### Comparison fixes
 
+- Independently built or reimported three-term dot products now compare
+  structurally equal when their rational weights and coefficient graphs match
+  in order. This lets exact subtraction and exponential identities reuse the
+  represented dot product without numerical refinement.
 - Native ordering now checks both operands' root cancellation flags around
   numerical sampling. A stopped sample can no longer reverse a comparison.
   Exact ordering returns `None` when the probe is interrupted. The legacy

@@ -105,9 +105,8 @@ mod exp_relation_tests {
 
     #[test]
     /// Check sqrt(exp(sqrt(2))*exp(sqrt(3))) against exp((sqrt(2)+sqrt(3))/2).
-    /// Also require the zero-proof helper to decline a raw sqrt(-1) operand; that false
-    /// result is not a nonzero or numerical-domain classification. No inverse fixture occurs here.
-    fn products_and_inverse_roots_require_positive_exponential_leaves() {
+    /// A raw sqrt(-1) comparison must decline without assigning a sign.
+    fn product_roots_require_positive_exponential_leaves() {
         let x = Computable::rational(Rational::new(2)).sqrt();
         let y = Computable::rational(Rational::new(3)).sqrt();
         let left = raw(Approximation::Sqrt(raw(Approximation::Multiply(
@@ -120,7 +119,10 @@ mod exp_relation_tests {
             Some(RealSign::Zero)
         );
         let bad = raw(Approximation::Sqrt(Computable::rational(Rational::new(-1))));
-        assert!(!difference(bad, x.exp()).exact_positive_exp_difference_zero());
+        assert_eq!(
+            difference(bad, x.exp()).exact_positive_exp_difference_sign(),
+            None
+        );
     }
 
     #[test]
@@ -245,7 +247,7 @@ mod exp_relation_tests {
     }
 
     #[test]
-    /// Require the zero-proof helper to decline an eighteen-atom sum and 140 nested roots.
+    /// Require an unresolved sign for an eighteen-atom sum and 140 nested roots.
     /// The identities remain mathematically true; these cases cross fixed slot/visit
     /// guards and do not assert typed exhaustion, timing bounds or exact threshold minimality.
     fn structural_limits_fail_closed() {
@@ -258,12 +260,72 @@ mod exp_relation_tests {
             exponent.clone(),
         ))));
         let b = raw(Approximation::PrescaledExp(exponent.shift_right(1)));
-        assert!(!difference(a, b).exact_positive_exp_difference_zero());
+        assert_eq!(difference(a, b).exact_positive_exp_difference_sign(), None);
         let mut nested = raw(Approximation::PrescaledExp(Computable::one()));
         for _ in 0..140 {
             nested = raw(Approximation::Sqrt(nested));
         }
-        assert!(!difference(nested.clone(), nested).exact_positive_exp_difference_zero());
+        assert_eq!(
+            difference(nested.clone(), nested).exact_positive_exp_difference_sign(),
+            None
+        );
+    }
+
+    /// The two operands together consume 128 visits. One extra identity offset
+    /// must decline, and that attempt must leave the original comparison retryable.
+    #[test]
+    fn exponential_relation_shares_the_visit_limit_between_operands() {
+        let mut operand = raw(Approximation::PrescaledExp(Computable::one()));
+        for _ in 0..62 {
+            operand = raw(Approximation::Square(operand));
+        }
+        let exact = difference(operand.clone(), operand.clone());
+        let longer = raw(Approximation::Offset(operand.clone(), 0));
+        assert_eq!(
+            exact.exact_positive_exp_difference_sign(),
+            Some(Sign::NoSign)
+        );
+        assert_eq!(
+            difference(operand, longer).exact_positive_exp_difference_sign(),
+            None
+        );
+        assert_eq!(
+            exact.exact_positive_exp_difference_sign(),
+            Some(Sign::NoSign)
+        );
+    }
+
+    /// A logarithm of pi shares the sixteen live slots with opaque sine atoms.
+    /// For rational exponents, the denominator of 2⁻¹⁰²³ fits 1024 bits exactly.
+    #[test]
+    fn exponential_relation_checks_combined_atom_slots_and_coefficient_width() {
+        let mut sum = Computable::zero();
+        for i in 1..=16 {
+            let atom = raw(Approximation::PrescaledSinRational(
+                Rational::fraction(i, 64).unwrap(),
+            ));
+            sum = raw(Approximation::Add(sum, atom));
+            if i >= 15 {
+                let product = raw(Approximation::Multiply(
+                    raw(Approximation::PrescaledExp(sum.clone())),
+                    Computable::pi(),
+                ));
+                let difference = difference(product.clone(), product);
+                assert_eq!(
+                    difference.exact_positive_exp_difference_sign(),
+                    (i == 15).then_some(Sign::NoSign)
+                );
+                assert!(difference.cached().is_none());
+            }
+        }
+        for bits in [1023, 1024] {
+            let delta = from_q(&BigRational::new(BigInt::one(), BigInt::one() << bits));
+            let value = difference(raw(Approximation::PrescaledExp(delta)), Computable::one());
+            assert_eq!(
+                value.exact_positive_exp_difference_sign(),
+                (bits == 1023).then_some(Sign::Plus)
+            );
+        }
     }
 
     #[cfg(feature = "serde")]

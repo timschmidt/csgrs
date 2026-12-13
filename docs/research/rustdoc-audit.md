@@ -58219,6 +58219,40 @@ cone test and sector benchmark. Workspace formatting and the 19 audit-script
 tests passed. The ledger now references 2,746 of 3,207 tracked Rust paths,
 including partial and historical reviews.
 
+## Retained dot-product identity and exponential proofs (2026-12-13)
+
+At `8b69b9eb1`, two calls to `Real::active_dot3_refs` with coefficients
+π, e and √2 and weights 2, −3 and 5 produced separate instances of the
+same definition. Public structural equality failed. This reproduced the
+earlier primitive-constructor audit finding on the integrated revision.
+
+| Source | Review and qualification |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/primitive_constructors.rs` | Reviewed the structural matcher, its bounded recursive comparison and iterative restart. It now compares the three rational weights and submits all three ordered graph pairs to the existing traversal. This extends recognition to independently constructed or decoded instances, including zero-weight lanes. |
+| `crates/hyperreal/src/computable/node/exp_relation.rs` and `crates/hyperreal/src/computable/node/exp_relation_tests.rs` | Reviewed the native and import grammars, positive logarithm laws, rational remainder, partially consumed limits and fallbacks. The enlarged corpus checks both sides of the shared visit, mixed-atom and rational-width limits. A refused relation must return an unresolved sign. |
+| `crates/hyperreal/src/computable/node/exp_relation_reuse.rs` and `crates/hyperreal/src/computable/node/exp_relation_reuse_tests.rs` | Reviewed weak-key lifetime, pair ordering, replacement, reentrant bypass and thread exit. Exercised both cache lookup orders and iterative comparison through a 96-node first lane. Equal definitions prove √exp(a) = exp(b/2) without filling the inspected numeric caches. Changing the graph in the zero-weight lane breaks structural identity. |
+| `crates/hyperreal/src/computable/node/ring_parameter_atoms.rs` | Traced query-local Jacobi parameter reuse through logarithm peeling, selected quotients, nonzero inverse guards and the borrowed graph scan. The arithmetic guard visits every coefficient. Depth, node and operation charges have different scopes. |
+| `crates/hyperreal/src/real/arithmetic/comparison.rs` and `crates/hyperreal/src/real/arithmetic/structural_helpers.rs` | Checked structural equality, sign and order receipts, open and closed domain boundaries, exact binade ordering, float exponent categories and symbolic dependencies against their consumers. The top normal binade alone cannot certify a finite rounded float. |
+| `crates/hyperreal/tests/product_sum_dimensions.rs`, `crates/hyperreal/tests/serde_opaque_operand_domains.rs` and `crates/hyperlimit/tests/real_representations.rs` | The regressions change each weight and coefficient separately, subtract after JSON and CBOR replay, and admit a reciprocal of π and reject a reciprocal of zero in each zero-weight position under checked import. The admitted row recovers the exact sum two. Hyperlimit returns exact equality at the structural stage through a strict, approximate, strict policy sequence. |
+
+The positive-product proof consumes 128 recursive visits for two equal operands
+with 62 nested squares above each exponential. One extra raw identity offset
+costs the 129th visit. Fifteen opaque sine atoms plus ln(π) occupy all sixteen
+live slots. A sixteenth sine is a distinct seventeenth entry. The denominator
+of 2⁻¹⁰²³ fits the coefficient guard and the denominator of 2⁻¹⁰²⁴ exceeds it.
+These witnesses concern local recognition limits. Graph comparison, arithmetic
+and allocation can do additional work.
+
+Private all-feature Rustdoc reported 121 named items in the exponential form,
+atom cache, primitive constructors, ring parameter atoms, Real comparison and
+structural helpers. All 120 authored items had attached prose. The remaining
+item was the derived equality method on the positive logarithm atom.
+Private HTML Rustdoc passed with warnings denied with all features and again
+without defaults. The 21 exponential-relation tests, 17 native dot-product
+and certificate replay tests, and 11 Hyperlimit integration tests passed.
+On 32-bit WASI, the four product-sum tests, eight checked domain tests and
+the downstream structural receipt passed.
+
 ## Next work
 
 Trace replay of branches spanning multiple knot cells, and root enclosures

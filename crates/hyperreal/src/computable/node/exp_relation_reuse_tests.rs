@@ -167,6 +167,36 @@ mod exp_relation_reuse_tests {
         reset();
     }
 
+    /// Recover sqrt(exp(a)) = exp(b/2) when a and b have independently allocated
+    /// three-term definitions. The deep first lane forces iterative comparison.
+    /// A different graph in the zero-weight lane still changes structural identity.
+    #[test]
+    fn exponential_relation_reuses_all_lanes_of_a_retained_dot_product() {
+        let form = |middle| {
+            Computable::linear_combination3(
+                [atom(0, 96), middle, Computable::ln2()],
+                [Rational::from(3), Rational::zero(), Rational::from(-2)],
+            )
+        };
+        let a = form(Computable::pi());
+        let b = form(Computable::pi());
+        let different = form(Computable::e());
+        assert!(!exp_atom_structural_eq(&a, &different));
+        assert!(exp_atom_structural_eq(&a, &b));
+        assert!(exp_atom_structural_eq(&b, &a));
+        let root = raw(Approximation::Sqrt(raw(Approximation::PrescaledExp(
+            a.clone(),
+        ))));
+        let half = raw(Approximation::PrescaledExp(b.clone().shift_right(1)));
+        let difference = raw(Approximation::Add(root, raw(Approximation::Negate(half))));
+        assert_eq!(
+            difference.exact_positive_exp_difference_sign(),
+            Some(Sign::NoSign)
+        );
+        assert_eq!(difference.sign_until(0), Some(RealSign::Zero));
+        assert!(a.cached().is_none() && b.cached().is_none() && difference.cached().is_none());
+    }
+
     #[test]
     /// Exercise three dyadic widths, three signed numerators and three fresh repetitions with depth-128 atoms.
     /// Require zero/sign certificates inside the coefficient guard and decline for
