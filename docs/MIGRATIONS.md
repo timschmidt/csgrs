@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts numeric import diagnostics (2026-12-13)
+
+Handle `ImportIssueKind::Numeric(problem)` when matching import issues.
+When Hyperreal fails to parse a field, the importer retains its `Problem` in
+`rejected_fields` with the original field path. For example, `3/b` gives
+`BadFraction` and `3/0` gives `DivideByZero`. Source-format checks such as
+the ban on underscore separators still produce `Rejected`. An exact scientific
+literal can enter the handoff even when its power of ten needs lazy storage.
+A pin with one supplied voltage endpoint now records that field's parse outcome
+alongside the requirement to review the missing endpoint.
+
 ## Hyperparts physics handoff readiness (2026-12-13)
 
 After editing a supplied physical property handle, retain its nonempty owner,

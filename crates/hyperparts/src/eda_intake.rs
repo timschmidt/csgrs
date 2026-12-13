@@ -1117,8 +1117,9 @@ fn parse_exact_field(
     parse_exact_value(field_path, value, NumericDomain::Scalar, issues)
 }
 
-/// Parse one present source string, distinguishing an empty value from an invalid
-/// numeric token and recording the field path for each outcome.
+/// Attribute an empty field, a source-format rejection or a Hyperreal parse failure
+/// to its field path. Preserve the scalar cause when exact parsing fails. A
+/// scientific literal that Hyperreal retains as a lazy exact power is admissible.
 fn parse_exact_value(
     field_path: &str,
     value: &str,
@@ -1159,11 +1160,12 @@ fn parse_exact_value(
             issues.parsed(field_path, "numeric field parsed as exact Real");
             ParsedExactField::Exact(value)
         }
-        Err(_) => {
-            issues.reject(
-                field_path,
-                "numeric field could not be parsed as exact Real",
-            );
+        Err(problem) => {
+            issues.rejected_fields.push(ImportIssue {
+                field: field_path.into(),
+                kind: ImportIssueKind::Numeric(problem),
+                detail: format!("exact scalar parser returned {problem}"),
+            });
             ParsedExactField::Rejected
         }
     }
@@ -1244,23 +1246,21 @@ fn parse_pin_voltage(
     pin: &EdaPackagePin,
     issues: &mut ImportIssueBuilder,
 ) -> Option<VoltageEnvelope> {
-    match (&pin.voltage_min, &pin.voltage_max) {
-        (Some(min), Some(max)) => {
-            let min = parse_exact_value(
-                &format!("{path}/voltage_min"),
-                min,
+    let mut parse_bound = |bound: &Option<String>, label: &str| {
+        bound.as_deref().map(|text| {
+            parse_exact_value(
+                &format!("{path}/{label}"),
+                text,
                 NumericDomain::Scalar,
                 issues,
-            );
-            let max = parse_exact_value(
-                &format!("{path}/voltage_max"),
-                max,
-                NumericDomain::Scalar,
-                issues,
-            );
-            let (ParsedExactField::Exact(min), ParsedExactField::Exact(max)) = (min, max) else {
-                return None;
-            };
+            )
+        })
+    };
+    match (
+        parse_bound(&pin.voltage_min, "voltage_min"),
+        parse_bound(&pin.voltage_max, "voltage_max"),
+    ) {
+        (Some(ParsedExactField::Exact(min)), Some(ParsedExactField::Exact(max))) => {
             match VoltageEnvelope::new(min, max) {
                 Ok(voltage) => Some(voltage),
                 Err(_) => {
@@ -1272,11 +1272,11 @@ fn parse_pin_voltage(
                 }
             }
         }
-        (None, None) => None,
-        _ => {
+        (Some(_), None) | (None, Some(_)) => {
             issues.review(path, "pin supplied only one voltage bound");
             None
         }
+        _ => None,
     }
 }
 

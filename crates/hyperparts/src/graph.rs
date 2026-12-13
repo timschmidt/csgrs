@@ -61,8 +61,15 @@ pub enum ImportTargetKind {
 pub enum ImportIssueKind {
     /// Parsed and accepted field.
     Parsed,
-    /// Rejected field.
+    /// Field rejected by a source-format or metadata rule.
     Rejected,
+    /// The exact scalar parser could not produce a value for this field.
+    /// Inspect the cause to distinguish malformed syntax, a zero denominator
+    /// and a resource refusal.
+    Numeric(
+        /// Original failure returned by Hyperreal for the supplied token.
+        hyperreal::Problem,
+    ),
     /// Lossy conversion.
     LossyConversion,
     /// Stale source or cache.
@@ -101,7 +108,8 @@ pub struct ImportReport {
     pub unknown_field_count: usize,
     /// Parsed source fields.
     pub parsed_assertions: Vec<ImportIssue>,
-    /// Rejected source fields.
+    /// Fields excluded from the import, including scalar parse failures.
+    /// A numeric resource refusal qualifies the attempt to read the field.
     pub rejected_fields: Vec<ImportIssue>,
     /// Lossy conversions kept explicit.
     pub lossy_conversions: Vec<ImportIssue>,

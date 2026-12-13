@@ -191,6 +191,8 @@ persist records without discarding source evidence.
 
 - `EdaExactField` carries the original source text into intake. The importer validates
   numeric tokens and places accepted `hyperreal::Real` values in the handoff.
+  When that parser fails, the field entry in `ImportReport::rejected_fields`
+  carries `ImportIssueKind::Numeric` with the original Hyperreal cause.
   In a compact footprint expression, `pitch=1e-3mm` gives an exact coefficient
   of 1/1000 and unit `mm`. Whitespace can separate an ambiguous unit suffix.
 - `EdaAuthoringBundle` accepts Circuit-JSON-like source records, footprint

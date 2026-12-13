@@ -58496,11 +58496,36 @@ All-feature private JSON found attached docs on 941/941 library declarations,
 including 89/89 in assertion and 56/56 in physics. The ledger now references
 2,774 of 3,207 tracked Rust paths across the repository, including partial reviews.
 
+## Hyperparts scalar import diagnostics (2026-12-13)
+
+On `20e139307`, circuit input `3/b` and route spacing `3/0` produced the
+same issue kind and message. Under P6 and P19 the importer in
+`crates/hyperparts/src/eda_intake.rs` now retains Hyperreal's final
+`Problem` with the field path in `crates/hyperparts/src/graph.rs`.
+A second regression showed that a pin with only one endpoint skipped parsing
+altogether. Both endpoints are now audited when supplied. A missing endpoint
+still requires review and the terminal still lacks a voltage envelope.
+
+The public tests in `crates/hyperparts/tests/part_graph.rs` distinguish
+BadInteger, BadDecimal, BadFraction and DivideByZero across pins,
+footprints, circuits and routes. Circuit and route evidence identifies the
+failed field and reason. Source-format rejections retain their own category.
+A signed scientific token with exponent −10²⁰ exhausts the rational expansion
+allowance. Real retains a lazy negative scalar and the handoff accepts it.
+This exercises recovery. The importer wraps any final scalar failure directly.
+No final allocator failure was induced.
+
+All 40 public graph tests and three library tests passed on native and WASI.
+Native dispatch, README, examples and doctest checks passed. All-target
+Hyperparts Clippy and warning-denied private HTML under both feature settings
+passed. The all-feature library JSON recorded docs on all 943 declarations.
+Three EDA resource sweeps completed, and the fuzz executable replayed
+49 fixed input pairs covering both pin-bound token selectors.
+
 ## Next work
 
-Trace numeric parse resource failures into field diagnostics, including the
-scientific parser's exact lazy fallback and the difference between malformed
-tokens and division by zero.
+Trace interval-order diagnostics at package admission when both tokens parse
+but the strict comparison cannot decide.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.

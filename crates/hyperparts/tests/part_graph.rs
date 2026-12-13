@@ -1308,6 +1308,85 @@ fn handoff_readiness_rechecks_current_records() {
     check("audit unknown", |r| r.import_report.unknown_field_count = 1);
 }
 
+/// A malformed fraction and division by zero must remain distinguishable after import.
+#[test]
+fn eda_numeric_failures_retain_the_scalar_cause() {
+    let mut bundle = exact_board_bundle();
+    bundle.circuit_records[0].exact_fields[0].value = Some("3/b".into());
+    bundle.routes[0].exact_grid = Some("3/0".into());
+    bundle.package.as_mut().unwrap().pins[0].voltage_min = Some("x".into());
+    bundle.footprint.as_mut().unwrap().expression = "soic:pitch=1..3mm".into();
+    let result = import_eda_authoring_bundle(bundle);
+    let rejected = &result.import_report.rejected_fields;
+    let issue = |field| rejected.iter().find(|i| i.field == field).unwrap();
+    for (field, cause) in [
+        ("circuit/R1/resistance", hyperreal::Problem::BadFraction),
+        (
+            "routes/route:vcc/exact_grid",
+            hyperreal::Problem::DivideByZero,
+        ),
+        (
+            "package/pins/vcc/voltage_min",
+            hyperreal::Problem::BadInteger,
+        ),
+        ("footprint/pitch", hyperreal::Problem::BadDecimal),
+    ] {
+        assert_eq!(issue(field).kind, ImportIssueKind::Numeric(cause));
+    }
+    assert_eq!(rejected.len(), 4);
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    assert!(!result.is_exact_ready());
+    assert_eq!(result.import_report.unknown_field_count, 0);
+    assert_eq!(result.graph.import_reports()[0].rejected_fields, *rejected);
+    let residual = &result.circuit_handoffs[0];
+    let path = &result.route_handoffs[0];
+    assert!(residual.exact_parameters.is_empty());
+    assert!(path.exact_grid.is_none());
+    assert_eq!(residual.status, EdaHandoffStatus::NeedsReview);
+    assert_eq!(path.status, EdaHandoffStatus::NeedsReview);
+    for (issue, evidence, cause) in [
+        (
+            issue("circuit/R1/resistance"),
+            &residual.evidence,
+            "BadFraction",
+        ),
+        (
+            issue("routes/route:vcc/exact_grid"),
+            &path.evidence,
+            "DivideByZero",
+        ),
+    ] {
+        assert!(
+            evidence
+                .facts
+                .iter()
+                .any(|fact| fact.contains(&issue.field) && fact.contains(cause))
+        );
+    }
+}
+
+/// A refusal to expand a scientific literal as a rational can still yield an exact residual.
+#[test]
+fn eda_numeric_import_accepts_lazy_scientific_parameters() {
+    let text = "-1e-100000000000000000000";
+    assert_eq!(
+        text.parse::<hyperreal::Rational>(),
+        Err(hyperreal::Problem::Exhausted)
+    );
+    let mut bundle = exact_board_bundle();
+    bundle.circuit_records[0].exact_fields[0].value = Some(text.into());
+    let result = import_eda_authoring_bundle(bundle);
+    assert!(result.is_exact_ready());
+    let parameters = &result.circuit_handoffs[0].exact_parameters;
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].field, "resistance");
+    assert!(parameters[0].value.exact_rational_ref().is_none());
+    assert_eq!(
+        parameters[0].value.structural_facts().sign,
+        Some(hyperreal::RealSign::Negative)
+    );
+}
+
 /// A tiny positive grid remains exact. Omission leaves the original route geometry classification inspectable.
 #[test]
 fn positive_and_omitted_route_grids_preserve_geometry_evidence() {
@@ -1630,6 +1709,7 @@ fn rejected_field_qualifies_only_its_circuit_handoff() {
     assert_eq!(result.import_report.rejected_fields.len(), 1);
     let issue = &result.import_report.rejected_fields[0];
     assert_eq!(issue.field, "circuit/R1/tolerance");
+    assert_eq!(issue.kind, ImportIssueKind::Rejected);
     let partial = &result.circuit_handoffs[0];
     assert_eq!(partial.status, EdaHandoffStatus::NeedsReview);
     assert!(
@@ -1676,6 +1756,53 @@ fn package_bundle(
         routes: Vec::new(),
         fabrication: Vec::new(),
     }
+}
+
+/// An absent peer endpoint leaves a pin unrated while the supplied endpoint still receives its own diagnostic.
+#[test]
+fn lone_voltage_bound_keeps_its_numeric_diagnostic() {
+    for (min, max, field) in [
+        (Some("1/0"), None, "voltage_min"),
+        (None, Some("1/0"), "voltage_max"),
+    ] {
+        let bundle = package_bundle(Some(1), min, max);
+        let result = import_eda_authoring_bundle(bundle.clone());
+        assert!(
+            result
+                .import_report
+                .rejected_fields
+                .iter()
+                .any(|issue| issue.field == format!("package/pins/vcc/{field}")
+                    && issue.kind == ImportIssueKind::Numeric(hyperreal::Problem::DivideByZero))
+        );
+        assert!(
+            result
+                .import_report
+                .review_requirements
+                .iter()
+                .any(|i| i.field == "package/pins/vcc")
+        );
+        let pin = result
+            .graph
+            .family(&bundle.part)
+            .unwrap()
+            .variant(&bundle.variant)
+            .unwrap()
+            .terminal(&terminal("vcc"))
+            .unwrap();
+        assert!(pin.voltage().is_none());
+        assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    }
+    let result = import_eda_authoring_bundle(package_bundle(Some(1), None, Some("3/2")));
+    assert!(result.import_report.rejected_fields.is_empty());
+    assert!(
+        result
+            .import_report
+            .parsed_assertions
+            .iter()
+            .any(|i| i.field == "package/pins/vcc/voltage_max")
+    );
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
 }
 
 /// Import a source role opposite an ordinary digital signal and classify both connection directions.
