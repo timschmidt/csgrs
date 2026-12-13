@@ -1,3 +1,5 @@
+//! Deterministic, locally constructed PCB routing cases shared by the integration test and timing harness.
+
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, BoardSide, Circuit, CircuitId, CircuitInstance,
     CircuitInstanceId, ComponentId, DeviceModel, DeviceModelId, DeviceModelKind, DevicePin,
@@ -9,23 +11,35 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// External autorouting corpus referenced by the harness.
 pub const TSCIRCUIT_DATASET_SOURCE: &str = "https://github.com/tscircuit/autorouting";
+/// External router referenced by the harness.
 pub const TSCIRCUIT_ROUTER_SOURCE: &str = "https://github.com/tscircuit/tscircuit-autorouter";
 
+/// A complete circuit and placement together with the expected route count and expansion ceiling.
 pub struct RoutingCorpusCase {
+    /// Stable label for this board in benchmark output and test failures.
     pub name: &'static str,
+    /// Human-readable description of layer usage and routing topology.
     pub category: &'static str,
+    /// One named net and two single-pin devices per source/sink pair.
     pub circuit: Circuit,
+    /// Rectangular substrate, front-layer circular pads and conductor stackup for those devices.
     pub layout: PcbLayout,
+    /// Search geometry, iteration cap and per-connection expansion allowance.
     pub policy: NegotiatedRoutePolicy,
+    /// Number of independent two-terminal nets that must all be selected.
     pub expected_nets: usize,
+    /// Upper bound on the complete run’s reported search expansions.
     pub maximum_expanded_states: usize,
 }
 
+/// Make an exact integer terminal or board corner.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Place one source and one sink per coordinate pair on an otherwise empty board with the requested conductor count.
 fn terminal_case(
     name: &'static str,
     category: &'static str,
@@ -153,6 +167,7 @@ fn terminal_case(
     }
 }
 
+/// Return the twelve parallel traces, two groups of crossings and three bounded any-angle connections as separate boards.
 pub fn cases() -> Vec<RoutingCorpusCase> {
     let parallel_pairs = (0..12)
         .map(|index| {

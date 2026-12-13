@@ -65,7 +65,7 @@ pub struct RoutingProblem {
     pub terminals: Vec<RoutingTerminal>,
     /// Existing/fixed copper routes supplied as exact obstacles or seeds.
     pub existing: SpecctraRoute,
-    /// Circuit-owned via semantics retained beside the geometry-only router carrier.
+    /// Circuit-owned via semantics in authored order followed by the derived stitching sites.
     pub existing_vias: Vec<PcbVia>,
     /// Exact net-class width/clearance policy that was fully specified.
     pub rules: Vec<SpecctraRouteRuleRecord>,
@@ -183,6 +183,11 @@ pub struct RoutingQualityReport {
 /// Structural failure at the circuit/layout/hyperpath boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingAdapterError {
+    /// Stitching resources were denied before the complete via inventory was available.
+    Stitching(
+        /// Original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Circuit structure must validate before terminal lowering.
     InvalidCircuit,
     /// PCB structure must validate before terminal lowering.
@@ -206,6 +211,7 @@ pub enum RoutingAdapterError {
 impl std::fmt::Display for RoutingAdapterError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidCircuit => formatter.write_str("circuit is invalid for routing"),
             Self::InvalidLayout => formatter.write_str("layout is invalid for routing"),
             Self::MissingNetAlias(net) => {
@@ -237,7 +243,15 @@ impl std::fmt::Display for RoutingAdapterError {
     }
 }
 
-impl std::error::Error for RoutingAdapterError {}
+impl std::error::Error for RoutingAdapterError {
+    /// Expose the stitching failure that prevented publication.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Stitching(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl RoutingProblemReport {
     /// Builds a complete board-level routing handoff from validated source models.
@@ -286,7 +300,9 @@ impl RoutingProblemReport {
             arcs.extend(lowered.arcs().iter().cloned());
             beziers.extend(lowered.beziers().iter().cloned());
         }
-        let stitching = layout.realize_stitching_vias();
+        let stitching = layout
+            .realize_stitching_vias()
+            .map_err(RoutingAdapterError::Stitching)?;
         let mut vias = Vec::<PcbViaStack>::new();
         for via in layout.vias.iter().chain(&stitching.vias) {
             let net = aliases

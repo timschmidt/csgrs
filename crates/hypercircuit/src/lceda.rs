@@ -154,6 +154,11 @@ pub struct LcedaProExportReport {
 /// Failure before a structurally meaningful project can be produced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LcedaExportError {
+    /// Stitching resources were denied before the complete via inventory was available.
+    Stitching(
+        /// Original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Circuit, schematic, or PCB validation failed.
     InvalidDesign,
     /// Decimal precision must be nonzero and bounded.
@@ -169,6 +174,7 @@ pub enum LcedaExportError {
 impl Display for LcedaExportError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidDesign => formatter.write_str("cannot export an invalid LCEDA design"),
             Self::InvalidOptions => formatter.write_str("invalid LCEDA export options"),
             Self::NonFiniteScalar(field) => {
@@ -180,7 +186,15 @@ impl Display for LcedaExportError {
     }
 }
 
-impl std::error::Error for LcedaExportError {}
+impl std::error::Error for LcedaExportError {
+    /// Expose the stitching failure that prevented publication.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Stitching(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// One finite LCEDA token restored to an exact source-unit scalar.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1744,7 +1758,9 @@ impl Emitter {
                 );
             }
         }
-        let stitching = board.realize_stitching_vias();
+        let stitching = board
+            .realize_stitching_vias()
+            .map_err(LcedaExportError::Stitching)?;
         for via in board.vias.iter().chain(&stitching.vias) {
             let authored = board.vias.iter().any(|candidate| candidate.id == via.id);
             let prefix = format!("pcb.via.{}", via.id.as_str());
@@ -1865,12 +1881,16 @@ impl Emitter {
                         &format!("{prefix}.stitching.drill_diameter"),
                         &policy.drill_diameter,
                     )?;
-                    json!({
+                    let mut record = json!({
                         "pitch":number(&pitch),"edgeClearance":number(&clearance),
                         "startLayer":policy.start_layer.0,"endLayer":policy.end_layer.0,
                         "landDiameter":number(&land),"drillDiameter":number(&drill),
                         "maximumVias":policy.maximum_vias
-                    })
+                    });
+                    if let Some(limit) = policy.maximum_candidates {
+                        record["maximumCandidates"] = json!(limit);
+                    }
+                    record
                 }
                 None => Value::Null,
             };

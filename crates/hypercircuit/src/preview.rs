@@ -164,7 +164,15 @@ impl Display for NegotiatedRouteSvgError {
     }
 }
 
-impl std::error::Error for NegotiatedRouteSvgError {}
+impl std::error::Error for NegotiatedRouteSvgError {
+    /// Expose the PCB rendering failure for a retained pass.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Pcb(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl From<PcbSvgError> for NegotiatedRouteSvgError {
     fn from(error: PcbSvgError) -> Self {
@@ -175,6 +183,11 @@ impl From<PcbSvgError> for NegotiatedRouteSvgError {
 /// Failure to produce a faithful finite PCB review artifact.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PcbSvgError {
+    /// Stitching resources were denied before the complete via inventory was available.
+    Stitching(
+        /// Original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Circuit or PCB structural validation failed.
     InvalidLayout,
     /// An exact scalar had no finite display projection.
@@ -186,6 +199,7 @@ pub enum PcbSvgError {
 impl Display for PcbSvgError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidLayout => formatter.write_str("cannot render an invalid PCB layout"),
             Self::NonFinite(field) => write!(formatter, "non-finite PCB field: {field}"),
             Self::Empty => formatter.write_str("PCB layout has no renderable exterior"),
@@ -193,7 +207,15 @@ impl Display for PcbSvgError {
     }
 }
 
-impl std::error::Error for PcbSvgError {}
+impl std::error::Error for PcbSvgError {
+    /// Expose the stitching failure that prevented publication.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Stitching(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl NegotiatedRouteReport {
     /// Renders every retained routing pass into a self-contained interactive viewer.
@@ -661,7 +683,9 @@ impl PcbLayout {
                 .collect::<Result<Vec<_>, PcbSvgError>>()?;
             routes.push((route, width, segments));
         }
-        let stitching = self.realize_stitching_vias();
+        let stitching = self
+            .realize_stitching_vias()
+            .map_err(PcbSvgError::Stitching)?;
         let mut vias = Vec::new();
         for via in self.vias.iter().chain(&stitching.vias).filter(|via| {
             options

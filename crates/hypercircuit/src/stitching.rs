@@ -1,6 +1,7 @@
 //! Deterministic realization of retained copper-zone stitching-via intent.
 
 use crate::predicate::RealPredicateExt as _;
+use hypersolve::work_budget::{self, BudgetExceeded};
 use std::cmp::Ordering;
 
 use hypercurve::{Classification, UncertaintyReason};
@@ -51,6 +52,53 @@ impl CopperZoneStitchingPolicy {
         }
         Some(true)
     }
+}
+
+/// A resource denial that discards every generated via and all partial traversal evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ZoneStitchingError {
+    /// The next center would exceed this zone's configured candidate count.
+    CandidateLimit {
+        /// Authored zone whose traversal requested another site.
+        zone: ZoneId,
+        /// Number of sites already examined, equal to the configured limit.
+        limit: usize,
+    },
+    /// A shared solver scope denied work or observed cancellation.
+    WorkDenied(
+        /// Original resource, usage and denied request.
+        BudgetExceeded,
+    ),
+}
+
+impl std::fmt::Display for ZoneStitchingError {
+    /// Describe the exhausted candidate limit or preserve the solver's resource diagnostic.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CandidateLimit { zone, limit } => write!(
+                f,
+                "zone {} needs another stitching candidate after {limit} sites",
+                zone.as_str()
+            ),
+            Self::WorkDenied(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ZoneStitchingError {
+    /// Expose the original solver denial when one stopped the grid.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(source) => Some(source),
+            Self::CandidateLimit { .. } => None,
+        }
+    }
+}
+
+/// Poll the ambient scope without charging an algebraic promotion or refinement for a grid site.
+fn check_stitching_work() -> Result<(), ZoneStitchingError> {
+    work_budget::consume(work_budget::WorkKind::Cancellation, 0)
+        .map_err(ZoneStitchingError::WorkDenied)
 }
 
 /// Why grid admission or traversal stopped before the next center could be tested.
@@ -176,20 +224,19 @@ impl PcbLayout {
     /// Candidate failures can leave a partial grid. Inspect the evidence
     /// before using those vias as a completed realization.
     ///
-    /// The maximum-via count bounds accepted output. Rejected points can
-    /// still require visiting every remaining center in the zone's bounding box.
+    /// The maximum-via count bounds accepted output. The optional per-zone
+    /// candidate limit counts each examined center. A resource denial, including
+    /// cancellation from an enclosing solver scope, discards the entire report.
     ///
     /// Grid origins are derived from each zone's exact lower bound plus the
     /// authored land-radius/edge inset. Candidate order and ids are therefore
     /// stable under unrelated board edits.
-    pub fn realize_stitching_vias(&self) -> ZoneStitchingReport {
+    pub fn realize_stitching_vias(&self) -> Result<ZoneStitchingReport, ZoneStitchingError> {
+        check_stitching_work()?;
         let mut report = ZoneStitchingReport::default();
-        if self.zones.iter().all(|zone| zone.stitching.is_none()) {
-            return report;
-        }
-        let mut occupied = self.vias.clone();
-        let board_boundary = self.outline.boundary_geometry(PredicatePolicy::STRICT);
+        let board_boundary = std::cell::OnceCell::new();
         for zone in &self.zones {
+            check_stitching_work()?;
             let Some(policy) = &zone.stitching else {
                 continue;
             };
@@ -221,7 +268,9 @@ impl PcbLayout {
                 report.evidence.push(evidence);
                 continue;
             }
-            let board_boundary = match &board_boundary {
+            let board_boundary = match board_boundary
+                .get_or_init(|| self.outline.boundary_geometry(PredicatePolicy::STRICT))
+            {
                 Ok(board) => board,
                 Err(source) => {
                     report.first_board_failure.get_or_insert_with(|| {
@@ -245,6 +294,7 @@ impl PcbLayout {
             let mut y = min.y + inset.clone();
             let mut row = 0_usize;
             'rows: loop {
+                check_stitching_work()?;
                 match y.predicate_cmp(&max_y) {
                     Some(Ordering::Greater) => break,
                     Some(Ordering::Less | Ordering::Equal) => {}
@@ -256,7 +306,10 @@ impl PcbLayout {
                 let mut x = min.x.clone() + inset.clone();
                 let mut column = 0_usize;
                 loop {
+                    check_stitching_work()?;
                     match x.predicate_cmp(&max_x) {
+                        // The first column is identical on every row.
+                        Some(Ordering::Greater) if column == 0 => break 'rows,
                         Some(Ordering::Greater) => break,
                         Some(Ordering::Less | Ordering::Equal) => {}
                         None => {
@@ -268,6 +321,13 @@ impl PcbLayout {
                         evidence.truncated = true;
                         break 'rows;
                     }
+                    if policy.maximum_candidates == Some(evidence.candidates) {
+                        check_stitching_work()?;
+                        return Err(ZoneStitchingError::CandidateLimit {
+                            zone: zone.id.clone(),
+                            limit: evidence.candidates,
+                        });
+                    }
                     evidence.candidates += 1;
                     let center = Point2::new(x.clone(), y.clone());
                     match candidate_status(
@@ -277,13 +337,13 @@ impl PcbLayout {
                         &center,
                         &inset,
                         &half_land,
-                        &occupied,
+                        &report.vias,
                     ) {
                         CandidateStatus::Accept => {
                             let id =
                                 ViaId::new(format!("{}-stitch-{row}-{column}", zone.id.as_str()))
                                     .expect("generated stitching via id is nonempty");
-                            if occupied.iter().any(|via| via.id == id) {
+                            if self.vias.iter().chain(&report.vias).any(|via| via.id == id) {
                                 evidence.rejected.id_collision += 1;
                             } else {
                                 let via = PcbVia {
@@ -297,7 +357,6 @@ impl PcbLayout {
                                     plating: Plating::Plated,
                                     mask: policy.mask.clone(),
                                 };
-                                occupied.push(via.clone());
                                 report.vias.push(via);
                                 evidence.accepted += 1;
                             }
@@ -338,16 +397,18 @@ impl PcbLayout {
             }
             report.evidence.push(evidence);
         }
-        report
+        check_stitching_work()?;
+        Ok(report)
     }
 
     /// Returns authored vias followed by deterministic zone-derived vias.
-    pub fn resolved_vias(&self) -> ZoneStitchingReport {
-        let mut report = self.realize_stitching_vias();
+    pub fn resolved_vias(&self) -> Result<ZoneStitchingReport, ZoneStitchingError> {
+        let mut report = self.realize_stitching_vias()?;
         let mut vias = self.vias.clone();
         vias.append(&mut report.vias);
         report.vias = vias;
-        report
+        check_stitching_work()?;
+        Ok(report)
     }
 }
 
@@ -385,7 +446,7 @@ fn candidate_status(
     center: &Point2,
     boundary_radius: &Real,
     land_radius: &Real,
-    occupied: &[PcbVia],
+    generated: &[PcbVia],
 ) -> CandidateStatus {
     match circle_within_polygon(&zone.boundary, center, boundary_radius) {
         Some(true) => {}
@@ -399,6 +460,9 @@ fn candidate_status(
         Err(source) => return CandidateStatus::BoardError(source),
     }
     for keepout in &layout.keepouts {
+        if work_budget::exhaustion().is_some() {
+            return CandidateStatus::Indeterminate;
+        }
         if !matches!(keepout.scope, KeepoutScope::All | KeepoutScope::Vias) {
             continue;
         }
@@ -409,7 +473,10 @@ fn candidate_status(
         }
     }
     let edge_clearance = boundary_radius.clone() - land_radius.clone();
-    for via in occupied {
+    for via in layout.vias.iter().chain(generated) {
+        if work_budget::exhaustion().is_some() {
+            return CandidateStatus::Indeterminate;
+        }
         let other_radius =
             (via.land_diameter.clone() / Real::from(2)).expect("division by nonzero exact integer");
         let required = land_radius.clone() + other_radius + edge_clearance.clone();
@@ -430,6 +497,9 @@ fn polygon_bounds(points: &[Point2]) -> Option<(Point2, Point2)> {
     let mut min = first.clone();
     let mut max = first;
     for point in points.iter().skip(1) {
+        if work_budget::exhaustion().is_some() {
+            return None;
+        }
         if point.x.predicate_cmp(&min.x)? == Ordering::Less {
             min.x = point.x.clone();
         }
@@ -470,6 +540,9 @@ fn circle_disjoint_from_polygon(points: &[Point2], center: &Point2, radius: &Rea
 fn polygon_edges_clear(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
     let required_squared = radius.clone() * radius.clone();
     for index in 0..points.len() {
+        if work_budget::exhaustion().is_some() {
+            return None;
+        }
         let distance = point_segment_distance_squared(
             center,
             &points[index],

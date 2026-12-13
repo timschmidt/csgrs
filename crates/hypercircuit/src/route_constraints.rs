@@ -174,6 +174,11 @@ pub enum PhaseTuningObstacle {
 /// Audited reason an atomic phase-tuning request was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningIssue {
+    /// Via obstacles could not be realized within the available resources.
+    Stitching(
+        /// Original grid or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// No retained group has the selected stable identity.
     UnknownGroup(PhaseTuningGroupId),
     /// The group references absent/repeated patterns or fewer than two distinct nets.
@@ -320,6 +325,11 @@ pub enum PhaseTuningSynthesisStatus {
 /// Audited reason automatic tuning-intent synthesis was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningSynthesisIssue {
+    /// A resource denial during fixed-via realization stopped the candidate search.
+    Stitching(
+        /// The original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Bounds, exact dimensions, identities, or member selection are invalid.
     InvalidPolicy,
     /// Generated group or member identity already exists.
@@ -575,6 +585,16 @@ impl PcbLayout {
                     realization: Some(realization),
                     issues: Vec::new(),
                 };
+            }
+
+            if let Some(PhaseTuningIssue::Stitching(error)) = realization.issues.first() {
+                return rejected_synthesis(
+                    policy.group,
+                    Some(target),
+                    available,
+                    considered,
+                    PhaseTuningSynthesisIssue::Stitching(error.clone()),
+                );
             }
 
             let mut cursor = indices.len();
@@ -1015,8 +1035,20 @@ impl PcbLayout {
         context: &crate::MaterializationContext,
         options: MaterializationOptions,
     ) -> PhaseTuningReport {
+        let stitching = match self.realize_stitching_vias() {
+            Ok(report) => report,
+            Err(error) => {
+                let mut report = rejected_phase(
+                    group.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                    PhaseTuningIssue::Stitching(error),
+                );
+                report.zone_collision_mode = PhaseTuningZoneCollisionMode::RealizedFill;
+                return report;
+            }
+        };
         let mut without_zones = self.clone();
-        let stitching = without_zones.realize_stitching_vias();
         without_zones.vias.extend(stitching.vias);
         without_zones.zones.clear();
         let mut report = without_zones.realize_phase_tuning(circuit, group);
@@ -1037,6 +1069,9 @@ impl PcbLayout {
         };
         let materialized = match candidate.materialize(circuit, context, options.clone()) {
             Ok(materialized) => materialized,
+            Err(crate::GeometryMaterializationError::Stitching(error)) => {
+                return reject_realized_phase(report, PhaseTuningIssue::Stitching(error));
+            }
             Err(error) => {
                 return reject_realized_phase(
                     report,
@@ -1349,7 +1384,10 @@ fn phase_tuning_collision(
     tuned_ids: &BTreeSet<RouteId>,
     minimum_clearance: &Real,
 ) -> Option<PhaseTuningIssue> {
-    let stitching = layout.realize_stitching_vias();
+    let stitching = match layout.realize_stitching_vias() {
+        Ok(report) => report,
+        Err(error) => return Some(PhaseTuningIssue::Stitching(error)),
+    };
     for tuned in layout
         .routes
         .iter()

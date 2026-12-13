@@ -945,8 +945,16 @@ pub struct CopperZoneStitchingPolicy {
     /// Independent surface mask intent copied to every generated via.
     #[cfg_attr(feature = "interchange", serde(default))]
     pub mask: ViaMaskIntent,
-    /// Hard deterministic output bound.
+    /// Hard deterministic output bound. Reaching it before a remaining candidate yields a partial grid.
     pub maximum_vias: usize,
+    /// Optional limit on examined centers for this zone in one realization,
+    /// counting accepted and rejected sites. An additional required site fails
+    /// the realization atomically. Omitted in historical layouts.
+    #[cfg_attr(
+        feature = "interchange",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub maximum_candidates: Option<usize>,
 }
 
 /// Authored copper-pour boundary and retained fill/connection policy.

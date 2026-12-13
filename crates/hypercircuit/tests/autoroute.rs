@@ -3042,3 +3042,60 @@ fn accepted_autoroute_materializes_with_source_identity() {
         }));
     }
 }
+
+/// A denied stitching inventory applies to every candidate phase assembly.
+/// Preserve its receipt after the first attempted assembly and publish no patterns.
+#[test]
+fn phase_synthesis_stops_on_stitching_denial() {
+    let (circuit, mut layout) = differential_fixture();
+    install_differential_phase_tuning(&mut layout);
+    layout.rules.phase_tuning_groups.clear();
+    layout.rules.length_tuning_patterns.clear();
+    let zone = hypercircuit::ZoneId::new("stitched").unwrap();
+    layout.zones.push(hypercircuit::CopperZone {
+        id: zone.clone(),
+        net: NetId::new("A").unwrap(),
+        layer: TraceLayer(0),
+        boundary: vec![p(1, 1), p(9, 1), p(9, 9), p(1, 9)],
+        clearance: Real::zero(),
+        fill: hypercircuit::CopperZoneFill::Solid,
+        connection: hypercircuit::CopperZoneConnection::Solid,
+        islands: hypercircuit::CopperZoneIslandPolicy::retain_all(),
+        stitching: Some(hypercircuit::CopperZoneStitchingPolicy {
+            pitch: 2.into(),
+            edge_clearance: Real::zero(),
+            start_layer: TraceLayer(0),
+            end_layer: TraceLayer(1),
+            land_diameter: 2.into(),
+            drill_diameter: Real::one(),
+            mask: hypercircuit::ViaMaskIntent::tented(),
+            maximum_vias: 10,
+            maximum_candidates: Some(0),
+        }),
+        priority: 0,
+    });
+    let report = layout.synthesize_phase_tuning(
+        &circuit,
+        PhaseTuningSynthesisPolicy {
+            target_length: Some(Real::from(10)),
+            differential_pair: Some(DifferentialPairId::new("usb-data").unwrap()),
+            ..PhaseTuningSynthesisPolicy::new(
+                PhaseTuningGroupId::new("synthesis").unwrap(),
+                [NetId::new("A").unwrap(), NetId::new("B").unwrap()],
+                Real::one(),
+                Real::one(),
+                2,
+            )
+        },
+    );
+    assert_eq!(
+        report.issues,
+        [PhaseTuningSynthesisIssue::Stitching(
+            hypercircuit::ZoneStitchingError::CandidateLimit { zone, limit: 0 }
+        )]
+    );
+    assert_eq!(report.status, PhaseTuningSynthesisStatus::Rejected);
+    assert_eq!(report.candidate_assemblies_considered, 1);
+    assert!(report.candidate_assemblies_available > 1);
+    assert!(report.patterns.is_empty());
+}

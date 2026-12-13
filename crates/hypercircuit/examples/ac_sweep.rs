@@ -1,9 +1,12 @@
+//! Evaluate the complex output voltage of a first-order RC low-pass circuit.
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
     AcExcitation, BoardOutline, ComponentId, Design, NetId, PcbStackup, Phasor, Real, parts,
 };
 
+/// Solve a 1 kΩ, 1 µF filter with a unit real source phasor at 100, 1,000 and
+/// 10,000 rad/s. Print the real and imaginary output voltage and its squared magnitude.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "rc-low-pass",

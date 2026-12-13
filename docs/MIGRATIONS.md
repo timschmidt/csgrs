@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Zone stitching work limits and identity replay (2026-12-13)
+
+`PcbLayout::realize_stitching_vias` and `PcbLayout::resolved_vias` now return
+`Result<ZoneStitchingReport, ZoneStitchingError>`. Use `?` before inspecting the
+report. Match `CandidateLimit { zone, limit }` when another grid center would
+exceed that zone's allowance. `WorkDenied` carries the original solver budget
+or cancellation receipt. Either error discards the entire traversal, including
+vias accepted in earlier zones. The accepted-via cap still returns a report
+with `truncated` when another center remains.
+
+Update exhaustive matches on routing, PCB SVG, KiCad, LCEDA and geometry
+materialization errors to handle their `Stitching` variant. Pin-access,
+phase-tuning and synthesis reports also carry that variant in their issue
+lists. Ordinary release reports the denial through the materialization error.
+
+Add `maximum_candidates: None` to Rust literals of
+`CopperZoneStitchingPolicy` to retain the prior grid allowance. Historical
+native JSON that omits this field has the same behavior. `Some(n)` permits up
+to `n` centers per zone per call, including rejected centers. Zero permits an
+empty grid. LCEDA Pro exports a configured allowance as `maximumCandidates`
+in the zone's stitching metadata. Work within one center, including a board
+clearance query, remains subject to the underlying predicates' resource rules.
+
+Native interchange now rejects an empty string wherever it decodes one of
+the circuit identity newtypes, including object keys. Repair such names and
+their references before loading the document. Whitespace, case and Unicode
+remain part of each name. Event and random-draw sequence IDs retain their
+unsigned integer format.
+
 ## Zone stitching admission and failure reports (2026-12-13)
 
 Use `ZoneStitchingEvidence::is_complete()` to check a zone and

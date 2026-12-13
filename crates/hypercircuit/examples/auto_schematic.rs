@@ -1,9 +1,12 @@
+//! Generate a voltage-divider schematic from the checked pin connectivity.
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
     BoardOutline, Design, PcbStackup, Real, SchematicAutoLayoutPolicy, SchematicSvgOptions, parts,
 };
 
+/// Lay out a DC source and two equal resistors using the default schematic policy.
+/// Write the SVG to stdout and placement and connectivity counts to stderr.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "auto-schematic-divider",

@@ -55588,13 +55588,93 @@ The stitching harness source documented all 11 authored functions, and the
 combined-feature test executable registered all nine tests. The inventory
 found 766 of 3,185 tracked Rust sources without an exact ledger path.
 
+## Stitching resource receipts, identity replay and routing corpus (2026-12-13)
+
+On `d952fe8c6`, a previously denied algebraic promotion in a zero-work
+solver scope surfaced as a board-construction failure on a zone too narrow
+to contain a grid center. The regression in
+`crates/hypercircuit/tests/stitching.rs` now compares the original receipt
+with the error from both public via realization methods. The traversal in
+`crates/hypercircuit/src/stitching.rs` checks shared denial and cancellation
+at entry, between zones, rows and centers, and before publication. The
+optional per-zone allowance in `crates/hypercircuit/src/layout.rs` charges
+each examined center, including rejected sites. One fixture examines nine
+centers and accepts seven vias. A second, coincident zone accepts none.
+With eight sites available in the second zone the entire call returns an
+error identifying that zone. A retry at nine sites recovers the full
+inventory and the second zone's eight via collisions and one keepout.
+The independent accepted-output cap still permits an explicitly truncated
+report. These witnesses cover P6 and P20. A site count gives no bound on
+memory or the work inside a single geometric predicate.
+
+Followed that denial through the affected functions in
+`crates/hypercircuit/src/routing.rs`, `crates/hypercircuit/src/autoroute.rs`,
+`crates/hypercircuit/src/placement.rs`, `crates/hypercircuit/src/preview.rs`,
+`crates/hypercircuit/src/kicad.rs`, `crates/hypercircuit/src/lceda.rs`,
+`crates/hypercircuit/src/materialize.rs` and
+`crates/hypercircuit/src/route_constraints.rs`. Routing consumes the same
+ordered via inventory for handoff and fixed obstacles. The stitching tests
+check public release and routing errors and their sources. The focused
+synthesis test in `crates/hypercircuit/tests/autoroute.rs` checks that the
+first denial ends the candidate search.
+
+Reviewed `crates/hypercircuit/src/identity.rs` in full, including the 45
+macro-generated string types, their fields and accessors, and both unsigned
+sequence IDs. Native replay previously admitted an empty PCB zone name
+that the public constructor rejected. The complete-document regression
+failed before the decoder fix. After replay, whitespace and Unicode remain
+part of the generated via name. Also reviewed
+`crates/hypercircuit/tests/interchange.rs` and
+`crates/hypercircuit/tests/event_interchange.rs` in full, including schema
+migrations, invalid model references, empty object keys, both ends of the
+unsigned ID range, the agenda fingerprint and seeded draw verification.
+
+Reviewed `crates/hypercircuit/tests/preview.rs`,
+`crates/hypercircuit/tests/routing_corpus.rs`,
+`crates/hypercircuit/tests/support/routing_corpus.rs` and
+`crates/hypercircuit/benches/routing.rs` in full. The preview fixtures check
+source identity, layer filtering and projection evidence. The routing fixtures
+are three locally authored boards. The timing harness requires completed
+routing, the expected net counts, each case's expansion ceiling and a
+complete quality report before printing results. Reviewed the entry points
+in `crates/hypercircuit/examples/source_diagnostics.rs`,
+`crates/hypercircuit/examples/auto_schematic.rs` and
+`crates/hypercircuit/examples/ac_sweep.rs`. They exercise an open resistor
+pin, a generated divider schematic and a three-frequency RC solve.
+
+The combined `drc,lceda` run passed 223 tests across the library and 16
+integration targets. A subsequent stitching run passed all 16 cases,
+including the later-zone rejection and retry. The interchange configuration
+passed all 18 semantic document cases and the event agenda replay. The
+layout configuration passed 20 library, SVG and routing corpus tests. The
+default library test target registered zero tests. All three examples ran.
+The RC example's complex output and squared magnitude agreed exactly with
+`1/(1 + jωRC)` and its squared magnitude at all three frequencies. The
+divider SVG parsed and the open-pin diagnostic identified pin 2 of R1.
+Private Rustdoc HTML built with warnings denied for both the default and
+combined configurations. Each of the 45 generated string identity pages
+contained its constructor documentation. Private Rustdoc JSON attributed
+615 named items to the identity module and 98 to stitching. All 192 identity
+items and 68 stitching items outside derived trait implementations had
+attached prose. The remaining 423 and 30 members respectively came from
+derives. The source inventory found 751 of 3,185 tracked Rust files without
+an exact ledger path. Whole-file review is recorded separately above.
+
+Workspace formatting and focused Clippy passed with warnings denied. Private
+Rustdoc also built all three reviewed examples with warnings denied. The
+layout routing harness completed its parallel bus, two-layer crossing and
+any-angle fanout with 516, 597 and 36 expanded states respectively.
+
 ## Next work
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live
 report retains the first board diagnostic. Aggregate evidence records setup
-status and counts. Check cancellation and work limits across rejected grid
-sites and scalar-distance failures in the polygon helpers.
+status and counts. Trace scalar-distance failures and work within a single
+candidate's board, polygon and collision predicates. Check cancellation
+during an in-flight predicate and allocation of the resolved via inventory.
+Trace native interchange errors flattened to text in `SemanticInterchangeError::Json`
+and separately check replay of names outside the circuit identity macro.
 Check native clearance against the regularized material boundary when authored
 contours overlap. Compare tangency at inset boundaries across native and
 other curve families.

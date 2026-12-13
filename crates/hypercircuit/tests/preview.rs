@@ -1,3 +1,5 @@
+//! PCB review projections, source identity and conductor-layer selection.
+
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
@@ -11,10 +13,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Construct a board-space point from exact integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Build a two-layer board with a cutout, a rotated front pad, a front trace, a through-via and a back zone on SIGNAL.
 fn fixture() -> (Circuit, PcbLayout) {
     let net = NetId::new("SIGNAL").unwrap();
     let model = DeviceModelId::new("preview-part").unwrap();
@@ -151,6 +155,7 @@ fn fixture() -> (Circuit, PcbLayout) {
     (circuit, layout)
 }
 
+/// Check source and net attributes, the composed 120-degree pad rotation and finite projection evidence.
 #[test]
 fn native_pcb_svg_retains_source_and_net_identity_with_projection_audit() {
     let (circuit, layout) = fixture();
@@ -166,6 +171,7 @@ fn native_pcb_svg_retains_source_and_net_identity_with_projection_audit() {
     assert!(!report.projections.is_empty());
 }
 
+/// Select the back conductor and require its zone and spanning via while excluding front-only copper.
 #[test]
 fn native_pcb_svg_filters_copper_by_layer_but_keeps_spanning_vias() {
     let (circuit, layout) = fixture();

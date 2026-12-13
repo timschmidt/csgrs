@@ -895,6 +895,11 @@ impl std::error::Error for Pcb3dGltfError {}
 /// Failure while lowering retained PCB intent into geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GeometryMaterializationError {
+    /// Stitching resources were denied before the complete via inventory was available.
+    Stitching(
+        /// Original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Structural circuit or layout validation failed.
     InvalidSourceModel,
     /// Exact division required by a feature could not be represented.
@@ -923,6 +928,7 @@ pub enum GeometryMaterializationError {
 impl Display for GeometryMaterializationError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidSourceModel => formatter.write_str("circuit or PCB layout is invalid"),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
             Self::BoardBoundary(source) => write!(formatter, "board outline: {source}"),
@@ -952,6 +958,7 @@ impl Display for GeometryMaterializationError {
 impl std::error::Error for GeometryMaterializationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Stitching(error) => Some(error),
             Self::BoardBoundary(source) => Some(source),
             Self::Bounds(source) => Some(source),
             Self::Construction(source) => Some(source),
@@ -994,7 +1001,9 @@ impl PcbLayout {
         let mut projections = Vec::new();
         let mut zone_realizations = Vec::new();
         let mut drills = Vec::new();
-        let stitching = self.realize_stitching_vias();
+        let stitching = self
+            .realize_stitching_vias()
+            .map_err(GeometryMaterializationError::Stitching)?;
         {
             let mut placement_materialization = PlacementMaterialization {
                 decisions: &decisions,

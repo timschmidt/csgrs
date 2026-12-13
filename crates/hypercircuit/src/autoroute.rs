@@ -214,10 +214,11 @@ impl Display for NegotiatedRouterError {
 }
 
 impl std::error::Error for NegotiatedRouterError {
-    /// Expose the boundary construction or bounds failure encountered before routing.
+    /// Expose the failed routing handoff or the original board geometry diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidBoardBoundary(source) => Some(source),
+            Self::InvalidProblem(source) => Some(source),
             _ => None,
         }
     }
@@ -956,6 +957,12 @@ pub(crate) fn placement_pin_access_report(
     }
     let handoff = match RoutingProblemReport::from_layout(circuit, layout) {
         Ok(handoff) => handoff,
+        Err(RoutingAdapterError::Stitching(source)) => {
+            report
+                .issues
+                .push(PlacementPinAccessIssue::Stitching(source));
+            return report;
+        }
         Err(_) => {
             report.issues.push(PlacementPinAccessIssue::InvalidProblem);
             return report;
@@ -1802,12 +1809,13 @@ impl FixedObstacles {
                 });
             }
         }
-        let stitching = layout.realize_stitching_vias();
+        // The routing handoff retains all authored vias first, then the realized stitching grid.
+        let derived = handoff.problem.existing_vias.iter().skip(layout.vias.len());
         for via in layout
             .vias
             .iter()
             .filter(|via| !selected.contains(&via.net))
-            .chain(&stitching.vias)
+            .chain(derived)
         {
             let (_, clearance) = net_rule(handoff, &via.net, policy);
             result.discs.push(FixedDisc {

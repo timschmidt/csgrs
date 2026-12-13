@@ -1,11 +1,15 @@
+//! Time the public negotiated routing call, including its internal handoff.
+//! A separately constructed handoff supplies the reference problem for the untimed quality check.
+
 #[path = "../tests/support/routing_corpus.rs"]
 mod routing_corpus;
 
 use std::hint::black_box;
 use std::time::Instant;
 
-use hypercircuit::{NegotiatedRouteStatus, RoutingProblemReport};
+use hypercircuit::{NegotiatedRouteStatus, RoutingProblemReport, RoutingQualityStatus};
 
+/// Report elapsed time and work only after checking completion, expansion limits and coverage of the expected nets.
 fn main() {
     println!(
         "routing corpus sources: {}, {}",
@@ -41,6 +45,13 @@ fn main() {
             .as_ref()
             .unwrap()
             .quality_report(&problem.problem);
+        assert_eq!(
+            quality.status,
+            RoutingQualityStatus::Complete,
+            "{}",
+            case.name
+        );
+        assert_eq!(quality.nets.len(), case.expected_nets, "{}", case.name);
         println!(
             "{}: category={}, nets={}, grid_states={}, passes={}, expanded_states={}, elapsed={elapsed:?}, routed_length={}, stretch={}",
             case.name,

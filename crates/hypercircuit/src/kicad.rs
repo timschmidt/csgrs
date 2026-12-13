@@ -149,6 +149,11 @@ pub struct KiCadExportReport {
 /// Failure before a structurally meaningful KiCad board can be written.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadExportError {
+    /// Stitching resources were denied before the complete via inventory was available.
+    Stitching(
+        /// Original grid limit or solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Circuit/layout validation failed.
     InvalidDesign,
     /// An exact scalar could not be projected to a finite KiCad token.
@@ -160,6 +165,7 @@ pub enum KiCadExportError {
 impl Display for KiCadExportError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidDesign => formatter.write_str("cannot export an invalid circuit layout"),
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "KiCad scalar projection is non-finite: {field}")
@@ -169,7 +175,15 @@ impl Display for KiCadExportError {
     }
 }
 
-impl std::error::Error for KiCadExportError {}
+impl std::error::Error for KiCadExportError {
+    /// Expose the stitching failure that prevented publication.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Stitching(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl PcbLayout {
     /// Exports a standalone review board without claiming lossless KiCad round trip.
@@ -391,7 +405,9 @@ impl PcbLayout {
                 }
             }
         }
-        let stitching = self.realize_stitching_vias();
+        let stitching = self
+            .realize_stitching_vias()
+            .map_err(KiCadExportError::Stitching)?;
         for evidence in &stitching.evidence {
             emitter
                 .omissions

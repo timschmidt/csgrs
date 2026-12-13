@@ -430,8 +430,8 @@ pub use simulation::{
 };
 #[cfg(feature = "layout")]
 pub use stitching::{
-    ZoneStitchingBoardFailure, ZoneStitchingEvidence, ZoneStitchingRejectionCounts,
-    ZoneStitchingReport, ZoneStitchingStop,
+    ZoneStitchingBoardFailure, ZoneStitchingError, ZoneStitchingEvidence,
+    ZoneStitchingRejectionCounts, ZoneStitchingReport, ZoneStitchingStop,
 };
 #[cfg(feature = "layout")]
 pub use test_intent::{

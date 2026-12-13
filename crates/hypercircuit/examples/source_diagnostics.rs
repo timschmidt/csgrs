@@ -1,5 +1,8 @@
+//! Locate a design error using the source records attached to each diagnostic.
 use hypercircuit::{BoardOutline, Design, PcbStackup, Real, parts};
 
+/// Connect only the first pin of R1, check the unfinished design and print each issue
+/// with its available source locations. Construction and connection errors propagate.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "source-diagnostics",

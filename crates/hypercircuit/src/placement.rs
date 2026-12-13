@@ -98,6 +98,11 @@ pub struct PlacementPinAccessTerminalEvidence {
 /// Structural reason a pin-access audit could not evaluate every terminal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlacementPinAccessIssue {
+    /// The fixed via inventory could not be produced within its resource allowance.
+    Stitching(
+        /// Grid limit or original solver denial.
+        crate::ZoneStitchingError,
+    ),
     /// Probe distance, width, or clearance was structurally invalid.
     InvalidPolicy,
     /// Circuit or layout routing handoff was invalid.

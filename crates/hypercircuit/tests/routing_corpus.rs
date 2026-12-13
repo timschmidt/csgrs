@@ -1,3 +1,5 @@
+//! Check deterministic completion, work ceilings and interchange on the retained routing corpus.
+
 #![cfg(feature = "layout")]
 
 #[path = "support/routing_corpus.rs"]
@@ -8,6 +10,7 @@ use hypercircuit::{
     TscircuitRoutingExportOptions,
 };
 
+/// Route each board twice and verify the selected nets, expansion count, quality, JSON connections and applied layout.
 #[test]
 fn retained_routing_corpus_is_complete_reproducible_and_protocol_compatible() {
     assert!(routing_corpus::TSCIRCUIT_DATASET_SOURCE.starts_with("https://"));

@@ -1,3 +1,5 @@
+//! Validate native semantic JSON replay, source identities and the supported schema migrations.
+
 #![cfg(feature = "interchange")]
 
 use hypercircuit::{
@@ -22,6 +24,7 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Construct the shared one-net circuit, junction wire and front-layer board with a rectangular footprint pad.
 fn fixture() -> SemanticDocument {
     let net = NetId::new("signal").unwrap();
     let circuit = Circuit::new(
@@ -95,6 +98,7 @@ fn fixture() -> SemanticDocument {
         .unwrap()
 }
 
+/// Round-trip a stimulus-phase behavioral event with its circuit target and authored provenance.
 #[test]
 fn exact_authored_event_trace_round_trips_and_validates() {
     let document = fixture()
@@ -117,6 +121,7 @@ fn exact_authored_event_trace_round_trips_and_validates() {
     assert_eq!(restored.version, SEMANTIC_SCHEMA_VERSION);
 }
 
+/// Check the schema discriminator and exact circuit, schematic, PCB and board ID after JSON replay.
 #[test]
 fn versioned_semantic_json_round_trips_exact_values() {
     let document = fixture();
@@ -127,6 +132,7 @@ fn versioned_semantic_json_round_trips_exact_values() {
     assert_eq!(decoded.pcb.unwrap().id.as_str(), "main-board");
 }
 
+/// Preserve a source span, scoped analog-net intent and a dimensioned filter cutoff with its output binding.
 #[test]
 fn authored_coppertrace_intent_round_trips_with_source_ranges_and_contracts() {
     let circuit = CircuitId::new("json-round-trip").unwrap();
@@ -173,6 +179,7 @@ fn authored_coppertrace_intent_round_trips_with_source_ranges_and_contracts() {
     assert_eq!(restored.design_intent, document.design_intent);
 }
 
+/// Migrate an absent design-intent field from version 28 and require the ordered migration receipt.
 #[test]
 fn version_twenty_eight_defaults_authored_design_intent() {
     let document = fixture();
@@ -192,6 +199,7 @@ fn version_twenty_eight_defaults_authored_design_intent() {
     assert_eq!(migrated, document);
 }
 
+/// Round-trip a reusable child circuit, hierarchical event target, transient run policy and presentation metadata.
 #[test]
 fn native_hierarchy_simulation_and_wire_presentation_round_trip_together() {
     let mut document = fixture();
@@ -276,6 +284,7 @@ fn native_hierarchy_simulation_and_wire_presentation_round_trip_together() {
     assert!(restored.schematic_presentation.blocks[0].show_port_names);
 }
 
+/// Require seven structural findings for invalid canvas dimensions, unresolved drawing references and malformed metadata.
 #[test]
 fn invalid_canvas_and_wire_presentation_is_rejected_at_interchange_boundary() {
     let presentation = SchematicPresentation {
@@ -314,6 +323,7 @@ fn invalid_canvas_and_wire_presentation_is_rejected_at_interchange_boundary() {
     ));
 }
 
+/// Promote a legacy member name to a real-valued bundle member and verify the subsequent migration steps.
 #[test]
 fn version_twenty_seven_promotes_legacy_bundle_member_names_to_real_types() {
     let document = fixture()
@@ -349,6 +359,7 @@ fn version_twenty_seven_promotes_legacy_bundle_member_names_to_real_types() {
     );
 }
 
+/// Reject serialization of a document whose version exceeds the supported schema.
 #[test]
 fn unknown_schema_versions_are_rejected() {
     let mut document = fixture();
@@ -359,6 +370,7 @@ fn unknown_schema_versions_are_rejected() {
     ));
 }
 
+/// Rebuild a version-eight polygon and missing fields, then check every migration step and equality to the current document.
 #[test]
 fn version_eight_json_migrates_through_each_additive_schema_boundary() {
     let document = fixture();
@@ -422,6 +434,7 @@ fn version_eight_json_migrates_through_each_additive_schema_boundary() {
     assert_eq!(SemanticDocument::from_json(&json).unwrap(), document);
 }
 
+/// Reject versions on both sides of the migration window and retain the offending version in the diagnostic.
 #[test]
 fn versions_outside_the_migration_window_are_rejected() {
     for version in [7, SEMANTIC_SCHEMA_VERSION + 1] {
@@ -439,6 +452,7 @@ fn versions_outside_the_migration_window_are_rejected() {
     }
 }
 
+/// Preserve absent impedance targets when migrating a differential pair from version 23.
 #[test]
 fn version_twenty_three_defaults_new_differential_impedance_intent() {
     let mut document = fixture();
@@ -490,6 +504,7 @@ fn version_twenty_three_defaults_new_differential_impedance_intent() {
     assert_eq!(pair.impedance_tolerance_ohms, None);
 }
 
+/// Default absent phase-tuning groups to an empty list while retaining the ordered migration receipt.
 #[test]
 fn version_twenty_four_defaults_new_phase_tuning_groups() {
     let document = fixture();
@@ -516,6 +531,7 @@ fn version_twenty_four_defaults_new_phase_tuning_groups() {
     assert!(migrated.pcb.unwrap().rules.phase_tuning_groups.is_empty());
 }
 
+/// Round-trip an explicit neckdown and verify that the version-25 spelling migrates to an absent neckdown.
 #[test]
 fn version_twenty_five_defaults_new_differential_pair_neckdown() {
     let mut document = fixture();
@@ -573,6 +589,7 @@ fn version_twenty_five_defaults_new_differential_pair_neckdown() {
     );
 }
 
+/// Promote embedded version-19 symbol geometry into a reusable definition referenced by the surviving symbol.
 #[test]
 fn version_nineteen_promotes_embedded_symbol_geometry_into_a_library() {
     let net = NetId::new("signal").unwrap();
@@ -680,6 +697,7 @@ fn version_nineteen_promotes_embedded_symbol_geometry_into_a_library() {
     assert_eq!(schematic.symbol_definitions[0].units[0].pins.len(), 1);
 }
 
+/// Reject a decoded wire whose net is absent from the circuit.
 #[test]
 fn decoded_schematic_must_agree_with_decoded_circuit() {
     let document = fixture();
@@ -692,6 +710,7 @@ fn decoded_schematic_must_agree_with_decoded_circuit() {
     ));
 }
 
+/// Reject an empty decoded board exterior during PCB structure validation.
 #[test]
 fn decoded_pcb_must_pass_structural_validation() {
     let document = fixture();
@@ -704,6 +723,7 @@ fn decoded_pcb_must_pass_structural_validation() {
     ));
 }
 
+/// Replay a full pulse-source document and the rational fields of standalone sine and exponential waveforms.
 #[test]
 fn exact_source_stimuli_round_trip_through_semantic_json() {
     let ground = NetId::new("GND").unwrap();
@@ -794,5 +814,29 @@ fn exact_source_stimuli_round_trip_through_semantic_json() {
             serde_json::from_str::<SourceWaveform>(&json).unwrap(),
             waveform
         );
+    }
+}
+
+/// Preserve nonempty text even as a map key, and leave unsigned event/draw sequence numbers unrestricted.
+#[test]
+fn identity_replay_preserves_key_spelling_and_full_width_sequence_numbers() {
+    use std::collections::BTreeMap;
+    assert!(serde_json::from_str::<BTreeMap<NetId, u8>>(r#"{"":1}"#).is_err());
+    let keys = BTreeMap::from([
+        (NetId::new(" A ").unwrap(), 1),
+        (NetId::new("A").unwrap(), 2),
+    ]);
+    let json = serde_json::to_string(&keys).unwrap();
+    assert_eq!(
+        serde_json::from_str::<BTreeMap<NetId, u8>>(&json).unwrap(),
+        keys
+    );
+    for sequence in [0, u64::MAX] {
+        let event: hypercircuit::CircuitEventId =
+            serde_json::from_value(serde_json::json!(sequence)).unwrap();
+        let draw: hypercircuit::RandomDrawId =
+            serde_json::from_value(serde_json::json!(sequence)).unwrap();
+        assert_eq!(event.get(), sequence);
+        assert_eq!(draw.get(), sequence);
     }
 }

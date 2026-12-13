@@ -1,3 +1,4 @@
+//! Native JSON replay of a pending circuit event and a seeded draw with retained provenance.
 #![cfg(feature = "interchange")]
 
 use hypercircuit::{
@@ -5,6 +6,8 @@ use hypercircuit::{
     CircuitEventRequest, CircuitEventTarget, CircuitId, Real, StochasticStream,
 };
 
+/// Preserve a topology event, its authored cause and agenda fingerprint across replay.
+/// The one-draw stream must also pass its own provenance verification after decoding.
 #[test]
 fn agenda_and_stochastic_provenance_round_trip_without_fingerprint_drift() {
     let mut agenda = CircuitEventAgenda::new(Real::zero());
