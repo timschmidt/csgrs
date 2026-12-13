@@ -2,10 +2,15 @@
 use hyperbrep::*;
 use hyperbrep_io::step::*;
 use std::error::Error;
+/// Native operand constructors, analytic measures and continued Boolean checks shared with Hyperbrep.
 #[allow(dead_code)]
 #[path = "../../../hyperbrep/tests/support/axial_shells.rs"]
 pub mod native;
 
+/// Exchange the selected axial difference in its rotated or reflected frame. The four
+/// fixture indices follow [`native::operands`]. Validate the imported shell through
+/// native replay and further Booleans, then return STEP and native JSON text. Budget
+/// and exchange errors propagate. Invalid indices and failed fixture expectations panic.
 pub fn round_trip(kind: usize, reflected: bool) -> Result<(String, String), Box<dyn Error>> {
     let context = OperationContext::strict(WorkBudget {
         refinements: 10_000,

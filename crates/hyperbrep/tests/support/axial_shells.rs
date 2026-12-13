@@ -1,6 +1,8 @@
 //! Independent material expectations and continued consumption of axial shells.
 use hyperbrep::*;
 
+/// Cut a notch in the supplied radius-two, height-four cylinder with a periodic side face.
+/// Check the replayed notch, cut it again, reunite it with the plug and consume an empty result.
 pub fn periodic_workflow(model: Model) {
     let source = BodySet::from_solid(model.solids().next().unwrap());
     let tool = builder::cuboid(point(0, -20, 1), point(20, 20, 3)).unwrap();
@@ -38,6 +40,8 @@ pub fn periodic_workflow(model: Model) {
     check(boolean::union(&empty, &body).unwrap().model());
 }
 
+/// Scale the central notch uniformly by 3/2. Check exact measures and edge incidence after
+/// replay, recomputation from scaled operands, a repeated cut and union with the empty solid.
 pub fn scaled_workflow() {
     let (a, b) = operands(2);
     let scale = (Real::from(3) / Real::from(2)).unwrap();
@@ -83,15 +87,18 @@ pub fn scaled_workflow() {
     verify(boolean::union(&empty, &body).unwrap().model());
 }
 
+/// Build a spatial probe from three exact integer coordinates.
 pub fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require a certified strict equality between two real-valued measures.
 pub fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, STRICT_PREDICATES).value(),
         Some(std::cmp::Ordering::Equal)
     );
 }
+/// Decode with default archive limits, validate and require identical native JSON on re-encoding.
 pub fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -101,6 +108,8 @@ pub fn replay(model: &Model) -> Model {
     assert_eq!(cold.to_json().unwrap(), json);
     cold
 }
+/// Return exact volume and total face area for the difference constructed by [`operands`].
+/// The thin retained layer in cases 0 and 1 has thickness 10⁻¹². Other indices outside 0–3 panic.
 pub fn expected(kind: usize) -> (Real, Real) {
     let delta: Real = "1e-12".parse().unwrap();
     let pi = Real::pi();
@@ -121,6 +130,9 @@ pub fn expected(kind: usize) -> (Real, Real) {
         _ => panic!("unknown fixture"),
     }
 }
+/// Build the ordered operands for a radius-five, height-six cylinder cut at x = 0.
+/// Cases 0 and 1 leave a thin top or bottom layer. Case 2 cuts z = 2 to 4. Case 3
+/// subtracts the cylinder from the covering box. Other indices panic.
 pub fn operands(kind: usize) -> (BodySet, BodySet) {
     let delta: Real = "1e-12".parse().unwrap();
     let (low, high) = match kind {
@@ -142,6 +154,8 @@ pub fn operands(kind: usize) -> (BodySet, BodySet) {
         (cylinder, tool)
     }
 }
+/// Move the cylinder axis to the x direction using a translated rational isometry.
+/// Reflect the source x coordinate before the rotation when requested.
 pub fn frame(reflected: bool) -> Matrix4 {
     let q = |n| (Real::from(n) / Real::from(5)).unwrap();
     let sign = Real::from(if reflected { -1 } else { 1 });
@@ -164,6 +178,7 @@ pub fn frame(reflected: bool) -> Matrix4 {
         1.into(),
     ])
 }
+/// Require one solid with the given volume, total face area and two opposite uses per edge.
 pub fn measures(model: &Model, volume: &Real, area: &Real) {
     assert_eq!(model.solids().count(), 1);
     equal(&model.solids().next().unwrap().volume().unwrap(), volume);
@@ -174,6 +189,8 @@ pub fn measures(model: &Model, volume: &Real, area: &Real) {
         assert_ne!(uses[0].direction(), uses[1].direction());
     }
 }
+/// Check the measures and classify transformed material, boundary and exterior probes for
+/// the selected difference. For partial-depth cuts, probe each end of the cut from both sides.
 pub fn verify(model: &Model, kind: usize, map: &Matrix4) {
     let (volume, area) = expected(kind);
     measures(model, &volume, &area);
@@ -243,6 +260,8 @@ pub fn verify(model: &Model, kind: usize, map: &Matrix4) {
         }
     }
 }
+/// Consume a fixture in its isometric frame. Recut it, restore the source with the plug,
+/// split the difference at source y = 0 and rejoin it, then consume its canonical empty difference.
 pub fn continued(model: &Model, kind: usize, map: &Matrix4) {
     verify(model, kind, map);
     let body = BodySet::from_solid(model.solids().next().unwrap());
@@ -282,9 +301,22 @@ pub fn continued(model: &Model, kind: usize, map: &Matrix4) {
         2 => Real::from(50),
         _ => Real::from(770),
     };
-    for half in [&lower, &upper] {
+    // Cases 0–2 retain the negative-x half of the cylinder at z = 3.
+    // In the reverse difference the box retains x = 6 outside the cylinder.
+    let x = if kind == 3 { 6 } else { -1 };
+    for (half, retained_y) in [(&lower, -1), (&upper, 1)] {
+        let cold = replay(half.model());
+        let solid = cold.solids().next().unwrap();
+        for (y, expected) in [
+            (retained_y, SolidPointLocation::Inside),
+            (-retained_y, SolidPointLocation::Outside),
+            (0, SolidPointLocation::Boundary),
+        ] {
+            let probe = map.transform_point3(&point(x, y, 3)).unwrap();
+            assert_eq!(solid.classify_point(&probe).unwrap(), expected);
+        }
         measures(
-            &replay(half.model()),
+            &cold,
             &(&volume / Real::from(2)).unwrap(),
             &((&area / Real::from(2)).unwrap() + &cross),
         );
@@ -298,6 +330,8 @@ pub fn continued(model: &Model, kind: usize, map: &Matrix4) {
     );
     verify(boolean::union(&empty, &body).unwrap().model(), kind, map);
 }
+/// Verify the selected difference and its replay, continue modeling in the chosen isometric
+/// frame, and recompute from transformed inputs. Return the replayed transformed result.
 pub fn workflow(kind: usize, reflected: bool) -> BodySet {
     let (a, b) = operands(kind);
     let result = boolean::difference(&a, &b).unwrap();

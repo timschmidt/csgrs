@@ -3,19 +3,23 @@
 use hyperbrep::boolean::{BooleanOperation, FacePairRelation, FacePairTrim};
 use hyperbrep::*;
 
+/// Build the radius-two cylinder with an explicitly shifted seam and reversible support curves.
 #[allow(dead_code)]
 #[path = "closed_cylinder.rs"]
 mod closed_cylinder;
 
+/// Construct a represented spatial test point from exact integer coordinates.
 pub fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require certified equality of two real expressions under the strict predicate policy.
 pub fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, STRICT_PREDICATES).value(),
         Some(std::cmp::Ordering::Equal)
     );
 }
+/// Decode native JSON with default archive limits, validate it and require byte-stable re-encoding.
 pub fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let result = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -25,6 +29,7 @@ pub fn replay(model: &Model) -> Model {
     assert_eq!(result.to_json().unwrap(), text);
     result
 }
+/// Require exactly two oppositely directed uses of every stored spatial edge.
 fn incidence(model: &Model) {
     for edge in model.edges() {
         let uses = edge.uses().collect::<Vec<_>>();
@@ -33,6 +38,8 @@ fn incidence(model: &Model) {
     }
 }
 
+/// Count trimmed cylinder-related line fragments in a fully resolved graph. At both ends
+/// and the midpoint of each fragment, require both face charts to map to its exact spatial point.
 fn check_traces(graph: &boolean::SolidIntersectionGraph) -> usize {
     assert_eq!(graph.unsupported_pairs(), 0);
     assert_eq!(graph.unresolved_trim_pairs(), 0);
@@ -73,23 +80,14 @@ fn check_traces(graph: &boolean::SolidIntersectionGraph) -> usize {
                     (pair.second_face(), trace.second_pcurve()),
                 ] {
                     let uv = pcurve.point_at(&parameter.clone().into()).unwrap();
-                    let uv = uv.coordinates().expect("represented axial pcurve fixture");
-                    let uv = hyperbrep::Point2::new(uv.x().clone(), uv.y().clone());
+                    uv.coordinates().expect("represented axial pcurve fixture");
+                    let mapped = face.surface().geometry().point_at(&uv).unwrap();
                     assert_eq!(
                         hyperlimit::point3_equal(
                             point.try_coordinates().unwrap(),
-                            &face
-                                .surface()
-                                .geometry()
-                                .point_at(&{
-                                    let uv = &uv;
-                                    hypercurve::Point2::new(uv.x.clone(), uv.y.clone()).into()
-                                })
-                                .map(|point| point
-                                    .try_coordinates()
-                                    .expect("represented surface fixture")
-                                    .clone())
-                                .unwrap(),
+                            mapped
+                                .try_coordinates()
+                                .expect("represented surface fixture"),
                             STRICT_PREDICATES
                         )
                         .value(),
@@ -102,10 +100,13 @@ fn check_traces(graph: &boolean::SolidIntersectionGraph) -> usize {
     axial
 }
 
+/// Independent shell measures and material-location expectations for partial cuts.
 #[allow(dead_code)]
 #[path = "axial_shells.rs"]
 mod axial_shells;
 
+/// Cut a radius-five cylinder from below, above and within its height. Check the face
+/// partitions, difference selections, and the admitted shell before and after native replay.
 pub fn partial_stages() {
     let delta: Real = "1e-12".parse().unwrap();
     for (kind, (lower, upper)) in [
@@ -200,6 +201,8 @@ pub fn partial_stages() {
     }
 }
 
+/// Exercise both face orders for secants and tangency on shifted, periodic cylinder charts.
+/// A further plane displaced outward by exactly 10⁻¹² must yield no axial line fragments.
 pub fn periodic_traces() {
     for (turns, reversed) in [(-100, false), (100, true)] {
         let model = closed_cylinder::build(Real::zero(), turns, reversed).unwrap();
@@ -228,6 +231,8 @@ pub fn periodic_traces() {
     }
 }
 
+/// Check the volume, surface area, paired edge uses and material witnesses of a closed
+/// radius-five, height-six cylinder. The supplied isometry maps source probe points into the model.
 pub fn verify_cylinder(model: &Model, map: &Matrix4) {
     assert_eq!(model.solids().count(), 1);
     equal(
@@ -263,6 +268,9 @@ pub fn verify_cylinder(model: &Model, map: &Matrix4) {
     }
 }
 
+/// Subtract a cuboid touching the top cap, or separated by exactly 10⁻¹² when `disjoint`.
+/// Replay the retained cylinder, split it at x = 0, and check both halves and their reunion.
+/// Return the replayed cylinder for downstream exchange. Failed fixture expectations panic.
 pub fn unchanged_cut(disjoint: bool) -> BodySet {
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
     let lower = if disjoint {
@@ -280,7 +288,7 @@ pub fn unchanged_cut(disjoint: bool) -> BodySet {
     let cover = builder::cuboid(p(0, -20, -20), p(20, 20, 20)).unwrap();
     let half = boolean::difference(&body, &cover).unwrap();
     let other = boolean::intersection(&body, &cover).unwrap();
-    for part in [&half, &other] {
+    for (part, retained_x) in [(&half, -1), (&other, 1)] {
         equal(
             &part.bodies().next().unwrap().volume().unwrap(),
             &(Real::from(75) * Real::pi()),
@@ -289,7 +297,18 @@ pub fn unchanged_cut(disjoint: bool) -> BodySet {
             &part.model().faces().map(|face| face.area().unwrap()).sum(),
             &(Real::from(55) * Real::pi() + Real::from(60)),
         );
-        incidence(&replay(part.model()));
+        let reloaded = replay(part.model());
+        incidence(&reloaded);
+        for model in [part.model(), &reloaded] {
+            let solid = model.solids().next().unwrap();
+            for (point, expected) in [
+                (p(retained_x, 0, 3), SolidPointLocation::Inside),
+                (p(-retained_x, 0, 3), SolidPointLocation::Outside),
+                (p(0, 0, 3), SolidPointLocation::Boundary),
+            ] {
+                assert_eq!(solid.classify_point(&point).unwrap(), expected);
+            }
+        }
     }
     let rebuilt = boolean::union(&half, &other).unwrap();
     verify_cylinder(rebuilt.model(), &Matrix4::identity());

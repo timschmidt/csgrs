@@ -120,6 +120,10 @@ Run these after the last change, in addition to the
      `tsc` check of `bindings/js/csgrs.ts`. Go and the TypeScript compiler
      must be on `PATH`; without `tsc`, the script runs TypeScript 5.7.3
      through `npx`.
+     The C, C++ and Python clients drill a centered 4 × 4 through-bore in a
+     12-unit cube. They check projected bounds, opposite edge uses and oriented
+     patch areas. Each bore wall has area 48 and each perforated cap has area
+     128. All three clients also check that the intact cube fails this fixture.
 
    The consumer also enables Hypercurve's `interval-ranges` feature and runs
    `examples/interval_ranges.rs` copied from its archive. This checks retained

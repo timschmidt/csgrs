@@ -54409,14 +54409,81 @@ Focused Clippy for HyperBREP and its STEP consumer, workspace formatting
 and all 19 audit-tool tests passed. The tracked-file
 inventory has 875 Rust paths without an exact ledger reference.
 
+## Drilled-cube release clients and axial Boolean fixtures (12 December 2026)
+
+At `19c8220b6`, the C, C++ and Python release clients each accepted the
+12-triangle intact cube in place of the drilled result. Its bounding box
+and indexed edge multiplicities satisfied every prior assertion. Reviewed
+`scripts/release-consumer/ffi_smoke.c`, `scripts/release-consumer/bindings_smoke.cpp`,
+`scripts/release-consumer/bindings_smoke.py` and `scripts/release-consumer/indexed_edges.h`.
+Each client now exercises this negative control. On the exported f64 mesh
+each triangle must lie on an expected plane and have the required winding.
+The two cap areas are 128 each, the four outer side areas are 144 each and
+the four inner walls span the centered bore with area 48 each. These checks
+use the integer-coordinate fixture and its directed edge pairs. The packaged
+FFI produced the expected 32-triangle result in all three clients. Substituting
+the uncut buffers failed in all three. Python also rejected a shifted bore
+and globally reversed winding, including under optimized Python.
+
+Reviewed the native and STEP axial test targets and their support files:
+
+- `crates/hyperbrep/tests/axial_cuts.rs` and `crates/hyperbrep/tests/support/axial_cuts.rs`
+- `crates/hyperbrep/tests/axial_shells.rs` and `crates/hyperbrep/tests/support/axial_shells.rs`
+- `crates/hyperbrep/tests/support/closed_cylinder.rs`
+- `crates/hyperbrep-io/tests/axial_cuts.rs` and `crates/hyperbrep-io/tests/support/axial_cuts.rs`
+- `crates/hyperbrep-io/tests/axial_shells.rs` and `crates/hyperbrep-io/tests/support/axial_shells.rs`
+- `crates/hyperbrep-io/benches/axial_exchange.rs` and `crates/hyperbrep-io/benches/axial_shell_exchange.rs`
+
+The native fixtures cover chart shifts, reversed cap curves, tangency,
+a positive gap, thin retained layers, exact shell measures and Boolean
+continuation. The exchange fixtures carry their admitted solids through a
+rational isometry, STEP import and native archive validation. The benchmark
+receipts hash the emitted STEP and JSON bytes. Allocation counters total
+requested sizes during the timed repetitions, including the new sizes of
+reallocations.
+
+Two independent mutations swapped difference and intersection when splitting a
+cylinder at x = 0 and when splitting a transformed axial notch at source y = 0.
+Both original tests passed because the halves had equal measures and the
+reunion was commutative. Each mutation now fails its own material-location
+assertion. The cylinder checks both sides and the split plane before and
+after replay. The partial-shell checks map corresponding probes into the
+replayed solid's frame, including the reverse difference whose retained
+material lies in the box outside the cylinder.
+
+Reviewed `crates/hyperbrep/tests/closed_edges.rs`,
+`crates/hyperbrep/tests/support/closed_edge_sets.rs` and
+`crates/hyperbrep/benches/closed_edges.rs`. The selected-component fixture
+now requires four full circular edges across the two retained cylinders,
+including after replay. The benchmark formerly accepted the intact cylinder
+as the result of splitting a circular cap and reported 100 successful
+iterations. It now checks the expected edge count and surviving single-vertex
+circle count before timing. Skipping the split fails the first assertion.
+Splitting the seam in place of the cap fails the second.
+
+The five native and exchange integration targets passed 34 tests on Linux.
+Warning-denied private HTML built for both libraries. On this toolchain
+`cargo rustdoc --test axial_cuts` omitted Hyperbrep's own library dependency.
+Direct Rustdoc builds using Cargo's test-profile dependency artifacts produced
+private HTML for all five integration targets and three benchmarks with
+warnings denied. Nightly private JSON reported attached prose on all 187 named
+item occurrences across the eight targets, including repeated inclusions of
+shared fixtures. Expanded harnesses registered all 34 tests and retained their
+authored documentation. Each benchmark expansion forwards the four global
+allocator entry points to its counting allocator.
+
+The five closed-edge benchmark cases each completed 100 checked iterations.
+All 12 axial STEP benchmark cases completed three timed exchanges apiece
+after warm-up in the test profile. These runs verify completion and repeatability.
+Focused warning-denied Clippy, workspace formatting and the 19 audit-tool tests
+passed. The tracked-file inventory has 861 Rust paths without an exact ledger
+reference.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.
 Trace the original denominator and operation diagnostics in cross-source
 rational-form comparisons underneath the spatial tensor projection.
-The box and plane report migration above covers the general carrier's report
-validators. Check whether the foreign binding fixtures distinguish a drilled
-cube from an unchanged cube with the same outer bounds and paired edges.
 
 Follow diagnostic formatting through higher-level geometric source records that
 can retain both an operation result and its original source.

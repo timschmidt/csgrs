@@ -3,6 +3,10 @@
 use hyperbrep::*;
 use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as UV};
 
+/// Build a radius-two cylinder from z = 0 to 4. The seam begins at `angle` radians.
+/// Shift the side chart by `turns` whole periods and optionally reverse the spatial
+/// cap circles with corresponding edge uses. Construction errors propagate and a
+/// failure to validate the completed shell panics.
 pub fn build(angle: Real, turns: i32, reversed_curves: bool) -> Result<Model, BuildError> {
     let mut b = ModelBuilder::new();
     let end = &angle + Real::tau();
@@ -152,6 +156,7 @@ pub fn build(angle: Real, turns: i32, reversed_curves: bool) -> Result<Model, Bu
     Ok(b.finish().expect("constructed topology must replay"))
 }
 
+/// Assert the analytic volume and area, and classify probes on both sides of the cylindrical wall and on it.
 pub fn check(model: &Model) {
     let solid = model.solids().next().unwrap();
     assert_eq!(solid.volume().unwrap(), Real::from(16) * Real::pi());
@@ -178,6 +183,7 @@ pub fn check(model: &Model) {
     }
 }
 
+/// Validate a fresh decode with default limits and require the same topology counts and JSON bytes.
 pub fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &ArchiveLimits::default())

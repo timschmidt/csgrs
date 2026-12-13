@@ -3,10 +3,16 @@ use hyperbrep::*;
 use hyperbrep_io::step::*;
 use std::error::Error;
 
+/// Native cylinder construction, archive validation and analytic solid checks.
 #[allow(dead_code)]
 #[path = "../../../hyperbrep/tests/support/axial_cuts.rs"]
 mod native;
 
+/// Move the retained cylinder by a rational isometry, optionally reflecting it, then
+/// exchange it through STEP and compare the two solids by continued Boolean operations.
+/// `disjoint` selects a positive tool gap instead of cap contact. Return the written STEP
+/// text and validated imported native JSON for the exchange benchmark. Budget and exchange
+/// errors propagate to the caller. A failed fixture expectation panics.
 pub fn round_trip(disjoint: bool, reflected: bool) -> Result<(String, String), Box<dyn Error>> {
     let context = OperationContext::strict(WorkBudget {
         refinements: 10_000,

@@ -1,14 +1,20 @@
+//! Exercise single-vertex periodic edges through shell construction, splitting, replay and Booleans.
+
+/// Exercise copying the selected component of a disconnected closed-edge solid set.
 #[path = "support/closed_edge_sets.rs"]
 mod body_sets;
+/// Construct and verify the cylinder with two single-vertex circular edges.
 #[path = "support/closed_cylinder.rs"]
 mod fixture;
 use hyperbrep::*;
 
+/// Keep the selected cylinders and consume the empty result of subtracting the final component.
 #[test]
 fn closed_edges_continue_through_disconnected_selections_and_empty_results() {
     body_sets::compose();
 }
 
+/// Vary the seam angle, chart period and cap traversal. Check incidence, measures and membership on repeated queries and replay.
 #[test]
 fn closed_circle_edges_keep_single_vertex_identity_and_replay() {
     for (angle, turns, reversed) in [
@@ -44,6 +50,7 @@ fn closed_circle_edges_keep_single_vertex_identity_and_replay() {
     }
 }
 
+/// Split a circular cap and both uses of the seam, then reflect and reload the resulting cylinder.
 #[test]
 fn closed_edges_split_all_uses_and_preserve_the_seam_after_reflection() {
     for reversed in [false, true] {
@@ -91,6 +98,7 @@ fn closed_edges_split_all_uses_and_preserve_the_seam_after_reflection() {
     }
 }
 
+/// Combine the single-vertex-edge fixture with the standard cylinder and check both orders of subtraction.
 #[test]
 fn closed_edges_compose_with_existing_cylinder_booleans() {
     let model = fixture::build(Real::zero(), 0, false).unwrap();
@@ -105,6 +113,7 @@ fn closed_edges_compose_with_existing_cylinder_booleans() {
     assert_eq!(boolean::difference(&b, &a).unwrap().bodies().count(), 0);
 }
 
+/// Reject partial periods, nearby endpoints and a constant rational curve. Admit a full circle with one incident vertex.
 #[test]
 fn closed_edge_admission_requires_a_full_regular_period_and_actual_endpoint() {
     let mut b = ModelBuilder::new();
@@ -184,6 +193,7 @@ fn closed_edge_admission_requires_a_full_regular_period_and_actual_endpoint() {
     assert_eq!(fixture::replay(&model).counts().edges, 1);
 }
 
+/// Reload a full ellipse as a single-vertex edge, split at π, and check the two-edge result.
 #[test]
 fn a_regular_closed_ellipse_is_retained_without_inventing_split_vertices() {
     let mut b = ModelBuilder::new();
@@ -223,6 +233,7 @@ fn a_regular_closed_ellipse_is_retained_without_inventing_split_vertices() {
     assert_eq!(fixture::replay(&split).counts(), split.counts());
 }
 
+/// Round-trip five parameters per circular edge use and distinguish the seam limits in both traversal directions.
 #[test]
 fn periodic_parameter_maps_keep_both_seam_endpoints_and_interior_locations() {
     for reversed in [false, true] {
@@ -260,6 +271,7 @@ fn periodic_parameter_maps_keep_both_seam_endpoints_and_interior_locations() {
     }
 }
 
+/// Corrupt six archived geometric or incidence relations and require validation to reject each decoded model.
 #[test]
 fn untrusted_closed_edge_domains_points_and_pcurves_are_rechecked() {
     let model = fixture::build(Real::zero(), 0, false).unwrap();

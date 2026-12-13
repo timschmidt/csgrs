@@ -53,6 +53,55 @@ static int paired_index_edges(const csgrs_triangle_u32_t *faces, size_t count,
   return 1;
 }
 
+/* Check the ten oriented boundary patches of [0,12]^3 minus the through
+ * column [4,8]^2. Use twice the projected area to avoid normalization.
+ * The integer corners of this fixture give exactly representable products. */
+static int drilled_cube_surface(const csgrs_triangle_mesh_buffers_f64_t *mesh) {
+  const double planes[] = {0, 4, 8, 12};
+  const double outward[] = {-1, 1, -1, 1};
+  const double side = 2 * 12 * 12, wall = 2 * 4 * 12, cap = side - 2 * 4 * 4;
+  const double expected[3][4] = {
+      {side, wall, wall, side}, {side, wall, wall, side}, {cap, 0, 0, cap}};
+  double areas[3][4] = {{0}};
+  if (!mesh->vertices || !paired_index_edges(mesh->indices, mesh->index_len, mesh->vertex_len))
+    return 0;
+  for (size_t i = 0; i < mesh->index_len; ++i) {
+    csgrs_triangle_u32_t face = mesh->indices[i];
+    uint32_t indices[] = {face.a, face.b, face.c};
+    double p[3][3];
+    for (int j = 0; j < 3; ++j) {
+      csgrs_vec3_f64_t v = mesh->vertices[indices[j]];
+      p[j][0] = v.x;
+      p[j][1] = v.y;
+      p[j][2] = v.z;
+    }
+    int axis;
+    for (axis = 0; axis < 3; ++axis)
+      if (p[0][axis] == p[1][axis] && p[0][axis] == p[2][axis]) break;
+    if (axis == 3) return 0;
+    int plane;
+    for (plane = 0; plane < 4; ++plane)
+      if (p[0][axis] == planes[plane]) break;
+    if (plane == 4 || expected[axis][plane] == 0) return 0;
+    int u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (int j = 0; j < 3; ++j) {
+      if (!(0 <= p[j][u] && p[j][u] <= 12 && 0 <= p[j][v] && p[j][v] <= 12))
+        return 0;
+      /* On an inner x or y wall the other horizontal coordinate spans the bore. */
+      if ((plane == 1 || plane == 2) && !(4 <= p[j][1 - axis] && p[j][1 - axis] <= 8))
+        return 0;
+    }
+    double area = outward[plane] * ((p[1][u] - p[0][u]) * (p[2][v] - p[0][v]) -
+                                    (p[1][v] - p[0][v]) * (p[2][u] - p[0][u]));
+    if (!(area > 0)) return 0;
+    areas[axis][plane] += area;
+  }
+  for (int axis = 0; axis < 3; ++axis)
+    for (int plane = 0; plane < 4; ++plane)
+      if (areas[axis][plane] != expected[axis][plane]) return 0;
+  return 1;
+}
+
 /* Starting with a tetrahedron, repeat one face or the whole shell. Both
  * corruptions preserve reverse-edge presence. The latter also has even size. */
 static int edge_controls_pass(void) {

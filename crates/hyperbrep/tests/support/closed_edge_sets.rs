@@ -1,7 +1,10 @@
-//! Public BodySet composition of native closed edges, shared with the WASM probe.
+//! Public BodySet composition with selected cylinders, native closed edges and empty solids.
 use super::fixture;
 use hyperbrep::*;
 
+/// Select one of two disjoint cylinders, copy it into a union with a third cylinder,
+/// and check the retained components by their centers and closed-edge incidence.
+/// Continue through intersection, removal and union with an empty solid set.
 pub fn compose() {
     for reversed in [false, true] {
         let model = fixture::build(Real::zero(), -2, reversed).unwrap();
@@ -36,12 +39,16 @@ pub fn compose() {
                 (4, 6, 12, 6)
             );
             assert!(model.vertices().all(|v| v.edges().count() == 2));
-            assert!(
-                model
-                    .edges()
-                    .filter(|e| e.curve().kind() == Curve3Kind::CircleArc)
-                    .all(|e| e.start() == e.end() && e.uses().count() == 2)
-            );
+            let circles = model
+                .edges()
+                .filter(|e| e.curve().kind() == Curve3Kind::CircleArc);
+            let mut circle_count = 0;
+            for circle in circles {
+                circle_count += 1;
+                assert_eq!(circle.start(), circle.end());
+                assert_eq!(circle.uses().count(), 2);
+            }
+            assert_eq!(circle_count, 4);
             let volume = model
                 .solids()
                 .map(|s| s.volume().unwrap())

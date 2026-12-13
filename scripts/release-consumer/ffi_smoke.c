@@ -1,5 +1,5 @@
 /* Drill a 12-unit cube through the packaged C API and check its projected
- * bounds and exported indexed edge multiplicities. */
+ * bounds, indexed edge pairing and the areas of the ten boundary patches. */
 #include "indexed_edges.h"
 
 #include <stdio.h>
@@ -13,7 +13,7 @@ static int fail(const char *step, csgrs_status_t status) {
 }
 
 /* Consume the returned bounds and array descriptor while the mesh is live. */
-static int check_part(const csgrs_triangle_mesh_t *part) {
+static int check_part(const csgrs_triangle_mesh_t *part, int expect_bore) {
   csgrs_aabb3_f64_t bounds;
   csgrs_status_t status = csgrs_triangle_mesh_f64_bounding_box(part, &bounds);
   if (status != CSGRS_STATUS_OK) return fail("bounding box", status);
@@ -27,13 +27,13 @@ static int check_part(const csgrs_triangle_mesh_t *part) {
   status = csgrs_triangle_mesh_f64_vertices_and_indices(part, &buffers);
   if (status != CSGRS_STATUS_OK) return fail("vertices and indices", status);
   size_t triangles = buffers.index_len;
-  int paired = paired_index_edges(buffers.indices, triangles, buffers.vertex_len);
+  int drilled = drilled_cube_surface(&buffers);
   csgrs_triangle_mesh_buffers_f64_free(buffers);
-  if (!paired || !edge_controls_pass()) {
-    fprintf(stderr, "indexed edge-pairing check failed (%zu triangles)\n", triangles);
+  if (drilled != expect_bore || !edge_controls_pass()) {
+    fprintf(stderr, "drilled surface check failed (%zu triangles)\n", triangles);
     return 1;
   }
-  printf("ffi: %zu triangles, paired indexed edges, expected f64 bounds\n", triangles);
+  if (expect_bore) printf("ffi: %zu triangles, paired edges and oriented bore walls\n", triangles);
   return 0;
 }
 
@@ -51,7 +51,7 @@ int main(void) {
   else if ((status = csgrs_triangle_mesh_f64_difference(body, drill, &part)) != CSGRS_STATUS_OK)
     result = fail("difference", status);
   else
-    result = check_part(part);
+    result = check_part(body, 0) || check_part(part, 1);
 
   csgrs_triangle_mesh_free(part);
   csgrs_triangle_mesh_free(drill);
