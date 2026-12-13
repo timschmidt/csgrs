@@ -154,6 +154,27 @@ fn fixture(two_layers: bool) -> (Circuit, PcbLayout) {
     (circuit, layout)
 }
 
+/// A routing handoff reports the failing board feature and its original path error.
+#[test]
+fn tscircuit_boundary_failure_retains_the_empty_cutout_cause() {
+    let (circuit, mut layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    layout
+        .outline
+        .cutouts
+        .push(hypercircuit::BoardContour::default());
+    let error = handoff
+        .export_tscircuit_simple_route_json(&layout, TscircuitRoutingExportOptions::default())
+        .unwrap_err();
+    assert!(matches!(error, TscircuitRoutingError::BoardBoundary(
+        hypercircuit::BoardBoundaryGeometryError::Exact {
+            ref context, source: hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::EmptyCurvePath, ..
+            },
+        }
+    ) if context == "board cutout 0"));
+}
+
 #[test]
 fn tscircuit_simple_route_json_round_trips_external_wire_and_via_candidates() {
     let (circuit, layout) = fixture(true);

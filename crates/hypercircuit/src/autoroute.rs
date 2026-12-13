@@ -150,7 +150,10 @@ pub enum NegotiatedRouterError {
     /// Grid construction exceeded the caller's per-connection node bound.
     GridTooLarge,
     /// The exact board-boundary query carrier could not be constructed.
-    InvalidBoardBoundary(String),
+    InvalidBoardBoundary(
+        /// Original PCB boundary failure.
+        crate::BoardBoundaryGeometryError,
+    ),
     /// A selected net is absent or has fewer than two placed terminals.
     UnroutableSelectedNet(NetId),
     /// A retained non-selected route contains geometry the grid obstacle model cannot certify.
@@ -210,7 +213,15 @@ impl Display for NegotiatedRouterError {
     }
 }
 
-impl std::error::Error for NegotiatedRouterError {}
+impl std::error::Error for NegotiatedRouterError {
+    /// Expose the boundary construction or bounds failure encountered before routing.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidBoardBoundary(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// Why a selected net could not produce a complete tree in one pass.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -610,8 +621,10 @@ impl PcbLayout {
         let boundary = self
             .outline
             .boundary_geometry(PredicatePolicy::STRICT)
-            .map_err(|error| NegotiatedRouterError::InvalidBoardBoundary(error.to_string()))?;
-        let (board_min, board_max) = boundary.exterior_bounds();
+            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
+        let (board_min, board_max) = boundary
+            .exterior_bounds()
+            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
         let coarse_pitch = policy.route_policy.grid_pitch.clone()
             * Real::from(policy.coarse_pitch_multiplier as u128);
         let coarse_xs = grid_axis(
@@ -953,9 +966,7 @@ pub(crate) fn placement_pin_access_report(
         Err(error) => {
             report
                 .issues
-                .push(PlacementPinAccessIssue::InvalidBoardBoundary(
-                    error.to_string(),
-                ));
+                .push(PlacementPinAccessIssue::InvalidBoardBoundary(error));
             return report;
         }
     };
@@ -1303,8 +1314,10 @@ impl Grid {
         let boundary = layout
             .outline
             .boundary_geometry(PredicatePolicy::STRICT)
-            .map_err(|error| NegotiatedRouterError::InvalidBoardBoundary(error.to_string()))?;
-        let (min, max) = boundary.exterior_bounds();
+            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
+        let (min, max) = boundary
+            .exterior_bounds()
+            .map_err(NegotiatedRouterError::InvalidBoardBoundary)?;
         let (
             (mut xs, mut injected_x_coordinates),
             (mut ys, mut injected_y_coordinates),

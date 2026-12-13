@@ -2,7 +2,9 @@
 
 #![cfg(feature = "layout")]
 
-use hypercircuit::{BoardBoundaryGeometry, BoardContour, BoardOutline, Real};
+use hypercircuit::{
+    BoardBoundaryGeometry, BoardBoundaryGeometryError, BoardContour, BoardOutline, Real,
+};
 use hypercurve::{Classification, CurveCertainty, RegionPointLocation, evaluate_under};
 use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
@@ -66,8 +68,9 @@ fn all_five_queries_retain_terminal_receipts_and_strict_retries() {
                 )
                 .map(|result| result.map(|value| value.map(|inside| !inside))),
             board.inset_outcome(z.clone(), policy).map(|result| {
-                result
-                    .map(|value| value.map(|inset| inset.exterior_bounds() == (p(0, 0), p(10, 10))))
+                result.map(|value| {
+                    value.map(|inset| inset.exterior_bounds() == Ok((p(0, 0), p(10, 10))))
+                })
             }),
         ];
         for outcome in outcomes {
@@ -117,7 +120,7 @@ fn choosing_approximate_policy_keeps_exact_queries_certified() {
         let Classification::Decided(inset) = inset else {
             panic!("exact inset must complete")
         };
-        assert_eq!(inset.exterior_bounds(), (p(1, 1), p(9, 9)));
+        assert_eq!(inset.exterior_bounds().unwrap(), (p(1, 1), p(9, 9)));
         assert_eq!(
             inset
                 .classify_point_outcome(&p(5, 5), PredicatePolicy::STRICT)
@@ -261,5 +264,230 @@ fn exact_near_boundary_queries_are_not_merged_by_approximate_policy() {
                 Classification::Decided(expected),
             );
         }
+    }
+}
+
+/// A malformed cutout identifies its authored index and retains the path constructor's cause.
+#[test]
+fn cutout_failure_exposes_curve_construction_source() {
+    use std::error::Error;
+    let mut outline = BoardOutline::rectangle(10.into(), 10.into()).unwrap();
+    outline.cutouts.push(BoardContour::default());
+    let error = outline
+        .boundary_geometry(PredicatePolicy::STRICT)
+        .unwrap_err();
+    assert!(error.to_string().contains("board cutout 0"));
+    let cause = error
+        .source()
+        .unwrap()
+        .downcast_ref::<hypercurve::ExactCurveError>()
+        .unwrap();
+    assert!(matches!(
+        cause,
+        hypercurve::ExactCurveError::Invalid {
+            operation: hypercurve::CurveOperation2::Construction,
+            cause: hypercurve::CurveError::EmptyCurvePath,
+            ..
+        }
+    ));
+    assert!(!error.is_policy_blocked());
+}
+
+/// A zero-length segment has the same construction error inside and outside the substrate.
+#[test]
+fn invalid_segment_precedes_membership_and_retains_cause() {
+    use std::error::Error;
+    let board = board();
+    for point in [p(20, 20), p(5, 5)] {
+        let error = board
+            .contains_segment(&point, &point, 0.into(), PredicatePolicy::STRICT)
+            .unwrap_err();
+        assert_eq!(
+            error
+                .source()
+                .and_then(|e| e.downcast_ref::<hypercurve::CurveError>()),
+            Some(&hypercurve::CurveError::ZeroLengthLine)
+        );
+    }
+}
+
+/// A negative radius cannot enlarge an inset or masquerade as positive squared clearance.
+#[test]
+fn negative_clearance_is_invalid_for_every_board_query() {
+    let board = board();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert!(matches!(
+            board.inset((-1).into(), policy),
+            Err(BoardBoundaryGeometryError::NegativeClearance)
+        ));
+        assert_eq!(
+            board.contains_disc(&p(5, 5), (-1).into(), policy),
+            Err(BoardBoundaryGeometryError::NegativeClearance)
+        );
+        assert_eq!(
+            board.contains_segment(&p(1, 1), &p(2, 2), (-1).into(), policy),
+            Err(BoardBoundaryGeometryError::NegativeClearance)
+        );
+    }
+}
+
+/// Rectangle corners declared as minimum and maximum must be ordered on both axes.
+#[test]
+fn reversed_box_cannot_hide_an_enclosed_cutout() {
+    let mut outline = BoardOutline::rectangle(10.into(), 10.into()).unwrap();
+    outline
+        .cutouts
+        .push(BoardContour::polygon(vec![p(3, 3), p(4, 3), p(4, 4), p(3, 4)]).unwrap());
+    let board = outline.boundary_geometry(PredicatePolicy::STRICT).unwrap();
+    for (min, max) in [
+        (p(8, 1), p(1, 8)),
+        (p(1, 8), p(8, 1)),
+        (p(20, 20), p(20, 21)),
+    ] {
+        assert_eq!(
+            board.contains_axis_aligned_box(&min, &max, PredicatePolicy::STRICT),
+            Err(BoardBoundaryGeometryError::InvalidBox)
+        );
+    }
+}
+
+/// Eroding a square to zero area returns a usable empty region.
+#[test]
+fn collapsed_inset_stays_a_queryable_empty_substrate() {
+    let Classification::Decided(empty) = board().inset(5.into(), PredicatePolicy::STRICT).unwrap()
+    else {
+        panic!("the exact square collapse must be decided");
+    };
+    assert!(empty.region().is_empty());
+    assert!(
+        matches!(empty.inset(1.into(), PredicatePolicy::STRICT), Ok(Classification::Decided(next)) if next.region().is_empty())
+    );
+    assert!(matches!(
+        empty.inset((-1).into(), PredicatePolicy::STRICT),
+        Err(BoardBoundaryGeometryError::NegativeClearance)
+    ));
+    assert!(empty.contour_paths().is_empty());
+    assert_eq!(
+        empty.exterior_bounds(),
+        Err(hypercircuit::BoardBoundaryGeometryError::EmptyBounds)
+    );
+    assert_eq!(
+        empty
+            .contains_disc(&p(5, 5), 1.into(), PredicatePolicy::STRICT)
+            .unwrap(),
+        Classification::Decided(false)
+    );
+    assert_eq!(
+        empty
+            .classify_point(&p(5, 5), PredicatePolicy::STRICT)
+            .unwrap(),
+        Classification::Decided(RegionPointLocation::Outside)
+    );
+}
+
+/// Bounds after eroding a two-lobed substrate include both surviving components.
+#[test]
+fn disconnected_inset_bounds_enclose_both_lobes() {
+    let points = [
+        (0, 0),
+        (8, 0),
+        (8, 3),
+        (12, 3),
+        (12, 0),
+        (20, 0),
+        (20, 8),
+        (12, 8),
+        (12, 5),
+        (8, 5),
+        (8, 8),
+        (0, 8),
+    ];
+    let substrate = BoardOutline {
+        exterior: BoardContour::polygon(points.map(|(x, y)| p(x, y)).into()).unwrap(),
+        cutouts: vec![],
+    }
+    .boundary_geometry(PredicatePolicy::STRICT)
+    .unwrap();
+    let Classification::Decided(inset) =
+        substrate.inset(2.into(), PredicatePolicy::STRICT).unwrap()
+    else {
+        panic!("the fixture must produce an exact inset");
+    };
+    assert_eq!(inset.contour_paths().len(), 2);
+    for (point, expected) in [
+        (p(4, 4), RegionPointLocation::Inside),
+        (p(16, 4), RegionPointLocation::Inside),
+        (p(10, 4), RegionPointLocation::Outside),
+    ] {
+        assert_eq!(
+            inset
+                .classify_point(&point, PredicatePolicy::STRICT)
+                .unwrap(),
+            Classification::Decided(expected)
+        );
+    }
+    assert_eq!(inset.exterior_bounds().unwrap(), (p(2, 2), p(18, 6)));
+}
+
+/// The caller's ambient policy cannot silently qualify a strict board construction.
+#[test]
+fn boundary_construction_scopes_path_joins_and_reports_consumption() {
+    let policy = PredicatePolicy::STRICT;
+    let line = |a, b| LinePathSegment::new(a, b, policy).unwrap().into();
+    let outline = BoardOutline {
+        exterior: BoardContour::from_segments(vec![
+            line(p(0, 0), p(10, 0)),
+            line(p(10, 0), p(10, 10)),
+            line(p(10, 10), p(0, 10)),
+            line(
+                Point2::new(0.into(), Real::from(10) + symbolic_zero()),
+                p(0, 0),
+            ),
+        ]),
+        cutouts: vec![],
+    };
+    let nested = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        outline.boundary_geometry_outcome(policy)
+    });
+    let error = nested
+        .certified()
+        .unwrap()
+        .certified()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.is_policy_blocked(), "{error:?}");
+    let approximate = outline.boundary_geometry_outcome(PredicatePolicy::APPROXIMATE_512);
+    assert_eq!(
+        approximate.certainty(),
+        CurveCertainty::Approximate512Consumed
+    );
+    // The terminal resolves the join. Region admission can still require an
+    // exact sign, and that later blocker must retain the earlier receipt.
+    match approximate.into_unverified() {
+        Ok(board) => assert_eq!(
+            board.classify_point(&p(5, 5), policy).unwrap(),
+            Classification::Decided(RegionPointLocation::Inside),
+        ),
+        Err(BoardBoundaryGeometryError::Exact {
+            context,
+            source: hypercurve::ExactCurveError::Blocked(blocker),
+        }) => {
+            assert_eq!(context, "board outline");
+            assert_eq!(
+                blocker.operation(),
+                hypercurve::CurveOperation2::Construction
+            );
+            assert_eq!(blocker.reason(), hypercurve::UncertaintyReason::RealSign);
+        }
+        Err(error) => panic!("unexpected board admission error {error:?}"),
+    }
+    let exact = BoardOutline::rectangle(10.into(), 10.into()).unwrap();
+    for policy in [policy, PredicatePolicy::APPROXIMATE_512] {
+        let geometry = exact
+            .boundary_geometry_outcome(policy)
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert_eq!(geometry.exterior_bounds().unwrap(), (p(0, 0), p(10, 10)));
     }
 }

@@ -170,22 +170,6 @@ impl MaterializationDecisions {
         .map_err(GeometryMaterializationError::Construction)
     }
 
-    fn boundary_operation<T>(
-        &self,
-        mut evaluate: impl FnMut(PredicatePolicy) -> Result<T, BoardBoundaryGeometryError>,
-    ) -> Result<T, BoardBoundaryGeometryError> {
-        if self.predicates != PredicatePolicy::APPROXIMATE_512 {
-            return evaluate(self.predicates);
-        }
-        match evaluate(PredicatePolicy::STRICT) {
-            Ok(value) => Ok(value),
-            Err(error) if error.is_policy_blocked() => evaluate(self.predicates).inspect(|_| {
-                self.observe(GeometryCertainty::Approximate512Consumed);
-            }),
-            Err(error) => Err(error),
-        }
-    }
-
     fn compare_reals(&self, left: &Real, right: &Real) -> Option<Ordering> {
         match hyperlimit::compare_reals(left, right, self.predicates) {
             PredicateOutcome::Decided {
@@ -915,6 +899,11 @@ pub enum GeometryMaterializationError {
     InvalidSourceModel,
     /// Exact division required by a feature could not be represented.
     Arithmetic,
+    /// The authoritative board exterior or one of its cutouts failed admission.
+    BoardBoundary(
+        /// Original boundary construction error.
+        BoardBoundaryGeometryError,
+    ),
     /// A polygon failed to produce material topology.
     InvalidPolygon(String),
     /// Route centerline construction failed.
@@ -936,6 +925,7 @@ impl Display for GeometryMaterializationError {
         match self {
             Self::InvalidSourceModel => formatter.write_str("circuit or PCB layout is invalid"),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
+            Self::BoardBoundary(source) => write!(formatter, "board outline: {source}"),
             Self::InvalidPolygon(source) => write!(formatter, "invalid PCB polygon: {source}"),
             Self::InvalidRoute(source) => write!(formatter, "invalid PCB route: {source}"),
             Self::RouteOutline(source) => {
@@ -962,6 +952,7 @@ impl Display for GeometryMaterializationError {
 impl std::error::Error for GeometryMaterializationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::BoardBoundary(source) => Some(source),
             Self::Bounds(source) => Some(source),
             Self::Construction(source) => Some(source),
             _ => None,
@@ -990,11 +981,11 @@ impl PcbLayout {
             return Err(GeometryMaterializationError::InvalidSourceModel);
         }
 
-        let boundary = decisions
-            .boundary_operation(|policy| self.outline.boundary_geometry(policy))
-            .map_err(|error| {
-                GeometryMaterializationError::InvalidPolygon(format!("board outline: {error}"))
-            })?;
+        let construction = self.outline.boundary_geometry_outcome(decisions.predicates);
+        decisions.observe_curve(construction.certainty());
+        let boundary = construction
+            .into_unverified()
+            .map_err(GeometryMaterializationError::BoardBoundary)?;
         let substrate = boundary.region().clone();
 
         let mut copper_features = Vec::new();

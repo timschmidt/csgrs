@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Board boundary queries and construction receipts (2026-12-13)
+
+Use `BoardOutline::boundary_geometry_outcome` when the caller needs the
+predicate certainty of construction. Materialization retains that receipt.
+Board geometry, placement, routing and materialization diagnostics now carry
+the originating curve or arithmetic error where one exists.
+
+Handle the result of `BoardBoundaryGeometry::exterior_bounds()`. A round
+inset may produce several components or an empty substrate. Its bounds enclose
+all surviving components. An empty result remains queryable and its bounds
+return `BoardBoundaryGeometryError::EmptyBounds`. Supply nonnegative radii
+and inset distances, distinct segment endpoints, and strictly increasing
+rectangle coordinates on each axis. Invalid queries can now return a domain
+error even when their first point lies outside the board.
+
 ## Panel placement and assembly CSV replay (2026-12-13)
 
 Regenerate assembly and test-access artifacts for rotated or mirrored panel

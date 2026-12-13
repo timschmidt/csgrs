@@ -103,7 +103,10 @@ pub enum PlacementPinAccessIssue {
     /// Circuit or layout routing handoff was invalid.
     InvalidProblem,
     /// The exact board-boundary carrier could not be built.
-    InvalidBoardBoundary(String),
+    InvalidBoardBoundary(
+        /// Original PCB boundary failure.
+        crate::BoardBoundaryGeometryError,
+    ),
     /// Existing curved copper cannot enter the current fixed-obstacle model.
     UnsupportedFixedRoute(RouteId),
 }
@@ -258,7 +261,10 @@ pub enum PlacementSolveIssue {
     /// The source circuit/layout failed structural validation.
     InvalidLayout,
     /// The exact board-boundary query carrier could not be constructed.
-    InvalidBoardBoundary(String),
+    InvalidBoardBoundary(
+        /// Original PCB boundary failure.
+        crate::BoardBoundaryGeometryError,
+    ),
     /// The search pitch must be structurally positive.
     NonPositiveGridPitch,
     /// Clearance must be structurally non-negative.
@@ -535,16 +541,21 @@ impl PcbLayout {
         }
         report.placements = resolved.placements;
 
-        let board_boundary = match self.outline.boundary_geometry(PredicatePolicy::STRICT) {
-            Ok(boundary) => boundary,
+        let (board_boundary, (board_min, board_max)) = match self
+            .outline
+            .boundary_geometry(PredicatePolicy::STRICT)
+            .and_then(|boundary| {
+                let bounds = boundary.exterior_bounds()?;
+                Ok((boundary, bounds))
+            }) {
+            Ok(pair) => pair,
             Err(error) => {
                 report
                     .issues
-                    .push(PlacementSolveIssue::InvalidBoardBoundary(error.to_string()));
+                    .push(PlacementSolveIssue::InvalidBoardBoundary(error));
                 return report;
             }
         };
-        let (board_min, board_max) = board_boundary.exterior_bounds();
         let board_bounds = Bounds {
             min_x: board_min.x,
             min_y: board_min.y,

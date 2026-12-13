@@ -139,6 +139,11 @@ pub enum TscircuitRoutingError {
     MissingMinimumTraceWidth,
     /// An exact value has no finite decimal projection.
     NonFinite(String),
+    /// Construction of the board or its protocol bounds failed.
+    BoardBoundary(
+        /// Native boundary failure.
+        crate::BoardBoundaryGeometryError,
+    ),
     /// Retained geometry cannot produce a conservative protocol obstacle.
     InvalidGeometry(String),
     /// JSON syntax or shape is invalid.
@@ -165,6 +170,7 @@ impl Display for TscircuitRoutingError {
                 formatter.write_str("ts-circuit routing requires an explicit minimum width")
             }
             Self::NonFinite(field) => write!(formatter, "non-finite routing field: {field}"),
+            Self::BoardBoundary(source) => write!(formatter, "routing board boundary: {source}"),
             Self::InvalidGeometry(source) => {
                 write!(formatter, "invalid routing geometry: {source}")
             }
@@ -183,7 +189,15 @@ impl Display for TscircuitRoutingError {
     }
 }
 
-impl std::error::Error for TscircuitRoutingError {}
+impl std::error::Error for TscircuitRoutingError {
+    /// Expose the boundary error that prevented construction of the protocol envelope.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::BoardBoundary(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl RoutingProblemReport {
     /// Projects this retained problem and its source layout to `SimpleRouteJson`.
@@ -214,11 +228,11 @@ impl RoutingProblemReport {
             ));
         }
 
-        let boundary = layout
+        let (bounds_min, bounds_max) = layout
             .outline
             .boundary_geometry(PredicatePolicy::STRICT)
-            .map_err(|error| TscircuitRoutingError::InvalidGeometry(error.to_string()))?;
-        let (bounds_min, bounds_max) = boundary.exterior_bounds();
+            .and_then(|boundary| boundary.exterior_bounds())
+            .map_err(TscircuitRoutingError::BoardBoundary)?;
         if !is_axis_aligned_rectangle(&layout.outline.exterior) {
             omissions.push(TscircuitRoutingOmission::BoardBoundaryReducedToBounds);
         }

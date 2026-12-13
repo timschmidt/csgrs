@@ -55492,9 +55492,57 @@ denied passed. The rendered pages include the placement origin, the
 undecided comparison fields, the references-list grammar and legacy number
 reader.
 
+## Board contours, query domains and construction certainty (2026-12-13)
+
+Reviewed the authored items in `crates/hypercircuit/src/layout/board_boundary.rs`,
+extracted from `crates/hypercircuit/src/layout.rs`, and the curved-contour
+fixtures and assertions in `crates/hypercircuit/tests/curved_outline.rs`.
+The layout layer owns the PCB meaning of the exterior and cutouts. Hypercurve
+owns path connectivity, region admission, intersections and regularized offsets.
+The affected contracts are explicit failure, retained certainty and operation
+closure (P6, P8–P9, P12–P20).
+
+On `2c2791ae7`, six public-path witnesses reproduced four invalid-input or
+diagnostic errors and two offset-closure errors. An empty cutout lost its
+native path error. A zero-length segment outside the board returned false.
+A negative inset enlarged the board. Reversed rectangle bounds could conceal
+a square hole. Eroding a ten-unit square by five failed on its empty boundary,
+and eroding two eight-unit lobes joined by a two-unit bridge returned only
+the first loop’s bounds. The repaired tests in
+`crates/hypercircuit/tests/board_boundary_receipts.rs` exercise the typed
+causes, repeat erosion of the empty result, and check both surviving interiors,
+the gap and the full enclosure of the separated lobes.
+
+The construction receipt covers primitive promotion, joins, region admission
+and bounds. The trigonometric join fixture exercises strict isolation inside
+an approximate caller and terminal consumption before a later region blocker.
+The rational rectangle certifies under either policy. Targeted caller review
+covered `crates/hypercircuit/src/materialize.rs`,
+`crates/hypercircuit/src/placement.rs`, `crates/hypercircuit/src/autoroute.rs`
+and `crates/hypercircuit/src/tscircuit_routing.rs`. The routing adapter's
+empty-cutout regression in `crates/hypercircuit/tests/autoroute.rs` checks
+the board feature and native path error together.
+
+The layout-only boundary target passed all 13 tests. The combined
+`drc,lceda` run passed 137 tests across the library, autorouting, boundary
+receipts, curved outlines, materialization, placement, stitching and workflow.
+Workspace formatting, focused Clippy and both private HTML builds passed
+with compiler and Rustdoc warnings denied where applicable. The combined-feature
+private Rustdoc JSON attributed 95 named items to the board-boundary module.
+All 78 authored items had attached prose. The remaining 17 were derived trait
+members without directly attached prose. The expanded boundary-receipt and
+curved-outline harnesses retained documentation on all 16 and 11 authored
+functions and registered 13 and five tests respectively. The tracked-file inventory
+completed with 768 of 3,184 Rust sources still lacking an exact ledger path.
+A path mention can record a targeted review as well as a whole-file audit.
+
 ## Next work
 
-Trace the construction errors carried as text by board-boundary conversion.
+Trace the first pair-specific blocker in incomplete board path intersections
+and the handling of query failures by stitching and placement constraints.
+Check native clearance against the regularized material boundary when authored
+contours overlap. Compare tangency at inset boundaries across native and
+other curve families.
 Check how authored access and assembly coordinates in other units, axis
 conventions or views reach panel output. The cardinal placement and reflection
 witnesses use native axes and a common unit. Trace evidence-specific JSON

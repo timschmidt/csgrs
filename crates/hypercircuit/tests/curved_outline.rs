@@ -1,3 +1,5 @@
+//! Exercise curved board boundaries across exact layout, interchange and fabrication.
+
 #![cfg(feature = "interchange")]
 
 #[cfg(feature = "drc")]
@@ -21,10 +23,12 @@ use hyperpath::{ArcDirection, CubicBezier, ExplicitCircularArc, LinePathSegment,
 #[cfg(feature = "lceda")]
 use hypercircuit::{LcedaExportOmission, LcedaProExportOptions, LcedaProExportReport};
 
+/// Make an exact integer coordinate in board units.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Supply an empty static circuit for the layout and export adapters.
 fn circuit() -> Circuit {
     Circuit::new(
         CircuitId::new("curved-outline").unwrap(),
@@ -33,6 +37,7 @@ fn circuit() -> Circuit {
     )
 }
 
+/// Close three straight edges with an upper semicircle of radius five.
 fn exterior() -> BoardContour {
     BoardContour::from_segments(vec![
         LinePathSegment::new(p(0, 0), p(10, 0), hyperlimit::PredicatePolicy::STRICT)
@@ -57,6 +62,7 @@ fn exterior() -> BoardContour {
     ])
 }
 
+/// Build a hole whose upper boundary is a cubic Bézier span.
 fn cubic_cutout() -> BoardContour {
     BoardContour::from_segments(vec![
         LinePathSegment::new(p(2, 2), p(4, 2), hyperlimit::PredicatePolicy::STRICT)
@@ -72,6 +78,7 @@ fn cubic_cutout() -> BoardContour {
     ])
 }
 
+/// Build the larger cubic-topped exterior for independent CAM projection evidence.
 #[cfg(feature = "geometry")]
 fn cubic_exterior() -> BoardContour {
     BoardContour::from_segments(vec![
@@ -88,6 +95,7 @@ fn cubic_exterior() -> BoardContour {
     ])
 }
 
+/// Place the curved outline and optional cubic hole on an otherwise empty single-layer board.
 fn layout(with_cubic_cutout: bool) -> PcbLayout {
     PcbLayout {
         id: BoardId::new("curved-outline").unwrap(),
@@ -114,6 +122,7 @@ fn layout(with_cubic_cutout: bool) -> PcbLayout {
     }
 }
 
+/// Check native round-trip, SVG commands, KiCad support and board membership used by the placement and route consumers.
 #[test]
 fn mixed_curve_board_contours_round_trip_and_render_without_chord_loss() {
     let circuit = circuit();
@@ -225,6 +234,7 @@ fn mixed_curve_board_contours_round_trip_and_render_without_chord_loss() {
     );
 }
 
+/// Require structural validation to report a broken join in the authored outline.
 #[test]
 fn disconnected_mixed_contours_fail_structural_validation() {
     let circuit = circuit();
@@ -254,6 +264,7 @@ fn disconnected_mixed_contours_fail_structural_validation() {
     ));
 }
 
+/// Check the exact arc in materialized geometry and the Gerber circular interpolation commands.
 #[cfg(feature = "geometry")]
 #[test]
 fn arc_board_profile_materializes_exactly_and_emits_cam_arcs() {
@@ -325,6 +336,7 @@ fn arc_board_profile_materializes_exactly_and_emits_cam_arcs() {
     }
 }
 
+/// Require an explicit positive finite chord tolerance and per-contour projection evidence in CAM output.
 #[cfg(feature = "geometry")]
 #[test]
 fn cubic_board_profile_requires_an_explicit_cam_projection_policy() {
@@ -446,6 +458,7 @@ fn cubic_board_profile_requires_an_explicit_cam_projection_policy() {
     }
 }
 
+/// Check that the LCEDA export identifies each curved segment replaced by a chord.
 #[cfg(feature = "lceda")]
 #[test]
 fn lceda_curved_contour_chords_are_explicitly_audited() {
