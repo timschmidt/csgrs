@@ -1,4 +1,9 @@
 //! Source-attributed assertions.
+//!
+//! A known or unknown [`Assertion`] retains the original source in either state.
+//! General assertions carry the source's units, conditions and review state
+//! alongside its value. Text, unit and revision labels retain their spelling.
+//! Consumers interpret their meaning in the applicable source schema.
 
 use hyperreal::Real;
 
@@ -61,7 +66,9 @@ pub enum AssertionValue {
         /// Owned exact scalar supplied by the source.
         Box<Real>,
     ),
-    /// Exact closed interval.
+    /// Closed endpoints in source units. [`Self::interval`] proves their
+    /// order at construction. Consumers of directly authored or edited bounds
+    /// must establish the order before using the interval.
     ExactInterval {
         /// Lower bound.
         min: Box<Real>,
@@ -209,7 +216,8 @@ pub struct PartKnowledgeReport {
 }
 
 impl SourceRef {
-    /// Creates a non-empty source reference.
+    /// Preserve both strings verbatim. An empty authority or locator returns
+    /// [`PartsError::EmptySource`].
     pub fn new(authority: impl Into<String>, locator: impl Into<String>) -> PartsResult<Self> {
         let authority = authority.into();
         let locator = locator.into();
@@ -250,13 +258,13 @@ impl AssertionValue {
     /// Store boxed closed endpoints when strict comparison proves their order.
     /// Reversed or unresolved bounds return [`PartsError::InvalidAssertionRange`].
     pub fn interval(min: Real, max: Real) -> PartsResult<Self> {
-        match crate::predicate::compare(&min, &max) {
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(Self::ExactInterval {
-                min: Box::new(min),
-                max: Box::new(max),
-            }),
-            Some(std::cmp::Ordering::Greater) | None => Err(PartsError::InvalidAssertionRange),
+        if crate::predicate::leq(&min, &max) != Some(true) {
+            return Err(PartsError::InvalidAssertionRange);
         }
+        Ok(Self::ExactInterval {
+            min: Box::new(min),
+            max: Box::new(max),
+        })
     }
 }
 

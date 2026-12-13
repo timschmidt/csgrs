@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts physics handoff readiness (2026-12-13)
+
+After editing a supplied physical property handle, retain its nonempty owner,
+handle and property strings. After editing an assertion interval, ensure that
+strict comparison can prove its lower endpoint is at most its upper endpoint.
+`PhysicsHandoffReport::is_certified_ready` checks both conditions again when
+called, including for nested records. A singleton interval is valid.
+
 ## Hyperparts EDA handoff readiness and footprint units (2026-12-13)
 
 Supply a strictly positive `exact_grid` for an exact route. An invalid grid

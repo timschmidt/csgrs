@@ -58464,10 +58464,43 @@ All-target Hyperparts Clippy, workspace formatting and the 19 audit-script
 tests passed. The ledger references 2,772 of 3,207 tracked Rust paths,
 including partial and historical reviews.
 
+## Hyperparts assertion intervals and physics handoff identity (2026-12-13)
+
+Reviewed `crates/hyperparts/src/assertion.rs` and
+`crates/hyperparts/src/physics.rs` against variant storage, EDA assertion
+construction, the public graph suite, the basic example and the query
+benchmark. A known or unknown assertion retains its source. The general,
+compliance and procurement records carry source labels and qualifications.
+A physics report assesses the supplied records. Model sufficiency and source
+authentication belong to the receiving model.
+
+On `70dd7ce96`, reversing a previously ordered requirement interval or
+clearing a previously valid property owner left the public readiness verdict
+true. Both regression tests in `crates/hyperparts/tests/part_graph.rs`
+failed independently on that revision. Under P6 and P19, construction
+and readiness now use the same strict-policy comparison for inclusive bounds in
+`crates/hyperparts/src/predicate.rs`. A singleton passes. A reversed
+interval or an unresolved symbolic equality prevents a positive verdict,
+including in a condition. The tests also replace individual environmental
+and path values with reversed intervals and restore them. Direct, thermal and
+mass references use the constructor's three nonempty identity fields.
+Optional references can still be omitted.
+
+All 37 public graph tests and three library tests passed natively and on
+32-bit WASI. Native dispatch, README, example and doctest checks passed.
+The query benchmark completed. The scalar-representation fuzz harness
+replayed one five-byte input including the fixed 8-by-8 interval matrix.
+Hyperparts all-target Clippy, workspace formatting and the 19 audit-script
+tests passed. Warning-denied private HTML built under both feature settings.
+All-feature private JSON found attached docs on 941/941 library declarations,
+including 89/89 in assertion and 56/56 in physics. The ledger now references
+2,774 of 3,207 tracked Rust paths across the repository, including partial reviews.
+
 ## Next work
 
-Trace numeric parse resource failures into field diagnostics and check the
-remaining Hyperparts assertion and physics source records against their users.
+Trace numeric parse resource failures into field diagnostics, including the
+scientific parser's exact lazy fallback and the difference between malformed
+tokens and division by zero.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.

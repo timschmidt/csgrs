@@ -18,7 +18,7 @@ pub(crate) fn compare(left: &Real, right: &Real) -> Option<Ordering> {
 
 /// Return the decided truth of the non-strict inequality, or None if ordering is unresolved.
 #[inline]
-fn leq(left: &Real, right: &Real) -> Option<bool> {
+pub(crate) fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!compare(left, right)?.is_gt())
 }
 

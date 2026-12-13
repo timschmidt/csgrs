@@ -581,9 +581,8 @@ fn physics_handoff_requires_explicit_status_and_keeps_unknowns_visible() {
     );
 }
 
-/// Accept the populated physics handoff with certified requirements.
-#[test]
-fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
+/// Build a reviewed density requirement and mass request for a PCB coupon.
+fn reviewed_density_report() -> PhysicsHandoffReport {
     let density = PhysicalPropertyHandle::new(
         "hyperphysics",
         "material:fr4/density",
@@ -592,7 +591,7 @@ fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
         PhysicalFactStatus::Exact,
     )
     .unwrap();
-    let mut report = PhysicsHandoffReport {
+    PhysicsHandoffReport {
         part: part("pcb:coupon"),
         handles: vec![density.clone()],
         requirements: vec![MaterialRequirement {
@@ -614,7 +613,79 @@ fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
         status: PhysicalFactStatus::Certified,
         evidence: PartQueryEvidence::from_fact(source(), "density reviewed from material card"),
         unknowns: Vec::new(),
+    }
+}
+
+/// A certified record still needs a nonempty identity for each supplied property handle.
+#[test]
+fn physics_readiness_rechecks_property_handle_identity() {
+    let mut report = reviewed_density_report();
+    let handle = report.handles[0].clone();
+    report.handles[0].owner.clear();
+    assert!(!report.is_certified_ready());
+
+    report.handles.clear();
+    report.mass_property_needs[0]
+        .material
+        .as_mut()
+        .unwrap()
+        .property
+        .clear();
+    assert!(!report.is_certified_ready());
+    report.mass_property_needs[0].material = None;
+
+    let mut edited = handle.clone();
+    edited.handle.clear();
+    report.thermal_paths.push(ThermalPath {
+        from: "package".into(),
+        to: "board".into(),
+        property: Some(edited),
+        value: AssertionValue::exact_scalar(Real::one()),
+        status: PhysicalFactStatus::Exact,
+    });
+    assert!(!report.is_certified_ready());
+    report.thermal_paths[0].property = Some(handle);
+    assert!(report.is_certified_ready());
+}
+
+/// A reversed requirement or an unresolved condition cannot supply an exact closed interval.
+#[test]
+fn physics_readiness_rechecks_current_interval_order() {
+    let mut report = reviewed_density_report();
+    let interval = AssertionValue::interval(Real::from(-1), Real::one()).unwrap();
+    report.requirements[0].value = interval;
+    assert!(report.is_certified_ready());
+    let AssertionValue::ExactInterval { min, .. } = &mut report.requirements[0].value else {
+        unreachable!()
     };
+    **min = Real::from(2);
+    assert!(!report.is_certified_ready());
+
+    report.requirements[0].value = AssertionValue::Text("specified by supplier".into());
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    assert_eq!(
+        AssertionValue::interval(zero.clone(), Real::zero()),
+        Err(hyperparts::PartsError::InvalidAssertionRange)
+    );
+    report.requirements[0].conditions.push(AssertionCondition {
+        label: "temperature".into(),
+        value: AssertionValue::ExactInterval {
+            min: Box::new(zero),
+            max: Box::new(Real::zero()),
+        },
+    });
+    assert!(!report.is_certified_ready());
+    report.requirements[0].conditions[0].value =
+        AssertionValue::interval(Real::zero(), Real::zero()).unwrap();
+    assert!(report.is_certified_ready());
+}
+
+/// Accept the populated physics handoff with certified requirements.
+#[test]
+fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
+    let mut report = reviewed_density_report();
 
     assert!(report.is_certified_ready());
 
@@ -658,6 +729,27 @@ fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
     assert!(!report.is_certified_ready());
     report.mechanical_load_paths[0].status = PhysicalFactStatus::Exact;
     assert!(report.is_certified_ready());
+    report.environments[0].conditions.push(AssertionCondition {
+        label: "ambient".into(),
+        value: known.clone(),
+    });
+    let fields: [fn(&mut PhysicsHandoffReport) -> &mut AssertionValue; 6] = [
+        |r| &mut r.environments[0].temperature,
+        |r| &mut r.environments[0].humidity,
+        |r| &mut r.environments[0].pressure,
+        |r| &mut r.environments[0].conditions[0].value,
+        |r| &mut r.thermal_paths[0].value,
+        |r| &mut r.mechanical_load_paths[0].load,
+    ];
+    for field in fields {
+        *field(&mut report) = AssertionValue::ExactInterval {
+            min: Box::new(Real::one()),
+            max: Box::new(Real::zero()),
+        };
+        assert!(!report.is_certified_ready());
+        *field(&mut report) = known.clone();
+        assert!(report.is_certified_ready());
+    }
     report.requirements[0].conditions.push(AssertionCondition {
         label: "temperature".into(),
         value: AssertionValue::Lossy("rounded".into()),

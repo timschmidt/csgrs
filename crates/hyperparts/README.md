@@ -160,7 +160,11 @@ RoHS/REACH evidence is not treated as timeless.
 - `GeometryHandoffReport` retains `GeometryStatus` and required handles.
 - Physical property, material requirement, environmental envelope, thermal
   path, mechanical load path, and mass-property need records feed
-  `PhysicsHandoffReport`; `is_certified_ready` checks its retained evidence.
+  `PhysicsHandoffReport`. Its `is_certified_ready` query checks the status of
+  each supplied record, including nested handles and conditions. A supplied
+  property handle needs all three identity fields, and each interval needs
+  provably ordered endpoints. The receiving model decides whether the supplied
+  facts and their sources suffice for its calculations.
 - `Process`, `Operation`, `Capability`, `ToolPart`, `ToolCapability`,
   `ProcessCapability`, and `ManufacturingRoute` describe capability evidence.
 - `PartGraph::{capabilities_for_tool, capabilities_for_target,

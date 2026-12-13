@@ -145,7 +145,9 @@ pub struct PhysicsHandoffReport {
 }
 
 impl PhysicalPropertyHandle {
-    /// Creates a validated handle to a downstream physical property/model.
+    /// Preserve the source identifiers and optional unit verbatim. An empty
+    /// owner, handle or property returns [`PartsError::EmptyIdentifier`].
+    /// The owner resolves the reference and interprets the unit.
     pub fn new(
         owner: impl Into<String>,
         handle: impl Into<String>,
@@ -153,19 +155,23 @@ impl PhysicalPropertyHandle {
         units: Option<String>,
         status: PhysicalFactStatus,
     ) -> PartsResult<Self> {
-        let owner = owner.into();
-        let handle = handle.into();
-        let property = property.into();
-        if owner.is_empty() || handle.is_empty() || property.is_empty() {
-            return Err(PartsError::EmptyIdentifier);
-        }
-        Ok(Self {
-            owner,
-            handle,
-            property,
+        let reference = Self {
+            owner: owner.into(),
+            handle: handle.into(),
+            property: property.into(),
             units,
             status,
-        })
+        };
+        if reference.has_identity() {
+            Ok(reference)
+        } else {
+            Err(PartsError::EmptyIdentifier)
+        }
+    }
+
+    /// Check the three address components against the constructor's nonempty-string contract.
+    fn has_identity(&self) -> bool {
+        !self.owner.is_empty() && !self.handle.is_empty() && !self.property.is_empty()
     }
 }
 
@@ -173,7 +179,10 @@ impl PhysicalPropertyHandle {
 impl PhysicsHandoffReport {
     /// Require an empty list of unknowns and exact or certified statuses on
     /// the report, records and any nested property handles. Reject explicit
-    /// lossy or unknown values, including applicability conditions. Absent
+    /// lossy or unknown values, including applicability conditions. Strict
+    /// scalar comparison must prove the current lower bound of each interval
+    /// is at most its upper bound. Every supplied handle must still have a
+    /// nonempty owner, handle and property. Absent
     /// optional handles and empty collections impose no additional requirement.
     /// Downstream owners decide whether the supplied inputs suffice for a model.
     pub fn is_certified_ready(&self) -> bool {
@@ -183,12 +192,17 @@ impl PhysicsHandoffReport {
                 PhysicalFactStatus::Exact | PhysicalFactStatus::Certified
             )
         };
-        let usable = |value: &AssertionValue| {
-            !matches!(value, AssertionValue::Unknown | AssertionValue::Lossy(_))
+        let usable = |value: &AssertionValue| match value {
+            AssertionValue::ExactScalar(_) | AssertionValue::Text(_) => true,
+            AssertionValue::ExactInterval { min, max } => {
+                crate::predicate::leq(min, max) == Some(true)
+            }
+            AssertionValue::Unknown | AssertionValue::Lossy(_) => false,
         };
         let conditions_known =
             |conditions: &[AssertionCondition]| conditions.iter().all(|c| usable(&c.value));
-        let handle_ready = |handle: &PhysicalPropertyHandle| certified(handle.status);
+        let handle_ready =
+            |handle: &PhysicalPropertyHandle| certified(handle.status) && handle.has_identity();
         self.unknowns.is_empty()
             && certified(self.status)
             && self.handles.iter().all(handle_ready)
