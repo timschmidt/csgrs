@@ -112,12 +112,35 @@ impl CircularArc2 {
     ///
     /// Counter-clockwise arcs have their left normal on the circle interior, so
     /// a positive offset decreases radius. Clockwise arcs have their left normal
-    /// on the exterior, so a positive offset increases radius. Radius collapse
-    /// and radius sign reversal are returned as explicit uncertainty because
-    /// the primitive arc no longer has a valid circular-arc image at that
-    /// distance. This concentric-arc primitive is one step in a complete profile
-    /// offset pipeline. At proved zero distance, a validated supporting circle
+    /// on the exterior, so a positive offset increases radius. A proved zero or
+    /// negative radius scale returns [`crate::ExactCurveError::Blocked`] with
+    /// reason [`UncertaintyReason::Unsupported`]. An undecided scale sign
+    /// returns a blocker with reason [`UncertaintyReason::RealSign`].
+    /// At proved zero distance, a validated supporting circle
     /// retains the original sweep, parameter witnesses and endpoint handles.
+    ///
+    /// ```
+    /// use hypercurve::{CircularArc2, CurveFamily2, CurveOperation2, ExactCurveError,
+    ///                 Point2, Real, UncertaintyReason};
+    ///
+    /// let point = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    /// let arc = CircularArc2::from_bulge(point(0, 0), point(2, 0), Real::one())?;
+    /// let outward = arc.offset_left((-1).into())?;
+    /// assert_eq!(outward.start(), &point(-1, 0));
+    /// assert_eq!(outward.end(), &point(3, 0));
+    /// assert_eq!(outward.center(), arc.center());
+    /// assert!(!outward.is_clockwise());
+    ///
+    /// for distance in [1, 2] {
+    ///     let Err(ExactCurveError::Blocked(blocker)) = arc.offset_left(distance.into()) else {
+    ///         panic!("expected a blocker for a nonpositive target radius");
+    ///     };
+    ///     assert_eq!(blocker.operation(), CurveOperation2::Offset);
+    ///     assert_eq!(blocker.family(), Some(CurveFamily2::CircularArc));
+    ///     assert_eq!(blocker.reason(), UncertaintyReason::Unsupported);
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn offset_left(&self, distance: Real) -> crate::ExactCurveResult<Self> {
         self.offset_left_with_policy(distance, &crate::policy::principal_context())
             .map_err(|cause| {

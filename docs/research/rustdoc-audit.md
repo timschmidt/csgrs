@@ -56296,11 +56296,43 @@ admission tests, all-target Clippy, fuzz manifest, workspace formatting and
 19 audit-script tests passed. All 115 integration-register digests matched.
 Of 3,198 indexed Rust files, 701 still lack an exact-path reference here.
 
+## Hypercurve offset and editing benchmarks (13 December 2026)
+
+On `fb9020e0f`, private Rustdoc found prose on one of 31 named items in
+`crates/hypercurve/benches/offset.rs` and one of 53 in
+`crates/hypercurve/benches/editing.rs`. The two inventories include each
+target's crate root. The source review traced fixture construction, selector
+dispatch, timed operations, rejection paths and use of returned geometry.
+Both targets now enable the private-item Clippy lint. The all-feature private
+HTML builds passed with warnings denied, and the same JSON inventories found
+prose on all 84 named items.
+
+The repeated-offset lane checks equality with the direct offset before timing.
+The partitioned lane checks equality with an unsplit control even when only one
+variant is timed. The two neck-erosion fixtures require two boundary loops.
+Several contact checksums add one for an incomplete report.
+An isolated contact and an incomplete report with no contacts can therefore
+make identical contributions. Neither benchmark designates a typed blocker
+as an expected timed result. A reported timing alone cannot establish geometric
+completion (P36, P37).
+
+The public arc-offset documentation in `crates/hypercurve/src/offset.rs` now
+distinguishes a proved nonpositive radius scale from an undecided sign. Its
+executable example checks the exact outward endpoints, center and traversal
+of a unit semicircle. At inward distances one and two it checks the public
+blocker's operation, family and reason (P6). The existing native-offset
+tests also passed. Debug benchmark runs exercised the direct, repeated
+and algebraically partitioned offsets, five line-corner and rectangular-region
+editing lanes, and both neck erosions. The latter each returned eight boundary
+fragments across two loops. Library private Rustdoc, focused Clippy, workspace
+formatting and 19 audit-script tests passed. Of 3,198 indexed Rust files, 699
+still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Review the Hypercurve offset and corner-editing benchmark fixtures. Check
-which operations they complete, which exact results they validate and which
-lanes measure a typed blocker.
+Audit the Hypercurve algebraic-parameter benchmark. Trace the fresh and reused
+scalar identities, selected root comparisons and the evidence each lane checks
+before reporting timing.
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

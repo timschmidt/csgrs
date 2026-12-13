@@ -1,3 +1,11 @@
+//! Strict-predicate workloads for trimming, joining, editing corners and rebuilding regions.
+//!
+//! Candidate counts describe the solutions returned by the selected fixture.
+//! Lanes that require a unique chamfer or a single isolated fillet check that
+//! condition before consuming the edited path or region.
+
+#![warn(missing_docs, clippy::missing_docs_in_private_items)]
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -31,18 +39,23 @@ fn selected_point(
     .into_value()
 }
 
+/// Lifts a signed fixture integer into an exact scalar.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Forms an exact rational fixture coordinate. A zero denominator panics.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Builds a Cartesian fixture point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Extracts a decided fixture value, panicking with the lane's message if a predicate was
+/// unresolved.
 fn expect_decided<T>(classification: Classification<T>, message: &str) -> T {
     match classification {
         Classification::Decided(value) => value,
@@ -50,6 +63,8 @@ fn expect_decided<T>(classification: Classification<T>, message: &str) -> T {
     }
 }
 
+/// Selects an exact lane-name match when the corner filter contains Unicode text. An absent or
+/// non-Unicode filter enables all guarded lanes.
 fn corner_lane_enabled(name: &str) -> bool {
     match std::env::var("HYPERCURVE_EDIT_CORNER_LANE") {
         Ok(selected) => selected == name,
@@ -57,6 +72,8 @@ fn corner_lane_enabled(name: &str) -> bool {
     }
 }
 
+/// Reads a positive u32 from `HYPERCURVE_EDIT_ITERATIONS`. Defaults to 10,000 for absent or
+/// non-Unicode input and panics on zero or malformed text.
 fn benchmark_iterations() -> u32 {
     let iterations = match std::env::var("HYPERCURVE_EDIT_ITERATIONS") {
         Ok(iterations) => iterations
@@ -68,18 +85,24 @@ fn benchmark_iterations() -> u32 {
     iterations
 }
 
+/// Supplies an integer endpoint and outgoing bulge for a contour fixture.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(bulge))
 }
 
+/// Wraps the directed line between two distinct integer endpoints for native string and
+/// arrangement inputs.
 fn line_segment(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Segment2 {
     Segment2::Line(LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap())
 }
 
+/// Builds a directed line between distinct integer endpoints. Invalid fixture coordinates panic.
 fn line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> LineSeg2 {
     LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap()
 }
 
+/// Builds a counterclockwise four-line contour from ordered, distinct extrema using zero
+/// outgoing bulges.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin, 0),
@@ -90,6 +113,8 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Closes a quadratic arch with four lines for edits at a line–quadratic corner of a material
+/// loop.
 fn higher_order_fillet_path() -> CurvePath2 {
     CurvePath2::try_new(vec![
         Curve2::from(line(0, 0, 4, 0)),
@@ -101,6 +126,8 @@ fn higher_order_fillet_path() -> CurvePath2 {
     .expect("higher-order editing benchmark path must be connected")
 }
 
+/// Walks the four sides of a square in unit steps, emitting four times the positive side length
+/// in vertices for the area-cache workload.
 fn subdivided_rectangle(edge_steps: i32) -> Contour2 {
     let mut vertices = Vec::with_capacity((edge_steps as usize) * 4);
     vertices.extend((0..edge_steps).map(|x| vertex(x, 0, 0)));
@@ -110,6 +137,8 @@ fn subdivided_rectangle(edge_steps: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&vertices).unwrap()
 }
 
+/// Trims across three segments from parameter 1/5 on the first to 1/2 on the third and counts
+/// the materialized segments.
 fn bench_parameter_trim(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![
         line_segment(0, 0, 10, 0),
@@ -140,6 +169,8 @@ fn bench_parameter_trim(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Trims a semicircular string between its lower midpoint and end by point incidence and counts
+/// the retained segments.
 fn bench_point_arc_trim(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![Segment2::Arc(CircularArc2::from_bulge(
         p(0, 0),
@@ -170,6 +201,8 @@ fn bench_point_arc_trim(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Trims a circular string between parameters 1/7 and 5/7 on its first segment, requiring a
+/// decided result.
 fn bench_parameter_arc_trim(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![Segment2::Arc(CircularArc2::from_bulge(
         p(0, 0),
@@ -199,6 +232,8 @@ fn bench_parameter_arc_trim(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Cuts a horizontal string at the crossings with two vertical cutters and counts segments in
+/// the decided trim.
 fn bench_curve_intersection_trim(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![line_segment(0, 0, 10, 0)])?;
     let start_cutter = CurveString2::try_new(vec![line_segment(2, -1, 2, 1)])?;
@@ -227,6 +262,8 @@ fn bench_curve_intersection_trim(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Clips a horizontal path to two disjoint rectangles under strict predicates and counts
+/// the returned paths.
 fn bench_region_trim(iterations: u32) -> CurveResult<()> {
     // Repeated queries retain the common path and its exact source owners.
     let curve = CurvePath2::try_new(vec![LineSeg2::try_new(p(-2, 1), p(8, 1))?.into()])
@@ -258,6 +295,8 @@ fn bench_region_trim(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Edits a line–line corner in trim-only mode. Requires a unique unit-setback chamfer or one
+/// isolated unit-radius fillet in the selected lane.
 fn bench_line_curve_corner_solvers(iterations: u32) {
     let path = CurvePath2::try_new(vec![
         Curve2::from(line(0, 0, 4, 0)),
@@ -319,6 +358,8 @@ fn bench_line_curve_corner_solvers(iterations: u32) {
     }
 }
 
+/// Measures unique chord-setback chamfers on line–arc and arc–arc paths and a line–arc region
+/// corner.
 fn bench_native_arc_chamfer_solvers(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let next_arc = CircularArc2::try_from_center(p(1, 0), p(2, 1), p(1, 1), false)?;
@@ -427,6 +468,8 @@ fn bench_native_arc_chamfer_solvers(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Counts output curves or boundary loops for native line–arc and arc–arc fillets. Each selected
+/// lane requires one isolated solution.
 fn bench_native_arc_fillet_solvers(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let radius = q(1, 2);
@@ -573,6 +616,8 @@ fn bench_native_arc_fillet_solvers(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Applies half-unit chord setbacks to a path with retained circular support and requires a
+/// unique trim-only chamfer.
 fn bench_retained_circle_chamfer_lane(name: &str, path: &CurvePath2, iterations: u32) {
     let policy = PredicatePolicy::STRICT;
     let setback = q(1, 2);
@@ -600,6 +645,8 @@ fn bench_retained_circle_chamfer_lane(name: &str, path: &CurvePath2, iterations:
     );
 }
 
+/// Requires one isolated radius-1/2 fillet on the retained circular path and counts its output
+/// curves.
 fn bench_retained_circle_fillet_lane(name: &str, path: &CurvePath2, iterations: u32) {
     let policy = PredicatePolicy::STRICT;
     let radius = q(1, 2);
@@ -627,6 +674,8 @@ fn bench_retained_circle_fillet_lane(name: &str, path: &CurvePath2, iterations: 
     );
 }
 
+/// Decomposes a native arc into rational quadratic form and elevates its degree for parallel
+/// chamfer and fillet workloads.
 fn bench_retained_circle_corner_solvers(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let native_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true)?;
@@ -683,6 +732,8 @@ fn bench_retained_circle_corner_solvers(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Times trim-only chamfers with the supplied setbacks on a represented path and requires a
+/// nonzero aggregate candidate count.
 fn bench_represented_bezier_chamfer_lane(
     name: &str,
     path: &CurvePath2,
@@ -717,6 +768,8 @@ fn bench_represented_bezier_chamfer_lane(
     );
 }
 
+/// Solves trim-only fillets at the supplied radius and requires a nonzero total number of
+/// isolated solutions.
 fn bench_represented_bezier_fillet_lane(
     name: &str,
     path: &CurvePath2,
@@ -749,6 +802,8 @@ fn bench_represented_bezier_fillet_lane(
     );
 }
 
+/// Isolates the positive root of denominator × t² − numerator on the unit interval under the
+/// supplied policy. Fixtures require a unique selected root there.
 fn positive_sqrt_ratio_parameter(
     numerator: i32,
     denominator: i32,
@@ -781,6 +836,7 @@ fn positive_sqrt_ratio_parameter(
     ))
 }
 
+/// Selects the unit-interval root of denominator × t² − 1 for an algebraically trimmed fixture.
 fn positive_reciprocal_sqrt_parameter(
     denominator: i32,
     policy: &PredicatePolicy,
@@ -788,6 +844,8 @@ fn positive_reciprocal_sqrt_parameter(
     positive_sqrt_ratio_parameter(1, denominator, policy)
 }
 
+/// Closes a trimmed cubic with a chord incident to its selected endpoint and a straight
+/// quadratic span for regularization replay.
 fn source_related_algebraic_chord_region() -> Result<CurveRegion2, Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
     let third = q(1, 3);
@@ -827,6 +885,8 @@ fn source_related_algebraic_chord_region() -> Result<CurveRegion2, Box<dyn std::
     .into_value())
 }
 
+/// Pairs a region with a chord between independently selected axis intercepts with a triangular
+/// region for the Boolean workload.
 fn independent_field_algebraic_chord_regions()
 -> Result<[CurveRegion2; 2], Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
@@ -876,6 +936,8 @@ fn independent_field_algebraic_chord_regions()
     Ok([chord_region, source_region])
 }
 
+/// Pairs a chord and its reverse with a quadratic that retraces the horizontal axis to exercise
+/// collinear parameter correspondence.
 fn noninjective_collinear_algebraic_chord_paths()
 -> Result<[CurvePath2; 2], Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
@@ -898,6 +960,8 @@ fn noninjective_collinear_algebraic_chord_paths()
     Ok([chord_path, source_path])
 }
 
+/// Builds two triangles whose horizontal and vertical algebraically bounded chords cross in both
+/// interiors.
 fn strict_interior_algebraic_chord_regions() -> Result<[CurveRegion2; 2], Box<dyn std::error::Error>>
 {
     let policy = PredicatePolicy::STRICT;
@@ -948,6 +1012,8 @@ fn strict_interior_algebraic_chord_regions() -> Result<[CurveRegion2; 2], Box<dy
     Ok([region(first_path)?, region(second_path)?])
 }
 
+/// Builds a unit-height orthogonal region whose right endpoints share a selected algebraic
+/// parameter on distinct horizontal supports.
 fn axis_aligned_algebraic_offset_region() -> Result<CurveRegion2, Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
     let parameter = positive_reciprocal_sqrt_parameter(2, &policy)?;
@@ -986,6 +1052,8 @@ fn axis_aligned_algebraic_offset_region() -> Result<CurveRegion2, Box<dyn std::e
     .into_value())
 }
 
+/// Builds an orthogonal region with a narrow neck and algebraically selected corners on the
+/// right lobe for the inward-offset split.
 fn axis_aligned_algebraic_dumbbell_offset_region()
 -> Result<CurveRegion2, Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
@@ -1037,6 +1105,8 @@ fn axis_aligned_algebraic_dumbbell_offset_region()
     .into_value())
 }
 
+/// Builds the native integer-coordinate neck-split control from a closed ring of straight
+/// contour edges.
 fn orthogonal_dumbbell_offset_region() -> CurveRegion2 {
     let vertices = [
         (0, 0),
@@ -1059,6 +1129,8 @@ fn orthogonal_dumbbell_offset_region() -> CurveRegion2 {
         .expect("native dumbbell benchmark region must remain exact")
 }
 
+/// Times corner solutions and downstream regularization, intersections, Booleans and offsets on
+/// selected algebraic geometry. The neck fixtures check the split before timing.
 fn bench_represented_bezier_region_corner_lanes(
     region: &CurveRegion2,
     two_bezier_region: &CurveRegion2,
@@ -1447,6 +1519,8 @@ fn bench_represented_bezier_region_corner_lanes(
     }
 }
 
+/// Builds polynomial, rational, spline and NURBS corner fixtures and dispatches the selected
+/// path or region edits, including arc and PH fillets.
 fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
     let quadratic = QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2));
     let quadratic_controls = quadratic
@@ -1647,6 +1721,8 @@ fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Extends the end of a quarter-circle string to (−1, 0) on its support and counts segments in
+/// the decided extension.
 fn bench_arc_extension(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![Segment2::Arc(CircularArc2::try_from_center(
         p(1, 0),
@@ -1677,6 +1753,8 @@ fn bench_arc_extension(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Merges adjacent collinear lines in an open string and accumulates the length of each decided
+/// result in segments.
 fn bench_curve_string_line_merge_evidence(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![
         line_segment(0, 0, 2, 0),
@@ -1707,6 +1785,8 @@ fn bench_curve_string_line_merge_evidence(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Removes adjacent oppositely traversed duplicates and counts the retained segments, requiring
+/// decided cancellation.
 fn bench_curve_string_reversed_duplicate_evidence(iterations: u32) -> CurveResult<()> {
     let curve = CurveString2::try_new(vec![
         line_segment(0, 0, 2, 0),
@@ -1733,6 +1813,8 @@ fn bench_curve_string_reversed_duplicate_evidence(iterations: u32) -> CurveResul
     Ok(())
 }
 
+/// Joins two single-segment strings at their shared endpoint and requires the decided result to
+/// contain a linked string.
 fn bench_curve_string_pair_link_evidence(iterations: u32) -> CurveResult<()> {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)])?;
     let second = CurveString2::try_new(vec![line_segment(1, 0, 2, 0)])?;
@@ -1760,6 +1842,8 @@ fn bench_curve_string_pair_link_evidence(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Links three ordered strings end to start and counts the materialized segments, including the
+/// cost of cloning the input list.
 fn bench_curve_string_ordered_link_evidence(iterations: u32) -> CurveResult<()> {
     let curves = vec![
         CurveString2::try_new(vec![line_segment(0, 0, 1, 0)])?,
@@ -1787,6 +1871,8 @@ fn bench_curve_string_ordered_link_evidence(iterations: u32) -> CurveResult<()> 
     Ok(())
 }
 
+/// Connects separated strings with a new straight segment and counts all segments in the
+/// resulting string.
 fn bench_curve_string_connect_evidence(iterations: u32) -> CurveResult<()> {
     let first = CurveString2::try_new(vec![line_segment(0, 0, 1, 0)])?;
     let second = CurveString2::try_new(vec![line_segment(3, 1, 4, 1)])?;
@@ -1811,6 +1897,8 @@ fn bench_curve_string_connect_evidence(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Reconstructs nested material, hole and island boundaries under even-odd fill and counts
+/// region boundaries.
 fn bench_boundary_contour_region_build(iterations: u32) -> CurveResult<()> {
     let material = rectangle(0, 0, 10, 10);
     let hole = rectangle(2, 2, 8, 8);
@@ -1839,6 +1927,8 @@ fn bench_boundary_contour_region_build(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Arranges unordered line segments under nonzero fill and consumes both boundary and span
+/// counts.
 fn bench_unordered_line_segment_region_build(iterations: u32) -> CurveResult<()> {
     let segments = vec![
         Segment2::Line(line(0, 0, 10, 0)),
@@ -1873,6 +1963,8 @@ fn bench_unordered_line_segment_region_build(iterations: u32) -> CurveResult<()>
     Ok(())
 }
 
+/// Arranges mixed native line and arc inputs under nonzero fill and counts the output loops and
+/// their spans.
 fn bench_unordered_native_segment_region_build(iterations: u32) -> CurveResult<()> {
     let segments = vec![
         Segment2::Line(line(4, 0, 0, 0)),
@@ -1905,6 +1997,8 @@ fn bench_unordered_native_segment_region_build(iterations: u32) -> CurveResult<(
     Ok(())
 }
 
+/// Merges adjacent collinear contour edges under strict predicates and counts the remaining
+/// spans.
 fn bench_contour_line_merge_evidence(iterations: u32) -> CurveResult<()> {
     let contour = Contour2::from_bulge_vertices(&[
         vertex(0, 0, 0),
@@ -1937,6 +2031,8 @@ fn bench_contour_line_merge_evidence(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Computes the regularized union of two overlapping rectangular regions and counts boundary
+/// contours.
 fn bench_region_boolean(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let first = crate::support::under(&policy, || {
@@ -1968,6 +2064,8 @@ fn bench_region_boolean(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Times the first signed-area query on a 256-edge square and counts available area results on
+/// repeated queries through its clone.
 fn bench_contour_signed_area_cache(iterations: u32) -> CurveResult<()> {
     let contour = subdivided_rectangle(64);
     let clone = contour.clone();
@@ -1990,6 +2088,8 @@ fn bench_contour_signed_area_cache(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Rotates a rectangular region or edits its corner with a chamfer or fillet. The selected edit
+/// requires a unique chamfer or one isolated fillet.
 fn bench_curve_region_mutations(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
@@ -2077,6 +2177,8 @@ fn bench_curve_region_mutations(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Chamfers and fillets a mixed line–quadratic boundary in trim-only mode. Requires a unique
+/// chamfer and sums loops over a nonempty set of fillet solutions.
 fn bench_higher_order_curve_edits(iterations: u32) {
     let policy = PredicatePolicy::STRICT;
     let path = higher_order_fillet_path();
@@ -2140,6 +2242,8 @@ fn bench_higher_order_curve_edits(iterations: u32) {
     );
 }
 
+/// Runs a named editing group when `HYPERCURVE_EDIT_BENCH` matches one. Otherwise runs the full
+/// suite, with fixed counts for region assembly, contour and Boolean workloads.
 fn main() -> CurveResult<()> {
     let iterations = benchmark_iterations();
     if let Some(selection) = std::env::var_os("HYPERCURVE_EDIT_BENCH") {

@@ -1,3 +1,11 @@
+//! Timings for directed offsets, retained normal parallels and their consumers.
+//!
+//! Each timed loop takes a positive iteration count. Region lanes consume the
+//! resulting boundaries. Contact lanes consume report fields, including the
+//! completeness flag, so their checksums alone cannot certify an intersection.
+
+#![warn(missing_docs, clippy::missing_docs_in_private_items)]
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -11,14 +19,17 @@ use hypercurve::{
     PredicatePolicy, QuadraticBezier2, RationalBezier2, Real, Segment2, Similarity2,
 };
 
+/// Lifts a signed fixture integer into an exact scalar.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Builds a Cartesian fixture point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Forms an exact rational fixture coordinate. A zero denominator panics.
 fn q(numerator: i32, denominator: i32) -> Real {
     (s(numerator) / s(denominator)).expect("nonzero benchmark denominator")
 }
@@ -41,6 +52,8 @@ fn unit_parallel_curve(parallel: &hypercurve::BezierParallel2) -> CurveResult<Cu
     Ok(curve)
 }
 
+/// Translates the segment from (0, 0) to (3, 4) five units left and counts successful
+/// floating-point conversions of the new start abscissa.
 fn bench_line_offset(iterations: u32) -> CurveResult<()> {
     let line = LineSeg2::try_new(p(0, 0), p(3, 4))?;
     let started = Instant::now();
@@ -59,6 +72,8 @@ fn bench_line_offset(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Offsets the supplied segment one unit left under strict predicates. Each decided result
+/// contributes the availability of its end ordinate as a float.
 fn bench_arc_offset(name: &str, segment: &Segment2, iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let started = Instant::now();
@@ -82,6 +97,8 @@ fn bench_arc_offset(name: &str, segment: &Segment2, iterations: u32) -> CurveRes
     Ok(())
 }
 
+/// Strokes an open three-edge path of alternating right-angle turns with unit half-width, round
+/// joins and round caps. Counts the returned boundary loops.
 fn bench_curve_region_path_stroke(iterations: u32) -> CurveResult<()> {
     let path = CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0))?),
@@ -107,6 +124,8 @@ fn bench_curve_region_path_stroke(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Evaluates a cubic's retained left parallel at 7/13 under strict predicates. The timer
+/// includes projecting the resulting abscissa to a float.
 fn bench_exact_bezier_parallel_evaluation(iterations: u32) -> CurveResult<()> {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, -1), p(4, 0));
     let parallel = source.parallel_left(q(1, 10))?;
@@ -131,6 +150,8 @@ fn bench_exact_bezier_parallel_evaluation(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Constructs the cubic's left parallel at distance 1/10 and observes its stored distance
+/// without evaluating a point.
 fn bench_exact_bezier_parallel_construction(iterations: u32) -> CurveResult<()> {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, -1), p(4, 0));
     let distance = q(1, 10);
@@ -148,6 +169,8 @@ fn bench_exact_bezier_parallel_construction(iterations: u32) -> CurveResult<()> 
     Ok(())
 }
 
+/// Rotates, scales by two and translates quadratic, cubic and rational cubic parallels. Reports
+/// time per transformed carrier and consumes its source degree and distance.
 fn bench_exact_bezier_parallel_similarity(iterations: u32) -> CurveResult<()> {
     let transform = Similarity2::try_from_real_affine(s(0), s(-2), s(2), s(0), s(5), s(-7))?;
     let carriers = [
@@ -179,6 +202,8 @@ fn bench_exact_bezier_parallel_similarity(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Counts cusp parameters reported on the unit domain of the unit-distance parallel of (t, t²).
+/// An undecided singularity analysis fails the run.
 fn bench_bezier_parallel_cusp_isolation(iterations: u32) -> CurveResult<()> {
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), s(0)), p(1, 1));
     let parallel = source.parallel_left(s(1))?;
@@ -204,6 +229,8 @@ fn bench_bezier_parallel_cusp_isolation(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Requires recognition of the cubic's Pythagorean hodograph and accumulates the degree of its
+/// rational offset at distance 1/5.
 fn bench_exact_ph_offset_construction(iterations: u32) -> CurveResult<()> {
     let source = CubicBezier2::new(
         p(0, 0),
@@ -234,6 +261,8 @@ fn bench_exact_ph_offset_construction(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Intersects a unit-domain parallel with a rational span under strict predicates. An incomplete
+/// report adds one to the contact and overlap count.
 fn bench_bezier_parallel_intersections(
     name: &str,
     parallel: &hypercurve::BezierParallel2,
@@ -265,6 +294,8 @@ fn bench_bezier_parallel_intersections(
     Ok(())
 }
 
+/// Intersects two retained unit-domain parallels. The checksum adds isolated contacts, overlaps
+/// and one for each incomplete report.
 fn bench_bezier_parallel_pair_intersections(
     name: &str,
     first: &hypercurve::BezierParallel2,
@@ -296,6 +327,8 @@ fn bench_bezier_parallel_pair_intersections(
     Ok(())
 }
 
+/// Intersects the unit left parallels of two distinct quadratic sources with differently
+/// directed starting tangents.
 fn bench_bezier_parallel_pair_general_contact() -> CurveResult<()> {
     let general_first = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1)).parallel_left(s(1))?;
     let general_second = QuadraticBezier2::new(p(1, 1), p(1, 2), p(2, 3)).parallel_left(s(1))?;
@@ -307,6 +340,8 @@ fn bench_bezier_parallel_pair_general_contact() -> CurveResult<()> {
     )
 }
 
+/// Exercises distinct supports, a trimmed shared source and unequal distances on shared
+/// quadratic and cubic sources.
 fn bench_bezier_parallel_pair_intersection_lanes() -> CurveResult<()> {
     bench_bezier_parallel_pair_general_contact()?;
 
@@ -342,6 +377,8 @@ fn bench_bezier_parallel_pair_intersection_lanes() -> CurveResult<()> {
     Ok(())
 }
 
+/// Builds the degree-six rational target used to test overlap with the unit left parallel of a
+/// parabolic span.
 fn rationalized_parabola_parallel_target() -> CurveResult<RationalBezier2> {
     RationalBezier2::try_new(
         vec![
@@ -365,6 +402,8 @@ fn rationalized_parabola_parallel_target() -> CurveResult<RationalBezier2> {
     )
 }
 
+/// Encodes a parabolic span with five equal-weight controls. Its nonlinear parameterization
+/// exercises the implicit component of the overlap calculation.
 fn nonlinearly_reparameterized_parabola() -> CurveResult<RationalBezier2> {
     RationalBezier2::try_new(
         vec![
@@ -378,6 +417,8 @@ fn nonlinearly_reparameterized_parabola() -> CurveResult<RationalBezier2> {
     )
 }
 
+/// Builds two retraced parabolic spans with symmetric quartic control polygons for the
+/// turning-graph intersection workload.
 fn two_turning_graph_parabolas() -> CurveResult<(RationalBezier2, RationalBezier2)> {
     let source = RationalBezier2::try_new(
         vec![
@@ -402,6 +443,8 @@ fn two_turning_graph_parabolas() -> CurveResult<(RationalBezier2, RationalBezier
     Ok((source, target))
 }
 
+/// Builds two quartic parameterizations of parabolic arcs whose contact relation exercises a
+/// closed oval in parameter space.
 fn closed_implicit_oval_parabolas() -> CurveResult<(RationalBezier2, RationalBezier2)> {
     let source = RationalBezier2::try_new(
         vec![
@@ -426,6 +469,8 @@ fn closed_implicit_oval_parabolas() -> CurveResult<(RationalBezier2, RationalBez
     Ok((source, target))
 }
 
+/// Pairs degree-six and degree-four parabolic parameterizations for the cusp in the parameter
+/// correspondence.
 fn implicit_cusp_parabolas() -> CurveResult<(RationalBezier2, RationalBezier2)> {
     let source = RationalBezier2::try_new(
         vec![
@@ -452,6 +497,8 @@ fn implicit_cusp_parabolas() -> CurveResult<(RationalBezier2, RationalBezier2)> 
     Ok((source, target))
 }
 
+/// Intersects a horizontal parallel with a constant span at its endpoint. The checksum also
+/// observes whether the report is complete and whether it is disjoint.
 fn bench_bezier_parallel_boundary_parameter_fiber(iterations: u32) -> CurveResult<()> {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0)).parallel_left(s(1))?;
     let constant = RationalBezier2::try_new(vec![p(0, 1); 5], vec![s(1); 5])?;
@@ -482,6 +529,9 @@ fn bench_bezier_parallel_boundary_parameter_fiber(iterations: u32) -> CurveResul
     Ok(())
 }
 
+/// Runs strict intersections covering isolated contacts, shared components and degenerate
+/// parameter fibers. The final lane rebuilds the PH parallel and counts complete single-overlap
+/// reports.
 fn bench_bezier_parallel_intersection_lanes() -> CurveResult<()> {
     let exact_parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0)).parallel_left(s(1))?;
     let exact_target = RationalBezier2::try_new(vec![p(1, 0), p(1, 2)], vec![s(1), s(1)])?;
@@ -666,6 +716,8 @@ fn bench_bezier_parallel_intersection_lanes() -> CurveResult<()> {
     Ok(())
 }
 
+/// Constructs a certified approximation to a cubic parallel at distance 1/10 using tolerance
+/// 1/20 and depth limit 14. Reports output spans and verification leaves.
 fn bench_certified_bezier_parallel_construction(iterations: u32) -> CurveResult<()> {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -1), p(4, 0));
     let policy = PredicatePolicy::STRICT;
@@ -696,6 +748,8 @@ fn bench_certified_bezier_parallel_construction(iterations: u32) -> CurveResult<
     Ok(())
 }
 
+/// Closes four quadratic spans into an even-odd material loop for direct and composed round
+/// offsets.
 fn curve_region_bezier_offset_fixture() -> Result<CurveRegion2, Box<dyn std::error::Error>> {
     let source_path = CurvePath2::try_new(vec![
         Curve2::from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))),
@@ -713,6 +767,8 @@ fn curve_region_bezier_offset_fixture() -> Result<CurveRegion2, Box<dyn std::err
     .into_value())
 }
 
+/// Offsets the four-span material loop by 1/10 with round joins under strict predicates and
+/// consumes the resulting loop count.
 fn bench_curve_region_bezier_exact_offset(
     iterations: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -736,6 +792,8 @@ fn bench_curve_region_bezier_exact_offset(
     Ok(())
 }
 
+/// Checks region equality between successive offsets by 1/10 and 1/5 and a direct offset by
+/// 3/10. Times the final composed step and the direct operation separately.
 fn bench_curve_region_repeated_bezier_offset_lanes(
     iterations: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -789,6 +847,9 @@ fn bench_curve_region_repeated_bezier_offset_lanes(
     Ok(())
 }
 
+/// Closes a zero-distance quadratic parallel with a straight return span. The partitioned
+/// fixture splits at the positive root of 2t² − 1. Rotating the loop places this split at its
+/// seam.
 fn curve_region_algebraic_partition_fixture(
     partitioned: bool,
     cyclic_seam: bool,
@@ -867,6 +928,8 @@ fn curve_region_algebraic_partition_fixture(
     .into_value())
 }
 
+/// Checks the round offset of the partitioned boundary against its unsplit control before timing
+/// either one. The optional selector filters timed runs only.
 fn bench_curve_region_algebraic_partition_offset_lanes(
     iterations: u32,
     partitioned_only: Option<bool>,
@@ -915,6 +978,8 @@ fn bench_curve_region_algebraic_partition_offset_lanes(
     Ok(())
 }
 
+/// Dispatches the named offset group selected by `HYPERCURVE_OFFSET_BENCH_GROUP`. With no
+/// selection, runs the primitive, stroke, parallel and direct region-offset workloads.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(group) = std::env::var("HYPERCURVE_OFFSET_BENCH_GROUP") {
         match group.as_str() {
