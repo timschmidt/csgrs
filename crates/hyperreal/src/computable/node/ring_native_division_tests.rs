@@ -4,7 +4,8 @@ mod ring_native_division_tests {
     use super::*;
 
     /// Build a deterministic bounded two-variable polynomial from five possible monomials.
-    /// Test seeds 0..12 select signed integer coefficients; the standard insertion
+    /// Seeds 0 through 11 select coefficients modulo 11, so 0 and 11 repeat
+    /// the same polynomial. The standard insertion
     /// helper merges/omits zero terms and establishes stored order. No atom values
     /// are assigned because these fixtures exercise formal polynomial division.
     fn corpus(seed: i32) -> RingPolynomial {
@@ -25,7 +26,7 @@ mod ring_native_division_tests {
 
     #[test]
     /// Check 144 constructed products divide back to their known factor with both division strategies.
-    /// Also compare both strategies on 144 arbitrary non-product pairs, including
+    /// Also compare both strategies on 144 ordered pairs from the corpus, including
     /// nonzero remainders. The explicit factor assertions check algebraic expectations;
     /// agreement of the two implementation paths alone is not an independent oracle.
     /// The native arbitrary-pair attempt retains work spent on its preceding product.
@@ -45,10 +46,40 @@ mod ring_native_division_tests {
                 let new = native.divide_exact_polynomial(&product, &divisor).unwrap();
                 assert_eq!(old.terms, expected.terms);
                 assert_eq!(new.terms, expected.terms);
-                // Arbitrary non-product pairs also exercise nonzero remainders.
+                // The corpus includes divisible and indivisible pairs.
                 let old = RingRecognition::new(&root).divide_exact_polynomial(&expected, &divisor);
                 let new = native.divide_exact_polynomial(&expected, &divisor);
                 assert_eq!(old.map(|v| v.terms), new.map(|v| v.terms));
+            }
+        }
+    }
+
+    /// Dividing x² ± 1 by x + 1 has quotient x − 1 and remainder 0 or 2.
+    /// Exercise exact cancellation after a divisible leading term and reject the
+    /// nonzero constant remainder in both division strategies.
+    #[test]
+    fn formal_division_requires_the_last_remainder_to_vanish() {
+        let root = Computable::one();
+        let divisor = RingPolynomial {
+            terms: vec![(vec![], Rational::one()), (vec![0], Rational::one())],
+        };
+        for native in [false, true] {
+            for constant in [-1, 1] {
+                let mut recognition = RingRecognition::new(&root);
+                recognition.native_relations = native;
+                let numerator = RingPolynomial {
+                    terms: vec![
+                        (vec![], Rational::from(constant)),
+                        (vec![0, 0], Rational::one()),
+                    ],
+                };
+                let quotient = recognition.divide_exact_polynomial(&numerator, &divisor);
+                assert_eq!(
+                    quotient.map(|p| p.terms),
+                    (constant == -1).then(|| {
+                        vec![(vec![], Rational::from(-1)), (vec![0], Rational::one())]
+                    })
+                );
             }
         }
     }

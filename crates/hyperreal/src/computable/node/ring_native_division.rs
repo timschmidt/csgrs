@@ -4,10 +4,6 @@
 // The authoritative polynomial representation and older attempts stay intact.
 /// Compact admitted quadratic reciprocals and perform exact formal division for native recognition.
 impl<'a> RingRecognition<'a> {
-    // For an admitted root with rational square, a nonzero rational norm gives
-    // 1/(a+b*r) = (a-b*r)/(a²-b²*q), where r²=q. This keeps rational
-    // parameter coefficients compact before they enter larger denominators.
-    // A zero or oversized norm declines; no nonzero conjugate is assumed.
     /// Compact the inverse of a+b*r using an admitted rational square r²=q and nonzero norm.
     /// Require at most a constant and one root monomial, a seen root relation, and
     /// a denominator-free rational square relation. Return (a-b*r)/(a²-b²*q) as a
@@ -97,8 +93,10 @@ impl<'a> RingRecognition<'a> {
     /// term/work/stop limit declines. Even zero numerator first needs a nonempty
     /// divisor and its invertible leading coefficient. Inputs must be normalized,
     /// with nonzero coefficients and sorted atom lists; no atom is evaluated.
-    /// Charges cover explicit visits and arithmetic, not individual sort comparisons,
-    /// all coefficient internals or peak allocation.
+    /// A late nonzero remainder discards the accumulated quotient. The input
+    /// polynomials remain available for another attempt. Work already charged
+    /// stays spent, including when a degree or coefficient check declines.
+    /// Charges exclude individual sort comparisons and peak allocation.
     fn divide_graded_polynomial(
         &mut self,
         numerator: &RingPolynomial,

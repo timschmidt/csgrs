@@ -58696,6 +58696,25 @@ docs on all 27 exponential relation declarations, five in its test module,
 two in log argument recovery and one in the geometry integration file.
 Authored test bodies were reviewed separately.
 
+## Hyperreal native formal polynomial division (2026-12-13)
+
+Reviewed both methods in
+`crates/hyperreal/src/computable/node/ring_native_division.rs` through
+quotient inversion and exact polynomial division. Rationalizing a+b√q
+requires a nonzero conjugate norm. Formal division requires the final
+remainder to vanish. Neither operation establishes a divisor's nonzero
+value at a selected atom without its separate domain witness.
+
+Reviewed `crates/hyperreal/src/computable/node/ring_native_division_tests.rs`.
+The existing product oracle checks the known factor. The generated arbitrary
+pairs include exact divisions, and seeds 0 and 11 repeat a polynomial.
+A new independent control divides x²−1 and x²+1 by x+1 in both strategies.
+Only x²−1 returns x−1. The other input leaves remainder two after a
+divisible leading term. All three division tests and the quadratic conjugate
+tests passed in the native library run. Private test-configuration JSON
+found attached docs on both emitted declarations in each division file.
+The ledger now references 2,784 of 3,207 tracked Rust paths, including partial reviews.
+
 ## Next work
 
 Trace comparisons whose surviving rational log weights are fractional, and
