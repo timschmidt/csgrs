@@ -13,11 +13,12 @@
 //! reflectance uses Fresnel amplitude coefficients.
 
 use hyperlattice::Vector3;
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::error::scalar_result;
 use crate::parameter::require_nonnegative;
 use crate::parameter::require_positive;
+use crate::shape::{RayPlaneClassification, classify_ray_plane};
 use crate::{PhysicsError, PhysicsResult};
 
 /// Status of an optical report.
@@ -170,27 +171,25 @@ impl OpticalMedium {
 impl OpticalInterface3 {
     /// Classifies a ray against this exact plane interface.
     ///
-    /// The signs of `(origin - point) dot normal` and `direction dot normal`
-    /// are strict sign queries. The caller supplies a nonzero plane normal
-    /// and ray direction. Classification uses the supplied vectors directly.
+    /// Both defining vectors must be nonzero and may have any length. A ray
+    /// starting on the plane yields `OnInterface` for every valid direction.
+    /// Unresolved required comparisons retain their strict refinement receipt.
     pub fn classify_ray(&self, ray: &OpticalRay3) -> PhysicsResult<RayInterfaceClassification> {
-        let offset = &ray.origin - &self.point;
-        let signed_distance = offset.dot(&self.normal);
+        let signed_distance = (&ray.origin - &self.point).dot(&self.normal);
         let direction_dot = ray.direction.dot(&self.normal);
-        let distance_sign = crate::strict_real_sign(&signed_distance)
-            .ok_or(PhysicsError::UnknownOpticalClassification)?;
-        let direction_sign = crate::strict_real_sign(&direction_dot)
-            .ok_or(PhysicsError::UnknownOpticalClassification)?;
-        match (distance_sign, direction_sign) {
-            (RealSign::Zero, _) => Ok(RayInterfaceClassification::OnInterface),
-            (_, RealSign::Zero) => Ok(RayInterfaceClassification::Parallel),
-            (RealSign::Positive, RealSign::Negative) | (RealSign::Negative, RealSign::Positive) => {
-                Ok(RayInterfaceClassification::Incident)
-            }
-            (RealSign::Positive, RealSign::Positive) | (RealSign::Negative, RealSign::Negative) => {
-                Ok(RayInterfaceClassification::Receding)
-            }
-        }
+        Ok(
+            match classify_ray_plane(
+                &self.normal,
+                &ray.direction,
+                &signed_distance,
+                &direction_dot,
+            )? {
+                RayPlaneClassification::OriginOnPlane => RayInterfaceClassification::OnInterface,
+                RayPlaneClassification::ForwardIntersection => RayInterfaceClassification::Incident,
+                RayPlaneClassification::BehindOrigin => RayInterfaceClassification::Receding,
+                RayPlaneClassification::Parallel => RayInterfaceClassification::Parallel,
+            },
+        )
     }
 }
 

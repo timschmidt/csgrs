@@ -58928,10 +58928,53 @@ formatting, all-target all-feature Hyperphysics Clippy with warnings denied
 and the 19 audit script tests passed. The scope inventory references 2,813
 of 3,209 tracked Rust paths including partial reviews.
 
+## Physical plane and ray classification (2026-12-13)
+
+Reviewed `crates/hyperphysics/src/shape.rs` and
+`crates/hyperphysics/tests/shape_queries.rs` from the shape carriers through
+the private predicate adapters and generated triangle comparisons. The mesh
+constructor admits nonempty facet lists. The box report publishes family
+capabilities. Plane reports retain signed numerators, and a ray's parameter
+uses the supplied direction scale. Reviewed the corresponding optical
+classification in `crates/hyperphysics/src/optics.rs` and its regressions in
+`crates/hyperphysics/tests/optics.rs` and
+`crates/hyperphysics/tests/parameter_domains.rs`.
+
+On `a87aac608`, three new tests failed. A zero direction gave a successful
+shape or optical ray relation. A ray starting on a plane with a proved
+nonzero tangent component failed optical classification when its normal
+component had an unresolved sign. Shape and optics now share the signed
+numerator decisions. A nonzero dot product certifies its factors are
+nonzero. When those witnesses are absent, strict coordinate equality can
+certify vector validity from any unequal coordinate (P6, P8, P19).
+
+Five permanent regressions cover edited vectors, coincident endpoints with
+a zero normal, signed parameter scaling, a nonzero rational below binary64
+range and strict uncertainty. The last fixture checks the operand, stage
+and refinement need for ambiguous normals, directions and both ray
+numerators. A contained ray retains parameter zero. Optical classification
+can complete without allocating an intersection parameter.
+
+All 111 native all-feature Hyperphysics tests passed. The 24 cases in the
+three affected integration targets also passed with default features and in
+all-feature WASI Preview 1 guests with matching test inventories. The
+mass-properties benchmark completed its 10,000 ray/segment iterations in
+the test profile. The physics invariant fuzz executable replayed one fixed
+input over its 64 representation pairs.
+
+Private all-feature Rustdoc and all-target Hyperphysics Clippy passed with
+warnings denied. The private JSON inventory for shape, optics, parameter
+and error has prose on all 216 declarations and both manual trait methods.
+The 81 derived trait members have no separate attached prose. All four
+expanded shape property tests retained their descriptions. Workspace
+formatting and the 19 audit-script tests passed. The ledger now references
+2,814 of 3,209 tracked Rust paths, including partial reviews.
+
 ## Next work
 
 Trace the signed-volume precision receipt at downstream boundaries. Check
-zero normals and zero ray directions in optical classification. Audit source
+reservation failures when physics facets are expanded to native mesh position rows.
+Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Audit source
 units and state selection in the property graph, interval construction and
 resolution of directly populated or conflicting intervals. Inspect the cure
 decision's retained margin and comparison receipt when layer ordering declines.

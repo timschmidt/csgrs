@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Physical ray and plane queries (2026-12-13)
+
+Handle `PhysicsError::ZeroPlaneNormal` and `ZeroRayDirection` for degenerate
+inputs to shape and optical queries. The carriers still accept public-field
+edits. Classification checks the geometry used by the current call.
+
+Ray queries report an unresolved comparison as `UndecidedParameter` with the
+operand name, refinement need and stopping stage. The old optical path used
+`UnknownOpticalClassification`; the shape path used `UnknownShapeQuery`.
+A scalar failure constructing the intersection parameter carries its cause in
+`ScalarOperation`. Optical classification needs only the relation. A valid
+on-plane ray gives `OnInterface` in optics and `OriginOnPlane` with parameter
+zero in the shape report, including when the direction is tangent.
+
 ## Physical parameter admission and report status (2026-12-13)
 
 Handle `PhysicsError::UndecidedParameter { parameter, needed, stage }` for

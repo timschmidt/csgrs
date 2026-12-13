@@ -90,3 +90,93 @@ fn fraction_bounds_preserve_uncertainty() {
         );
     }
 }
+
+/// A nonzero tangent component proves ray validity even when the normal component's sign is unresolved.
+#[test]
+fn on_plane_origin_does_not_require_direction_dot_sign() {
+    use hyperphysics::{
+        OpticalInterface3, OpticalMedium, OpticalRay3, Plane3, Ray3, RayInterfaceClassification,
+        RayPlaneClassification, Vector3,
+    };
+    let origin = Vector3::zero();
+    let normal = Vector3::new([Real::one(), Real::zero(), Real::zero()]);
+    let direction = Vector3::new([
+        interior_near_zero(),
+        Real::new("1e-700".parse().unwrap()),
+        Real::zero(),
+    ]);
+    let air = OpticalMedium::new("air", Real::one(), Real::zero()).unwrap();
+    let interface = OpticalInterface3 {
+        point: origin.clone(),
+        normal: normal.clone(),
+        positive_medium: air.clone(),
+        negative_medium: air,
+    };
+    let ray = OpticalRay3 {
+        origin: origin.clone(),
+        direction: direction.clone(),
+    };
+    assert_eq!(
+        interface.classify_ray(&ray).unwrap(),
+        RayInterfaceClassification::OnInterface
+    );
+    let report = Plane3::new(origin.clone(), normal)
+        .classify_ray(&Ray3::new(origin, direction))
+        .unwrap();
+    assert_eq!(report.classification, RayPlaneClassification::OriginOnPlane);
+    assert_eq!(report.parameter, Some(Real::zero()));
+}
+
+/// Preserve the native strict receipt for unresolved vector validity, plane side or incidence.
+#[test]
+fn plane_queries_identify_the_unresolved_operand() {
+    use hyperphysics::{Plane3, Ray3, Vector3};
+    let x = interior_near_zero();
+    let zero = Vector3::zero();
+    let axis = Vector3::new([Real::one(), Real::zero(), Real::zero()]);
+    let uncertain = Vector3::new([x.clone(), Real::zero(), Real::zero()]);
+    let valid = Vector3::new([x.clone(), Real::one(), Real::zero()]);
+    let plane = Plane3::new(zero.clone(), axis.clone());
+    let ambiguous_plane = Plane3::new(zero.clone(), uncertain.clone());
+    let outcome = hyperlimit::compare_reals(&x, &Real::zero(), hyperlimit::PredicatePolicy::STRICT);
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = outcome else {
+        panic!("expected unresolved comparison, got {outcome:?}");
+    };
+    for (error, parameter) in [
+        (
+            ambiguous_plane.classify_point(&zero).unwrap_err(),
+            "plane_normal",
+        ),
+        (
+            ambiguous_plane
+                .classify_ray(&Ray3::new(zero.clone(), axis.clone()))
+                .unwrap_err(),
+            "plane_normal",
+        ),
+        (
+            plane
+                .classify_ray(&Ray3::new(zero, uncertain.clone()))
+                .unwrap_err(),
+            "ray_direction",
+        ),
+        (
+            plane
+                .classify_ray(&Ray3::new(uncertain, axis.clone()))
+                .unwrap_err(),
+            "origin_plane_numerator",
+        ),
+        (
+            plane.classify_ray(&Ray3::new(axis, valid)).unwrap_err(),
+            "direction_dot_normal",
+        ),
+    ] {
+        assert_eq!(
+            error,
+            PhysicsError::UndecidedParameter {
+                parameter,
+                needed,
+                stage
+            }
+        );
+    }
+}

@@ -83,7 +83,11 @@ pub enum PhysicsError {
     NegativeAbsorptionCoefficient,
     /// A passive slab report contained a proved negative optical depth.
     NegativeOpticalDepth,
-    /// A ray/interface classification could not certify a sign.
+    /// All components of the plane normal were proved zero.
+    ZeroPlaneNormal,
+    /// All components of the ray direction were proved zero.
+    ZeroRayDirection,
+    /// Legacy optical sign diagnostic. Ray classification now returns the unresolved parameter and receipt.
     UnknownOpticalClassification,
     /// A strict comparison proved that a minimum box coordinate exceeds its maximum.
     InvalidAxisAlignedBox,

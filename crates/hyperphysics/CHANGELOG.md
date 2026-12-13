@@ -10,6 +10,11 @@
 
 ### Breaking
 
+- Plane queries reject a proved zero normal with `ZeroPlaneNormal`. Shape
+  and optical ray queries reject a proved zero direction with `ZeroRayDirection`
+  and retain the strict receipt for unresolved inputs in `UndecidedParameter`.
+  A valid ray starting on the plane has an intersection at parameter zero.
+
 - Exhaustive error matches must handle `UndecidedParameter`,
   `ScalarOperation`, `NegativeHeatGeneration` and `NegativeOpticalDepth`.
   Unresolved physical sign and fraction checks carry the predicate receipt.

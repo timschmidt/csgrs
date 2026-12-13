@@ -92,21 +92,6 @@ pub(crate) const STRICT_PREDICATE_POLICY: hyperlimit::PredicatePolicy =
 pub(crate) const STRICT_MESH_CONTEXT: hypermesh::MeshContext =
     hypermesh::MeshContext::new(STRICT_PREDICATE_POLICY);
 
-/// Classify a sign for report paths that promise exact/certified provenance.
-///
-/// These paths intentionally opt out of the workspace's temporary terminal
-/// approximation while still sharing Hyperlimit's structural and refinement
-/// pipeline.
-pub(crate) fn strict_real_sign(value: &hyperreal::Real) -> Option<hyperreal::RealSign> {
-    hyperlimit::classify_real_sign(value, STRICT_PREDICATE_POLICY)
-        .value()
-        .map(|sign| match sign {
-            hyperlimit::Sign::Negative => hyperreal::RealSign::Negative,
-            hyperlimit::Sign::Zero => hyperreal::RealSign::Zero,
-            hyperlimit::Sign::Positive => hyperreal::RealSign::Positive,
-        })
-}
-
 /// Compare under the strict policy, projecting an undecided predicate to `None`.
 /// Consumers needing the stopping stage and refinement need must keep the native outcome.
 pub(crate) fn strict_real_cmp(

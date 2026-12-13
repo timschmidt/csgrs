@@ -1,24 +1,14 @@
 //! Exact physics shape carriers and first query reports.
 //!
-//! This module keeps shape classification at the object layer before any
-//! runtime collision engine is chosen. Exact boxes and support maps are carried
-//! as Hyper-native facts, while mesh closure and manifold proof remain delegated
-//! to exact mesh reports. Geometric decisions use certified object facts and
-//! exact predicates instead of hidden primitive-float tolerances.
+//! Boxes use inclusive bounds and a corner support map. Mesh carriers retain
+//! the supplied facet order. Constructing one checks only nonemptiness.
 //!
-//! The support-map surface is the first dependency-removal hook for collision
-//! algorithms such as GJK. The code here only reports exact support points for
-//! boxes; broader collision algorithms must replay their decisions through
-//! certified Hyper reports before replacing external query paths.
-//!
-//! Plane/ray/segment classification uses exact oriented signed distances, the
-//! primitive required by many collision pipelines before interval or continuous
-//! contact certificates are available.
-//!
-//! Point/triangle classification uses exact same-side edge tests against the
-//! triangle normal. This is the orientation-test form common in computational
-//! geometry texts, and it keeps the predicate replayable without projecting to
-//! primitive floats.
+//! Plane queries use signed plane numerators. Scaling the normal scales the
+//! numerators, so their magnitudes are distances only for a unit normal.
+//! Ray relations use strict scalar comparisons. Point/triangle queries test
+//! the oriented edge half-spaces after checking the supporting plane.
+
+use core::cmp::Ordering;
 
 use hyperlattice::{Point3, Vector3};
 use hyperlimit::{
@@ -26,17 +16,20 @@ use hyperlimit::{
 };
 use hyperreal::{Real, RealSign};
 
-use crate::{PhysicsError, PhysicsResult};
+use crate::parameter::decided_parameter;
+use crate::{PhysicsError, PhysicsResult, STRICT_PREDICATE_POLICY};
 
 /// Triangle with exact 3D vertices.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Triangle3 {
+    /// Oriented facet corners in traversal order.
     vertices: [Vector3; 3],
 }
 
-/// Closed oriented triangle mesh used for exact uniform-density reports.
+/// Nonempty facet list intended to bound a closed oriented solid. Construction checks only nonemptiness.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosedTriangleMesh3 {
+    /// Authored facet sequence retained for integration and mesh conversion.
     triangles: Vec<Triangle3>,
 }
 
@@ -55,7 +48,7 @@ pub struct AxisAlignedBox3 {
 pub struct Ray3 {
     /// Ray origin.
     pub origin: Vector3,
-    /// Ray direction.
+    /// Direction in units of displacement per ray parameter. Queries require a nonzero vector.
     pub direction: Vector3,
 }
 
@@ -68,12 +61,12 @@ pub struct Segment3 {
     pub end: Vector3,
 }
 
-/// Exact plane represented by one point and a nonzero normal supplied by caller.
+/// Exact plane represented by one point and an oriented normal. Queries require a nonzero normal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plane3 {
     /// A point on the plane.
     pub point: Vector3,
-    /// Plane normal.
+    /// A positive multiple preserves the oriented plane. Unit length is optional.
     pub normal: Vector3,
 }
 
@@ -81,9 +74,15 @@ pub struct Plane3 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PhysicsShape3 {
     /// Closed oriented triangle surface.
-    ClosedTriangleMesh(ClosedTriangleMesh3),
+    ClosedTriangleMesh(
+        /// Nonempty facets supplied for mesh queries.
+        ClosedTriangleMesh3,
+    ),
     /// Exact axis-aligned box.
-    AxisAlignedBox(Box<AxisAlignedBox3>),
+    AxisAlignedBox(
+        /// Box whose current corners are checked on use.
+        Box<AxisAlignedBox3>,
+    ),
 }
 
 /// Point relation to a box.
@@ -95,7 +94,7 @@ pub enum BoxPointClassification {
     Boundary,
     /// Point is outside.
     Outside,
-    /// Classification could not be certified.
+    /// Reserved for unresolved classification. The strict box query returns an error on uncertainty.
     Unknown,
 }
 
@@ -104,9 +103,9 @@ pub enum BoxPointClassification {
 pub struct ShapeClassificationReport3 {
     /// Human-readable shape family.
     pub family: &'static str,
-    /// Whether the shape is convex.
+    /// Whether this family guarantees convexity. Mesh instances are not tested.
     pub convex: bool,
-    /// Whether the shape is axis aligned.
+    /// Whether this family guarantees axis alignment.
     pub axis_aligned: bool,
     /// Whether support mapping is exact and implemented.
     pub exact_support_map: bool,
@@ -139,7 +138,7 @@ pub enum PlanePointClassification {
 pub enum RayPlaneClassification {
     /// Ray origin lies on the plane.
     OriginOnPlane,
-    /// Ray intersects the plane at non-negative ray parameter.
+    /// Ray starts off the plane and meets it at a strictly positive parameter.
     ForwardIntersection,
     /// Plane intersection lies behind the ray origin.
     BehindOrigin,
@@ -191,11 +190,12 @@ pub struct PlanePointReport3 {
 /// Exact ray/plane query report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RayPlaneReport3 {
-    /// Exact ray origin signed distance.
+    /// Signed plane numerator at the origin, scaled by the normal length.
     pub origin_signed_distance: Real,
     /// Exact direction denominator `direction dot normal`.
     pub direction_dot_normal: Real,
-    /// Exact ray parameter when the ray is not parallel.
+    /// Zero for any on-plane origin, including a contained ray. Otherwise the
+    /// signed intersection parameter, or `None` for a parallel ray.
     pub parameter: Option<Real>,
     /// Certified classification.
     pub classification: RayPlaneClassification,
@@ -204,9 +204,9 @@ pub struct RayPlaneReport3 {
 /// Exact segment/plane query report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentPlaneReport3 {
-    /// Exact start signed distance.
+    /// Plane numerator at the start, in units scaled by the normal length.
     pub start_signed_distance: Real,
-    /// Exact end signed distance.
+    /// Plane numerator at the end, in units scaled by the normal length.
     pub end_signed_distance: Real,
     /// Certified classification.
     pub classification: SegmentPlaneClassification,
@@ -217,7 +217,7 @@ pub struct SegmentPlaneReport3 {
 pub struct TrianglePointReport3 {
     /// Exact plane signed-distance numerator.
     pub plane_signed_distance: Real,
-    /// Exact edge-orientation signs in triangle edge order.
+    /// Edge-orientation signs in vertex order, present for a coplanar point on a nondegenerate support plane.
     pub edge_signs: Option<[RealSign; 3]>,
     /// Certified classification.
     pub classification: TrianglePointClassification,
@@ -276,9 +276,8 @@ impl Triangle3 {
 impl ClosedTriangleMesh3 {
     /// Creates a closed triangle mesh carrier.
     ///
-    /// The constructor only checks that some facets exist. Closure and
-    /// orientation are semantic obligations of the caller or upstream geometry
-    /// crate until hypermesh owns exact manifold validation.
+    /// An empty list returns `EmptyTriangleMesh`. The caller supplies the
+    /// evidence for closure and orientation required by solid mass reports.
     pub fn new(triangles: Vec<Triangle3>) -> PhysicsResult<Self> {
         if triangles.is_empty() {
             return Err(PhysicsError::EmptyTriangleMesh);
@@ -298,9 +297,10 @@ impl ClosedTriangleMesh3 {
 
     /// Lowers this physics mesh carrier into hypermesh exact topology storage.
     ///
-    /// Physics keeps material and mass-property interpretation. Mesh
-    /// validation and topology facts are delegated to hypermesh at this
-    /// boundary.
+    /// Emit three position rows per facet in traversal order and run the
+    /// strict Hypermesh polygon-soup conversion before returning the mesh.
+    /// Shared coordinate values can occupy separate rows. Storage grows
+    /// linearly with the facet count. Native conversion errors propagate.
     pub fn to_hypermesh_exact(&self) -> hypermesh::HypermeshResult<hypermesh::TriangleMesh> {
         let mut positions = Vec::with_capacity(self.triangles.len() * 3);
         let mut triangles = Vec::with_capacity(self.triangles.len());
@@ -408,7 +408,7 @@ impl AxisAlignedBox3 {
 }
 
 impl Ray3 {
-    /// Creates an exact ray carrier.
+    /// Retain the origin and direction for validation when queried.
     pub const fn new(origin: Vector3, direction: Vector3) -> Self {
         Self { origin, direction }
     }
@@ -422,12 +422,13 @@ impl Segment3 {
 }
 
 impl Plane3 {
-    /// Creates an exact plane carrier.
+    /// Retain the point and normal for validation when queried.
     pub const fn new(point: Vector3, normal: Vector3) -> Self {
         Self { point, normal }
     }
 
-    /// Computes exact signed point distance numerator and classification.
+    /// Compute the signed numerator and classify the point under the strict policy.
+    /// An on-plane result requires separate evidence for a nonzero normal.
     pub fn classify_point(&self, point: &Vector3) -> PhysicsResult<PlanePointReport3> {
         let signed_distance = (point - &self.point).dot(&self.normal);
         let predicate_plane = self.predicate_plane();
@@ -438,7 +439,14 @@ impl Plane3 {
         ))? {
             PlaneSide::Above => PlanePointClassification::Positive,
             PlaneSide::Below => PlanePointClassification::Negative,
-            PlaneSide::On => PlanePointClassification::OnPlane,
+            PlaneSide::On => {
+                require_nonzero_vector(
+                    "plane_normal",
+                    &self.normal,
+                    PhysicsError::ZeroPlaneNormal,
+                )?;
+                PlanePointClassification::OnPlane
+            }
         };
         Ok(PlanePointReport3 {
             signed_distance,
@@ -446,26 +454,26 @@ impl Plane3 {
         })
     }
 
-    /// Classifies an exact ray against this plane.
+    /// Classify the ray using its current direction and plane normal. Zero defining vectors
+    /// are invalid. A required undecided comparison retains its refinement receipt.
+    /// For an isolated intersection the parameter solves the plane equation in ray units.
     pub fn classify_ray(&self, ray: &Ray3) -> PhysicsResult<RayPlaneReport3> {
         let origin_signed_distance = (&ray.origin - &self.point).dot(&self.normal);
         let direction_dot_normal = ray.direction.dot(&self.normal);
-        let origin_sign = sign(&origin_signed_distance)?;
-        let direction_sign = sign(&direction_dot_normal)?;
-        let (parameter, classification) = match (origin_sign, direction_sign) {
-            (RealSign::Zero, _) => (Some(Real::zero()), RayPlaneClassification::OriginOnPlane),
-            (_, RealSign::Zero) => (None, RayPlaneClassification::Parallel),
-            _ => {
-                let parameter = (-origin_signed_distance.clone() / direction_dot_normal.clone())
-                    .map_err(|_| PhysicsError::UnknownShapeQuery)?;
-                let parameter_sign = sign(&parameter)?;
-                let classification = match parameter_sign {
-                    RealSign::Negative => RayPlaneClassification::BehindOrigin,
-                    RealSign::Zero | RealSign::Positive => {
-                        RayPlaneClassification::ForwardIntersection
-                    }
-                };
-                (Some(parameter), classification)
+        let classification = classify_ray_plane(
+            &self.normal,
+            &ray.direction,
+            &origin_signed_distance,
+            &direction_dot_normal,
+        )?;
+        let parameter = match classification {
+            RayPlaneClassification::OriginOnPlane => Some(Real::zero()),
+            RayPlaneClassification::Parallel => None,
+            RayPlaneClassification::ForwardIntersection | RayPlaneClassification::BehindOrigin => {
+                Some(crate::error::scalar_result(
+                    "ray-plane intersection parameter",
+                    -origin_signed_distance.clone() / direction_dot_normal.clone(),
+                )?)
             }
         };
         Ok(RayPlaneReport3 {
@@ -476,7 +484,8 @@ impl Plane3 {
         })
     }
 
-    /// Classifies an exact segment against this plane.
+    /// Classify the two endpoints against the oriented plane under the strict policy.
+    /// Coincident endpoints are valid. A coplanar result requires a nonzero normal.
     pub fn classify_segment(&self, segment: &Segment3) -> PhysicsResult<SegmentPlaneReport3> {
         let start_signed_distance = (&segment.start - &self.point).dot(&self.normal);
         let end_signed_distance = (&segment.end - &self.point).dot(&self.normal);
@@ -487,7 +496,14 @@ impl Plane3 {
             &point3_from_vector(&segment.end),
             crate::STRICT_PREDICATE_POLICY,
         ))? {
-            PlaneSegmentRelation::Coplanar => SegmentPlaneClassification::Coplanar,
+            PlaneSegmentRelation::Coplanar => {
+                require_nonzero_vector(
+                    "plane_normal",
+                    &self.normal,
+                    PhysicsError::ZeroPlaneNormal,
+                )?;
+                SegmentPlaneClassification::Coplanar
+            }
             PlaneSegmentRelation::Crossing => SegmentPlaneClassification::Crosses,
             PlaneSegmentRelation::Above => SegmentPlaneClassification::PositiveSide,
             PlaneSegmentRelation::Below => SegmentPlaneClassification::NegativeSide,
@@ -507,6 +523,7 @@ impl Plane3 {
         })
     }
 
+    /// Convert the point form to the coefficient equation with constant term `-point·normal`.
     fn predicate_plane(&self) -> hyperlimit::Plane3 {
         hyperlimit::Plane3::new(
             point3_from_vector(&self.normal),
@@ -545,6 +562,57 @@ impl PhysicsShape3 {
     }
 }
 
+/// Classify the ray from its two plane numerators, without constructing an intersection.
+/// A nonzero direction dot product proves both defining vectors nonzero. A nonzero
+/// origin numerator proves the normal nonzero. Where these witnesses are absent,
+/// check vector equality directly before publishing a geometric relation.
+pub(crate) fn classify_ray_plane(
+    normal: &Vector3,
+    direction: &Vector3,
+    origin_numerator: &Real,
+    direction_dot: &Real,
+) -> PhysicsResult<RayPlaneClassification> {
+    let zero = Real::zero();
+    let side = hyperlimit::compare_reals(origin_numerator, &zero, STRICT_PREDICATE_POLICY);
+    let approach = hyperlimit::compare_reals(direction_dot, &zero, STRICT_PREDICATE_POLICY);
+    if !matches!(approach.value(), Some(Ordering::Less | Ordering::Greater)) {
+        if !matches!(side.value(), Some(Ordering::Less | Ordering::Greater)) {
+            require_nonzero_vector("plane_normal", normal, PhysicsError::ZeroPlaneNormal)?;
+        }
+        require_nonzero_vector("ray_direction", direction, PhysicsError::ZeroRayDirection)?;
+    }
+    let side = decided_parameter("origin_plane_numerator", side)?;
+    if side == Ordering::Equal {
+        return Ok(RayPlaneClassification::OriginOnPlane);
+    }
+    let approach = decided_parameter("direction_dot_normal", approach)?;
+    Ok(if approach == Ordering::Equal {
+        RayPlaneClassification::Parallel
+    } else if side == approach {
+        RayPlaneClassification::BehindOrigin
+    } else {
+        RayPlaneClassification::ForwardIntersection
+    })
+}
+
+/// A single certified nonzero coordinate suffices. Preserve the predicate's
+/// refinement request when equality to the zero vector remains undecided.
+fn require_nonzero_vector(
+    parameter: &'static str,
+    vector: &Vector3,
+    invalid: PhysicsError,
+) -> PhysicsResult<()> {
+    let zero = hyperlimit::Point3::new(Real::zero(), Real::zero(), Real::zero());
+    let equal =
+        hyperlimit::point3_equal(&point3_from_vector(vector), &zero, STRICT_PREDICATE_POLICY);
+    if decided_parameter(parameter, equal)? {
+        Err(invalid)
+    } else {
+        Ok(())
+    }
+}
+
+/// Maximize one support coordinate. Ties choose the minimum and preserve the incoming zero flag.
 fn choose_support_axis(
     min: &Real,
     max: &Real,
@@ -564,6 +632,7 @@ fn choose_support_axis(
     }
 }
 
+/// Compare a scalar to zero under the shape query's strict policy.
 fn sign(value: &Real) -> PhysicsResult<RealSign> {
     match hyperlimit::compare_reals(value, &Real::zero(), crate::STRICT_PREDICATE_POLICY).value() {
         Some(core::cmp::Ordering::Less) => Ok(RealSign::Negative),
@@ -573,6 +642,7 @@ fn sign(value: &Real) -> PhysicsResult<RealSign> {
     }
 }
 
+/// Admit ordered or equal bounds and propagate undecidable order.
 fn leq(left: &Real, right: &Real) -> PhysicsResult<bool> {
     Ok(!matches!(
         hyperlimit::compare_reals(left, right, crate::STRICT_PREDICATE_POLICY)
@@ -582,10 +652,12 @@ fn leq(left: &Real, right: &Real) -> PhysicsResult<bool> {
     ))
 }
 
+/// Extract a strict shape decision or return the general shape-query diagnostic.
 fn decide<T>(outcome: PredicateOutcome<T>) -> PhysicsResult<T> {
     outcome.value().ok_or(PhysicsError::UnknownShapeQuery)
 }
 
+/// Copy Cartesian coordinates into the predicate kernel without changing scalar values.
 fn point3_from_vector(vector: &Vector3) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(vector[0].clone(), vector[1].clone(), vector[2].clone())
 }

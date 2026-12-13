@@ -173,3 +173,39 @@ fn slab_rechecks_absorption_and_transmittance_checks_depth() {
         PhysicsError::NegativeOpticalDepth
     );
 }
+
+/// Recheck edited carriers even when a vanishing dot product looks like incidence or parallelism.
+#[test]
+fn optical_ray_rejects_zero_defining_vectors() {
+    let air = medium("air", r(1), r(0));
+    let mut interface = OpticalInterface3 {
+        point: v(1, 2, 3),
+        normal: v(0, 0, 2),
+        positive_medium: air.clone(),
+        negative_medium: air,
+    };
+    let mut ray = OpticalRay3 {
+        origin: interface.point.clone(),
+        direction: v(1, 0, 0),
+    };
+    assert_eq!(
+        interface.classify_ray(&ray).unwrap(),
+        RayInterfaceClassification::OnInterface
+    );
+    ray.direction = v(0, 0, 0);
+    for origin in [interface.point.clone(), v(1, 2, -3)] {
+        ray.origin = origin;
+        assert_eq!(
+            interface.classify_ray(&ray),
+            Err(PhysicsError::ZeroRayDirection)
+        );
+    }
+    interface.normal = v(0, 0, 0);
+    for direction in [v(1, 0, 0), v(0, 0, 0)] {
+        ray.direction = direction;
+        assert_eq!(
+            interface.classify_ray(&ray),
+            Err(PhysicsError::ZeroPlaneNormal)
+        );
+    }
+}

@@ -1,3 +1,5 @@
+//! Exercise strict physical shape queries and the coordinates retained in their reports.
+
 use hyperphysics::{
     AxisAlignedBox3, BoxPointClassification, PhysicsError, PhysicsShape3, Plane3,
     PlanePointClassification, Ray3, RayPlaneClassification, Real, Segment3,
@@ -5,18 +7,22 @@ use hyperphysics::{
 };
 use proptest::prelude::*;
 
+/// Lift fixture integers into exact scalar arithmetic.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build an exact displacement or position from lattice coordinates.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
+/// Copy coordinates into the kernel used by the triangle comparison fixture.
 fn p(vector: &Vector3) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(vector[0].clone(), vector[1].clone(), vector[2].clone())
 }
 
+/// Exercise strict interior, boundary and exterior against inclusive box bounds.
 #[test]
 fn exact_box_classifies_inside_boundary_and_outside_points() {
     let aabb = AxisAlignedBox3::new(v(0, 0, 0), v(10, 10, 10)).unwrap();
@@ -35,6 +41,7 @@ fn exact_box_classifies_inside_boundary_and_outside_points() {
     );
 }
 
+/// Touching boxes share material on a boundary. A positive gap separates them.
 #[test]
 fn exact_box_disjoint_rejects_only_strict_separation() {
     let left = AxisAlignedBox3::new(v(0, 0, 0), v(1, 1, 1)).unwrap();
@@ -45,6 +52,7 @@ fn exact_box_disjoint_rejects_only_strict_separation() {
     assert!(left.certified_disjoint(&separated).unwrap());
 }
 
+/// Check the maximizing corner and the minimum-corner tie convention for zero direction.
 #[test]
 fn support_map_selects_extreme_corner_and_reports_zero_direction() {
     let aabb = AxisAlignedBox3::new(v(-1, -2, -3), v(4, 5, 6)).unwrap();
@@ -57,6 +65,7 @@ fn support_map_selects_extreme_corner_and_reports_zero_direction() {
     assert!(zero.zero_direction);
 }
 
+/// Check the box family capabilities and a proved reversal of one bound.
 #[test]
 fn shape_classification_preserves_box_facts_and_rejects_invalid_bounds() {
     assert_eq!(
@@ -72,6 +81,7 @@ fn shape_classification_preserves_box_facts_and_rejects_invalid_bounds() {
     assert!(report.exact_support_map);
 }
 
+/// Exercise plane-side signs, ray orientation and endpoint-side combinations.
 #[test]
 fn plane_classifies_points_rays_and_segments_exactly() {
     let plane = Plane3::new(v(0, 0, 0), v(0, 0, 1));
@@ -110,6 +120,7 @@ fn plane_classifies_points_rays_and_segments_exactly() {
     );
 }
 
+/// Distinguish plane and edge incidence, including a collinear triangle.
 #[test]
 fn triangle_classifies_coplanar_boundary_outside_and_off_plane_points() {
     let triangle = Triangle3::new([v(0, 0, 0), v(10, 0, 0), v(0, 10, 0)]);
@@ -142,6 +153,7 @@ fn triangle_classifies_coplanar_boundary_outside_and_off_plane_points() {
 }
 
 proptest! {
+    /// Include endpoints when checking generated lattice points against the closed box.
     #[test]
     fn generated_points_inside_unit_box_are_not_outside(x in 0_i32..=10, y in 0_i32..=10, z in 0_i32..=10) {
         let aabb = AxisAlignedBox3::new(v(0, 0, 0), v(10, 10, 10)).unwrap();
@@ -149,6 +161,7 @@ proptest! {
         prop_assert_ne!(class, BoxPointClassification::Outside);
     }
 
+    /// A downward unit ray meets the horizontal plane at its starting height.
     #[test]
     fn generated_vertical_ray_intersections_have_expected_parameter(height in 1_i32..1000) {
         let plane = Plane3::new(v(0, 0, 0), v(0, 0, 1));
@@ -160,6 +173,7 @@ proptest! {
         prop_assert_eq!(report.parameter, Some(r(height)));
     }
 
+    /// Use the integer half-space x + y ≤ 10 to identify points in the reference triangle.
     #[test]
     fn generated_lattice_points_inside_reference_triangle_are_not_outside(x in 0_i32..=10, y in 0_i32..=10) {
         let triangle = Triangle3::new([v(0, 0, 0), v(10, 0, 0), v(0, 10, 0)]);
@@ -171,6 +185,7 @@ proptest! {
         }
     }
 
+    /// Compare each physics classification with the strict kernel on the same integer vertices.
     #[test]
     fn generated_triangle_reports_match_hyperlimit_classification(
         coordinates in prop::collection::vec(-3_i32..=3, 12),
@@ -204,5 +219,52 @@ proptest! {
         };
 
         prop_assert_eq!(report.classification, reference);
+    }
+}
+
+/// All public plane queries must reject a zero normal and ray queries must reject a zero direction.
+#[test]
+fn shape_queries_reject_zero_defining_vectors() {
+    let mut plane = Plane3::new(v(0, 0, 2), v(0, 0, 1));
+    let ray = Ray3::new(v(0, 0, 3), v(0, 0, 0));
+    assert_eq!(
+        plane.classify_ray(&ray).unwrap_err(),
+        PhysicsError::ZeroRayDirection
+    );
+    plane.normal = v(0, 0, 0);
+    let point = v(1, 0, 0);
+    assert_eq!(
+        plane.classify_point(&point).unwrap_err(),
+        PhysicsError::ZeroPlaneNormal
+    );
+    assert_eq!(
+        plane
+            .classify_segment(&Segment3::new(point.clone(), point.clone()))
+            .unwrap_err(),
+        PhysicsError::ZeroPlaneNormal
+    );
+    assert_eq!(
+        plane
+            .classify_ray(&Ray3::new(point, v(1, 0, 0)))
+            .unwrap_err(),
+        PhysicsError::ZeroPlaneNormal
+    );
+}
+
+/// Reversing and scaling the normal preserves the intersection. Reversing the
+/// ray direction changes the sign of its parameter.
+#[test]
+fn ray_intersection_parameter_uses_supplied_vector_scales() {
+    for normal in [v(0, 0, 3), v(0, 0, -2)] {
+        let plane = Plane3::new(v(1, 1, 1), normal);
+        for (dz, expected, classification) in [
+            (-2, 3, RayPlaneClassification::ForwardIntersection),
+            (2, -3, RayPlaneClassification::BehindOrigin),
+        ] {
+            let ray = Ray3::new(v(0, 0, 7), v(1, 0, dz));
+            let report = plane.classify_ray(&ray).unwrap();
+            assert_eq!(report.classification, classification);
+            assert_eq!(report.parameter, Some(r(expected)));
+        }
     }
 }
