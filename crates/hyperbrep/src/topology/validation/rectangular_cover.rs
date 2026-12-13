@@ -2,6 +2,7 @@
 //!
 //! Sweeping rectangle events needs linear storage in the rectangles and x cuts;
 //! it does not materialize the Cartesian product of the two coordinate grids.
+use crate::geometry::reserved_geometry_buffer;
 use crate::{BuildError, GeometryError};
 use hyperreal::Problem;
 
@@ -27,16 +28,6 @@ struct Node {
     /// Accumulated changes applied to the entire interval without descending.
     offset: i64,
 }
-/// Reserve an empty typed vector, distinguishing an unrepresentable layout from a refused allocation.
-fn reserved<T>(count: usize) -> Result<Vec<T>, BuildError> {
-    std::alloc::Layout::array::<T>(count)
-        .map_err(|_| GeometryError::Numeric(Problem::OutOfRange))?;
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| GeometryError::Numeric(Problem::Exhausted))?;
-    Ok(values)
-}
 /// Segment tree over elementary x cells for the current y slab.
 struct Coverage {
     /// Heap-indexed tree with its root at index one.
@@ -50,7 +41,7 @@ impl Coverage {
         let count = width
             .checked_mul(4)
             .ok_or(GeometryError::Numeric(Problem::OutOfRange))?;
-        let mut nodes = reserved(count)?;
+        let mut nodes = reserved_geometry_buffer(count)?;
         nodes.resize(count, Node::default());
         Ok(Self { nodes, width })
     }
@@ -110,7 +101,7 @@ pub(super) fn exactly_covers(
         .len()
         .checked_mul(2)
         .ok_or(GeometryError::Numeric(Problem::OutOfRange))?;
-    let mut events = reserved(count)?;
+    let mut events = reserved_geometry_buffer(count)?;
     for &[start, end, bottom, top] in rectangles {
         if start >= end || end > width || bottom >= top || top > height {
             return Ok(false);

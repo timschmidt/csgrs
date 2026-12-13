@@ -8,25 +8,30 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct the exact rational coordinates used by the sample grid and affine maps.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Assemble an exact model-space sample without a floating-point conversion.
 fn point(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Require a strict equality decision for two measured scalars.
 fn exact(left: &Real, right: &Real) -> bool {
     hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT).value()
         == Some(Ordering::Equal)
 }
 
+/// Sum the volumes of the fixture’s solids, whose material interiors are disjoint.
 fn volume(model: &Model) -> Real {
     model
         .solids()
         .fold(Real::zero(), |sum, solid| sum + solid.volume().unwrap())
 }
 
+/// Classify the sample in the union of the fixture solids, giving interior precedence over boundary.
 fn locate(model: &Model, sample: &Point3) -> SolidPointLocation {
     let mut location = SolidPointLocation::Outside;
     for solid in model.solids() {
@@ -39,6 +44,7 @@ fn locate(model: &Model, sample: &Point3) -> SolidPointLocation {
     location
 }
 
+/// Rebuild and validate the archived model and require deterministic serialization.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let replayed = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -49,6 +55,7 @@ fn replay(model: &Model) -> Model {
     replayed
 }
 
+/// Recognize the directed chart segment from (0,0) to (1,0) by its family and endpoint coordinates.
 fn is_unit_segment(pcurve: PcurveRef<'_>) -> bool {
     let curve = pcurve.geometry();
     let start = curve.point_at(&curve.domain_start().unwrap()).unwrap();
@@ -112,6 +119,7 @@ fn shared_pcurve_sweep(sweep: &BodySet) -> Model {
     shared
 }
 
+/// Probe rational heights and lateral offsets inside, outside and on the swept fixtures.
 fn samples() -> Vec<Point3> {
     let mut samples = Vec::new();
     for z in [Real::zero(), q(1, 2), Real::from(2), Real::from(4), q(9, 2)] {
@@ -129,6 +137,7 @@ fn samples() -> Vec<Point3> {
     samples
 }
 
+/// Exercise reflection alone, with uniform dilation, and with shear and unequal axial scales.
 fn reversing_transforms() -> Vec<Matrix4> {
     vec![
         Matrix4::affine_nonuniform_scale([-Real::one(), Real::one(), Real::one()]),
@@ -156,6 +165,7 @@ fn reversing_transforms() -> Vec<Matrix4> {
 }
 
 #[test]
+/// Check chart splitting, transformed volume, sampled membership, replay and inverse transport.
 fn reflections_transport_a_pcurve_shared_across_chart_pivots() {
     let sweep = unit_square_sweep();
     let independent = sweep.model().clone();
@@ -168,6 +178,12 @@ fn reflections_transport_a_pcurve_shared_across_chart_pivots() {
         let reference = independent.transformed(&transform).unwrap();
         for source in [&shared, &replayed] {
             let moved = source.transformed(&transform).unwrap();
+            let mut edit = source.edit();
+            edit.transform(&transform).unwrap();
+            let committed = edit.commit().unwrap();
+            assert!(!committed.same_revision(source));
+            assert_eq!(committed.counts().pcurves, moved.counts().pcurves);
+            assert!(exact(&volume(&committed), &expected_volume));
             // One record per pivot: the shared segment splits once.
             assert_eq!(moved.counts().pcurves, source.counts().pcurves + 1);
             assert!(exact(&volume(&moved), &expected_volume));
@@ -178,6 +194,7 @@ fn reflections_transport_a_pcurve_shared_across_chart_pivots() {
                 let expected = locate(&independent, &sample);
                 assert_eq!(locate(&reference, &image), expected);
                 assert_eq!(locate(&moved, &image), expected, "{sample:?}");
+                assert_eq!(locate(&committed, &image), expected);
                 assert_eq!(locate(&moved_replay, &image), expected);
             }
             // Reflecting back restores the set without another split.
@@ -194,6 +211,7 @@ fn reflections_transport_a_pcurve_shared_across_chart_pivots() {
 }
 
 #[test]
+/// Compare both orders of transformation and Boolean evaluation on a slab cutting the sweep.
 fn reflections_of_shared_pcurve_models_commute_with_booleans() {
     let sweep = unit_square_sweep();
     let shared = BodySet::from_solid(shared_pcurve_sweep(&sweep).solids().next().unwrap());

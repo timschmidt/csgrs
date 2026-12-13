@@ -15,14 +15,18 @@ use hyperlimit::{PredicateOutcome, compare_reals};
 
 use crate::{ArenaModel, FaceId, GeometryError, Orientation, Point2, Point3, Real, SurfaceKind};
 
+/// Use strict predicates for every ear and boundary decision consumed by a face mesh.
 const TRIANGULATION_CONTEXT: hypertri::TriangulationContext =
     hypertri::TriangulationContext::new(crate::STRICT_PREDICATES);
 
 /// Exact derived triangulation of one line-bounded planar face.
 #[derive(Clone, Debug)]
 pub struct ExactPlanarFaceTriangulation {
+    /// Exact face-chart coordinates in vertex-index order.
     parameters: Vec<Point2>,
+    /// Model-space surface images in the same order as the parameters.
     points: Vec<Point3>,
+    /// Face-oriented triples indexing both vertex arrays.
     triangles: Vec<[usize; 3]>,
 }
 
@@ -52,16 +56,18 @@ impl ExactPlanarFaceTriangulation {
 /// [`Self::interior_refinement_levels`] level.
 ///
 /// A seam-free complete sphere has no boundary pcurve. For that family,
-/// `boundary_segments` instead selects that many cells per angular quadrant
-/// and twice as many latitude bands; each refinement level doubles both
-/// counts. The resulting seam exists only in the independent artifact.
+/// `boundary_segments` divides each longitude quadrant and each latitude
+/// hemisphere into that many intervals. Each refinement level doubles both
+/// grid dimensions. The seam exists only in the independent artifact.
 ///
 /// This policy deliberately contains no geometric tolerance: until a
 /// surface-specific enclosure proves a chord-error bound, such a tolerance
 /// would be a request rather than a certificate.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ChordalApproximationPolicy {
+    /// Positive subdivisions per boundary use, or per longitude quadrant on a whole sphere.
     boundary_segments: NonZeroUsize,
+    /// Four-way subdivisions of each trimmed-face triangle, or grid doublings on a sphere.
     interior_refinement_levels: u8,
 }
 
@@ -79,7 +85,7 @@ impl ChordalApproximationPolicy {
         self.boundary_segments
     }
 
-    /// Returns the number of four-way exact-midpoint triangle refinements.
+    /// Returns midpoint refinement levels for trimmed faces, or grid doublings for whole spheres.
     pub const fn interior_refinement_levels(self) -> u8 {
         self.interior_refinement_levels
     }
@@ -95,18 +101,24 @@ pub enum ChordalSourceRelation {
     ExactAtVerticesOnly,
 }
 
-/// Lossy chordal approximation derived from one explicitly trimmed face.
+/// Lossy chordal approximation of a trimmed face or a complete sphere.
 ///
 /// The source BREP remains authoritative and shares no mutable storage with
 /// this artifact. `parameters[index]` is retained for every `points[index]`,
 /// making the exact-at-vertices relation replayable.
 #[derive(Clone, Debug)]
 pub struct ArenaChordalFaceApproximation {
+    /// Face slot in the arena from which this artifact was derived.
     source_face: FaceId,
+    /// Family of the evaluated support surface.
     source_surface_kind: SurfaceKind,
+    /// Subdivision policy used for this artifact.
     policy: ChordalApproximationPolicy,
+    /// Exact face-chart coordinates in vertex-index order.
     parameters: Vec<Point2>,
+    /// Model-space surface images in the same order as the parameters.
     points: Vec<Point3>,
+    /// Face-oriented triples indexing both vertex arrays.
     triangles: Vec<[usize; 3]>,
 }
 
@@ -151,25 +163,38 @@ impl ArenaChordalFaceApproximation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TessellationError {
     /// The model does not contain the requested face.
-    InvalidFace(FaceId),
+    InvalidFace(
+        /// Arena slot requested by the caller.
+        FaceId,
+    ),
     /// The face is not supported by a planar exact tessellation.
-    UnsupportedSurface(SurfaceKind),
-    /// A boundary is not composed exclusively of exact line pcurves.
+    UnsupportedSurface(
+        /// Family of the source face’s support.
+        SurfaceKind,
+    ),
+    /// A directed boundary image could not be represented as an exact line segment.
     CurvedBoundary,
     /// A boundaryless surface lacks a supported artifact-local parameter mesh.
     MissingFiniteBoundary,
-    /// The requested uniform refinement exceeds addressable index storage.
+    /// The sample or triangle count exceeds the addressable size of a mesh array.
     RefinementOverflow,
     /// HyperTRI removed a sampled parameter-boundary vertex that could not be
     /// reinserted into the derived boundary topology.
     BoundarySampleNotRetained,
-    /// Exact surface evaluation or a topology predicate failed.
-    Geometry(GeometryError),
+    /// Exact geometry evaluation, a topology predicate or an output buffer reservation failed.
+    Geometry(
+        /// Underlying geometry diagnostic, including numeric resource exhaustion.
+        GeometryError,
+    ),
     /// HyperTRI rejected the exact polygon input or could not certify an ear.
-    Triangulation(hypertri::Error),
+    Triangulation(
+        /// Cause reported while triangulating the parameter polygon.
+        hypertri::Error,
+    ),
 }
 
 impl fmt::Display for TessellationError {
+    /// Describe the rejected face or subdivision, preserving a nested diagnostic’s text.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidFace(face) => write!(formatter, "invalid face ID {}", face.index()),
@@ -180,13 +205,13 @@ impl fmt::Display for TessellationError {
                 )
             }
             Self::CurvedBoundary => {
-                formatter.write_str("exact planar tessellation requires line pcurves")
+                formatter.write_str("exact planar tessellation requires line boundary images")
             }
             Self::MissingFiniteBoundary => formatter.write_str(
                 "boundaryless face lacks a supported artifact-local parameter tessellation",
             ),
             Self::RefinementOverflow => {
-                formatter.write_str("chordal refinement exceeds addressable index storage")
+                formatter.write_str("chordal refinement exceeds addressable mesh storage")
             }
             Self::BoundarySampleNotRetained => {
                 formatter.write_str("sampled chordal boundary vertex was not retained")
@@ -198,6 +223,7 @@ impl fmt::Display for TessellationError {
 }
 
 impl std::error::Error for TessellationError {
+    /// Expose the originating geometry or triangulation error when one exists.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Geometry(error) => Some(error),
@@ -208,12 +234,14 @@ impl std::error::Error for TessellationError {
 }
 
 impl From<GeometryError> for TessellationError {
+    /// Retain the exact evaluation, numeric or predicate error for inspection.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
 }
 
 impl From<hypertri::Error> for TessellationError {
+    /// Retain the strict triangulator’s diagnostic for the parameter polygon.
     fn from(value: hypertri::Error) -> Self {
         Self::Triangulation(value)
     }
@@ -252,10 +280,7 @@ pub fn triangulate_planar_face(
         for triangle in &mut triangles {
             orient_triangle(&parameters, triangle, face.orientation())?;
         }
-        let points = parameters
-            .iter()
-            .map(|parameter| surface.evaluate_real(parameter))
-            .collect::<Result<Vec<_>, _>>()?;
+        let points = surface_samples(surface, &parameters)?;
         Ok(ExactPlanarFaceTriangulation {
             parameters,
             points,
@@ -309,13 +334,15 @@ pub fn approximate_face_chordally(
             orient_triangle(&parameters, triangle, face.orientation())?;
         }
 
+        check_refined_layout(
+            parameters.len(),
+            &triangles,
+            policy.interior_refinement_levels,
+        )?;
         for _ in 0..policy.interior_refinement_levels {
             refine_triangles_at_exact_midpoints(&mut parameters, &mut triangles)?;
         }
-        let points = parameters
-            .iter()
-            .map(|parameter| surface.evaluate_real(parameter))
-            .collect::<Result<Vec<_>, _>>()?;
+        let points = surface_samples(surface, &parameters)?;
 
         Ok(ArenaChordalFaceApproximation {
             source_face: face_id,
@@ -328,6 +355,43 @@ pub fn approximate_face_chordally(
     })
 }
 
+/// Check the byte extent as well as the element count before building a mesh array.
+fn check_layout<T>(count: usize) -> Result<(), TessellationError> {
+    std::alloc::Layout::array::<T>(count)
+        .map(|_| ())
+        .map_err(|_| TessellationError::RefinementOverflow)
+}
+
+/// Both the parameters and their spatial images must be indexable in the finished mesh.
+fn check_vertex_count(count: usize) -> Result<(), TessellationError> {
+    check_layout::<Point2>(count)?;
+    check_layout::<Point3>(count)
+}
+
+/// Reserve one output array. Report allocator refusal separately from an impossible layout.
+fn mesh_buffer<T>(count: usize) -> Result<Vec<T>, TessellationError> {
+    crate::geometry::reserved_geometry_buffer(count).map_err(|error| match error {
+        GeometryError::Numeric(hyperreal::Problem::OutOfRange) => {
+            TessellationError::RefinementOverflow
+        }
+        other => TessellationError::Geometry(other),
+    })
+}
+
+/// Evaluate the exact support at each retained parameter, preserving the index order.
+fn surface_samples(
+    surface: &crate::Surface,
+    parameters: &[Point2],
+) -> Result<Vec<Point3>, TessellationError> {
+    let mut points = mesh_buffer(parameters.len())?;
+    for parameter in parameters {
+        points.push(surface.evaluate_real(parameter)?);
+    }
+    Ok(points)
+}
+
+/// Sample a periodic longitude grid with one vertex at each pole. Close each
+/// ring by index and reverse the triangle winding for a reversed sphere face.
 fn approximate_complete_sphere_chordally(
     face_id: FaceId,
     surface: &crate::Surface,
@@ -356,6 +420,9 @@ fn approximate_complete_sphere_chordally(
         .and_then(|count| count.checked_mul(2))
         .ok_or(TessellationError::RefinementOverflow)?;
 
+    check_vertex_count(parameter_count)?;
+    check_layout::<[usize; 3]>(triangle_count)?;
+
     let pi = Real::pi();
     let two_pi = &pi * Real::from(2);
     let half_pi = (pi.clone() / Real::from(2)).map_err(GeometryError::Numeric)?;
@@ -365,7 +432,7 @@ fn approximate_complete_sphere_chordally(
     let latitude_denominator = Real::from(
         u128::try_from(latitude_band_count).map_err(|_| TessellationError::RefinementOverflow)?,
     );
-    let mut parameters = Vec::with_capacity(parameter_count);
+    let mut parameters = mesh_buffer(parameter_count)?;
     parameters.push(Point2::new(Real::zero(), -half_pi.clone()));
     for latitude_index in 1..latitude_band_count {
         let latitude_fraction = (Real::from(
@@ -387,7 +454,7 @@ fn approximate_complete_sphere_chordally(
     let south = 0;
     let north = parameters.len() - 1;
     let ring_start = |ring: usize| 1 + ring * longitude_count;
-    let mut triangles = Vec::with_capacity(triangle_count);
+    let mut triangles = mesh_buffer(triangle_count)?;
     for longitude in 0..longitude_count {
         let next = (longitude + 1) % longitude_count;
         triangles.push([south, ring_start(0) + next, ring_start(0) + longitude]);
@@ -415,10 +482,7 @@ fn approximate_complete_sphere_chordally(
     }
     debug_assert_eq!(parameters.len(), parameter_count);
     debug_assert_eq!(triangles.len(), triangle_count);
-    let points = parameters
-        .iter()
-        .map(|parameter| surface.evaluate_real(parameter))
-        .collect::<Result<Vec<_>, _>>()?;
+    let points = surface_samples(surface, &parameters)?;
     Ok(ArenaChordalFaceApproximation {
         source_face: face_id,
         source_surface_kind: SurfaceKind::Sphere,
@@ -429,6 +493,9 @@ fn approximate_complete_sphere_chordally(
     })
 }
 
+/// Flatten the outer loop followed by holes, retaining each directed use's start
+/// and excluding its end (the next use supplies it). Exact planar meshing consumes
+/// the certified line image; chordal meshing samples the authored pcurve domain.
 fn sampled_boundaries(
     model: &ArenaModel,
     face_id: FaceId,
@@ -439,18 +506,27 @@ fn sampled_boundaries(
     let face = model
         .face(face_id)
         .ok_or(TessellationError::InvalidFace(face_id))?;
-    let mut parameters = Vec::new();
     let mut hole_indices = Vec::with_capacity(face.inner().len());
     let outer = face
         .outer()
         .ok_or(TessellationError::MissingFiniteBoundary)?;
+    let wires = std::iter::once(&outer).chain(face.inner().iter());
+    let use_count = wires
+        .clone()
+        .try_fold(0usize, |count, &id| {
+            let wire = model.wire(id).expect("validated face wire ID");
+            count.checked_add(wire.edge_uses().len())
+        })
+        .ok_or(TessellationError::RefinementOverflow)?;
+    let sample_count = use_count
+        .checked_mul(segments_per_use)
+        .ok_or(TessellationError::RefinementOverflow)?;
+    check_vertex_count(sample_count)?;
+    let mut parameters = mesh_buffer(sample_count)?;
     let denominator = Real::from(
         u128::try_from(segments_per_use).map_err(|_| TessellationError::RefinementOverflow)?,
     );
-    for (wire_index, wire_id) in std::iter::once(&outer)
-        .chain(face.inner().iter())
-        .enumerate()
-    {
+    for (wire_index, wire_id) in wires.enumerate() {
         if wire_index > 0 {
             hole_indices.push(parameters.len());
         }
@@ -499,6 +575,8 @@ fn sampled_boundaries(
     Ok((parameters, hole_indices))
 }
 
+/// Reinsert each unused sample by splitting a singly incident triangle edge at
+/// its strict interior. Fail if no such certified boundary segment exists.
 fn retain_all_boundary_samples(
     parameters: &[Point2],
     triangles: &mut Vec<[usize; 3]>,
@@ -557,6 +635,7 @@ fn retain_all_boundary_samples(
     Ok(())
 }
 
+/// Test collinearity, exclude both endpoints and check both closed coordinate ranges.
 fn point_strictly_inside_segment(
     point: &Point2,
     start: &Point2,
@@ -578,6 +657,7 @@ fn point_strictly_inside_segment(
         && coordinate_between(&point.y, &start.y, &end.y)?)
 }
 
+/// Test closed interval membership with either endpoint order under strict comparison.
 fn coordinate_between(value: &Real, first: &Real, second: &Real) -> Result<bool, GeometryError> {
     let order = decided_comparison(first, second)?;
     let (minimum, maximum) = if order == std::cmp::Ordering::Greater {
@@ -591,6 +671,7 @@ fn coordinate_between(value: &Real, first: &Real, second: &Real) -> Result<bool,
     )
 }
 
+/// Return strict scalar order or propagate the unresolved predicate and its stage.
 fn decided_comparison(first: &Real, second: &Real) -> Result<std::cmp::Ordering, GeometryError> {
     match compare_reals(first, second, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -600,6 +681,65 @@ fn decided_comparison(first: &Real, second: &Real) -> Result<std::cmp::Ordering,
     }
 }
 
+/// Check all requested levels before allocating the first refined mesh. Every
+/// retained vertex occurs in a triangle. Three vertex slots per final triangle
+/// therefore bound the required storage. Only near the host layout limit do
+/// we need to count vertices shared between triangles.
+fn check_refined_layout(
+    vertices: usize,
+    triangles: &[[usize; 3]],
+    levels: u8,
+) -> Result<(), TessellationError> {
+    if levels == 0 {
+        return Ok(());
+    }
+    let final_triangles = (0..levels)
+        .try_fold(triangles.len(), |count, _| count.checked_mul(4))
+        .ok_or(TessellationError::RefinementOverflow)?;
+    check_layout::<[usize; 3]>(final_triangles)?;
+    // The addressable triangle layout already holds three usize indices per face.
+    if check_vertex_count(3 * final_triangles).is_ok() {
+        return Ok(());
+    }
+    check_vertex_count(refined_vertex_count(vertices, triangles, levels)?)
+}
+
+/// Count midpoint indices in a subdivision of indexed triangles. Each undirected
+/// edge contributes one new vertex and two child edges. Each distinct triangle
+/// contributes three interior edges and four child faces. Count shared indices
+/// independently of winding or coincident spatial coordinates. The caller has
+/// already checked storage for the final triangle count. Every input triangle
+/// has three distinct indices and every input vertex belongs to a triangle.
+fn refined_vertex_count(
+    mut vertices: usize,
+    triangles: &[[usize; 3]],
+    levels: u8,
+) -> Result<usize, TessellationError> {
+    let mut edges = mesh_buffer(3 * triangles.len())?;
+    let mut faces = mesh_buffer(triangles.len())?;
+    for &triangle in triangles {
+        let mut face = triangle;
+        face.sort_unstable();
+        let [a, b, c] = face;
+        edges.extend([[a, b], [a, c], [b, c]]);
+        faces.push(face);
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    faces.sort_unstable();
+    faces.dedup();
+    let mut edge_count = edges.len();
+    let mut face_count = faces.len();
+    for _ in 0..levels {
+        // Each intermediate mesh fits within the prechecked final index count.
+        vertices += edge_count;
+        edge_count = 2 * edge_count + 3 * face_count;
+        face_count *= 4;
+    }
+    Ok(vertices)
+}
+
+/// Subdivide each oriented triangle into four, sharing one new vertex per undirected edge.
 fn refine_triangles_at_exact_midpoints(
     parameters: &mut Vec<Point2>,
     triangles: &mut Vec<[usize; 3]>,
@@ -609,7 +749,7 @@ fn refine_triangles_at_exact_midpoints(
         .checked_mul(4)
         .ok_or(TessellationError::RefinementOverflow)?;
     let mut edge_midpoints = HashMap::new();
-    let mut refined = Vec::with_capacity(refined_capacity);
+    let mut refined = mesh_buffer(refined_capacity)?;
     for &[a, b, c] in triangles.iter() {
         let ab = exact_midpoint_index(parameters, &mut edge_midpoints, a, b)?;
         let bc = exact_midpoint_index(parameters, &mut edge_midpoints, b, c)?;
@@ -620,6 +760,7 @@ fn refine_triangles_at_exact_midpoints(
     Ok(())
 }
 
+/// Reuse the indexed midpoint of an unordered edge or append its exact chart-coordinate average.
 fn exact_midpoint_index(
     parameters: &mut Vec<Point2>,
     edge_midpoints: &mut HashMap<(usize, usize), usize>,
@@ -642,14 +783,17 @@ fn exact_midpoint_index(
     );
     let index = parameters.len();
     parameters
-        .len()
-        .checked_add(1)
-        .ok_or(TessellationError::RefinementOverflow)?;
+        .try_reserve(1)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    edge_midpoints
+        .try_reserve(1)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
     parameters.push(midpoint);
     edge_midpoints.insert(key, index);
     Ok(index)
 }
 
+/// Use the signed chart area to order the vertices for the requested face orientation.
 fn orient_triangle(
     points: &[Point2],
     triangle: &mut [usize; 3],
@@ -672,14 +816,57 @@ fn orient_triangle(
 }
 
 #[cfg(test)]
+/// Check exact planar meshes, source evaluation of chordal samples and policy limits.
 mod tests {
     use super::*;
     use hyperlimit::point3_equal;
 
+    /// Embed an integer fixture coordinate exactly.
     fn r(value: i32) -> Real {
         Real::from(value)
     }
 
+    /// Compare shared midpoint counts with square grids, including a repeated
+    /// face with opposite winding. Its indices acquire the same midpoints.
+    #[test]
+    fn refined_vertex_counts_follow_index_incidence() {
+        for triangles in [
+            &[[0, 1, 2], [2, 1, 3]][..],
+            &[[0, 1, 2], [2, 1, 3], [2, 1, 0]],
+        ] {
+            for levels in 0..=4 {
+                let side = (1usize << levels) + 1;
+                assert_eq!(
+                    refined_vertex_count(4, triangles, levels).unwrap(),
+                    side * side
+                );
+            }
+        }
+    }
+
+    /// Check layout decisions on both sides of the host byte limit using the
+    /// exact square-grid counts, without allocating any refined mesh.
+    #[test]
+    fn square_refinement_layout_matches_the_complete_grid() {
+        for level in 0..usize::BITS / 2 {
+            let n = 1usize << level;
+            let vertices = (n + 1) * (n + 1);
+            let indexable = std::alloc::Layout::array::<[usize; 3]>(2 * n * n).is_ok()
+                && std::alloc::Layout::array::<Point2>(vertices).is_ok()
+                && std::alloc::Layout::array::<Point3>(vertices).is_ok();
+            let result = check_refined_layout(4, &[[0, 1, 2], [2, 1, 3]], level as u8);
+            assert_eq!(
+                result,
+                if indexable {
+                    Ok(())
+                } else {
+                    Err(TessellationError::RefinementOverflow)
+                }
+            );
+        }
+    }
+
+    /// Check cap vertex images and opposite winding on the two ends of a perforated prism.
     #[test]
     fn exact_planar_face_tessellation_preserves_holes_and_orientation() {
         let outer = vec![
@@ -694,7 +881,9 @@ mod tests {
             Point2::new(r(3), r(3)),
             Point2::new(r(3), r(1)),
         ];
-        let (model, _) = crate::construction::extrude_region(&outer, &[hole], r(0), r(2)).unwrap();
+        let (model, _) =
+            crate::construction::extrude_region(&outer, std::slice::from_ref(&hole), r(0), r(2))
+                .unwrap();
         let top = FaceId::from_index(1).unwrap();
         let mesh = triangulate_planar_face(&model, top).unwrap();
         assert_eq!(mesh.parameters().len(), 8);
@@ -719,6 +908,29 @@ mod tests {
             );
         }
 
+        // Cancel opposite interior half-edges. The top cap must have exactly
+        // the authored outer boundary and the oppositely wound hole boundary.
+        let mut directed = std::collections::BTreeSet::new();
+        for &[a, b, c] in mesh.triangles() {
+            for (start, end) in [(a, b), (b, c), (c, a)] {
+                if !directed.remove(&(end, start)) {
+                    assert!(directed.insert((start, end)));
+                }
+            }
+        }
+        for ring in [&outer, &hole] {
+            for (start, end) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let index = |p| {
+                    mesh.parameters()
+                        .iter()
+                        .position(|sample| sample == p)
+                        .unwrap()
+                };
+                assert!(directed.remove(&(index(start), index(end))));
+            }
+        }
+        assert!(directed.is_empty());
+
         let bottom = FaceId::from_index(0).unwrap();
         let bottom_mesh = triangulate_planar_face(&model, bottom).unwrap();
         for triangle in bottom_mesh.triangles() {
@@ -731,6 +943,7 @@ mod tests {
         }
     }
 
+    /// Distinguish curved planar cap boundaries from nonplanar cylinder walls.
     #[test]
     fn exact_planar_path_rejects_curved_and_nonplanar_faces() {
         let (model, _) = crate::construction::cylinder(r(2), r(3)).unwrap();
@@ -744,6 +957,7 @@ mod tests {
         );
     }
 
+    /// Replay every rational Bézier patch sample and verify refinement uses every vertex.
     #[test]
     fn chordal_output_is_explicit_and_exact_at_every_vertex() {
         let control_points = vec![
@@ -805,6 +1019,7 @@ mod tests {
         assert_eq!(model.to_json().unwrap(), source_json);
     }
 
+    /// Subdivide a weighted NURBS patch on its authored nonunit knot intervals.
     #[test]
     fn chordal_policy_retains_nurbs_domain_samples() {
         let patch = crate::TensorPatch::Nurbs {
@@ -831,6 +1046,7 @@ mod tests {
         );
     }
 
+    /// Verify cylinder cap and wall samples and produce triangles for a toroidal face.
     #[test]
     fn chordal_output_accepts_curved_trims_and_analytic_surfaces() {
         let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::new(3).unwrap(), 1);
@@ -871,6 +1087,7 @@ mod tests {
         assert!(!artifact.triangles().is_empty());
     }
 
+    /// Check wrapped sphere incidence, exact sample images and outward triangle normals.
     #[test]
     fn chordal_output_derives_a_seam_without_mutating_a_whole_sphere() {
         let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::new(1).unwrap(), 1);
@@ -921,6 +1138,7 @@ mod tests {
         assert_eq!(sphere.to_json().unwrap(), source_json);
     }
 
+    /// Reject sphere grid count overflow before any grid is constructed.
     #[test]
     fn chordal_sphere_refinement_overflow_is_explicit() {
         let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::new(1).unwrap(), u8::MAX);

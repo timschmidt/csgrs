@@ -1,5 +1,6 @@
 //! Compact internal slots, also exposed as non-resolving diagnostic labels.
 
+/// Define a family-specific 32-bit arena slot with checked construction from a host index.
 macro_rules! model_id {
     ($name:ident, $description:literal) => {
         #[doc = $description]
@@ -8,9 +9,13 @@ macro_rules! model_id {
         /// reference. Public modeling APIs accept borrowed entity references
         /// or construction keys; they never resolve a position by itself.
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-        pub struct $name(pub(super) u32);
+        pub struct $name(
+            /// Offset into this family's arena in the owning revision.
+            pub(super) u32,
+        );
 
         impl $name {
+            /// Encode the full unsigned 32-bit range, returning None for a larger host index.
             pub(crate) fn from_index(index: usize) -> Option<Self> {
                 u32::try_from(index).ok().map(Self)
             }

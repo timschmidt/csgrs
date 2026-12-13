@@ -10769,6 +10769,12 @@ fn derivative_jet_buffer<T>(order: usize) -> GeometryResult<Vec<T>> {
     let count = order
         .checked_add(1)
         .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    reserved_geometry_buffer(count)
+}
+
+/// Reserve one empty array for a known number of geometry records. An
+/// impossible byte layout is out of range. A refused reservation is exhausted.
+pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>> {
     std::alloc::Layout::array::<T>(count)
         .map_err(|_| GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
     let mut values = Vec::new();

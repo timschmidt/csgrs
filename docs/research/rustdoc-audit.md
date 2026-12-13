@@ -57159,8 +57159,93 @@ workspace formatting and 19 audit-script tests passed. All 115 integration
 review digests match. Of 3,205 tracked Rust files, 582 lack an
 exact-path reference here.
 
+## HyperBREP mesh storage, revision ownership and affine images (13 December 2026)
+
+On `43eb2e5e2` the public chordal API panicked with `capacity overflow` for a
+whole sphere with `1 << (usize::BITS / 2 - 3)` boundary segments and level
+zero. The vertex and triangle counts both fit in a machine word. The array
+of exact coordinates did not fit the allocation layout. P5, P6, P19, P20
+and P29 govern the derived artifact, refusal and continued source use.
+
+| Source | Scope of review |
+| --- | --- |
+| `crates/hyperbrep/src/meshing.rs` | Exact line-image and sampled pcurve boundaries, hole starts, strict earcut and ordering, reinstatement of collinear vertices, four-way refinement with shared edge midpoints, sphere pole fans, winding, error sources, array layouts and all test fixtures. Certified positions are surface evaluations at the retained parameters. The chords have no deviation bound. |
+| `crates/hyperbrep/src/ownership/tessellation.rs` | Both public entry points, policy and error re-exports, the retained revision and every artifact accessor. The exact planar operation can consume a certified straight image of a nonlinear authored pcurve. The chordal operation can consume a complete sphere. |
+| `crates/hyperbrep/src/lib.rs`, `crates/hyperbrep/src/ownership/mod.rs` and `crates/hyperbrep/src/ownership/references.rs` | Crate-root exposure with and without tessellation, ten generated reference and lookup families, three geometry dereferences, revision-based hashing, adjacency, correspondence, measurements, body and sheet selection, bounds and archive validation. Compared slot ownership and query delegation with the arena. |
+| `crates/hyperbrep/src/ownership/staging.rs`, `crates/hyperbrep/src/topology/ids.rs` and `crates/hyperbrep/src/topology/records.rs` | All ten generated builder keys and diagnostic positions, scope checks before mutation, local versus final admission, directed records, endpoint/image/simplicity proof flags and whole versus trimmed boundaries. A full regular periodic edge can inherit its period through an invertible affine carrier. |
+| `crates/hyperbrep/src/ownership/edits.rs`, `crates/hyperbrep/src/topology/edit/transaction.rs` and `crates/hyperbrep/src/topology/model.rs` | Followed every replacement through source revision checks, staged slots, certificate invalidation, cache reset and commit. Reviewed copy-on-write transform, arena iterators and lookup, reverse owner tables, bound caching and revalidation. Reflections are supported on eligible carriers. |
+| `crates/hyperbrep/src/topology/transfer.rs` | Followed both complete-arena and selected-solid transfer through all ten source masks and relocation tables. Revalidation copies complete arenas. The Boolean copy path walks only requested solids and their dependencies and returns IDs in selection order. A failed append can have populated earlier destination slots. |
+| `crates/hyperbrep/src/geometry/affine_image.rs`, `crates/hyperbrep/tests/affine_curve_images.rs` and `crates/hyperbrep/tests/support/affine_curve_images.rs` | Original chart and matrix composition, selected-point evaluation, eight-corner bounding, inverse parameter queries and period transport. Reviewed all eight tested families, derivative, trim, reversal and split checks, replay and malformed inputs. |
+| `crates/hyperbrep/src/topology/correspondence.rs` | Reviewed affine, coordinate and native angular maps in both directions, selected-coordinate requirements, endpoint handling, chart reflection, traversal reversal and edge-chart transport. The affine formula evaluates directly and assumes a parameter on the retained trim. Its value alone does not prove domain membership. |
+| `crates/hyperbrep/tests/ownership.rs` and `crates/hyperbrep/tests/reflected_charts.rs` | Checked foreign keys and related entities, revision independence, derived face lifetime, split provenance, and shared pcurves whose charts reflect about different pivots. A staged reflection now runs through commit, volume and membership checks on original and replayed models. |
+
+Reviewed the executable modeling examples `crates/hyperbrep/examples/basic.rs`,
+`crates/hyperbrep/examples/planar_face.rs` and
+`crates/hyperbrep/examples/path_extrusion.rs`. They cover the six-face cuboid
+with volume 30, the four-edge sheet with area 12, and the height-two extrusion
+of a rectangular path with a weighted, nonunit-domain NURBS span and volume 24.
+
+The whole-sphere path checks the byte layouts of both coordinate arrays and
+the triangle array before constructing the grid. For a trimmed face, the
+sum of the wire-use counts determines boundary storage. After triangulation
+the final triangle count is known. When three indices per triangle give too
+loose a vertex bound, the implementation counts distinct indexed edges and
+faces. In one subdivision each edge contributes one midpoint and two child
+edges, and each distinct triangle contributes three interior edges and four
+children. The resource check uses these counts before the first subdivision.
+This checks output addressability. Sampling, exact scalar evaluation,
+triangulation and temporary allocations have no end-to-end resource bound.
+
+The existing derivative-array reservation in `crates/hyperbrep/src/geometry.rs`
+now also serves mesh buffers and the event and tree arrays in
+`crates/hyperbrep/src/topology/validation/rectangular_cover.rs`. An addressable
+reservation refused under a 256 MiB process address-space limit returned
+`Geometry(Numeric(Exhausted))` through the public sphere API. Retrying on the
+same revision produced eight triangles. The 64-bit and WASI 32-bit public
+regressions cover impossible layouts and retry for both the sphere and a
+trimmed face. The square-grid oracle independently checks the output counts.
+The planar cap fixture also cancels interior half-edges and compares the
+remaining directed boundary with the authored outer loop and hole.
+
+The performance atlas previously described every curved face as producing
+four times as many triangles per refinement level. Inspected the three
+tessellation operations in `crates/hyperbrep/examples/perf_atlas.rs` and
+corrected the sphere row description. The new atlas regression consumes the
+actual output through its resource reader. At four segments, the whole sphere
+produces 224 and then 960 triangles as the latitude and longitude counts
+double. The trimmed cylinder wall produces 14 and then 56 as each base
+triangle splits into four. All seven example-harness tests passed.
+
+All 379 all-feature HyperBREP library tests, 49 tests in eight integration
+targets and five doctests passed. The 64-bit Linux allocation regression runs
+its worker in a child process and checks its address-space limit before the
+request. Eight closure and ownership tests passed with default features
+disabled. All three modeling examples produced their expected exact measures.
+Private Rustdoc for those examples and the performance atlas built with
+warnings denied.
+The analytic-solid fuzz executable completed two fixed inputs, a sphere and
+a cylinder, under external time and memory limits.
+
+Default and all-feature private library Rustdoc built with warnings denied.
+Checked the rendered prose on 12 pages, including generated keys and
+references. In the all-feature format-61 inventory, 15 reviewed library
+source files emitted 891 named items, including 138 documented fields.
+The 281 items without directly attached prose were 170 derived trait
+members and 111 crate-root re-exports. The inventory identified documented
+local targets for 99 re-exports. Checked the source definitions of the 12
+external scalar, lattice and work-budget targets separately. Reviewed the
+expanded ownership, affine-image and reflected-chart test registrations
+(10, two and two). Library and affected-target Clippy passed with warnings
+denied, and the tessellation benchmark consumer compiled. Workspace
+formatting and 19 audit-script tests passed. All 115 integration review
+digests match. Of 3,205 tracked Rust files, 561 lack an exact-path
+reference in this ledger, down from 582.
+
 ## Next work
 
+Continue the HyperBREP ownership review through the split and partition result
+accessors. Check the owning revision for each intermediate face, edge and
+edge use when a later trace replaces part of the topology.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

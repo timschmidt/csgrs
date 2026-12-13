@@ -3,7 +3,8 @@
 use crate::topology::*;
 
 impl ArenaEdit {
-    /// Applies an orientation-preserving invertible affine transform in place.
+    /// Applies a supported invertible affine transform to the staged model.
+    /// Reflections use the same chart transport as an independently transformed model.
     ///
     /// A failed transform leaves the previously staged snapshot untouched.
     pub fn transform(&mut self, transform: &Matrix4) -> Result<&mut Self, EditError> {

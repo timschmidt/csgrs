@@ -2,13 +2,19 @@
 
 use super::*;
 
+/// Evidence required to resolve a typed arena position in the builder that issued it.
 trait ConstructionKey {
+    /// Arena index type for this family of records.
     type Id: Copy;
+    /// Family named in a foreign-builder diagnostic.
     const KIND: EntityKind;
+    /// Borrow the token shared with the issuing builder.
     fn scope(&self) -> &Arc<ConstructionScope>;
+    /// Return the slot for use after checking scope identity.
     fn id(&self) -> Self::Id;
 }
 
+/// Generate a distinct scoped key type for one topology or geometry arena.
 macro_rules! construction_key {
     ($key:ident, $id:ident, $kind:ident) => {
         /// A typed key issued by one model builder.
@@ -17,15 +23,21 @@ macro_rules! construction_key {
         /// published by that builder. It cannot reference another revision.
         #[derive(Clone, Debug)]
         pub struct $key {
+            /// Keeps the issuing scope alive even after its builder has been consumed.
             pub(super) scope: Arc<ConstructionScope>,
+            /// Slot in the corresponding arena of that scope.
             pub(super) id: $id,
         }
         impl ConstructionKey for $key {
+            /// Slot type for this key’s arena.
             type Id = $id;
+            /// Family reported if scope resolution fails.
             const KIND: EntityKind = EntityKind::$kind;
+            /// Borrow the allocation shared with this key’s issuer.
             fn scope(&self) -> &Arc<ConstructionScope> {
                 &self.scope
             }
+            /// Read the stored typed slot.
             fn id(&self) -> Self::Id {
                 self.id
             }
@@ -50,11 +62,14 @@ construction_key!(SolidKey, SolidId, Solid);
 /// the builder and publishes an immutable model after complete validation.
 #[derive(Debug)]
 pub struct ModelBuilder {
+    /// Mutable arenas and validation state used to stage geometry and topology.
     inner: ArenaModelBuilder,
+    /// Identity shared by all keys issued here and the model returned by finish.
     scope: Arc<ConstructionScope>,
 }
 
 impl Default for ModelBuilder {
+    /// Create empty arenas and a fresh scope, distinct from every other builder.
     fn default() -> Self {
         Self {
             inner: ArenaModelBuilder::new(),
@@ -69,6 +84,7 @@ impl ModelBuilder {
         Self::default()
     }
 
+    /// Reject foreign scopes before exposing an ID to the arena builder.
     fn resolve<K: ConstructionKey>(&self, key: &K) -> Result<K::Id, BuildError> {
         if Arc::ptr_eq(&self.scope, key.scope()) {
             Ok(key.id())
@@ -110,8 +126,9 @@ impl ModelBuilder {
     /// Adds an edge after checking all key owners and exact endpoints.
     ///
     /// A circle, ellipse, or retained rotation spanning exactly one period may
-    /// use the same vertex at both endpoints. Other closed curve families require a future
-    /// regularity certificate and return [`BuildError::UnsupportedClosedEdge`].
+    /// use the same vertex at both endpoints. A retained invertible affine image
+    /// inherits that periodicity. Other carriers with a shared endpoint return
+    /// [`BuildError::UnsupportedClosedEdge`].
     pub fn edge(
         &mut self,
         start: &VertexKey,
@@ -245,7 +262,9 @@ impl ModelBuilder {
             id,
         })
     }
-    /// Validates every local and global invariant and publishes one revision.
+    /// Finish global ownership checks and publish the staged records with their
+    /// validated geometry. Unowned edge uses, wires or faces appear in the
+    /// validation report. On success this builder’s keys resolve in the model.
     pub fn finish(self) -> Result<Model, ValidationReport> {
         self.inner.finish().map(|inner| Model {
             inner,

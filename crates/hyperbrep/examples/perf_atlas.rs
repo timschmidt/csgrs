@@ -1536,13 +1536,26 @@ mod tessellate {
             .expect("a curved face")
     }
 
-    /// Create uniform boundary sampling with a positive segment count and
-    /// the requested number of four-way interior refinements.
+    /// Set the sampling density and the number of triangle subdivisions or sphere grid doublings.
     fn policy(segments: usize, levels: u8) -> ChordalApproximationPolicy {
         ChordalApproximationPolicy::uniform(
             NonZeroUsize::new(segments).expect("positive segment count"),
             levels,
         )
+    }
+
+    /// The sphere gains latitude rings between two single pole vertices.
+    /// The trimmed cylinder refines the triangles of its sampled polygon.
+    #[test]
+    fn refinement_rows_count_the_sphere_grid_and_trimmed_triangles() {
+        for (kind, expected) in [("sphere", [224, 960]), ("cylinder", [14, 56])] {
+            let body = unit_primitive(kind);
+            let face = first_curved(body.model());
+            for (level, triangles) in expected.into_iter().enumerate() {
+                let result = tessellation::approximate_face_chordally(face, policy(4, level as u8));
+                assert_eq!(chordal_shape(&result).unwrap().nodes, triangles);
+            }
+        }
     }
 
     /// Register planar triangulation and two independent chordal sweeps. One
@@ -1604,7 +1617,7 @@ mod tessellate {
             "tessellation",
             "chordal refinement levels",
             "interior refinement levels",
-            "Chordal mesh of the first curved face with 4 boundary segments and k four-way exact-midpoint refinements (4^k triangles per base triangle).",
+            "Trimmed faces start with 4 segments per edge use and split each triangle into four per level. The whole sphere starts with 4 intervals per longitude quadrant and latitude hemisphere and doubles both grid dimensions per level.",
         );
         for kind in PRIMITIVES {
             atlas.sweep(

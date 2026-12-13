@@ -41,7 +41,9 @@ pub enum ParameterCorrespondence {
 }
 
 impl ParameterCorrespondence {
-    /// Relates an edge parameter to one coordinate on a straight iso pcurve.
+    /// Relate an edge parameter to a scaled chart coordinate on an iso pcurve.
+    /// Reject a proved zero scale and propagate an unresolved strict comparison.
+    /// The builder checks agreement with the spatial image on the directed trim.
     pub fn coordinate(
         axis: hypercurve::Axis2,
         scale: Real,
@@ -86,7 +88,9 @@ impl ParameterCorrespondence {
         Self::AngularSweep
     }
 
-    /// Returns affine coefficients, or `None` for a non-affine relation.
+    /// Borrow the scale and offset stored by the affine variant. Coordinate
+    /// relations store coefficients of a chart coordinate, which can itself
+    /// have nonlinear dependence on the pcurve parameter.
     pub const fn affine_coefficients(&self) -> Option<(&Real, &Real)> {
         match self {
             Self::Affine { scale, offset, .. } => Some((scale, offset)),
@@ -94,6 +98,10 @@ impl ParameterCorrespondence {
         }
     }
 
+    /// Evaluate the relation on a pcurve parameter. Coordinate relations use
+    /// the selected point's affine form. Affine relations act directly on the
+    /// parameter. Angular sweeps preserve directed endpoints and require
+    /// represented parameters and a decided sweep fraction in the interior.
     pub(in crate::topology) fn edge_parameter(
         &self,
         pcurve: &Pcurve,
@@ -153,6 +161,10 @@ impl ParameterCorrespondence {
         Ok(Parameter::from_real(start + &((end - start) * fraction)))
     }
 
+    /// Invert the relation on the edge trim. For a coordinate relation,
+    /// recover the point on the constant-coordinate line and require a unique
+    /// pcurve location. Angular sweeps invert a directed fraction on the native
+    /// arc. Unsupported selected evaluation or undecided incidence can fail.
     pub(in crate::topology) fn pcurve_parameter(
         &self,
         pcurve: &Pcurve,
@@ -250,6 +262,8 @@ impl ParameterCorrespondence {
         }
     }
 
+    /// Transport through chart reflection x′ = sum − x and traversal reversal.
+    /// An x-coordinate relation absorbs the reflection in its scale and offset.
     pub(crate) fn reflected_and_reversed_pcurve(
         &self,
         pcurve: &Pcurve,
@@ -270,6 +284,9 @@ impl ParameterCorrespondence {
         self.reversed_pcurve(pcurve)
     }
 
+    /// Compose an affine relation with the source chart's reversal map.
+    /// Coordinate relations use the point image and angular sweeps use directed
+    /// endpoints, so those two forms retain their stored coefficients or tag.
     pub(crate) fn reversed_pcurve(&self, pcurve: &Pcurve) -> Result<Self, GeometryError> {
         let (reversal_scale, reversal_offset) = pcurve.curve().reversal_parameter_affine_map()?;
         Ok(match self {

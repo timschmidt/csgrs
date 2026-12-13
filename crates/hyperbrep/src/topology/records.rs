@@ -54,6 +54,7 @@ pub enum SolidPointLocation {
 /// Canonical topological vertex.
 #[derive(Clone, Debug)]
 pub struct Vertex {
+    /// Exact model-space position, which may retain a curve and a selected parameter.
     pub(super) point: GeometricPoint3,
 }
 
@@ -63,6 +64,7 @@ impl Vertex {
         &self.point
     }
 
+    /// Borrow already represented coordinates or report an unrepresentable point.
     pub(crate) fn represented_point(&self) -> Result<&Point3, GeometryError> {
         self.point
             .try_coordinates()
@@ -73,10 +75,15 @@ impl Vertex {
 /// Canonical topological edge.
 #[derive(Clone, Debug)]
 pub struct Edge {
+    /// Vertex incident at the start of the canonical parameter interval.
     pub(super) start: VertexId,
+    /// Vertex incident at the end, possibly the same vertex on a complete periodic edge.
     pub(super) end: VertexId,
+    /// Spatial support shared by all directed uses of this edge.
     pub(super) curve: Curve3Id,
+    /// Trim on the spatial support, including retained parameter selections.
     pub(super) domain: ParameterRange,
+    /// Allows an internal rebuild to reuse proved endpoint incidence on this exact trim.
     pub(super) endpoint_certificate: bool,
 }
 
@@ -105,10 +112,15 @@ impl Edge {
 /// One oriented use of an edge by a wire.
 #[derive(Clone, Debug)]
 pub struct EdgeUse {
+    /// Canonical spatial edge traversed by this use.
     pub(super) edge: EdgeId,
+    /// Traversal relative to the spatial edge’s canonical orientation.
     pub(super) direction: Direction,
+    /// Face-local curve in the chart of the owning surface.
     pub(super) pcurve: PcurveId,
+    /// Relation mapping the pcurve domain to the directed spatial trim.
     pub(super) parameter_correspondence: ParameterCorrespondence,
+    /// Allows trusted rebuilds to reuse whole-image agreement with the spatial edge on this face.
     pub(super) image_certificate: bool,
 }
 
@@ -137,7 +149,9 @@ impl EdgeUse {
 /// Ordered closed boundary.
 #[derive(Clone, Debug)]
 pub struct Wire {
+    /// Directed boundary cycle in traversal order.
     pub(super) edge_uses: Vec<EdgeUseId>,
+    /// Allows trusted reconstruction to reuse a proof of wire simplicity on the current geometry.
     pub(super) simplicity_certificate: bool,
 }
 
@@ -154,14 +168,22 @@ pub(super) enum FaceBoundary {
     /// The complete closed support surface, with no artificial seam topology.
     WholeSurface,
     /// One outer wire and zero or more inner wires.
-    Trimmed { outer: WireId, inner: Vec<WireId> },
+    Trimmed {
+        /// Wire bounding the exterior of the chart region.
+        outer: WireId,
+        /// Wires cutting holes in that region, in authored order.
+        inner: Vec<WireId>,
+    },
 }
 
 /// Oriented surface region.
 #[derive(Clone, Debug)]
 pub struct Face {
+    /// Exact support whose chart contains the boundary pcurves.
     pub(super) surface: SurfaceId,
+    /// Face orientation relative to the parameterized support.
     pub(super) orientation: Orientation,
+    /// Complete closed support or explicit trimming wires.
     pub(super) boundary: FaceBoundary,
 }
 
@@ -197,6 +219,7 @@ impl Face {
         matches!(self.boundary, FaceBoundary::WholeSurface)
     }
 
+    /// Visit the outer wire before the holes, or yield no wires for a whole surface.
     pub(in crate::topology) fn boundary_wires(&self) -> impl Iterator<Item = &WireId> {
         let outer = match &self.boundary {
             FaceBoundary::WholeSurface => None,
@@ -209,6 +232,7 @@ impl Face {
 /// Edge-connected collection of oriented faces.
 #[derive(Clone, Debug)]
 pub struct Shell {
+    /// Oriented faces in the order supplied for this connected shell.
     pub(super) faces: Vec<FaceId>,
 }
 
@@ -222,7 +246,9 @@ impl Shell {
 /// Volumetric region bounded by one outer shell.
 #[derive(Clone, Debug)]
 pub struct Solid {
+    /// Exterior shell bounding the material.
     pub(super) outer: ShellId,
+    /// Inner shells bounding cavities in that material.
     pub(super) voids: Vec<ShellId>,
 }
 

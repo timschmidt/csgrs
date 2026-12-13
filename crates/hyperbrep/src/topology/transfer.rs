@@ -1,9 +1,12 @@
-//! Identity-preserving transfer of complete models or selected solid subgraphs.
+//! Copy complete arenas or reachable solid records into a builder while preserving shared incidence.
 
 use super::*;
 use std::ops::Index;
 
 impl ArenaModel {
+    /// Copy every record, including free geometry and sheet shells. Return
+    /// destination solid IDs in source arena order. A build error can leave
+    /// earlier records staged in the destination builder.
     pub(crate) fn append_to_builder(
         &self,
         builder: &mut ArenaModelBuilder,
@@ -28,6 +31,9 @@ impl ArenaModel {
         Ok(solids.iter().map(|id| mapped[id.index()]).collect())
     }
 
+    /// Copy selected records in dependency order, relocating each reference to
+    /// the new arena. Reuse still-valid local and solid certificates. The
+    /// selection, when supplied, must include every referenced dependency.
     fn append_records(
         &self,
         builder: &mut ArenaModelBuilder,
@@ -148,17 +154,22 @@ impl ArenaModel {
     }
 }
 
-// Every dependency is selected before transfer. Indexing this relocation table
-// is an internal invariant; callers cannot supply arena positions publicly.
-struct Mapped<T>(Vec<Option<T>>);
+/// Destination IDs indexed by source slot for one family of copied records.
+struct Mapped<T>(
+    /// Each omitted record leaves an empty slot to preserve source indexing.
+    Vec<Option<T>>,
+);
 impl<T> Index<usize> for Mapped<T> {
+    /// Destination ID for a selected source record.
     type Output = T;
+    /// Resolve a dependency already marked by selection. An absent slot violates the traversal invariant.
     fn index(&self, index: usize) -> &T {
         self.0[index]
             .as_ref()
             .expect("selected topology has all its dependencies")
     }
 }
+/// Visit the selected source records in arena order and retain their destination IDs.
 fn copy_records<T, U>(
     records: &[T],
     selection: Option<&[bool]>,
@@ -166,6 +177,7 @@ fn copy_records<T, U>(
 ) -> Result<Mapped<U>, BuildError> {
     copy_records_indexed(records, selection, |_, record| copy(record))
 }
+/// Supply the source index as well as the record so associated proof tables can be read.
 fn copy_records_indexed<T, U>(
     records: &[T],
     selection: Option<&[bool]>,
@@ -185,19 +197,33 @@ fn copy_records_indexed<T, U>(
         .map(Mapped)
 }
 
+/// Reachability masks indexed by source arena slots. Shared records are copied once.
 struct Selection {
+    /// Endpoints of reachable spatial edges.
     vertices: Vec<bool>,
+    /// Spatial carriers of reachable edges.
     curves: Vec<bool>,
+    /// Face-local carriers of reachable directed uses.
     pcurves: Vec<bool>,
+    /// Supports of reachable whole or trimmed faces.
     surfaces: Vec<bool>,
+    /// Shared spatial edges used by the selected boundaries.
     edges: Vec<bool>,
+    /// Directed uses belonging to selected face wires.
     edge_uses: Vec<bool>,
+    /// Outer and inner boundary wires of reachable faces.
     wires: Vec<bool>,
+    /// Faces of the selected shells.
     faces: Vec<bool>,
+    /// Exterior and cavity shells referenced by the requested solids.
     shells: Vec<bool>,
+    /// Original solid slots requested for transfer.
     solids: Vec<bool>,
 }
 impl Selection {
+    /// Trace each requested solid through its outer shell and cavities down to
+    /// spatial endpoints and chart geometry. An out-of-range solid slot
+    /// fails before copying starts. The masks have one entry per source record.
     fn for_solids(model: &ArenaModel, solids: &[SolidId]) -> Result<Self, BuildError> {
         let mut selected = Self {
             vertices: vec![false; model.data.vertices.len()],

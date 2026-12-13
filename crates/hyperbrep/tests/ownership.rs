@@ -595,3 +595,139 @@ fn multi_trace_details_borrow_each_split_revision_instead_of_the_final_arena() {
         .fold(Real::zero(), |a, b| a + b);
     assert_eq!(total_area, Real::from(16));
 }
+
+#[cfg(feature = "tessellation")]
+#[test]
+/// A sphere grid can have representable sample counts and an impossible point array.
+fn sphere_mesh_rejects_unaddressable_storage() {
+    let sphere = builder::sphere(Real::one()).unwrap();
+    let face = sphere.model().faces().next().unwrap();
+    let segments = 1usize << (usize::BITS / 2 - 3);
+    let policy = tessellation::ChordalApproximationPolicy::uniform(segments.try_into().unwrap(), 0);
+    assert!(matches!(
+        tessellation::approximate_face_chordally(face, policy),
+        Err(tessellation::TessellationError::RefinementOverflow)
+    ));
+
+    let retry = tessellation::ChordalApproximationPolicy::uniform(std::num::NonZeroUsize::MIN, 0);
+    let mesh = tessellation::approximate_face_chordally(face, retry).unwrap();
+    assert_eq!(mesh.source_face(), face);
+    assert_eq!(mesh.points().len(), 6);
+    assert_eq!(mesh.triangles().len(), 8);
+}
+
+#[cfg(feature = "tessellation")]
+#[test]
+/// Reject impossible boundary and triangle arrays on a trimmed face, then mesh
+/// the same source and check the exact subdivisions of its four boundary uses.
+fn trimmed_face_mesh_rejects_unaddressable_storage() {
+    use std::num::NonZeroUsize;
+    use tessellation::{ChordalApproximationPolicy, TessellationError, approximate_face_chordally};
+    let cuboid = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
+    let face = cuboid.model().faces().next().unwrap();
+    for policy in [
+        ChordalApproximationPolicy::uniform(NonZeroUsize::MAX, 0),
+        ChordalApproximationPolicy::uniform(NonZeroUsize::new(usize::MAX / 4).unwrap(), 0),
+        ChordalApproximationPolicy::uniform(NonZeroUsize::MIN, u8::MAX),
+        ChordalApproximationPolicy::uniform(NonZeroUsize::MIN, (usize::BITS / 2 - 2) as u8),
+    ] {
+        assert!(matches!(
+            approximate_face_chordally(face, policy),
+            Err(TessellationError::RefinementOverflow)
+        ));
+    }
+
+    // A square with n intervals per side has 2n² triangles and (n+1)² vertices.
+    // Check every level where the indices fit but the spatial coordinates cannot.
+    for level in 1..usize::BITS / 2 {
+        let n = 1usize << level;
+        if std::alloc::Layout::array::<[usize; 3]>(2 * n * n).is_ok()
+            && std::alloc::Layout::array::<Point3>((n + 1) * (n + 1)).is_err()
+        {
+            let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::MIN, level as u8);
+            assert!(matches!(
+                approximate_face_chordally(face, policy),
+                Err(TessellationError::RefinementOverflow)
+            ));
+        }
+    }
+
+    let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::new(2).unwrap(), 0);
+    let mesh = approximate_face_chordally(face, policy).unwrap();
+    assert_eq!(mesh.source_face(), face);
+    assert_eq!(mesh.parameters().len(), 8);
+    assert_eq!(mesh.triangles().len(), 6);
+    assert!((0..8).all(|vertex| {
+        mesh.triangles()
+            .iter()
+            .flatten()
+            .any(|&index| index == vertex)
+    }));
+}
+
+/// Under a 256 MiB Linux address-space limit, a valid output layout can still
+/// be refused by the allocator. Run in a child so a regression that aborts on
+/// allocation failure cannot terminate the rest of the test suite.
+#[cfg(all(
+    feature = "tessellation",
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+#[test]
+fn chordal_allocation_refusal_is_typed_and_retryable() {
+    use std::num::NonZeroUsize;
+    use tessellation::{ChordalApproximationPolicy, TessellationError, approximate_face_chordally};
+
+    /// Select the worker invocation after the parent has set the address-space limit.
+    const CHILD: &str = "HYPERBREP_TEST_LIMITED_CHORDAL_ALLOCATION";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -c 0 && ulimit -v 262144 && exec \"$@\"",
+                "bash",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "chordal_allocation_refusal_is_typed_and_retryable",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        return;
+    }
+
+    // Establish containment even if the child marker was supplied externally.
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+    let limit = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max address space"))
+        .unwrap();
+    assert!(
+        limit
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            <= 256 << 20
+    );
+    let sphere = builder::sphere(Real::one()).unwrap();
+    let face = sphere.model().faces().next().unwrap();
+    let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::new(1024).unwrap(), 0);
+    assert!(matches!(
+        approximate_face_chordally(face, policy),
+        Err(TessellationError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    let retry = approximate_face_chordally(
+        face,
+        ChordalApproximationPolicy::uniform(NonZeroUsize::MIN, 0),
+    )
+    .unwrap();
+    assert_eq!(retry.source_face(), face);
+    assert_eq!(retry.triangles().len(), 8);
+}

@@ -1,6 +1,10 @@
+//! Extrude a rectangle with a weighted quadratic NURBS along its bottom edge.
+
 use hyperbrep::{Real, builder};
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
 
+/// Use the clamped knot interval [2, 5] on the straight bottom span. Extrude
+/// the resulting 4 × 3 region from z = 0 to z = 2 and check its exact volume.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
     let line = |x0, y0, x1, y1| LineSeg2::try_new(point(x0, y0), point(x1, y1)).map(Curve2::from);

@@ -237,12 +237,14 @@ impl<'a> EdgeUseRef<'a> {
                 .expect("validated owner"),
         }
     }
-    /// Map a face-local parameter through the retained correspondence and
-    /// use direction into the shared trim. Propagates strict query errors.
+    /// Map a parameter on the face-local trim to the canonical spatial chart.
+    /// The affine case evaluates the stored map directly. Its result alone does
+    /// not certify that the supplied parameter was in the pcurve domain.
     pub fn edge_parameter_at(self, parameter: &Parameter) -> Result<Parameter, QueryError> {
         self.model.inner.edge_parameter_at(self.id, parameter)
     }
-    /// Invert the retained correspondence in this use's traversal direction.
+    /// Map a parameter on the spatial trim back to this use's pcurve chart.
+    /// The affine inverse assumes the caller supplied a parameter on the trim.
     /// Native circular charts use the exact conic inverse. Failure to certify
     /// the mapping is returned as a query error.
     pub fn pcurve_parameter_at(self, parameter: &Parameter) -> Result<Parameter, QueryError> {

@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep chordal mesh storage (2026-12-13)
+
+A subdivision policy can request a representable number of vertices whose
+coordinates exceed the addressable size of a single array. Handle
+`TessellationError::RefinementOverflow` for oversized whole-sphere grids
+and trimmed-face subdivisions. Earlier requests could panic or begin
+refinement before discovering that the requested mesh could never fit.
+An allocator refusal when reserving an addressable output buffer is
+reported as `TessellationError::Geometry(GeometryError::Numeric(Problem::Exhausted))`.
+A smaller policy can be retried on the same face. The sampling policy
+specifies density and does not impose a total memory or time budget.
+
 ## Hyperreal structural facts for the reciprocal of zero (2026-12-13)
 
 An unchecked `Computable::zero().inverse()` retains an undefined recipe.

@@ -1,14 +1,18 @@
-//! Transactions and owned split results preserve model ownership.
+//! Stage replacements against references borrowed from the original revision.
 
 use super::*;
 
 /// A transaction bound to its source model revision.
 ///
-/// Every input reference is checked before staging a mutation. Commit creates
-/// a new revision; failure leaves the source model untouched.
+/// Each replacement checks every reference against the original revision before
+/// changing its staged record. Replacements can temporarily disagree with their
+/// neighbors. Commit revalidates the assembled topology and returns a new
+/// revision on success. The source remains available if validation fails.
 #[derive(Clone, Debug)]
 pub struct Edit {
+    /// Immutable revision used to resolve incoming references throughout the transaction.
     pub(super) source: Model,
+    /// Copy-on-write arena where replacements and transforms accumulate.
     pub(super) inner: ArenaEdit,
 }
 
@@ -18,13 +22,14 @@ impl Edit {
         &self.source
     }
 
-    /// Stages transform after checking every reference owner.
+    /// Apply a supported invertible affine map to the current staged model.
+    /// A failed transform retains all previously staged changes.
     pub fn transform(&mut self, transform: &Matrix4) -> Result<&mut Self, EditError> {
         self.inner.transform(transform)?;
         Ok(self)
     }
 
-    /// Stages replace vertex after checking every reference owner.
+    /// Replace the exact point at the source vertex’s slot. Incident edges are checked at commit.
     pub fn replace_vertex(
         &mut self,
         id: VertexRef<'_>,
@@ -37,7 +42,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace curve after checking every reference owner.
+    /// Replace the spatial carrier shared by all edges using this curve slot.
     pub fn replace_curve(
         &mut self,
         id: Curve3Ref<'_>,
@@ -50,7 +55,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace pcurve after checking every reference owner.
+    /// Replace the face-local curve used by all references to this pcurve slot.
     pub fn replace_pcurve(
         &mut self,
         id: PcurveRef<'_>,
@@ -63,7 +68,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace surface after checking every reference owner.
+    /// Replace the support geometry of every face using this surface slot.
     pub fn replace_surface(
         &mut self,
         id: SurfaceRef<'_>,
@@ -76,7 +81,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace edge after checking every reference owner.
+    /// Replace both endpoints, spatial carrier and exact trim of a shared edge.
     pub fn replace_edge(
         &mut self,
         id: EdgeRef<'_>,
@@ -102,7 +107,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace edge use after checking every reference owner.
+    /// Replace the spatial edge, traversal, pcurve and parameter map of one directed use.
     pub fn replace_edge_use(
         &mut self,
         id: EdgeUseRef<'_>,
@@ -130,7 +135,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace wire after checking every reference owner.
+    /// Replace a wire’s ordered traversal with these source edge uses.
     pub fn replace_wire(
         &mut self,
         id: WireRef<'_>,
@@ -149,7 +154,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace face after checking every reference owner.
+    /// Give the face an oriented support, one outer wire and the specified inner wires.
     pub fn replace_face(
         &mut self,
         id: FaceRef<'_>,
@@ -182,7 +187,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace whole face after checking every reference owner.
+    /// Remove trimming wires and stage the entire oriented support as the face.
     pub fn replace_whole_face(
         &mut self,
         id: FaceRef<'_>,
@@ -200,7 +205,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace shell after checking every reference owner.
+    /// Replace the shell’s face list in the supplied order.
     pub fn replace_shell(
         &mut self,
         id: ShellRef<'_>,
@@ -219,7 +224,7 @@ impl Edit {
         Ok(self)
     }
 
-    /// Stages replace solid after checking every reference owner.
+    /// Set the solid’s material boundary and its explicit cavity shells.
     pub fn replace_solid(
         &mut self,
         id: SolidRef<'_>,

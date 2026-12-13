@@ -1,10 +1,14 @@
+//! Exact expectations for a spatial reflection with shear and translation.
+
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// A quarter turn in radians.
 fn quarter() -> Real {
     (Real::pi() / Real::from(2)).unwrap()
 }
 
+/// Map (x,y,z) to (−x+2y+4,y−2,z+1).
 fn shear() -> Matrix4 {
     Matrix4::from_row_major([
         (-1).into(),
@@ -26,6 +30,7 @@ fn shear() -> Matrix4 {
     ])
 }
 
+/// Rebuild a validated independent revision and compare deterministic archive bytes.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let restored = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -36,6 +41,7 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
+/// Check position, derivatives, conservative bounds and chart restrictions across eight source families.
 pub fn affine_images_cover_native_and_retained_families() {
     let controls = vec![
         Point3::origin(),
@@ -221,6 +227,7 @@ pub fn affine_images_cover_native_and_retained_families() {
     }
 }
 
+/// Check full-period rotation, matrix composition and archive admission before scalar decoding.
 pub fn affine_images_preserve_periods_derivatives_and_admission() {
     let source = Curve3::rotation(
         Point3::new(2.into(), 0.into(), 0.into()).into(),

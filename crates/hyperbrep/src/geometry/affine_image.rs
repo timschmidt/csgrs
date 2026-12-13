@@ -15,8 +15,11 @@ pub struct AffineCurveGeometry<'a> {
 }
 
 #[derive(Clone, Debug)]
+/// Owned source and composed matrix used by exact affine-image queries and native replay.
 pub(crate) struct AffineCurve3 {
+    /// Original carrier, evaluated in its retained chart.
     pub(crate) source: Curve3,
+    /// Nonsingular affine map from source coordinates to the image.
     pub(crate) transform: Matrix4,
 }
 
@@ -75,12 +78,14 @@ impl Curve3 {
 }
 
 impl AffineCurve3 {
+    /// Evaluate the source at the same parameter, then transport the selected point.
     pub(super) fn point_at(&self, parameter: &Parameter) -> GeometryResult<GeometricPoint3> {
         self.source
             .point_at(parameter)?
             .transformed(&self.transform)
     }
 
+    /// Enclose the transformed source box by the coordinate extrema of its eight images.
     pub(super) fn bounds(&self) -> GeometryResult<Aabb> {
         let bounds = self.source.bounds()?;
         let mut corners = Vec::with_capacity(8);
@@ -97,6 +102,7 @@ impl AffineCurve3 {
         exact_point_bounds(&corners)
     }
 
+    /// Pull the query point back by the inverse matrix and use source parameter location.
     pub(super) fn parameters_of(
         &self,
         point: &GeometricPoint3,
