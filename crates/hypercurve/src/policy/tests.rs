@@ -49,14 +49,22 @@ fn bounded_cache_does_not_retain_storage_failure_or_try_an_approximate_terminal(
     let cache: super::BoundedPolicyResultCache<u8, u8> = std::sync::OnceLock::new();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let calls = Cell::new(0);
-        let error = super::resolve_bounded_cached_result(&cache, 1, 2, &policy, |_, _| {
-            calls.set(calls.get() + 1);
-            Err(ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                CurveFamily2::ImplicitPolynomial,
-                UncertaintyReason::StorageUnavailable,
-            ))
-        })
+        let error = super::resolve_bounded_cached_result(
+            &cache,
+            1,
+            2,
+            &policy,
+            CurveOperation2::Intersection,
+            CurveFamily2::ImplicitPolynomial,
+            |_, _| {
+                calls.set(calls.get() + 1);
+                Err(ExactCurveError::blocked(
+                    CurveOperation2::Intersection,
+                    CurveFamily2::ImplicitPolynomial,
+                    UncertaintyReason::StorageUnavailable,
+                ))
+            },
+        )
         .unwrap_err();
         assert!(
             matches!(error, ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::StorageUnavailable)
@@ -65,8 +73,16 @@ fn bounded_cache_does_not_retain_storage_failure_or_try_an_approximate_terminal(
         assert!(cache.get().unwrap().lock().unwrap().is_empty());
     }
     assert_eq!(
-        super::resolve_bounded_cached_result(&cache, 1, 2, &CurveContext::STRICT, |_, _| Ok(29))
-            .unwrap(),
+        super::resolve_bounded_cached_result(
+            &cache,
+            1,
+            2,
+            &CurveContext::STRICT,
+            CurveOperation2::Intersection,
+            CurveFamily2::ImplicitPolynomial,
+            |_, _| Ok(29)
+        )
+        .unwrap(),
         29
     );
 }

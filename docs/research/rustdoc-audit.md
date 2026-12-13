@@ -55023,13 +55023,79 @@ libFuzzer-generated entry point and callback inside an anonymous constant.
 The tracked-file inventory lists 818 Rust sources without an exact ledger
 reference. The repository-wide semantic and configuration audit remains open.
 
+## NURBS edit cache ownership, policy and spatial spline replay
+
+On `83988d894`, four regression tests failed. Inserting an already saturated
+knot kept the NURBS source alive after its last external handle was dropped.
+A warm insertion returned success after a denied refinement. A cold cache
+callback that consumed a denied unit and then returned success also escaped
+the denial. Finally, a provisional caller filled the strict cache slot with
+a terminal sign from a nested principal query. A later strict call returned
+zero for the unresolved expression. These cases exercise shared proof reuse,
+certainty, resource handling and retained regression witnesses (P4, P8, P20,
+P35).
+
+- Reviewed each bounded edit cache in `crates/hypercurve/src/nurbs.rs` and
+  the strict, fallback, bypass and replay paths in
+  `crates/hypercurve/src/policy.rs`. Saturated batches retain a marker.
+  Returning the source only when a caller requests it breaks the strong
+  ownership cycle. An empty insertion and equal-degree elevation still
+  share their source but now observe work denial. Cached strict attempts
+  use the same policy for the callback and nested principal queries.
+- `crates/hypercurve/src/nurbs/api_tests.rs` checks last-handle release,
+  warm positive insertion and elevation, proved negative removal, both
+  identity edits, typed operation and family on denial, and a fresh
+  zero-work retry. `crates/hypercurve/src/policy/budget_tests.rs` checks
+  the cold callback denial and the strict blocker after a provisional
+  cache fill. `crates/hypercurve/src/policy/tests.rs` retains the separate
+  storage-failure and retry witness.
+- Reviewed all spline views, fields and the extrusion inverse in
+  `crates/hyperbrep/src/geometry/spline.rs`. The inverse selects a
+  transverse plane, projects along the supplied direction and asks the
+  generator for its full preimage. A missed generator still has a
+  determined displacement coefficient. Reviewed the integration entry
+  points in `crates/hyperbrep/tests/spline_geometry.rs` and all fixtures
+  in `crates/hyperbrep/tests/support/spline_geometry.rs`. The weighted
+  quadratic midpoint is (6/13, 4/13, 0) on both charts. The fixtures check
+  its axial and oblique extrusions, the retraced endpoint parameters
+  {0, 1}, and the displacement on a miss.
+- Reviewed every fixture and archive mutation in
+  `crates/hyperbrep/tests/spline_replay.rs`. These same-process replays
+  cover scalar and selected subdivision, a changed pcurve, both signs of
+  the affine parameter correspondence, a reflected sheet and repeated
+  cuts on a cuboid. Reviewed every timed workload and setup helper in
+  `crates/hyperbrep/benches/spline_replay_cost.rs`. The timed injectivity
+  query now requires a positive result on each iteration. The archive
+  workloads validate each decoded model before counting and re-encoding it.
+
+The default Hypercurve library passed 52 tests matching `nurbs`, 27 matching
+`policy::` and 19 matching `polynomial_spline`. The NURBS interpolation
+integration target passed all seven tests with `svg,dispatch-trace`.
+HyperBREP passed four spline geometry, four spline replay and seven native
+NURBS component tests. The debug-profile benchmark completed 100 iterations
+of each of its eight workloads, including the eight-archive batch. These
+runs check the completed workloads and make no performance comparison.
+
+Workspace formatting and focused Clippy passed, including the two HyperBREP
+integration targets and its spline replay benchmark. Private library HTML
+and JSON built with warnings denied for HyperBREP and Hypercurve with
+`hypercurve/svg,hypercurve/dispatch-trace`. Across the three reviewed
+library sources the JSON included prose on 289 named items. The 44 derived
+trait members had no directly attached prose.
+
+The two integration targets and the benchmark had attached prose on all
+26 named items in their private Rustdoc JSON. Separate expanded harnesses
+registered all eight integration tests and retained their descriptions.
+The inventory counted 813 of 3,180 tracked Rust sources without an exact
+ledger reference. Semantic review and configuration coverage remain open.
+
 ## Next work
 
 Check preview cache isolation across endpoint reads and continue the specialized
 chord predicate review. Follow resource propagation during selected-circle
 endpoint sampling, parameter-interval refinement, projected region ownership
-and finite path connectivity. Check denied warm hits at bounded result caches and
-explicitly seeded endpoint facts outside the borrowed carrier caches.
+and finite path connectivity. Check explicitly seeded endpoint facts outside the borrowed carrier caches
+for reads after a denial.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source

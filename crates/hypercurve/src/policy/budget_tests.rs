@@ -66,12 +66,20 @@ fn budget_blockers_remain_transient_after_an_inner_scope_returns() {
     assert!(classification.is_empty());
     assert!(evaluation.is_empty());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let result = resolve_bounded_cached_result(&operation, 0, 1, &policy, |_, context| {
-            ExactCurveError::decided(
-                crate::CurveOperation2::Classification,
-                classify(context).unwrap(),
-            )
-        });
+        let result = resolve_bounded_cached_result(
+            &operation,
+            0,
+            1,
+            &policy,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, context| {
+                ExactCurveError::decided(
+                    crate::CurveOperation2::Classification,
+                    classify(context).unwrap(),
+                )
+            },
+        );
         assert!(
             matches!(result, Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted)
         );
@@ -161,34 +169,143 @@ fn work_limited_blockers_do_not_poison_the_operation_cache() {
     let cache = BoundedPolicyResultCache::new();
     let policy = CurveContext::STRICT;
     let exhausted = with_budget(WorkBudget::ZERO, || {
-        resolve_bounded_cached_result(&cache, 0, 1, &policy, |_, _| {
-            assert!(consume(WorkKind::RootRefinement, 1).is_err());
-            Err(ExactCurveError::blocked_unattributed(
-                crate::CurveOperation2::Classification,
-                UncertaintyReason::BudgetExhausted,
-            ))
-        })
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &policy,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| {
+                assert!(consume(WorkKind::RootRefinement, 1).is_err());
+                Err(ExactCurveError::blocked_unattributed(
+                    crate::CurveOperation2::Classification,
+                    UncertaintyReason::BudgetExhausted,
+                ))
+            },
+        )
     });
     assert!(exhausted.result.is_err());
     assert!(cache.get().unwrap().lock().unwrap().is_empty());
     let bounded = policy.bounded_exact_predicate_pass(|| {
-        resolve_bounded_cached_result(&cache, 0, 1, &policy, |_, _| {
-            Err(ExactCurveError::blocked_unattributed(
-                crate::CurveOperation2::Classification,
-                UncertaintyReason::Unsupported,
-            ))
-        })
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &policy,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| {
+                Err(ExactCurveError::blocked_unattributed(
+                    crate::CurveOperation2::Classification,
+                    UncertaintyReason::Unsupported,
+                ))
+            },
+        )
     });
     assert!(bounded.is_err());
     assert!(cache.get().unwrap().lock().unwrap().is_empty());
     assert_eq!(
-        resolve_bounded_cached_result(&cache, 0, 1, &policy, |_, _| Ok(9)),
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &policy,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| Ok(9)
+        ),
         Ok(9)
     );
     let cached = with_budget(WorkBudget::ZERO, || {
-        resolve_bounded_cached_result(&cache, 0, 1, &policy, |_, _| {
-            panic!("the completed operation must be reusable without new work")
-        })
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &policy,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| panic!("the completed operation must be reusable without new work"),
+        )
     });
     assert_eq!(cached.result.unwrap(), Ok(9));
+}
+
+/// A callback that loses a work denial cannot publish a successful knot edit,
+/// including when the active budget bypasses retained entries.
+#[test]
+fn keyed_cache_rejects_success_after_denied_work() {
+    let cache = BoundedPolicyResultCache::new();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let result = resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &CurveContext::STRICT,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                Ok(5)
+            },
+        );
+        assert!(
+            matches!(result, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert!(denied.result.is_err());
+    assert_eq!(
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &CurveContext::STRICT,
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| Ok(7)
+        ),
+        Ok(7)
+    );
+}
+
+/// When a provisional caller fills a cold cache, principal queries inside the
+/// strict attempt must see strict policy before any permitted fallback runs.
+#[test]
+fn keyed_cache_keeps_terminal_results_out_of_the_strict_slot() {
+    let cache = BoundedPolicyResultCache::new();
+    let zero = crate::test_support::terminally_unresolved_zero();
+    let query = || {
+        resolve_bounded_cached_result(
+            &cache,
+            0,
+            1,
+            &principal_context(),
+            CurveOperation2::Classification,
+            CurveFamily2::Nurbs,
+            |_, _| {
+                crate::classify::real_sign(&zero, &principal_context()).ok_or_else(|| {
+                    ExactCurveError::blocked_unattributed(
+                        crate::CurveOperation2::Classification,
+                        UncertaintyReason::RealSign,
+                    )
+                })
+            },
+        )
+    };
+    let qualified = provisional(query);
+    assert_eq!(
+        qualified.certainty(),
+        CurveCertainty::Approximate512Consumed
+    );
+    assert_eq!(
+        qualified.into_unverified().unwrap(),
+        hyperreal::RealSign::Zero
+    );
+    assert!(
+        matches!(query(),Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::RealSign)
+    );
+    assert_eq!(
+        provisional(query).certainty(),
+        CurveCertainty::Approximate512Consumed
+    );
 }

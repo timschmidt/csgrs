@@ -7,13 +7,17 @@ use hyperbrep::{
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RationalBezier2, RationalQuadraticBezier2};
 use std::cmp::Ordering;
 
+/// Build an exact fixture ratio with a nonzero integer denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Place an integer control or corner in the face-local coordinate system.
 fn uv(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Map the unique unit-interval root of `32t^5 - 2t - 1` into the supplied knot interval.
+/// Keep the inverse query’s selected parameter for later edge subdivision.
 fn selected(start: Real, end: Real) -> Parameter {
     let source = Curve3::nurbs(
         5,
@@ -35,6 +39,8 @@ fn selected(start: Real, end: Real) -> Parameter {
     root
 }
 
+/// Make a planar face with a weighted lower edge. The four fixtures use a general rational
+/// Bézier, its quadratic specialization, a single-span NURBS and a two-span NURBS.
 fn sheet(family: usize) -> Model {
     let controls = [uv(0, 0), uv(1, -1), uv(2, 0)];
     let weights = [Real::one(), Real::from(2), Real::one()];
@@ -95,6 +101,8 @@ fn sheet(family: usize) -> Model {
         .into_model()
 }
 
+/// Decode and validate in the same process. Check entity counts, deterministic serialization
+/// and both endpoint parameter round trips on every edge use.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
@@ -121,6 +129,8 @@ fn reload(model: &Model) -> Model {
     loaded
 }
 
+/// Split each spline family at a represented knot-chart parameter and two selected roots.
+/// Replay between edits and after reflecting and shearing the resulting sheet.
 #[test]
 fn scalar_then_selected_spline_subdivisions_replay_the_correct_source_interval() {
     for family in 0..4 {
@@ -175,6 +185,8 @@ fn scalar_then_selected_spline_subdivisions_replay_the_correct_source_interval()
     }
 }
 
+/// Change a face-local interior control ordinate after a split and require archive validation
+/// to reject the altered geometry for each representation.
 #[test]
 fn matching_trim_endpoints_do_not_certify_a_changed_spline_interior() {
     for family in 0..4 {
@@ -220,6 +232,8 @@ fn matching_trim_endpoints_do_not_certify_a_changed_spline_interior() {
     }
 }
 
+/// Map the face-local unit interval onto the spatial interval [2, 5] in both directions.
+/// Split the reloaded edge at a rational parameter and then at a selected parameter.
 #[test]
 fn affine_nurbs_pcurve_charts_replay_with_both_spatial_directions() {
     use serde_json::{Value, json};
@@ -289,6 +303,8 @@ fn affine_nurbs_pcurve_charts_replay_with_both_spatial_directions() {
     }
 }
 
+/// Replay five selected splits on a cuboid. Check the volume, inside and outside witnesses,
+/// five unmaterialized vertices and reuse of the root definition in the archive.
 #[test]
 fn repeated_selected_solid_cuts_replay_without_reconstructing_root_coordinates() {
     let source = builder::cuboid(

@@ -37,8 +37,9 @@ struct NurbsData2 {
     decomposition: PolicyEvaluationCache<RationalBSplineBezierExtraction2>,
     /// Policy-aware promotion of those spans to the representations consumed by topology.
     native_subcurves: PolicyEvaluationCache<Vec<BezierSubcurve2>>,
-    /// Maps an ordered knot batch to its insertion result under the requesting policy.
-    knot_refinements: BoundedPolicyResultCache<Vec<Real>, NurbsCurve2>,
+    /// Maps an ordered batch to its refined carrier. A saturated batch stores `None` so the
+    /// source can be shared on replay without its cache owning a reference to itself.
+    knot_refinements: BoundedPolicyResultCache<Vec<Real>, Option<NurbsCurve2>>,
     /// Maps one proposed knot to its inverse-insertion result, including a proved absence.
     knot_removals: BoundedPolicyResultCache<Real, Option<NurbsCurve2>>,
     /// Caches elevated local Bézier spans by requested degree for reuse during assembly.
@@ -437,7 +438,8 @@ impl NurbsCurve2 {
     ///
     /// The working control net is projected and validated only once. Exact
     /// periodicity, endpoints, and parameterization are preserved. Repeated
-    /// equal requests from any clone reuse a bounded retained result.
+    /// equal requests from any clone reuse a bounded retained result. An active work
+    /// denial blocks even an empty batch or a previously completed insertion.
     pub fn insert_knots(&self, knots: Vec<Real>) -> crate::ExactCurveResult<Self> {
         self.insert_knots_with_policy(knots, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -449,12 +451,6 @@ impl NurbsCurve2 {
         knots: Vec<Real>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        if knots.is_empty() {
-            return Ok(CurveOutcome::new(
-                self.clone(),
-                crate::CurveCertainty::Certified,
-            ));
-        }
         resolve_certified_operation(policy, |attempt| self.insert_knots_raw(knots, attempt))
     }
 
@@ -466,6 +462,10 @@ impl NurbsCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         if knots.is_empty() {
+            require_classification(
+                crate::policy::decided_after_work(()),
+                CurveOperation2::KnotInsertion,
+            )?;
             return Ok(self.clone());
         }
         resolve_bounded_cached_result(
@@ -473,10 +473,13 @@ impl NurbsCurve2 {
             knots,
             MAX_RETAINED_KNOT_REFINEMENTS,
             policy,
+            CurveOperation2::KnotInsertion,
+            CurveFamily2::Nurbs,
             |retained_knots, attempt| {
                 self.insert_knots_uncached_with_policy(retained_knots.clone(), attempt)
             },
         )
+        .map(|refined| refined.unwrap_or_else(|| self.clone()))
     }
 
     /// Removes one exact interior knot occurrence when that preserves the curve.
@@ -485,7 +488,8 @@ impl NurbsCurve2 {
     /// candidate control net is solved exactly, reinserted, and compared with
     /// every authored homogeneous control and knot. `None` means the requested
     /// knot is absent or is not exactly removable. Results are retained across
-    /// clones, including negative results and blockers.
+    /// clones, including negative results and geometric blockers. An active work denial
+    /// blocks replay. Resource failures remain retryable.
     pub fn remove_knot(&self, knot: Real) -> crate::ExactCurveResult<Option<Self>> {
         self.remove_knot_with_policy(knot, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -508,6 +512,8 @@ impl NurbsCurve2 {
             knot,
             MAX_RETAINED_KNOT_REMOVALS,
             policy,
+            CurveOperation2::KnotRemoval,
+            CurveFamily2::Nurbs,
             |retained_knot, attempt| {
                 validate_strict_interior(
                     self,
@@ -539,6 +545,8 @@ impl NurbsCurve2 {
             target_degree,
             MAX_RETAINED_DEGREE_ELEVATIONS,
             policy,
+            CurveOperation2::DegreeElevation,
+            CurveFamily2::Nurbs,
             |retained_degree, attempt| self.degree_elevation_uncached(*retained_degree, attempt),
         )
     }
@@ -571,12 +579,6 @@ impl NurbsCurve2 {
                 CurveError::InvalidDegreeElevation,
             ));
         }
-        if target_degree == self.degree() {
-            return Ok(CurveOutcome::new(
-                self.clone(),
-                crate::CurveCertainty::Certified,
-            ));
-        }
         resolve_certified_operation(policy, |attempt| {
             self.elevated_to_degree_raw(target_degree, attempt)
         })
@@ -590,6 +592,10 @@ impl NurbsCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
         if target_degree == self.degree() {
+            require_classification(
+                crate::policy::decided_after_work(()),
+                CurveOperation2::DegreeElevation,
+            )?;
             return Ok(self.clone());
         }
         resolve_bounded_cached_result(
@@ -597,6 +603,8 @@ impl NurbsCurve2 {
             target_degree,
             MAX_RETAINED_DEGREE_ELEVATIONS,
             policy,
+            CurveOperation2::DegreeElevation,
+            CurveFamily2::Nurbs,
             |retained_degree, attempt| self.elevated_to_degree_uncached(*retained_degree, attempt),
         )
     }
@@ -785,25 +793,26 @@ impl NurbsCurve2 {
         Ok((curve, removable_knots))
     }
 
-    /// Apply homogeneous insertion, preserving known endpoints and returning the same carrier when
-    /// no knot was inserted.
+    /// Preserve known endpoints during homogeneous insertion. Return `None` when every
+    /// requested knot was already saturated and the caller can share the source.
     fn insert_knots_uncached_with_policy(
         &self,
         knots: Vec<Real>,
         policy: &CurveContext,
-    ) -> ExactCurveResult<Self> {
+    ) -> ExactCurveResult<Option<Self>> {
         let (retained, inserted_count) = exact_value(
             self.data.retained.insert_knots(knots, policy),
             CurveOperation2::KnotInsertion,
         )?;
         if inserted_count == 0 {
-            return Ok(self.clone());
+            return Ok(None);
         }
         Self::from_retained(
             retained,
             Some((self.start().clone(), self.end().clone())),
             policy,
         )
+        .map(Some)
     }
 
     /// Use the inverse insertion proof and carry the existing endpoints into a successfully

@@ -1,3 +1,6 @@
+//! Time repeated in-process validation and exact re-encoding of prepared spline sheets,
+//! plus the retained injectivity query on a previously checked two-span NURBS.
+
 use hyperbrep::{
     Curve3, Curve3Kind, CurveParameterLocation, Model, Parameter, Point3, RawModel, Real, Vector3,
     builder,
@@ -5,15 +8,20 @@ use hyperbrep::{
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RationalBezier2, RationalQuadraticBezier2};
 use std::hint::black_box;
 use std::time::Instant;
+/// Number of timed calls per workload, including the eight-archive batch.
 const ITERATIONS: usize = 100;
 
+/// Return an exact fixture ratio with a nonzero denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Construct an integer control or boundary corner in the plane of the sheet.
 fn uv(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Isolate the unique zero of `32t^5 - 2t - 1` on the unit interval, transported
+/// into the supplied NURBS domain. Preserve its selected parameter for splitting.
 fn selected(start: Real, end: Real) -> Parameter {
     let source = Curve3::nurbs(
         5,
@@ -35,6 +43,8 @@ fn selected(start: Real, end: Real) -> Parameter {
     root
 }
 
+/// Build one planar face with a general rational Bézier, a rational quadratic, or
+/// a one- or two-span NURBS as its lower edge. The other three edges are lines.
 fn sheet(family: usize) -> Model {
     let controls = [uv(0, 0), uv(1, -1), uv(2, 0)];
     let weights = [Real::one(), Real::from(2), Real::one()];
@@ -95,6 +105,8 @@ fn sheet(family: usize) -> Model {
         .into_model()
 }
 
+/// Decode one prepared archive, validate it, check the edge and vertex counts and the
+/// number of vertices lacking explicit coordinates, then compare exact archive bytes.
 fn replay(json: &str, vertices: usize, selected: usize) -> usize {
     let loaded = RawModel::from_json(json, &hyperbrep::ArchiveLimits::default())
         .unwrap()
@@ -113,6 +125,7 @@ fn replay(json: &str, vertices: usize, selected: usize) -> usize {
     vertices + selected
 }
 
+/// Time the complete callback repeatedly and report elapsed time and its accumulated checksum.
 fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     let start = Instant::now();
     let mut checksum = 0;
@@ -126,6 +139,8 @@ fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     );
 }
 
+/// Split the lower edge at three quarters of its domain and then at up to two selected
+/// parameters. Preserve its original edge index to address the retained piece.
 fn prepared(family: usize, selected_cuts: usize) -> Model {
     let source = sheet(family);
     let edge = source
@@ -162,6 +177,8 @@ fn prepared(family: usize, selected_cuts: usize) -> Model {
     model
 }
 
+/// Prepare and serialize six spline sheets before timing. Measure the replay of each,
+/// a batch of eight two-span replays and a warm injectivity decision.
 fn main() {
     // Authoring and root isolation are outside timing. Each replay independently
     // parses, certifies the complete mapped image, and re-encodes exact bytes.
@@ -222,6 +239,8 @@ fn main() {
         .unwrap();
     assert!(curve.curve().has_certified_injective_image().unwrap());
     measure("spline_replay/prepared_multi_span_injectivity:", || {
-        usize::from(curve.curve().has_certified_injective_image().unwrap())
+        let injective = curve.curve().has_certified_injective_image().unwrap();
+        assert!(injective);
+        usize::from(injective)
     });
 }

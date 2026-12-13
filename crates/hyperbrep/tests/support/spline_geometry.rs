@@ -1,11 +1,17 @@
+//! Exact fixtures for spatial spline inspection, pcurve lifts and extrusion inversion.
+
 use hyperbrep::*;
 
+/// Construct an exact integer point in the fixture frame.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require the exact rational normal form of the difference to vanish.
 fn equal(a: &Real, b: &Real) {
     assert!((a - b).exact_rational_normal_form().unwrap().is_zero());
 }
+/// Build the same weighted quadratic on the unit Bézier chart or the clamped NURBS
+/// interval from two to four.
 fn spline(nurbs: bool) -> Curve3 {
     let controls = vec![p(-2, 4, 0), p(0, -4, 0), p(2, 4, 0)];
     let weights = vec![2.into(), 3.into(), 5.into()];
@@ -22,6 +28,8 @@ fn spline(nurbs: bool) -> Curve3 {
     }
 }
 
+/// Inspect both spline families, reverse the homogeneous weights, and retain the selected
+/// start of a trimmed chart.
 pub fn spline_views_retain_weights_knots_and_reversed_subcurve_charts() {
     reject_overfull_endpoint_knots();
     for nurbs in [false, true] {
@@ -74,6 +82,8 @@ pub fn spline_views_retain_weights_knots_and_reversed_subcurve_charts() {
     }
 }
 
+/// Reject degree-plus-two endpoint multiplicities on curves and both surface axes, and
+/// admit the interior-knot control.
 fn reject_overfull_endpoint_knots() {
     for degree in [1, 2] {
         let count = degree + 2;
@@ -133,6 +143,8 @@ fn reject_overfull_endpoint_knots() {
     }
 }
 
+/// Check both pcurve endpoint lifts on an oblique plane frame and reject a bowed spline
+/// with coplanar endpoints.
 pub fn planar_pcurves_prove_whole_image_and_retain_parameter_correspondence() {
     let plane = Surface::plane(
         p(1, 2, 0),
@@ -176,6 +188,8 @@ pub fn planar_pcurves_prove_whole_image_and_retain_parameter_correspondence() {
     assert!(plane.planar_pcurve(&bowed).unwrap().is_none());
 }
 
+/// Recover a rational midspan point and its signed extrusion coefficient for axial and
+/// oblique directions.
 pub fn extrusion_location_preserves_oblique_nonunit_direction_and_source_parameters() {
     for nurbs in [false, true] {
         for direction in [
@@ -187,7 +201,14 @@ pub fn extrusion_location_preserves_oblique_nonunit_direction_and_source_paramet
                 + curve.domain().represented_end().unwrap())
                 / Real::from(2))
             .unwrap();
-            let surface = Surface::extrusion(curve, direction).unwrap();
+            // At the midspan the Bernstein factors are 1:2:1. Applying weights
+            // 2, 3, 5 gives (6/13, 4/13, 0) on both source charts.
+            let base = Point3::new(
+                (Real::from(6) / Real::from(13)).unwrap(),
+                (Real::from(4) / Real::from(13)).unwrap(),
+                Real::zero(),
+            );
+            let surface = Surface::extrusion(curve, direction.clone()).unwrap();
             for v in [-2, 0, 3] {
                 let uv = Point2::new(middle.clone(), v.into());
                 let point = surface
@@ -202,7 +223,9 @@ pub fn extrusion_location_preserves_oblique_nonunit_direction_and_source_paramet
                             .clone()
                     })
                     .unwrap();
-                let (location, height) = surface.extrusion_parameters_of(&point).unwrap();
+                let expected = base.clone() + direction.clone() * Real::from(v);
+                assert_eq!(point, expected);
+                let (location, height) = surface.extrusion_parameters_of(&expected).unwrap();
                 equal(&height, &uv.y);
                 let CurveParameterLocation::Parameters(parameters) = location else {
                     panic!("unique point")
@@ -214,6 +237,8 @@ pub fn extrusion_location_preserves_oblique_nonunit_direction_and_source_paramet
     }
 }
 
+/// Preserve the two preimages of a retraced endpoint and distinguish a miss from
+/// unsupported generator geometry.
 pub fn extrusion_location_keeps_ambiguity_and_rejects_nontransverse_or_nonplanar_charts() {
     let retraced =
         Curve3::rational_bezier(vec![p(0, 0, 0), p(2, 0, 0), p(0, 0, 0)], vec![1.into(); 3])
@@ -221,13 +246,20 @@ pub fn extrusion_location_keeps_ambiguity_and_rejects_nontransverse_or_nonplanar
     let surface = Surface::extrusion(retraced, Vector3::z()).unwrap();
     let (location, height) = surface.extrusion_parameters_of(&p(0, 0, 2)).unwrap();
     equal(&height, &2.into());
-    assert!(
-        matches!(location, CurveParameterLocation::Parameters(parameters) if parameters.len() == 2)
-    );
-    assert!(matches!(
-        surface.extrusion_parameters_of(&p(2, 1, 2)).unwrap().0,
-        CurveParameterLocation::None
-    ));
+    let CurveParameterLocation::Parameters(parameters) = location else {
+        panic!("retraced endpoint requires both source parameters");
+    };
+    assert_eq!(parameters.len(), 2);
+    for t in [Real::zero(), Real::one()] {
+        assert!(
+            parameters
+                .iter()
+                .any(|parameter| parameter.try_real() == Some(&t))
+        );
+    }
+    let (miss, height) = surface.extrusion_parameters_of(&p(2, 1, 2)).unwrap();
+    assert!(matches!(miss, CurveParameterLocation::None));
+    equal(&height, &2.into());
     let parallel = Surface::extrusion(spline(false), Vector3::x()).unwrap();
     assert!(matches!(
         parallel.extrusion_parameters_of(&p(0, 0, 0)),

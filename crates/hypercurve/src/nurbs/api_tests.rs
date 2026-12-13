@@ -2374,3 +2374,73 @@ fn spline_parameter_search_preserves_every_discontinuous_knot_side() {
         }
     }
 }
+
+/// A saturated insertion returns the existing source and caches that decision
+/// without making the source own a strong reference to itself.
+#[test]
+fn nurbs_cached_noop_releases_its_source() {
+    let weak = {
+        let source = quadratic_nurbs().insert_knot(r(1)).unwrap();
+        let weak = std::sync::Arc::downgrade(&source.data);
+        for _ in 0..2 {
+            let unchanged = source.insert_knots(vec![r(1), r(1)]).unwrap();
+            assert!(std::sync::Arc::ptr_eq(&source.data, &unchanged.data));
+        }
+        weak
+    };
+    assert!(
+        weak.upgrade().is_none(),
+        "the last external handle was dropped"
+    );
+}
+
+/// Check the operation and family on denied insertion, removal and degree elevation,
+/// including identity edits. A fresh zero-work scope can reuse each completed result.
+#[test]
+fn nurbs_cached_edits_observe_denial_before_replay() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let source = quadratic_nurbs();
+    let inserted = source.insert_knot(r(1)).unwrap();
+    let elevated = source.elevated_to_degree(3).unwrap();
+    assert!(source.remove_knot(q(1, 2)).unwrap().is_none());
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        for (result, operation) in [
+            (
+                source.elevated_to_degree(3).map(|_| ()),
+                CurveOperation2::DegreeElevation,
+            ),
+            (
+                source.insert_knot(r(1)).map(|_| ()),
+                CurveOperation2::KnotInsertion,
+            ),
+            (
+                source.remove_knot(q(1, 2)).map(|_| ()),
+                CurveOperation2::KnotRemoval,
+            ),
+            (
+                source.insert_knots(Vec::new()).map(|_| ()),
+                CurveOperation2::KnotInsertion,
+            ),
+            (
+                source.elevated_to_degree(source.degree()).map(|_| ()),
+                CurveOperation2::DegreeElevation,
+            ),
+        ] {
+            assert!(
+                matches!(result, Err(ExactCurveError::Blocked(b)) if b.operation()==operation && b.family()==Some(CurveFamily2::Nurbs) && b.reason()==crate::UncertaintyReason::BudgetExhausted),
+                "{operation:?}: {result:?}"
+            );
+        }
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    with_budget(WorkBudget::ZERO, || {
+        let retry = source.elevated_to_degree(3).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&elevated.data, &retry.data));
+        let retry = source.insert_knot(r(1)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&inserted.data, &retry.data));
+        assert!(source.remove_knot(q(1, 2)).unwrap().is_none());
+    })
+    .result
+    .unwrap();
+}

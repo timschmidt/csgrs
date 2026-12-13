@@ -53,13 +53,16 @@ impl Curve3 {
 
 impl Surface {
     /// Locates a point on an extrusion with a planar line, spline or retained
-    /// planar-image generator
-    /// transverse to its direction. Returns all generator parameters and the
-    /// unique extrusion parameter `v` in `C(u) + v*direction`.
+    /// planar-image generator whose plane is transverse to the extrusion
+    /// direction. The second value is the displacement coefficient `v` in
+    /// `C(u) + v*direction`, measured in multiples of the supplied direction.
+    /// When the projection misses the generator, the location is
+    /// [`CurveParameterLocation::None`] and `v` still gives the coefficient used to
+    /// project the query onto the plane.
     ///
-    /// A plane containing every generator control point is proved before
-    /// projection. The generator's complete spatial point-location query then
-    /// proves incidence; multiple preimages and selected roots are retained.
+    /// The retained planar-image frame or a plane containing all controls establishes
+    /// the projection plane. The strict spatial inverse query on the generator retains
+    /// multiple preimages and selected roots.
     /// A nonplanar generator or nontransverse plane is explicitly unsupported.
     /// This locates one point, not the complete image of an edge on the surface.
     pub fn extrusion_parameters_of(
@@ -149,6 +152,9 @@ impl Surface {
     }
 }
 
+/// Intersect the line through the query parallel to the extrusion with the
+/// generator plane. A zero normal–direction dot product blocks the inverse.
+/// Delegate the projected point to the strict source chart to retain every preimage.
 fn extrusion_point_location(
     profile: &Curve3,
     direction: &Vector3,

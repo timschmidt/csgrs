@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::sync::{Mutex, OnceLock};
 
 use crate::{
-    Classification, ExactCurveBlocker, ExactCurveError, ExactCurveResult, UncertaintyReason,
+    Classification, CurveFamily2, CurveOperation2, ExactCurveBlocker, ExactCurveError,
+    ExactCurveResult, UncertaintyReason,
 };
 
 /// Immutable predicate policy for a curve operation.
@@ -860,12 +861,16 @@ pub(crate) type BoundedPolicyResultCache<K, T> =
 /// approximate evaluation. Preview-derived contexts bypass retained state.
 /// Bounded dispatch passes bypass this cache. Explicit work budgets may reuse
 /// retained results but do not add entries: their blockers describe a
-/// particular attempt, not a permanent limitation of the input.
+/// particular attempt. A denied scope blocks replay and a denial during evaluation
+/// takes precedence over its result. Nested principal queries use the policy of the
+/// attempt whose result will be retained.
 pub(crate) fn resolve_bounded_cached_result<K, T>(
     cache: &BoundedPolicyResultCache<K, T>,
     key: K,
     capacity: usize,
     policy: &CurveContext,
+    operation: CurveOperation2,
+    family: CurveFamily2,
     mut evaluate: impl FnMut(&K, &CurveContext) -> ExactCurveResult<T>,
 ) -> ExactCurveResult<T>
 where
@@ -873,18 +878,23 @@ where
     T: Clone,
 {
     debug_assert!(capacity > 0);
+    let check_work = || ExactCurveError::decided_for(operation, family, decided_after_work(()));
+    check_work()?;
     if policy.is_edge_preview() || policy.has_bounded_exact_predicate_budget() {
-        return evaluate(&key, policy);
+        let result = evaluate(&key, policy);
+        check_work()?;
+        return result;
     }
 
     let entries = cache.get_or_init(|| Mutex::new(Vec::new()));
     let cached_strict_blocker = {
         let entries = entries.lock().expect("policy result cache mutex poisoned");
-        match entries
+        let cached = entries
             .iter()
             .find(|(retained_key, _)| retained_key == &key)
-            .map(|(_, entry)| entry)
-        {
+            .map(|(_, entry)| entry);
+        check_work()?;
+        match cached {
             Some(PolicyResultCacheEntry::StrictBlocked(strict_blocker))
                 if policy.permits_approximate_512() =>
             {
@@ -895,16 +905,22 @@ where
         }
     };
 
+    let mut attempt = |context: &CurveContext| {
+        let result = evaluate_without_preview(context, |context| evaluate(&key, context));
+        check_work()?;
+        result
+    };
+
     if hypersolve::work_budget::is_active() {
-        return evaluate(&key, policy);
+        return attempt(policy);
     }
 
     let resolved = match cached_strict_blocker {
         Some(strict_blocker) => {
-            PolicyResultCacheEntry::evaluate_fallback(strict_blocker, || evaluate(&key, policy))
+            PolicyResultCacheEntry::evaluate_fallback(strict_blocker, || attempt(policy))
         }
         None if policy.permits_approximate_512() => {
-            let strict = evaluate(&key, &policy.strict_counterpart());
+            let strict = attempt(&policy.strict_counterpart());
             match strict {
                 Err(ExactCurveError::Blocked(blocker))
                     if blocker.reason().is_resource_failure() =>
@@ -912,12 +928,12 @@ where
                     return Err(ExactCurveError::Blocked(blocker));
                 }
                 Err(ExactCurveError::Blocked(blocker)) => {
-                    PolicyResultCacheEntry::evaluate_fallback(blocker, || evaluate(&key, policy))
+                    PolicyResultCacheEntry::evaluate_fallback(blocker, || attempt(policy))
                 }
                 result => retain_strict_result(result),
             }
         }
-        None => retain_strict_result(evaluate(&key, policy)),
+        None => retain_strict_result(attempt(policy)),
     };
 
     let resource_blocked = match &resolved {
@@ -1088,13 +1104,21 @@ fn evaluate_carrier_fact<T, E>(
     evaluate: &mut impl FnMut(&CurveContext) -> Result<Classification<T>, E>,
 ) -> Result<Classification<T>, E> {
     decided!(decided_after_work(()), Ok);
+    evaluate_without_preview(context, evaluate).map(classification_after_work)
+}
+
+/// Run a cacheable attempt with matching explicit and principal policies so nested
+/// operations cannot consume a preview sign or an enclosing provisional terminal.
+fn evaluate_without_preview<T>(
+    context: &CurveContext,
+    evaluate: impl FnOnce(&CurveContext) -> T,
+) -> T {
     let base = CurveContext(context.0 & !EDGE_PREVIEW_CONTEXT);
-    let result = if principal_context() == base {
+    if principal_context() == base {
         evaluate(&base)
     } else {
         evaluate_under(base.predicate_policy(), || evaluate(&base)).into_unverified()
-    };
-    result.map(classification_after_work)
+    }
 }
 
 #[inline]
