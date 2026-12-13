@@ -108,7 +108,11 @@ fuzz_target!(|_data: &[u8]| {
                 1
             );
             assert!(!snapshot_packing_3d_text(&bin, &items, &placements).is_empty());
-            assert!(!snapshot_packing_3d_binary(&bin, &items, &placements).is_empty());
+            assert!(
+                !snapshot_packing_3d_binary(&bin, &items, &placements)
+                    .unwrap()
+                    .is_empty()
+            );
 
             for heuristic in heuristics {
                 let report = heuristic(&bin, &items).expect("valid dimensions and ids");

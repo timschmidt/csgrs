@@ -56039,11 +56039,61 @@ admission integration root. The expanded harness registered the 21 tests
 with their authored descriptions. The repository contains 3,189 indexed
 Rust paths, of which 708 still lack an exact-path reference in this ledger.
 
+## Hyperpack v1 snapshot replay (2026-12-13)
+
+Reviewed the complete writers in `crates/hyperpack/src/snapshot.rs`, the two
+readers in `crates/hyperpack/src/snapshot/read.rs` and their acceptance
+witnesses in `crates/hyperpack/tests/snapshot_replay.rs`. Traced scalar
+admission through Hyperreal and the extracted mixed-fraction reader shared
+with Hypercircuit's assembly CSV importer. Checked the changed error
+variants, crate-root re-export, benchmark, atlas and fuzz call sites.
+
+On `70bfb733f`, the stock writer emitted `-2 1/3` for an origin of
+−7/3. Ordinary rational parsing returned `BadFraction`. The binary
+writer also narrowed field counts and lengths with unchecked casts. Both
+formats now replay signed mixed fractions, raw or escaped identifiers and
+ordered records. The binary writer checks each u32 boundary and propagates
+overflow before publishing bytes. Scalar import distinguishes a missing
+opaque definition from an undecided operand domain. Constraint failures
+are reproduced by running the dimensional verifier on the decoded model
+(P6, P19, P30).
+
+The stock fixture specifies both complete encodings independently. The
+sheet fixture checks ordered records and zero waste. A fresh process reads
+the text cuboid fixture, verifies feasibility and checks the exact used
+volume of 2π. The binary reader also replays that model. Negative cases
+exercise every proper truncation of a stock frame, extra fields, malformed
+escapes, invalid UTF-8, zero denominators and count overflow. The size
+test crosses the u32 boundary arithmetically without a multi-gigabyte
+allocation. These fixtures cover the recorded v1 contracts. Scalar
+admission still has no total-work limit, and the host checks do not
+qualify every architecture or arbitrary computable definition (P37).
+
+Reviewed all of `crates/hyperpack/src/portfolio.rs` from the public budgets
+through its two schedules and strict objective comparisons. A zero budget
+returns before inventory inspection. A positive budget limits the number
+of whole algorithms, and a single algorithm error aborts the call. The
+cuboid schedule ends with LAFF after guillotine. Both rankings prefer a
+proved feasible replay over unknown, then infeasible. A duplicate-count
+tiebreak requires certified measure equality. The new public-entry fixture
+uses empty layouts to tie every objective, checks the final scheduled family
+and verifies that both reports retain the first algorithm at maximum budget.
+
+The all-feature private Rustdoc inventory found prose on all 100 authored
+named items emitted from the writer, reader, portfolio and error modules.
+It separately classified 27 derived members. Warning-denied private HTML
+built for Hyperpack's library and examples and Hyperreal's Serde library.
+All 196 Hyperpack all-target tests passed, as did both benchmark executables,
+the seven default-feature replay tests, the mixed-fraction doctest and
+Hypercircuit's assembly CSV regression. The quick resource atlas reported
+success at all 56 sheet/cuboid snapshot points. All-target Hyperpack Clippy,
+the locked fuzz-manifest build, workspace and fuzz formatting, and the 19
+audit-script tests passed. All 115 registered review digests matched.
+Of 3,191 indexed Rust paths, 706 still lack an exact path in this ledger.
+
 ## Next work
 
-Continue the Hyperpack audit at the text and binary snapshot writers. Trace
-symbolic scalars and field escaping into their consumers and distinguish
-deterministic output from reconstructible exact geometry. Check candidate
+Check candidate
 rejection and uncertainty accounting in the remaining heuristic and search modules.
 
 

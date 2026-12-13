@@ -6,6 +6,18 @@ pub type PackResult<T> = Result<T, PackError>;
 /// Errors surfaced by exact packing carriers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PackError {
+    /// The v1 binary field count or a UTF-8 field length exceeds the unsigned 32-bit prefix.
+    SnapshotFrameLimit,
+    /// The fixture header, record layout or field encoding was malformed.
+    InvalidSnapshot(
+        /// Field or framing condition that failed admission.
+        &'static str,
+    ),
+    /// Hyperreal could not admit a rational or structural scalar in the fixture.
+    SnapshotScalar(
+        /// Original arithmetic, parsing or certificate diagnostic.
+        hyperreal::Problem,
+    ),
     /// A stable id was empty.
     EmptyIdentifier,
     /// A required extent was proved zero or negative.
@@ -41,6 +53,13 @@ impl std::fmt::Display for PackError {
     /// Describe the failed admission condition, including the predicate stage on uncertainty.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::SnapshotFrameLimit => "snapshot exceeds a 32-bit framing limit",
+            Self::InvalidSnapshot(reason) => {
+                return write!(f, "invalid packing snapshot: {reason}");
+            }
+            Self::SnapshotScalar(problem) => {
+                return write!(f, "packing snapshot scalar: {problem}");
+            }
             Self::EmptyIdentifier => "empty packing identifier",
             Self::NonPositiveDimension => "packing extent must be positive",
             Self::InvalidSupportRatio => "support area ratio has a zero denominator",
@@ -62,4 +81,12 @@ impl std::fmt::Display for PackError {
     }
 }
 
-impl std::error::Error for PackError {}
+impl std::error::Error for PackError {
+    /// Expose a rejected snapshot scalar's original diagnostic for downcasting.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::SnapshotScalar(problem) => Some(problem),
+            _ => None,
+        }
+    }
+}

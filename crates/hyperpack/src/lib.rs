@@ -119,8 +119,9 @@ pub use sheet::{
     SheetVerification2, verify_oriented_packing_2d, verify_packing_2d,
 };
 pub use snapshot::{
-    snapshot_packing_3d_binary, snapshot_packing_3d_text, snapshot_sheet_2d_binary,
-    snapshot_sheet_2d_text, snapshot_stock_1d_binary, snapshot_stock_1d_text,
+    PackingSnapshot, snapshot_packing_3d_binary, snapshot_packing_3d_text,
+    snapshot_sheet_2d_binary, snapshot_sheet_2d_text, snapshot_stock_1d_binary,
+    snapshot_stock_1d_text,
 };
 pub use solver::{
     ExactSearchBlocker3, ExactSearchLimit3, ExactSearchReport3, ExactSearchStatus3,

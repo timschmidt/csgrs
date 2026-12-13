@@ -1134,7 +1134,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
         "binary",
         &counts,
         |n, _| grid_layout_2d(n as usize, 1, false),
-        |l| hyperpack::snapshot_sheet_2d_binary(&l.bin, &l.items, &l.placements).len(),
+        |l| {
+            hyperpack::snapshot_sheet_2d_binary(&l.bin, &l.items, &l.placements)
+                .map(|bytes| bytes.len())
+        },
     );
     atlas.operation(
         "snapshot",
@@ -1152,7 +1155,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
         "binary",
         &counts,
         |n, _| grid_layout_3d(n as usize, 1, false),
-        |l| hyperpack::snapshot_packing_3d_binary(&l.bin, &l.items, &l.placements).len(),
+        |l| {
+            hyperpack::snapshot_packing_3d_binary(&l.bin, &l.items, &l.placements)
+                .map(|bytes| bytes.len())
+        },
     );
 }
 

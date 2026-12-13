@@ -1,10 +1,11 @@
 //! Replay-gated heuristic portfolio schedulers.
 //!
-//! A portfolio runner is a scheduler, not a new geometric predicate. It tries
-//! several proposal engines under an explicit deterministic budget and then
-//! ranks their exact replay reports. Heuristic search can propose combinatorial
-//! states, but acceptance and comparison use exact reports. No single packing
-//! heuristic is treated as universally best.
+//! Each runner evaluates a prefix of its fixed schedule. A successful report keeps
+//! every attempted algorithm's replay and a clone of the selected report. A zero
+//! budget returns before inspecting the inventory. A positive budget counts whole
+//! algorithm calls and places no bound on their predicate work or report storage.
+//! A selected heuristic result carries its own replay status. Selection proves
+//! neither maximum packed measure nor global optimality.
 
 use hyperreal::Real;
 
@@ -42,15 +43,15 @@ pub enum SheetPortfolioStatus2 {
 /// Deterministic report for a 2D sheet heuristic portfolio run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetPortfolioReport2 {
-    /// Completion status.
+    /// Whether at least one scheduled algorithm returned a report.
     pub status: SheetPortfolioStatus2,
     /// Algorithms evaluated in deterministic order.
     pub evaluated: Vec<SheetHeuristic2>,
     /// Reports emitted by evaluated algorithms.
     pub reports: Vec<SheetHeuristicReport2>,
-    /// Best exact replay-ranked report, if at least one algorithm ran.
+    /// Clone of the preferred report among the evaluated prefix, including its replay status.
     pub best: Option<SheetHeuristicReport2>,
-    /// Human-readable scheduler facts.
+    /// Contains the zero-budget explanation when the evaluated prefix is empty.
     pub facts: Vec<String>,
 }
 
@@ -73,25 +74,26 @@ pub enum CuboidPortfolioStatus3 {
 /// Deterministic report for a 3D cuboid heuristic portfolio run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CuboidPortfolioReport3 {
-    /// Completion status.
+    /// Whether at least one scheduled algorithm returned a report.
     pub status: CuboidPortfolioStatus3,
     /// Algorithms evaluated in deterministic order.
     pub evaluated: Vec<CuboidHeuristic3>,
     /// Reports emitted by evaluated algorithms.
     pub reports: Vec<CuboidHeuristicReport3>,
-    /// Best exact replay-ranked report, if at least one algorithm ran.
+    /// Clone of the preferred report among the evaluated prefix, including its replay status.
     pub best: Option<CuboidHeuristicReport3>,
-    /// Human-readable scheduler facts.
+    /// Contains the zero-budget explanation when the evaluated prefix is empty.
     pub facts: Vec<String>,
 }
 
 /// Runs a deterministic exact-replay-ranked 2D sheet heuristic portfolio.
 ///
-/// Algorithms are evaluated in a fixed broad-to-dense order: shelf baselines,
-/// skyline variants, MaxRects variants, then guillotine. Ranking first prefers
-/// exact feasible replay over infeasible/unknown replay, then fewer unplaced
-/// items, larger exact used area, fewer duplicate placements, and finally the
-/// first evaluated algorithm for deterministic ties.
+/// The 13 entries cover shelf, skyline, MaxRects and guillotine in that order.
+/// Rank feasibility as feasible, unknown, infeasible. Within a rank prefer fewer
+/// unplaced items, then a proved larger used area. Fewer duplicate placements break
+/// ties only after certified area equality. An undecided comparison keeps the
+/// incumbent unless a subsequent equality check proves the tie. Exact ties retain
+/// the first report. An algorithm error aborts the call without a partial report.
 pub fn auto_sheet_portfolio_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
@@ -134,12 +136,10 @@ pub fn auto_sheet_portfolio_2d(
 
 /// Runs a deterministic exact-replay-ranked 3D cuboid heuristic portfolio.
 ///
-/// The portfolio evaluates fixed-orientation 3D proposal engines in a stable
-/// order: corner first/best-fit baselines, DBLF/extreme-point, conservative
-/// maximal-space/free-box, and guillotine free-box splitting. Ranking mirrors
-/// [`auto_sheet_portfolio_2d`]: exact feasible replay first, then fewer
-/// unplaced items, larger exact used volume, fewer duplicate placements, and
-/// deterministic evaluation order for ties.
+/// The ten fixed-orientation entries start with six first/best-fit orderings, then
+/// run extreme-point, maximal-space, guillotine and largest-area-fit-first (LAFF).
+/// Replay ranking follows [`auto_sheet_portfolio_2d`] using volume. A zero budget
+/// yields an empty report. An error from any attempted algorithm propagates.
 pub fn auto_cuboid_portfolio_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -180,9 +180,12 @@ pub fn auto_cuboid_portfolio_3d(
     })
 }
 
+/// Run one fixed-orientation sheet proposal and return its replay or packing error.
 type SheetAlgorithm2 = fn(&SheetBin2, &[SheetItem2]) -> PackResult<SheetHeuristicReport2>;
+/// Run one fixed-orientation cuboid proposal and return its replay or packing error.
 type CuboidAlgorithm3 = fn(&Bin3, &[Item3]) -> PackResult<CuboidHeuristicReport3>;
 
+/// Pair the thirteen public sheet algorithm labels with callbacks in budget-prefix order.
 fn sheet_portfolio_algorithms() -> Vec<(SheetHeuristic2, SheetAlgorithm2)> {
     vec![
         (
@@ -234,6 +237,7 @@ fn sheet_portfolio_algorithms() -> Vec<(SheetHeuristic2, SheetAlgorithm2)> {
     ]
 }
 
+/// Pair the ten public cuboid algorithm labels with callbacks in budget-prefix order.
 fn cuboid_portfolio_algorithms() -> Vec<(CuboidHeuristic3, CuboidAlgorithm3)> {
     vec![
         (
@@ -279,6 +283,7 @@ fn cuboid_portfolio_algorithms() -> Vec<(CuboidHeuristic3, CuboidAlgorithm3)> {
     ]
 }
 
+/// Decide whether this challenger displaces the incumbent under the sheet ranking.
 fn sheet_report_better(candidate: &SheetHeuristicReport2, current: &SheetHeuristicReport2) -> bool {
     let candidate_rank = feasibility_rank(candidate.replay.status);
     let current_rank = feasibility_rank(current.replay.status);
@@ -303,6 +308,7 @@ fn sheet_report_better(candidate: &SheetHeuristicReport2, current: &SheetHeurist
         < current.replay.objective.duplicate_placements
 }
 
+/// Apply the same ordered ranking to a cuboid replay, comparing used volume.
 fn cuboid_report_better(
     candidate: &CuboidHeuristicReport3,
     current: &CuboidHeuristicReport3,
@@ -330,6 +336,7 @@ fn cuboid_report_better(
         < current.replay.objective.duplicate_placements
 }
 
+/// A smaller rank wins. An undecided replay precedes a proved infeasible one.
 fn feasibility_rank(status: FeasibilityStatus) -> u8 {
     match status {
         FeasibilityStatus::Feasible => 0,
@@ -338,10 +345,12 @@ fn feasibility_rank(status: FeasibilityStatus) -> u8 {
     }
 }
 
+/// Request a strict ordering and propagate an undecided comparison as None.
 fn gt(left: &Real, right: &Real) -> Option<bool> {
     Some(crate::predicate::compare(left, right)?.is_gt())
 }
 
+/// Permit the duplicate-count tiebreak only when the scalar predicate certifies equality.
 fn exact_eq(left: &Real, right: &Real) -> bool {
     crate::predicate::equal(left, right)
 }

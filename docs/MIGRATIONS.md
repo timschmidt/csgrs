@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack binary snapshot writers (2026-12-13)
+
+Propagate or handle `PackResult<Vec<u8>>` from `snapshot_stock_1d_binary`,
+`snapshot_sheet_2d_binary` and `snapshot_packing_3d_binary`. Representable
+frames retain their v1 bytes. Field counts or individual field lengths above
+`u32::MAX` return `PackError::SnapshotFrameLimit`. Exhaustive error matches
+also need arms for `InvalidSnapshot` and `SnapshotScalar`, returned by the
+new readers. Both readers preserve the model inputs for explicit replay.
+
 ## Hyperpack capacity bounds and solver-model export (2026-12-13)
 
 Propagate or handle `PackResult` from `capacity_bounds_2d`,

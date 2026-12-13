@@ -194,10 +194,17 @@ native curved contours are unsupported on this surface.
 
 ### Snapshots
 
-- `snapshot_stock_1d_text`, `snapshot_sheet_2d_text`, and
-  `snapshot_packing_3d_text` preserve exact rational/Hyperreal structure.
-- The corresponding `*_binary` functions use length-prefixed UTF-8 fields,
-  not primitive-float coordinate encodings.
+Use `PackingSnapshot::from_text` or `PackingSnapshot::from_binary` to read
+a v1 stock, sheet or cuboid fixture. Each variant contains the bin, items and
+placements in their original order. Pass them to `verify_packing_1d`,
+`verify_packing_2d` or `verify_packing_3d` to check the proposed layout.
+This also lets a regression fixture reproduce an invalid placement.
+
+The text writers preserve signed mixed fractions and escape identifier
+delimiters. The binary writers return `PackResult<Vec<u8>>` and store raw
+UTF-8 identifiers. HPB1 uses 32-bit unsigned prefixes for the field count
+and individual byte lengths. Both readers submit structural scalars to
+Hyperreal for certificate validation. Scalar work has no total budget.
 
 ## Guarantees and boundaries
 

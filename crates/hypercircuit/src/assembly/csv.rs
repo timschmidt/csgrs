@@ -217,30 +217,11 @@ fn placement_number(value: &Real) -> String {
 /// Read a numeric literal or a canonical mixed fraction emitted by earlier releases.
 /// In a mixed fraction the leading sign applies to the entire magnitude.
 fn parse_placement_number(text: &str) -> Result<Real, hyperreal::Problem> {
-    let Some((whole, fraction)) = text.split_once(' ') else {
-        return Real::from_str(text);
-    };
-    let magnitude = whole.strip_prefix('-').unwrap_or(whole);
-    let (numerator, denominator) = fraction
-        .split_once('/')
-        .ok_or(hyperreal::Problem::ParseError)?;
-    if ![magnitude, numerator, denominator]
-        .iter()
-        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return Err(hyperreal::Problem::ParseError);
-    }
-    let value =
-        magnitude.parse::<hyperreal::Rational>()? + fraction.parse::<hyperreal::Rational>()?;
-    let signed = if whole.starts_with('-') {
-        -value
+    if text.contains(' ') {
+        hyperreal::Rational::from_mixed_fraction(text).map(Real::from)
     } else {
-        value
-    };
-    if signed.to_string() != text {
-        return Err(hyperreal::Problem::ParseError);
+        Real::from_str(text)
     }
-    Ok(Real::from(signed))
 }
 
 /// Quote a CSV field containing a comma, quote or record terminator, doubling literal quotes.

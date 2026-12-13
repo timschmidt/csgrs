@@ -265,7 +265,7 @@ fn deterministic_stock_binary_snapshot_uses_length_prefixed_exact_text_fields() 
     let items = [stock_item("a\nb", 4)];
     let placements = [stock_placement("a\nb", 0)];
 
-    let snapshot = snapshot_stock_1d_binary(&bin, &items, &placements);
+    let snapshot = snapshot_stock_1d_binary(&bin, &items, &placements).unwrap();
 
     assert_eq!(&snapshot[..4], b"HPB1");
     assert!(snapshot.windows(2).any(|window| window == b"10"));
@@ -444,7 +444,7 @@ fn deterministic_sheet_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     let items = [sheet_item("panel\tA", 4, 5)];
     let placements = [sheet_placement("panel\tA", 0, 0)];
 
-    let snapshot = snapshot_sheet_2d_binary(&bin, &items, &placements);
+    let snapshot = snapshot_sheet_2d_binary(&bin, &items, &placements).unwrap();
 
     assert_eq!(&snapshot[..4], b"HPB1");
     assert!(snapshot.windows(7).any(|window| window == b"panel\tA"));
@@ -1160,7 +1160,7 @@ fn deterministic_3d_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     let items = [item("box\\A", 2, 2, 1)];
     let placements = [placement("box\\A", 0, 0, 0)];
 
-    let snapshot = snapshot_packing_3d_binary(&bin, &items, &placements);
+    let snapshot = snapshot_packing_3d_binary(&bin, &items, &placements).unwrap();
 
     assert_eq!(&snapshot[..4], b"HPB1");
     assert!(snapshot.windows(5).any(|window| window == b"box\\A"));
@@ -1659,6 +1659,52 @@ fn cuboid_laff_reports_unplaceable_items_before_replay() {
     assert_eq!(
         report.replay.feasibility.status,
         FeasibilityStatus::Feasible
+    );
+}
+
+/// An oversized budget visits the last registered family and equal empty layouts keep the first report.
+#[test]
+fn complete_portfolios_retain_the_first_tied_replay() {
+    let sheet = SheetBin2::new(Rect2::new(r(2), r(3)).unwrap());
+    let report = auto_sheet_portfolio_2d(
+        &sheet,
+        &[],
+        SheetPortfolioBudget2 {
+            max_algorithms: usize::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.evaluated.len(), 13);
+    assert_eq!(
+        report.evaluated.last(),
+        Some(&SheetHeuristic2::GuillotineBestLongSideFit)
+    );
+    assert_eq!(report.best.as_ref(), report.reports.first());
+    assert_eq!(
+        report.best.unwrap().heuristic,
+        SheetHeuristic2::NextFitDecreasingHeight
+    );
+
+    let cuboid = Bin3 {
+        size: AxisBox3::new(r(2), r(3), r(4)).unwrap(),
+    };
+    let report = auto_cuboid_portfolio_3d(
+        &cuboid,
+        &[],
+        CuboidPortfolioBudget3 {
+            max_algorithms: usize::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.evaluated.len(), 10);
+    assert_eq!(
+        report.evaluated.last(),
+        Some(&CuboidHeuristic3::LaffLargestAreaFitFirst)
+    );
+    assert_eq!(report.best.as_ref(), report.reports.first());
+    assert_eq!(
+        report.best.unwrap().heuristic,
+        CuboidHeuristic3::FirstFitDecreasingVolume
     );
 }
 

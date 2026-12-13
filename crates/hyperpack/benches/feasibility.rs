@@ -344,8 +344,9 @@ fn main() {
         checks ^= stock.no_overlap_checks;
         checks ^=
             snapshot_stock_1d_text(black_box(&stock_bin), &stock_items, &stock_placements).len();
-        checks ^=
-            snapshot_stock_1d_binary(black_box(&stock_bin), &stock_items, &stock_placements).len();
+        checks ^= snapshot_stock_1d_binary(black_box(&stock_bin), &stock_items, &stock_placements)
+            .unwrap()
+            .len();
         let sheet =
             verify_packing_2d(black_box(&sheet_bin), &sheet_items, &sheet_placements).unwrap();
         checks ^= sheet.no_overlap_checks;
@@ -412,8 +413,9 @@ fn main() {
             .unwrap_or(0);
         checks ^=
             snapshot_sheet_2d_text(black_box(&sheet_bin), &sheet_items, &sheet_placements).len();
-        checks ^=
-            snapshot_sheet_2d_binary(black_box(&sheet_bin), &sheet_items, &sheet_placements).len();
+        checks ^= snapshot_sheet_2d_binary(black_box(&sheet_bin), &sheet_items, &sheet_placements)
+            .unwrap()
+            .len();
         let oriented = verify_oriented_packing_2d(
             black_box(&sheet_bin),
             &oriented_sheet_items,
@@ -422,7 +424,9 @@ fn main() {
         .unwrap();
         checks ^= oriented.sheet.no_overlap_checks;
         checks ^= snapshot_packing_3d_text(black_box(&bin), &items, &placements).len();
-        checks ^= snapshot_packing_3d_binary(black_box(&bin), &items, &placements).len();
+        checks ^= snapshot_packing_3d_binary(black_box(&bin), &items, &placements)
+            .unwrap()
+            .len();
     }
     let elapsed = started.elapsed();
     println!(

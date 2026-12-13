@@ -101,6 +101,41 @@ impl fmt::Display for Rational {
 /// conversion the parser checks the full unsigned digit sequence, so every
 /// byte used to compute a positional scale represents one decimal digit.
 impl Rational {
+    /// Read the canonical mixed fraction produced by default Display for an improper noninteger.
+    ///
+    /// The leading minus applies to the whole magnitude. Require a nonzero whole part,
+    /// a reduced proper remainder and the same decimal spelling as the formatter. Use
+    /// `FromStr` for ordinary integers and single fractions. Work and output comparison
+    /// scale with the input magnitudes.
+    ///
+    /// ```
+    /// use hyperreal::Rational;
+    /// assert_eq!(Rational::from_mixed_fraction("-2 1/3"), Rational::fraction(-7, 3));
+    /// ```
+    pub fn from_mixed_fraction(text: &str) -> Result<Self, Problem> {
+        let Some((whole, fraction)) = text.split_once(' ') else {
+            return Err(Problem::ParseError);
+        };
+        let magnitude = whole.strip_prefix('-').unwrap_or(whole);
+        let (numerator, denominator) = fraction.split_once('/').ok_or(Problem::ParseError)?;
+        if ![magnitude, numerator, denominator]
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return Err(Problem::ParseError);
+        }
+        let value = magnitude.parse::<Self>()? + fraction.parse::<Self>()?;
+        let signed = if whole.starts_with('-') {
+            -value
+        } else {
+            value
+        };
+        if signed.to_string() != text {
+            return Err(Problem::ParseError);
+        }
+        Ok(signed)
+    }
+
     // GMP reports a commonly large SET_STR crossover. Local paired benchmarks
     // put this backend's crossover between 5,120 digits (product tree slower)
     // and 10,240 digits (product tree faster), so retain the power-of-two
