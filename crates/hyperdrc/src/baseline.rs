@@ -5,7 +5,7 @@
 //! records the active finding set so reviewers can create controlled waivers or
 //! compare release-to-release drift without changing the current run result.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -13,13 +13,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::{Report, Severity, Violation};
 
+/// Initial state of the version-one 64-bit FNV-1a fingerprint.
 const GEOMETRY_HASH_OFFSET: u64 = 0xcbf29ce484222325;
+/// FNV-1a multiplier folded into the state once per input byte.
 const GEOMETRY_HASH_PRIME: u64 = 0x00000100000001b3;
+/// Report coordinates and polygon areas are rounded to millionths before hashing.
 const GEOMETRY_HASH_SCALE: f64 = 1_000_000.0;
 
 /// File containing generated waiver templates.
 #[derive(Debug, Deserialize, Serialize)]
-/// Public data model for `WaiverStubFile`.
 pub struct WaiverStubFile {
     /// Generated waiver templates.
     pub waivers: Vec<WaiverStub>,
@@ -27,7 +29,6 @@ pub struct WaiverStubFile {
 
 /// Waiver template generated from an active finding.
 #[derive(Debug, Deserialize, Serialize)]
-/// Public data model for `WaiverStub`.
 pub struct WaiverStub {
     /// Finding id to target.
     pub id: String,
@@ -37,7 +38,6 @@ pub struct WaiverStub {
     pub layers: Vec<String>,
     /// Optional message excerpt for additional targeting.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `message_contains`.
     pub message_contains: Option<String>,
     /// Placeholder for the accepted-risk rationale.
     pub reason: String,
@@ -47,13 +47,12 @@ pub struct WaiverStub {
     pub review_date: String,
     /// Placeholder review source such as an ECO, ticket, or note.
     pub source: String,
-    /// Stable geometry identity copied from the finding.
+    /// Versioned fingerprint of the ordered, quantized report geometry for review.
     pub geometry_hash: String,
 }
 
 /// Serialized baseline of active findings for release-to-release comparison.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-/// Public data model for `BaselineFile`.
 pub struct BaselineFile {
     /// Active findings captured in the baseline.
     pub findings: Vec<BaselineFinding>,
@@ -61,7 +60,6 @@ pub struct BaselineFile {
 
 /// Stable baseline representation of one finding.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-/// Public data model for `BaselineFinding`.
 pub struct BaselineFinding {
     /// Finding id from the report.
     pub id: String,
@@ -71,11 +69,10 @@ pub struct BaselineFinding {
     pub severity: Severity,
     /// Layers involved in the finding.
     pub layers: Vec<String>,
-    /// Stable geometry identity for diffing.
+    /// Versioned fingerprint used with the check name to group baseline occurrences.
     pub geometry_hash: String,
     /// Optional finding detail text.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `message`.
     pub message: Option<String>,
     /// Number of polygon geometries associated with the finding.
     pub polygon_count: usize,
@@ -87,7 +84,6 @@ pub struct BaselineFinding {
 
 /// Baseline comparison result.
 #[derive(Debug, Serialize)]
-/// Public data model for `BaselineDiffFile`.
 pub struct BaselineDiffFile {
     /// Aggregate diff counts.
     pub summary: BaselineDiffSummary,
@@ -101,7 +97,6 @@ pub struct BaselineDiffFile {
 
 /// Aggregate baseline diff counts.
 #[derive(Debug, Serialize)]
-/// Public data model for `BaselineDiffSummary`.
 pub struct BaselineDiffSummary {
     /// Number of reference findings.
     pub reference_findings: usize,
@@ -129,7 +124,8 @@ pub fn report_to_baseline(report: &Report) -> BaselineFile {
     }
 }
 
-/// Load a baseline file from JSON.
+/// Read a UTF-8 JSON baseline. I/O and deserialization errors include the path.
+/// Imported fingerprints are used verbatim during comparison.
 pub fn load_baseline(path: &Path) -> Result<BaselineFile> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
@@ -137,28 +133,41 @@ pub fn load_baseline(path: &Path) -> Result<BaselineFile> {
         .with_context(|| format!("failed to parse baseline file {}", path.display()))
 }
 
-/// Compare reference and current baselines by check and geometry hash.
+/// Compare occurrences by check and geometry fingerprint. Repeated keys pair
+/// up to the smaller multiplicity. When counts differ, equal IDs take priority,
+/// then remaining occurrences pair in input order. Unchanged rows come from
+/// the current baseline and may carry revised severity, message or other detail.
+/// Output groups keep the historical ordering by joined key.
 pub fn compare_baselines(reference: &BaselineFile, current: &BaselineFile) -> BaselineDiffFile {
-    let reference_by_key = keyed_findings(&reference.findings);
-    let current_by_key = keyed_findings(&current.findings);
-    let reference_keys = reference_by_key.keys().cloned().collect::<BTreeSet<_>>();
-    let current_keys = current_by_key.keys().cloned().collect::<BTreeSet<_>>();
-
-    let new_findings = current_keys
-        .difference(&reference_keys)
-        .flat_map(|key| current_by_key.get(key))
-        .cloned()
-        .collect::<Vec<_>>();
-    let resolved_findings = reference_keys
-        .difference(&current_keys)
-        .flat_map(|key| reference_by_key.get(key))
-        .cloned()
-        .collect::<Vec<_>>();
-    let unchanged_findings = current_keys
-        .intersection(&reference_keys)
-        .flat_map(|key| current_by_key.get(key))
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut groups: BTreeMap<_, FindingGroup> = BTreeMap::new();
+    for finding in &reference.findings {
+        groups
+            .entry(finding_key(finding))
+            .or_default()
+            .reference
+            .push(finding);
+    }
+    for finding in &current.findings {
+        groups
+            .entry(finding_key(finding))
+            .or_default()
+            .current
+            .push(finding);
+    }
+    let mut new_findings = Vec::new();
+    let mut resolved_findings = Vec::new();
+    let mut unchanged_findings = Vec::new();
+    for FindingGroup { reference, current } in groups.into_values() {
+        if reference.len() > current.len() {
+            let (_, surplus) = partition_occurrences(reference, &current);
+            resolved_findings.extend(surplus.into_iter().cloned());
+            unchanged_findings.extend(current.into_iter().cloned());
+        } else {
+            let (paired, surplus) = partition_occurrences(current, &reference);
+            unchanged_findings.extend(paired.into_iter().cloned());
+            new_findings.extend(surplus.into_iter().cloned());
+        }
+    }
 
     BaselineDiffFile {
         summary: BaselineDiffSummary {
@@ -174,6 +183,7 @@ pub fn compare_baselines(reference: &BaselineFile, current: &BaselineFile) -> Ba
     }
 }
 
+/// Copy the finding selectors and fingerprint, truncate the optional message to 120 characters and trim it, and fill in review prompts.
 fn waiver_stub(violation: &Violation) -> WaiverStub {
     WaiverStub {
         id: violation.id.clone(),
@@ -195,6 +205,7 @@ fn waiver_stub(violation: &Violation) -> WaiverStub {
     }
 }
 
+/// Copy the report identity, display fields and geometry counts into one baseline row.
 fn baseline_finding(violation: &Violation) -> BaselineFinding {
     BaselineFinding {
         id: violation.id.clone(),
@@ -209,20 +220,60 @@ fn baseline_finding(violation: &Violation) -> BaselineFinding {
     }
 }
 
-fn keyed_findings(findings: &[BaselineFinding]) -> BTreeMap<String, BaselineFinding> {
-    findings
-        .iter()
-        .map(|finding| (finding_key(finding), finding.clone()))
-        .collect()
+/// Borrow all occurrences of one check and fingerprint in each source's input order.
+#[derive(Default)]
+struct FindingGroup<'a> {
+    /// Rows from the previous snapshot.
+    reference: Vec<&'a BaselineFinding>,
+    /// Rows from the snapshot under review.
+    current: Vec<&'a BaselineFinding>,
 }
 
-fn finding_key(finding: &BaselineFinding) -> String {
-    // Use the check name with the geometry hash rather than the human message:
-    // review text can change as diagnostics improve, while the finding location
-    // and rule identity are the stable release-management signal.
-    format!("{}|{}", finding.check, finding.geometry_hash)
+/// Separate the larger group's paired rows from its surplus. Reserve one
+/// occurrence per matching ID before filling remaining slots in input order.
+/// Equal multiplicities and empty peers require no ID table.
+fn partition_occurrences<'a>(
+    rows: Vec<&'a BaselineFinding>,
+    peers: &[&BaselineFinding],
+) -> (Vec<&'a BaselineFinding>, Vec<&'a BaselineFinding>) {
+    if rows.len() == peers.len() {
+        return (rows, Vec::new());
+    }
+    if peers.is_empty() {
+        return (Vec::new(), rows);
+    }
+    let mut available = BTreeMap::new();
+    for peer in peers {
+        *available.entry(peer.id.as_str()).or_insert(0usize) += 1;
+    }
+    let (mut paired, mut unmatched): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
+        if let Some(count) = available.get_mut(row.id.as_str())
+            && *count > 0
+        {
+            *count -= 1;
+            true
+        } else {
+            false
+        }
+    });
+    let surplus = unmatched.split_off(peers.len() - paired.len());
+    paired.append(&mut unmatched);
+    (paired, surplus)
 }
 
+/// Retain the v1 joined-key sort order. The delimiter's byte offset distinguishes
+/// different pairs whose imported strings happen to have the same joined spelling.
+fn finding_key(finding: &BaselineFinding) -> (String, usize) {
+    (
+        format!("{}|{}", finding.check, finding.geometry_hash),
+        finding.check.len(),
+    )
+}
+
+/// Fingerprint the check, ordered layers, island selector, polygons with holes
+/// and ordered point locations. Each variable-length sequence carries its length.
+/// Quantization and the 64-bit hash can collide. The hash excludes severity,
+/// text, structured subjects and release context.
 fn geometry_hash(violation: &Violation) -> String {
     let mut hash = GeometryHasher::new();
     hash.write_str(&violation.check);
@@ -264,43 +315,53 @@ fn geometry_hash(violation: &Violation) -> String {
     format!("hyperdrc-geometry-v1:{:016x}", hash.finish())
 }
 
+/// Streaming little-endian encoder for the v1 report fingerprint.
 struct GeometryHasher {
+    /// FNV-1a state after all bytes written so far.
     state: u64,
 }
 
 impl GeometryHasher {
+    /// Start at the v1 offset basis.
     fn new() -> Self {
         Self {
             state: GEOMETRY_HASH_OFFSET,
         }
     }
 
+    /// Consume the encoder and return the accumulated fingerprint.
     fn finish(self) -> u64 {
         self.state
     }
 
+    /// Feed a one-byte selector tag.
     fn write_u8(&mut self, value: u8) {
         self.write_bytes(&[value]);
     }
 
+    /// Encode a host index or length as eight little-endian bytes.
     fn write_usize(&mut self, value: usize) {
         self.write_bytes(&(value as u64).to_le_bytes());
     }
 
+    /// Encode a signed quantized value as eight little-endian bytes.
     fn write_i64(&mut self, value: i64) {
         self.write_bytes(&value.to_le_bytes());
     }
 
+    /// Hash the quantized x coordinate followed by y.
     fn write_point(&mut self, point: [f64; 2]) {
         self.write_i64(quantize_geometry_value(point[0]));
         self.write_i64(quantize_geometry_value(point[1]));
     }
 
+    /// Hash the UTF-8 byte count followed by the string bytes.
     fn write_str(&mut self, value: &str) {
         self.write_usize(value.len());
         self.write_bytes(value.as_bytes());
     }
 
+    /// Fold bytes in order with XOR and wrapping FNV multiplication.
     fn write_bytes(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.state ^= u64::from(*byte);
@@ -309,6 +370,7 @@ impl GeometryHasher {
     }
 }
 
+/// Round finite values scaled by one million to the nearest i64, with ties away from zero and saturation at the integer limits. Nonfinite inputs encode zero.
 fn quantize_geometry_value(value: f64) -> i64 {
     if !value.is_finite() {
         return 0;
@@ -317,12 +379,14 @@ fn quantize_geometry_value(value: f64) -> i64 {
 }
 
 #[cfg(test)]
+/// Baseline, fingerprint and waiver-stub contract witnesses.
 mod tests {
     use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
 
     use super::{compare_baselines, geometry_hash, report_to_baseline, report_to_waiver_stubs};
 
     #[test]
+    /// Verify generated selectors, the fingerprint version and an editable reason.
     fn waiver_stubs_preserve_scope_and_governance_placeholders() {
         let report = sample_report();
 
@@ -336,10 +400,15 @@ mod tests {
                 .geometry_hash
                 .starts_with("hyperdrc-geometry-v1:")
         );
+        assert_eq!(
+            stubs.waivers[0].geometry_hash,
+            "hyperdrc-geometry-v1:16b3c072e8da189e"
+        );
         assert!(stubs.waivers[0].reason.contains("TODO"));
     }
 
     #[test]
+    /// Rewording a diagnostic preserves its fingerprint while moving a polygon vertex changes this fixture.
     fn geometry_hash_ignores_message_but_tracks_geometry() {
         let base = polygon_violation("first diagnostic", [[0.0, 0.0], [1.0, 0.0]]);
         let same_geometry = polygon_violation("reworded diagnostic", [[0.0, 0.0], [1.0, 0.0]]);
@@ -350,6 +419,7 @@ mod tests {
     }
 
     #[test]
+    /// Preserve severity, point count and zero polygon area on the active point row.
     fn baseline_records_active_finding_summary() {
         let report = sample_report();
 
@@ -362,6 +432,7 @@ mod tests {
     }
 
     #[test]
+    /// Check counts and identities for one shared and two distinct keys.
     fn baseline_diff_classifies_new_resolved_and_unchanged_findings() {
         let first = baseline_finding("old-check", "old-id");
         let shared_reference = baseline_finding("shared-check", "shared-id");
@@ -386,6 +457,106 @@ mod tests {
         assert_eq!(diff.unchanged_findings[0].check, "shared-check");
     }
 
+    /// Two co-located findings share a key. Pair in input order, preserving
+    /// original records and classifying every surplus occurrence in either direction.
+    #[test]
+    fn baseline_diff_preserves_repeated_finding_keys() {
+        let first = baseline_finding("spacing", "shared");
+        let mut second = first.clone();
+        second.message = Some("second pair".into());
+        let mut third = first.clone();
+        third.message = Some("third pair".into());
+        let small = super::BaselineFile {
+            findings: vec![first.clone(), second.clone()],
+        };
+        let large = super::BaselineFile {
+            findings: vec![first, second, third],
+        };
+        for (reference, current) in [(&small, &large), (&large, &small)] {
+            let diff = compare_baselines(reference, current);
+            assert_eq!(diff.unchanged_findings.len(), 2);
+            assert_eq!(
+                diff.unchanged_findings[1].message.as_deref(),
+                Some("second pair")
+            );
+            assert_eq!(
+                diff.summary.unchanged_findings + diff.summary.new_findings,
+                current.findings.len()
+            );
+            assert_eq!(
+                diff.summary.unchanged_findings + diff.summary.resolved_findings,
+                reference.findings.len()
+            );
+            let surplus: Vec<_> = diff
+                .new_findings
+                .iter()
+                .chain(&diff.resolved_findings)
+                .collect();
+            assert_eq!(surplus.len(), 1);
+            assert_eq!(surplus[0].message.as_deref(), Some("third pair"));
+        }
+    }
+
+    /// Prefer the surviving ID even when a surplus row was listed first.
+    /// A renamed ID can still pair by check and fingerprint after exact IDs pair.
+    #[test]
+    fn repeated_geometry_prefers_surviving_ids_before_pairing_by_order() {
+        let row = |id: &str| {
+            let mut finding = baseline_finding("spacing", "same-geometry");
+            finding.id = id.into();
+            finding
+        };
+        let large = super::BaselineFile {
+            findings: ["first", "extra", "kept"].map(row).into(),
+        };
+        let small = super::BaselineFile {
+            findings: ["kept", "renamed"].map(row).into(),
+        };
+        let added = compare_baselines(&small, &large);
+        assert_eq!(added.new_findings.len(), 1);
+        assert_eq!(added.new_findings[0].id, "extra");
+        assert_eq!(
+            added
+                .unchanged_findings
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["kept", "first"]
+        );
+        let removed = compare_baselines(&large, &small);
+        assert_eq!(removed.resolved_findings.len(), 1);
+        assert_eq!(removed.resolved_findings[0].id, "extra");
+        assert_eq!(
+            removed
+                .unchanged_findings
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["kept", "renamed"]
+        );
+    }
+
+    /// Distinct imported check/hash pairs can share a delimiter-joined spelling.
+    #[test]
+    fn baseline_keys_preserve_component_boundaries() {
+        let mut old = baseline_finding("a|b", "old");
+        old.geometry_hash = "c".into();
+        let mut new = baseline_finding("a", "new");
+        new.geometry_hash = "b|c".into();
+        let diff = compare_baselines(
+            &super::BaselineFile {
+                findings: vec![old],
+            },
+            &super::BaselineFile {
+                findings: vec![new],
+            },
+        );
+        assert!(diff.unchanged_findings.is_empty());
+        assert_eq!(diff.resolved_findings[0].id, "old");
+        assert_eq!(diff.new_findings[0].id, "new");
+    }
+
+    /// Create a single active point finding with a matching report summary.
     fn sample_report() -> Report {
         let violations = vec![Violation::new(
             "acid-trap-candidate",
@@ -409,6 +580,7 @@ mod tests {
         }
     }
 
+    /// Build a serialized-row fixture whose check and hash can be varied independently.
     fn baseline_finding(check: &str, id: &str) -> super::BaselineFinding {
         super::BaselineFinding {
             id: id.to_string(),
@@ -423,6 +595,7 @@ mod tests {
         }
     }
 
+    /// Build a closed polygon fixture with configurable first edge and diagnostic text.
     fn polygon_violation(message: &str, exterior_prefix: [[f64; 2]; 2]) -> Violation {
         Violation::new(
             "copper-overlap",

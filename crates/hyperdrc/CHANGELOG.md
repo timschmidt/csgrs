@@ -11,6 +11,16 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- JUnit reports zero skipped cases in its active-finding suite. The waived
+  property retains the waiver count. Display strings replace characters
+  excluded by XML 1.0 with U+FFFD.
+- Unscoped waivers, including blank-only selectors, leave findings active.
+  Waiver governance reports an unverified review date when the system cannot
+  supply a current UTC day.
+- Baseline diffs count every occurrence of a check and geometry fingerprint.
+  When multiplicities differ, matching IDs pair first, then remaining rows pair
+  in source order. Imported keys may contain literal pipe characters.
+
 - The KiCad S-expression reader rejects an unterminated quoted string,
   including one that ends in an escape. Previously it took the rest of the
   file as the string's text. A quoted `"("` or `")"` is now an atom; before,

@@ -58715,7 +58715,81 @@ tests passed in the native library run. Private test-configuration JSON
 found attached docs on both emitted declarations in each division file.
 The ledger now references 2,784 of 3,207 tracked Rust paths, including partial reviews.
 
+## HyperDRC waiver scope, dates and baseline accounting (2026-12-13)
+
+On `0fa5f7aed`, an empty waiver suppressed a clearance error. An empty
+message selector could match any finding with a message. The CLI filters
+active findings before it optionally appends governance warnings, so a
+warning cannot restore a finding already removed by the matcher. The new
+regression failed on the public partition and now exercises absent, empty
+and whitespace-only selectors. A scoped waiver still requires every supplied
+selector to match. Governance continues to check review metadata separately.
+
+Reviewed all of `crates/hyperdrc/src/waiver.rs` and
+`crates/hyperdrc/src/date.rs`, including the strict Gregorian parser, the
+manifest and Gerber date consumers, and the system clock boundary. The old
+governance helper accepted a valid date as current with no available day.
+A regression now requires a distinct warning for unverified expiration.
+Fixed-clock tests cover a date before, on and after the review day. The epoch
+and century witnesses check both parsers against independent signed day counts.
+The complete-metadata fixture no longer depends on the year it is run.
+
+Reviewed `crates/hyperdrc/src/baseline.rs`, including the public import,
+generation and comparison functions, fingerprint writer and test fixtures.
+On the same base revision the diff retained only one of two occurrences
+with a shared key. Imported (a|b, c) and (a, b|c) were also incorrectly
+paired. The corrected comparison distinguishes component boundaries and
+preserves the previous joined-key sort order. Each input occurrence appears
+once on its respective side of the diff. For unequal multiplicities, it
+pairs surviving IDs first, then pairs remaining rows in input order. Tests
+check both directions, renamed and repeated IDs and all summary identities.
+The version-one fingerprint uses quantized report geometry. The point-fixture
+test pins its exact bytes through an independently calculated FNV-1a result.
+
+A CLI run on an empty Gerber layer kept two findings active under an empty
+waiver. Reimporting a three-row reference with one extra occurrence reported
+two unchanged and one resolved, retaining the extra row's ID. Reloading the
+two generated stubs waived both findings with governance deselected.
+
+## HyperDRC active and waived report records (2026-12-13)
+
+Reviewed every item in `crates/hyperdrc/src/junit.rs`,
+`crates/hyperdrc/src/jsonl.rs` and `crates/hyperdrc/src/github_annotations.rs`.
+The JUnit suite emits active findings as failures, including warnings.
+It formerly declared waived rows as skipped cases without emitting any such
+cases. Forbidden control characters in source text could also produce invalid
+XML 1.0. Both JUnit controls failed before the correction. The suite now
+reports zero skipped cases, preserves the waived count as a property and
+replaces unrepresentable display characters with U+FFFD. JSON Lines emits
+both active and waived records. GitHub annotations emit only active findings.
+The geometry-hash labels in these three sinks are historical finding-ID
+aliases. The baseline and waiver stubs have their own v1 geometry fingerprint.
+
+Private Rustdoc JSON with all features found attached prose on all 121 named
+declarations in the six reviewed files. Under the test configuration it found
+131 of 131. The counts exclude test bodies, which were reviewed in source
+and exercised at their normal test entry points.
+
+The 23 focused unit tests, 108 tests across eight integration targets and
+three doctests passed. All-feature private Rustdoc and all-target,
+all-feature Clippy passed with warnings denied. Workspace formatting passed.
+A CLI replay used a vertical tab in a Gerber filename and waived one of
+two findings. Python's XML parser read one failed case, zero skipped cases,
+the waived count of one and a replacement character in the report.
+
+The scope inventory found 2,790 of 3,207 tracked Rust paths referenced in
+this ledger. That count includes partially reviewed files. All 19 audit
+script tests passed. A broader debug suite was stopped after the sparse
+differential-pair geometry fixture exceeded its two-second threshold.
+It also missed the threshold alone in debug and passed alone under the
+repository's release test profile (1.66 seconds including fixture setup).
+
 ## Next work
+
+Check whether the nearest-side-spacing warning considers a same-layer feature
+outside the configured search radius when a feature inside the bounding-box
+query has a larger actual boundary gap. Verify both the distance and the
+reported feature locations against independently placed geometry.
 
 Trace comparisons whose surviving rational log weights are fractional, and
 cases in which widening the coefficient budget would expand a power that an

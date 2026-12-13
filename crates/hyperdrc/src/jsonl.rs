@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 
 use crate::report::{Report, Violation};
 
-/// Run the `report_to_jsonl` design-readiness check or report helper.
+/// Serialize the run header, inputs, diagnostics, active findings and waived
+/// findings, in that order. Preserve order within each collection and end
+/// every record with a newline. Builds the entire string in memory and
+/// propagates record serialization errors.
 pub fn report_to_jsonl(report: &Report) -> Result<String> {
     let mut lines = Vec::with_capacity(
         1 + report.inputs.len()
@@ -41,6 +44,7 @@ pub fn report_to_jsonl(report: &Report) -> Result<String> {
     Ok(format!("{}\n", lines.join("\n")))
 }
 
+/// Copy the report file list and stored summary counts into the initial run row.
 fn run_record(report: &Report) -> Value {
     json!({
         "kind": "run",
@@ -51,6 +55,7 @@ fn run_record(report: &Report) -> Value {
     })
 }
 
+/// Include the complete finding and waiver state. The geometry_hash column is the legacy alias for its ID, distinct from the baseline fingerprint.
 fn violation_record(violation: &Violation, waived: bool) -> Value {
     json!({
         "kind": "violation",
@@ -61,6 +66,7 @@ fn violation_record(violation: &Violation, waived: bool) -> Value {
 }
 
 #[cfg(test)]
+/// Decode individual lines to verify the public record layout.
 mod tests {
     use serde_json::Value;
 
@@ -70,6 +76,7 @@ mod tests {
     use super::report_to_jsonl;
 
     #[test]
+    /// Check section order, native diagnostic line, waiver flags, legacy hash aliases and the active location through JSON decoding.
     fn jsonl_report_emits_run_input_and_violation_records() {
         let violations = vec![Violation::new(
             "board-edge-clearance",

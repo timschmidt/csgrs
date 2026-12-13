@@ -2,12 +2,14 @@
 //!
 //! GitHub workflow commands create log annotations using a compact stdout
 //! protocol. PCB findings do not have source line numbers, so hyperdrc pins the
-//! annotation to the URI-addressable artifact and carries coordinates in the
+//! annotation to the first reported layer name and carries coordinates in the
 //! message instead of fabricating line/column data.
 
 use crate::report::{Report, Severity, Violation};
 
-/// Run the `report_to_github_annotations` design-readiness check or report helper.
+/// Emit one newline-terminated workflow command per active finding in report
+/// order. An empty active set produces an empty string. The command carries the
+/// reported severity, layer label, check name and display geometry.
 pub fn report_to_github_annotations(report: &Report) -> String {
     let mut output = String::new();
     for violation in &report.violations {
@@ -17,6 +19,7 @@ pub fn report_to_github_annotations(report: &Report) -> String {
     output
 }
 
+/// Use the first layer as the file property, falling back to “hyperdrc” when absent.
 fn annotation(violation: &Violation) -> String {
     let command = match violation.severity {
         Severity::Error => "error",
@@ -37,6 +40,7 @@ fn annotation(violation: &Violation) -> String {
     )
 }
 
+/// Join the finding ID, its historical geometry_hash alias and human-readable context. The baseline fingerprint uses a separate encoding.
 fn message(violation: &Violation) -> String {
     let mut parts = vec![
         format!("id {}", violation.id),
@@ -64,6 +68,7 @@ fn message(violation: &Violation) -> String {
     parts.join("; ")
 }
 
+/// Show the first four point locations in report order with six fractional digits.
 fn coordinate_list(locations: &[[f64; 2]]) -> String {
     locations
         .iter()
@@ -73,6 +78,7 @@ fn coordinate_list(locations: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
+/// Encode literal percent signs before CR and LF so a message stays on one command line.
 fn escape_message(value: &str) -> String {
     value
         .replace('%', "%25")
@@ -80,6 +86,7 @@ fn escape_message(value: &str) -> String {
         .replace('\n', "%0A")
 }
 
+/// Also encode colon and comma in file and title properties.
 fn escape_property(value: &str) -> String {
     escape_message(value)
         .replace(':', "%3A")
@@ -87,12 +94,14 @@ fn escape_property(value: &str) -> String {
 }
 
 #[cfg(test)]
+/// Workflow command encoding witnesses for active findings.
 mod tests {
     use crate::report::{Report, Severity, Violation, report_summary};
 
     use super::report_to_github_annotations;
 
     #[test]
+    /// Verify property delimiters, message newlines and the rendered point location.
     fn github_annotations_escape_protocol_fields_and_include_geometry() {
         let violations = vec![Violation::new(
             "silkscreen-clearance",

@@ -7,15 +7,16 @@
 
 use crate::report::{Report, Severity, Violation};
 
-/// Run the `report_to_junit` design-readiness check or report helper.
+/// Build one XML 1.0 suite with a failing case for every active finding,
+/// including warnings. Waived findings contribute only to the waived summary
+/// property. Invalid XML scalar values in display text render as U+FFFD.
 pub fn report_to_junit(report: &Report) -> String {
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str(&format!(
-        "<testsuite name=\"hyperdrc\" tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"{}\">\n",
+        "<testsuite name=\"hyperdrc\" tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"0\">\n",
         report.violations.len(),
-        report.violations.len(),
-        report.waived_count
+        report.violations.len()
     ));
     out.push_str("  <properties>\n");
     out.push_str(&format!(
@@ -44,6 +45,7 @@ pub fn report_to_junit(report: &Report) -> String {
     out
 }
 
+/// Escape the check name and finding ID for the testcase and attach a single failure with severity and geometry context.
 fn testcase(violation: &Violation) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -61,6 +63,7 @@ fn testcase(violation: &Violation) -> String {
     out
 }
 
+/// Use the report severity as a lowercase JUnit failure type.
 fn severity_name(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
@@ -68,6 +71,7 @@ fn severity_name(severity: Severity) -> &'static str {
     }
 }
 
+/// Use the original diagnostic when present or describe the check and layers.
 fn failure_message(violation: &Violation) -> String {
     violation
         .message
@@ -75,6 +79,7 @@ fn failure_message(violation: &Violation) -> String {
         .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + ")))
 }
 
+/// Render the finding ID, its legacy geometry-hash alias, check, severity, layers and available point or polygon summary.
 fn failure_body(violation: &Violation) -> String {
     let mut body = vec![
         format!("id: {}", violation.id),
@@ -96,6 +101,7 @@ fn failure_body(violation: &Violation) -> String {
     body.join("\n")
 }
 
+/// Format the first eight point locations with six fractional digits.
 fn coordinates(locations: &[[f64; 2]]) -> String {
     locations
         .iter()
@@ -105,26 +111,31 @@ fn coordinates(locations: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
+/// Escape both quote characters after escaping XML character data.
 fn escape_attr(value: &str) -> String {
     escape_text(value)
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
 
+/// Replace scalars excluded by XML 1.0 and escape markup delimiters in display text.
 fn escape_text(value: &str) -> String {
     value
+        .replace(|ch| matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'), "�")
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
 #[cfg(test)]
+/// Case accounting and XML display-text boundary fixtures.
 mod tests {
     use crate::report::{Report, Severity, Violation, report_summary};
 
     use super::report_to_junit;
 
     #[test]
+    /// Check active-only case accounting, the waived property and XML-escaped diagnostic content.
     fn junit_report_contains_testcase_failures_and_escaped_geometry() {
         let violations = vec![Violation::new(
             "copper<overlap>",
@@ -150,9 +161,20 @@ mod tests {
         let junit = report_to_junit(&report);
 
         assert!(junit.contains("<testsuite name=\"hyperdrc\" tests=\"1\" failures=\"1\""));
+        assert!(junit.contains("skipped=\"0\""));
+        assert!(junit.contains("<property name=\"waived\" value=\"1\"/>"));
         assert!(junit.contains("hyperdrc.copper&lt;overlap&gt;"));
         assert!(junit.contains("overlap at U1 &amp; U2"));
         assert!(junit.contains("geometry hash:"));
         assert!(junit.contains("locations: (3.000000, 4.000000)"));
+    }
+    /// XML 1.0 permits tab, CR, LF and supplementary Unicode. Forbidden
+    /// controls and the two excluded BMP code points must yield valid XML text.
+    #[test]
+    fn unrepresentable_xml_scalars_are_visible_replacements() {
+        let input = "before\0\u{000b}\u{fffe}\u{ffff}after\t\n\r🧩";
+        let expected = "before����after\t\n\r🧩";
+        assert_eq!(super::escape_text(input), expected);
+        assert_eq!(super::escape_attr(input), expected);
     }
 }
