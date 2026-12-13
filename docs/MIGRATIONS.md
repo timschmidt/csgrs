@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack sheet proposal uncertainty (2026-12-13)
+
+Supply `undecided_fit_items` in `SheetHeuristicReport2` literals. It lists
+omitted items with an unresolved sheet-size or visited placement test.
+`SheetHeuristicTrace2` adds `undecided_candidate_fits`, `undecided_orderings`,
+`undecided_score_comparisons`, `undecided_contact_scores` and
+`undecided_free_rects`. Use `..Default::default()` for zero-initialized counters.
+
+Shelf ordering with symbolic heights now moves an item only past a certified
+smaller predecessor. This can change proposal order and prevents sorting
+panics. Side and overlap lengths retain exact expressions when endpoint order
+is unresolved. Contact ranking keeps its incumbent when either complete score
+is unavailable. Only the contact-point rule requests contact scores. Comparison
+charges can change. Replay still describes the emitted subset.
+
 ## Hyperpack order search and bin-emptying reports (2026-12-13)
 
 Supply `SearchUncertainty3` in literals for local, tabu, multistart,

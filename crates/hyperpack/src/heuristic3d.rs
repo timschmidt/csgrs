@@ -14,6 +14,7 @@
 use hyperreal::Real;
 
 use crate::heuristic2d::positive;
+use crate::predicate::max_real;
 use crate::{
     AxisBox3, Bin3, FeasibilityStatus, Item3, ItemId, PackResult, PackingVerification3, Placement3,
     verify_packing_3d,
@@ -514,31 +515,12 @@ fn ordered_items<'a>(
         .iter()
         .map(|item| (item, sort_key(item, heuristic)))
         .collect();
-    if ordered
-        .iter()
-        .all(|(_, key)| key.exact_rational_ref().is_some())
-    {
-        ordered.sort_by(|(_, left), (_, right)| {
-            trace.exact_comparisons += 1;
-            compare_desc(left, right).expect("strict rational ordering is total")
-        });
-    } else {
-        for i in 1..ordered.len() {
-            let mut dest = i;
-            while dest > 0 {
-                trace.exact_comparisons += 1;
-                match compare_desc(&ordered[i].1, &ordered[dest - 1].1) {
-                    Some(std::cmp::Ordering::Less) => dest -= 1,
-                    None => {
-                        trace.undecided_orderings += 1;
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-            ordered[dest..=i].rotate_right(1);
-        }
-    }
+    crate::predicate::sort_descending_by(
+        &mut ordered,
+        |(_, key)| key,
+        &mut trace.exact_comparisons,
+        &mut trace.undecided_orderings,
+    );
     ordered
 }
 
@@ -560,18 +542,6 @@ fn sort_key(item: &Item3, heuristic: CuboidHeuristic3) -> Real {
         CuboidHeuristic3::MaximalSpaceDecreasingVolume => item.size.volume(),
         CuboidHeuristic3::GuillotineBestVolumeFit => item.size.volume(),
         CuboidHeuristic3::LaffLargestAreaFitFirst => item.size.x.clone() * item.size.y.clone(),
-    }
-}
-
-/// Use the ordered operand when certified. The identity (a + b + |a − b|)/2 retains the exact maximum on refusal.
-fn max_real(left: &Real, right: &Real) -> Real {
-    match leq(left, right) {
-        Some(true) => right.clone(),
-        Some(false) => left.clone(),
-        None => {
-            ((left + right) + (left - right).abs())
-                * Real::new(hyperreal::Rational::fraction(1, 2).expect("nonzero denominator"))
-        }
     }
 }
 
@@ -855,11 +825,6 @@ fn score_low_xyz(
         && trace
             .compare_scores(left_tertiary, right_tertiary)
             .is_some_and(std::cmp::Ordering::is_lt)
-}
-
-/// Reverse a certified key comparison for decreasing order, preserving refusal.
-fn compare_desc(left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
-    crate::predicate::compare(left, right).map(std::cmp::Ordering::reverse)
 }
 
 /// Accept a closed bound on Less or Equal and propagate an unresolved strict comparison.

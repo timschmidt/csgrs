@@ -101,6 +101,59 @@ pub(crate) fn compare(left: &Real, right: &Real) -> Option<Ordering> {
     hyperlimit::compare_reals(left, right, POLICY).value()
 }
 
+/// Stably order rational keys from largest to smallest. With any symbolic key,
+/// insert past certified smaller neighbors only. A refusal stops that insertion.
+/// The symbolic path can take quadratic comparisons. Both counters accumulate.
+pub(crate) fn sort_descending_by<T>(
+    items: &mut [T],
+    key: impl Fn(&T) -> &Real,
+    comparisons: &mut usize,
+    undecided: &mut usize,
+) {
+    if items
+        .iter()
+        .all(|item| key(item).exact_rational_ref().is_some())
+    {
+        items.sort_by(|left, right| {
+            *comparisons += 1;
+            compare(key(left), key(right))
+                .expect("strict rational ordering is total")
+                .reverse()
+        });
+    } else {
+        for i in 1..items.len() {
+            let mut dest = i;
+            while dest > 0 {
+                *comparisons += 1;
+                match compare(key(&items[i]), key(&items[dest - 1])) {
+                    Some(Ordering::Greater) => dest -= 1,
+                    None => {
+                        *undecided += 1;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            items[dest..=i].rotate_right(1);
+        }
+    }
+}
+
+/// Return the exact larger argument, retaining the absolute-difference formula
+/// when strict comparison cannot select an operand.
+pub(crate) fn max_real(left: &Real, right: &Real) -> Real {
+    match compare(left, right) {
+        Some(Ordering::Less | Ordering::Equal) => right.clone(),
+        Some(Ordering::Greater) => left.clone(),
+        None => half((left + right) + (left - right).abs()),
+    }
+}
+
+/// Scale a symbolic extremum or positive part by the exact rational one half.
+pub(crate) fn half(value: Real) -> Real {
+    value * Real::new(hyperreal::Rational::fraction(1, 2).expect("nonzero denominator"))
+}
+
 /// Returns whether equality is certified by the centralized cascade.
 #[inline]
 pub(crate) fn equal(left: &Real, right: &Real) -> bool {

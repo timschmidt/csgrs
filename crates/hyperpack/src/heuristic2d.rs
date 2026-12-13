@@ -1,9 +1,15 @@
 //! Exact-aware 2D heuristic proposal reports.
 //!
-//! Shelf algorithms such as NFDH/FFDH/BFDH are classical fast rectangular
-//! packing heuristics. `hyperpack` treats them as proposal engines: they may
-//! produce coordinates cheaply, but the result is accepted only after exact
-//! replay. Heuristic combinatorics remain separate from exact predicates.
+//! Shelf rows, skyline edge sites and local free-rectangle partitions propose
+//! fixed-orientation placements of positive exact rectangles on one sheet.
+//! Every engine replays its emitted subset against the source inventory.
+//! Invalid public dimensions or identifiers can fail that replay. A feasible
+//! subset can still leave items unplaced. Inspect the omissions and trace for
+//! strict comparisons that declined during proposal generation.
+//!
+//! Shelf ordering can require quadratic work with symbolic heights. Skyline
+//! tests each generated site against previous placements. These engines have
+//! no total-work limit and provide no certificate of global optimality.
 
 use hyperreal::{Real, RealSign};
 
@@ -43,7 +49,7 @@ pub enum SheetHeuristic2 {
     GuillotineBestLongSideFit,
 }
 
-/// Exact free rectangle emitted by a 2D heuristic trace.
+/// Exact rectangle retained by a proposal. Its interpretation depends on the engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeRect2 {
     /// Exact x origin.
@@ -63,25 +69,92 @@ pub struct PlacementCandidate2 {
     pub placement: SheetPlacement2,
     /// Exact item size used by this fixed-orientation candidate.
     pub size: Rect2,
-    /// Shelf/skyline index that generated the candidate.
+    /// Shelf, skyline point or partition index at the time this candidate was selected.
     pub shelf_index: usize,
 }
 
 /// Trace counters for a 2D heuristic proposal.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SheetHeuristicTrace2 {
     /// Items considered in deterministic heuristic order.
     pub considered_items: usize,
     /// Candidate placements emitted.
     pub emitted_candidates: usize,
-    /// Shelves opened by the proposal.
+    /// Shelf count, largest selected skyline point index plus one, or the partition
+    /// length after the latest accepted placement. Starts at zero in each engine.
     pub opened_shelves: usize,
-    /// Items rejected before replay because no shelf placement fit.
+    /// Items for which the engine emitted no placement.
     pub rejected_items: usize,
-    /// Exact comparisons performed by the proposal stage.
+    /// Comparison charges at instrumented proposal sites. A compound test can short-circuit.
     pub exact_comparisons: usize,
-    /// Candidate positions inspected by the proposal stage.
+    /// Unresolved height comparisons that stopped a shelf insertion.
+    pub undecided_orderings: usize,
+    /// Sheet-size or visited placement tests whose combined constraints remained undecided.
+    /// Includes attempts followed by a certified placement elsewhere.
+    pub undecided_candidate_fits: usize,
+    /// Unresolved strict queries in candidate ranking, including tests at score tie-breaks.
+    pub undecided_score_comparisons: usize,
+    /// Contact-point sites whose full edge-contact sum could not be certified.
+    pub undecided_contact_scores: usize,
+    /// Residual rectangles omitted because their admission remained undecided.
+    pub undecided_free_rects: usize,
+    /// Origins inspected by skyline and partition scans. Shelf scans leave this zero.
     pub candidate_positions: usize,
+}
+
+impl SheetHeuristicTrace2 {
+    /// Count an unresolved combined fit once. Only a certified fit can emit a site.
+    fn certified_fit(&mut self, fit: Option<bool>) -> bool {
+        if fit.is_none() {
+            self.undecided_candidate_fits += 1;
+        }
+        fit == Some(true)
+    }
+
+    /// Test both extents against one bounding rectangle. Either oversize axis rules out a fit.
+    fn size_fits(&mut self, size: &Rect2, width: &Real, height: &Real) -> bool {
+        self.exact_comparisons += 2;
+        self.certified_fit(crate::predicate::decide_all!(
+            leq(&size.x, width),
+            leq(&size.y, height)
+        ))
+    }
+
+    /// An unresolved comparison keeps the incumbent ranking.
+    fn score_test(&mut self, test: Option<bool>) -> bool {
+        if test.is_none() {
+            self.undecided_score_comparisons += 1;
+        }
+        test == Some(true)
+    }
+
+    /// Keep a residual only after its extent conditions are certified.
+    fn keep_residual(&mut self, decision: Option<bool>) -> bool {
+        if decision.is_none() {
+            self.undecided_free_rects += 1;
+        }
+        decision == Some(true)
+    }
+}
+
+/// Retain the order of all omissions and the subset affected by fit uncertainty.
+#[derive(Default)]
+struct Rejections2 {
+    /// Items skipped during the proposal.
+    ids: Vec<ItemId>,
+    /// Skipped items whose fit counter advanced during their scan.
+    undecided: Vec<ItemId>,
+}
+
+impl Rejections2 {
+    /// Record one omitted item using the fit count saved before its first test.
+    fn record(&mut self, item: &SheetItem2, before: usize, trace: &mut SheetHeuristicTrace2) {
+        trace.rejected_items += 1;
+        self.ids.push(item.id.clone());
+        if trace.undecided_candidate_fits > before {
+            self.undecided.push(item.id.clone());
+        }
+    }
 }
 
 /// Full proposal plus exact replay report for a 2D heuristic.
@@ -91,20 +164,57 @@ pub struct SheetHeuristicReport2 {
     pub heuristic: SheetHeuristic2,
     /// Candidate placements proposed before replay.
     pub candidates: Vec<PlacementCandidate2>,
-    /// Free rectangles left by shelf rows and unstarted sheet space.
+    /// Shelf row tails and unused upper strip, or the current partition for MaxRects
+    /// and guillotine. Skyline entries record right and top strips at placement time
+    /// and can overlap occupied space in the final layout.
     pub free_rects: Vec<FreeRect2>,
     /// Trace counters.
     pub trace: SheetHeuristicTrace2,
-    /// Exact replay of the emitted placements.
+    /// Replay of the emitted subset, with inventory-wide counts of placed and unplaced items.
     pub replay: SheetVerification2,
     /// Item ids rejected by the proposal stage.
     pub rejected: Vec<ItemId>,
+    /// Rejected items with an undecided sheet-size or visited placement test.
+    pub undecided_fit_items: Vec<ItemId>,
+}
+
+/// Verify selected placements and preserve each omission alongside the subset's replay.
+fn replay_proposal(
+    bin: &SheetBin2,
+    items: &[SheetItem2],
+    heuristic: SheetHeuristic2,
+    candidates: Vec<PlacementCandidate2>,
+    free_rects: Vec<FreeRect2>,
+    trace: SheetHeuristicTrace2,
+    rejected: Rejections2,
+) -> PackResult<SheetHeuristicReport2> {
+    let placements = candidates
+        .iter()
+        .map(|candidate| candidate.placement.clone())
+        .collect::<Vec<_>>();
+    let mut replay = verify_packing_2d(bin, items, &placements)?;
+    if !rejected.ids.is_empty() && replay.status == FeasibilityStatus::Feasible {
+        replay
+            .facts
+            .push("proposal rejected at least one item before replay".into());
+    }
+
+    Ok(SheetHeuristicReport2 {
+        heuristic,
+        candidates,
+        free_rects,
+        trace,
+        replay,
+        rejected: rejected.ids,
+        undecided_fit_items: rejected.undecided,
+    })
 }
 
 /// Proposes a fixed-orientation 2D layout with next-fit decreasing-height shelves.
 ///
-/// Items are sorted by non-increasing exact height when the comparison can be
-/// certified; uncertified ties retain source order. The heuristic only emits a
+/// Rational heights sort stably in decreasing order. With symbolic heights an item
+/// moves left only across a certified smaller predecessor. An unresolved comparison
+/// stops that insertion and increments the trace. The heuristic only emits a
 /// proposal. Consumers should inspect [`SheetHeuristicReport2::replay`] before
 /// treating placements as feasible.
 pub fn shelf_next_fit_decreasing_height_2d(
@@ -116,9 +226,9 @@ pub fn shelf_next_fit_decreasing_height_2d(
 
 /// Proposes a fixed-orientation 2D layout with first-fit decreasing-height shelves.
 ///
-/// Each item is placed into the first existing shelf with enough certified
-/// remaining width, opening a new shelf only when no previous shelf can accept
-/// it. The resulting proposal is still replayed exactly before use.
+/// After the same height ordering as [`shelf_next_fit_decreasing_height_2d`],
+/// choose the first shelf with certified width and height for the item. Try
+/// a new row when no visited shelf has a certified fit. Replay checks the emitted subset.
 pub fn shelf_first_fit_decreasing_height_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
@@ -128,7 +238,8 @@ pub fn shelf_first_fit_decreasing_height_2d(
 
 /// Proposes a fixed-orientation 2D layout with best-fit decreasing-height shelves.
 ///
-/// Among shelves that can accept an item, this chooses the shelf with least
+/// After the same height ordering as [`shelf_next_fit_decreasing_height_2d`],
+/// compare the shelves that can accept an item and choose the least
 /// certified remaining width after placement. Uncertified best-fit comparisons
 /// keep deterministic first-seen order.
 pub fn shelf_best_fit_decreasing_height_2d(
@@ -150,23 +261,16 @@ pub fn skyline_bottom_left_2d(
 ) -> PackResult<SheetHeuristicReport2> {
     let mut trace = SheetHeuristicTrace2 {
         considered_items: items.len(),
-        emitted_candidates: 0,
-        opened_shelves: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_positions: 0,
+        ..Default::default()
     };
     let mut candidates = Vec::<PlacementCandidate2>::new();
-    let mut rejected = Vec::new();
+    let mut rejected = Rejections2::default();
     let mut free_rects = Vec::new();
 
     for item in items {
-        trace.exact_comparisons += 2;
-        if !leq(&item.size.x, &bin.size.x).unwrap_or(false)
-            || !leq(&item.size.y, &bin.size.y).unwrap_or(false)
-        {
-            rejected.push(item.id.clone());
-            trace.rejected_items += 1;
+        let before = trace.undecided_candidate_fits;
+        if !trace.size_fits(&item.size, &bin.size.x, &bin.size.y) {
+            rejected.record(item, before, &mut trace);
             continue;
         }
 
@@ -183,9 +287,10 @@ pub fn skyline_bottom_left_2d(
                 None => best = Some((x, y, point_index)),
                 Some((best_x, best_y, _)) => {
                     trace.exact_comparisons += 1;
-                    let lower_y = lt(&y, best_y).unwrap_or(false);
+                    let lower_y = trace.score_test(lt(&y, best_y));
                     trace.exact_comparisons += 1;
-                    let same_y_lower_x = exact_eq(&y, best_y) && lt(&x, best_x).unwrap_or(false);
+                    let same_y_lower_x =
+                        trace.score_test(exact_eq(&y, best_y)) && trace.score_test(lt(&x, best_x));
                     if lower_y || same_y_lower_x {
                         best = Some((x, y, point_index));
                     }
@@ -206,34 +311,23 @@ pub fn skyline_bottom_left_2d(
                 });
                 trace.emitted_candidates += 1;
                 trace.opened_shelves = trace.opened_shelves.max(point_index + 1);
-                push_skyline_residuals(&mut free_rects, bin, item, &x, &y);
+                push_skyline_residuals(&mut free_rects, bin, item, &x, &y, &mut trace);
             }
             None => {
-                rejected.push(item.id.clone());
-                trace.rejected_items += 1;
+                rejected.record(item, before, &mut trace);
             }
         }
     }
 
-    let placements = candidates
-        .iter()
-        .map(|candidate| candidate.placement.clone())
-        .collect::<Vec<_>>();
-    let mut replay = verify_packing_2d(bin, items, &placements)?;
-    if !rejected.is_empty() && replay.status == FeasibilityStatus::Feasible {
-        replay
-            .facts
-            .push("proposal rejected at least one item before replay".into());
-    }
-
-    Ok(SheetHeuristicReport2 {
-        heuristic: SheetHeuristic2::SkylineBottomLeft,
+    replay_proposal(
+        bin,
+        items,
+        SheetHeuristic2::SkylineBottomLeft,
         candidates,
         free_rects,
         trace,
-        replay,
         rejected,
-    })
+    )
 }
 
 /// Proposes a fixed-orientation 2D layout with minimum-waste skyline candidates.
@@ -250,23 +344,16 @@ pub fn skyline_minimum_waste_2d(
 ) -> PackResult<SheetHeuristicReport2> {
     let mut trace = SheetHeuristicTrace2 {
         considered_items: items.len(),
-        emitted_candidates: 0,
-        opened_shelves: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_positions: 0,
+        ..Default::default()
     };
     let mut candidates = Vec::<PlacementCandidate2>::new();
-    let mut rejected = Vec::new();
+    let mut rejected = Rejections2::default();
     let mut free_rects = Vec::new();
 
     for item in items {
-        trace.exact_comparisons += 2;
-        if !leq(&item.size.x, &bin.size.x).unwrap_or(false)
-            || !leq(&item.size.y, &bin.size.y).unwrap_or(false)
-        {
-            rejected.push(item.id.clone());
-            trace.rejected_items += 1;
+        let before = trace.undecided_candidate_fits;
+        if !trace.size_fits(&item.size, &bin.size.x, &bin.size.y) {
+            rejected.record(item, before, &mut trace);
             continue;
         }
 
@@ -290,9 +377,9 @@ pub fn skyline_minimum_waste_2d(
                 None => best = Some(choice),
                 Some(current) => {
                     trace.exact_comparisons += 1;
-                    let lower_waste = lt(&choice.waste, &current.waste).unwrap_or(false);
+                    let lower_waste = trace.score_test(lt(&choice.waste, &current.waste));
                     trace.exact_comparisons += 1;
-                    let same_waste = exact_eq(&choice.waste, &current.waste);
+                    let same_waste = trace.score_test(exact_eq(&choice.waste, &current.waste));
                     if lower_waste
                         || (same_waste && skyline_bottom_left_better(&choice, current, &mut trace))
                     {
@@ -315,34 +402,30 @@ pub fn skyline_minimum_waste_2d(
                 });
                 trace.emitted_candidates += 1;
                 trace.opened_shelves = trace.opened_shelves.max(choice.point_index + 1);
-                push_skyline_residuals(&mut free_rects, bin, item, &choice.x, &choice.y);
+                push_skyline_residuals(
+                    &mut free_rects,
+                    bin,
+                    item,
+                    &choice.x,
+                    &choice.y,
+                    &mut trace,
+                );
             }
             None => {
-                rejected.push(item.id.clone());
-                trace.rejected_items += 1;
+                rejected.record(item, before, &mut trace);
             }
         }
     }
 
-    let placements = candidates
-        .iter()
-        .map(|candidate| candidate.placement.clone())
-        .collect::<Vec<_>>();
-    let mut replay = verify_packing_2d(bin, items, &placements)?;
-    if !rejected.is_empty() && replay.status == FeasibilityStatus::Feasible {
-        replay
-            .facts
-            .push("proposal rejected at least one item before replay".into());
-    }
-
-    Ok(SheetHeuristicReport2 {
-        heuristic: SheetHeuristic2::SkylineMinimumWaste,
+    replay_proposal(
+        bin,
+        items,
+        SheetHeuristic2::SkylineMinimumWaste,
         candidates,
         free_rects,
         trace,
-        replay,
         rejected,
-    })
+    )
 }
 
 /// Proposes a fixed-orientation 2D layout with a MaxRects best-short-side-fit scan.
@@ -398,7 +481,8 @@ pub fn maxrects_bottom_left_2d(
 ///
 /// Maximizes exact edge contact against the bin boundary and already placed
 /// rectangles, then uses exact short/long-side residuals as deterministic
-/// tie-breakers. The contact score is proposal evidence; exact replay decides
+/// tie-breakers, then lower `y`. An unresolved contact sum keeps the incumbent
+/// and qualifies the trace. The contact score is proposal evidence; exact replay decides
 /// whether the emitted placement set is accepted.
 pub fn maxrects_contact_point_2d(
     bin: &SheetBin2,
@@ -448,6 +532,8 @@ pub fn guillotine_best_long_side_fit_2d(
     guillotine_2d(bin, items, SheetHeuristic2::GuillotineBestLongSideFit)
 }
 
+/// Scan source items against the current disjoint partition. Split only the selected cell.
+/// A placement spanning several cells can be missed even when it fits the sheet.
 fn maxrects_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
@@ -455,11 +541,7 @@ fn maxrects_2d(
 ) -> PackResult<SheetHeuristicReport2> {
     let mut trace = SheetHeuristicTrace2 {
         considered_items: items.len(),
-        emitted_candidates: 0,
-        opened_shelves: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_positions: 0,
+        ..Default::default()
     };
     let mut free_rects = vec![FreeRect2 {
         x: Real::zero(),
@@ -468,25 +550,19 @@ fn maxrects_2d(
         height: bin.size.y.clone(),
     }];
     let mut candidates = Vec::new();
-    let mut rejected = Vec::new();
+    let mut rejected = Rejections2::default();
 
     for item in items {
-        trace.exact_comparisons += 2;
-        if !leq(&item.size.x, &bin.size.x).unwrap_or(false)
-            || !leq(&item.size.y, &bin.size.y).unwrap_or(false)
-        {
-            rejected.push(item.id.clone());
-            trace.rejected_items += 1;
+        let before = trace.undecided_candidate_fits;
+        if !trace.size_fits(&item.size, &bin.size.x, &bin.size.y) {
+            rejected.record(item, before, &mut trace);
             continue;
         }
 
         let mut best = None::<MaxRectsChoice2>;
         for (free_index, free) in free_rects.iter().enumerate() {
             trace.candidate_positions += 1;
-            trace.exact_comparisons += 2;
-            if !leq(&item.size.x, &free.width).unwrap_or(false)
-                || !leq(&item.size.y, &free.height).unwrap_or(false)
-            {
+            if !trace.size_fits(&item.size, &free.width, &free.height) {
                 continue;
             }
             let width_left = free.width.clone() - item.size.x.clone();
@@ -494,7 +570,15 @@ fn maxrects_2d(
             let short_side = min_exact(&width_left, &height_left, &mut trace);
             let long_side = max_exact(&width_left, &height_left, &mut trace);
             let area_fit = free.width.clone() * free.height.clone() - item.size.area();
-            let contact_score = maxrects_contact_score(bin, item, free, &candidates, &mut trace);
+            let contact_score = if heuristic == SheetHeuristic2::MaxRectsContactPoint {
+                let score = maxrects_contact_score(bin, item, free, &candidates, &mut trace);
+                if score.is_none() {
+                    trace.undecided_contact_scores += 1;
+                }
+                score
+            } else {
+                None
+            };
             let choice = MaxRectsChoice2 {
                 free_index,
                 x: free.x.clone(),
@@ -529,37 +613,22 @@ fn maxrects_2d(
                     shelf_index: choice.free_index,
                 });
                 trace.emitted_candidates += 1;
-                split_maxrects_free_rect(&mut free_rects, &used, item, &choice);
+                split_maxrects_free_rect(&mut free_rects, &used, item, &choice, &mut trace);
                 trace.opened_shelves = free_rects.len();
             }
             None => {
-                rejected.push(item.id.clone());
-                trace.rejected_items += 1;
+                rejected.record(item, before, &mut trace);
             }
         }
     }
 
-    let placements = candidates
-        .iter()
-        .map(|candidate| candidate.placement.clone())
-        .collect::<Vec<_>>();
-    let mut replay = verify_packing_2d(bin, items, &placements)?;
-    if !rejected.is_empty() && replay.status == FeasibilityStatus::Feasible {
-        replay
-            .facts
-            .push("proposal rejected at least one item before replay".into());
-    }
-
-    Ok(SheetHeuristicReport2 {
-        heuristic,
-        candidates,
-        free_rects,
-        trace,
-        replay,
-        rejected,
-    })
+    replay_proposal(
+        bin, items, heuristic, candidates, free_rects, trace, rejected,
+    )
 }
 
+/// Place each source item at a certified cell origin, then make a horizontal full-cell cut
+/// and a vertical cut through the lower strip. Unplaced items leave the partition intact.
 fn guillotine_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
@@ -567,11 +636,7 @@ fn guillotine_2d(
 ) -> PackResult<SheetHeuristicReport2> {
     let mut trace = SheetHeuristicTrace2 {
         considered_items: items.len(),
-        emitted_candidates: 0,
-        opened_shelves: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_positions: 0,
+        ..Default::default()
     };
     let mut free_rects = vec![FreeRect2 {
         x: Real::zero(),
@@ -580,16 +645,14 @@ fn guillotine_2d(
         height: bin.size.y.clone(),
     }];
     let mut candidates = Vec::new();
-    let mut rejected = Vec::new();
+    let mut rejected = Rejections2::default();
 
     for item in items {
+        let before = trace.undecided_candidate_fits;
         let mut best = None::<GuillotineChoice2>;
         for (free_index, free) in free_rects.iter().enumerate() {
             trace.candidate_positions += 1;
-            trace.exact_comparisons += 2;
-            if !leq(&item.size.x, &free.width).unwrap_or(false)
-                || !leq(&item.size.y, &free.height).unwrap_or(false)
-            {
+            if !trace.size_fits(&item.size, &free.width, &free.height) {
                 continue;
             }
             let area_waste = free.width.clone() * free.height.clone() - item.size.area();
@@ -634,37 +697,22 @@ fn guillotine_2d(
                     shelf_index: choice.free_index,
                 });
                 trace.emitted_candidates += 1;
-                split_guillotine_free_rect(&mut free_rects, &used, item, &choice);
+                split_guillotine_free_rect(&mut free_rects, &used, item, &choice, &mut trace);
                 trace.opened_shelves = free_rects.len();
             }
             None => {
-                rejected.push(item.id.clone());
-                trace.rejected_items += 1;
+                rejected.record(item, before, &mut trace);
             }
         }
     }
 
-    let placements = candidates
-        .iter()
-        .map(|candidate| candidate.placement.clone())
-        .collect::<Vec<_>>();
-    let mut replay = verify_packing_2d(bin, items, &placements)?;
-    if !rejected.is_empty() && replay.status == FeasibilityStatus::Feasible {
-        replay
-            .facts
-            .push("proposal rejected at least one item before replay".into());
-    }
-
-    Ok(SheetHeuristicReport2 {
-        heuristic,
-        candidates,
-        free_rects,
-        trace,
-        replay,
-        rejected,
-    })
+    replay_proposal(
+        bin, items, heuristic, candidates, free_rects, trace, rejected,
+    )
 }
 
+/// Visit items in stable decreasing-height proposal order, reusing eligible rows or
+/// opening one above the preceding rows. Replay propagates inventory validation errors.
 fn shelf_decreasing_height_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
@@ -672,33 +720,25 @@ fn shelf_decreasing_height_2d(
 ) -> PackResult<SheetHeuristicReport2> {
     let mut trace = SheetHeuristicTrace2 {
         considered_items: items.len(),
-        emitted_candidates: 0,
-        opened_shelves: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_positions: 0,
+        ..Default::default()
     };
-    let mut ordered = items.iter().enumerate().collect::<Vec<_>>();
-    ordered.sort_by(|(left_index, left), (right_index, right)| {
-        trace.exact_comparisons += 1;
-        match compare_desc(&left.size.y, &right.size.y) {
-            Some(ordering) => ordering.then_with(|| left_index.cmp(right_index)),
-            None => left_index.cmp(right_index),
-        }
-    });
+    let mut ordered: Vec<_> = items.iter().collect();
+    crate::predicate::sort_descending_by(
+        &mut ordered,
+        |item| &item.size.y,
+        &mut trace.exact_comparisons,
+        &mut trace.undecided_orderings,
+    );
 
     let mut shelves = Vec::<ShelfState2>::new();
     let mut candidates = Vec::new();
-    let mut rejected = Vec::new();
+    let mut rejected = Rejections2::default();
     let mut next_shelf_y = Real::zero();
 
-    for (_, item) in ordered {
-        trace.exact_comparisons += 2;
-        if !leq(&item.size.x, &bin.size.x).unwrap_or(false)
-            || !leq(&item.size.y, &bin.size.y).unwrap_or(false)
-        {
-            rejected.push(item.id.clone());
-            trace.rejected_items += 1;
+    for item in ordered {
+        let before = trace.undecided_candidate_fits;
+        if !trace.size_fits(&item.size, &bin.size.x, &bin.size.y) {
+            rejected.record(item, before, &mut trace);
             continue;
         }
 
@@ -707,10 +747,11 @@ fn shelf_decreasing_height_2d(
             Some(index) => index,
             None => {
                 trace.exact_comparisons += 1;
-                if !leq(&(next_shelf_y.clone() + item.size.y.clone()), &bin.size.y).unwrap_or(false)
-                {
-                    rejected.push(item.id.clone());
-                    trace.rejected_items += 1;
+                if !trace.certified_fit(leq(
+                    &(next_shelf_y.clone() + item.size.y.clone()),
+                    &bin.size.y,
+                )) {
+                    rejected.record(item, before, &mut trace);
                     continue;
                 }
                 let index = shelves.len();
@@ -727,14 +768,11 @@ fn shelf_decreasing_height_2d(
         };
 
         trace.exact_comparisons += 1;
-        if !leq(
+        if !trace.certified_fit(leq(
             &(shelves[selected].cursor_x.clone() + item.size.x.clone()),
             &bin.size.x,
-        )
-        .unwrap_or(false)
-        {
-            rejected.push(item.id.clone());
-            trace.rejected_items += 1;
+        )) {
+            rejected.record(item, before, &mut trace);
             continue;
         }
 
@@ -759,13 +797,14 @@ fn shelf_decreasing_height_2d(
             &shelf.y,
             &bin.size.x,
             &shelf.height,
+            &mut trace,
         );
     }
     trace.exact_comparisons += 1;
-    if leq(&next_shelf_y, &bin.size.y).unwrap_or(false) {
+    if trace.keep_residual(leq(&next_shelf_y, &bin.size.y)) {
         let remaining_height = bin.size.y.clone() - next_shelf_y.clone();
         trace.exact_comparisons += 1;
-        if positive(&remaining_height).unwrap_or(false) {
+        if trace.keep_residual(positive(&remaining_height)) {
             free_rects.push(FreeRect2 {
                 x: Real::zero(),
                 y: next_shelf_y,
@@ -775,28 +814,13 @@ fn shelf_decreasing_height_2d(
         }
     }
 
-    let placements = candidates
-        .iter()
-        .map(|candidate| candidate.placement.clone())
-        .collect::<Vec<_>>();
-    let replay = verify_packing_2d(bin, items, &placements)?;
-    let mut replay = replay;
-    if !rejected.is_empty() && replay.status == FeasibilityStatus::Feasible {
-        replay
-            .facts
-            .push("proposal rejected at least one item before replay".into());
-    }
-
-    Ok(SheetHeuristicReport2 {
-        heuristic,
-        candidates,
-        free_rects,
-        trace,
-        replay,
-        rejected,
-    })
+    replay_proposal(
+        bin, items, heuristic, candidates, free_rects, trace, rejected,
+    )
 }
 
+/// Start at the origin and append the lower-right and upper-left vertex of each
+/// preceding placement in emission order. Repeated coordinates keep separate indices.
 fn skyline_candidate_points(candidates: &[PlacementCandidate2]) -> Vec<(Real, Real)> {
     let mut points = vec![(Real::zero(), Real::zero())];
     for candidate in candidates {
@@ -812,6 +836,8 @@ fn skyline_candidate_points(candidates: &[PlacementCandidate2]) -> Vec<(Real, Re
     points
 }
 
+/// Require closed sheet containment and interior separation from every placement.
+/// A proved conflict settles the site even after an earlier undecided constraint.
 fn candidate_fits(
     bin: &SheetBin2,
     item: &SheetItem2,
@@ -821,40 +847,47 @@ fn candidate_fits(
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 4;
-    if !nonnegative(x).unwrap_or(false)
-        || !nonnegative(y).unwrap_or(false)
-        || !leq(&(x.clone() + item.size.x.clone()), &bin.size.x).unwrap_or(false)
-        || !leq(&(y.clone() + item.size.y.clone()), &bin.size.y).unwrap_or(false)
-    {
-        return false;
-    }
+    let mut fit = crate::predicate::decide_all!(
+        nonnegative(x),
+        nonnegative(y),
+        leq(&(x.clone() + item.size.x.clone()), &bin.size.x),
+        leq(&(y.clone() + item.size.y.clone()), &bin.size.y),
+    );
     for candidate in candidates {
-        trace.exact_comparisons += 4;
-        if !rects_disjoint(
-            x,
-            y,
-            &item.size,
-            &candidate.placement.x,
-            &candidate.placement.y,
-            &candidate.size,
-        )
-        .unwrap_or(false)
-        {
-            return false;
+        if fit == Some(false) {
+            break;
         }
+        trace.exact_comparisons += 4;
+        fit = crate::predicate::decide_all!(
+            fit,
+            rects_disjoint(
+                x,
+                y,
+                &item.size,
+                &candidate.placement.x,
+                &candidate.placement.y,
+                &candidate.size,
+            )
+        );
     }
-    true
+    trace.certified_fit(fit)
 }
 
+/// Append the right and upper strips at a chosen origin when each has proved positive
+/// extent. Subsequent skyline placements can occupy these historical strips.
 fn push_skyline_residuals(
     free_rects: &mut Vec<FreeRect2>,
     bin: &SheetBin2,
     item: &SheetItem2,
     x: &Real,
     y: &Real,
+    trace: &mut SheetHeuristicTrace2,
 ) {
     let right_width = bin.size.x.clone() - (x.clone() + item.size.x.clone());
-    if positive(&right_width).unwrap_or(false) && positive(&item.size.y).unwrap_or(false) {
+    if trace.keep_residual(crate::predicate::decide_all!(
+        positive(&right_width),
+        positive(&item.size.y)
+    )) {
         free_rects.push(FreeRect2 {
             x: x.clone() + item.size.x.clone(),
             y: y.clone(),
@@ -863,7 +896,10 @@ fn push_skyline_residuals(
         });
     }
     let top_height = bin.size.y.clone() - (y.clone() + item.size.y.clone());
-    if positive(&top_height).unwrap_or(false) && positive(&item.size.x).unwrap_or(false) {
+    if trace.keep_residual(crate::predicate::decide_all!(
+        positive(&top_height),
+        positive(&item.size.x)
+    )) {
         free_rects.push(FreeRect2 {
             x: x.clone(),
             y: y.clone() + item.size.y.clone(),
@@ -873,37 +909,60 @@ fn push_skyline_residuals(
     }
 }
 
+/// Certified skyline site with the quantities needed for waste and bottom-left ranking.
 #[derive(Clone, Debug, PartialEq)]
 struct SkylineWasteChoice2 {
+    /// Left coordinate at the inspected edge event.
     x: Real,
+    /// Bottom coordinate at the inspected edge event.
     y: Real,
+    /// Position in the origin and vertex sequence for this item.
     point_index: usize,
+    /// Origin-anchored bounding area less the item area.
     waste: Real,
 }
 
+/// Fitting partition cell and its exact residual and ranking data.
 #[derive(Clone, Debug, PartialEq)]
 struct MaxRectsChoice2 {
+    /// Index before removing the selected cell.
     free_index: usize,
+    /// Left edge of the selected cell.
     x: Real,
+    /// Bottom edge of the selected cell.
     y: Real,
+    /// Cell width less item width for the right strip.
     width_left: Real,
+    /// Cell height less item height for the upper strip.
     height_left: Real,
+    /// Exact minimum of the two remaining extents.
     short_side: Real,
+    /// Exact maximum of the two remaining extents.
     long_side: Real,
+    /// Cell area less item area.
     area_fit: Real,
-    contact_score: Real,
+    /// Full edge-contact sum for a decided contact-point scan. Other rules leave it absent.
+    contact_score: Option<Real>,
 }
 
+/// Candidate lower-left cut in a fitting partition cell.
 #[derive(Clone, Debug, PartialEq)]
 struct GuillotineChoice2 {
+    /// Index used to remove the chosen cell before splitting it.
     free_index: usize,
+    /// Left edge of the cut cell.
     x: Real,
+    /// Bottom edge of the cut cell.
     y: Real,
+    /// Cell area less item area before either cut.
     area_waste: Real,
+    /// Smaller of the two remaining extents.
     short_side: Real,
+    /// Larger of the two remaining extents.
     long_side: Real,
 }
 
+/// Prefer a certified improvement in the two scores chosen by the cutting rule.
 fn guillotine_choice_better(
     choice: &GuillotineChoice2,
     current: &GuillotineChoice2,
@@ -936,6 +995,8 @@ fn guillotine_choice_better(
     }
 }
 
+/// Compare admitted partition sites under the requested scoring rule. A missing
+/// contact total leaves the incumbent in place even when a later tie-break is known.
 fn maxrects_choice_better(
     choice: &MaxRectsChoice2,
     current: &MaxRectsChoice2,
@@ -968,18 +1029,24 @@ fn maxrects_choice_better(
             score_pair_better(&choice.y, &current.y, &choice.x, &current.x, trace)
         }
         SheetHeuristic2::MaxRectsContactPoint => {
+            let (Some(contact), Some(incumbent)) = (&choice.contact_score, &current.contact_score)
+            else {
+                return false;
+            };
             score_pair_greater_then_less(
-                &choice.contact_score,
-                &current.contact_score,
+                contact,
+                incumbent,
                 &choice.short_side,
                 &current.short_side,
                 trace,
-            ) || score_triple_contact_tie_better(choice, current, trace)
+            ) || score_triple_contact_tie_better(choice, current, contact, incumbent, trace)
         }
         _ => false,
     }
 }
 
+/// Minimize the primary scalar, using the secondary only on certified equality.
+/// The trace also observes the secondary comparison when the primary decides.
 fn score_pair_better(
     left_primary: &Real,
     right_primary: &Real,
@@ -988,14 +1055,15 @@ fn score_pair_better(
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 1;
-    let better_primary = lt(left_primary, right_primary).unwrap_or(false);
+    let better_primary = trace.score_test(lt(left_primary, right_primary));
     trace.exact_comparisons += 1;
-    let same_primary = exact_eq(left_primary, right_primary);
+    let same_primary = trace.score_test(exact_eq(left_primary, right_primary));
     trace.exact_comparisons += 1;
-    let better_secondary = lt(left_secondary, right_secondary).unwrap_or(false);
+    let better_secondary = trace.score_test(lt(left_secondary, right_secondary));
     better_primary || (same_primary && better_secondary)
 }
 
+/// Maximize total contact, minimizing the short residual on a certified tie.
 fn score_pair_greater_then_less(
     left_primary: &Real,
     right_primary: &Real,
@@ -1004,22 +1072,25 @@ fn score_pair_greater_then_less(
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 1;
-    let better_primary = gt(left_primary, right_primary).unwrap_or(false);
+    let better_primary = trace.score_test(gt(left_primary, right_primary));
     trace.exact_comparisons += 1;
-    let same_primary = exact_eq(left_primary, right_primary);
+    let same_primary = trace.score_test(exact_eq(left_primary, right_primary));
     trace.exact_comparisons += 1;
-    let better_secondary = lt(left_secondary, right_secondary).unwrap_or(false);
+    let better_secondary = trace.score_test(lt(left_secondary, right_secondary));
     better_primary || (same_primary && better_secondary)
 }
 
+/// After equal contact and equal short residual, minimize long residual then origin height.
 fn score_triple_contact_tie_better(
     choice: &MaxRectsChoice2,
     current: &MaxRectsChoice2,
+    contact: &Real,
+    incumbent: &Real,
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 2;
-    exact_eq(&choice.contact_score, &current.contact_score)
-        && exact_eq(&choice.short_side, &current.short_side)
+    trace.score_test(exact_eq(contact, incumbent))
+        && trace.score_test(exact_eq(&choice.short_side, &current.short_side))
         && score_pair_better(
             &choice.long_side,
             &current.long_side,
@@ -1029,13 +1100,15 @@ fn score_triple_contact_tie_better(
         )
 }
 
+/// Sum boundary edge lengths and tangential overlaps at aligned edges. An undecided
+/// alignment can leave the contact total unavailable, independently of site feasibility.
 fn maxrects_contact_score(
     bin: &SheetBin2,
     item: &SheetItem2,
     free: &FreeRect2,
     candidates: &[PlacementCandidate2],
     trace: &mut SheetHeuristicTrace2,
-) -> Real {
+) -> Option<Real> {
     let x0 = free.x.clone();
     let y0 = free.y.clone();
     let x1 = x0.clone() + item.size.x.clone();
@@ -1043,16 +1116,16 @@ fn maxrects_contact_score(
     let mut score = Real::zero();
 
     trace.exact_comparisons += 4;
-    if exact_eq_zero(&x0) {
+    if exact_eq_zero(&x0)? {
         score += item.size.y.clone();
     }
-    if exact_eq_zero(&y0) {
+    if exact_eq_zero(&y0)? {
         score += item.size.x.clone();
     }
-    if exact_eq(&x1, &bin.size.x) {
+    if exact_eq(&x1, &bin.size.x)? {
         score += item.size.y.clone();
     }
-    if exact_eq(&y1, &bin.size.y) {
+    if exact_eq(&y1, &bin.size.y)? {
         score += item.size.x.clone();
     }
 
@@ -1063,18 +1136,40 @@ fn maxrects_contact_score(
         let placed_y1 = placed_y0.clone() + candidate.size.y.clone();
 
         trace.exact_comparisons += 2;
-        if exact_eq(&x1, &placed_x0) || exact_eq(&placed_x1, &x0) {
-            score += exact_interval_overlap_length(&y0, &y1, &placed_y0, &placed_y1, trace);
-        }
+        add_edge_contact(
+            &mut score,
+            crate::predicate::decide_any!(exact_eq(&x1, &placed_x0), exact_eq(&placed_x1, &x0)),
+            || exact_interval_overlap_length(&y0, &y1, &placed_y0, &placed_y1, trace),
+        )?;
         trace.exact_comparisons += 2;
-        if exact_eq(&y1, &placed_y0) || exact_eq(&placed_y1, &y0) {
-            score += exact_interval_overlap_length(&x0, &x1, &placed_x0, &placed_x1, trace);
-        }
+        add_edge_contact(
+            &mut score,
+            crate::predicate::decide_any!(exact_eq(&y1, &placed_y0), exact_eq(&placed_y1, &y0)),
+            || exact_interval_overlap_length(&x0, &x1, &placed_x0, &placed_x1, trace),
+        )?;
     }
 
-    score
+    Some(score)
 }
 
+/// Aligned edges contribute their projected overlap. Zero overlap settles the
+/// contribution even if collinearity is undecided. Separated edges skip the projection.
+fn add_edge_contact(
+    score: &mut Real,
+    aligned: Option<bool>,
+    overlap: impl FnOnce() -> Real,
+) -> Option<()> {
+    match aligned {
+        Some(true) => *score += overlap(),
+        Some(false) => {}
+        None if exact_eq_zero(&overlap()) == Some(true) => {}
+        None => return None,
+    }
+    Some(())
+}
+
+/// Evaluate max(0, min(ends) − max(starts)) for ordered closed intervals.
+/// An unresolved endpoint comparison retains an exact absolute-value expression.
 fn exact_interval_overlap_length(
     left_start: &Real,
     left_end: &Real,
@@ -1086,20 +1181,26 @@ fn exact_interval_overlap_length(
     let end = min_exact(left_end, right_end, trace);
     let length = end - start;
     trace.exact_comparisons += 1;
-    if positive(&length).unwrap_or(false) {
-        length
-    } else {
-        Real::zero()
+    match positive(&length) {
+        Some(true) => length,
+        Some(false) => Real::zero(),
+        None => crate::predicate::half(&length + length.abs()),
     }
 }
 
+/// Retain the full-height strip to the right and item-width strip above.
+/// Emit each only for certified positive dimensions.
 fn split_maxrects_free_rect(
     free_rects: &mut Vec<FreeRect2>,
     used: &FreeRect2,
     item: &SheetItem2,
     choice: &MaxRectsChoice2,
+    trace: &mut SheetHeuristicTrace2,
 ) {
-    if positive(&choice.width_left).unwrap_or(false) && positive(&used.height).unwrap_or(false) {
+    if trace.keep_residual(crate::predicate::decide_all!(
+        positive(&choice.width_left),
+        positive(&used.height)
+    )) {
         free_rects.push(FreeRect2 {
             x: choice.x.clone() + item.size.x.clone(),
             y: choice.y.clone(),
@@ -1107,7 +1208,10 @@ fn split_maxrects_free_rect(
             height: used.height.clone(),
         });
     }
-    if positive(&choice.height_left).unwrap_or(false) && positive(&item.size.x).unwrap_or(false) {
+    if trace.keep_residual(crate::predicate::decide_all!(
+        positive(&choice.height_left),
+        positive(&item.size.x)
+    )) {
         free_rects.push(FreeRect2 {
             x: choice.x.clone(),
             y: choice.y.clone() + item.size.y.clone(),
@@ -1117,15 +1221,17 @@ fn split_maxrects_free_rect(
     }
 }
 
+/// Retain the item-height strip to the right and full-width strip above the cut.
 fn split_guillotine_free_rect(
     free_rects: &mut Vec<FreeRect2>,
     used: &FreeRect2,
     item: &SheetItem2,
     choice: &GuillotineChoice2,
+    trace: &mut SheetHeuristicTrace2,
 ) {
     let width_left = used.width.clone() - item.size.x.clone();
     let height_left = used.height.clone() - item.size.y.clone();
-    if positive(&width_left).unwrap_or(false) {
+    if trace.keep_residual(positive(&width_left)) {
         free_rects.push(FreeRect2 {
             x: choice.x.clone() + item.size.x.clone(),
             y: choice.y.clone(),
@@ -1133,7 +1239,7 @@ fn split_guillotine_free_rect(
             height: item.size.y.clone(),
         });
     }
-    if positive(&height_left).unwrap_or(false) {
+    if trace.keep_residual(positive(&height_left)) {
         free_rects.push(FreeRect2 {
             x: choice.x.clone(),
             y: choice.y.clone() + item.size.y.clone(),
@@ -1143,31 +1249,39 @@ fn split_guillotine_free_rect(
     }
 }
 
+/// Area of the origin-anchored bounding rectangle less the candidate item area.
 fn skyline_candidate_waste(item: &SheetItem2, x: &Real, y: &Real) -> Real {
     (x.clone() + item.size.x.clone()) * (y.clone() + item.size.y.clone()) - item.size.area()
 }
 
+/// Break a proved waste tie by lower height and then lower x on certified height equality.
 fn skyline_bottom_left_better(
     candidate: &SkylineWasteChoice2,
     current: &SkylineWasteChoice2,
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 1;
-    let lower_y = lt(&candidate.y, &current.y).unwrap_or(false);
+    let lower_y = trace.score_test(lt(&candidate.y, &current.y));
     trace.exact_comparisons += 1;
-    let same_y_lower_x =
-        exact_eq(&candidate.y, &current.y) && lt(&candidate.x, &current.x).unwrap_or(false);
+    let same_y_lower_x = trace.score_test(exact_eq(&candidate.y, &current.y))
+        && trace.score_test(lt(&candidate.x, &current.x));
     lower_y || same_y_lower_x
 }
 
+/// One row with fixed base and height and a cursor just past the last placement.
 #[derive(Clone, Debug, PartialEq)]
 struct ShelfState2 {
+    /// Left edge of the next proposal on this row.
     cursor_x: Real,
+    /// Bottom coordinate shared by the row’s placements.
     y: Real,
+    /// Height of the item that opened the row.
     height: Real,
+    /// Row number in opening order.
     index: usize,
 }
 
+/// Return the latest, first or tightest certified fitting row according to the shelf rule.
 fn select_shelf(
     bin: &SheetBin2,
     shelves: &[ShelfState2],
@@ -1199,7 +1313,7 @@ fn select_shelf(
                     None => best = Some((index, remainder)),
                     Some((_, best_remainder)) => {
                         trace.exact_comparisons += 1;
-                        if lt(&remainder, best_remainder).unwrap_or(false) {
+                        if trace.score_test(lt(&remainder, best_remainder)) {
                             best = Some((index, remainder));
                         }
                     }
@@ -1220,6 +1334,7 @@ fn select_shelf(
     }
 }
 
+/// Require horizontal containment beyond the current cursor and enough shelf height.
 fn shelf_accepts(
     bin: &SheetBin2,
     shelf: &ShelfState2,
@@ -1227,19 +1342,26 @@ fn shelf_accepts(
     trace: &mut SheetHeuristicTrace2,
 ) -> bool {
     trace.exact_comparisons += 2;
-    leq(&(shelf.cursor_x.clone() + item.size.x.clone()), &bin.size.x).unwrap_or(false)
-        && leq(&item.size.y, &shelf.height).unwrap_or(false)
+    trace.certified_fit(crate::predicate::decide_all!(
+        leq(&(shelf.cursor_x.clone() + item.size.x.clone()), &bin.size.x),
+        leq(&item.size.y, &shelf.height)
+    ))
 }
 
+/// Record the unused tail from the cursor to the right sheet edge for a positive-area row.
 fn push_shelf_remainder(
     free_rects: &mut Vec<FreeRect2>,
     cursor_x: &Real,
     cursor_y: &Real,
     bin_width: &Real,
     shelf_height: &Real,
+    trace: &mut SheetHeuristicTrace2,
 ) {
     let width = bin_width.clone() - cursor_x.clone();
-    if positive(&width).unwrap_or(false) && positive(shelf_height).unwrap_or(false) {
+    if trace.keep_residual(crate::predicate::decide_all!(
+        positive(&width),
+        positive(shelf_height)
+    )) {
         free_rects.push(FreeRect2 {
             x: cursor_x.clone(),
             y: cursor_y.clone(),
@@ -1249,48 +1371,48 @@ fn push_shelf_remainder(
     }
 }
 
-fn compare_desc(left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
-    crate::predicate::compare(left, right).map(std::cmp::Ordering::reverse)
-}
-
+/// Decide a closed upper bound, preserving an unresolved strict comparison.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }
 
+/// Decide strict improvement toward the smaller score under the packing predicate policy.
 fn lt(left: &Real, right: &Real) -> Option<bool> {
     Some(crate::predicate::compare(left, right)?.is_lt())
 }
 
+/// Decide strict improvement toward the larger contact score.
 fn gt(left: &Real, right: &Real) -> Option<bool> {
     Some(crate::predicate::compare(left, right)?.is_gt())
 }
 
-fn exact_eq(left: &Real, right: &Real) -> bool {
-    crate::predicate::equal(left, right)
+/// Require a certified comparison for both equality and inequality of scores or edges.
+fn exact_eq(left: &Real, right: &Real) -> Option<bool> {
+    crate::predicate::compare(left, right).map(std::cmp::Ordering::is_eq)
 }
 
-fn exact_eq_zero(value: &Real) -> bool {
-    matches!(crate::predicate::sign(value), Some(RealSign::Zero))
+/// Test coincidence with a coordinate axis through the strict sign decision.
+fn exact_eq_zero(value: &Real) -> Option<bool> {
+    Some(crate::predicate::sign(value)? == RealSign::Zero)
 }
 
+/// Select the smaller operand when ordered. Retain (a + b − |a − b|)/2 otherwise.
 fn min_exact(left: &Real, right: &Real, trace: &mut SheetHeuristicTrace2) -> Real {
     trace.exact_comparisons += 1;
-    if leq(left, right).unwrap_or(false) {
-        left.clone()
-    } else {
-        right.clone()
+    match leq(left, right) {
+        Some(true) => left.clone(),
+        Some(false) => right.clone(),
+        None => crate::predicate::half((left + right) - (left - right).abs()),
     }
 }
 
+/// Charge the score comparison and retain an exact maximum even on refusal.
 fn max_exact(left: &Real, right: &Real, trace: &mut SheetHeuristicTrace2) -> Real {
     trace.exact_comparisons += 1;
-    if leq(left, right).unwrap_or(false) {
-        right.clone()
-    } else {
-        left.clone()
-    }
+    crate::predicate::max_real(left, right)
 }
 
+/// Decide closed lower-bound admission for a coordinate or slack under strict policy.
 pub(crate) fn nonnegative(value: &Real) -> Option<bool> {
     match crate::predicate::sign(value)? {
         RealSign::Negative => Some(false),
@@ -1298,6 +1420,8 @@ pub(crate) fn nonnegative(value: &Real) -> Option<bool> {
     }
 }
 
+/// Certify interior separation on either axis, including boundary-only contact.
+/// One separating direction suffices even if a previous comparison declined.
 fn rects_disjoint(
     left_x: &Real,
     left_y: &Real,
@@ -1314,9 +1438,14 @@ fn rects_disjoint(
     )
 }
 
+/// Decide whether a dimension or residual has strictly positive extent.
 pub(crate) fn positive(value: &Real) -> Option<bool> {
     match crate::predicate::sign(value)? {
         RealSign::Positive => Some(true),
         RealSign::Negative | RealSign::Zero => Some(false),
     }
 }
+
+/// Scalar score and residual witnesses for symbolic sheet proposals.
+#[cfg(test)]
+mod tests;

@@ -860,3 +860,6 @@ fn cuboid_symbolic_sort_does_not_cross_an_undecided_key() {
         assert_eq!(report.trace.undecided_candidate_fits, 0);
     }
 }
+
+#[path = "model_admission/sheet.rs"]
+mod sheet;

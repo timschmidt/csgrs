@@ -56189,10 +56189,69 @@ and the 19 audit-script tests passed. All 115 integration-register digests
 matched. Of 3,193 indexed Rust files, 704 still lack an exact-path reference
 in this ledger.
 
+## Hyperpack sheet proposal order, score and fit evidence (2026-12-13)
+
+Reviewed the thirteen fixed-orientation engines, report fields, private score
+records, shelf selection, skyline sites and partition updates in
+`crates/hyperpack/src/heuristic2d.rs`. P6, P19, P30 and P37 apply to
+positive exact rectangle extents, the strict comparisons used to schedule
+placements and the evidence retained beside replay of the emitted subset.
+
+At `eec2ed00e`, a 33-item sheet with one unresolved height comparison
+panicked in Rust's stable sort. Mixing source indices with strict height
+comparisons gave the sorter an inconsistent order. The witness in
+`crates/hyperpack/tests/model_admission/sheet.rs` checks both descending
+runs and the intervening item for each shelf engine. The sheet and cuboid
+schedulers now share the rational sort and the symbolic insertion rule in
+`crates/hyperpack/src/predicate.rs`. A separate all-engine witness pairs an
+undecided width with a proved oversize height, an unresolved fit and a
+certified unit placement. Another exercises a refused right-hand site followed
+by a certified placement above. Rejected item IDs, refusal counts, coordinates,
+used area and subset replay are checked through the public portfolio.
+
+The previous side-score selector could return a rational operand when its
+order against a symbolic value was undecided. The exact extremum and overlap
+fixtures in `crates/hyperpack/src/heuristic2d/tests.rs` retain the
+absolute-value definitions. A contact-point score now requires evidence for
+the complete sum. Zero projected overlap settles an edge contribution even
+when alignment is undecided. The tests also exercise omitted residuals and
+unresolved ranking comparisons. Skyline strips record placement history. The
+two-unit-square witness checks that the first right strip can be fully
+occupied in a feasible final layout.
+
+Reviewed the crate root and its re-export groups in
+`crates/hyperpack/src/lib.rs`. The crate example checks that a proved
+subset fit can leave an oversized item unplaced. Cuboid sorting and exact
+max-side construction in `crates/hyperpack/src/heuristic3d.rs` reuse the
+same scalar routines. On the two-item max-side fixture, the previous and
+revised engines placed both cuboids in descending order with feasible replay.
+A fresh process recorded 266 dispatch events, 64 predicate events and zero
+approximation or unknown-fact events. The regression in
+`crates/hyperpack/tests/cuboid_order_dispatch.rs` runs as its own target.
+Running it before the existing face-search fixture in one process changed
+that fixture's dispatch count from 243 to 242 on both revisions.
+
+The host default and all-feature private library inventories each showed prose
+on all 1,159 declarations, seven authored trait implementation members and
+204 named re-exports. The crate root contributes 203 of those re-exports.
+The inventory lists 472 compiler-derived members separately. The sheet
+module accounts for 124 declarations. Inspection copies retaining test bodies
+as ordinary functions showed documentation on six records in the private
+sheet test module, five in the public sheet test module and two in the
+cold-process dispatch target. All executable tests used the original sources.
+
+All 225 Hyperpack all-feature tests, the crate-root doctest, both benchmark
+executables and 42 default-feature admission tests passed. Private library
+and example Rustdoc, all-feature all-target Clippy with warnings denied, the
+fuzz manifest check, workspace formatting and all 19 audit-script tests passed. All 115 integration-register digests matched.
+Of 3,196 indexed Rust files, 702 lack an exact-path reference in this ledger.
+The large feasibility integration target still requires line-by-line review.
+
 ## Next work
 
-Check candidate rejection, uncertainty and order scheduling in the sheet
-heuristics. Trace scoring ties through the remaining search consumers.
+Review Hyperpack’s large feasibility integration target, including the
+generated Proptest cases. Trace scoring ties through the portfolio consumers
+and compare their reported evidence with the retained heuristic traces.
 
 
 Follow stitching and grid-bound uncertainty through serialized release

@@ -161,8 +161,11 @@ one conflicting definition.
 - `auto_sheet_portfolio_2d` runs a deterministic, budgeted portfolio and
   retains each evaluation and authoritative replay.
 
-Each `SheetHeuristicReport2` retains placed/rejected items, free rectangles,
-trace counts, objective, and replay.
+Each `SheetHeuristicReport2` replays the emitted placements and lists omitted
+items. Its `undecided_fit_items` identifies omissions with an unresolved
+sheet-size or placement test. Trace counters also retain refusals followed by
+a later certified placement. Skyline residuals describe strips at the time of
+placement and may overlap the final layout.
 
 ### Three-dimensional proposals and search
 
