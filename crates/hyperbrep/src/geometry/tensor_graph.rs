@@ -1,10 +1,10 @@
 //! A rational Bézier tensor as an exact graph over a planar base.
 //!
 //! A frame `(origin, u, v, d)` decomposes `p - origin = a u + b v + c d` with
-//! exact triple products. A positive-weight tensor whose control points all
-//! have `c > 0` lies strictly above the base plane, and an injective rational
-//! map `(a, b)` on the unit square makes it the graph of a height function
-//! over its projection. Heights are compared exactly at the selected preimage
+//! exact triple products. For a positive-weight tensor, a positive corner height
+//! and an empty height-zero set certify that the patch lies strictly above
+//! the base plane. An injective rational map `(a, b)` on the unit square
+//! makes the patch a graph over its projection. Heights are compared exactly at the selected preimage
 //! of `(a, b)`, found as a complete common zero of two pullbacks.
 
 use super::*;
@@ -15,11 +15,16 @@ use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate
 /// The frame-coordinate pullbacks `(A, B, C)` of a tensor: numerators over
 /// `W` of `a`, `b` and `c`, scaled by the frame determinant.
 struct FramePullbacks {
+    /// Dot products of the homogeneous displacement with the three cofactor vectors.
     coordinates: [BivariatePolynomial; 3],
+    /// Original common weight polynomial of the validated tensor.
     weight: BivariatePolynomial,
+    /// Signed triple product of the ordered frame vectors.
     determinant: Real,
 }
 
+/// Express a patch in the supplied frame without dividing its homogeneous coordinates.
+/// A singular frame is unsupported and an undecided determinant propagates.
 fn frame_pullbacks(
     patch: &RationalBezierSurface,
     origin: &Point3,
@@ -58,9 +63,9 @@ fn frame_pullbacks(
     })
 }
 
-/// Whether a bivariate polynomial is positive on the closed unit square: by
-/// its Bernstein coefficients when they are all positive, otherwise exactly
-/// by an empty complete zero set on the square and a positive corner value.
+/// Certify strict positivity by continuity on the closed square, checking the
+/// origin first and then excluding every zero. A declined topology proof permits
+/// a different certificate. A shared work or storage refusal reaches the caller.
 fn positive_on_unit_square(polynomial: &BivariatePolynomial) -> GeometryResult<bool> {
     let corner = polynomial
         .coefficients
@@ -78,6 +83,7 @@ fn positive_on_unit_square(polynomial: &BivariatePolynomial) -> GeometryResult<b
     }
     let zeros = match implicit_tensor::unit_square_zeros(polynomial) {
         Ok(zeros) => zeros,
+        Err(error) if error.is_resource_failure() => return Err(error),
         Err(_) => return Ok(false),
     };
     Ok(zeros.curves.is_empty() && zeros.points.is_empty())
@@ -85,9 +91,9 @@ fn positive_on_unit_square(polynomial: &BivariatePolynomial) -> GeometryResult<b
 
 impl Surface {
     /// Whether this positive-weight rational Bézier tensor is certified as a
-    /// graph strictly above the base plane of the frame: every control point
-    /// has `c > 0`, and the projection `(a, b)` is certified injective on the
-    /// unit square. `false` proves nothing.
+    /// graph strictly above the base plane. Check the sign of the homogeneous
+    /// height numerator across the closed square before certifying injectivity
+    /// of the projection. A declined certificate permits a profile-local proof.
     pub(crate) fn certify_tensor_graph(
         &self,
         origin: &Point3,
@@ -109,7 +115,8 @@ impl Surface {
 
     /// Whether the projection `(a, b)` of this positive-weight rational
     /// Bézier tensor onto the frame's base plane is certified injective on
-    /// the unit square. `false` proves nothing.
+    /// the unit square. A failed sufficient injectivity test permits another proof.
+    /// Invalid map data and resource failures propagate.
     pub(crate) fn certify_tensor_projection(
         &self,
         origin: &Point3,
@@ -130,14 +137,11 @@ impl Surface {
             ],
             pullbacks.weight,
         );
-        let rectangle = match hypercurve::Aabb2::from_points(&[
+        let rectangle = resolve_planar_classification(hypercurve::Aabb2::from_points(&[
             CurvePoint2::new(Real::zero(), Real::zero()),
             CurvePoint2::new(Real::one(), Real::one()),
-        ]) {
-            Classification::Decided(value) => value,
-            Classification::Uncertain(_) => return Ok(false),
-        };
-        Ok(map.certify_injective_on(&rectangle).is_ok())
+        ]))?;
+        implicit_tensor::certify_projection(&map, &rectangle)
     }
 
     /// Whether two rational Bézier tensors have exactly equal controls and
@@ -270,21 +274,38 @@ fn univariate_product(a: &[Real], b: &[Real]) -> Vec<Real> {
     product
 }
 
-/// `integral_0^1 H(u0 + s du, v0 + s dv) ds` for a bivariate polynomial `H`.
 /// One oriented boundary piece of a tensor-graph top in its UV chart.
 pub(crate) enum GraphTrim {
-    Line(CurvePoint2, CurvePoint2),
-    Arc(hypercurve::CircularArc2),
-    Graph(GraphPiece),
+    /// Integrate along the affine interpolation between two UV points.
+    Line(
+        /// First endpoint in boundary traversal order.
+        CurvePoint2,
+        /// Last endpoint in boundary traversal order.
+        CurvePoint2,
+    ),
+    /// Use the circle’s directed sweep in the tensor chart.
+    Arc(
+        /// Exact center, endpoints and traversal of the arc.
+        hypercurve::CircularArc2,
+    ),
+    /// Compose the integrand with a polynomial parameterization.
+    Graph(
+        /// Selected source interval and its image in the tensor chart.
+        GraphPiece,
+    ),
 }
 
 /// A polynomial-graph trim as image coordinates `(u(t), v(t))`, polynomials
 /// in the source graph parameter `t` (ascending coefficients), from `t0` to
 /// `t1` along the trim's direction.
 pub(crate) struct GraphPiece {
+    /// First UV coordinate in ascending powers of the source parameter.
     pub(crate) u: Vec<Real>,
+    /// Second UV coordinate in ascending powers of the same parameter.
     pub(crate) v: Vec<Real>,
+    /// Source parameter at the start of traversal.
     pub(crate) t0: Real,
+    /// Source parameter at the end of traversal, possibly less than `t0`.
     pub(crate) t1: Real,
 }
 
@@ -389,6 +410,8 @@ fn arc_u_integral(
     }
     // I(p, q) = integral c^p s^q dt over the arc, by the standard reductions.
     let mut memo = BTreeMap::<(usize, usize), Real>::new();
+    /// Integrate cos(t)^p sin(t)^q over this sweep. The recurrence reuses
+    /// lower powers with the same directed endpoints through `memo`.
     fn integral(
         p: usize,
         q: usize,
@@ -732,6 +755,8 @@ pub(crate) fn polynomial_graph_piece(curve: &Curve2) -> GeometryResult<Option<Gr
     }))
 }
 
+/// Integrate `h(start + s (end - start))` for `0 ≤ s ≤ 1`. The caller
+/// supplies the signed coordinate differential for the boundary integral.
 fn line_integral(
     h: &BivariatePolynomial,
     start: &CurvePoint2,
@@ -768,15 +793,15 @@ fn line_integral(
 
 impl Surface {
     /// Exact volume of a certified tensor-graph solid whose top face is this
-    /// polynomial tensor (all weights equal) trimmed by closed UV boundary
-    /// loops of oriented segments. The volume is `|det(u, v, d)|` times the
+    /// polynomial tensor (all weights equal) trimmed by oriented UV loops
+    /// of lines, circular arcs or polynomial graph pieces. The volume is `|det(u, v, d)|` times the
     /// integral over the trimmed UV region of `c |d(a, b)/d(u, v)|`; with
     /// constant weight `w0`, `c = C / (det w0)` and the Jacobian is `J / (det w0)^2`, where
     /// `J = A_u B_v - A_v B_u`. Green's theorem gives
     /// `integral C J = -sum integral H du` with `H` the v-antiderivative of
     /// `C J`; the integrand has one sign (positive heights, injective
     /// projection), so the volume is the absolute value. `None` for rational
-    /// tensors.
+    /// tensors with unequal weights or when a boundary integral declines.
     pub(crate) fn tensor_graph_volume(
         &self,
         frame: (&Point3, &Vector3, &Vector3, &Vector3),
@@ -955,9 +980,11 @@ fn green_boundary_integral(
 }
 
 #[cfg(test)]
+/// Whole-patch graph certificates on a surface with a sign-changing control net.
 mod tests {
     use super::*;
 
+    /// Unit-weight biquadratic patch covering `z = x² + y²` on `[-1, 1]²`.
     fn paraboloid() -> Surface {
         let xs = [-1, 0, 1];
         let a = [1, -1, 1];
@@ -972,6 +999,27 @@ mod tests {
             vec![vec![Real::one(); 3]; 3],
         )
         .unwrap()
+    }
+
+    /// Refusing topology work while proving the height positive must preserve
+    /// the solver's failure inside the operation. The same surface can retry.
+    #[test]
+    fn graph_height_certificate_preserves_work_exhaustion() {
+        let surface = paraboloid();
+        let below = Point3::new(0.into(), 0.into(), (-1).into());
+        let certify =
+            || surface.certify_tensor_graph(&below, &Vector3::x(), &Vector3::y(), &Vector3::z());
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = Some(certify()));
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        assert_eq!(
+            observed,
+            Some(Err(GeometryError::PolynomialTopology(
+                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
+            )))
+        );
+        assert_eq!(certify(), Ok(true));
     }
 
     /// z = x^2 + y^2 is a graph strictly above z = -1 although its middle

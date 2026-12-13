@@ -243,16 +243,28 @@ pub(super) fn certify_injective_tensor(
             [coordinates[first].clone(), coordinates[second].clone()],
             weight.clone(),
         );
-        match map
-            .certify_injective_on(&rectangle)
-            .map_err(GeometryError::from)
-        {
-            Ok(()) => return Ok(()),
-            Err(error) if error.allows_alternative_proof() => continue,
-            Err(error) => return Err(error),
+        if certify_projection(&map, &rectangle)? {
+            return Ok(());
         }
     }
     Err(GeometryError::UnsupportedIntersection)
+}
+
+/// Test a single rational projection on the given closed rectangle. A predicate
+/// or capability blocker permits a different projection. An invalid denominator
+/// or resource refusal remains an error for every consumer of this certificate.
+pub(super) fn certify_projection(
+    map: &RationalMap2,
+    domain: &hypercurve::Aabb2,
+) -> GeometryResult<bool> {
+    match map
+        .certify_injective_on(domain)
+        .map_err(GeometryError::from)
+    {
+        Ok(()) => Ok(true),
+        Err(error) if error.allows_alternative_proof() => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The complete real zero set of a bivariate polynomial on the unit square:

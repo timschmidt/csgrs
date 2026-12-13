@@ -1,16 +1,23 @@
+//! Rational spline prism fixtures with exact topology and point-location expectations.
+
 use hyperbrep::*;
 use hypercurve::{Curve2, CurvePath2, CurveRegion2, FillRule, LineSeg2, RationalBezier2};
 
+/// Construct an integer point in the profile chart.
 fn p(x: i32, y: i32) -> hypercurve::Point2 {
     hypercurve::Point2::from_values(x, y)
 }
+/// Construct an exact fixture ratio with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Join two distinct profile points with an oriented segment.
 fn line(a: hypercurve::Point2, b: hypercurve::Point2) -> Curve2 {
     LineSeg2::try_new(a, b).unwrap().into()
 }
 
+/// Check cubic and quintic plane-contained Bézier and NURBS curves. Moving one
+/// interior control off the plane leaves two endpoint contacts of different orders.
 pub fn planar_spline_incidence_does_not_require_low_degree_root_solving() {
     let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     for degree in [3, 5] {
@@ -138,6 +145,8 @@ pub fn planar_spline_incidence_does_not_require_low_degree_root_solving() {
     }
 }
 
+/// Build an even-odd profile with a weighted quintic lower edge. Optionally reverse
+/// the paths or add a rectangular hole and a translated second component.
 pub fn profile(nurbs: bool, reverse: bool, components: bool) -> CurveRegion2 {
     let path = |offset: i32| {
         let controls = vec![
@@ -208,6 +217,7 @@ pub fn profile(nurbs: bool, reverse: bool, components: bool) -> CurveRegion2 {
     region
 }
 
+/// Reconstruct and validate a native JSON model and require deterministic re-encoding.
 pub fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -218,6 +228,8 @@ pub fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Check edge-use pairing, unavailable volume and mapped point classifications,
+/// including offsets of 10⁻¹² from the rational boundary at its parameter midpoint.
 pub fn verify(model: &Model, components: bool, map: &Matrix4) {
     assert_eq!(model.solids().count(), if components { 2 } else { 1 });
     for solid in model.solids() {
@@ -271,6 +283,8 @@ pub fn verify(model: &Model, components: bool, map: &Matrix4) {
     }
 }
 
+/// Return the outer path and holes for each material component, optionally
+/// reversing every path before passing them to a path-based builder.
 fn path_regions(region: &CurveRegion2, reverse: bool) -> Vec<(CurvePath2, Vec<CurvePath2>)> {
     region
         .material_components()
@@ -294,6 +308,8 @@ fn path_regions(region: &CurveRegion2, reverse: bool) -> Vec<(CurvePath2, Vec<Cu
         .collect()
 }
 
+/// Extrude both windings through the path and region builders, split a curved edge
+/// and reload the solid. Volume and planar cap area remain explicitly unavailable.
 pub fn rational_prism_validity_does_not_require_a_closed_form_measurement() {
     for nurbs in [false, true] {
         for reverse in [false, true] {
@@ -370,6 +386,8 @@ pub fn rational_prism_validity_does_not_require_a_closed_form_measurement() {
     }
 }
 
+/// Preserve a hole and a separate prism through reversal, reflected shear and replay.
+/// Transport the independent classification points through the same spatial map.
 pub fn holes_components_and_affine_images_keep_optional_measurements() {
     let map = Matrix4::from_row_major([
         (-2).into(),
@@ -411,6 +429,8 @@ pub fn holes_components_and_affine_images_keep_optional_measurements() {
     }
 }
 
+/// Cut out the middle slab, reassemble it with both ends and check mutual set
+/// differences after replay, including empty operands and missing volume.
 pub fn measurement_absence_survives_empty_identities_and_repeated_slab_cuts() {
     for nurbs in [false, true] {
         for components in [false, true] {
@@ -463,6 +483,8 @@ pub fn measurement_absence_survives_empty_identities_and_repeated_slab_cuts() {
     }
 }
 
+/// Reverse the whole shell and require the inward-shell error. Independently damage
+/// one face or a spatial control and verify that the original still reloads.
 pub fn inward_and_damaged_archives_remain_invalid_without_volume() {
     let bodies =
         builder::extrude_curve_region(&profile(false, false, false), 0.into(), 3.into()).unwrap();

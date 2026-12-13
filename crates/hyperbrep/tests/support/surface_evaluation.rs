@@ -1,3 +1,5 @@
+//! Selected surface-point constructions, domain checks and native archive fixtures.
+
 #[path = "archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::*;
@@ -8,10 +10,12 @@ use std::cmp::Ordering;
 #[path = "../../../hypercurve/tests/support/selected_fiber_images.rs"]
 mod fiber_recipe;
 
+/// Build an exact scalar ratio from fixture integers with a nonzero divisor.
 fn q(a: i64, b: i64) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Construct the oblique plane through (1, 2, 3) with oriented normal (5, −3, 7).
 fn plane() -> Surface {
     Surface::plane(
         Point3::new(1.into(), 2.into(), 3.into()),
@@ -21,6 +25,7 @@ fn plane() -> Surface {
     .unwrap()
 }
 
+/// Validate a fresh native model and require its re-encoded JSON to match.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let restored = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -31,6 +36,8 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
+/// Evaluate a joint algebraic UV fiber on an oblique plane. Verify its linear
+/// relations through sweeps, affine transport and repeated native reconstruction.
 pub fn joint_plane_images_compose_and_replay() {
     // alpha²=2, beta³=alpha, alpha and beta positive. Neither coordinate
     // replaces the joint polynomial-fiber selector.
@@ -216,6 +223,7 @@ pub fn joint_plane_images_compose_and_replay() {
     }
 }
 
+/// Form (x, scale · β) from the selected positive fiber coordinate β with β⁶ = 2.
 fn selected_uv(x: Real, scale: Real) -> CurvePoint2 {
     let source = fiber_recipe::source();
     source
@@ -226,6 +234,8 @@ fn selected_uv(x: Real, scale: Real) -> CurvePoint2 {
         .unwrap()
 }
 
+/// Check selected coordinates against bounded and periodic domains. Corrupt frame
+/// and fiber evidence in native archives and check nested limits before scalar decoding.
 pub fn selected_domains_and_archive_admission() {
     let sphere = Surface::sphere(
         Point3::origin(),
@@ -471,6 +481,8 @@ pub fn selected_domains_and_archive_admission() {
     replay(&model);
 }
 
+/// Check the plane-image relation under strict and approximate policies. Rebuilding
+/// its selector needs solver work and succeeds after a zero-budget refusal.
 pub fn selected_surface_policy_and_recovery() {
     let uv = fiber_recipe::source();
     let surface = plane();

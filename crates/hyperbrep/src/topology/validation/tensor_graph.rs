@@ -5,16 +5,17 @@ use crate::topology::*;
 
 impl ArenaModelBuilder {
     /// A closed shell of rational Bézier top faces on one tensor, one planar
-    /// base face without holes, planar walls parallel to the base's inward
-    /// normal `d`, and optional planar caps parallel to the base. The tensor
-    /// must be certified as a graph strictly above the base along `d`.
+    /// base face with its outer and inner wires, planar walls parallel to the
+    /// base’s inward normal `d`, and optional planar caps parallel to the base.
+    /// The tensor must project injectively and lie above the base in the
+    /// profile interior. Its zero-height section can meet the profile boundary.
     ///
     /// With one tensor face and no caps, the walls being parallel to `d` and
     /// the shell being closed and oriented make the top's projection exactly
     /// the base region. Otherwise every top face must also face along `d`
     /// (caps by their constant normal, tensor faces by the sign of the
-    /// certified graph's normal, constant because its projection is
-    /// injective), and each cap must lie strictly above the base: a vertical
+    /// graph’s oriented normal against `d`, certified by its nonsingular
+    /// projection Jacobian), and each cap must lie strictly above the base: a vertical
     /// line over the profile then leaves the solid through exactly one top
     /// face, so the tops' regions (caps minus their holes) tile the profile.
     pub(in crate::topology) fn certified_tensor_graph_shell(
@@ -86,7 +87,7 @@ impl ArenaModelBuilder {
                     continue;
                 }
                 // Otherwise a cap: parallel to the base, facing along `d`,
-                // strictly above the base and without holes.
+                // strictly above the base. Retain its inner wires below.
                 let parallel = other_normal.cross(&normal);
                 let outward = match other.orientation {
                     Orientation::Forward => other_normal,
@@ -162,8 +163,9 @@ impl ArenaModelBuilder {
     }
 
     /// Whether every tensor face's outward normal points along `direction`.
-    /// The certified graph's projection is injective, so its normal has one
-    /// sign against `direction` across the patch; the patch centre decides it.
+    /// The graph certificate requires a nonsingular projection Jacobian on
+    /// the closed square, so the patch centre determines its sign. Apply
+    /// each face’s orientation to that common surface normal.
     pub(in crate::topology) fn tensor_faces_face_along(
         &self,
         tensors: &[FaceId],
@@ -196,9 +198,10 @@ impl ArenaModelBuilder {
 /// Whether a tensor with a certified injective base projection lies on or
 /// above the base plane over the whole base profile, without requiring it
 /// above the plane over the entire patch. Its height above the plane is zero
-/// exactly on the complete plane/tensor section; when every section curve
-/// lies along the profile boundary, the height keeps one sign inside the
-/// connected profile, which an interior point then fixes as positive.
+/// exactly on the complete plane/tensor section. Each connected section
+/// curve must lie on the boundary or entirely outside the material. Search
+/// the recovered vertex box on a finite grid for an interior sign witness.
+/// Failure to find a witness declines this sufficient certificate.
 fn top_above_base_on_profile(
     base: &Surface,
     top: &Surface,
@@ -214,12 +217,18 @@ fn top_above_base_on_profile(
     if !top.certify_tensor_projection(origin, u, v, direction)? {
         return Ok(false);
     }
-    let sections = match base.intersect_surface(top) {
-        Ok(SurfaceSurfaceIntersection::None) => Vec::new(),
-        Ok(SurfaceSurfaceIntersection::Curves(curves)) => curves,
-        Ok(_) | Err(_) => return Ok(false),
+    let intersection = match base.intersect_surface(top) {
+        Ok(intersection) => intersection,
+        Err(error) if error.is_resource_failure() => return Err(error.into()),
+        Err(_) => return Ok(false),
     };
-    for section in &sections {
+    let sections = match &intersection {
+        SurfaceSurfaceIntersection::None => &[][..],
+        SurfaceSurfaceIntersection::Curve(curve) => std::slice::from_ref(curve.as_ref()),
+        SurfaceSurfaceIntersection::Curves(curves) => curves.as_slice(),
+        _ => return Ok(false),
+    };
+    for section in sections {
         let trace = section
             .pcurve(SurfaceIntersectionOperand::First)
             .materialize()?
@@ -245,7 +254,7 @@ fn top_above_base_on_profile(
                 on_boundary = true;
                 break;
             }
-            touches |= !relation.overlaps().is_empty() || !relation.contacts().is_empty();
+            touches |= !relation.is_disjoint();
         }
         if on_boundary {
             continue;
@@ -275,7 +284,8 @@ fn top_above_base_on_profile(
     }
     // One interior point of the profile fixes the sign.
     // Selected vertices of polynomial boundary pieces are certified in their
-    // branch's source chart so the search box spans the whole profile.
+    // branch’s source chart when possible. Curved edges can extend past
+    // this vertex box, so the grid is only a witness search.
     let mut vertices = Vec::with_capacity(profile.curves().len());
     for curve in profile.curves() {
         let start = curve.start();
@@ -386,4 +396,94 @@ fn region_location(
         }
     }
     Some(location)
+}
+
+#[cfg(test)]
+/// Profile-local admission when the base plane cuts the untrimmed tensor.
+mod tests {
+    use super::*;
+
+    /// A closed rectangular profile spanning the given x interval and one unit in y.
+    fn rectangle(left: i64, right: i64, y: i64) -> CurvePath2 {
+        let corners = [(left, y), (right, y), (right, y + 1), (left, y + 1)]
+            .map(|(u, v)| CurvePoint2::from_values(u, v));
+        let curves = (0..4)
+            .map(|i| {
+                LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
+                    .unwrap()
+                    .into()
+            })
+            .collect();
+        CurvePath2::try_new(curves).unwrap()
+    }
+
+    /// The strictly positive patch z = 1 + x² + y² has mixed control heights.
+    /// Its plane section needs topology work even though the exact result is empty.
+    #[test]
+    fn profile_certificate_preserves_section_exhaustion() {
+        let origin = Point3::new(0.into(), 0.into(), 0.into());
+        let (u, v, d) = (Vector3::x(), Vector3::y(), Vector3::z());
+        let base = Surface::plane(origin.clone(), u.clone(), v.clone()).unwrap();
+        let axis = [(-1, 1), (0, -1), (1, 1)];
+        let top = Surface::rational_bezier(
+            axis.map(|(y, yy)| {
+                axis.map(|(x, xx)| Point3::new(x.into(), y.into(), (1 + xx + yy).into()))
+                    .to_vec()
+            })
+            .to_vec(),
+            vec![vec![Real::one(); 3]; 3],
+        )
+        .unwrap();
+        let profile = rectangle(0, 1, 0);
+        let certify =
+            || top_above_base_on_profile(&base, &top, (&origin, &u, &v, &d), &profile, &[]);
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = Some(certify()));
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        assert!(
+            matches!(
+                observed,
+                Some(Err(BuildError::Geometry(
+                    GeometryError::PolynomialTopology(
+                        hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
+                    )
+                )))
+            ),
+            "{observed:?}"
+        );
+        assert!(certify().unwrap());
+    }
+
+    /// The plane z = 0 cuts the tensor z = x - 1 along x = 1. Its height is
+    /// strictly positive on the square [2, 3]² and strictly negative to the left of x = 1.
+    #[test]
+    fn one_section_outside_profile_allows_positive_height_only() {
+        let origin = Point3::new(0.into(), 0.into(), 0.into());
+        let (u, v, d) = (Vector3::x(), Vector3::y(), Vector3::z());
+        let base = Surface::plane(origin.clone(), u.clone(), v.clone()).unwrap();
+        let top = Surface::rational_bezier(
+            [0, 4]
+                .map(|y| {
+                    [-2, 4]
+                        .map(|x| Point3::new(x.into(), y.into(), (x - 1).into()))
+                        .to_vec()
+                })
+                .to_vec(),
+            vec![vec![Real::one(); 2]; 2],
+        )
+        .unwrap();
+        assert!(matches!(
+            base.intersect_surface(&top).unwrap(),
+            SurfaceSurfaceIntersection::Curve(_)
+        ));
+        let certify = |left, right| {
+            let profile = rectangle(left, right, 2);
+            top_above_base_on_profile(&base, &top, (&origin, &u, &v, &d), &profile, &[]).unwrap()
+        };
+        assert!(certify(2, 3));
+        assert!(!certify(-1, 0));
+        // A positive height at the centre cannot certify a profile crossed by the section.
+        assert!(!certify(0, 4));
+    }
 }

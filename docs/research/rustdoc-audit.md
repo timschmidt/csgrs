@@ -57539,10 +57539,78 @@ attached prose. Checked all 19 authored test registrations in the expanded
 harnesses. Of 3,205 tracked Rust files, 529 still lack an exact-path
 reference in this ledger.
 
+## Tensor graph height, profile admission and measurement fixtures (13 December 2026)
+
+Reviewed `crates/hyperbrep/src/geometry/tensor_graph.rs` and
+`crates/hyperbrep/src/topology/validation/tensor_graph.rs` in full, including
+the test fixtures and the function-local trigonometric recurrence. The owning
+layers are the surface chart and the shell builder. The relevant contracts
+are resource recovery and typed failure (P5, P6), preservation of the
+represented set (P17) and faithful scope of certification (P37).
+
+- The homogeneous height test checks one corner and excludes every zero on
+  the closed square. An injective projection with nonsingular Jacobian then
+  certifies the graph. Frame coordinates divide the three cofactor forms by
+  the signed frame determinant and the original tensor weight. The projection
+  uses the same single-map error handling as the coordinate-pair certificates
+  in `crates/hyperbrep/src/geometry/implicit_tensor.rs`. An ordinary
+  inconclusive projection can decline. Invalid map data keeps its reason.
+- On `b2ae8f489`, the zero-work graph-height regression observed
+  `Ok(false)` inside the operation. The profile-local plane-section regression
+  reproduced the same loss independently. Both now require the nested solver
+  error `PolynomialTopology(BudgetExhausted)`, the outer zero-limit receipt
+  and successful retry on the original surfaces. The positive paraboloid has
+  control points on both sides of the base.
+- A third regression reproduced a declined profile on the tensor
+  `z = x − 1`. Its complete intersection with the base is one line segment
+  at `x = 1`. Both the singleton and multiple-curve forms now use the
+  section’s base pcurve. The test requires success over `[2, 3]²`,
+  declines a profile at negative height and declines a crossing profile even
+  though its center has positive height. The boundary check consumes the
+  planar result’s disjointness predicate, which also accounts for collapsed
+  parameter ranges.
+- Documented how the volume and flat-area integrators consume oriented UV
+  lines, exact circular sweeps and polynomial graph trims. The polynomial
+  volume formula requires equal weights. The area formula also checks
+  coplanarity and a strictly signed Jacobian. The finite search for a
+  profile-interior witness uses recovered vertices and dyadic grid points.
+  Its failure can decline a valid profile.
+- Reviewed `crates/hyperbrep/tests/measurement_admission.rs` and
+  `crates/hyperbrep/tests/support/measurement_admission.rs`. These fixtures
+  check spline-plane incidence and endpoint multiplicity, outward orientation,
+  paired edge uses, holes and disconnected prisms when volume is unavailable.
+  They exercise subdivision, reflected shear, repeated slab cuts and native
+  validation of corrupt records.
+- Reviewed `crates/hyperbrep/tests/surface_evaluation.rs` and
+  `crates/hyperbrep/tests/support/surface_evaluation.rs`. The plane-image
+  fixture retains the positive selection `α² = 2, β³ = α` through shears,
+  sweeps and reconstruction. Tests distinguish bounded chart violations,
+  unsupported selected evaluation, nested archive limits and recoverable
+  exhaustion. The private test-target HTML and JSON built directly against
+  Cargo’s compiled dependencies. All 23 emitted named items from those four
+  files had attached documentation. The expanded harnesses registered all
+  eight authored test functions.
+
+The all-feature HyperBREP library passed 394 tests. Seven native integration
+targets passed 74 tests, including the full fresh-process nonlinear recut.
+An earlier run lost its test executable during a rebuild. Its saved archive
+also passed the recut in a separate process using a stable executable.
+The four graph certificate tests passed on 32-bit WASI. The Hypercurve
+collapsed-parameter-component regression, four I/O tests, five doctests
+and 19 audit-script tests passed. Workspace formatting and warning-denied
+Clippy for the all-feature HyperBREP library and tests passed. In the private library
+Rustdoc JSON, 60 of 61 named items in the three reviewed library files
+had attached prose. The remaining item is the derived clone of the
+injectivity mode. There are 523 of 3,205 tracked Rust paths without an
+exact-path reference in this ledger.
+
 ## Next work
 
-Trace common-weight and height-sign refusals through tensor graph
-certification. Check how axis-factor fallback transports the multiplicity
+Trace the remaining planar-intersection blockers in tensor preimage and
+profile-boundary queries, including profile point-location errors. Follow
+sweep-angle and arc reconstruction failures through the graph integrator and
+the projected denominator proof in the general plane/tensor section.
+Check how axis-factor fallback transports the multiplicity
 of a repeated vertical component when using a scalar chord. Follow
 resource refusals across the individual fragment attempts in the general
 planar simple-loop orientation fallback.
