@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use crate::{
     Capability, CompatibilityRelation, ConnectionDecision, ElectricalPolarity, Interface,
     ManufacturingRoute, PartAspect, PartAssertion, PartConstraint, PartId, PartQuery, PartsError,
-    PartsResult, ProcessCapability, QueryCandidate, QueryEvidence, QueryMatchStatus, QueryResult,
-    QueryUnknown, Relationship, RevisionId, SourceRef, Terminal, TerminalId, ToolCapability,
-    VariantId,
+    PartsResult, PinFunction, ProcessCapability, QueryCandidate, QueryEvidence, QueryMatchStatus,
+    QueryResult, QueryUnknown, Relationship, RevisionId, SourceRef, Terminal, TerminalId,
+    ToolCapability, VariantId,
 };
 
 /// Evidence attached to query results and compatibility edges.
@@ -566,7 +566,10 @@ impl PartGraph {
     /// and, for power pairs, voltage intersection. When both power terminals supply
     /// bounds, a proved reversal returns [`PartsError::InvalidVoltageEnvelope`].
     ///
-    /// Ground pairs and signal/passive pairs are safe. Power-to-ground is unsafe.
+    /// A package no-connect declaration rules out the connection. Shield, thermal,
+    /// differential and source-specific roles require additional wiring information.
+    /// The evidence retains each imported role and its source.
+    /// Ground pairs and ordinary signal/passive pairs are safe. Power-to-ground is unsafe.
     /// Two power terminals use closed voltage envelopes. Overlap, including
     /// contact, is safe and disjointness is unsafe. Missing bounds, unresolved
     /// overlap and unhandled polarity combinations yield [`ConnectionDecision::Unknown`].
@@ -590,13 +593,29 @@ impl PartGraph {
         let left_terminal = self.lookup_terminal(left)?;
         let right_terminal = self.lookup_terminal(right)?;
         let mut evidence = PartQueryEvidence::default();
+        let polarities = (left_terminal.polarity(), right_terminal.polarity());
         evidence.facts.push(format!(
             "left polarity={:?}, right polarity={:?}",
-            left_terminal.polarity(),
-            right_terminal.polarity()
+            polarities.0, polarities.1
         ));
 
-        let value = match (left_terminal.polarity(), right_terminal.polarity()) {
+        let mut no_connect = false;
+        let mut differential = false;
+        for (side, terminal) in [("left", left_terminal), ("right", right_terminal)] {
+            if let Some((role, source)) = terminal.pin_function() {
+                evidence.sources.push(source.clone());
+                evidence.facts.push(format!(
+                    "{side} terminal {} function={role:?}",
+                    terminal.id().as_str()
+                ));
+                no_connect |= *role == PinFunction::NoConnect;
+                differential |= matches!(role, PinFunction::Differential(_));
+            }
+        }
+
+        let value = match polarities {
+            _ if no_connect => ConnectionDecision::Unsafe,
+            _ if differential => ConnectionDecision::Unknown,
             (ElectricalPolarity::Ground, ElectricalPolarity::Ground) => ConnectionDecision::Safe,
             (ElectricalPolarity::Power, ElectricalPolarity::Ground)
             | (ElectricalPolarity::Ground, ElectricalPolarity::Power) => ConnectionDecision::Unsafe,

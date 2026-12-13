@@ -58374,11 +58374,48 @@ matrix. Workspace and standalone formatting and all 19 audit-script tests
 passed. The ledger references 2,766 of 3,207 tracked Rust paths, including
 partial and historical reviews.
 
+## Hyperparts package pin identity and connection evidence (2026-12-13)
+
+Traced package intake in `crates/hyperparts/src/eda_intake.rs` through the
+terminal representation in `crates/hyperparts/src/interface.rs` and the
+connection query in `crates/hyperparts/src/graph.rs`. On `efe23a823`, a
+no-connect pin paired with a digital pin returned `Safe`. Two records naming
+the same terminal with conflicting roles passed intake as `Accepted`. The graph
+selected the last role while the package counted both rows.
+
+P6 and P19 regressions in `crates/hyperparts/tests/part_graph.rs` exercise
+both connection directions, the original source role and label, provenance in
+the returned evidence and an explicit unknown role. No-connect excludes the
+pair. A differential pin retains signal polarity, but a general polarity check
+cannot validate its wiring. Shield, thermal and custom pin functions also
+leave the verdict unknown. The terminal records share the package source.
+Authored polarity-only terminals retain their existing constructor and decisions.
+The scope of the verdict and the source roles are documented in
+`crates/hyperparts/src/compatibility.rs` and `crates/hyperparts/src/electronics.rs`.
+
+The importer checks ID multiplicity before publishing any pins. The regression
+reverses conflicting rows, checks the distinct row diagnostics, and looks up
+the surviving case-distinct ID through the variant and interface. A declared
+count matching the remaining unique pins cannot override the rejected rows.
+A separate control checks that a footprint defect leaves a sound package's
+summary certified, while a reversed voltage range in the package qualifies
+that summary. The public migration explains the query and lookup changes.
+
+All 29 graph tests passed on native Linux and 32-bit WASI. The native library,
+dispatch, README, example and doctest targets passed. Ran the query benchmark,
+the package-size resource sweep through 8,192 pins, the atlas contact/gap
+report test and six fixed EDA fuzz inputs. All-target Clippy and private HTML
+Rustdoc passed with warnings denied. The all-feature private JSON recorded
+prose on 933 of 933 named declarations, including the private terminal class
+and pin importer. Workspace formatting and the 19 audit-script tests passed.
+The ledger references 2,767 of 3,207 tracked Rust paths, including partial and
+historical reviews.
+
 ## Next work
 
-Trace imported package pin functions through terminal lookup and connection
-decisions, including no-connect, shield, thermal and source-defined roles.
-Check duplicate terminal IDs against the imported package count and audit report.
+Trace route-grid validation, missing model owners and readiness after edits to
+public circuit, route and fabrication handoff records. Check the footprint
+parser's numeric prefix and unit split when a source supplies an exponent.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.

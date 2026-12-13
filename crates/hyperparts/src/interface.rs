@@ -2,9 +2,11 @@
 //! A terminal belongs to a variant. An interface stores terminal IDs in supplied
 //! order. Graph lookup and electrical compatibility are handled by [`crate::PartGraph`].
 
+use std::sync::Arc;
+
 use hyperreal::Real;
 
-use crate::{PartsError, PartsResult, TerminalId};
+use crate::{PartsError, PartsResult, PinFunction, SourceRef, TerminalId};
 
 /// Aspect of a part, such as package, symbol, body, tool head, or material region.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,7 +50,7 @@ pub enum ElectricalPolarity {
     Signal,
     /// Passive or mechanically constrained terminal.
     Passive,
-    /// Source did not specify polarity.
+    /// The supplied facts establish no general electrical connection class.
     Unknown,
 }
 
@@ -80,6 +82,23 @@ pub struct VoltageEnvelope {
     pub max: Real,
 }
 
+/// Classification supplied when the terminal was authored or imported.
+#[derive(Clone, Debug, PartialEq)]
+enum TerminalClass {
+    /// An explicitly authored polarity.
+    Polarity(
+        /// Connection class supplied by the caller.
+        ElectricalPolarity,
+    ),
+    /// An imported role with the package source that supplied or omitted it.
+    PackagePin {
+        /// Role as supplied, including a label or explicit unknown.
+        function: PinFunction,
+        /// One source shared by the pins of an imported package.
+        source: Arc<SourceRef>,
+    },
+}
+
 /// A named terminal on a variant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terminal {
@@ -88,7 +107,7 @@ pub struct Terminal {
     /// Display label supplied by the source.
     name: String,
     /// Classification used by the graph when deciding a terminal connection.
-    polarity: ElectricalPolarity,
+    class: TerminalClass,
     /// Closed power-rail bounds when supplied. Absence leaves power-to-power overlap unknown.
     voltage: Option<VoltageEnvelope>,
 }
@@ -257,8 +276,33 @@ impl Terminal {
         Self {
             id,
             name: name.into(),
-            polarity,
+            class: TerminalClass::Polarity(polarity),
             voltage,
+        }
+    }
+
+    /// Store the package source's role assertion and any validated voltage bounds.
+    pub(crate) fn from_package_pin(
+        id: TerminalId,
+        name: String,
+        function: PinFunction,
+        source: Arc<SourceRef>,
+        voltage: Option<VoltageEnvelope>,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            class: TerminalClass::PackagePin { function, source },
+            voltage,
+        }
+    }
+
+    /// Borrow the role and source supplied by package intake. An imported pin with an
+    /// omitted function retains [`PinFunction::Unknown`]. A polarity-only terminal returns `None`.
+    pub fn pin_function(&self) -> Option<(&PinFunction, &SourceRef)> {
+        match &self.class {
+            TerminalClass::PackagePin { function, source } => Some((function, source)),
+            TerminalClass::Polarity(_) => None,
         }
     }
 
@@ -272,9 +316,28 @@ impl Terminal {
         &self.name
     }
 
-    /// Returns the polarity classification.
+    /// Return the authored class or the general connection class justified by the
+    /// package role. Differential pins have signal polarity and carry their pair label
+    /// in [`Self::pin_function`]. Shield, thermal, custom, no-connect and unspecified
+    /// roles supply no general polarity.
     pub const fn polarity(&self) -> ElectricalPolarity {
-        self.polarity
+        match &self.class {
+            TerminalClass::Polarity(polarity) => *polarity,
+            TerminalClass::PackagePin { function, .. } => match function {
+                PinFunction::Power => ElectricalPolarity::Power,
+                PinFunction::Ground => ElectricalPolarity::Ground,
+                PinFunction::Digital
+                | PinFunction::Analog
+                | PinFunction::Reset
+                | PinFunction::Test
+                | PinFunction::Differential(_) => ElectricalPolarity::Signal,
+                PinFunction::NoConnect
+                | PinFunction::Thermal
+                | PinFunction::Shield
+                | PinFunction::Custom(_)
+                | PinFunction::Unknown => ElectricalPolarity::Unknown,
+            },
+        }
     }
 
     /// Returns the voltage envelope, if known.

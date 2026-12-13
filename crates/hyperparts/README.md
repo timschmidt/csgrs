@@ -147,6 +147,8 @@ RoHS/REACH evidence is not treated as timeless.
   or unresolved overlap yield `Unknown`. Comparing a pair that contains a
   proved reversal returns `PartsError::InvalidVoltageEnvelope`. The result of
   a successful lookup and classification includes the polarity evidence.
+  An imported no-connect pin rules out a connection. Differential, thermal,
+  shield and custom roles yield `Unknown` when the source supplies no wiring rule.
 - `CompatibilityRelation`, `Relationship`, and their kind/class enums retain
   authored compatibility separately from calculated electrical safety.
 
@@ -191,6 +193,10 @@ persist records without discarding source evidence.
 - `import_eda_authoring_bundle` returns `EdaAuthoringImportResult` containing a
   populated graph plus circuit residual, route geometry, DRC/fabrication, model,
   and exact-field status.
+- `Terminal::pin_function` returns the imported role together with its source.
+  An omitted pin function retains `PinFunction::Unknown`. When multiple pin
+  rows use the same terminal ID, the import report identifies each rejected row
+  by index. Unambiguous pins stay available in source order.
 - `EdaAuthoringImportResult::is_exact_ready` checks accepted intake, available exact or certified
   model handles, exact circuit and route classifications, and certified
   fabrication classifications. Owners validate the referenced artifacts.

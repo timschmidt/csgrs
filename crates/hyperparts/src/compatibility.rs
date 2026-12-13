@@ -138,12 +138,13 @@ pub struct Relationship {
     pub evidence: PartQueryEvidence,
 }
 
-/// Decision returned by safe-connection queries.
+/// Compatibility of the terminal metadata examined by [`crate::PartGraph::safe_connection`].
+/// Circuit behavior, current limits and sequencing require separate evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionDecision {
-    /// Available evidence says the connection is safe.
+    /// The declared classes and any required voltage comparison admit the pair.
     Safe,
-    /// Available evidence says the connection is unsafe.
+    /// A declared wiring restriction, polarity conflict or proved voltage gap excludes the pair.
     Unsafe,
     /// More evidence is required.
     Unknown,

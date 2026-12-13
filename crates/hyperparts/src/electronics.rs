@@ -107,7 +107,7 @@ pub enum PinFunction {
     Reset,
     /// Test/debug/programming pin.
     Test,
-    /// No-connect pin.
+    /// The source designates this pin to be left unconnected.
     NoConnect,
     /// Exposed pad, shield, or chassis connection.
     Shield,

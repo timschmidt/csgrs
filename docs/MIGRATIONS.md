@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts imported package pin roles and identities (2026-12-13)
+
+Use `Terminal::pin_function` to inspect the original source assertion, including
+a differential pair label, a custom role or an explicit omission. A no-connect
+role now gives `Unsafe` in either connection direction. Shield, thermal, custom
+and differential roles need more information for a positive connection verdict.
+A differential pin retains its signal polarity.
+
+Package pin IDs are case-sensitive. When several rows have the same ID, intake
+rejects every row with that ID and records its source index. Correct the ID in
+the source before looking up that terminal. Uniquely identified pins remain
+available even when the package needs review.
+
 ## HyperBREP rational Bézier archive diagnostics (2026-12-13)
 
 When a homogeneous endpoint cannot be projected during native replay, inspect

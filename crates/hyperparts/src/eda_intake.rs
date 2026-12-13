@@ -7,14 +7,16 @@
 //! symbolic [`Real`] values, while missing, lossy, or unresolved fields remain
 //! report entries instead of being guessed into primitive floats.
 
+use std::{collections::BTreeMap, sync::Arc};
+
 use hyperreal::Real;
 
 use crate::{
-    Assertion, AssertionConfidence, AssertionValue, ElectricalFactStatus, ElectricalPolarity,
-    ElectronicPackage, GeneralPartAssertion, GeometryHandle, GeometryHandoffReport, GeometryStatus,
-    ImportIssue, ImportIssueKind, ImportReport, ImportTargetKind, Interface, InterfaceKind,
-    PartAspect, PartAssertion, PartFamily, PartGraph, PartId, PartQueryEvidence, PartVariant,
-    PinFunction, ProcessKind, SourceRef, Terminal, TerminalId, VariantId, VoltageEnvelope,
+    Assertion, AssertionConfidence, AssertionValue, ElectricalFactStatus, ElectronicPackage,
+    GeneralPartAssertion, GeometryHandle, GeometryHandoffReport, GeometryStatus, ImportIssue,
+    ImportIssueKind, ImportReport, ImportTargetKind, Interface, InterfaceKind, PartAspect,
+    PartAssertion, PartFamily, PartGraph, PartId, PartQueryEvidence, PartVariant, PinFunction,
+    ProcessKind, SourceRef, Terminal, TerminalId, VariantId, VoltageEnvelope,
 };
 
 /// Overall status for an EDA authoring intake.
@@ -145,11 +147,11 @@ pub struct GeneratedModelReference {
 /// Package pin metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EdaPackagePin {
-    /// Stable terminal id text.
+    /// Case-sensitive terminal ID. Duplicate IDs in the same package make every matching row ambiguous.
     pub terminal: String,
     /// Display pin/pad name.
     pub name: String,
-    /// Semantic pin function.
+    /// Source role retained on the imported terminal, including custom and differential labels.
     pub function: PinFunction,
     /// Optional exact minimum voltage text.
     pub voltage_min: Option<String>,
@@ -667,7 +669,9 @@ fn import_models(
     }
 }
 
-/// Record package metadata, per-pin terminal facts and an electrical interface. Audit missing, inconsistent or invalid source fields.
+/// Import uniquely identified pins in source order. Reject each row sharing an ID and
+/// record its source index. The package summary reflects qualifications raised by this
+/// package, including discrepancies between declared and imported pin counts.
 fn import_package(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -676,7 +680,8 @@ fn import_package(
     let Some(package) = &bundle.package else {
         return;
     };
-    let path = "package";
+    let rejected_before = issues.rejected_fields.len();
+    let reviews_before = issues.review_requirements.len();
     if package.name.trim().is_empty() {
         issues.reject("package/name", "package name is empty");
     } else {
@@ -712,34 +717,8 @@ fn import_package(
         issues.unknown("package/terminal_count", "package omitted terminal count");
     }
 
-    let mut terminals = Vec::with_capacity(package.pins.len());
-    let mut imported_pin_count = 0;
-    for pin in &package.pins {
-        let pin_path = format!("{path}/pins/{}", pin.terminal);
-        if pin.terminal.trim().is_empty() {
-            issues.reject("package/pins/<empty>", "pin terminal id is empty");
-            continue;
-        }
-        let Ok(terminal) = TerminalId::new(pin.terminal.clone()) else {
-            issues.reject(&pin_path, "pin terminal id is invalid");
-            continue;
-        };
-        let voltage = parse_pin_voltage(&pin_path, pin, issues);
-        variant.add_terminal(Terminal::new(
-            terminal.clone(),
-            if pin.name.trim().is_empty() {
-                pin.terminal.clone()
-            } else {
-                pin.name.clone()
-            },
-            polarity_from_pin_function(&pin.function),
-            voltage.clone(),
-        ));
-        terminals.push(terminal.clone());
-        imported_pin_count += 1;
-        issues.parsed(&pin_path, "package pin retained as terminal metadata");
-    }
-
+    let terminals = import_package_pins(&package.pins, &bundle.source, variant, issues);
+    let imported_pin_count = terminals.len();
     if !terminals.is_empty() {
         variant.add_interface(Interface::new(
             format!("{}:electrical", package.handle),
@@ -752,7 +731,10 @@ fn import_package(
         name: package.name.clone(),
         handle: package.handle.clone(),
         terminal_count: package.terminal_count,
-        status: if package.terminal_count == Some(imported_pin_count) {
+        status: if package.terminal_count == Some(imported_pin_count)
+            && issues.rejected_fields.len() == rejected_before
+            && issues.review_requirements.len() == reviews_before
+        {
             ElectricalFactStatus::Certified
         } else {
             ElectricalFactStatus::Unknown
@@ -771,6 +753,71 @@ fn import_package(
         "package",
         "package metadata retained as hyperparts terminals",
     );
+}
+
+/// Count IDs before inserting terminals so no row wins an ambiguous ID. Preserve
+/// field diagnostics for duplicate rows and keep unique IDs in source order.
+fn import_package_pins(
+    pins: &[EdaPackagePin],
+    source: &SourceRef,
+    variant: &mut PartVariant,
+    issues: &mut ImportIssueBuilder,
+) -> Vec<TerminalId> {
+    let mut terminals = Vec::with_capacity(pins.len());
+    let source = Arc::new(source.clone());
+    let mut counts = BTreeMap::new();
+    for pin in pins {
+        *counts.entry(pin.terminal.as_str()).or_insert(0usize) += 1;
+    }
+    for (row, pin) in pins.iter().enumerate() {
+        let duplicate = counts[pin.terminal.as_str()] > 1;
+        let pin_path = if duplicate {
+            format!("package/pins[{row}]")
+        } else if pin.terminal.trim().is_empty() {
+            "package/pins/<empty>".into()
+        } else {
+            format!("package/pins/{}", pin.terminal)
+        };
+        if pin.terminal.trim().is_empty() {
+            issues.reject(&pin_path, "pin terminal id is empty");
+            continue;
+        }
+        let Ok(terminal) = TerminalId::new(pin.terminal.clone()) else {
+            issues.reject(&pin_path, "pin terminal id is invalid");
+            continue;
+        };
+        let voltage = parse_pin_voltage(&pin_path, pin, issues);
+        if pin.function == PinFunction::Unknown {
+            issues.unknown(
+                format!("{pin_path}/function"),
+                "source omitted the pin function",
+            );
+        }
+        if duplicate {
+            issues.reject(
+                &pin_path,
+                format!(
+                    "duplicate terminal ID {:?} cannot identify one package pin",
+                    pin.terminal
+                ),
+            );
+            continue;
+        }
+        variant.add_terminal(Terminal::from_package_pin(
+            terminal.clone(),
+            if pin.name.trim().is_empty() {
+                pin.terminal.clone()
+            } else {
+                pin.name.clone()
+            },
+            pin.function.clone(),
+            Arc::clone(&source),
+            voltage,
+        ));
+        terminals.push(terminal);
+        issues.parsed(&pin_path, "package pin retained as terminal metadata");
+    }
+    terminals
 }
 
 /// Build path-owner handoffs from identified routes. The exact classification requires a geometry handle and parsed grid.
@@ -1116,24 +1163,6 @@ fn split_number_and_unit(value: &str) -> (&str, Option<String>) {
         (number, None)
     } else {
         (number, Some(unit.into()))
-    }
-}
-
-/// Map source pin roles to the coarser polarity used by terminal connection queries.
-fn polarity_from_pin_function(function: &PinFunction) -> ElectricalPolarity {
-    match function {
-        PinFunction::Power => ElectricalPolarity::Power,
-        PinFunction::Ground => ElectricalPolarity::Ground,
-        PinFunction::NoConnect | PinFunction::Shield | PinFunction::Thermal => {
-            ElectricalPolarity::Passive
-        }
-        PinFunction::Unknown => ElectricalPolarity::Unknown,
-        PinFunction::Digital
-        | PinFunction::Analog
-        | PinFunction::Reset
-        | PinFunction::Test
-        | PinFunction::Differential(_)
-        | PinFunction::Custom(_) => ElectricalPolarity::Signal,
     }
 }
 

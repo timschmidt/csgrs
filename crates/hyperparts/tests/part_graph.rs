@@ -126,6 +126,13 @@ fn safe_connection_uses_polarity_and_exact_voltage_envelopes() {
         ElectricalPolarity::Signal,
         None,
     ));
+    assert!(
+        board_variant
+            .terminal(&terminal("sda"))
+            .unwrap()
+            .pin_function()
+            .is_none()
+    );
     board_variant.add_interface(Interface::new(
         "i2c",
         InterfaceKind::Electrical,
@@ -1327,6 +1334,162 @@ fn package_bundle(
         }),
         routes: Vec::new(),
         fabrication: Vec::new(),
+    }
+}
+
+/// Import a source role opposite an ordinary digital signal and classify both connection directions.
+#[test]
+fn package_pin_roles_survive_connection_queries() {
+    for (function, expected) in [
+        (PinFunction::NoConnect, ConnectionDecision::Unsafe),
+        (PinFunction::Thermal, ConnectionDecision::Unknown),
+        (PinFunction::Shield, ConnectionDecision::Unknown),
+        (
+            PinFunction::Custom("factory strap".into()),
+            ConnectionDecision::Unknown,
+        ),
+        (
+            PinFunction::Differential("USB D+".into()),
+            ConnectionDecision::Unknown,
+        ),
+        (PinFunction::Unknown, ConnectionDecision::Unknown),
+        (PinFunction::Analog, ConnectionDecision::Safe),
+    ] {
+        let mut bundle = package_bundle(Some(2), None, None);
+        let package = bundle.package.as_mut().unwrap();
+        package.pins[0].function = function.clone();
+        package.pins.push(EdaPackagePin {
+            terminal: "sig".into(),
+            name: "signal".into(),
+            function: PinFunction::Digital,
+            voltage_min: None,
+            voltage_max: None,
+        });
+        let result = import_eda_authoring_bundle(bundle.clone());
+        let role = terminal("vcc");
+        let signal = terminal("sig");
+        let stored = result
+            .graph
+            .family(&bundle.part)
+            .unwrap()
+            .variant(&bundle.variant)
+            .unwrap()
+            .terminal(&role)
+            .unwrap();
+        assert_eq!(stored.pin_function(), Some((&function, &bundle.source)));
+        if matches!(function, PinFunction::Differential(_)) {
+            assert_eq!(stored.polarity(), ElectricalPolarity::Signal);
+        }
+        for (left, right) in [(&role, &signal), (&signal, &role)] {
+            let decision = result
+                .graph
+                .safe_connection(
+                    (&bundle.part, &bundle.variant, left),
+                    (&bundle.part, &bundle.variant, right),
+                )
+                .unwrap();
+            assert_eq!(decision.value, expected, "{function:?}");
+            assert_eq!(
+                decision.evidence.sources,
+                [bundle.source.clone(), bundle.source.clone()]
+            );
+            let side = if left == &role { "left" } else { "right" };
+            let fact = format!("{side} terminal vcc function={function:?}");
+            assert!(decision.evidence.facts.contains(&fact));
+        }
+        if function == PinFunction::Unknown {
+            assert_eq!(result.status, EdaIntakeStatus::AcceptedWithUnknowns);
+            assert!(
+                result
+                    .import_report
+                    .review_requirements
+                    .iter()
+                    .any(|issue| issue.field == "package/pins/vcc/function")
+            );
+        }
+    }
+}
+
+/// Duplicated identities cannot select a pin by row order or satisfy the package count.
+#[test]
+fn package_pin_duplicates_remain_ambiguous_in_either_order() {
+    for (reverse, declared) in [(false, 3), (true, 3), (false, 1)] {
+        let mut bundle = package_bundle(Some(declared), None, None);
+        let package = bundle.package.as_mut().unwrap();
+        let mut duplicate = package.pins[0].clone();
+        duplicate.function = PinFunction::Ground;
+        package.pins.push(duplicate);
+        let mut unique = package.pins[0].clone();
+        unique.terminal = "VCC".into();
+        package.pins.push(unique);
+        if reverse {
+            package.pins.reverse();
+        }
+        let result = import_eda_authoring_bundle(bundle.clone());
+        assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+        assert!(!result.is_exact_ready());
+        let variant = result
+            .graph
+            .family(&bundle.part)
+            .unwrap()
+            .variant(&bundle.variant)
+            .unwrap();
+        assert!(variant.terminal(&terminal("vcc")).is_none());
+        assert_eq!(variant.interfaces()[0].terminals(), &[terminal("VCC")]);
+        assert_eq!(
+            variant.terminal(&terminal("VCC")).unwrap().polarity(),
+            ElectricalPolarity::Power
+        );
+        assert_eq!(result.import_report.rejected_fields.len(), 2);
+        assert!(
+            result
+                .import_report
+                .rejected_fields
+                .iter()
+                .all(|issue| issue.detail.contains("vcc"))
+        );
+        assert_ne!(
+            result.import_report.rejected_fields[0].field,
+            result.import_report.rejected_fields[1].field
+        );
+        let report = variant
+            .assertions()
+            .iter()
+            .find_map(|assertion| match assertion {
+                PartAssertion::General(fact) if fact.key == "eda.package.electrical_report" => {
+                    Some(&fact.value)
+                }
+                _ => None,
+            });
+        assert_eq!(
+            report,
+            Some(&AssertionValue::Text("package:package:one:Unknown".into()))
+        );
+    }
+}
+
+/// Only defects in the package itself qualify its electrical summary.
+#[test]
+fn package_status_uses_local_pin_evidence() {
+    for (min, expected) in [("3", "Certified"), ("6", "Unknown")] {
+        let mut bundle = package_bundle(Some(1), Some(min), Some("5"));
+        bundle.footprint = Some(EdaFootprintString {
+            handle: "footprint".into(),
+            expression: "qfn:malformed".into(),
+        });
+        let result = import_eda_authoring_bundle(bundle.clone());
+        assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+        let variant = result
+            .graph
+            .family(&bundle.part)
+            .unwrap()
+            .variant(&bundle.variant)
+            .unwrap();
+        let summary = AssertionValue::Text(format!("package:package:one:{expected}"));
+        assert!(variant.assertions().iter().any(|assertion| matches!(
+            assertion, PartAssertion::General(fact) if fact.key == "eda.package.electrical_report"
+                && fact.value == summary && fact.source == bundle.source
+        )));
     }
 }
 
