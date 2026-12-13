@@ -1195,6 +1195,11 @@ New successful workflows have separate absolute costs, with exact checks and ful
 | `prisms/prisms/covering_bores` | 596.449667 |
 | `prisms/prisms/annular_cut` | 39.546634 |
 
+The historical `covering_circular` row timed five completed STEP exports and
+one nonrational refusal together. The driver now times those outcomes separately
+as `encodable_covering_cuts` and `irrational_covering_cut`. The historical
+median applies only to the combined workload.
+
 Requested allocation bytes and process RSS do not bound retained heap or total work. Earlier archive, spline, cached-arc, pcurve and provenance timing gates remain open. All broader work-package and delivery gates remain open.
 
 ## Exact ring-torus exchange (2026-10-17)

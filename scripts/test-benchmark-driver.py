@@ -221,6 +221,20 @@ class MathbenchReports(unittest.TestCase):
         self.assertTrue(path.is_dir())
 
 
+class PrismExchange(unittest.TestCase):
+    """Keep the exact export and unsupported representation costs independently identifiable."""
+
+    def test_covering_cut_outcomes(self):
+        """Run the benchmark and check the classification of both covering-cut rows."""
+        run = subprocess.run(["cargo", "test", "--locked", "-p", "hyperbrep-io",
+                              "--bench", "prism_exchange"], cwd=ROOT, stdout=subprocess.PIPE,
+                             text=True, check=True)
+        rows = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+        self.assertEqual([(row["case"], row["outcome"]) for row in rows if "covering" in row["case"]],
+                         [("prism_exchange/encodable_covering_cuts", "certified"),
+                          ("prism_exchange/irrational_covering_cut", "unsupported representation")])
+
+
 class ArrangementProbe(unittest.TestCase):
     """Exercise fixture identity through the example's command-line entry point."""
 

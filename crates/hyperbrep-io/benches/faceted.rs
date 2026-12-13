@@ -1,3 +1,5 @@
+//! Measure complete faceted STEP import, unit-chain resolution and a scale-limit refusal.
+
 use hyperbrep::{OperationContext, Real, WorkBudget};
 use hyperbrep_io::step::{ErrorKind, ImportLimits, Resource, StepFile, StepReadOptions};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -5,40 +7,54 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Generate conversion-based length units for the depth and scale-limit workloads.
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+/// Delegate to the system allocator and count allocation requests in the measurement window.
 struct CountingAllocator;
+/// Process-wide switch for recording requests, including those from other threads.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Wrapping count of attempted allocations and reallocations while recording.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested bytes, charging a reallocation at its full new size.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Charge one request before delegation. Counts include failed attempts.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
         BYTES.fetch_add(size, Ordering::Relaxed);
     }
 }
+/// Count requested storage at allocation time and delegate ownership and alignment to System.
 // SAFETY: delegation preserves System's layout/pointer contract. Counters do not access memory.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the layout size and allocate through System.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the layout size and request zeroed storage through System.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Charge the new size before forwarding the original pointer and layout.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release storage through System without changing cumulative request totals.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Install the counter for allocations made by this executable.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Time a positive fixture iteration count fitting u32, sum the returned values,
+/// and report elapsed time and cumulative requests. These counters do not measure peak live storage.
 fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) {
     CALLS.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
@@ -60,11 +76,14 @@ fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) 
         elapsed / iterations as u32
     );
 }
+/// Compute a wrapping 64-bit FNV-1a digest of the serialized fixture bytes.
 fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
 }
+/// Import representation 502, check each body’s topology and volume in SI units,
+/// and require each timed native serialization to equal the untimed reference bytes.
 fn faceted(
     name: &str,
     source: &str,
@@ -123,6 +142,7 @@ fn faceted(
         output.len()
     });
 }
+/// Parse a conversion chain of unit factors on each iteration and require its metre scale.
 fn units(name: &str, depth: usize, iterations: usize) {
     let source = support::unit_chain(depth, "1.");
     println!(
@@ -142,6 +162,7 @@ fn units(name: &str, depth: usize, iterations: usize) {
         file.syntax().entities().len()
     });
 }
+/// Run four dimensional controls, two unit-chain depths and the 512-bit scale-limit case.
 fn main() {
     faceted(
         "step/box:",

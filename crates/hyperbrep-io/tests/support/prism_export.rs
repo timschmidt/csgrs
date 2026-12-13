@@ -2,13 +2,20 @@
 use hyperbrep::*;
 use hyperbrep_io::step::{StepBody, StepWriteOptions};
 
+/// Graph, encoding and complete selected STEP reimport checks.
 #[allow(dead_code)]
 #[path = "analytic_export.rs"]
 mod analytic;
+/// Native archive replay, exact fixture points and a reflected similarity.
 #[allow(dead_code)]
 #[path = "../../../hyperbrep/tests/support/seam_cuts.rs"]
 mod seam;
+/// Confirm the failed Cartesian encoding points to a vertex of the selected solid.
+#[path = "vertex_refusal.rs"]
+mod vertex_refusal;
 
+/// Exchange the negative-x half of a radius-five, height-six cylinder in two frames.
+/// Check measures, seam membership and empty identities, then return the hash of both files.
 pub fn same_height() -> u64 {
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
     let cutter = builder::cuboid(seam::point(0, -20, 0), seam::point(20, 20, 6)).unwrap();
@@ -79,6 +86,7 @@ pub fn same_height() -> u64 {
     receipt
 }
 
+/// Extrude two concentric two-arc circles of radii five and two from z = 0 to 6.
 fn annular_prism() -> BodySet {
     use hypercurve::{CircularArc2, Curve2, CurvePath2, Point2 as UV};
     let circle = |r: i32| {
@@ -103,6 +111,8 @@ fn annular_prism() -> BodySet {
     builder::extrude_path_region(&circle(5), &[circle(2)], 0.into(), 6.into()).unwrap()
 }
 
+/// Check the annulus wall orientation, total measures and radial classifications in
+/// the original and reflected small-scale frames. Split a rim edge and replay it.
 pub fn holes() -> u64 {
     let source = annular_prism();
     let mut receipt = 0xcbf29ce484222325_u64;
@@ -190,6 +200,8 @@ pub fn holes() -> u64 {
     receipt
 }
 
+/// Reverse the emitted cylindrical face sense or change a circle radius. Require
+/// the corresponding orientation or incidence refusal, then reimport the original text.
 pub fn malformed() {
     use hyperbrep_io::step::{ImportLimits, StepFile, StepReadOptions};
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
@@ -267,6 +279,8 @@ pub fn malformed() {
     }
 }
 
+/// Match the multiset of component volumes and the sum of outer-shell face areas.
+/// Validate native replay and consume each body in empty-set Boolean identities.
 fn expected_import(
     imported: &hyperbrep_io::step::ImportedRepresentation,
     volumes: &[Real],
@@ -436,6 +450,8 @@ pub fn planar_controls() -> u64 {
     receipt
 }
 
+/// Reverse every face and bound of an annular prism. Require an inward-shell
+/// construction error, then reimport the outward original.
 pub fn inward_shell_is_rejected() {
     use hyperbrep_io::step::{ErrorKind, ImportLimits, StepFile, StepReadOptions};
     let source = annular_prism();
@@ -484,13 +500,28 @@ pub fn inward_shell_is_rejected() {
     analytic::reimport(&output);
 }
 
-pub fn covering_circular_controls() -> u64 {
-    use hyperbrep_io::step::{WriteErrorKind, write_advanced};
+/// Exchange the five covering cuts whose selected coordinates have finite STEP encodings.
+pub fn encodable_covering_cuts() -> u64 {
+    covering_circular_controls(&[0, 1, 3, 4, 5])
+}
+
+/// Verify the nonrational refusal for the 45-degree cut. With no emitted file
+/// the returned FNV-1a accumulator has its initial value.
+pub fn irrational_covering_cut() -> u64 {
+    covering_circular_controls(&[2])
+}
+
+/// Exercise the specified covering cuts on the radius-five cylinder. Cases 0 and 1
+/// are half-space cuts, 2 uses an irrational rotation, 3 and 4 bore centred and
+/// eccentric holes, and 5 cuts a hollow cylinder. Successful cases contribute
+/// their complete STEP bytes to the running FNV-1a hash. A refusal emits no bytes.
+fn covering_circular_controls(kinds: &[usize]) -> u64 {
+    use hyperbrep_io::step::write_advanced;
     let p = seam::point;
     let q = seam::ratio;
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
     let mut receipt = 0xcbf29ce484222325_u64;
-    for kind in 0..6 {
+    for &kind in kinds {
         let (c, s) = match kind {
             1 => (q(3, 5), q(4, 5)),
             2 => {
@@ -549,9 +580,7 @@ pub fn covering_circular_controls() -> u64 {
                 .result
                 .unwrap()
                 .unwrap_err();
-            assert!(matches!(error.kind, WriteErrorKind::NonRational));
-            assert_eq!(error.body, Some(0));
-            assert!(error.entity.is_some());
+            vertex_refusal::check(&error, bodies[0].solid);
             continue;
         }
         let output = analytic::export(&bodies, &options);
@@ -591,13 +620,18 @@ pub fn covering_circular_controls() -> u64 {
             ],
             _ => unreachable!(),
         };
-        for (point, location) in samples {
-            assert_eq!(
-                body.classify_point(&frame.transform_point3(&point).unwrap())
-                    .unwrap(),
-                location
-            );
-        }
+        let check_material = |solid: SolidRef<'_>| {
+            analytic::equal(&solid.volume().unwrap(), &volume);
+            for (point, location) in &samples {
+                assert_eq!(
+                    solid
+                        .classify_point(&frame.transform_point3(point).unwrap())
+                        .unwrap(),
+                    *location
+                );
+            }
+        };
+        check_material(body);
         let edge = imported.bodies()[0]
             .model()
             .edges()
@@ -605,17 +639,12 @@ pub fn covering_circular_controls() -> u64 {
             .unwrap();
         let (a, b) = edge.domain().try_real_endpoints().unwrap();
         let split = edge.split(((a + b) * q(1, 2)).into()).unwrap();
-        analytic::equal(
-            &seam::reload(split.model())
-                .solids()
-                .next()
-                .unwrap()
-                .volume()
-                .unwrap(),
-            &volume,
-        );
+        let replay = seam::reload(split.model());
+        assert_eq!(replay.solids().len(), 1);
+        check_material(replay.solids().next().unwrap());
         let recut = boolean::difference(&BodySet::from_solid(body), &cutter).unwrap();
-        analytic::equal(&recut.bodies().next().unwrap().volume().unwrap(), &volume);
+        assert_eq!(recut.len(), 1);
+        check_material(recut.bodies().next().unwrap());
         for byte in output.text().bytes() {
             receipt = (receipt ^ u64::from(byte)).wrapping_mul(0x100000001b3);
         }

@@ -1,20 +1,28 @@
+//! Native parabolic profiles and analytic areas for tests of selected boundary points.
+
 use hyperbrep::*;
 use hypercurve::{
     BooleanOp, Curve2, CurvePath2, CurveRegion2, FillRule, LineSeg2, QuadraticBezier2,
 };
 
+/// Make a planar fixture point from exact integer coordinates.
 fn p(x: i32, y: i32) -> hypercurve::Point2 {
     hypercurve::Point2::from_values(x, y)
 }
 
+/// Construct an exact fixture ratio with nonzero denominator.
 pub(super) fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Join distinct endpoints with a directed straight segment.
 pub(super) fn line(a: hypercurve::Point2, b: hypercurve::Point2) -> Curve2 {
     LineSeg2::try_new(a, b).unwrap().into()
 }
 
+/// Subtract or XOR the rectangle [-3, 3] × [2, 5] with the capped parabola.
+/// The rectangle is the second operand. Reverse the parabolic loop when requested
+/// and scale area by six under the optional map (x, y) ↦ (7 − 2x, 3y − 1).
 pub fn profile(xor: bool, affine: bool, reverse: bool) -> (CurveRegion2, Real) {
     // x = 4t - 2, y = x^2; material lies between this parabola and y = 4.
     let path = CurvePath2::try_new(vec![
@@ -70,6 +78,7 @@ pub fn profile(xor: bool, affine: bool, reverse: bool) -> (CurveRegion2, Real) {
     (region, area)
 }
 
+/// Decode the native archive under default limits, validate it and require deterministic re-encoding.
 pub fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())

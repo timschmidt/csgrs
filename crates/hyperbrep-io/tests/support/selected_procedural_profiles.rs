@@ -1,9 +1,13 @@
+//! Check the STEP representation boundary for a native clipped parallel extrusion.
+
 use hyperbrep::{
     ArchiveLimits, Curve3Kind, EntityKind, Model, OperationContext, Point3, RawModel,
     SolidPointLocation, WorkBudget, builder,
 };
 use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteErrorKind, write_advanced};
 
+/// Resolve the unsupported spatial edge on both revisions. After the refusal,
+/// reload the exact solid and classify the interior point (1/2, 0, 1).
 pub fn selected_procedural_profiles_fail_step_with_attribution_and_native_recovery(
     profile: &hypercurve::CurveRegion2,
 ) {
@@ -42,7 +46,15 @@ pub fn selected_procedural_profiles_fail_step_with_attribution_and_native_recove
             "{error:?}"
         );
         assert_eq!(error.body, Some(0));
-        assert!(matches!(error.entity, Some((EntityKind::Edge, _))));
+        let Some((EntityKind::Edge, index)) = error.entity else {
+            panic!("{error:?}")
+        };
+        let edge = model.edges().nth(index).unwrap();
+        assert_eq!(edge.curve().kind(), Curve3Kind::PlanarImage);
+        assert!(
+            edge.uses()
+                .any(|u| u.wire().face().shell() == input[0].solid.outer())
+        );
         let cold = replay(&model);
         assert_eq!(cold.to_json().unwrap(), model.to_json().unwrap());
         assert_eq!(

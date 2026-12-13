@@ -1,11 +1,14 @@
 //! Repeated torus and cone Booleans retain their exact exchange contracts.
-use hyperbrep::{OperationContext, Real, WorkBudget, boolean, builder};
-use hyperbrep_io::step::{StepBody, StepWriteOptions, write_advanced};
+use hyperbrep::{OperationContext, Real, WorkBudget, boolean};
+use hyperbrep_io::step::StepWriteOptions;
+/// Shared native operands and exact exchange assertions for this fixture.
 #[allow(dead_code)]
 #[path = "torus_exchange.rs"]
 mod torus;
 use torus::seam;
 
+/// Recut each half with its original cutter and reconstruct the source by union.
+/// Check the recut side and exact filled-set equality of the reconstructed STEP solid.
 pub fn exchange_and_recovery() {
     let context = OperationContext::strict(WorkBudget {
         refinements: 10_000,
@@ -16,12 +19,13 @@ pub fn exchange_and_recovery() {
         let (source, cutter, volume, area) = seam::fixture(kind);
         let half = boolean::intersection(&source, &cutter).unwrap();
         let other = boolean::difference(&source, &cutter).unwrap();
-        for (name, result) in [
-            ("recut", boolean::intersection(&half, &cutter).unwrap()),
-            ("reconstructed", boolean::union(&half, &other).unwrap()),
+        for (reconstructed, result) in [
+            (false, boolean::intersection(&half, &cutter).unwrap()),
+            (true, boolean::union(&half, &other).unwrap()),
         ] {
+            assert_eq!(result.len(), 1);
             let replay = seam::reload(result.model());
-            let (expected_volume, expected_area) = if name == "recut" {
+            let (expected_volume, expected_area) = if !reconstructed {
                 (volume.clone(), area.clone())
             } else if kind == 2 {
                 (
@@ -32,26 +36,23 @@ pub fn exchange_and_recovery() {
                 let full = Real::from(40) * Real::pi() * Real::pi();
                 (full.clone(), full)
             };
-            torus::round_trip(
+            let samples = if !reconstructed {
+                seam::samples(kind, false)
+            } else {
+                Vec::new()
+            };
+            let (exchanged, _) = torus::round_trip(
                 replay.solids().next().unwrap(),
                 &options,
                 &expected_volume,
                 &expected_area,
-                &[],
+                &samples,
             );
+            if reconstructed {
+                assert!(boolean::difference(&exchanged, &source).unwrap().is_empty());
+                assert!(boolean::difference(&source, &exchanged).unwrap().is_empty());
+            }
         }
     }
-    let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
-    let output = write_advanced(
-        &[StepBody {
-            solid: cylinder.bodies().next().unwrap(),
-            name: "recovery",
-        }],
-        &options,
-        &context,
-    )
-    .result
-    .unwrap()
-    .unwrap();
-    assert!(!output.text().is_empty());
+    torus::analytic::check_cylinder_recovery(&options, &context);
 }

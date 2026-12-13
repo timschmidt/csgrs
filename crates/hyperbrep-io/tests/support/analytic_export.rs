@@ -834,6 +834,43 @@ pub fn composition() {
     cylinder::check(replay.bodies()[0].model());
 }
 
+/// Write the radius-two, height-four cylinder with the supplied context and
+/// import the emitted representation. Require a single solid of volume 16π
+/// with the cap, side and interior in their authored positions.
+pub fn check_cylinder_recovery(options: &StepWriteOptions<'_>, context: &OperationContext) {
+    let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
+    let output = write_advanced(
+        &[StepBody {
+            solid: cylinder.bodies().next().unwrap(),
+            name: "recovery",
+        }],
+        options,
+        context,
+    )
+    .result
+    .unwrap()
+    .unwrap();
+    let imported = reimport(&output);
+    let [body] = imported.bodies() else {
+        panic!("expected one recovery cylinder")
+    };
+    let solid = body.solid();
+    equal(&solid.volume().unwrap(), &(Real::from(16) * Real::pi()));
+    for (x, z, expected) in [
+        (0, 2, SolidPointLocation::Inside),
+        (2, 2, SolidPointLocation::Boundary),
+        (0, 4, SolidPointLocation::Boundary),
+        (0, 5, SolidPointLocation::Outside),
+    ] {
+        assert_eq!(
+            solid
+                .classify_point(&Point3::new(x.into(), 0.into(), z.into()))
+                .unwrap(),
+            expected
+        );
+    }
+}
+
 /// Locate unsupported geometry and numeric failures after a valid first body. Exercise empty
 /// selection, invalid units, retry and an enclosing approximate policy on a certified export.
 pub fn failures_and_recovery() {

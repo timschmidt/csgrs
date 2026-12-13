@@ -54589,6 +54589,91 @@ when every lane has a definitely zero factor. All-feature Hyperreal private
 HTML built with warnings denied and all ten method links resolved. The inventory
 now contains 853 tracked Rust paths without an exact ledger reference.
 
+## STEP exchange fixtures, source identity and benchmark outcomes
+
+At `ed60e7836`, replacing a seam intersection with its complementary difference
+passed the exchange fixture. Both halves had the same volume and boundary area.
+Changing the quintic rim selector so it matched neither edge also passed. Moving
+a large translated box by one millimetre left its volume assertion green.
+The affected contract is exact interchange, source correspondence and subsequent
+modeling (P17–P20), including typed, source-addressed refusals (P6).
+
+Reviewed the complete integration entry points and their fixture implementations:
+
+| STEP workload | Integration target | Shared fixture |
+| --- | --- | --- |
+| Recut and reconstruction | `crates/hyperbrep-io/tests/coplanar_export.rs` | `crates/hyperbrep-io/tests/support/coplanar_export.rs` |
+| Seam-aligned torus and frustum halves | `crates/hyperbrep-io/tests/seam_export.rs` | `crates/hyperbrep-io/tests/support/seam_export.rs` |
+| Torus and frustum sectors | `crates/hyperbrep-io/tests/sector_export.rs` | `crates/hyperbrep-io/tests/support/sector_export.rs` |
+| Oblique torus band | `crates/hyperbrep-io/tests/oblique_export.rs` | `crates/hyperbrep-io/tests/support/oblique_export.rs` |
+| Selected parabolic profiles | `crates/hyperbrep-io/tests/selected_profiles.rs` | `crates/hyperbrep-io/tests/support/selected_profiles.rs` |
+| Selected parallel profile | `crates/hyperbrep-io/tests/selected_procedural_profiles.rs` | `crates/hyperbrep-io/tests/support/selected_procedural_profiles.rs` |
+| Rational quintic extrusion | `crates/hyperbrep-io/tests/measurement_exchange.rs` | `crates/hyperbrep-io/tests/support/measurement_exchange.rs` |
+| Planar and circular prisms | `crates/hyperbrep-io/tests/prism_export.rs` | `crates/hyperbrep-io/tests/support/prism_export.rs` |
+
+The seam fixtures now check the retained material side after STEP import,
+native replay and subdivision. Reconstructed solids must also have empty
+regularized differences from the original in both directions. The recovery
+check in `crates/hyperbrep-io/tests/support/analytic_export.rs` imports the
+emitted cylinder and verifies volume, side, cap and interior. In
+`crates/hyperbrep-io/tests/support/vertex_refusal.rs`, a nonrational refusal
+must identify an incident vertex of the selected shell with a Cartesian
+coordinate the writer cannot encode. The procedural case resolves its
+diagnostic to a planar-image edge. Reviewed
+`crates/hyperbrep/tests/support/selected_profile_source.rs`, including the
+independent area formulas for the parabolic difference and XOR and the
+absolute determinant six of the optional affine map.
+
+The independently authored `crates/hyperbrep-io/tests/fixtures/quintic-extrusion.step`
+contains two rational degree-five edges. Each must retain its geometry and
+master IDs, directed parameter map, six weighted 3D controls and clamped knot
+interval. The emitted edge mappings are consumed on a second import. The native
+volume query still reports unsupported measurement. Malformed orientation,
+off-plane control and zero weight are checked at source records 73, 72 and
+30 respectively. A separate knot-limit refusal permits retry on the same
+parsed document. In `crates/hyperbrep-io/tests/step_advanced.rs`, the box
+fixture now resolves the translated vertex and its exact SI coordinate.
+The spatial parameter interval also checks the nonunit line direction. Both
+bound orders undergo split, reflection and native replay. Invalid alternate
+pcurves, duplicate topology and missing references have distinct source
+and failure assertions.
+
+Reviewed `crates/hyperbrep-io/benches/advanced.rs`,
+`crates/hyperbrep-io/benches/faceted.rs` and
+`crates/hyperbrep-io/benches/prism_exchange.rs`. Their allocators count
+attempts and requested bytes, including the entire new size on realloc.
+They do not measure peak live memory. The former circular covering-cut timing
+combined five successful STEP exports and a nonrational refusal. The new rows
+measure these separately. The refusal emits no STEP bytes. Its receipt is the
+initial FNV-1a value, and its typed diagnostic is checked in the workload.
+`scripts/test-benchmark-driver.py` exercises the executable output labels.
+The original combined timing is identified in `crates/hyperbrep/PERFORMANCE.md`.
+
+All 22 STEP integration tests passed on native Linux and WASI Preview 1
+with Node 24.21.0. The revised assertions rejected each of the three
+mutations described above. The advanced and faceted benchmark executables
+completed their fixture checks, and the benchmark-driver regression passed
+for the two covering-cut outcomes. All six native HyperBRep selected-profile
+tests passed, including repeated slab cuts and reconstruction of the shared
+fixture. Workspace formatting passed, as did HyperBRep-IO Clippy for tests
+and benchmarks with warnings denied.
+
+Private Rustdoc HTML and JSON were built for the nine integration crates
+and three benchmarks with warnings denied. Direct Rustdoc used the dev
+dependencies from Cargo's compiler-artifact messages because Cargo's
+integration-target Rustdoc invocation omitted the library dependency.
+Across the 23 changed Rust files, the target inventories contained 140
+distinct authored records, all documented. Expanded harnesses also retained
+the authored docs and registered all 22 test bodies.
+
+The default-feature private library build produced 1,062 named local
+records. All declarations and authored trait implementation members had
+attached prose. Of the 198 records without their own prose, 134 were
+derived trait members and 64 were named reexports. The rendered module
+index for each of the 64 bindings linked to a documented target.
+Every tracked Rust path in HyperBRep-IO now has an exact ledger reference.
+Across the repository, 832 tracked Rust paths still lack one.
+
 ## Next work
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.

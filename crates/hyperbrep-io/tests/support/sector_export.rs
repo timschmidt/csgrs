@@ -1,11 +1,18 @@
 //! Torus and cone sectors complete exchange; irrational torus bands stay typed.
-use hyperbrep::{Matrix4, OperationContext, WorkBudget, boolean, builder};
-use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteErrorKind, write_advanced};
+use hyperbrep::{Matrix4, OperationContext, WorkBudget, boolean};
+use hyperbrep_io::step::{StepBody, StepWriteOptions, write_advanced};
+/// Shared native operands and exact exchange assertions for this fixture.
 #[allow(dead_code)]
 #[path = "torus_exchange.rs"]
 mod torus;
+/// Validate a refused coordinate against its model-bound source vertex.
+#[path = "vertex_refusal.rs"]
+mod vertex_refusal;
 use torus::{seam, sectors};
 
+/// Exchange intersection and difference for five sector fixtures. Four pairs
+/// round-trip with exact probes. The irrational torus band must locate an
+/// unencodable vertex. Reuse the write context for a cylinder afterwards.
 pub fn failures_and_recovery() {
     let context = OperationContext::strict(WorkBudget {
         refinements: 10_000,
@@ -24,6 +31,7 @@ pub fn failures_and_recovery() {
                 boolean::difference(&half, &cutter).unwrap(),
             ),
         ] {
+            assert_eq!(result.len(), 1);
             let replay = seam::reload(result.model());
             if kind != 3 {
                 let difference = name == "sector-difference";
@@ -49,25 +57,8 @@ pub fn failures_and_recovery() {
             .result
             .unwrap()
             .unwrap_err();
-            assert!(
-                matches!(error.kind, WriteErrorKind::NonRational),
-                "{error:?}"
-            );
-            assert_eq!(error.body, Some(0));
-            assert!(error.entity.is_some());
+            vertex_refusal::check(&error, replay.solids().next().unwrap());
         }
     }
-    let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
-    let output = write_advanced(
-        &[StepBody {
-            solid: cylinder.bodies().next().unwrap(),
-            name: "recovery",
-        }],
-        &options,
-        &context,
-    )
-    .result
-    .unwrap()
-    .unwrap();
-    assert!(!output.text().is_empty());
+    torus::analytic::check_cylinder_recovery(&options, &context);
 }
