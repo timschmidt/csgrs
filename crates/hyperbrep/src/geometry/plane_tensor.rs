@@ -480,10 +480,13 @@ impl SurfaceIntersectionCurve {
     /// and stays the same for even multiplicity. At a crossing or a singular
     /// endpoint, the local contact order can differ from the factor exponent.
     ///
-    /// A section built directly as a straight ruling can return `None` even
-    /// at a tangent contact. Restriction, reversal and operand exchange carry
-    /// the available evidence forward. A native pcurve retaining the selected
-    /// polynomial branch reconstructs its factor evidence on replay.
+    /// On a translated tensor patch, a plane parallel to the rulings gives the
+    /// order of the isolated profile root within one rational span. A ruling
+    /// at an interior NURBS knot can have different one-sided equations and
+    /// returns `None` on this path. A plane cutting across the rulings gives
+    /// exponent one. Other constructors can leave the exponent unavailable.
+    /// Restriction, reversal and operand exchange preserve the evidence.
+    /// Re-intersecting the native patch re-establishes the profile order.
     pub const fn polynomial_contact_exponent(&self) -> Option<usize> {
         self.polynomial_contact_exponent
     }

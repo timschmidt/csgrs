@@ -67,3 +67,27 @@ fn cold_replay_requires_the_selected_receiver() {
         |_| {},
     );
 }
+
+/// Carry the exact signed-height root order through ruled-section clipping and operand exchange.
+#[test]
+fn translated_ruling_factor_order() {
+    support::translated_ruling_factor_order();
+}
+
+/// Check a shared ruling where the left spline span has double contact and the right span crosses.
+#[test]
+fn ruling_at_piecewise_knot() {
+    support::ruling_at_piecewise_knot();
+}
+
+/// Recompute a quartic ruling from native operands and use the returned curve in a second plane cut.
+#[test]
+fn quartic_ruling_native_replay() {
+    support::quartic_ruling_native_replay();
+}
+
+/// Evaluate both operands on a double ruling selected by a cubic equation.
+#[test]
+fn selected_double_ruling() {
+    support::selected_double_ruling();
+}

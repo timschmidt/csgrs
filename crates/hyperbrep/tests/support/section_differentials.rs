@@ -1,23 +1,31 @@
+//! Exact signed and powered derivative expectations for selected spatial curves.
+
 use hyperbrep::*;
 use hypercurve::{CurveParameter2, CurveVector2, RationalMap2};
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
+/// Construct an exact fixture ratio from integers with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Form a power polynomial whose outer degree is in u and inner degree in v.
 fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
     BivariatePolynomial::new(rows)
 }
+/// Supply a constant unit denominator for polynomial maps.
 fn one() -> BivariatePolynomial {
     polynomial(vec![vec![1.into()]])
 }
+/// Select the first parameter as a homogeneous coordinate numerator.
 fn x() -> BivariatePolynomial {
     polynomial(vec![vec![0.into()], vec![1.into()]])
 }
+/// Select the second parameter as a homogeneous coordinate numerator.
 fn y() -> BivariatePolynomial {
     polynomial(vec![vec![0.into(), 1.into()]])
 }
+/// Return the signed equation of the radius-one-quarter circle centered at (1/2, 1/2).
 fn circle() -> BivariatePolynomial {
     polynomial(vec![
         vec![q(7, 16), (-1).into(), 1.into()],
@@ -25,10 +33,12 @@ fn circle() -> BivariatePolynomial {
         vec![1.into()],
     ])
 }
+/// Compute a Bernstein basis coefficient for the small fixture degrees, with k at most n.
 fn binomial(n: usize, k: usize) -> i32 {
     (0..k).fold(1, |value, i| value * (n - i) as i32 / (i + 1) as i32)
 }
-// Independent power-to-Bernstein identity supplies exact authored test nets.
+/// Convert the supplied homogeneous power polynomials to positive-weight Bernstein
+/// controls on the unit square. Both fixture degrees are between two and eight.
 fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) -> Surface {
     let polynomials = [
         coordinates[0].clone(),
@@ -83,9 +93,11 @@ fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) ->
     }
     Surface::rational_bezier(points, weights).unwrap()
 }
+/// Build the horizontal cutting plane with the identity coordinate chart.
 fn plane() -> Surface {
     Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
+/// Require an all-curve section and retain its complete branch list.
 fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     match result {
         SurfaceSurfaceIntersection::Curve(c) => vec![*c],
@@ -94,6 +106,7 @@ fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
     }
 }
 
+/// Compare a power of the planar y component inside its selected coordinate field.
 fn vector_power(vector: &CurveVector2, power: usize, rhs: &Real) {
     let mut row = vec![Real::zero(); power + 1];
     row[power] = Real::one();
@@ -106,12 +119,14 @@ fn vector_power(vector: &CurveVector2, power: usize, rhs: &Real) {
         Ordering::Equal
     );
 }
+/// Require exact equality for one spatial derivative coordinate.
 fn coordinate(vector: &GeometricVector3, axis: Axis, value: &Real) {
     assert_eq!(
         vector.compare_coordinate(axis, value).unwrap(),
         Ordering::Equal
     );
 }
+/// Build an invertible affine map mixing spatial axes and translating the position.
 fn shear() -> Matrix4 {
     Matrix4::from_row_major([
         2.into(),
@@ -132,6 +147,8 @@ fn shear() -> Matrix4 {
         1.into(),
     ])
 }
+/// Reload the curve as the support of a validated model edge and require stable JSON.
+/// A configured fixture directory receives a copy of the native archive.
 fn archive_curve(curve: &Curve3, tag: &str) -> Curve3 {
     let mut builder = ModelBuilder::new();
     let a = builder
@@ -159,6 +176,7 @@ fn archive_curve(curve: &Curve3, tag: &str) -> Curve3 {
     assert_eq!(restored.to_json().unwrap(), archive);
     restored.curves().next().unwrap().geometry().clone()
 }
+/// Recover the same source parameter in the reversed planar-image chart.
 fn reversed_parameter(curve: &Curve3, reversed: &Curve3, parameter: &Parameter) -> Parameter {
     let a = curve.planar_geometry().unwrap();
     let b = reversed.planar_geometry().unwrap();
@@ -166,6 +184,8 @@ fn reversed_parameter(curve: &Curve3, reversed: &Curve3, parameter: &Parameter) 
     let offset = ((a.source_offset - b.source_offset) / b.source_scale).unwrap();
     parameter.affine_image(&scale, &offset).unwrap()
 }
+/// At source abscissa 3/5, check the traversal sign, planarity and nonzero
+/// selected derivatives through order three without materializing coordinates.
 fn check_circle(curve: &Curve3, scale: i32) {
     let frame = curve.planar_geometry().unwrap();
     let parameter =
@@ -182,6 +202,7 @@ fn check_circle(curve: &Curve3, scale: i32) {
     }
 }
 
+/// Check the first three circle-section derivatives through restriction, reversal, affine transport and native reload.
 pub fn regular_sections_restriction_transform_and_replay() {
     let surface = tensor([x(), y(), circle()], one());
     let sections = branches(plane().intersect_surface(&surface).unwrap());
@@ -263,6 +284,7 @@ pub fn regular_sections_restriction_transform_and_replay() {
     }
 }
 
+/// Select the unique unit-interval zero of 5t³−1 as a retained cubic parameter.
 fn selected_parameter() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-1, -1, -1, 4]
@@ -282,6 +304,7 @@ fn selected_parameter() -> Parameter {
     p
 }
 
+/// Evaluate Bézier, NURBS and implicit section vectors at a selected cubic root, including a shifted knot chart.
 pub fn selected_parameters_and_native_spatial_vectors() {
     let parameter = selected_parameter();
     let controls = [-1, -1, -1, 4]
@@ -426,6 +449,7 @@ pub fn selected_parameters_and_native_spatial_vectors() {
     }
 }
 
+/// Compare derivatives through order three for a cubic graph and its weighted rational image.
 pub fn cubic_and_projective_section_jets() {
     let equation = polynomial(vec![
         vec![0.into(), 0.into(), 0.into(), 1.into()],
@@ -485,6 +509,7 @@ pub fn cubic_and_projective_section_jets() {
     }
 }
 
+/// Check oriented tangent limits at vertical endpoints and typed refusals at nodes, cusps and collapsed images.
 pub fn smooth_vertical_events_and_singular_frontiers() {
     let sections = branches(
         plane()
@@ -599,6 +624,7 @@ pub fn smooth_vertical_events_and_singular_frontiers() {
     ));
 }
 
+/// Exercise zero-work retry, invalid orders and parameters, a zero denominator and a stationary tangent.
 pub fn resource_domain_guards_and_policy_recovery() {
     let sections = branches(
         plane()
@@ -666,6 +692,7 @@ pub fn resource_domain_guards_and_policy_recovery() {
     check_circle(curve, 1);
 }
 
+/// Certify opposite parallel traversal signs at a selected parameter and preserve them on native reload.
 pub fn selected_parallel_vector_signs() {
     let parameter = selected_parameter()
         .affine_image(&q(4, 3), &Real::zero())

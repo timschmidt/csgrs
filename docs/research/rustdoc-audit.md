@@ -57927,7 +57927,60 @@ warning-denied HyperBREP test-target Clippy and all 19 audit-script tests passed
 The ledger references 2,704 of 3,205 tracked Rust paths, with 501 still
 unreferenced. This count includes partial and historical reviews.
 
+## Factor order on translated tensor patches (13 December 2026)
+
+At `967e6faa8`, the minimal two-row patch for `(2u,v,(2u−1)²)` cut by
+`z=0` produced one spatial line. The assertion requiring exponent two
+failed with `None`. This is a P17/P19 property of the section and its
+downstream parameter mappings. The contact-kind enum distinguishes a repeated
+root from a simple one but gives no upper bound on its order.
+
+- In `crates/hyperbrep/src/geometry/curve_plane.rs` the profile root
+  determines the order of a ruling parallel to the cutting plane. On one
+  rational span the signed height is N/W with positive W. The first nonzero
+  height derivative at an isolated root has the order of the numerator root,
+  bounded by the span degree. A quadratic double root needs no further
+  derivative. An internal NURBS knot can join two distinct equations.
+- The translated-patch constructors in `crates/hyperbrep/src/geometry.rs`
+  carry this evidence into the native line section. For a plane transverse
+  to the translation the derivative along a ruling is nonzero. A Bézier
+  profile hit without Cartesian or scalar parameters can use the general
+  polynomial pullback. A second witness with height `(5u³−1)²` reproduced
+  `UnrepresentablePoint` on the direct line path. The general path retains
+  the selected branch, the order and both UV mappings.
+- Four public cases in `crates/hyperbrep/tests/plane_tensor_sections.rs`
+  and `crates/hyperbrep/tests/support/plane_tensor_sections.rs` cover single,
+  double, triple and quadruple roots, a double root in a cubic basis,
+  nonconstant weights, shifted knots, operand exchange, restriction and
+  reversal. Two quadratic spline spans meeting with orders two and one
+  return the shared line without a common exponent. A fresh process
+  recomputes an order-four line from a native patch and oblique plane, then
+  cuts it with a second plane. The selected cubic-root case checks the
+  defining equation, retry after zero work and factor evidence on validated
+  native pcurves.
+- Reviewed `crates/hyperbrep/tests/section_differentials.rs` and
+  `crates/hyperbrep/tests/support/section_differentials.rs` in full. Their
+  witnesses compare circle and projective cubic derivatives in the selected
+  field, check one-sided vertical tangent directions and require typed
+  blockers at a node, cusp and stationary parameter. Two parallel distances
+  on the same trimmed parabola give opposite orientations. The archive
+  helper reloads a native edge in process and can export the fixture by tag.
+
+The all-feature native run passed 404 library tests and 72 integration tests
+across six affected HyperBREP targets, including face splitting and section
+differentials. All six doctests passed. On 32-bit WASI, all six differential
+tests and the three in-process ruling regressions passed. Warning-denied
+private Rustdoc, Clippy for HyperBREP tests, workspace formatting and all 19
+audit-script tests passed. The private JSON inventory found prose on all eight
+named items in the plane-contact module and all 57 emitted items in the two
+fixture builds. Their expanded harnesses registered six and fourteen tests.
+The ledger now mentions 2,706 of the 3,205 tracked Rust paths.
+
 ## Next work
+
+The degree-six selected ruling above still gives `UnrepresentablePoint` on a
+single-span NURBS with knot ranges [2,5] and [−3,3]. Carry the selected line
+into the authored knot chart and verify both operand images on replay.
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
 Check nontranslation ruled graphs on a proper spatial trim when evaluating
@@ -57940,10 +57993,7 @@ consumer’s clipping and one-sided knot validation. Check apex preimages
 spanning whole spline intervals.
 Trace denied polynomial identity proofs through
 the section-image fallback.
-For the minimal parallel-ruling patch above, establish the profile root order
-from the original homogeneous residual and carry it through section
-construction, restriction and reversal. Follow
-resource refusals across the individual fragment attempts in the general
+Follow resource refusals across the individual fragment attempts in the general
 planar simple-loop orientation fallback.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry

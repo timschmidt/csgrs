@@ -81,6 +81,47 @@ pub(super) fn intersect_rational_bezier_plane(
     assemble(curve, points, Vec::new())
 }
 
+/// Order of an isolated profile root whose entire translated ruling lies in
+/// the plane. On one positive-weight span the signed height is N/W, so its
+/// first nonzero derivative at the root has the same order as that of N.
+/// A nonzero numerator has root order at most the span degree. The incident
+/// spans at an interior spline knot can have different equations or signs.
+pub(super) fn ruling_contact_exponent(
+    profile: &Curve3,
+    normal: &Vector3,
+    contact: &CurveSurfacePoint,
+) -> GeometryResult<Option<usize>> {
+    let degree = match &profile.data.geometry {
+        CurveGeometry3::RationalBezier(span) => span.control_points.len() - 1,
+        CurveGeometry3::Nurbs(spline) => {
+            for knot in &spline.knots[spline.degree + 1..spline.control_points.len()] {
+                if contact
+                    .parameter
+                    .compare(&Parameter::from_real(knot.clone()))?
+                    == Ordering::Equal
+                {
+                    return Ok(None);
+                }
+            }
+            spline.degree
+        }
+        _ => return Ok(None),
+    };
+    match contact.kind {
+        CurveSurfaceContactKind::Simple => Ok(Some(1)),
+        CurveSurfaceContactKind::Boundary => Ok(None),
+        CurveSurfaceContactKind::Repeated => {
+            for order in 2..degree {
+                let derivative = profile.derivative_at(&contact.parameter, order)?;
+                if derivative.compare_linear_form(normal, &Real::zero())? != Ordering::Equal {
+                    return Ok(Some(order));
+                }
+            }
+            Ok(Some(degree))
+        }
+    }
+}
+
 /// Intersect each active rational span and return visits in the original knot
 /// chart. Preserve each represented span point and evaluate selected contacts
 /// on the NURBS. An identically zero span contributes its full interval.

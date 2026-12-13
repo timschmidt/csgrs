@@ -2264,7 +2264,7 @@ pub struct SurfaceIntersectionCurve {
     second_pcurve: SurfaceIntersectionPcurve,
     /// Whole-image correspondence established for each operand, in argument order.
     image_certificates: [bool; 2],
-    /// Multiplicity supplied by the selected pullback branch, when known.
+    /// Factor order established from the selected branch or the native patch equation.
     polynomial_contact_exponent: Option<usize>,
     /// Contacts of the section endpoints with trimming edges on the first operand.
     first_boundary_contacts: SurfaceIntersectionBoundaryContacts,
@@ -7640,29 +7640,35 @@ fn intersect_plane_linear_tensor_graph(
                 let mut curves = points
                     .into_iter()
                     .map(|point| {
-                        let coordinates = point
-                            .point
-                            .try_coordinates()
-                            .ok_or(GeometryError::UnrepresentablePoint)?;
+                        let coordinates = point.point.try_coordinates();
+                        let parameter = point.parameter.try_real();
+                        // The general Bézier pullback can retain this ruling as a
+                        // selected branch when the direct line or iso chart cannot.
+                        if profile.kind() == Curve3Kind::RationalBezier
+                            && (coordinates.is_none() || parameter.is_none())
+                        {
+                            return Err(GeometryError::UnsupportedIntersection);
+                        }
+                        let coordinates = coordinates.ok_or(GeometryError::UnrepresentablePoint)?;
+                        let parameter = parameter.ok_or(GeometryError::UnrepresentableParameter)?;
                         let curve = Curve3::line(
                             coordinates.clone(),
                             coordinates.clone() + direction.clone(),
                         )?;
-                        Ok(SurfaceIntersectionCurve::new(
+                        let mut section = SurfaceIntersectionCurve::new(
                             curve.clone(),
                             SurfaceIntersectionPcurve::plane_projection(curve.clone(), plane),
                             SurfaceIntersectionPcurve::tensor_iso(
                                 curve.domain().clone(),
-                                point
-                                    .parameter
-                                    .try_real()
-                                    .cloned()
-                                    .ok_or(GeometryError::UnrepresentableParameter)?,
+                                parameter.clone(),
                                 profile_axis,
                                 coefficient_scale.clone(),
                                 coefficient_offset.clone(),
                             ),
-                        ))
+                        );
+                        section.polynomial_contact_exponent =
+                            curve_plane::ruling_contact_exponent(&profile, &normal, &point)?;
+                        Ok(section)
                     })
                     .collect::<GeometryResult<Vec<_>>>()?;
                 Ok(match curves.as_mut_slice() {
@@ -7710,7 +7716,7 @@ fn intersect_plane_linear_tensor_graph(
 
     let curve =
         project_curve_onto_plane_along_direction(&profile, plane, &direction, &denominator)?;
-    let section = SurfaceIntersectionCurve::new(
+    let mut section = SurfaceIntersectionCurve::new(
         curve.clone(),
         SurfaceIntersectionPcurve::plane_projection(curve, plane),
         SurfaceIntersectionPcurve::linear_plane_section(
@@ -7722,6 +7728,8 @@ fn intersect_plane_linear_tensor_graph(
             coefficient_offset.clone(),
         ),
     );
+    // The derivative in the ruling coordinate is the nonzero plane-direction pairing.
+    section.polynomial_contact_exponent = Some(1);
     if complete {
         return Ok(SurfaceSurfaceIntersection::Curve(Box::new(section)));
     }
@@ -7985,13 +7993,13 @@ fn intersect_plane_v_linear_tensor_iso(
         direction.0[2].clone() * &normalized_fraction,
     ]))?;
     let surface_parameter = coefficient_offset + coefficient_scale * normalized_fraction;
-    Ok(SurfaceSurfaceIntersection::Curve(Box::new(
-        SurfaceIntersectionCurve::new(
-            translated.clone(),
-            SurfaceIntersectionPcurve::plane_projection(translated, plane),
-            SurfaceIntersectionPcurve::tensor_iso_v(profile.domain().clone(), surface_parameter),
-        ),
-    )))
+    let mut section = SurfaceIntersectionCurve::new(
+        translated.clone(),
+        SurfaceIntersectionPcurve::plane_projection(translated, plane),
+        SurfaceIntersectionPcurve::tensor_iso_v(profile.domain().clone(), surface_parameter),
+    );
+    section.polynomial_contact_exponent = Some(1);
+    Ok(SurfaceSurfaceIntersection::Curve(Box::new(section)))
 }
 
 fn intersect_plane_sphere(
@@ -13123,6 +13131,7 @@ mod tests {
         else {
             panic!("linear rational tensor patch must retain its exact middle iso-curve");
         };
+        assert_eq!(curve.polynomial_contact_exponent(), Some(1));
         assert_eq!(curve.curve().kind(), Curve3Kind::RationalBezier);
         assert_points_equal(
             &curve.curve().evaluate_real(&q(1, 2)).unwrap(),
@@ -13163,6 +13172,7 @@ mod tests {
         else {
             panic!("linear NURBS tensor patch must retain one exact iso-curve");
         };
+        assert_eq!(curve.polynomial_contact_exponent(), Some(1));
         assert_eq!(curve.curve().kind(), Curve3Kind::Nurbs);
         assert_points_equal(
             &curve.curve().evaluate_real(&q(1, 2)).unwrap(),
@@ -13239,6 +13249,7 @@ mod tests {
         else {
             panic!("u-linear rational tensor must retain its exact oblique section");
         };
+        assert_eq!(section.polynomial_contact_exponent(), Some(1));
         assert_eq!(section.curve().kind(), Curve3Kind::RationalBezier);
         let parameter = q(1, 2);
         let tensor_parameter = Point2::new(q(3, 8), parameter.clone());
@@ -13280,6 +13291,7 @@ mod tests {
         else {
             panic!("u-linear NURBS tensor must retain its exact oblique section");
         };
+        assert_eq!(section.polynomial_contact_exponent(), Some(1));
         assert_eq!(section.curve().kind(), Curve3Kind::Nurbs);
         assert_eq!(
             section
@@ -14292,6 +14304,7 @@ mod tests {
         else {
             panic!("v-linear rational tensor must retain its exact graph section");
         };
+        assert_eq!(section.polynomial_contact_exponent(), Some(1));
         assert_eq!(section.curve().kind(), Curve3Kind::RationalBezier);
         assert_eq!(
             section

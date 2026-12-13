@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP plane sections of translated tensor patches (2026-12-13)
+
+A plane section along a straight ruling can now report the root order of the
+profile's signed plane height through `polynomial_contact_exponent()`. For
+example, the patch `(2u, v, (2u−1)²)` cut by `z=0` gives one line with
+exponent two. A plane cutting across the translation direction gives exponent
+one. A ruling on an interior spline knot can still return `None` because the
+adjacent spans have separate equations.
+
+For rational Bézier patches, a profile contact without scalar coordinates
+can now yield a selected polynomial section through the general pullback.
+Consumers can evaluate its two pcurves, restrict or reverse the section, and
+recompute it from the native patch. Code matching on a line representation
+should use the section's spatial curve and parameter mappings.
+
 ## Hyperbrep tensor-image contact classification (2026-12-13)
 
 A tensor-image curve crossing a repeated factor or the meeting point of two

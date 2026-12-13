@@ -1080,3 +1080,244 @@ pub fn vertical_section_native_replay_is_cold() {
         consume,
     );
 }
+
+/// Check factor order on a minimal translated patch and the same rational
+/// profile in a shifted knot chart. The weighted height numerator alone
+/// specifies the root order, even when the weight varies along the profile.
+pub fn translated_ruling_factor_order() {
+    for (heights, exponent) in [
+        (vec![1, -1, 1], 2),
+        (vec![-1, 1], 1),
+        (vec![-1, 0, 1], 1),
+        (vec![-1, 1, -1, 1], 3),
+        (vec![3, -1, -1, 3], 2),
+        (vec![1, -1, 1, -1, 1], 4),
+    ] {
+        let n = heights.len() - 1;
+        let weights: Vec<i32> = (0..=n)
+            .map(|i| if n > 2 && i > 0 && i < n { 2 } else { 1 })
+            .collect();
+        let rows: Vec<Vec<_>> = (0..2)
+            .map(|y| {
+                heights
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| Point3::new(Real::from(i as u32), y.into(), q(*h, weights[i])))
+                    .collect()
+            })
+            .collect();
+        let weights = vec![weights.into_iter().map(Real::from).collect::<Vec<_>>(); 2];
+        let bezier = Surface::rational_bezier(rows.clone(), weights.clone()).unwrap();
+        let knots = [vec![Real::from(2); n + 1], vec![Real::from(5); n + 1]].concat();
+        let spline = Surface::nurbs(
+            n,
+            1,
+            rows,
+            weights,
+            knots,
+            [-3, -3, 3, 3].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        for surface in [bezier, spline] {
+            for (first, second) in [(&plane(), &surface), (&surface, &plane())] {
+                let sections = branches(first.intersect_surface(second).unwrap());
+                assert_eq!(sections.len(), 1);
+                let section = &sections[0];
+                assert_eq!(section.polynomial_contact_exponent(), Some(exponent));
+                let domain = section.curve().domain();
+                let start = domain.start().try_real().unwrap();
+                let width = domain.end().try_real().unwrap() - start;
+                let piece = section
+                    .subcurve(&(start + &width * q(1, 4)), &(start + &width * q(3, 4)))
+                    .unwrap()
+                    .reversed()
+                    .unwrap();
+                assert_eq!(piece.polynomial_contact_exponent(), Some(exponent));
+                for (t, y) in [
+                    (piece.curve().domain().start(), q(3, 4)),
+                    (piece.curve().domain().end(), q(1, 4)),
+                ] {
+                    let expected = Point3::new(q(n as i32, 2), y, 0.into()).into();
+                    for point in [
+                        piece.curve().point_at(t).unwrap(),
+                        first
+                            .point_at(&piece.first_pcurve().point_at(t).unwrap())
+                            .unwrap(),
+                        second
+                            .point_at(&piece.second_pcurve().point_at(t).unwrap())
+                            .unwrap(),
+                    ] {
+                        assert!(
+                            point.coincides_with(&expected).unwrap(),
+                            "degree {n}, order {exponent}: {point:?} vs {expected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// At the shared knot the two quadratic spans have heights (1−t)² and 2t in
+/// local coordinates. The common ruling has no single polynomial exponent.
+pub fn ruling_at_piecewise_knot() {
+    let rows = (0..=1)
+        .map(|y| {
+            [1, 0, 0, 1, 2]
+                .into_iter()
+                .enumerate()
+                .map(|(i, h)| Point3::new((i as u32).into(), y.into(), h.into()))
+                .collect()
+        })
+        .collect();
+    let patch = Surface::nurbs(
+        2,
+        1,
+        rows,
+        vec![vec![Real::one(); 5]; 2],
+        [0, 0, 0, 1, 1, 2, 2, 2].map(Real::from).to_vec(),
+        [0, 0, 1, 1].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let sections = branches(plane().intersect_surface(&patch).unwrap());
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].polynomial_contact_exponent(), None);
+    let midpoint = sections[0].curve().point_at(&q(1, 2).into()).unwrap();
+    assert!(
+        midpoint
+            .coincides_with(&Point3::new(2.into(), q(1, 2), 0.into()).into())
+            .unwrap()
+    );
+}
+
+/// Revalidate the native operands and recover order four against the oblique
+/// plane z=x+3 in both processes. A transverse recut checks the selected line.
+pub fn quartic_ruling_native_replay() {
+    super::model_replay::in_both(
+        "quartic_ruling_native_replay",
+        "HYPERBREP_QUARTIC_RULING_INPUT",
+        || {
+            let plane = Surface::plane(
+                Point3::new(0.into(), 0.into(), 3.into()),
+                Vector3::new([1.into(), 0.into(), 1.into()]),
+                Vector3::y(),
+            )
+            .unwrap();
+            let rows = (0..=1)
+                .map(|y| {
+                    (0..=4)
+                        .map(|i| {
+                            let h = if i % 2 == 0 { 1 } else { -1 };
+                            Point3::new(i.into(), y.into(), (i + 3 + h).into())
+                        })
+                        .collect()
+                })
+                .collect();
+            let patch = Surface::rational_bezier(rows, vec![vec![Real::one(); 5]; 2]).unwrap();
+            let mut builder = ModelBuilder::new();
+            builder.surface(plane).unwrap();
+            builder.surface(patch).unwrap();
+            builder.finish().unwrap().to_json().unwrap()
+        },
+        |archive| {
+            let model = RawModel::from_json(archive, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let mut surfaces = model.surfaces();
+            let first = surfaces.next().unwrap();
+            let second = surfaces.next().unwrap();
+            let pieces = branches(
+                first
+                    .geometry()
+                    .intersect_surface(second.geometry())
+                    .unwrap(),
+            );
+            assert_eq!(pieces.len(), 1);
+            assert_eq!(pieces[0].polynomial_contact_exponent(), Some(4));
+            let cutting = Surface::plane(
+                Point3::new(0.into(), q(1, 4), 0.into()),
+                Vector3::x(),
+                Vector3::z(),
+            )
+            .unwrap();
+            let CurveSurfaceIntersection::Points(cuts) =
+                cutting.intersect_curve(pieces[0].curve()).unwrap()
+            else {
+                panic!("one transverse cut")
+            };
+            assert_eq!(cuts.len(), 1);
+            assert_eq!(cuts[0].kind, CurveSurfaceContactKind::Simple);
+            assert!(
+                cuts[0]
+                    .point
+                    .coincides_with(&Point3::new(2.into(), q(1, 4), 5.into()).into())
+                    .unwrap()
+            );
+        },
+    );
+}
+
+/// The positive cube root of 1/5 selects a double ruling. Its exact spatial
+/// abscissa and both pcurve images remain usable without scalar coordinates.
+pub fn selected_double_ruling() {
+    // The degree-six Bernstein controls of (5u³−1)² come from the constant
+    // term, -10*C(i,3)/C(6,3), and the degree-six monomial at the last control.
+    let rows = (0..=1)
+        .map(|y| {
+            (0..=6)
+                .map(|i| {
+                    let z = Real::one() - q(if i >= 3 { binomial(i, 3) } else { 0 }, 2)
+                        + Real::from(if i == 6 { 25 } else { 0 });
+                    Point3::new(q(i as i32, 6), y.into(), z)
+                })
+                .collect()
+        })
+        .collect();
+    let patch = Surface::rational_bezier(rows, vec![vec![Real::one(); 7]; 2]).unwrap();
+    let cutting = plane();
+    let denied =
+        OperationContext::strict(WorkBudget::ZERO).evaluate(|| cutting.intersect_surface(&patch));
+    assert_eq!(denied.result.unwrap_err().limit(), 0);
+    let sections = branches(cutting.intersect_surface(&patch).unwrap());
+    assert_eq!(sections.len(), 1);
+    let section = &sections[0];
+    assert_eq!(section.polynomial_contact_exponent(), Some(2));
+    for t in [
+        section.curve().domain().start(),
+        section.curve().domain().end(),
+    ] {
+        let point = section.curve().point_at(t).unwrap();
+        let uv = section.second_pcurve().point_at(t).unwrap();
+        let x_cubed = polynomial(vec![vec![], vec![], vec![], vec![Real::one()]]);
+        assert_eq!(
+            uv.rational_form(x_cubed, one())
+                .unwrap()
+                .compare_to_real(&q(1, 5))
+                .unwrap(),
+            Ordering::Equal
+        );
+        assert!(point.coincides_with(&patch.point_at(&uv).unwrap()).unwrap());
+        assert!(
+            point
+                .coincides_with(
+                    &cutting
+                        .point_at(&section.first_pcurve().point_at(t).unwrap())
+                        .unwrap()
+                )
+                .unwrap()
+        );
+    }
+    let replay = model_and_replay(&sections, &patch, "selected-double-ruling");
+    for pcurve in replay.pcurves() {
+        assert_eq!(
+            pcurve
+                .geometry()
+                .curve()
+                .polynomial_branch()
+                .unwrap()
+                .defining_exponent(),
+            2
+        );
+    }
+}
