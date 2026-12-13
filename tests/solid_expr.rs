@@ -21,6 +21,90 @@ fn volume(mesh: &TriangleMesh) -> Real {
         .volume
 }
 
+/// Through the modeling API, distinguish a rejected density from an undecided
+/// one and expose the underlying physics diagnostic to error-chain consumers.
+#[test]
+fn mass_properties_retain_physics_errors() {
+    use std::error::Error as _;
+    let mesh = solid::cube(1).unwrap();
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let unresolved =
+        uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::classify_real_sign(&unresolved, hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected an unresolved strict predicate")
+    };
+    for (density, expected, native) in [
+        (
+            Real::zero(),
+            ValidationErrorKind::InvalidInput,
+            hyperphysics::PhysicsError::NonPositiveDensity,
+        ),
+        (
+            unresolved,
+            ValidationErrorKind::Undecided,
+            hyperphysics::PhysicsError::UndecidedDensity { needed, stage },
+        ),
+    ] {
+        let error = solid::exact_mass_properties(&mesh, density).unwrap_err();
+        assert_eq!(error.kind(), expected);
+        assert_eq!(
+            error
+                .source()
+                .and_then(|e| e.downcast_ref::<hyperphysics::PhysicsError>()),
+            Some(&native)
+        );
+    }
+    let mut malformed = mesh;
+    assert_eq!(
+        solid::exact_mass_properties(&malformed, 1).unwrap().mass,
+        Real::one()
+    );
+    std::sync::Arc::make_mut(&mut malformed.triangles)[0].v0 = malformed.positions.len();
+    let error = solid::exact_mass_properties(&malformed, 1).unwrap_err();
+    assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+    assert!(matches!(
+        error,
+        Error::MassProperties(hyperphysics::PhysicsError::TriangleIndexOutOfBounds)
+    ));
+}
+
+/// Equal native buffers can carry different source qualifications on each call.
+#[test]
+fn mass_certificate_tracks_each_mesh_even_on_a_cache_hit() {
+    let mesh = solid::cube(2).unwrap();
+    let evidence = mesh.construction_evidence();
+    let inherited = evidence
+        .with_sampling()
+        .with_coordinate_projection()
+        .with_predicate_certainty(hypermesh::MeshCertainty::Approximate512Consumed);
+    let sampled = mesh.clone().with_inherited_construction(inherited);
+    for (input, expected) in [
+        (&sampled, inherited),
+        (&mesh, evidence),
+        (&sampled, inherited),
+    ] {
+        let report = solid::exact_mass_properties(input, 1).unwrap();
+        assert_eq!(report.mass, Real::from(8));
+        assert_eq!(report.certificate.construction, expected);
+        assert_eq!(
+            report.certificate.signed_volume_sign.sign(),
+            Some(hyperreal::RealSign::Positive)
+        );
+    }
+    let mut edited = sampled;
+    std::sync::Arc::make_mut(&mut edited.triangles).swap(0, 1);
+    let report = solid::exact_mass_properties(&edited, 1).unwrap();
+    assert_eq!(report.mass, Real::from(8));
+    assert!(report.certificate.construction.buffers_changed());
+    assert_eq!(
+        report.certificate.construction,
+        edited.construction_evidence()
+    );
+}
+
 /// Require empty kernel symmetric difference and matching optional rational volume forms.
 /// These comparisons share the production kernel and are not an independent oracle;
 /// two absent rational normal forms alone do not establish volume equality.

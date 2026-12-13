@@ -44,7 +44,9 @@ pub use gjk::{
     ExactSupportMap3, GjkClassification3, GjkConfig3, GjkQueryReport3, GjkSupportPoint3,
     GjkTermination3, gjk_query_3d, gjk_query_3d_with_config,
 };
+/// Three exact Cartesian components shared by geometry and physical quantities.
 pub use hyperlattice::Vector3;
+/// Scalar used for physical quantities and certified comparisons.
 pub use hyperreal::Real;
 pub use integration::{
     CouplingPolicy, DiagnosticStatus, ForceAccumulator3, ForceContribution3, IntegrationPolicy,
@@ -82,8 +84,10 @@ pub use thermal::{
     ThermalPolicy, ThermalPort3, ThermalReportStatus, TransientThermalStepReport,
 };
 
+/// Decision policy for physics paths requiring certified signs and orderings.
 pub(crate) const STRICT_PREDICATE_POLICY: hyperlimit::PredicatePolicy =
     hyperlimit::PredicatePolicy::STRICT;
+/// Native mesh validation and query context using the same certified-only policy.
 pub(crate) const STRICT_MESH_CONTEXT: hypermesh::MeshContext =
     hypermesh::MeshContext::new(STRICT_PREDICATE_POLICY);
 
@@ -102,6 +106,8 @@ pub(crate) fn strict_real_sign(value: &hyperreal::Real) -> Option<hyperreal::Rea
         })
 }
 
+/// Compare under the strict policy, projecting an undecided predicate to `None`.
+/// Consumers needing the stopping stage and refinement need must keep the native outcome.
 pub(crate) fn strict_real_cmp(
     left: &hyperreal::Real,
     right: &hyperreal::Real,

@@ -1,18 +1,23 @@
+//! Material admission and exact totals for caller-supplied fluid particles.
+
 use hyperphysics::{
     AxisAlignedBox3, FluidBoundary3, FluidBoundaryKind, FluidFixture3, FluidMaterial,
     FluidParticle3, FluidPolicy, FluidReportStatus, PhysicsError, Real, Vector3,
 };
 use proptest::prelude::*;
 
+/// Exact integer for setup and diagnostic expectations.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Three exact integer components in Cartesian order.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
 #[test]
+/// Check the parameter-specific errors for proved invalid rest density, viscosity, mass and length.
 fn fluid_material_and_particles_reject_invalid_domains() {
     assert_eq!(
         FluidMaterial::new("bad-density", Real::zero(), Real::zero()).unwrap_err(),
@@ -33,6 +38,7 @@ fn fluid_material_and_particles_reject_invalid_domains() {
 }
 
 #[test]
+/// Retain the supplied boundary and policy while summing two prescribed momenta.
 fn fluid_fixture_keeps_boundary_policy_and_exact_conservation() {
     let material = FluidMaterial::new("water", r(1000), r(1)).unwrap();
     let particle_a = FluidParticle3::new("a", v(0, 0, 0), v(2, 0, 0), r(3), r(1)).unwrap();
@@ -60,6 +66,7 @@ fn fluid_fixture_keeps_boundary_policy_and_exact_conservation() {
 
 proptest! {
     #[test]
+    /// Check generated positive integer masses and signed x velocities against the scalar sum.
     fn generated_particles_conserve_mass_and_momentum(
         mass_a in 1_i32..100,
         mass_b in 1_i32..100,

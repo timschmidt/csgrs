@@ -10,6 +10,11 @@
 
 ### Breaking
 
+- Mass certificates carry mesh construction evidence across cache hits.
+  Raw triangle lists have untracked source history.
+- Exhaustive matches on `PhysicsError` must handle `UndecidedDensity` and
+  `MassPropertyDivision`. These preserve strict predicate and scalar failures.
+
 - `PhysicsError` gains `TriangleIndexOutOfBounds` and `IntegrationPolicy`
   gains `SymplecticEulerReplay`. Both enums are exhaustive, so `match`
   expressions over them must handle the new variants.

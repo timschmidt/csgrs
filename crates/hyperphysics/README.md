@@ -49,6 +49,8 @@ This checked example creates an exact material, fixture, and dynamic body.
 
 <!-- quickstart:start -->
 ```rust
+//! Construct a dynamic body with a unit box and a positive-density material.
+
 use hyperlattice::Vector3;
 use hyperphysics::{
     AxisAlignedBox3, BodyId, BodyKind, ExactBody3, ExactFixture3, ExactMaterial, FixtureId,
@@ -56,6 +58,7 @@ use hyperphysics::{
 };
 use hyperreal::Real;
 
+/// Propagate construction errors and check that the body retained its single fixture.
 fn main() -> hyperphysics::PhysicsResult<()> {
     let material = ExactMaterial::new(MaterialId::new("aluminum")?, "aluminum", Real::from(2700))?;
     let bounds = AxisAlignedBox3::new(

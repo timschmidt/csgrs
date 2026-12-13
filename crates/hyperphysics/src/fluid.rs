@@ -45,7 +45,10 @@ pub enum FluidPolicy {
     /// Immersed-boundary adapter.
     ImmersedBoundaryAdapter,
     /// External black-box adapter.
-    External(String),
+    External(
+        /// Caller-supplied identifier for the external solver or adapter.
+        String,
+    ),
 }
 
 /// Boundary classification for fluid/solid handoff.
@@ -62,7 +65,10 @@ pub enum FluidBoundaryKind {
     /// Free surface marker.
     FreeSurface,
     /// Source-specific boundary class.
-    Custom(String),
+    Custom(
+        /// Source label retained verbatim for an application-defined boundary.
+        String,
+    ),
 }
 
 /// Exact fluid material data.
@@ -141,13 +147,15 @@ pub struct FluidConservationReport3 {
 }
 
 impl FluidMaterial {
-    /// Creates exact fluid material data after validating density and viscosity.
+    /// Require positive rest density, then nonnegative viscosity. An unresolved
+    /// density sign carries its native decision stage and refinement request.
+    /// The viscosity check retains the existing single rejection category.
     pub fn new(
         source: impl Into<String>,
         rest_density: Real,
         viscosity: Real,
     ) -> PhysicsResult<Self> {
-        require_positive(&rest_density, PhysicsError::NonPositiveDensity)?;
+        crate::material::require_positive_density(&rest_density)?;
         require_nonnegative(&viscosity, PhysicsError::NegativeViscosity)?;
         Ok(Self {
             source: source.into(),
@@ -159,7 +167,9 @@ impl FluidMaterial {
 }
 
 impl FluidParticle3 {
-    /// Creates an exact SPH-style particle setup.
+    /// Require a positive mass and smoothing length in that order. Each
+    /// parameter has one rejection category for invalid or unresolved signs.
+    /// The position, velocity and handle are retained as supplied.
     pub fn new(
         handle: impl Into<String>,
         position: Vector3,
@@ -180,7 +190,8 @@ impl FluidParticle3 {
 }
 
 impl FluidBoundary3 {
-    /// Creates an exact fluid boundary handoff record.
+    /// Store the supplied boundary and mark the record exact. The caller owns
+    /// normal orientation and normalization, boundary motion and source fidelity.
     pub fn new(
         handle: impl Into<String>,
         kind: FluidBoundaryKind,
@@ -223,7 +234,10 @@ impl FluidFixture3 {
         self
     }
 
-    /// Computes exact total mass and linear momentum for the fixture particles.
+    /// Sum the current particle masses and mass-weighted velocities in stored
+    /// order. An empty fixture yields exact zero totals. The status describes
+    /// arithmetic on these fields. This report does not compare two time steps,
+    /// validate edits to the public fields or run the selected solver.
     pub fn conservation_report(&self) -> FluidConservationReport3 {
         let mut total_mass = Real::zero();
         let mut total_momentum = Vector3::zero();

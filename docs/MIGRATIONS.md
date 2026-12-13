@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mass-property diagnostics and mesh history (2026-12-13)
+
+On `PhysicsError`, handle `UndecidedDensity { needed, stage }` when strict
+classification cannot determine the density sign. `NonPositiveDensity`
+identifies proved zero or negative density. This applies to solid materials,
+fluid rest density and uniform-density mesh reports. Handle
+`MassPropertyDivision(problem)` for a rejected scalar quotient.
+At the modeling boundary, `solid::exact_mass_properties` returns the native
+failure in `ValidationError::MassProperties`. Its error source can be
+downcast to `hyperphysics::PhysicsError`.
+
+When constructing or destructuring `MassPropertyCertificate3`, account for
+the new `construction` field. It records the native mesh's construction
+qualifications for the current call. A bare triangle list has untracked
+history. Interpret the volume sign as evidence about the supplied coordinates.
+
 ## Hyperparts interval order diagnostics (2026-12-13)
 
 Handle `PartsError::UndecidedIntervalOrder { needed, stage }` when constructing

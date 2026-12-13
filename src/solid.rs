@@ -2646,17 +2646,16 @@ pub fn dihedral_angle_with_context(
 /// checks referenced indices and nonempty facets, but does not validate closure,
 /// embedding or regularize winding multiplicity before integration.
 ///
-/// Source construction qualifications are not incorporated in the physics report.
-/// Hyperphysics caches successful reports by immutable buffers and density.
-/// Density conversion errors remain typed; physics failures are currently mapped
-/// to [`ValidationError::Geometry`] with debug text, losing their typed source.
+/// The certificate carries the input mesh's construction evidence, including on
+/// a cache hit. Density conversion retains its scalar diagnostic. Integration
+/// failures retain their native cause in [`ValidationError::MassProperties`].
 pub fn exact_mass_properties(
     mesh: &TriangleMesh,
     density: impl IntoReal,
 ) -> Result<hyperphysics::MassPropertyReport3, ValidationError> {
     let density = density.into_real()?;
     hyperphysics::triangle_mesh_uniform_density_mass_properties(mesh, density)
-        .map_err(|error| ValidationError::Geometry(format!("{error:?}")))
+        .map_err(ValidationError::MassProperties)
 }
 
 /// Projects triangle faces into their regularized union in the XY plane.

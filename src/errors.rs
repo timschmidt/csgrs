@@ -137,6 +137,13 @@ pub enum ValidationError {
         #[from]
         hypermesh::HypermeshError,
     ),
+    /// Exact mass integration failed before a report could be returned.
+    #[error("{0}")]
+    MassProperties(
+        /// Native material, mesh or scalar diagnostic from Hyperphysics.
+        #[source]
+        hyperphysics::PhysicsError,
+    ),
     /// Native graphics-buffer construction failed, retaining its typed cause.
     #[error("{0}")]
     Gpu(
@@ -509,6 +516,20 @@ impl ValidationError {
                     ValidationErrorKind::Geometry
                 },
                 _ => ValidationErrorKind::InvalidInput,
+            },
+            Self::MassProperties(error) => match error {
+                hyperphysics::PhysicsError::UndecidedDensity { .. }
+                | hyperphysics::PhysicsError::UnknownSignedVolume => {
+                    ValidationErrorKind::Undecided
+                },
+                hyperphysics::PhysicsError::TriangleIndexOutOfBounds
+                | hyperphysics::PhysicsError::EmptyTriangleMesh
+                | hyperphysics::PhysicsError::NonPositiveDensity
+                | hyperphysics::PhysicsError::ZeroVolume => ValidationErrorKind::InvalidInput,
+                hyperphysics::PhysicsError::MassPropertyDivision(problem) => {
+                    scalar_error_kind(*problem)
+                },
+                _ => ValidationErrorKind::Geometry,
             },
             Self::Curve(source) => curve_error_kind(source),
             #[cfg(feature = "truetype-text")]

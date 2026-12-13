@@ -4,11 +4,17 @@ use crate::{ExactMaterial, PhysicsError, PhysicsResult, PhysicsShape3};
 
 /// Stable body identifier.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct BodyId(String);
+pub struct BodyId(
+    /// Caller-supplied nonempty text, retained verbatim for value-based identity.
+    String,
+);
 
 /// Stable fixture identifier.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct FixtureId(String);
+pub struct FixtureId(
+    /// Caller-supplied nonempty text, retained verbatim for value-based identity.
+    String,
+);
 
 /// Runtime role of a body before any engine adapter is chosen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,16 +30,22 @@ pub enum BodyKind {
 /// A shape/material association owned by a body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactFixture3 {
+    /// Caller-assigned fixture identifier.
     id: FixtureId,
+    /// Native shape supplied for this fixture.
     shape: PhysicsShape3,
+    /// Material carrying the admitted positive density.
     material: ExactMaterial,
 }
 
 /// Exact body description before export to any approximate engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactBody3 {
+    /// Caller-assigned body identifier.
     id: BodyId,
+    /// Intended runtime role, independent of fixture count.
     kind: BodyKind,
+    /// Owned fixtures retained in caller order, including repeated identifiers.
     fixtures: Vec<ExactFixture3>,
 }
 
@@ -96,7 +108,7 @@ impl ExactFixture3 {
 }
 
 impl ExactBody3 {
-    /// Creates a body with its exact fixtures.
+    /// Stores the supplied fixtures in order. Empty collections and repeated fixture IDs are accepted.
     pub fn new(id: BodyId, kind: BodyKind, fixtures: Vec<ExactFixture3>) -> Self {
         Self { id, kind, fixtures }
     }

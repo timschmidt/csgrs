@@ -1,12 +1,16 @@
 //! Exact physical material carriers.
 
-use hyperreal::{Real, RealSign};
+use hyperlimit::{PredicateOutcome, Sign};
+use hyperreal::Real;
 
 use crate::{PhysicsError, PhysicsResult};
 
 /// Stable material identifier.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct MaterialId(String);
+pub struct MaterialId(
+    /// Nonempty caller text retained verbatim for lookup and equality.
+    String,
+);
 
 /// Uniform material data used by exact mass-property reports.
 ///
@@ -17,8 +21,11 @@ pub struct MaterialId(String);
 /// use certified facts rather than hidden tolerances.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactMaterial {
+    /// Caller-assigned material identity.
     id: MaterialId,
+    /// Display text, which may be empty or shared by multiple materials.
     name: String,
+    /// Uniform density admitted by a strict sign decision at construction.
     density: Real,
 }
 
@@ -41,16 +48,12 @@ impl MaterialId {
 impl ExactMaterial {
     /// Creates a material with certified positive density.
     pub fn new(id: MaterialId, name: impl Into<String>, density: Real) -> PhysicsResult<Self> {
-        match crate::strict_real_sign(&density) {
-            Some(RealSign::Positive) => Ok(Self {
-                id,
-                name: name.into(),
-                density,
-            }),
-            Some(RealSign::Negative | RealSign::Zero) | None => {
-                Err(PhysicsError::NonPositiveDensity)
-            }
-        }
+        require_positive_density(&density)?;
+        Ok(Self {
+            id,
+            name: name.into(),
+            density,
+        })
     }
 
     /// Returns this material's stable id.
@@ -66,5 +69,23 @@ impl ExactMaterial {
     /// Returns the exact density.
     pub const fn density(&self) -> &Real {
         &self.density
+    }
+}
+
+/// Admit density for materials, fluid rest states and volume integrals. Keep
+/// the strict predicate's refinement request and stopping stage on a refusal.
+pub(crate) fn require_positive_density(density: &Real) -> PhysicsResult<()> {
+    match hyperlimit::classify_real_sign(density, crate::STRICT_PREDICATE_POLICY) {
+        PredicateOutcome::Decided {
+            value: Sign::Positive,
+            ..
+        } => Ok(()),
+        PredicateOutcome::Decided {
+            value: Sign::Negative | Sign::Zero,
+            ..
+        } => Err(PhysicsError::NonPositiveDensity),
+        PredicateOutcome::Unknown { needed, stage } => {
+            Err(PhysicsError::UndecidedDensity { needed, stage })
+        }
     }
 }

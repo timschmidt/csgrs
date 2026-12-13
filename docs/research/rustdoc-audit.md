@@ -58810,7 +58810,75 @@ all-feature Rustdoc with warnings denied, all-target all-feature Clippy with
 warnings denied and the 19 audit script tests passed. The inventory now
 references 2,791 of 3,207 Rust paths, including partial reviews.
 
+## Hyperphysics mass integration and mesh history (2026-12-13)
+
+Reviewed the material, fixture and integration contracts in
+`crates/hyperphysics/src/material.rs`, `crates/hyperphysics/src/body.rs` and
+`crates/hyperphysics/src/mass.rs`. The triangle list constructor requires
+nonempty input. The caller supplies closure, winding and multiplicity.
+Integration uses the oriented determinant over 6, first moments over 24 and
+second moments over 120. It normalizes a globally negative orientation,
+divides the first moment by signed volume and shifts the inertia tensor to
+the mass center. The sign receipt certifies the sum on the supplied facets.
+The owning material and integration APIs require positive density.
+
+On `33a76dc7a`, adding the exact decimal 1e-700 to a vanishing sine-addition
+identity produced a positive density whose strict sign remained undecided.
+The material, native and triangle-list integrations, and fluid material all
+returned `NonPositiveDensity`. The regression now checks that all four return
+Hyperlimit's original refinement need and stopping stage (P6, P30). The
+private quotient helper also reported a proved zero volume when Hyperreal
+returned `UnknownZero` for a zero numerator over that unresolved identity.
+It now retains the original scalar problem. The public modeling wrapper used
+to flatten the physics failure into debug text. A downstream test verifies
+the invalid/undecided categories and downcasts the original cause.
+
+Two native meshes sharing both buffers produced identical mass certificates
+even when one carried a sampling qualification (P19). Cache entries now
+retain coordinate-dependent integrals. The public native path attaches the
+current mesh's history after either a hit or a miss. Tests check sampling,
+projection and approximate-predicate history, return to the original mesh,
+and a copy-on-write triangle edit. An invalid index after a successful
+integration returns the native error. Bare facet lists report untracked
+history. The eight-entry thread-local retention limit counts entries and does
+not bound bytes.
+
+Also reviewed the fluid carriers and arithmetic in
+`crates/hyperphysics/src/fluid.rs`, the exports and strict comparison
+helpers in `crates/hyperphysics/src/lib.rs` and the native errors in
+`crates/hyperphysics/src/error.rs`. The fluid report sums current particle
+mass and momentum, including zero for an empty fixture. Its status covers
+arithmetic on those fields. It does not compare solver states. Reviewed
+`crates/hyperphysics/tests/fluid.rs`, `crates/hyperphysics/tests/mass_properties.rs`,
+`crates/hyperphysics/tests/readme.rs` and `crates/hyperphysics/examples/basic.rs`,
+including the tetrahedron expectations, two generated property tests and
+the README's literal agreement with the runnable example. The affected
+parts of `src/errors.rs`, `src/solid.rs` and `tests/solid_expr.rs` were traced
+through the modeling entry point.
+
+Private all-feature Rustdoc JSON for the six physics library files above
+contained attached prose on all 197 declarations and both manually implemented
+trait methods. Of 112 public re-exports, two had attached prose and 110
+resolved to documented targets. The 61 compiler-derived trait methods had
+no separate attached prose. The expanded mass and fluid property-test
+functions retained their source documentation.
+
+All 96 Hyperphysics tests passed with all features, and the basic example
+ran. The four modeling integration targets passed 27 tests with one existing
+opt-in timing test ignored. Private documentation built for both crates
+with warnings denied. Workspace formatting, Hyperphysics all-target
+all-feature Clippy and the modeling test's Clippy check passed. The
+migration register records the reviewed change to the public diagnostics
+and certificate. The scope inventory references 2,800 of 3,207 Rust paths,
+including partial reviews.
+
 ## Next work
+
+Trace the shared positive and nonnegative sign checks for viscosity, particle
+mass and other fluid, EM and thermal quantities. Several callers map an
+undecided sign to the same error as a proved domain violation. Check contact
+and photochemical fraction admission and the signed-volume precision receipt
+at downstream boundaries.
 
 Trace comparisons whose surviving rational log weights are fractional, and
 cases in which widening the coefficient budget would expand a power that an

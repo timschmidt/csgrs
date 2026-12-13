@@ -17,8 +17,20 @@ pub enum PhysicsError {
     EmptyTriangleMesh,
     /// A native triangle row referenced a missing position.
     TriangleIndexOutOfBounds,
-    /// A requested density was not certified strictly positive.
+    /// Strict sign classification proved the density negative or zero.
     NonPositiveDensity,
+    /// Strict sign classification could not decide whether the density is positive.
+    UndecidedDensity {
+        /// Further capability requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage where the decision stopped.
+        stage: hyperlimit::Escalation,
+    },
+    /// Checked scalar division failed while integrating mass properties.
+    MassPropertyDivision(
+        /// Native Hyperreal failure from the attempted quotient.
+        hyperreal::Problem,
+    ),
     /// The oriented mesh volume was certified as zero.
     ZeroVolume,
     /// The signed-volume certification budget did not prove an orientation.
@@ -89,4 +101,24 @@ pub enum PhysicsError {
     NegativeFrictionCoefficient,
     /// A restitution coefficient was outside `[0, 1]` or undecidable.
     InvalidRestitutionCoefficient,
+}
+
+impl std::fmt::Display for PhysicsError {
+    /// Render the typed diagnostic, including any native payload.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for PhysicsError {
+    /// Expose native scalar failures and solver work-denial receipts for downcasting.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::MassPropertyDivision(problem) => Some(problem),
+            Self::SimplexProjection(hypersolve::SimplexProjectionError::WorkDenied(reason)) => {
+                Some(reason)
+            }
+            _ => None,
+        }
+    }
 }

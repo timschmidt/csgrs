@@ -1,3 +1,5 @@
+//! Mass, inertia, orientation and density admission through the public physics API.
+
 use hyperphysics::{
     BodyId, BodyKind, ClosedTriangleMesh3, ExactBody3, ExactFixture3, ExactMaterial, FixtureId,
     MaterialId, PhysicsError, PhysicsShape3, Real, Triangle3, Vector3,
@@ -5,18 +7,22 @@ use hyperphysics::{
 use hyperreal::Rational;
 use proptest::prelude::*;
 
+/// Exact signed integer for scalar fixture quantities.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Exact fraction with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Construct a Cartesian vector with exact integer components.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
+/// Four outward-oriented faces of an axis tetrahedron for positive scale.
 fn tetra_mesh(scale: i32) -> ClosedTriangleMesh3 {
     let o = v(0, 0, 0);
     let x = v(scale, 0, 0);
@@ -32,6 +38,7 @@ fn tetra_mesh(scale: i32) -> ClosedTriangleMesh3 {
 }
 
 #[test]
+/// Compare unit simplex moments, centroid and orientation with closed-form rationals.
 fn tetrahedron_mass_properties_are_exact_rationals() {
     let report = tetra_mesh(1).uniform_density_mass_properties(r(1)).unwrap();
 
@@ -48,10 +55,15 @@ fn tetrahedron_mass_properties_are_exact_rationals() {
     assert_eq!(report.inertia_about_center_of_mass.xx, q(1, 80));
     assert_eq!(report.inertia_about_center_of_mass.xy, q(1, 480));
     assert_eq!(report.certificate.triangle_count, 4);
+    assert_eq!(
+        report.certificate.construction,
+        hypermesh::ConstructionEvidence::UNTRACKED
+    );
     assert!(!report.certificate.orientation_was_negative);
 }
 
 #[test]
+/// Reverse all faces and verify oriented volume, physical mass and the normalized centroid.
 fn inward_orientation_is_reported_but_volume_stays_physical() {
     let o = v(0, 0, 0);
     let x = v(1, 0, 0);
@@ -78,6 +90,7 @@ fn inward_orientation_is_reported_but_volume_stays_physical() {
 }
 
 #[test]
+/// Check certified zero density and an identically zero signed volume as separate failures.
 fn invalid_density_and_zero_volume_are_rejected() {
     assert_eq!(
         ExactMaterial::new(MaterialId::new("bad").unwrap(), "bad", r(0)).unwrap_err(),
@@ -92,7 +105,34 @@ fn invalid_density_and_zero_volume_are_rejected() {
     );
 }
 
+/// A positive perturbation of the sine addition identity lies below the strict
+/// sign refinement floor. All density consumers must preserve the undecided sign.
 #[test]
+fn unresolved_positive_density_is_distinct_from_nonpositive_density() {
+    let identity = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let density = identity + Real::new("1e-700".parse().unwrap());
+    let outcome = hyperlimit::classify_real_sign(&density, hyperlimit::PredicatePolicy::STRICT);
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = outcome else {
+        panic!("expected an unresolved strict density sign, got {outcome:?}");
+    };
+    let mesh = tetra_mesh(1);
+    let native = mesh.to_hypermesh_exact().unwrap();
+    for refusal in [
+        ExactMaterial::new(MaterialId::new("m").unwrap(), "m", density.clone()).unwrap_err(),
+        mesh.uniform_density_mass_properties(density.clone())
+            .unwrap_err(),
+        hyperphysics::triangle_mesh_uniform_density_mass_properties(&native, density.clone())
+            .unwrap_err(),
+        hyperphysics::FluidMaterial::new("f", density, Real::zero()).unwrap_err(),
+    ] {
+        assert_eq!(refusal, PhysicsError::UndecidedDensity { needed, stage });
+    }
+}
+
+#[test]
+/// Recover the attached native shape and material from the constructed dynamic body.
 fn body_fixture_boundary_keeps_shape_and_material_without_engine_adapter() {
     let material = ExactMaterial::new(MaterialId::new("steel").unwrap(), "Steel", r(7850)).unwrap();
     let shape = PhysicsShape3::closed_triangle_mesh(tetra_mesh(1));
@@ -113,6 +153,7 @@ fn body_fixture_boundary_keeps_shape_and_material_without_engine_adapter() {
 
 proptest! {
     #[test]
+    /// Check cubic volume and linear centroid scaling for integer side lengths 1 through 15.
     fn scaled_axis_tetrahedra_have_exact_cubic_volume_and_linear_centroid(scale in 1_i32..16) {
         let report = tetra_mesh(scale).uniform_density_mass_properties(r(1)).unwrap();
         let cube = i64::from(scale).pow(3);

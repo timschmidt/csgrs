@@ -9,20 +9,30 @@ use hyperreal::{CertifiedRealSign, Real, RealSign};
 
 use crate::{ClosedTriangleMesh3, ExactMaterial, PhysicsError, PhysicsResult};
 
+/// One successful native-mesh integration. Owning both buffers prevents address
+/// reuse while the report is available for lookup on this thread.
 #[derive(Clone)]
 struct CachedTriangleMeshMassProperties {
+    /// Input coordinates retained in their original allocation.
     positions: Arc<[Point3]>,
+    /// Oriented indices retained in their original allocation.
     triangles: Arc<[hypermesh::Triangle]>,
+    /// Strictly positive density compared by Hyperreal structural equality.
     density: Real,
+    /// Integral values and the signed-volume evidence returned on a hit.
     report: MassPropertyReport3,
 }
 
 thread_local! {
+    /// Up to eight successful reports per thread, in insertion order. A cache hit
+    /// clones the report without moving it or repeating admission.
     static TRIANGLE_MESH_MASS_PROPERTIES: RefCell<Vec<CachedTriangleMeshMassProperties>> =
         const { RefCell::new(Vec::new()) };
 }
 
-/// Symmetric inertia tensor in row-major named components.
+/// Six independent components of a symmetric 3D inertia tensor. The three
+/// off-diagonal entries are the negative integrals of the coordinate products
+/// against mass, measured relative to the tensor origin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SymmetricInertia3 {
     /// Moment around the x axis.
@@ -42,6 +52,9 @@ pub struct SymmetricInertia3 {
 /// Certificate attached to a mass-property report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MassPropertyCertificate3 {
+    /// Construction qualifications of the input mesh. Direct triangle lists have
+    /// untracked history. The volume sign below concerns the supplied coordinates.
+    pub construction: hypermesh::ConstructionEvidence,
     /// Number of oriented triangles consumed.
     pub triangle_count: usize,
     /// Sign proof for the accumulated signed volume.
@@ -84,6 +97,7 @@ impl SymmetricInertia3 {
         }
     }
 
+    /// Multiply every component by the same exact factor to apply uniform density.
     fn scale(self, factor: &Real) -> Self {
         Self {
             xx: &self.xx * factor,
@@ -95,6 +109,7 @@ impl SymmetricInertia3 {
         }
     }
 
+    /// Translate an origin tensor to the mass center by subtracting the parallel-axis term.
     fn sub_parallel_axis(self, mass: &Real, center: &Vector3) -> Self {
         let cx2 = &center[0] * &center[0];
         let cy2 = &center[1] * &center[1];
@@ -119,13 +134,19 @@ impl ClosedTriangleMesh3 {
     /// The mesh is decomposed into oriented tetrahedra with one vertex at the
     /// origin. Volume, first moments, and second moments are accumulated over
     /// those tetrahedra using exact [`Real`] arithmetic. The divergence and
-    /// integral strategy stays at the exact object layer instead of evaluating
-    /// the integrals through primitive floating point.
+    /// integral formulas assume the caller supplies a closed, consistently
+    /// oriented boundary with the intended winding multiplicity. The sign
+    /// certificate covers the algebraic volume sum. A global orientation
+    /// reversal is normalized after accumulation.
+    ///
+    /// Requires a certified positive density and a decidable, nonzero signed
+    /// volume. The sign refinement floor bounds requested precision. Arithmetic
+    /// cost and retained scalar storage depend on the coordinates and facets.
     pub fn uniform_density_mass_properties(
         &self,
         density: Real,
     ) -> PhysicsResult<MassPropertyReport3> {
-        require_positive_density(&density)?;
+        crate::material::require_positive_density(&density)?;
 
         let mut signed_volume_numerator = Real::zero();
         let mut first_moment_numerator = Vector3::zero();
@@ -217,6 +238,7 @@ impl ClosedTriangleMesh3 {
             inertia_about_origin,
             inertia_about_center_of_mass,
             certificate: MassPropertyCertificate3 {
+                construction: hypermesh::ConstructionEvidence::UNTRACKED,
                 triangle_count: self.triangle_count(),
                 signed_volume_sign: sign_certificate,
                 orientation_was_negative,
@@ -237,9 +259,26 @@ impl ClosedTriangleMesh3 {
 /// geometry.
 ///
 /// Repeated queries against clones of the same immutable position and triangle
-/// buffers reuse the physics report. Geometry remains owned by Hypermesh;
-/// Hyperphysics retains only this bounded physical interpretation.
+/// buffers and a structurally equal density reuse the report on the same
+/// thread. Each entry retains strong references to both buffers. The cache
+/// evicts the oldest insertion after eight entries per thread. Its retained
+/// byte size depends on the meshes and their exact scalar graphs.
+///
+/// On a miss this checks each referenced index, copies oriented facets, rejects
+/// an empty mesh, then applies [`ClosedTriangleMesh3::uniform_density_mass_properties`].
+/// The caller supplies closure and winding. Failures do not populate the cache.
 pub fn triangle_mesh_uniform_density_mass_properties(
+    mesh: &hypermesh::TriangleMesh,
+    density: Real,
+) -> PhysicsResult<MassPropertyReport3> {
+    let mut report = cached_triangle_mesh_integrals(mesh, density)?;
+    report.certificate.construction = mesh.construction_evidence();
+    Ok(report)
+}
+
+/// Reuse only coordinate-dependent integrals. The calling mesh may carry
+/// additional construction qualifications even when both buffers match.
+fn cached_triangle_mesh_integrals(
     mesh: &hypermesh::TriangleMesh,
     density: Real,
 ) -> PhysicsResult<MassPropertyReport3> {
@@ -279,6 +318,7 @@ pub fn triangle_mesh_uniform_density_mass_properties(
         ClosedTriangleMesh3::new(triangles)?.uniform_density_mass_properties(density.clone())?;
 
     TRIANGLE_MESH_MASS_PROPERTIES.with_borrow_mut(|entries| {
+        /// Maximum retained mesh/density combinations on the current thread.
         const CAPACITY: usize = 8;
         if entries.len() == CAPACITY {
             entries.remove(0);
@@ -293,13 +333,7 @@ pub fn triangle_mesh_uniform_density_mass_properties(
     Ok(report)
 }
 
-fn require_positive_density(density: &Real) -> PhysicsResult<()> {
-    match crate::strict_real_sign(density) {
-        Some(RealSign::Positive) => Ok(()),
-        Some(RealSign::Negative | RealSign::Zero) | None => Err(PhysicsError::NonPositiveDensity),
-    }
-}
-
+/// Six times the oriented volume of the tetrahedron with vertices 0, a, b and c.
 fn determinant3(a: &Vector3, b: &Vector3, c: &Vector3) -> Real {
     Real::signed_product_sum(
         [true, false, true, false, true, false],
@@ -314,6 +348,8 @@ fn determinant3(a: &Vector3, b: &Vector3, c: &Vector3) -> Real {
     )
 }
 
+/// Coordinate product sum for axes row and col (each below three). Multiplication
+/// by the oriented determinant and division by 120 integrates x_row * x_col.
 fn tetra_second_moment_numerator(
     a: &Vector3,
     b: &Vector3,
@@ -338,6 +374,7 @@ fn tetra_second_moment_numerator(
     )
 }
 
+/// Convert upper-triangular volume moments into the unit-density origin inertia.
 fn inertia_from_second_moments(second: &[[Real; 3]; 3]) -> SymmetricInertia3 {
     SymmetricInertia3 {
         xx: second[1][1].clone() + second[2][2].clone(),
@@ -349,6 +386,7 @@ fn inertia_from_second_moments(second: &[[Real; 3]; 3]) -> SymmetricInertia3 {
     }
 }
 
+/// Divide the three Cartesian moments in axis order, propagating the first scalar failure.
 fn div_vector_by_real(vector: Vector3, rhs: &Real) -> PhysicsResult<Vector3> {
     Ok(Vector3::new([
         div_real(&vector[0], rhs)?,
@@ -357,10 +395,35 @@ fn div_vector_by_real(vector: Vector3, rhs: &Real) -> PhysicsResult<Vector3> {
     ]))
 }
 
+/// Lift the integer integration denominator exactly before dividing the accumulated moment.
 fn div_exact(value: &Real, denominator: i32) -> PhysicsResult<Real> {
     div_real(value, &Real::from(denominator))
 }
 
+/// Divide exact moment scalars, keeping a rejected denominator distinct from an unresolved reciprocal.
 fn div_real(lhs: &Real, rhs: &Real) -> PhysicsResult<Real> {
-    (lhs / rhs).map_err(|_| PhysicsError::ZeroVolume)
+    (lhs / rhs).map_err(PhysicsError::MassPropertyDivision)
+}
+
+#[cfg(test)]
+/// Diagnostic contract for the scalar divisions used in the moment integrals.
+mod tests {
+    use super::*;
+
+    /// A retained trigonometric identity can leave reciprocal admission undecided.
+    /// Preserve that scalar failure even if the numerator vanishes.
+    #[test]
+    fn undecided_denominator_is_distinct_from_proved_zero_volume() {
+        let denominator = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        assert_eq!(
+            (&Real::zero() / &denominator).unwrap_err(),
+            hyperreal::Problem::UnknownZero
+        );
+        assert_eq!(
+            div_real(&Real::zero(), &denominator).unwrap_err(),
+            PhysicsError::MassPropertyDivision(hyperreal::Problem::UnknownZero)
+        );
+    }
 }
