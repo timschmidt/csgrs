@@ -2,18 +2,23 @@
 //!
 //! Fixed integer/rational fixtures exercise slab projection, point and plane
 //! classification, conservative AABB relations, and selected report mutations.
-//! Queries use APPROXIMATE_512 and generally inspect values rather than certainty.
+//! Report construction and replay on these rational controls require certified decisions
+//! under APPROXIMATE_512.
 //! Replay means validation against in-process sources; no serialization is used.
 //! Mutation coverage is the explicit cases below, not every possible forgery.
 
 use hyperlimit::{
-    ConvexPointLocation, HalfspaceFeasibilityReport, Plane3, Point3, PredicateOutcome,
-    PredicatePolicy, SupportDop3, SupportDopAabb3ValidationError, SupportDopAxis3,
-    SupportDopExpansionKind, SupportDopExpansionReport, SupportDopPlane3ValidationError,
-    SupportDopPlaneRelation, SupportDopRelation, SupportDopValidationError, SupportSlab3,
-    WitnessedSupportDop3, support_dop3_from_points, witnessed_support_dop3_from_points,
+    ConvexPointLocation, HalfspaceFeasibilityReport, Plane3, Point3, PredicatePolicy, SupportDop3,
+    SupportDopAabb3ValidationError, SupportDopAxis3, SupportDopExpansionKind,
+    SupportDopExpansionReport, SupportDopPlane3ValidationError, SupportDopPlaneRelation,
+    SupportDopRelation, SupportDopValidationError, SupportSlab3, WitnessedSupportDop3,
+    support_dop3_from_points, witnessed_support_dop3_from_points,
 };
 use hyperreal::{Rational, Real};
+
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
 
 /// Policy for the fixed support fixtures; permits an approximate terminal without requiring it.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
@@ -38,11 +43,6 @@ fn pi(x: i64, y: i64, z: i64) -> Point3 {
     p(r(x), r(y), r(z))
 }
 
-/// Extract a decided value or panic on uncertainty, discarding certainty and stage.
-fn decided<T: Clone>(outcome: PredicateOutcome<T>) -> T {
-    outcome.value().expect("test predicate should decide")
-}
-
 /// Check extrema indices for x, y, and x+y projections of four source points.
 ///
 /// The x+y bounds must be zero and six. Source count and slab count are checked;
@@ -52,7 +52,7 @@ fn support_dop_build_records_exact_support_witnesses() {
     let axes = vec![pi(1, 0, 0), pi(0, 1, 0), pi(1, 1, 0)];
     let points = vec![pi(0, 0, 0), pi(4, 1, 0), pi(1, 5, 0), pi(-2, 3, 0)];
 
-    let dop = decided(support_dop3_from_points(&axes, &points, POLICY));
+    let dop = certified(support_dop3_from_points(&axes, &points, POLICY));
 
     assert_eq!(dop.source_point_count(), points.len());
     assert_eq!(dop.slabs().len(), axes.len());
@@ -73,7 +73,7 @@ fn support_dop_build_records_exact_support_witnesses() {
 fn support_dop_classifies_point_inside_boundary_and_outside_exactly() {
     let axes = vec![pi(1, 0, 0), pi(0, 1, 0), pi(0, 0, 1), pi(1, 1, 1)];
     let points = vec![pi(0, 0, 0), pi(4, 0, 0), pi(0, 4, 0), pi(0, 0, 4)];
-    let dop = decided(SupportDop3::from_points(&axes, &points, POLICY));
+    let dop = certified(SupportDop3::from_points(&axes, &points, POLICY));
 
     assert_eq!(
         dop.classify_point(&pi(1, 1, 1), POLICY).value(),
@@ -132,7 +132,7 @@ fn support_dop_aabb_report_retains_boundary_projection_evidence() {
     let min = pi(4, 1, 0);
     let max = pi(5, 2, 1);
 
-    let report = decided(dop.classify_aabb3_report(&min, &max, POLICY));
+    let report = certified(dop.classify_aabb3_report(&min, &max, POLICY));
 
     assert_eq!(report.relation, SupportDopRelation::BoundaryTouch);
     assert_eq!(report.terminal_slab, None);
@@ -146,7 +146,7 @@ fn support_dop_aabb_report_retains_boundary_projection_evidence() {
     assert_eq!(report.slab_reports[2].query_min, Some(r(5)));
     assert_eq!(report.slab_reports[2].query_max, Some(r(7)));
     assert_eq!(
-        report.validate_against_sources(&dop, &min, &max, POLICY),
+        certified(report.replay(Some((&dop, &min, &max)), POLICY)),
         Ok(())
     );
     assert_eq!(
@@ -167,7 +167,7 @@ fn support_dop_aabb_report_stops_at_first_separating_slab() {
     let min = pi(5, 1, 0);
     let max = pi(6, 2, 1);
 
-    let report = decided(dop.classify_aabb3_report(&min, &max, POLICY));
+    let report = certified(dop.classify_aabb3_report(&min, &max, POLICY));
 
     assert_eq!(report.relation, SupportDopRelation::Separated);
     assert_eq!(report.terminal_slab, Some(0));
@@ -179,7 +179,7 @@ fn support_dop_aabb_report_stops_at_first_separating_slab() {
         SupportDopRelation::Separated
     );
     assert_eq!(
-        report.validate_against_sources(&dop, &min, &max, POLICY),
+        certified(report.replay(Some((&dop, &min, &max)), POLICY)),
         Ok(())
     );
 }
@@ -196,7 +196,7 @@ fn support_dop_aabb_report_records_invalid_retained_slab_as_degenerate() {
     let min = pi(1, 1, 0);
     let max = pi(2, 2, 1);
 
-    let report = decided(dop.classify_aabb3_report(&min, &max, POLICY));
+    let report = certified(dop.classify_aabb3_report(&min, &max, POLICY));
 
     assert_eq!(report.relation, SupportDopRelation::Degenerate);
     assert_eq!(report.terminal_slab, Some(0));
@@ -204,7 +204,7 @@ fn support_dop_aabb_report_records_invalid_retained_slab_as_degenerate() {
     assert_eq!(report.slab_reports[0].query_min, None);
     assert_eq!(report.slab_reports[0].query_max, None);
     assert_eq!(
-        report.validate_against_sources(&dop, &min, &max, POLICY),
+        certified(report.replay(Some((&dop, &min, &max)), POLICY)),
         Ok(())
     );
 }
@@ -218,19 +218,19 @@ fn support_dop_aabb_report_rejects_forged_relations_and_missing_evidence() {
     ]);
     let min = pi(1, 1, 0);
     let max = pi(2, 2, 1);
-    let report = decided(dop.classify_aabb3_report(&min, &max, POLICY));
+    let report = certified(dop.classify_aabb3_report(&min, &max, POLICY));
 
     let mut forged = report.clone();
     forged.relation = SupportDopRelation::Separated;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::RelationMismatch)
     );
 
     let mut truncated = report;
     truncated.slab_reports.pop();
     assert_eq!(
-        truncated.validate(POLICY),
+        certified(truncated.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::MissingSlabEvidence)
     );
 }
@@ -260,7 +260,7 @@ fn support_dop_plane_report_classifies_strict_sides_and_intersections() {
     );
 
     let tangent_plane = Plane3::new(pi(1, 0, 0), r(-1));
-    let tangent = decided(dop.classify_plane3_report(&tangent_plane, POLICY));
+    let tangent = certified(dop.classify_plane3_report(&tangent_plane, POLICY));
     assert_eq!(tangent.relation, SupportDopPlaneRelation::Intersecting);
     assert_eq!(tangent.slab_halfspaces.len(), 6);
     assert!(
@@ -278,15 +278,15 @@ fn support_dop_plane_report_classifies_strict_sides_and_intersections() {
             .is_feasible()
     );
     assert_eq!(
-        tangent.validate_against_sources(&dop, &tangent_plane, POLICY),
+        certified(tangent.replay(Some((&dop, &tangent_plane)), POLICY)),
         Ok(())
     );
 
     let crossing_plane = Plane3::new(pi(1, 1, 1), q(-3, 2));
-    let crossing = decided(dop.classify_plane3_report(&crossing_plane, POLICY));
+    let crossing = certified(dop.classify_plane3_report(&crossing_plane, POLICY));
     assert_eq!(crossing.relation, SupportDopPlaneRelation::Intersecting);
     assert_eq!(
-        crossing.validate_against_sources(&dop, &crossing_plane, POLICY),
+        certified(crossing.replay(Some((&dop, &crossing_plane)), POLICY)),
         Ok(())
     );
 }
@@ -300,11 +300,11 @@ fn support_dop_plane_report_classifies_strict_sides_and_intersections() {
 fn support_dop_plane_report_detects_invalid_and_infeasible_carriers() {
     let invalid = SupportDop3::from_slabs(vec![SupportSlab3::new(pi(1, 0, 0), r(2), r(1))]);
     let plane = Plane3::new(pi(1, 0, 0), r(0));
-    let invalid_report = decided(invalid.classify_plane3_report(&plane, POLICY));
+    let invalid_report = certified(invalid.classify_plane3_report(&plane, POLICY));
     assert_eq!(invalid_report.relation, SupportDopPlaneRelation::Degenerate);
     assert!(invalid_report.carrier_feasibility.is_none());
     assert_eq!(
-        invalid_report.validate_against_sources(&invalid, &plane, POLICY),
+        certified(invalid_report.replay(Some((&invalid, &plane)), POLICY)),
         Ok(())
     );
 
@@ -312,7 +312,7 @@ fn support_dop_plane_report_detects_invalid_and_infeasible_carriers() {
         SupportSlab3::new(pi(1, 0, 0), r(0), r(0)),
         SupportSlab3::new(pi(1, 0, 0), r(1), r(1)),
     ]);
-    let infeasible_report = decided(infeasible.classify_plane3_report(&plane, POLICY));
+    let infeasible_report = certified(infeasible.classify_plane3_report(&plane, POLICY));
     assert_eq!(
         infeasible_report.relation,
         SupportDopPlaneRelation::Degenerate
@@ -327,7 +327,7 @@ fn support_dop_plane_report_detects_invalid_and_infeasible_carriers() {
     assert!(infeasible_report.below_feasibility.is_none());
     assert!(infeasible_report.above_feasibility.is_none());
     assert_eq!(
-        infeasible_report.validate_against_sources(&infeasible, &plane, POLICY),
+        certified(infeasible_report.replay(Some((&infeasible, &plane)), POLICY)),
         Ok(())
     );
 }
@@ -340,20 +340,20 @@ fn support_dop_plane_report_rejects_forged_side_evidence() {
         SupportSlab3::new(pi(0, 1, 0), r(0), r(1)),
     ]);
     let plane = Plane3::new(pi(1, 0, 0), r(-2));
-    let report = decided(dop.classify_plane3_report(&plane, POLICY));
+    let report = certified(dop.classify_plane3_report(&plane, POLICY));
     assert_eq!(report.relation, SupportDopPlaneRelation::Below);
 
     let mut forged = report.clone();
     forged.relation = SupportDopPlaneRelation::Intersecting;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::RelationMismatch)
     );
 
     let mut missing_side = report;
     missing_side.below_feasibility = None;
     assert_eq!(
-        missing_side.validate(POLICY),
+        certified(missing_side.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::MissingSideFeasibility)
     );
 }
@@ -665,8 +665,8 @@ fn witnessed_support_dop_refresh_distinguishes_rebuild_extension_and_noop() {
 #[test]
 fn support_dop_aabb_report_validation_rejects_each_retained_evidence_forge() {
     let empty = SupportDop3::from_slabs(Vec::new());
-    let empty_report = decided(empty.classify_aabb3_report(&pi(0, 0, 0), &pi(1, 1, 1), POLICY));
-    assert_eq!(empty_report.validate(POLICY), Ok(()));
+    let empty_report = certified(empty.classify_aabb3_report(&pi(0, 0, 0), &pi(1, 1, 1), POLICY));
+    assert_eq!(certified(empty_report.replay(None, POLICY)), Ok(()));
     assert_eq!(
         empty.classify_point(&pi(0, 0, 0), POLICY).value(),
         Some(ConvexPointLocation::Degenerate)
@@ -674,41 +674,41 @@ fn support_dop_aabb_report_validation_rejects_each_retained_evidence_forge() {
     let mut forged = empty_report;
     forged.relation = SupportDopRelation::ConservativeOverlap;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::EmptyDopRelationMismatch)
     );
 
-    let empty_from_axes = decided(SupportDop3::from_points(&[], &[pi(0, 0, 0)], POLICY));
+    let empty_from_axes = certified(SupportDop3::from_points(&[], &[pi(0, 0, 0)], POLICY));
     assert!(empty_from_axes.slabs().is_empty());
     assert_eq!(empty_from_axes.source_point_count(), 1);
-    let empty_from_points = decided(SupportDop3::from_points(&[pi(1, 0, 0)], &[], POLICY));
+    let empty_from_points = certified(SupportDop3::from_points(&[pi(1, 0, 0)], &[], POLICY));
     assert!(empty_from_points.slabs().is_empty());
     assert_eq!(empty_from_points.source_point_count(), 0);
 
     let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(pi(1, 0, 0), r(0), r(4))]);
     let min = pi(1, 0, 0);
     let max = pi(2, 1, 1);
-    let report = decided(dop.classify_aabb3_report(&min, &max, POLICY));
-    assert_eq!(report.validate(POLICY), Ok(()));
+    let report = certified(dop.classify_aabb3_report(&min, &max, POLICY));
+    assert_eq!(certified(report.replay(None, POLICY)), Ok(()));
 
     let mut forged = report.clone();
     forged.slab_reports[0].slab_index = 1;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::SlabIndexMismatch)
     );
 
     let mut forged = report.clone();
     forged.slab_reports[0].slab.min = r(5);
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::SlabBoundsInvalid)
     );
 
     let mut forged = report.clone();
     forged.slab_reports[0].query_min = None;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::MissingQueryInterval)
     );
 
@@ -716,41 +716,41 @@ fn support_dop_aabb_report_validation_rejects_each_retained_evidence_forge() {
     forged.slab_reports[0].query_min = Some(r(3));
     forged.slab_reports[0].query_max = Some(r(2));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::QueryIntervalInvalid)
     );
 
     let mut forged = report.clone();
     forged.slab_reports[0].relation = SupportDopRelation::BoundaryTouch;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::SlabRelationMismatch)
     );
 
     let mut forged = report.clone();
     forged.terminal_slab = Some(0);
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::TerminalSlabMismatch)
     );
 
     assert_eq!(
-        report.validate_against_sources(&dop, &pi(2, 0, 0), &pi(3, 1, 1), POLICY),
+        certified(report.replay(Some((&dop, &pi(2, 0, 0), &pi(3, 1, 1))), POLICY)),
         Err(SupportDopAabb3ValidationError::SourceReplayMismatch)
     );
 
     let invalid = SupportDop3::from_slabs(vec![SupportSlab3::new(pi(1, 0, 0), r(4), r(0))]);
-    let invalid_report = decided(invalid.classify_aabb3_report(&min, &max, POLICY));
+    let invalid_report = certified(invalid.classify_aabb3_report(&min, &max, POLICY));
     let mut forged = invalid_report.clone();
     forged.slab_reports[0].query_min = Some(r(1));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::DegenerateSlabHasQueryInterval)
     );
     let mut forged = invalid_report;
     forged.terminal_slab = None;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopAabb3ValidationError::TerminalSlabMismatch)
     );
 }
@@ -764,40 +764,40 @@ fn support_dop_aabb_report_validation_rejects_each_retained_evidence_forge() {
 fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
     let plane = Plane3::new(pi(1, 0, 0), r(-2));
     let empty = SupportDop3::from_slabs(Vec::new());
-    let empty_report = decided(empty.classify_plane3_report(&plane, POLICY));
-    assert_eq!(empty_report.validate(POLICY), Ok(()));
+    let empty_report = certified(empty.classify_plane3_report(&plane, POLICY));
+    assert_eq!(certified(empty_report.replay(None, POLICY)), Ok(()));
     let mut forged = empty_report;
     forged.relation = SupportDopPlaneRelation::Below;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::EmptyDopRelationMismatch)
     );
 
     let invalid = SupportDop3::from_slabs(vec![SupportSlab3::new(pi(1, 0, 0), r(2), r(1))]);
-    let invalid_report = decided(invalid.classify_plane3_report(&plane, POLICY));
-    assert_eq!(invalid_report.validate(POLICY), Ok(()));
+    let invalid_report = certified(invalid.classify_plane3_report(&plane, POLICY));
+    assert_eq!(certified(invalid_report.replay(None, POLICY)), Ok(()));
     let mut forged = invalid_report;
     forged.relation = SupportDopPlaneRelation::Intersecting;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch)
     );
 
     let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(pi(1, 0, 0), r(0), r(1))]);
-    let report = decided(dop.classify_plane3_report(&plane, POLICY));
-    assert_eq!(report.validate(POLICY), Ok(()));
+    let report = certified(dop.classify_plane3_report(&plane, POLICY));
+    assert_eq!(certified(report.replay(None, POLICY)), Ok(()));
 
     let mut forged = report.clone();
     forged.slab_halfspaces.pop();
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch)
     );
 
     let mut forged = report.clone();
     forged.carrier_feasibility = None;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)
     );
 
@@ -808,7 +808,7 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         .expect("carrier report")
         .witness = Some(pi(99, 0, 0));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)
     );
 
@@ -819,7 +819,7 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         .expect("below report")
         .witness = Some(pi(99, 0, 0));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::BelowFeasibilityMismatch)
     );
 
@@ -829,19 +829,19 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         [None; 3],
     ));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::AboveFeasibilityMismatch)
     );
 
     assert_eq!(
-        report.validate_against_sources(&dop, &Plane3::new(pi(1, 0, 0), r(-3)), POLICY,),
+        certified(report.replay(Some((&dop, &Plane3::new(pi(1, 0, 0), r(-3)))), POLICY)),
         Err(SupportDopPlane3ValidationError::SourceReplayMismatch)
     );
 
     let mut forged = report.clone();
     forged.slab_count = usize::MAX;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch)
     );
 
@@ -849,7 +849,7 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
     forged.below_feasibility = Some(HalfspaceFeasibilityReport::infeasible(None));
     forged.relation = SupportDopPlaneRelation::Above;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::BelowFeasibilityMismatch)
     );
 
@@ -857,17 +857,17 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         SupportSlab3::new(pi(1, 0, 0), r(0), r(0)),
         SupportSlab3::new(pi(1, 0, 0), r(1), r(1)),
     ]);
-    let infeasible_report = decided(infeasible.classify_plane3_report(&plane, POLICY));
+    let infeasible_report = certified(infeasible.classify_plane3_report(&plane, POLICY));
     let mut forged = infeasible_report.clone();
     forged.below_feasibility = Some(HalfspaceFeasibilityReport::infeasible(None));
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::UnexpectedSideFeasibility)
     );
     let mut forged = infeasible_report;
     forged.relation = SupportDopPlaneRelation::Above;
     assert_eq!(
-        forged.validate(POLICY),
+        certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::RelationMismatch)
     );
 }

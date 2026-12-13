@@ -1,18 +1,29 @@
-//! Exact 3D scene geometry with an explicit primitive-float rendering boundary.
+//! Exact 3D scene geometry and its rendering boundary.
 //!
-//! Scene geometry stays in `Real` and `Point3` form until an explicit render
-//! export projects it to finite `f64` values. Certified Hypercurve subdivision
-//! retains source-chord error reports alongside exact curve, path, and
-//! role-classified region line meshes. The crate also provides colored meshes,
-//! an orbit camera, grid and axis helpers, and an unlit OpenGL/WebGL backend.
+//! With the default `exact` feature, scene vertices retain Hyperreal coordinates.
+//! Hyperlimit classifies triangle orientation under the caller's predicate policy,
+//! and Hypertri supplies polygon triangulation. Curve and region display meshes
+//! contain chord endpoints. Their adapters retain the source-to-chord bound and
+//! segmentation certainty. Region adapters also retain boundary and role certainty.
+//! Use the source geometry for subsequent topology decisions.
 //!
-//! The default `exact` feature enables Hyperreal-owned geometry, predicates,
-//! triangulation, and camera helpers. Renderer-only consumers can disable
-//! default features and retain the primitive-float projection and backend APIs.
+//! Exact mesh export projects coordinates to finite binary64 values. GPU upload
+//! narrows positions to binary32 and can reject a finite binary64 value that
+//! overflows there. Both feature configurations expose finite render vertices,
+//! viewport and projection types, and the unlit OpenGL/WebGL backend. Drawing
+//! requires a graphics context supplied by the caller.
 //!
-//! `hyperlimit` supplies robust geometric predicates and `hypertri` supplies
-//! triangulation. Rendering APIs expose lossy `f64`/`f32` views and must not be
-//! used as topology certificates.
+//! A caller with display coordinates can construct a vertex directly, including
+//! when default features are disabled.
+//!
+//! ```
+//! use hypergraphics::{Color3, RenderVertex64};
+//!
+//! let vertex = RenderVertex64::new([2.0, 3.0, 4.0], Color3::GREEN)?;
+//! assert_eq!(vertex.to_xyz_rgb(), [2.0, 3.0, 4.0, 0.0, 1.0, 0.0]);
+//! assert!(RenderVertex64::new([f64::INFINITY, 0.0, 0.0], Color3::GREEN).is_err());
+//! # Ok::<(), hypergraphics::Error>(())
+//! ```
 
 #![warn(missing_docs)]
 

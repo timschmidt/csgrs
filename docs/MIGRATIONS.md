@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlimit support-DOP box and plane replay (2026-12-12)
+
+Use `report.replay(None, policy)` to check the retained evidence. Pass
+`Some((&dop, &min, &max))` for a box or `Some((&dop, &plane))` for a plane to
+also compare against a freshly classified source report. Both a successful check
+and a specific mismatch carry a predicate receipt. Match `PredicateOutcome::Unknown`
+for a comparison that needs further refinement. Keep the original classification
+outcome when its certainty matters to the next operation.
+
+`validate` and `validate_against_sources` on these two reports are deprecated
+for one release. They continue to discard local certainty and use the error
+for the field being checked when its predicate is undecided.
+
 ## Hyperlimit halfspace report replay (2026-12-12)
 
 `HalfspaceFeasibilityReport::validate_against_planes` now searches the supplied

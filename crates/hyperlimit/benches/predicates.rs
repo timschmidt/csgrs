@@ -25,6 +25,8 @@
 mod benchmark_report;
 /// Feature-gated diagnostic sampling outside timed benchmark loops.
 mod dispatch_trace;
+#[path = "../tests/support/certified.rs"]
+mod receipt;
 
 use criterion::{BenchmarkId, Criterion, black_box};
 use dispatch_trace::{begin_dispatch_trace_run, trace_dispatch_cases, write_dispatch_trace_report};
@@ -992,9 +994,9 @@ fn bench_nd_symbolic_scale(c: &mut Criterion) {
 /// endpoints to the same XY point, so it exercises an absent ratio rather than a
 /// transverse projected crossing.
 ///
-/// Support-DOP rows build the DOP each iteration. They expect construction/report
-/// decisions and can panic on Unknown; report rows call internal validate and score
-/// failure rather than asserting validity. Only the noncoplanar triangle pair is
+/// Support-DOP rows build the DOP each iteration. The two report rows require
+/// certified construction, the expected box or plane relation, and certified local
+/// replay before returning the retained count. Only the noncoplanar triangle pair is
 /// sampled for dispatch here. Inputs are otherwise prepared outside timing.
 fn bench_hypermesh_port_helpers(c: &mut Criterion) {
     let mut group = c.benchmark_group("hypermesh_port_helpers");
@@ -1221,17 +1223,20 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
         let query_min = rational_point3(1, 1, 1, 1, 1, 1);
         let query_max = rational_point3(2, 1, 2, 1, 2, 1);
         bench.iter(|| {
-            let dop = support_dop3_from_points(black_box(&axes), black_box(&cloud), APPROX)
-                .value()
-                .expect("benchmark support DOP should decide");
-            let report = dop
-                .classify_aabb3_report(black_box(&query_min), black_box(&query_max), APPROX)
-                .value()
-                .expect("benchmark support DOP report should decide");
-            black_box(match report.validate(APPROX) {
-                Ok(()) => report.slab_reports.len() as i64,
-                Err(_) => -1,
-            })
+            let dop = receipt::certified(support_dop3_from_points(
+                black_box(&axes),
+                black_box(&cloud),
+                APPROX,
+            ));
+            let report = receipt::certified(dop.classify_aabb3_report(
+                black_box(&query_min),
+                black_box(&query_max),
+                APPROX,
+            ));
+            assert_eq!(report.relation, SupportDopRelation::ConservativeOverlap);
+            receipt::certified(report.replay(None, APPROX))
+                .expect("rational DOP report must replay");
+            black_box(report.slab_reports.len() as i64)
         });
     });
     group.bench_function("support_dop3/build_and_plane_report", |bench| {
@@ -1253,17 +1258,19 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
         ];
         let plane = hyperlimit::Plane3::new(rational_point3(1, 1, 1, 1, 0, 1), (-3).into());
         bench.iter(|| {
-            let dop = support_dop3_from_points(black_box(&axes), black_box(&cloud), APPROX)
-                .value()
-                .expect("benchmark support DOP should decide");
-            let report = dop
-                .classify_plane3_report(black_box(&plane), APPROX)
-                .value()
-                .expect("benchmark support DOP plane report should decide");
-            black_box(match report.validate(APPROX) {
-                Ok(()) => report.slab_halfspaces.len() as i64,
-                Err(_) => -1,
-            })
+            let dop = receipt::certified(support_dop3_from_points(
+                black_box(&axes),
+                black_box(&cloud),
+                APPROX,
+            ));
+            let report = receipt::certified(dop.classify_plane3_report(black_box(&plane), APPROX));
+            assert_eq!(
+                report.relation,
+                hyperlimit::SupportDopPlaneRelation::Intersecting
+            );
+            receipt::certified(report.replay(None, APPROX))
+                .expect("rational DOP report must replay");
+            black_box(report.slab_halfspaces.len() as i64)
         });
     });
     group.finish();

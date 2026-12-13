@@ -146,7 +146,7 @@ fuzz_target!(|input: Input| {
 ///
 /// Orientation uses cyclic/swapped triples, scalar and batch paths, and a strict
 /// cross-check. Ring reversal queries an existing vertex. Repeated circle/sphere
-/// sites must yield zero whenever decided; lifted coefficient metadata must be
+/// sites must certify zero; lifted coefficient metadata must be
 /// rational with known zero statuses. Interval/ball signs use rational bounds.
 ///
 /// Spatial checks recover coordinate-plane intersections, exchange/reverse segment
@@ -159,7 +159,8 @@ fuzz_target!(|input: Input| {
 ///
 /// Fixed fixtures check half parameters, zero-radius circle contacts, square/cube
 /// boundary points, unit-DOP boundary/separation, and feasible/infeasible coordinate
-/// halfspaces. Generated support DOPs must contain their source points and replay
+/// halfspaces. Both unit-DOP report families require certified source replay.
+/// Generated support DOPs must contain their source points and replay
 /// stored extrema when construction decides. Validator agreement is not an
 /// independent proof that every validator enforces its intended geometry.
 ///
@@ -713,104 +714,31 @@ fn predicate_invariants(input: Input) {
             1.into(),
         ),
     ]);
-    assert_eq!(
-        unit_dop
-            .classify_aabb3(
-                &Point3::new(1.into(), 0.into(), 0.into()),
-                &Point3::new(2.into(), 1.into(), 1.into()),
-                APPROX,
-            )
-            .value(),
-        Some(SupportDopRelation::BoundaryTouch),
-        "AABB sharing a support plane must be a boundary touch, not separated"
-    );
-    if let Some(report) = unit_dop
-        .classify_aabb3_report(
-            &Point3::new(1.into(), 0.into(), 0.into()),
-            &Point3::new(2.into(), 1.into(), 1.into()),
-            APPROX,
-        )
-        .value()
-    {
+    for (min_x, expected) in [
+        (1, SupportDopRelation::BoundaryTouch),
+        (2, SupportDopRelation::Separated),
+    ] {
+        let min = Point3::new(min_x.into(), 0.into(), 0.into());
+        let max = Point3::new((min_x + 1).into(), 1.into(), 1.into());
         assert_eq!(
-            report.relation,
-            SupportDopRelation::BoundaryTouch,
-            "report relation must match the coarse support-DOP/AABB classifier"
+            certified(unit_dop.classify_aabb3(&min, &max, APPROX)),
+            expected
         );
-        assert!(
-            report
-                .validate_against_sources(
-                    &unit_dop,
-                    &Point3::new(1.into(), 0.into(), 0.into()),
-                    &Point3::new(2.into(), 1.into(), 1.into()),
-                    APPROX,
-                )
-                .is_ok(),
-            "support-DOP/AABB report evidence must replay from exact sources"
-        );
+        let report = certified(unit_dop.classify_aabb3_report(&min, &max, APPROX));
+        assert_eq!(report.relation, expected);
+        if expected == SupportDopRelation::Separated {
+            assert_eq!(report.terminal_slab, Some(0));
+        }
+        certified(report.replay(Some((&unit_dop, &min, &max)), APPROX)).unwrap();
     }
-    assert_eq!(
-        unit_dop
-            .classify_aabb3(
-                &Point3::new(2.into(), 0.into(), 0.into()),
-                &Point3::new(3.into(), 1.into(), 1.into()),
-                APPROX,
-            )
-            .value(),
-        Some(SupportDopRelation::Separated),
-        "a separating support axis must produce an exact separated relation"
-    );
-    if let Some(report) = unit_dop
-        .classify_aabb3_report(
-            &Point3::new(2.into(), 0.into(), 0.into()),
-            &Point3::new(3.into(), 1.into(), 1.into()),
-            APPROX,
-        )
-        .value()
-    {
-        assert_eq!(report.terminal_slab, Some(0));
-        assert!(
-            report
-                .validate_against_sources(
-                    &unit_dop,
-                    &Point3::new(2.into(), 0.into(), 0.into()),
-                    &Point3::new(3.into(), 1.into(), 1.into()),
-                    APPROX,
-                )
-                .is_ok(),
-            "separating support-DOP/AABB report must replay its terminal slab"
-        );
-    }
-    let unit_plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), (-1).into());
-    if let Some(report) = unit_dop.classify_plane3_report(&unit_plane, APPROX).value() {
-        assert_eq!(
-            report.relation,
-            SupportDopPlaneRelation::Intersecting,
-            "unit support DOP must touch the x=1 query plane"
-        );
-        assert!(
-            report
-                .validate_against_sources(&unit_dop, &unit_plane, APPROX,)
-                .is_ok(),
-            "support-DOP/plane feasibility evidence must replay from exact sources"
-        );
-    }
-    let outside_plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), (-2).into());
-    if let Some(report) = unit_dop
-        .classify_plane3_report(&outside_plane, APPROX)
-        .value()
-    {
-        assert_eq!(
-            report.relation,
-            SupportDopPlaneRelation::Below,
-            "unit support DOP must lie below the x=2 query plane"
-        );
-        assert!(
-            report
-                .validate_against_sources(&unit_dop, &outside_plane, APPROX,)
-                .is_ok(),
-            "one-sided support-DOP/plane evidence must replay"
-        );
+    for (offset, expected) in [
+        (-1, SupportDopPlaneRelation::Intersecting),
+        (-2, SupportDopPlaneRelation::Below),
+    ] {
+        let plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), offset.into());
+        let report = certified(unit_dop.classify_plane3_report(&plane, APPROX));
+        assert_eq!(report.relation, expected);
+        certified(report.replay(Some((&unit_dop, &plane)), APPROX)).unwrap();
     }
 
     let fixed_point_halfspaces = vec![

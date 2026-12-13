@@ -5,7 +5,7 @@
 //! retain point copies and caller-declared projection margins. Bounds are exact
 //! scalar expressions, while selection/classification certainty depends on policy.
 //! General constructor/query outcomes carry receipts, but carriers and report
-//! records do not retain them. Witnessed Result APIs and validators discard
+//! records do not retain them. Witnessed Result APIs and legacy validators discard
 //! consumed receipts and map some unknown comparisons to ordinary errors.
 //!
 //! Box queries test per-axis interval overlap; nonseparation need not imply a
@@ -15,7 +15,7 @@
 //! contract is imposed here; refresh performs a full validation after updates.
 
 use crate::predicate::PredicatePolicy;
-use crate::predicates::decision::max_stage;
+use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
 use core::cmp::Ordering;
 
 use hyperreal::Real;
@@ -556,11 +556,40 @@ impl SupportSlab3 {
     }
 }
 
-/// Retained AABB-report inconsistency or failed/undecided replay check.
+/// Qualification of a DOP report replay. An unresolved child ends the check at
+/// the legacy diagnostic for that location. Receipt-bearing callers recover the
+/// original uncertainty instead of interpreting that diagnostic as a mismatch.
+#[derive(Default)]
+struct ReportReplay {
+    /// Aggregate stage and certainty of inspected decisions, including rejections.
+    trace: DecisionTrace,
+    /// First unresolved child, retained across the immediate error return.
+    unknown: Option<UnknownDecision>,
+}
+
+impl ReportReplay {
+    /// Join one decision or stop at its legacy diagnostic and retain the original refusal.
+    fn inspect<T, E>(&mut self, outcome: PredicateOutcome<T>, diagnostic: E) -> Result<T, E> {
+        decided(outcome, &mut self.trace).map_err(|unknown| {
+            self.unknown = Some(unknown);
+            diagnostic
+        })
+    }
+
+    /// Publish the receipt for either a valid report or a decided mismatch.
+    fn finish<E>(self, result: Result<(), E>) -> PredicateOutcome<Result<(), E>> {
+        match self.unknown {
+            Some(unknown) => unknown.into_outcome(),
+            None => PredicateOutcome::decided(result, self.trace.certainty, self.trace.stage),
+        }
+    }
+}
+
+/// Diagnostics for the retained box report and its source comparison.
 ///
 /// Local validation checks interval relations, not that the intervals were produced
-/// by a particular source box. Source replay recomputes those relations. Both
-/// interfaces discard predicate receipts and can accept approximate decisions.
+/// by a particular source box. Source replay recomputes those relations.
+/// The deprecated validators also use these errors for undecided comparisons.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopAabb3ValidationError {
     /// An empty retained DOP did not report the structural degenerate relation.
@@ -626,13 +655,81 @@ pub struct SupportDopAabb3Report {
 }
 
 impl SupportDopAabb3Report {
-    /// Check retained prefix structure, interval order, and the derived coarse relation.
+    /// Check the visited slab prefix, its query intervals and the coarse box relation.
+    /// With `Some((dop, min, max))`, recompute the report from that box and compare
+    /// the complete retained values. Local replay alone accepts internally consistent
+    /// projections without establishing their source box, axes or witness indices.
     ///
-    /// No source box is available here: internally consistent but invented projection
-    /// intervals can pass. The slab axis and witness indices are not validated.
-    /// Unknown comparisons map to validation errors; decided receipts are discarded,
-    /// so success under an approximate policy is not an exactness certificate.
+    /// Source comparison uses structural equality of retained expressions.
+    /// Mathematically equal scalars with different representations can give a
+    /// source mismatch.
+    ///
+    /// Both success and a specific mismatch carry the weakest consumed certainty
+    /// and highest stage. An undecided child returns its original need and stage.
+    /// These describe this replay. Keep the construction outcome for its provenance.
+    pub fn replay(
+        &self,
+        sources: Option<(&SupportDop3, &Point3, &Point3)>,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SupportDopAabb3ValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = self.check(sources, policy, &mut replay);
+        replay.finish(result)
+    }
+
+    /// Check the retained fields and discard the local receipt. Unresolved
+    /// predicates return the diagnostic for the field being inspected.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use replay(None, policy) for the predicate receipt"
+    )]
     pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopAabb3ValidationError> {
+        self.check_local(policy, &mut ReportReplay::default())
+    }
+
+    /// Check the retained fields and recompute from the supplied sources,
+    /// discarding the receipt and mapping unresolved predicates to validation errors.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use replay with sources for the predicate receipt"
+    )]
+    pub fn validate_against_sources(
+        &self,
+        dop: &SupportDop3,
+        min: &Point3,
+        max: &Point3,
+        policy: PredicatePolicy,
+    ) -> Result<(), SupportDopAabb3ValidationError> {
+        self.check(Some((dop, min, max)), policy, &mut ReportReplay::default())
+    }
+
+    /// Run local checks first. When sources are supplied, include their
+    /// classification in the same receipt before comparing the retained values.
+    fn check(
+        &self,
+        sources: Option<(&SupportDop3, &Point3, &Point3)>,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<(), SupportDopAabb3ValidationError> {
+        self.check_local(policy, replay)?;
+        if let Some((dop, min, max)) = sources {
+            let fresh = replay.inspect(
+                dop.classify_aabb3_report(min, max, policy),
+                SupportDopAabb3ValidationError::SourceReplayMismatch,
+            )?;
+            if &fresh != self {
+                return Err(SupportDopAabb3ValidationError::SourceReplayMismatch);
+            }
+        }
+        Ok(())
+    }
+
+    /// Inspect the retained report in classifier order and stop at the first failed check.
+    fn check_local(
+        &self,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<(), SupportDopAabb3ValidationError> {
         if self.slab_count == 0 {
             return if self.relation == SupportDopRelation::Degenerate
                 && self.terminal_slab.is_none()
@@ -651,8 +748,10 @@ impl SupportDopAabb3Report {
                 return Err(SupportDopAabb3ValidationError::SlabIndexMismatch);
             }
 
-            let slab_bounds_valid = decided_bool(validate_slab_bounds(&slab_report.slab, policy))
-                .ok_or(SupportDopAabb3ValidationError::SlabBoundsInvalid)?;
+            let slab_bounds_valid = replay.inspect(
+                validate_slab_bounds(&slab_report.slab, policy),
+                SupportDopAabb3ValidationError::SlabBoundsInvalid,
+            )?;
 
             if !slab_bounds_valid {
                 if slab_report.relation != SupportDopRelation::Degenerate {
@@ -676,27 +775,24 @@ impl SupportDopAabb3Report {
                 .query_max
                 .as_ref()
                 .ok_or(SupportDopAabb3ValidationError::MissingQueryInterval)?;
-            let query_interval_valid = match compare_reals_with_policy(query_min, query_max, policy)
+            if replay.inspect(
+                compare_reals_with_policy(query_min, query_max, policy),
+                SupportDopAabb3ValidationError::QueryIntervalInvalid,
+            )? == Ordering::Greater
             {
-                PredicateOutcome::Decided { value, .. } => value != Ordering::Greater,
-                PredicateOutcome::Unknown { .. } => false,
-            };
-            if !query_interval_valid {
                 return Err(SupportDopAabb3ValidationError::QueryIntervalInvalid);
             }
 
-            let replayed = match classify_interval_overlap(
-                query_min,
-                query_max,
-                &slab_report.slab.min,
-                &slab_report.slab.max,
-                policy,
-            ) {
-                PredicateOutcome::Decided { value, .. } => value,
-                PredicateOutcome::Unknown { .. } => {
-                    return Err(SupportDopAabb3ValidationError::SlabRelationMismatch);
-                }
-            };
+            let replayed = replay.inspect(
+                classify_interval_overlap(
+                    query_min,
+                    query_max,
+                    &slab_report.slab.min,
+                    &slab_report.slab.max,
+                    policy,
+                ),
+                SupportDopAabb3ValidationError::SlabRelationMismatch,
+            )?;
             if replayed != slab_report.relation {
                 return Err(SupportDopAabb3ValidationError::SlabRelationMismatch);
             }
@@ -739,31 +835,12 @@ impl SupportDopAabb3Report {
             Err(SupportDopAabb3ValidationError::RelationMismatch)
         }
     }
-
-    /// Validate locally, recompute from the supplied DOP/box, and compare report values.
-    ///
-    /// A failed or unknown recomputation becomes SourceReplayMismatch. The fresh
-    /// outcome's certainty/stage are discarded, and report equality does not retain
-    /// construction provenance or bind an earlier source allocation.
-    pub fn validate_against_sources(
-        &self,
-        dop: &SupportDop3,
-        min: &Point3,
-        max: &Point3,
-        policy: PredicatePolicy,
-    ) -> Result<(), SupportDopAabb3ValidationError> {
-        self.validate(policy)?;
-        match dop.classify_aabb3_report(min, max, policy) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
-            _ => Err(SupportDopAabb3ValidationError::SourceReplayMismatch),
-        }
-    }
 }
 
-/// Retained plane-report inconsistency or failed/undecided feasibility validation.
+/// Diagnostics for the retained plane report and its source comparison.
 ///
-/// These errors describe structural and replay checks. They do not guarantee that
-/// every infeasible status contains an independently checkable certificate.
+/// The deprecated validators also return the corresponding diagnostic for an
+/// undecided feasibility check. Receipt-bearing replay returns that uncertainty directly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopPlane3ValidationError {
     /// An empty retained DOP did not report the structural degenerate relation.
@@ -794,8 +871,8 @@ pub enum SupportDopPlane3ValidationError {
 ///
 /// The enclosing outcome carries certainty; this mutable record does not. A
 /// halfspace infeasibility report may have no certificate, so these fields alone
-/// are not a universal standalone proof of the relation. Local validation inherits
-/// that report validator's limitations and discards consumed receipts.
+/// are not a universal standalone proof of the relation. [`Self::replay`] checks
+/// the retained evidence and returns the certainty of that check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SupportDopPlane3Report {
     /// Coarse relation between the retained DOP and the oriented plane.
@@ -815,16 +892,81 @@ pub struct SupportDopPlane3Report {
 }
 
 impl SupportDopPlane3Report {
-    /// Check report shape, delegated feasibility records, and the side-derived relation.
+    /// Check the slab count, the carrier and closed-side halfspace reports, and
+    /// their derived relation. A missing contradiction certificate triggers a
+    /// fresh feasibility search. Local replay accepts an empty-halfspace
+    /// degenerate sentinel by shape. Supply `Some((dop, plane))` to also
+    /// recompute and compare the complete report against its geometric inputs.
     ///
-    /// Accepts the designated empty-halfspace Degenerate form without proving an
-    /// invalid source slab. Nonempty systems require two halfspaces per recorded slab,
-    /// then delegate carrier/side validation. Infeasible reports without certificates
-    /// require a fresh feasibility decision. No source DOP is checked; unknown/false validations map
-    /// to mismatch errors and decided receipts are discarded.
+    /// Source comparison uses structural equality of retained expressions.
+    /// Mathematically equal scalars with different representations can give a
+    /// source mismatch.
     ///
-    /// An overflowing doubled slab count returns a halfspace-count mismatch.
+    /// Both success and a specific mismatch carry the weakest consumed certainty
+    /// and highest stage. An undecided child returns its original need and stage.
+    /// These describe this replay. Keep the construction outcome for its provenance.
+    pub fn replay(
+        &self,
+        sources: Option<(&SupportDop3, &Plane3)>,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SupportDopPlane3ValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = self.check(sources, policy, &mut replay);
+        replay.finish(result)
+    }
+
+    /// Check the retained fields and discard the local receipt. Unresolved
+    /// predicates return the diagnostic for the field being inspected.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use replay(None, policy) for the predicate receipt"
+    )]
     pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopPlane3ValidationError> {
+        self.check_local(policy, &mut ReportReplay::default())
+    }
+
+    /// Check the retained fields and recompute from the supplied sources,
+    /// discarding the receipt and mapping unresolved predicates to validation errors.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use replay with sources for the predicate receipt"
+    )]
+    pub fn validate_against_sources(
+        &self,
+        dop: &SupportDop3,
+        plane: &Plane3,
+        policy: PredicatePolicy,
+    ) -> Result<(), SupportDopPlane3ValidationError> {
+        self.check(Some((dop, plane)), policy, &mut ReportReplay::default())
+    }
+
+    /// Run local checks first. When sources are supplied, include their
+    /// classification in the same receipt before comparing the retained values.
+    fn check(
+        &self,
+        sources: Option<(&SupportDop3, &Plane3)>,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<(), SupportDopPlane3ValidationError> {
+        self.check_local(policy, replay)?;
+        if let Some((dop, plane)) = sources {
+            let fresh = replay.inspect(
+                dop.classify_plane3_report(plane, policy),
+                SupportDopPlane3ValidationError::SourceReplayMismatch,
+            )?;
+            if &fresh != self {
+                return Err(SupportDopPlane3ValidationError::SourceReplayMismatch);
+            }
+        }
+        Ok(())
+    }
+
+    /// Inspect the retained report in classifier order and stop at the first failed check.
+    fn check_local(
+        &self,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<(), SupportDopPlane3ValidationError> {
         if self.slab_count == 0 {
             return if self.relation == SupportDopPlaneRelation::Degenerate
                 && self.slab_halfspaces.is_empty()
@@ -858,9 +1000,10 @@ impl SupportDopPlane3Report {
             .carrier_feasibility
             .as_ref()
             .ok_or(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)?;
-        if !decided_bool(carrier.validate_against_planes(&self.slab_halfspaces, policy))
-            .unwrap_or(false)
-        {
+        if !replay.inspect(
+            carrier.validate_against_planes(&self.slab_halfspaces, policy),
+            SupportDopPlane3ValidationError::CarrierFeasibilityMismatch,
+        )? {
             return Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch);
         }
 
@@ -886,13 +1029,19 @@ impl SupportDopPlane3Report {
 
         let below_planes =
             side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Below);
-        if !decided_bool(below.validate_against_planes(&below_planes, policy)).unwrap_or(false) {
+        if !replay.inspect(
+            below.validate_against_planes(&below_planes, policy),
+            SupportDopPlane3ValidationError::BelowFeasibilityMismatch,
+        )? {
             return Err(SupportDopPlane3ValidationError::BelowFeasibilityMismatch);
         }
 
         let above_planes =
             side_halfspaces(&self.slab_halfspaces, &self.plane, PlaneQuerySide::Above);
-        if !decided_bool(above.validate_against_planes(&above_planes, policy)).unwrap_or(false) {
+        if !replay.inspect(
+            above.validate_against_planes(&above_planes, policy),
+            SupportDopPlane3ValidationError::AboveFeasibilityMismatch,
+        )? {
             return Err(SupportDopPlane3ValidationError::AboveFeasibilityMismatch);
         }
 
@@ -904,24 +1053,6 @@ impl SupportDopPlane3Report {
             Ok(())
         } else {
             Err(SupportDopPlane3ValidationError::RelationMismatch)
-        }
-    }
-
-    /// Validate locally, recompute from the supplied DOP/plane, and compare report values.
-    ///
-    /// Unknown or unequal recomputation becomes SourceReplayMismatch. The fresh
-    /// certainty/stage are discarded; success does not restore the original query's
-    /// receipt or independently repair missing feasibility certificates.
-    pub fn validate_against_sources(
-        &self,
-        dop: &SupportDop3,
-        plane: &Plane3,
-        policy: PredicatePolicy,
-    ) -> Result<(), SupportDopPlane3ValidationError> {
-        self.validate(policy)?;
-        match dop.classify_plane3_report(plane, policy) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
-            _ => Err(SupportDopPlane3ValidationError::SourceReplayMismatch),
         }
     }
 }
@@ -1573,14 +1704,6 @@ fn validate_slab_bounds(slab: &SupportSlab3, policy: PredicatePolicy) -> Predica
             stage,
         } => PredicateOutcome::decided(value != Ordering::Greater, certainty, stage),
         PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
-}
-
-/// Extract an optional Boolean, discarding certainty, stage, and unresolved diagnostics.
-fn decided_bool(outcome: PredicateOutcome<bool>) -> Option<bool> {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => Some(value),
-        PredicateOutcome::Unknown { .. } => None,
     }
 }
 
@@ -2236,9 +2359,9 @@ mod tests {
         ));
     }
 
-    /// Check validation errors for unresolved interval order/relation and a missing terminal index.
+    /// Preserve unresolved interval order and relation. Reject a missing terminal index.
     #[test]
-    fn aabb_report_validation_rejects_unknown_intervals_and_wrong_terminals() {
+    fn aabb_report_replay_distinguishes_unknown_intervals_from_wrong_terminals() {
         let slab = x_slab(0.into(), 0.into());
         let report = SupportDopAabb3Report {
             relation: SupportDopRelation::ConservativeOverlap,
@@ -2253,8 +2376,8 @@ mod tests {
             }],
         };
         assert_eq!(
-            report.validate(PredicatePolicy::STRICT),
-            Err(SupportDopAabb3ValidationError::QueryIntervalInvalid)
+            report.replay(None, PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
 
         let report = SupportDopAabb3Report {
@@ -2270,8 +2393,8 @@ mod tests {
             }],
         };
         assert_eq!(
-            report.validate(PredicatePolicy::STRICT),
-            Err(SupportDopAabb3ValidationError::SlabRelationMismatch)
+            report.replay(None, PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
 
         let report = SupportDopAabb3Report {
@@ -2287,8 +2410,8 @@ mod tests {
             }],
         };
         assert_eq!(
-            report.validate(APPROX),
-            Err(SupportDopAabb3ValidationError::TerminalSlabMismatch)
+            report.replay(None, APPROX).value(),
+            Some(Err(SupportDopAabb3ValidationError::TerminalSlabMismatch))
         );
     }
 
@@ -2352,12 +2475,24 @@ mod tests {
             validate_slab_bounds(&slab, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
+        let mut replay = ReportReplay::default();
+        let unknown = PredicateOutcome::<bool>::unknown(
+            crate::RefinementNeed::RealRefinement,
+            Escalation::Undecided,
+        );
+        let result = replay
+            .inspect(
+                unknown,
+                SupportDopAabb3ValidationError::QueryIntervalInvalid,
+            )
+            .map(|_| ());
         assert_eq!(
-            decided_bool(PredicateOutcome::unknown(
-                crate::RefinementNeed::RealRefinement,
-                Escalation::Undecided,
-            )),
-            None
+            result,
+            Err(SupportDopAabb3ValidationError::QueryIntervalInvalid)
+        );
+        assert_eq!(
+            replay.finish(result),
+            PredicateOutcome::unknown(crate::RefinementNeed::RealRefinement, Escalation::Undecided)
         );
         assert!(matches!(
             support_dop_slab_halfspaces(&[slab], PredicatePolicy::STRICT),

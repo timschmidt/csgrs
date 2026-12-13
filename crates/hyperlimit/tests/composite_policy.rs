@@ -361,3 +361,148 @@ fn halfspace_replay_preserves_terminal_decisions() {
         }
     ));
 }
+
+/// Replaying a zero-width support slab whose minimum is an unresolved symbolic
+/// zero must preserve the strict refusal and any terminal approximation.
+#[test]
+fn dop_box_and_plane_replay_keep_the_slab_decision() {
+    use hyperlimit::{SupportDop3, SupportSlab3};
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let axis = point(1, 0, 0.into());
+    let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(
+        axis.clone(),
+        terminal_zero(),
+        0.into(),
+    )]);
+    let origin = point(0, 0, 0.into());
+    let plane = Plane3::new(axis, 0.into());
+    let box_report = dop
+        .classify_aabb3_report(&origin, &origin, approx)
+        .value()
+        .unwrap();
+    let plane_report = dop.classify_plane3_report(&plane, approx).value().unwrap();
+    let strict = PredicatePolicy::STRICT;
+    for sources in [None, Some((&dop, &origin, &origin))] {
+        assert_eq!(
+            box_report.replay(sources, strict),
+            PredicateOutcome::unknown(
+                hyperlimit::RefinementNeed::RealRefinement,
+                hyperlimit::Escalation::Undecided
+            )
+        );
+        assert!(matches!(
+            box_report.replay(sources, approx),
+            PredicateOutcome::Decided {
+                value: Ok(()),
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+    }
+    for sources in [None, Some((&dop, &plane))] {
+        assert!(matches!(
+            plane_report.replay(sources, strict),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert!(matches!(
+            plane_report.replay(sources, approx),
+            PredicateOutcome::Decided {
+                value: Ok(()),
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+    }
+
+    // Local evidence on a rational carrier certifies. Only the alternate
+    // source requires the terminal comparison, even when replay rejects it.
+    let rational = SupportDop3::from_slabs(vec![SupportSlab3::new(
+        plane.normal.clone(),
+        0.into(),
+        0.into(),
+    )]);
+    let box_report = rational
+        .classify_aabb3_report(&origin, &origin, strict)
+        .value()
+        .unwrap();
+    let plane_report = rational
+        .classify_plane3_report(&plane, strict)
+        .value()
+        .unwrap();
+    assert!(matches!(
+        box_report.replay(Some((&dop, &origin, &origin)), strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        plane_report.replay(Some((&dop, &plane)), strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        box_report.replay(Some((&dop, &origin, &origin)), approx),
+        PredicateOutcome::Decided {
+            value: Err(hyperlimit::SupportDopAabb3ValidationError::SourceReplayMismatch),
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    assert!(matches!(
+        plane_report.replay(Some((&dop, &plane)), approx),
+        PredicateOutcome::Decided {
+            value: Err(hyperlimit::SupportDopPlane3ValidationError::SourceReplayMismatch),
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+}
+
+/// The one-release compatibility methods preserve the original field diagnostic
+/// for a refusal and the unqualified success for terminal-enabled validation.
+#[test]
+#[expect(
+    deprecated,
+    reason = "verify the result-only validators during migration"
+)]
+fn legacy_dop_validators_keep_their_field_diagnostics() {
+    use hyperlimit::{
+        SupportDop3, SupportDopAabb3ValidationError, SupportDopPlane3ValidationError, SupportSlab3,
+    };
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let axis = point(1, 0, 0.into());
+    let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(
+        axis.clone(),
+        terminal_zero(),
+        0.into(),
+    )]);
+    let plane = Plane3::new(axis, 0.into());
+    let origin = point(0, 0, 0.into());
+    let box_report = dop
+        .classify_aabb3_report(&origin, &origin, approx)
+        .value()
+        .unwrap();
+    let plane_report = dop.classify_plane3_report(&plane, approx).value().unwrap();
+    assert_eq!(
+        box_report.validate(strict),
+        Err(SupportDopAabb3ValidationError::SlabBoundsInvalid)
+    );
+    assert_eq!(
+        box_report.validate_against_sources(&dop, &origin, &origin, strict),
+        box_report.validate(strict)
+    );
+    assert_eq!(
+        plane_report.validate(strict),
+        Err(SupportDopPlane3ValidationError::CarrierFeasibilityMismatch)
+    );
+    assert_eq!(
+        plane_report.validate_against_sources(&dop, &plane, strict),
+        plane_report.validate(strict)
+    );
+    assert_eq!(
+        box_report.validate_against_sources(&dop, &origin, &origin, approx),
+        Ok(())
+    );
+    assert_eq!(
+        plane_report.validate_against_sources(&dop, &plane, approx),
+        Ok(())
+    );
+}

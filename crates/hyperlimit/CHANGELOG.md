@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Box and plane support-DOP reports now expose `replay` for local evidence
+  or source comparison. It preserves uncertainty and qualifies both success
+  and mismatch. The result-only validators are deprecated for one release.
+
 - Halfspace replay checks active-plane incidence and reclassifies the source
   constraints when an infeasible report lacks a certificate. Farkas replay
   preserves the qualification of its multiplier, normal, and offset decisions.

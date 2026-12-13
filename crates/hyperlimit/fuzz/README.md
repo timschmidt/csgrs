@@ -7,7 +7,8 @@ numerators and denominators 1–16. Fixed boundary and separation fixtures exten
 those generated cases. Most calls use `APPROXIMATE_512`; planar orientation also
 requires both policies to decide and agree. Repeated circle and sphere sites
 require a certified zero. Pinned and contradictory halfspaces must decide
-and their reports must replay. Other laws
+and their reports must replay. The unit support DOP requires certified box
+and plane relations and certified replay against the supplied sources. Other laws
 and report checks are conditional on a decided result, and most assertions
 compare values without certainty receipts.
 

@@ -54060,10 +54060,64 @@ Across the repository 899 Rust paths still lack one. Locators record where a
 file is mentioned. Semantic and configuration coverage remain scoped to the
 reviews and checks recorded for each file.
 
+## Hyperlimit DOP replay and Hypergraphics crate exports (12 December 2026)
+
+On `5bc7d0e36`, a source validator returned bare success for a zero-width
+slab whose lower bound required a terminal approximation. Under strict policy
+the validator converted the unresolved comparison into an invalid-field error.
+For P6, P8, P9 and P11, traced box interval and plane feasibility decisions
+through local and source replay in `crates/hyperlimit/src/predicates/dop.rs`.
+Each report's new `replay` method returns the original unresolved need and
+stage, or the weakest consumed certainty for either acceptance or a specific
+mismatch. Source replay also consumes the recomputation's receipt. Report
+equality compares retained expressions structurally. The deprecated methods
+retain their previous behavior for one release.
+
+`crates/hyperlimit/tests/composite_policy.rs` checks local and source replay
+of the symbolic slab, a rational report replayed against the symbolic carrier,
+and the old validators' field diagnostics. The alternate source requires a
+terminal comparison before the structural report mismatch can be returned.
+`crates/hyperlimit/tests/support_dop.rs` checks certified decisions for
+the rational report fixtures and their mutations.
+`crates/hyperlimit/benches/predicates.rs` requires certified construction,
+the expected relation and certified local replay in both report workloads.
+Criterion executed both in test mode. The unit-DOP fixtures in
+`crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` check certified
+source replay of boundary touch, separation, plane intersection and a strictly
+one-sided carrier. The release target passed 19 fixed inputs including one
+short input that stops at decoding.
+
+Hyperlimit passed 408 all-feature native tests including doctests. The two
+changed integration targets passed all 28 tests with default features disabled.
+Private library HTML built in both configurations. All-feature private JSON
+attributed 174 documented declarations and 52 derived trait members to the
+DOP source. The benchmark and both integration targets built private HTML
+using Cargo's actual target compiler arguments after Cargo's direct benchmark
+Rustdoc invocation omitted development dependencies. The shared assertion
+rendered in the bench, integration and standalone fuzz builds. Libtest bodies
+were exercised by the test runs.
+
+Reviewed the feature gates and exports in `crates/hypergraphics/src/lib.rs`
+against the camera, renderer, mesh and scene implementations. The crate guide
+now describes the source-to-chord bound and segmentation certainty, checked
+binary32 upload, and the renderer-only interface. Its context-free vertex
+example passed with and without the exact layer. Private HTML and JSON showed
+9 renderer-only root re-exports and 35 all-feature root re-exports. In the
+two library inventories all 123 and 274 declarations respectively had attached
+prose, as did the two and ten authored trait members. Hypergraphics passed
+16 renderer-only tests and 39 all-feature tests, including the doctest in each.
+Every root re-export linked to a rendered definition in both builds. Focused
+Clippy, both format checks and the 19 audit-tool tests passed.
+The 13 tracked Hypergraphics Rust files now all have ledger locators. Across
+the repository 898 Rust paths still lack an exact locator. This count measures
+file references. It does not establish complete item or platform coverage.
+
 ## Next work
 
-Trace the DOP validators that return a bare success or a mismatch when a child
-predicate supplies an approximate decision or remains undecided.
+Trace certainty through witnessed DOP construction, expansion and refresh.
+The box and plane report migration above covers the general carrier's report
+validators. Check the release consumer's extraction of extrusion and manifold
+outcomes against the certainty it reports for the composed model.
 
 Follow diagnostic formatting through higher-level geometric source records that
 can retain both an operation result and its original source.
