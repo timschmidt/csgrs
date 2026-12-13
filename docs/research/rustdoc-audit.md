@@ -58253,6 +58253,37 @@ and certificate replay tests, and 11 Hyperlimit integration tests passed.
 On 32-bit WASI, the four product-sum tests, eight checked domain tests and
 the downstream structural receipt passed.
 
+## Standard-normal decimal reference corpus (2026-12-13)
+
+Reviewed all rows in `crates/hyperreal/src/real/normal_reference.rs`, its
+test-only declaration in `crates/hyperreal/src/real/mod.rs`, and its consumer
+in `crates/hyperreal/src/real/tests.rs`. The historical fixture credited
+mpmath and named a generator absent from both the introducing commit and this
+revision. The archive retains all 13 CDF and 15 quantile input fractions and
+every original decimal digit.
+
+The previous comparison truncated a single sampled integer. The test now takes
+the closed rational enclosure at binary precision −3386, scales both endpoints
+by 10¹⁰⁰⁰, and requires both to truncate to the archived integer. It also checks
+the exact median, the 1,000-digit fractional field and the function name. The
+array type fixes the original corpus length at 28.
+
+An independent 4096-bit MPFR check used outward rounding for √2, division,
+erfc and the tail complement. For each CDF input the resulting interval lay
+strictly inside the recorded truncation cell. For each nonmedian quantile the
+CDFs of the two cell boundaries strictly bracketed the exact input probability.
+The exact median followed from symmetry. This independently verifies these
+specific values without using Hyperreal's CDF or inverse.
+
+Private test-configuration Rustdoc emitted prose for the reference module and
+its corpus constant. All 1,123 enabled Hyperreal library tests passed. Two
+pre-existing tests that allocate more than two billion bits stayed ignored.
+Nine normal-window and quantile integration tests, 43 Hyperreal doctests,
+warning-denied Clippy for both affected crates' library and test targets,
+workspace formatting and the 19 audit-script tests passed. The ledger now
+references 2,753 of 3,207 tracked Rust paths, including partial and historical
+reviews.
+
 ## Next work
 
 Trace replay of branches spanning multiple knot cells, and root enclosures

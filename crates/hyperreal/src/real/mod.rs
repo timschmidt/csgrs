@@ -28,10 +28,8 @@ mod facts;
 mod linear_combination;
 /// Generated decimal reference data for the normal-distribution regression suite.
 ///
-/// The generator supplies pnorm/qnorm cases as argument fractions and decimal
-/// strings truncated to 1000 fractional digits. Tests consume these as independent
-/// reference values, not authoritative Real inputs or universal error bounds.
-/// The data and its generator require their own audit beyond this module boundary.
+/// Each exact rational argument is paired with a 1,000-place decimal truncation.
+/// The test checks the complete certified enclosure against that decimal cell.
 #[cfg(test)]
 mod normal_reference;
 /// Semantic and regression test namespace for the public scalar surface.

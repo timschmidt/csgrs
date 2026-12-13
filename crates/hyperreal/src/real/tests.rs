@@ -3008,30 +3008,11 @@ mod tests {
         );
     }
 
+    /// Decode an archived exact argument with signed numerator and positive denominator.
     fn normal_case_real(num: &str, den: &str) -> Real {
         let n: num::BigInt = num.parse().unwrap();
         let d: num::BigUint = den.parse().unwrap();
         Real::new(Rational::from_bigint_fraction(n, d).unwrap())
-    }
-
-    /// Format a normal-reference fixture with n fractional digits, requiring a known sign.
-    fn trunc_str(real: &Real, n: usize) -> String {
-        let sign = real
-            .certified_sign_until(-2000)
-            .sign()
-            .expect("normal-reference fixture needs a decided sign");
-        let neg = sign == RealSign::Negative;
-        let c = real.fold_ref();
-        let bits = -((n as i32) * 3322 / 1000 + 64);
-        let appr = c.approx(bits).magnitude().clone();
-        let ten_n: num::BigInt = num::pow::Pow::pow(num::BigInt::from(10), n as u32);
-        let scaled = (num::BigInt::from(appr) * ten_n) >> ((-bits) as usize);
-        let mut s = scaled.to_string();
-        if s.len() <= n {
-            s = format!("{}{}", "0".repeat(n - s.len() + 1), s);
-        }
-        let (int_part, frac_part) = s.split_at(s.len() - n);
-        format!("{}{}.{}", if neg { "-" } else { "" }, int_part, frac_part)
     }
 
     #[test]
@@ -3804,17 +3785,31 @@ mod tests {
         );
     }
 
+    /// Certify 1,000 decimal places of each archived standard-normal CDF or quantile.
+    /// The endpoints of the closed rational enclosure must both truncate to the
+    /// expected integer after scaling by 10^1000. This also checks the exact median.
     #[test]
     fn normal_against_mpmath_references() {
+        let scale = Rational::from_bigint(num::BigInt::from(10).pow(1000));
         for &(kind, num, den, expected) in crate::real::normal_reference::CASES {
             let arg = normal_case_real(num, den);
-            let value = if kind == "pnorm" {
-                arg.pnorm().unwrap()
-            } else {
-                arg.qnorm().unwrap()
+            let value = match kind {
+                "pnorm" => arg.pnorm().unwrap(),
+                "qnorm" => arg.qnorm().unwrap(),
+                _ => panic!("unknown normal reference function {kind}"),
             };
-            let got = trunc_str(&value, 1000);
-            assert_eq!(got, expected, "{kind}({num}/{den}) disagrees with mpmath");
+            if (kind, num, den) == ("qnorm", "1", "2") {
+                assert_eq!(value.exact_rational_ref(), Some(&Rational::zero()));
+            }
+            let (_, digits) = expected.split_once('.').unwrap();
+            assert_eq!(digits.len(), 1000);
+            assert!(digits.bytes().all(|digit| digit.is_ascii_digit()));
+            let expected = expected.parse::<Rational>().unwrap() * &scale;
+            // At this grid the unscaled binary unit is less than 10^-1000 * 2^-64.
+            let bounds = value.certified_rational_interval(-3386).unwrap();
+            for endpoint in bounds {
+                assert_eq!((endpoint * &scale).trunc(), expected, "{kind}({num}/{den})");
+            }
         }
     }
 
