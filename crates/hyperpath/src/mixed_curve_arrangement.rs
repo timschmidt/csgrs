@@ -23,8 +23,9 @@ use hyperreal::{Real, RealExactSetFacts};
 
 use crate::arc::{ExplicitArcPointClassification, ExplicitCircularArc};
 use crate::arrangement::{
-    ExplicitArcArrangementFragment, LineArcArrangementEvent, LineArrangementBreakpoint,
-    LineArrangementError, arrange_line_segments_with_explicit_arcs,
+    ExplicitArcArrangementFragment, ExplicitArcSetArrangementEvent, LineArcArrangementEvent,
+    LineArrangementBreakpoint, LineArrangementError, LineArrangementEvent,
+    arrange_line_segments_with_explicit_arcs,
 };
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
 use crate::curve_cell::{
@@ -315,6 +316,10 @@ pub struct LineMixedRationalQuadraticAlgebraicEvidence {
 /// rather than accepting a possible unsplit curve-curve crossing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineMixedBezierArrangementReport {
+    /// Line/line contacts used when merging the line charts.
+    pub line_pair_events: Vec<LineArrangementEvent>,
+    /// Arc/arc contacts and overlap endpoints consumed by the circular fragment builder.
+    pub arc_pair_events: Vec<ExplicitArcSetArrangementEvent>,
     /// Retained input line segments.
     pub lines: Vec<LinePathSegment>,
     /// Retained input explicit circular arcs.
@@ -464,6 +469,8 @@ pub fn arrange_line_segments_with_mixed_curves(
         quadratic_curves: quadratic_curves.to_vec(),
         cubic_curves: cubic_curves.to_vec(),
         rational_quadratic_curves: rational_quadratic_curves.to_vec(),
+        line_pair_events: arc_report.line_pair_events,
+        arc_pair_events: arc_report.arc_pair_events,
         arc_events: arc_report.events,
         quadratic_events: quadratic_report.events,
         cubic_events: cubic_report.events,

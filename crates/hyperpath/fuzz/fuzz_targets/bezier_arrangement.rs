@@ -113,23 +113,30 @@ fuzz_target!(|data: &[u8]| {
         std::slice::from_ref(&horizontal),
         std::slice::from_ref(&quadratic),
         PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(mixed_report.events.len(), 1);
-    assert_eq!(
-        mixed_report.cell_graph.half_edges.len(),
-        mixed_report.cell_graph.edges.len() * 2
     );
-    for window in mixed_report.bezier_breakpoints[0].windows(2) {
-        assert!(
-            compare_reals(
-                &window[0].parameter,
-                &window[1].parameter,
-                PredicatePolicy::STRICT
-            )
-            .value()
-            .is_some()
+    if data[1] == data[5] {
+        assert_eq!(
+            mixed_report.unwrap_err(),
+            hyperpath::LineQuadraticBezierArrangementError::DegenerateLine { line: 0 }
         );
+    } else {
+        let mixed_report = mixed_report.unwrap();
+        assert_eq!(mixed_report.events.len(), 1);
+        assert_eq!(
+            mixed_report.cell_graph.half_edges.len(),
+            mixed_report.cell_graph.edges.len() * 2
+        );
+        for window in mixed_report.bezier_breakpoints[0].windows(2) {
+            assert!(
+                compare_reals(
+                    &window[0].parameter,
+                    &window[1].parameter,
+                    PredicatePolicy::STRICT
+                )
+                .value()
+                .is_some()
+            );
+        }
     }
 
     let overlap_curve = QuadraticBezier::new(p(0, 0), p(4, 0), p(8, 0));
@@ -1701,10 +1708,15 @@ fuzz_target!(|data: &[u8]| {
     );
     assert_eq!(exact_root_report.conic_breakpoints[0].len(), 4);
 
+    let constant_conic = conic.start() == conic.end()
+        && (conic.control_weight() == &Real::zero() || conic.control() == conic.start());
     let r_report =
         arrange_rational_quadratic_beziers(&[conic], &[vec![t]], PredicatePolicy::STRICT).unwrap();
     assert_eq!(r_report.fragments.len(), 2);
-    assert_eq!(r_report.cell_graph.edges.len(), 2);
+    assert_eq!(
+        r_report.cell_graph.edges.len(),
+        if constant_conic { 0 } else { 2 }
+    );
     assert_eq!(
         r_report.cell_graph.half_edges.len(),
         r_report.cell_graph.edges.len() * 2

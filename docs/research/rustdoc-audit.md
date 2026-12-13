@@ -56744,6 +56744,57 @@ integration review digests match. Of 3,201 tracked Rust files, 657 still
 lack an exact-path reference in this ledger. The targeted routing and
 arrangement reviews above cover the affected paths only.
 
+### Hyperpath contact multiplicity and mixed arrangement incidence (2026-12-13)
+
+Reviewed the following files against the certified predicate, construction
+and consumer obligations in P8–P9 and P12–P20, starting at `56f0b2271`.
+
+| Reviewed file | Domain and evidence |
+| --- | --- |
+| `crates/hyperpath/src/arrangement.rs` | Line, circle and mixed pair dispatch, closed overlap endpoints, parameter and sweep ordering, full-turn seam, source indices, fragment construction, half-edge successors and signed area. |
+| `crates/hyperpath/src/arrangement/tests.rs` | Unresolved point incidence on both carriers, full-turn half ranking at a nonzero source index and unresolved signed area on a known edge. |
+| `crates/hyperpath/tests/line_arc_contact.rs` | Clipped simple roots, tangency, point segments, separated parallel lines, line and circle splits, mixed-consumer replay and indexed unresolved pairs. |
+| `crates/comparisons/tests/paths.rs` | CORE segment metrics, coincidence and order, circle membership and separation, segment contacts, tangents and quarter-turn measures. |
+| `crates/hyperpath/fuzz/fuzz_targets/line_arc_arrangement.rs` | Rechecked translated circle/diameter witnesses and the split shared by both lines. |
+
+On the baseline, clipping one simple root yielded a tangent. The axis and
+general solvers also disagreed on a point segment. Both methods now retain
+root multiplicity and use point membership for a collapsed segment. The
+line-only builder merged parallel segments separated by an exact positive
+amount below the permitted terminal resolution. The mixed builder skipped
+within-family pairs and published faces after unresolved cross-family
+contact. Tests retain the hidden separation and independently require four
+three-edge faces of doubled area 25π/2 at a radius-five circle cut by two
+diameters. They also require the two points (3, ±4) on both circles in the
+offset-center fixture. The mixed Bézier consumer retains the pair evidence.
+Review of that consumer and the large path and Bézier harnesses was limited
+to the affected paths.
+
+Ran the previously ignored contained-segment comparison and reproduced its
+false secant expectation. The active regression keeps the original segment,
+adds a finite segment from the center and a full diameter crossing, and
+checks zero, one and two exact boundary
+witnesses for the same negative CORE distance sign. All eight path comparisons
+passed with exactCorelib at `e9b4e4af404e657d74741d0e1e6fb18ab19e0838`.
+
+All 530 native Hyperpath tests and doctests passed. The eight public and
+three private regressions also passed on 32-bit WASI. Checked Hyperpath
+all-target Clippy, HyperDRC and HyperCircuit layout libraries, formatting
+and the 19 audit-script tests. Replayed four fixed inputs on each of the
+line, arc, mixed line/arc and Bézier fuzz executables. The retained all-zero
+Bézier seed exercises a degenerate line and a constant conic whose two
+parameter fragments contribute zero graph edges. The harness previously
+panicked on each of these valid outcomes.
+
+Private all-feature Hyperpath Rustdoc HTML and JSON built with warnings
+denied. The arrangement module has attached prose on all 202 authored named
+declarations. Its 63 generated trait members have no separately attached
+prose. Checked all 11 new regression registrations and all eight external
+comparison registrations in expanded source. All 115 integration digests
+match. Of 3,203 tracked Rust files, 655 still lack an exact-path reference
+in this ledger. Path references and test results alone do not establish
+repository-wide semantic coverage.
+
 ## Next work
 
 Trace how the noncoplanar rational-pair projection handles simultaneous

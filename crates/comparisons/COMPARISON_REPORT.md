@@ -582,7 +582,7 @@ case is not executable and therefore is not in this table.
 | `tests/meshes.rs` | `off_plane_triangle_point_containment_matches` | Missing coplanarity requirement |
 | `tests/meshes.rs` | `outside_point_on_edge_support_line_is_not_contained` | Infinite edge-support false containment |
 | `tests/meshes.rs` | `disjoint_triangle_boolean_intersection_matches` | High-level boolean false positive |
-| `tests/paths.rs` | `contained_segment_boundary_intersection_contracts_match` | Signed metric vs. boundary-hit contract |
+| `tests/paths.rs` | `contained_segment_boundary_intersection_contracts_match` | Signed metric vs. boundary-hit contract. Superseded on 2026-12-13 by the active `disk_penetration_preserves_distinct_segment_boundary_contacts` regression, which retains the contained segment and checks one and two hits at the same metric sign. |
 
 Several manifest rows correspond to more than one ignored test because the same
 root defect has distinct externally visible consequences. Conversely, adapted rows

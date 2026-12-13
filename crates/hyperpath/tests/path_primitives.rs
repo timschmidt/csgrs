@@ -5269,7 +5269,7 @@ fn explicit_circular_arc_intersects_axis_aligned_segments_exactly() {
     let clipped_report = minor.intersect_axis_aligned_segment(&clipped, PredicatePolicy::STRICT);
     assert_eq!(
         clipped_report.class,
-        LineExplicitArcIntersectionClass::Tangent
+        LineExplicitArcIntersectionClass::OneTransversePoint
     );
     assert_eq!(clipped_report.points, vec![p(3, 4)]);
 
@@ -5283,7 +5283,7 @@ fn explicit_circular_arc_intersects_axis_aligned_segments_exactly() {
     let general_report = minor.intersect_segment(&general_diagonal, PredicatePolicy::STRICT);
     assert_eq!(
         general_report.class,
-        LineExplicitArcIntersectionClass::Tangent
+        LineExplicitArcIntersectionClass::OneTransversePoint
     );
     assert_eq!(general_report.points, vec![p(3, 4)]);
 

@@ -1,18 +1,20 @@
 //! Retained exact arrangement cleanup for line path sets.
 //!
-//! This module does not perform a boolean operation. It records the exact event
-//! schedule that later CAM/EDA cleanup stages can consume: proper crossings,
-//! endpoint touches, positive-length collinear overlaps, the exact split
-//! fragments induced on every retained input segment, and a retained line-cell
-//! graph over those fragments. The cell graph is still an exact replay object,
-//! not a sampled polygonizer; it follows Yap, "Towards Exact Geometric
-//! Computation" (1997), by admitting topology only after exact predicate and
-//! ordering replay.
+//! Split closed line segments and directed circular arcs at their pairwise
+//! intersections. Each fragment retains its input index and endpoint
+//! witnesses. The cell graph records incidence, cyclic order and face walks.
+//! Filled-region selection is a separate operation.
+//!
+//! Each entry point visits every relevant unordered same-family pair. The
+//! mixed entry point also visits every line/arc pair. Both policies require
+//! certified pair classification and witness ordering before publishing a
+//! graph. Pair enumeration takes quadratic work before splitting. Output
+//! storage depends on the number of contacts and fragments.
 
 use std::cmp::Ordering;
 
 use hyperlimit::{
-    Point2, PointSegmentLocation, PredicatePolicy, SegmentIntersection, classify_point_segment,
+    Point2, PredicatePolicy, SegmentIntersection, classify_point_segment,
     classify_segment_intersection_with_facts, compare_reals, construct_line_intersection_point,
     point2_equal,
 };
@@ -49,29 +51,81 @@ pub enum LineArrangementEventClass {
 /// Errors that prevent line arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineArrangementError {
+    /// The intersection or overlap classification of two explicit arcs could not be certified.
+    UndecidableArcPair {
+        /// First input index.
+        first: usize,
+        /// Second input index.
+        second: usize,
+    },
+    /// The finite segment and explicit arc intersection could not be decided.
+    UndecidableLineArc {
+        /// Index in the line slice.
+        line: usize,
+        /// Index in the arc slice.
+        arc: usize,
+    },
+    /// A pair of lines has no certified event or required split witness.
+    UndecidableLinePair {
+        /// First input index.
+        first: usize,
+        /// Second input index.
+        second: usize,
+    },
     /// The source arc used approximate evidence for endpoint incidence or full-turn selection.
     UncertifiedArc {
         /// Zero-based index in the input arc slice.
         arc: usize,
     },
     /// A retained line segment is degenerate and cannot induce a 1D parameter order.
-    DegenerateSegment { segment: usize },
+    DegenerateSegment {
+        /// Index of the input segment.
+        segment: usize,
+    },
+    /// The candidate could not be classified on the selected line segment.
+    UndecidableSegmentIncidence {
+        /// Index in the input line slice.
+        segment: usize,
+    },
     /// A point used as a split witness did not lie on the referenced segment.
-    SplitPointOffSegment { segment: usize },
-    /// Exact parameter construction required a division that the scalar layer rejected.
+    SplitPointOffSegment {
+        /// Index of the input segment.
+        segment: usize,
+    },
+    /// Reserved division failure for parameter construction. The current line chart stores a numerator and denominator.
     ParameterDivision,
     /// Exact comparison of retained split parameters was undecidable.
-    UndecidableParameterOrder { segment: usize },
+    UndecidableParameterOrder {
+        /// Index of the input segment.
+        segment: usize,
+    },
     /// The same geometric point could not be de-duplicated exactly.
     UndecidablePointEquality,
-    /// A split witness was not certified on the referenced arc.
-    SplitPointOffArc { arc: usize },
+    /// The candidate could not be classified on the selected arc.
+    UndecidableArcIncidence {
+        /// Index in the input arc slice.
+        arc: usize,
+    },
+    /// A candidate was proved outside the selected arc.
+    SplitPointOffArc {
+        /// Index of the input arc.
+        arc: usize,
+    },
     /// Exact ordering along an explicit arc sweep was undecidable.
-    UndecidableArcOrder { arc: usize },
+    UndecidableArcOrder {
+        /// Index of the input arc.
+        arc: usize,
+    },
     /// Exact angular ordering of incident line fragments was undecidable.
-    UndecidableCellOrder { vertex: usize },
-    /// Exact curved face area replay was unavailable for a retained cell edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellOrder {
+        /// Index of the graph vertex whose outgoing half-edges were compared.
+        vertex: usize,
+    },
+    /// The face area could not be certified for a walk containing this edge.
+    UndecidableCellArea {
+        /// Index of an edge on the affected face walk.
+        edge: usize,
+    },
     /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
     ArcFragmentConstruction,
 }
@@ -79,21 +133,45 @@ pub enum LineArrangementError {
 /// Errors that prevent explicit-arc arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplicitArcArrangementError {
+    /// The intersection or overlap classification of two explicit arcs could not be certified.
+    UndecidableArcPair {
+        /// First input index.
+        first: usize,
+        /// Second input index.
+        second: usize,
+    },
     /// The source arc used approximate evidence for endpoint incidence or full-turn selection.
     UncertifiedArc {
         /// Zero-based index in the input arc slice.
         arc: usize,
     },
-    /// A split witness was not certified on the referenced arc.
-    SplitPointOffArc { arc: usize },
+    /// The candidate could not be classified on the selected arc.
+    UndecidableArcIncidence {
+        /// Index in the input arc slice.
+        arc: usize,
+    },
+    /// A candidate was proved outside the selected arc.
+    SplitPointOffArc {
+        /// Index of the input arc.
+        arc: usize,
+    },
     /// Exact ordering along an arc sweep was undecidable.
-    UndecidableArcOrder { arc: usize },
+    UndecidableArcOrder {
+        /// Index of the input arc.
+        arc: usize,
+    },
     /// The same geometric point could not be de-duplicated exactly.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident explicit-arc fragments was undecidable.
-    UndecidableCellOrder { vertex: usize },
+    UndecidableCellOrder {
+        /// Index of the graph vertex whose outgoing half-edges were compared.
+        vertex: usize,
+    },
     /// Exact curved face area replay was unavailable for a retained arc-cell edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellArea {
+        /// Index of an edge on the affected face walk.
+        edge: usize,
+    },
     /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
     FragmentConstruction,
 }
@@ -103,11 +181,13 @@ pub enum ExplicitArcArrangementError {
 pub enum LineArcArrangementEventClass {
     /// The retained segment and arc are certified disjoint.
     Disjoint,
-    /// One point survives line and arc clipping, including a transverse endpoint.
+    /// The retained point is a double root of the supporting line/circle equation.
     Tangent,
-    /// The line segment crosses the arc at two certified points.
+    /// Only one transverse root lies on both finite objects.
+    OneTransversePoint,
+    /// Both transverse roots lie on the segment and arc.
     Secant,
-    /// The current exact predicates cannot decide the relation.
+    /// Unresolved contact. A graph builder returns an indexed error before emitting this event.
     Unknown,
 }
 
@@ -116,7 +196,7 @@ pub enum LineArcArrangementEventClass {
 pub struct LineArrangementFacts {
     /// Exact-set facts across all input endpoint coordinates.
     pub endpoint_exact: RealExactSetFacts,
-    /// Exact-set facts across all emitted fragment endpoint coordinates.
+    /// Scalar representation counts across emitted fragment endpoint coordinates.
     pub fragment_exact: RealExactSetFacts,
 }
 
@@ -267,7 +347,7 @@ pub struct LineArcArrangementEvent {
     pub arc: usize,
     /// Certified line/arc event class.
     pub class: LineArcArrangementEventClass,
-    /// Raw axis-aligned line/arc classifier value when available.
+    /// Result of the supporting-line solve after clipping against both operands.
     pub line_arc_intersection: Option<LineExplicitArcIntersectionClass>,
     /// Certified intersection points in line construction order.
     pub points: Vec<Point2>,
@@ -312,20 +392,17 @@ pub struct ExplicitArcSetArrangementEvent {
 
 /// Retained line arrangement schedule and split fragments.
 ///
-/// The report is an exact object package: input geometry is preserved,
-/// pairwise events are certified by exact predicates, and split fragments are
-/// emitted only after their exact segment parameters are ordered. The pairwise
-/// classifier is the standard segment-intersection test exposed by `hyperlimit`.
-/// Split ordering uses exact rational parameter comparison; topology is
-/// accepted only after exact predicate replay, not after sampled tolerance
-/// cleanup.
+/// Each certified contact contributes endpoint or intersection witnesses.
+/// Within each source, cross multiplication orders the projection ratios
+/// without dividing the exact coordinates. An unresolved pair or failed
+/// fragment or graph construction returns an error before publication.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineArrangementReport {
     /// Retained input segments.
     pub segments: Vec<LinePathSegment>,
-    /// Certified or unknown pairwise events.
+    /// One certified event for each unordered line pair.
     pub events: Vec<LineArrangementEvent>,
-    /// Sorted breakpoints for every source segment.
+    /// Sorted breakpoints for every source segment in its directed parameter order.
     pub breakpoints: Vec<Vec<LineArrangementBreakpoint>>,
     /// Positive-length split fragments. Point fragments are intentionally omitted.
     pub fragments: Vec<LineArrangementFragment>,
@@ -335,36 +412,33 @@ pub struct LineArrangementReport {
     pub facts: LineArrangementFacts,
 }
 
-/// Retained mixed line/arc arrangement schedule for the axis-aligned line subset.
-///
-/// This report is intentionally narrower than a full circular-arc arrangement
-/// graph. It schedules exact line/arc events and split fragments on both the
-/// retained lines and retained explicit arcs so later CAM/EDA stages can
-/// consume certified witnesses without flattening the arc or constructing
-/// planar cells in `hyperpath`. The exact line/circle solve is a retained
-/// axis-aligned branch. Every event point is replayed against
-/// exact segment bounds and exact arc-sweep predicates before it can split a
-/// source carrier. Full-circle arc fragments reuse the exact retained branch
-/// cut ordering from the arc-only scheduler instead of sampled angles.
+/// Pair events, exact fragments and the cell graph of all retained lines and arcs.
+/// General line/circle roots are clipped to both finite sources. Same-family
+/// crossings and overlap boundaries split the same breakpoint tables as
+/// mixed contacts. Full circles close the ordered sub-arcs at the authored seam.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineArcArrangementReport {
     /// Retained input line segments.
     pub lines: Vec<LinePathSegment>,
     /// Retained input explicit arcs.
     pub arcs: Vec<ExplicitCircularArc>,
-    /// Certified or unknown line/arc pair events.
+    /// One event for each unordered pair of line indices, in input order.
+    pub line_pair_events: Vec<LineArrangementEvent>,
+    /// One event for each unordered pair of arc indices, in input order.
+    pub arc_pair_events: Vec<ExplicitArcSetArrangementEvent>,
+    /// Line/arc contacts in line-major, then arc-major order.
     pub events: Vec<LineArcArrangementEvent>,
-    /// Sorted line breakpoints induced by line endpoints and line/arc events.
+    /// Sorted line breakpoints in directed order, including endpoints and all incident pair witnesses.
     pub line_breakpoints: Vec<Vec<LineArrangementBreakpoint>>,
-    /// Sorted arc breakpoints induced by arc endpoints and line/arc events.
+    /// Sorted arc breakpoints in sweep order, including endpoints and all incident pair witnesses.
     pub arc_breakpoints: Vec<Vec<ExplicitArcArrangementBreakpoint>>,
-    /// Positive-length line fragments induced by exact line/arc split points.
+    /// Positive-length line fragments between successive input and event witnesses.
     pub line_fragments: Vec<LineArrangementFragment>,
-    /// Positive-length explicit-arc fragments induced by exact line/arc split points.
+    /// Positive-length explicit-arc fragments between successive input and event witnesses.
     pub arc_fragments: Vec<ExplicitArcArrangementFragment>,
     /// Exact retained mixed line/arc cell graph induced by split fragments.
     pub cell_graph: CurveArrangementCellGraph,
-    /// Cached exact facts for retained line endpoints and emitted line fragments.
+    /// Scalar inventory of input line endpoints and all emitted line and arc fragment endpoints.
     pub facts: LineArrangementFacts,
 }
 
@@ -389,7 +463,7 @@ pub struct LineArcArrangementReport {
 pub struct ExplicitArcSetArrangementReport {
     /// Retained input explicit arcs.
     pub arcs: Vec<ExplicitCircularArc>,
-    /// Certified or unknown pairwise arc events.
+    /// One certified event for each unordered arc pair.
     pub events: Vec<ExplicitArcSetArrangementEvent>,
     /// Sorted breakpoints for every source arc.
     pub breakpoints: Vec<Vec<ExplicitArcArrangementBreakpoint>>,
@@ -412,6 +486,7 @@ pub fn arrange_line_segments(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
 ) -> Result<LineArrangementReport, LineArrangementError> {
+    let policy = policy.certified_only();
     for (index, segment) in segments.iter().enumerate() {
         if segment.facts().known_degenerate == Some(true) {
             return Err(LineArrangementError::DegenerateSegment { segment: index });
@@ -425,15 +500,7 @@ pub fn arrange_line_segments(
     }
 
     let mut breakpoints = seed_endpoint_breakpoints(segments, policy)?;
-    let mut events = Vec::new();
-
-    for first in 0..segments.len() {
-        for second in (first + 1)..segments.len() {
-            let event =
-                classify_line_arrangement_event(first, second, segments, &mut breakpoints, policy)?;
-            events.push(event);
-        }
-    }
+    let events = line_pair_events(segments, &mut breakpoints, policy)?;
 
     sort_and_dedup_breakpoints(&mut breakpoints, policy)?;
     let fragments = build_fragments(&breakpoints, policy)?;
@@ -474,12 +541,13 @@ pub fn arrange_line_segments(
     })
 }
 
-/// Arrange retained line segments against retained explicit circular arcs.
+/// Arrange arbitrary directed line segments and explicit circular arcs in one graph.
 ///
 /// Certified event witnesses are replayed on both source families. Line
 /// fragments use exact segment parameters; arc fragments use the same exact
 /// sweep-order predicates as [`arrange_explicit_arcs`], including retained
-/// branch-cut ordering for full circles.
+/// branch-cut ordering for full circles. A failed pair decision returns both
+/// input indices in the corresponding arrangement error.
 pub fn arrange_line_segments_with_explicit_arcs(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -501,6 +569,9 @@ pub fn arrange_line_segments_with_explicit_arcs(
     let mut line_breakpoints = seed_endpoint_breakpoints(lines, policy)?;
     let mut arc_breakpoints =
         seed_arc_endpoint_breakpoints(arcs, policy).map_err(line_arc_error_from_arc_error)?;
+    let line_pair_events = line_pair_events(lines, &mut line_breakpoints, policy)?;
+    let arc_pair_events = arc_pair_events(arcs, &mut arc_breakpoints, policy)
+        .map_err(line_arc_error_from_arc_error)?;
     let mut events = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
         for (arc_index, arc) in arcs.iter().enumerate() {
@@ -562,6 +633,8 @@ pub fn arrange_line_segments_with_explicit_arcs(
     Ok(LineArcArrangementReport {
         lines: lines.to_vec(),
         arcs: arcs.to_vec(),
+        line_pair_events,
+        arc_pair_events,
         events,
         line_breakpoints,
         arc_breakpoints,
@@ -583,19 +656,7 @@ pub fn arrange_explicit_arcs(
 ) -> Result<ExplicitArcSetArrangementReport, ExplicitArcArrangementError> {
     let policy = policy.certified_only();
     let mut breakpoints = seed_arc_endpoint_breakpoints(arcs, policy)?;
-    let mut events = Vec::new();
-    for first in 0..arcs.len() {
-        for second in (first + 1)..arcs.len() {
-            let event = classify_explicit_arc_arrangement_event(
-                first,
-                second,
-                arcs,
-                &mut breakpoints,
-                policy,
-            )?;
-            events.push(event);
-        }
-    }
+    let events = arc_pair_events(arcs, &mut breakpoints, policy)?;
 
     sort_and_dedup_arc_breakpoints(&mut breakpoints, arcs, policy)?;
     let fragments = build_arc_fragments(arcs, &breakpoints, policy)?;
@@ -623,6 +684,47 @@ pub fn arrange_explicit_arcs(
     })
 }
 
+/// Visit unordered line pairs in lexicographic source order, adding their witnesses to both line charts.
+fn line_pair_events(
+    segments: &[LinePathSegment],
+    breakpoints: &mut [Vec<LineArrangementBreakpoint>],
+    policy: PredicatePolicy,
+) -> Result<Vec<LineArrangementEvent>, LineArrangementError> {
+    let mut events = Vec::new();
+    for first in 0..segments.len() {
+        for second in first + 1..segments.len() {
+            let event =
+                classify_line_arrangement_event(first, second, segments, breakpoints, policy)?;
+            if event.class == LineArrangementEventClass::Unknown {
+                return Err(LineArrangementError::UndecidableLinePair { first, second });
+            }
+            events.push(event);
+        }
+    }
+    Ok(events)
+}
+
+/// Visit unordered arc pairs in lexicographic source order, retaining their contact and overlap witnesses.
+fn arc_pair_events(
+    arcs: &[ExplicitCircularArc],
+    breakpoints: &mut [Vec<ExplicitArcArrangementBreakpoint>],
+    policy: PredicatePolicy,
+) -> Result<Vec<ExplicitArcSetArrangementEvent>, ExplicitArcArrangementError> {
+    let mut events = Vec::new();
+    for first in 0..arcs.len() {
+        for second in first + 1..arcs.len() {
+            let event =
+                classify_explicit_arc_arrangement_event(first, second, arcs, breakpoints, policy)?;
+            if event.class == ExplicitArcArrangementClass::Unknown {
+                return Err(ExplicitArcArrangementError::UndecidableArcPair { first, second });
+            }
+            events.push(event);
+        }
+    }
+    Ok(events)
+}
+
+/// Replay one circular pair and insert its isolated intersections or common-interval endpoints into the participating sweeps.
 fn classify_explicit_arc_arrangement_event(
     first: usize,
     second: usize,
@@ -654,14 +756,13 @@ fn classify_explicit_arc_arrangement_event(
         | ExplicitArcArrangementClass::SameCircleFirstCoversSecond
         | ExplicitArcArrangementClass::SameCircleSecondCoversFirst
         | ExplicitArcArrangementClass::SameCircleEqual => {
-            let overlap_points =
-                same_circle_overlap_breakpoints(&arcs[first], &arcs[second], policy)?;
+            let overlap_points = same_circle_overlap_breakpoints(arcs, first, second, policy)?;
             for point in overlap_points {
                 push_unique_arc_point(&mut points, point.clone(), policy)?;
-                if point_on_arc_bool_for_arrangement(&arcs[first], &point, policy)? {
+                if point_on_arc_bool_for_arrangement(first, &arcs[first], &point, policy)? {
                     add_arc_breakpoint(breakpoints, first, &arcs[first], point.clone(), policy)?;
                 }
-                if point_on_arc_bool_for_arrangement(&arcs[second], &point, policy)? {
+                if point_on_arc_bool_for_arrangement(second, &arcs[second], &point, policy)? {
                     add_arc_breakpoint(breakpoints, second, &arcs[second], point, policy)?;
                 }
             }
@@ -680,6 +781,7 @@ fn classify_explicit_arc_arrangement_event(
     })
 }
 
+/// Preserve support contact multiplicity while inserting each finite witness into both source charts.
 fn classify_line_arc_arrangement_event(
     line_index: usize,
     line: &LinePathSegment,
@@ -690,51 +792,50 @@ fn classify_line_arc_arrangement_event(
     policy: PredicatePolicy,
 ) -> Result<LineArcArrangementEvent, LineArrangementError> {
     let report = arc.intersect_segment(line, policy);
-    match report.class {
-        LineExplicitArcIntersectionClass::Disjoint => Ok(LineArcArrangementEvent {
-            line: line_index,
-            arc: arc_index,
-            class: LineArcArrangementEventClass::Disjoint,
-            line_arc_intersection: Some(report.class),
-            points: Vec::new(),
-        }),
-        LineExplicitArcIntersectionClass::Tangent | LineExplicitArcIntersectionClass::Secant => {
-            for point in &report.points {
-                add_breakpoint(line_breakpoints, line_index, line, point.clone(), policy)?;
-                add_arc_breakpoint(arc_breakpoints, arc_index, arc, point.clone(), policy)
-                    .map_err(line_arc_error_from_arc_error)?;
-            }
-            Ok(LineArcArrangementEvent {
+    let class = match report.class {
+        LineExplicitArcIntersectionClass::Disjoint => LineArcArrangementEventClass::Disjoint,
+        LineExplicitArcIntersectionClass::Tangent => LineArcArrangementEventClass::Tangent,
+        LineExplicitArcIntersectionClass::OneTransversePoint => {
+            LineArcArrangementEventClass::OneTransversePoint
+        }
+        LineExplicitArcIntersectionClass::Secant => LineArcArrangementEventClass::Secant,
+        LineExplicitArcIntersectionClass::Unknown => {
+            return Err(LineArrangementError::UndecidableLineArc {
                 line: line_index,
                 arc: arc_index,
-                class: match report.class {
-                    LineExplicitArcIntersectionClass::Tangent => {
-                        LineArcArrangementEventClass::Tangent
-                    }
-                    LineExplicitArcIntersectionClass::Secant => {
-                        LineArcArrangementEventClass::Secant
-                    }
-                    LineExplicitArcIntersectionClass::Disjoint
-                    | LineExplicitArcIntersectionClass::Unknown => unreachable!("matched above"),
-                },
-                line_arc_intersection: Some(report.class),
-                points: report.points,
-            })
+            });
         }
-        LineExplicitArcIntersectionClass::Unknown => Ok(LineArcArrangementEvent {
-            line: line_index,
-            arc: arc_index,
-            class: LineArcArrangementEventClass::Unknown,
-            line_arc_intersection: Some(report.class),
-            points: Vec::new(),
-        }),
+        LineExplicitArcIntersectionClass::PointOnArc => {
+            return Err(LineArrangementError::DegenerateSegment {
+                segment: line_index,
+            });
+        }
+    };
+    for point in &report.points {
+        add_breakpoint(line_breakpoints, line_index, line, point.clone(), policy)?;
+        add_arc_breakpoint(arc_breakpoints, arc_index, arc, point.clone(), policy)
+            .map_err(line_arc_error_from_arc_error)?;
     }
+    Ok(LineArcArrangementEvent {
+        line: line_index,
+        arc: arc_index,
+        class,
+        line_arc_intersection: Some(report.class),
+        points: report.points,
+    })
 }
 
+/// Translate a circular splitting failure into the mixed report’s error domain with its source indices.
 fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArrangementError {
     match error {
+        ExplicitArcArrangementError::UndecidableArcPair { first, second } => {
+            LineArrangementError::UndecidableArcPair { first, second }
+        }
         ExplicitArcArrangementError::UncertifiedArc { arc } => {
             LineArrangementError::UncertifiedArc { arc }
+        }
+        ExplicitArcArrangementError::UndecidableArcIncidence { arc } => {
+            LineArrangementError::UndecidableArcIncidence { arc }
         }
         ExplicitArcArrangementError::SplitPointOffArc { arc } => {
             LineArrangementError::SplitPointOffArc { arc }
@@ -757,6 +858,7 @@ fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArra
     }
 }
 
+/// Carry vertex, edge or point-equality failures from curved face construction into a mixed arrangement.
 fn line_error_from_curve_cell_error(error: CurveArrangementCellError) -> LineArrangementError {
     match error {
         CurveArrangementCellError::UndecidablePointEquality => {
@@ -771,6 +873,7 @@ fn line_error_from_curve_cell_error(error: CurveArrangementCellError) -> LineArr
     }
 }
 
+/// Preserve the cell builder’s failed graph entity in the arc-only result.
 fn arc_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> ExplicitArcArrangementError {
@@ -787,6 +890,7 @@ fn arc_error_from_curve_cell_error(
     }
 }
 
+/// Replay one pair of line sources. Proper crossings construct a point, while touches and overlaps reuse shared endpoints.
 fn classify_line_arrangement_event(
     first: usize,
     second: usize,
@@ -850,7 +954,10 @@ fn classify_line_arrangement_event(
             })
         }
         SegmentIntersection::EndpointTouch => {
-            let Some(point) = collect_shared_points(a, b, policy)?.into_iter().next() else {
+            let Some(point) = collect_shared_points(segments, first, second, policy)?
+                .into_iter()
+                .next()
+            else {
                 return Ok(LineArrangementEvent {
                     first,
                     second,
@@ -872,8 +979,8 @@ fn classify_line_arrangement_event(
             })
         }
         SegmentIntersection::CollinearOverlap | SegmentIntersection::Identical => {
-            let shared_points = collect_shared_points(a, b, policy)?;
-            let Some((start, end)) = overlap_endpoints(shared_points, a, policy)? else {
+            let shared_points = collect_shared_points(segments, first, second, policy)?;
+            let Some((start, end)) = overlap_endpoints(shared_points, first, a, policy)? else {
                 return Ok(LineArrangementEvent {
                     first,
                     second,
@@ -925,6 +1032,7 @@ fn seed_arc_endpoint_breakpoints(
         .collect()
 }
 
+/// Append a candidate only after replay on the selected input sweep.
 fn add_arc_breakpoint(
     breakpoints: &mut [Vec<ExplicitArcArrangementBreakpoint>],
     arc_index: usize,
@@ -936,13 +1044,14 @@ fn add_arc_breakpoint(
     Ok(())
 }
 
+/// Check membership on the closed arc and retain the originating input index.
 fn make_arc_breakpoint(
     arc_index: usize,
     arc: &ExplicitCircularArc,
     point: Point2,
     policy: PredicatePolicy,
 ) -> Result<ExplicitArcArrangementBreakpoint, ExplicitArcArrangementError> {
-    if !point_on_arc_bool_for_arrangement(arc, &point, policy)? {
+    if !point_on_arc_bool_for_arrangement(arc_index, arc, &point, policy)? {
         return Err(ExplicitArcArrangementError::SplitPointOffArc { arc: arc_index });
     }
     Ok(ExplicitArcArrangementBreakpoint {
@@ -951,25 +1060,25 @@ fn make_arc_breakpoint(
     })
 }
 
+/// Collect the distinct endpoints of either sweep that also belong to the other, in operand traversal order.
 fn same_circle_overlap_breakpoints(
-    first: &ExplicitCircularArc,
-    second: &ExplicitCircularArc,
+    arcs: &[ExplicitCircularArc],
+    first: usize,
+    second: usize,
     policy: PredicatePolicy,
 ) -> Result<Vec<Point2>, ExplicitArcArrangementError> {
     let mut points = Vec::new();
-    for point in [first.start(), first.end()] {
-        if point_on_arc_bool_for_arrangement(second, point, policy)? {
-            push_unique_arc_point(&mut points, point.clone(), policy)?;
-        }
-    }
-    for point in [second.start(), second.end()] {
-        if point_on_arc_bool_for_arrangement(first, point, policy)? {
-            push_unique_arc_point(&mut points, point.clone(), policy)?;
+    for (source, target) in [(first, second), (second, first)] {
+        for point in [arcs[source].start(), arcs[source].end()] {
+            if point_on_arc_bool_for_arrangement(target, &arcs[target], point, policy)? {
+                push_unique_arc_point(&mut points, point.clone(), policy)?;
+            }
         }
     }
     Ok(points)
 }
 
+/// Build a sweep-ordered list for each source, consuming coincident visits once.
 fn sort_and_dedup_arc_breakpoints(
     breakpoints: &mut [Vec<ExplicitArcArrangementBreakpoint>],
     arcs: &[ExplicitCircularArc],
@@ -985,6 +1094,7 @@ fn sort_and_dedup_arc_breakpoints(
     Ok(())
 }
 
+/// Find the first later visit on the same arc, or keep the existing equal visit.
 fn insert_sorted_arc_breakpoint(
     sorted: &mut Vec<ExplicitArcArrangementBreakpoint>,
     point: ExplicitArcArrangementBreakpoint,
@@ -1005,14 +1115,17 @@ fn insert_sorted_arc_breakpoint(
     Ok(())
 }
 
+/// Compare two certified visits using endpoint order, a directed prefix arc or the full-turn seam.
 fn compare_arc_breakpoints(
     left: &ExplicitArcArrangementBreakpoint,
     right: &ExplicitArcArrangementBreakpoint,
     arc: &ExplicitCircularArc,
     policy: PredicatePolicy,
 ) -> Result<Ordering, ExplicitArcArrangementError> {
-    if point2_equal(&left.point, &right.point, policy).value() == Some(true) {
-        return Ok(Ordering::Equal);
+    match point2_equal(&left.point, &right.point, policy).value() {
+        Some(true) => return Ok(Ordering::Equal),
+        Some(false) => {}
+        None => return Err(ExplicitArcArrangementError::UndecidablePointEquality),
     }
     if arc.facts().known_full_circle {
         return compare_full_circle_breakpoints(left, right, arc, policy);
@@ -1048,6 +1161,7 @@ fn compare_arc_breakpoints(
     }
 }
 
+/// Place the seam first and compare the remaining radial vectors by directed half-turn and cross sign.
 fn compare_full_circle_breakpoints(
     left: &ExplicitArcArrangementBreakpoint,
     right: &ExplicitArcArrangementBreakpoint,
@@ -1065,8 +1179,8 @@ fn compare_full_circle_breakpoints(
     if point2_equal(&right.point, arc.start(), policy).value() == Some(true) {
         return Ok(Ordering::Greater);
     }
-    let left_half = full_circle_half_turn_rank(arc, &left.point, policy)?;
-    let right_half = full_circle_half_turn_rank(arc, &right.point, policy)?;
+    let left_half = full_circle_half_turn_rank(arc, left, policy)?;
+    let right_half = full_circle_half_turn_rank(arc, right, policy)?;
     match left_half.cmp(&right_half) {
         Ordering::Less | Ordering::Greater => return Ok(left_half.cmp(&right_half)),
         Ordering::Equal => {}
@@ -1088,13 +1202,14 @@ fn compare_full_circle_breakpoints(
     }
 }
 
+/// Use the seam radius as the polar axis. The forward half-turn includes its antipode.
 fn full_circle_half_turn_rank(
     arc: &ExplicitCircularArc,
-    point: &Point2,
+    cut: &ExplicitArcArrangementBreakpoint,
     policy: PredicatePolicy,
 ) -> Result<u8, ExplicitArcArrangementError> {
     let branch = radial_vector(arc.center(), arc.start());
-    let radial = radial_vector(arc.center(), point);
+    let radial = radial_vector(arc.center(), &cut.point);
     let y = directed_cross(&branch, &radial, arc.direction());
     match compare_reals(&y, &Real::zero(), policy).value() {
         Some(Ordering::Greater) => Ok(0),
@@ -1105,14 +1220,15 @@ fn full_circle_half_turn_rank(
                 Some(Ordering::Less) => Ok(0),
                 Some(Ordering::Greater) => Ok(0),
                 Some(Ordering::Equal) | None => {
-                    Err(ExplicitArcArrangementError::UndecidableArcOrder { arc: 0 })
+                    Err(ExplicitArcArrangementError::UndecidableArcOrder { arc: cut.arc })
                 }
             }
         }
-        None => Err(ExplicitArcArrangementError::UndecidableArcOrder { arc: 0 }),
+        None => Err(ExplicitArcArrangementError::UndecidableArcOrder { arc: cut.arc }),
     }
 }
 
+/// Retain successive directed sub-arcs and close the last interval of a full turn back to its seam.
 fn build_arc_fragments(
     arcs: &[ExplicitCircularArc],
     breakpoints: &[Vec<ExplicitArcArrangementBreakpoint>],
@@ -1175,7 +1291,9 @@ fn build_arc_fragments(
     Ok(fragments)
 }
 
+/// Test closed sweep membership and attribute undecided incidence to the input arc.
 fn point_on_arc_bool_for_arrangement(
+    arc_index: usize,
     arc: &ExplicitCircularArc,
     point: &Point2,
     policy: PredicatePolicy,
@@ -1185,11 +1303,12 @@ fn point_on_arc_bool_for_arrangement(
         ExplicitArcPointClassification::OnCircleOutsideSweep
         | ExplicitArcPointClassification::OffCircle => Ok(false),
         ExplicitArcPointClassification::Unknown => {
-            Err(ExplicitArcArrangementError::UndecidableArcOrder { arc: 0 })
+            Err(ExplicitArcArrangementError::UndecidableArcIncidence { arc: arc_index })
         }
     }
 }
 
+/// Keep the first point of each proved equality class, returning an error on unresolved identity.
 fn push_unique_arc_point(
     points: &mut Vec<Point2>,
     point: Point2,
@@ -1206,6 +1325,7 @@ fn push_unique_arc_point(
     Ok(())
 }
 
+/// Start each line chart with its two authored endpoints in traversal order.
 fn seed_endpoint_breakpoints(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -1222,6 +1342,7 @@ fn seed_endpoint_breakpoints(
         .collect()
 }
 
+/// Replay a proposed line split and append its point and projection ratio to that source.
 fn add_breakpoint(
     breakpoints: &mut [Vec<LineArrangementBreakpoint>],
     segment_index: usize,
@@ -1233,6 +1354,7 @@ fn add_breakpoint(
     Ok(())
 }
 
+/// Require incidence and positive squared length, then store the projected displacement over that squared length.
 fn make_breakpoint(
     segment_index: usize,
     segment: &LinePathSegment,
@@ -1247,7 +1369,7 @@ fn make_breakpoint(
             });
         }
         None => {
-            return Err(LineArrangementError::SplitPointOffSegment {
+            return Err(LineArrangementError::UndecidableSegmentIncidence {
                 segment: segment_index,
             });
         }
@@ -1261,13 +1383,18 @@ fn make_breakpoint(
         point.y.clone() - segment.start().y.clone(),
     );
     let denominator = squared_norm(&direction);
-    if !matches!(
-        compare_reals(&denominator, &Real::zero(), policy).value(),
-        Some(Ordering::Greater)
-    ) {
-        return Err(LineArrangementError::DegenerateSegment {
-            segment: segment_index,
-        });
+    match compare_reals(&denominator, &Real::zero(), policy).value() {
+        Some(Ordering::Equal) => {
+            return Err(LineArrangementError::DegenerateSegment {
+                segment: segment_index,
+            });
+        }
+        Some(Ordering::Greater) => {}
+        Some(Ordering::Less) | None => {
+            return Err(LineArrangementError::UndecidableParameterOrder {
+                segment: segment_index,
+            });
+        }
     }
     Ok(LineArrangementBreakpoint {
         segment: segment_index,
@@ -1277,24 +1404,25 @@ fn make_breakpoint(
     })
 }
 
+/// Order each line’s visits by its parameter and merge points only after equal parameters replay.
 fn sort_and_dedup_breakpoints(
     breakpoints: &mut [Vec<LineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<(), LineArrangementError> {
-    for (segment_index, points) in breakpoints.iter_mut().enumerate() {
+    for points in breakpoints.iter_mut() {
         let mut sorted = Vec::new();
         for point in std::mem::take(points) {
-            insert_sorted_breakpoint(&mut sorted, point, segment_index, policy)?;
+            insert_sorted_breakpoint(&mut sorted, point, policy)?;
         }
         *points = sorted;
     }
     Ok(())
 }
 
+/// Insert a directed line visit, requiring equal parameter values to label the same point.
 fn insert_sorted_breakpoint(
     sorted: &mut Vec<LineArrangementBreakpoint>,
     point: LineArrangementBreakpoint,
-    segment_index: usize,
     policy: PredicatePolicy,
 ) -> Result<(), LineArrangementError> {
     for index in 0..sorted.len() {
@@ -1323,13 +1451,14 @@ fn insert_sorted_breakpoint(
         && compare_breakpoints(sorted.last().expect("checked"), &point, policy).is_err()
     {
         return Err(LineArrangementError::UndecidableParameterOrder {
-            segment: segment_index,
+            segment: point.segment,
         });
     }
     sorted.push(point);
     Ok(())
 }
 
+/// Order two parameter numerators by cross multiplication with their certified positive denominators.
 fn compare_breakpoints(
     left: &LineArrangementBreakpoint,
     right: &LineArrangementBreakpoint,
@@ -1344,6 +1473,7 @@ fn compare_breakpoints(
         })
 }
 
+/// Emit positive-parameter intervals as segments carrying both breakpoint witnesses and their source index.
 fn build_fragments(
     breakpoints: &[Vec<LineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -1370,6 +1500,7 @@ fn build_fragments(
     Ok(fragments)
 }
 
+/// Merge equal endpoint images and undirected edges, then build directed twins, rotations and face walks.
 fn build_line_cell_graph(
     fragments: &[LineArrangementFragment],
     policy: PredicatePolicy,
@@ -1432,6 +1563,7 @@ fn build_line_cell_graph(
     })
 }
 
+/// Reuse the first vertex proved equal or append a new vertex after all comparisons decide distinctness.
 fn cell_vertex_index(
     vertices: &mut Vec<LineArrangementCellVertex>,
     point: &Point2,
@@ -1452,6 +1584,7 @@ fn cell_vertex_index(
     Ok(index)
 }
 
+/// Certify each pairwise angular comparison at the vertex before sorting its outgoing edges.
 fn sort_outgoing_half_edges(
     vertex: usize,
     vertices: &mut [LineArrangementCellVertex],
@@ -1479,6 +1612,7 @@ fn sort_outgoing_half_edges(
     Ok(())
 }
 
+/// Order outgoing displacements by half-plane and determinant, retaining equal oriented directions as ties.
 fn compare_half_edge_angle(
     left: usize,
     right: usize,
@@ -1506,6 +1640,7 @@ fn compare_half_edge_angle(
     }
 }
 
+/// Select positive y and the nonnegative horizontal ray for the first half of an angular traversal.
 pub(crate) fn direction_upper_half(dx: &Real, dy: &Real, policy: PredicatePolicy) -> Option<bool> {
     match compare_reals(dy, &Real::zero(), policy).value()? {
         Ordering::Greater => Some(true),
@@ -1517,6 +1652,7 @@ pub(crate) fn direction_upper_half(dx: &Real, dy: &Real, policy: PredicatePolicy
     }
 }
 
+/// Subtract the origin vertex from the destination in the retained directed edge.
 fn half_edge_vector(
     half_edge: usize,
     vertices: &[LineArrangementCellVertex],
@@ -1528,6 +1664,7 @@ fn half_edge_vector(
     (to.x.clone() - from.x.clone(), to.y.clone() - from.y.clone())
 }
 
+/// At the arrival vertex, follow the clockwise neighbor of the edge’s twin in angular order.
 fn assign_half_edge_successors(
     vertices: &[LineArrangementCellVertex],
     half_edges: &mut [LineArrangementHalfEdge],
@@ -1548,6 +1685,7 @@ fn assign_half_edge_successors(
     }
 }
 
+/// Walk successors once per half-edge and classify closed nonzero-area cycles by their signed area.
 fn line_cell_faces(
     vertices: &[LineArrangementCellVertex],
     half_edges: &[LineArrangementHalfEdge],
@@ -1592,8 +1730,8 @@ fn line_cell_faces(
                 class: LineArrangementCellFaceClass::Exterior,
             }),
             None => {
-                return Err(LineArrangementError::UndecidableCellOrder {
-                    vertex: half_edges[start].from,
+                return Err(LineArrangementError::UndecidableCellArea {
+                    edge: half_edges[start].edge,
                 });
             }
         }
@@ -1601,6 +1739,7 @@ fn line_cell_faces(
     Ok(faces)
 }
 
+/// Accumulate the directed endpoint determinants of a closed walk in traversal order.
 fn signed_face_area_twice(
     cycle: &[usize],
     vertices: &[LineArrangementCellVertex],
@@ -1613,31 +1752,29 @@ fn signed_face_area_twice(
     })
 }
 
+/// Replay each source endpoint on its opposite segment and collect the distinct incident points.
 fn collect_shared_points(
-    first: &LinePathSegment,
-    second: &LinePathSegment,
+    segments: &[LinePathSegment],
+    first: usize,
+    second: usize,
     policy: PredicatePolicy,
 ) -> Result<Vec<Point2>, LineArrangementError> {
     let mut shared = Vec::new();
-    for point in [first.start(), first.end()] {
-        if classify_point_segment(second.start(), second.end(), point, policy)
-            .value()
-            .is_some_and(PointSegmentLocation::is_on_segment)
-        {
-            push_unique_point(&mut shared, point.clone(), policy)?;
-        }
-    }
-    for point in [second.start(), second.end()] {
-        if classify_point_segment(first.start(), first.end(), point, policy)
-            .value()
-            .is_some_and(PointSegmentLocation::is_on_segment)
-        {
-            push_unique_point(&mut shared, point.clone(), policy)?;
+    for (source, target) in [(first, second), (second, first)] {
+        let segment = &segments[target];
+        for point in [segments[source].start(), segments[source].end()] {
+            let location = classify_point_segment(segment.start(), segment.end(), point, policy)
+                .value()
+                .ok_or(LineArrangementError::UndecidableSegmentIncidence { segment: target })?;
+            if location.is_on_segment() {
+                push_unique_point(&mut shared, point.clone(), policy)?;
+            }
         }
     }
     Ok(shared)
 }
 
+/// Append a line witness only after certifying its distinction from previous candidates.
 fn push_unique_point(
     points: &mut Vec<Point2>,
     point: Point2,
@@ -1654,8 +1791,10 @@ fn push_unique_point(
     Ok(())
 }
 
+/// Project shared witnesses along the first source and return the extreme distinct visits.
 fn overlap_endpoints(
     points: Vec<Point2>,
+    segment_index: usize,
     reference: &LinePathSegment,
     policy: PredicatePolicy,
 ) -> Result<Option<(Point2, Point2)>, LineArrangementError> {
@@ -1664,7 +1803,7 @@ fn overlap_endpoints(
     }
     let mut breakpoints = points
         .into_iter()
-        .map(|point| make_breakpoint(0, reference, point, policy))
+        .map(|point| make_breakpoint(segment_index, reference, point, policy))
         .collect::<Result<Vec<_>, _>>()?;
     sort_and_dedup_breakpoints(std::slice::from_mut(&mut breakpoints), policy)?;
     if breakpoints.len() < 2 {
@@ -1676,6 +1815,7 @@ fn overlap_endpoints(
     )))
 }
 
+/// Form the squared length used as the positive denominator in a line parameter chart.
 fn squared_norm(vector: &Point2) -> Real {
     Real::signed_product_sum(
         [true, true],
@@ -1683,6 +1823,7 @@ fn squared_norm(vector: &Point2) -> Real {
     )
 }
 
+/// Translate a point to coordinates relative to the selected circle center.
 fn radial_vector(center: &Point2, point: &Point2) -> Point2 {
     Point2::new(
         point.x.clone() - center.x.clone(),
@@ -1690,10 +1831,12 @@ fn radial_vector(center: &Point2, point: &Point2) -> Point2 {
     )
 }
 
+/// Compute the planar scalar product as a sum of signed products.
 fn dot(first: &Point2, second: &Point2) -> Real {
     Real::signed_product_sum([true, true], [[&first.x, &second.x], [&first.y, &second.y]])
 }
 
+/// Orient the planar determinant to increase in the supplied arc traversal direction.
 fn directed_cross(first: &Point2, second: &Point2, direction: ArcDirection) -> Real {
     let cross = first.x.clone() * second.y.clone() - first.y.clone() * second.x.clone();
     match direction {
@@ -1701,3 +1844,6 @@ fn directed_cross(first: &Point2, second: &Point2, direction: ArcDirection) -> R
         ArcDirection::Cw => -cross,
     }
 }
+
+#[cfg(test)]
+mod tests;

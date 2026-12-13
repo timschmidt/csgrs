@@ -34,3 +34,8 @@ RUSTFLAGS="-C link-arg=-Wl,--compress-debug-sections=zlib" \
   cargo +nightly fuzz run --fuzz-dir fuzz schedule_equivalence \
   fuzz/corpus/schedule_equivalence fuzz/seeds/schedule_equivalence -- -max_len=15 -runs=10000
 ```
+
+From the Hyperpath directory, replay the retained all-zero Bézier fixture with
+`cargo +nightly fuzz run --fuzz-dir fuzz bezier_arrangement fuzz/seeds/bezier_arrangement/collapsed_line_and_conic`.
+It checks the indexed refusal for a point line and the empty edge set of a
+constant conic after an interior split.

@@ -79,14 +79,18 @@ pub enum ExplicitArcPointClassification {
     Unknown,
 }
 
-/// Intersection count for a finite line segment and explicit arc.
+/// Contact of a finite segment with the closed, directed arc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineExplicitArcIntersectionClass {
     /// The segment and retained arc are certified disjoint.
     Disjoint,
-    /// One intersection survives segment and sweep clipping, including a transverse endpoint.
+    /// One double root survives clipping. The supporting line is tangent to the circle.
     Tangent,
-    /// The segment crosses the arc at two certified points.
+    /// One simple root survives clipping by the segment endpoints and arc sweep.
+    OneTransversePoint,
+    /// The segment has coincident endpoints and its point belongs to the arc.
+    PointOnArc,
+    /// Both simple roots survive clipping.
     Secant,
     /// The current exact package cannot certify the relation.
     Unknown,
@@ -95,8 +99,7 @@ pub enum LineExplicitArcIntersectionClass {
 /// Intersection report for a finite line segment and explicit arc.
 ///
 /// Witnesses satisfy both the closed segment bounds and the directed arc sweep.
-/// The legacy class names distinguish zero, one and two retained points. A
-/// single retained point can be a transverse crossing clipped at a boundary.
+/// For a single witness, the class records its support multiplicity or identifies a point segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineExplicitArcIntersectionReport {
     /// Certified relation class.
@@ -789,7 +792,7 @@ impl ExplicitCircularArc {
             return line_arc_unknown_report();
         };
         if a_order == Ordering::Equal {
-            return line_arc_unknown_report();
+            return self.intersect_point_segment(segment.start(), policy);
         }
 
         let discriminant = b.clone() * b.clone() - Real::from(4) * a.clone() * c;
@@ -798,7 +801,7 @@ impl ExplicitCircularArc {
             return line_arc_unknown_report();
         };
         if discriminant_order == Ordering::Less {
-            return line_arc_report(Vec::new());
+            return line_arc_report(Vec::new(), discriminant_order);
         }
 
         let denominator = Real::from(2) * a;
@@ -839,7 +842,29 @@ impl ExplicitCircularArc {
                 ExplicitArcPointClassification::Unknown => return line_arc_unknown_report(),
             }
         }
-        line_arc_report(accepted)
+        line_arc_report(accepted, discriminant_order)
+    }
+
+    /// Classify the sole image of a collapsed segment without assigning it a support direction.
+    fn intersect_point_segment(
+        &self,
+        point: &Point2,
+        policy: PredicatePolicy,
+    ) -> LineExplicitArcIntersectionReport {
+        match self.classify_point(point, policy) {
+            ExplicitArcPointClassification::OnArc => LineExplicitArcIntersectionReport {
+                class: LineExplicitArcIntersectionClass::PointOnArc,
+                points: vec![point.clone()],
+            },
+            ExplicitArcPointClassification::OffCircle
+            | ExplicitArcPointClassification::OnCircleOutsideSweep => {
+                LineExplicitArcIntersectionReport {
+                    class: LineExplicitArcIntersectionClass::Disjoint,
+                    points: Vec::new(),
+                }
+            }
+            ExplicitArcPointClassification::Unknown => line_arc_unknown_report(),
+        }
     }
 
     /// Intersect this arc with a certified axis-aligned line segment.
@@ -847,9 +872,9 @@ impl ExplicitCircularArc {
     /// The method solves the retained line/circle equation on the segment's
     /// fixed coordinate. Candidate roots are then accepted only when exact
     /// segment-bound comparisons and exact arc-sweep membership both certify
-    /// them. Non-axis-aligned segments, negative radicands with undecided sign,
-    /// and square-root failures are reported as [`LineExplicitArcIntersectionClass::Unknown`]
-    /// rather than using an approximate fallback.
+    /// them. A certified negative radicand gives an empty intersection. A point
+    /// segment uses arc membership. An unavailable axis, unresolved comparison
+    /// or failed square root gives [`LineExplicitArcIntersectionClass::Unknown`].
     pub fn intersect_axis_aligned_segment(
         &self,
         segment: &LinePathSegment,
@@ -862,6 +887,15 @@ impl ExplicitCircularArc {
         let Some(axis) = segment.facts().axis_aligned else {
             return line_arc_unknown_report();
         };
+        match segment
+            .facts()
+            .known_degenerate
+            .or_else(|| point2_equal(segment.start(), segment.end(), policy).value())
+        {
+            Some(true) => return self.intersect_point_segment(segment.start(), policy),
+            Some(false) => {}
+            None => return line_arc_unknown_report(),
+        }
         let fixed_delta = match axis {
             Axis::X => segment.start().y.clone() - self.center.y.clone(),
             Axis::Y => segment.start().x.clone() - self.center.x.clone(),
@@ -871,7 +905,7 @@ impl ExplicitCircularArc {
             return line_arc_unknown_report();
         };
         if radicand_order == Ordering::Less {
-            return line_arc_report(Vec::new());
+            return line_arc_report(Vec::new(), radicand_order);
         }
 
         let mut candidates = Vec::new();
@@ -911,7 +945,7 @@ impl ExplicitCircularArc {
                 ExplicitArcPointClassification::Unknown => return line_arc_unknown_report(),
             }
         }
-        line_arc_report(accepted)
+        line_arc_report(accepted, radicand_order)
     }
 
     /// Classify overlap with another explicit arc on the same retained circle.
@@ -1550,11 +1584,14 @@ fn circle_affine_point(
     ))
 }
 
-/// Classify the number of accepted finite witnesses after segment and sweep clipping.
-fn line_arc_report(points: Vec<Point2>) -> LineExplicitArcIntersectionReport {
+/// Combine the retained witnesses with the discriminant or axis radicand sign.
+/// A zero sign identifies a repeated support root even when a simple root from
+/// another line could produce the same clipped point.
+fn line_arc_report(points: Vec<Point2>, root_order: Ordering) -> LineExplicitArcIntersectionReport {
     let class = match points.len() {
         0 => LineExplicitArcIntersectionClass::Disjoint,
-        1 => LineExplicitArcIntersectionClass::Tangent,
+        1 if root_order == Ordering::Equal => LineExplicitArcIntersectionClass::Tangent,
+        1 => LineExplicitArcIntersectionClass::OneTransversePoint,
         2 => LineExplicitArcIntersectionClass::Secant,
         _ => LineExplicitArcIntersectionClass::Unknown,
     };

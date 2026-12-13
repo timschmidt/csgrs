@@ -1,6 +1,6 @@
 #![no_main]
 //! Check a full circle against an arbitrary integer segment and two axis-aligned
-//! secants. Inputs of at least twelve bytes exercise strict incidence, per-source
+//! secants that meet at the disk center. Inputs of at least twelve bytes exercise strict incidence, per-source
 //! breakpoints, half-edges and the area of the circle-only bounded face.
 
 use hyperlimit::PredicatePolicy;
@@ -118,10 +118,12 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(event.points.len(), 2);
         assert!(points.iter().all(|point| event.points.contains(point)));
     }
-    assert_eq!(report.line_breakpoints[0].len(), 4);
-    assert_eq!(report.line_breakpoints[1].len(), 4);
+    assert_eq!(report.line_breakpoints[0].len(), 5);
+    assert_eq!(report.line_breakpoints[1].len(), 5);
     assert_eq!(report.arc_breakpoints[0].len(), 4);
-    assert_eq!(report.line_fragments.len(), 6);
+    assert_eq!(report.line_fragments.len(), 8);
+    assert_eq!(report.line_pair_events.len(), 1);
+    assert_eq!(report.line_pair_events[0].point, Some(p(cx, cy)));
     assert_eq!(report.arc_fragments.len(), 4);
     assert_eq!(
         report.cell_graph.half_edges.len(),

@@ -1,3 +1,7 @@
+//! Compare exact integer path fixtures with CORE predicates and metric observations.
+//! Segment-to-center distance minus radius measures disk penetration. Boundary
+//! contacts also depend on the finite segment endpoints and selected arc sweep.
+
 use exactcore_hyper_comparison::{
     between2, circle2_distance, circle2_relation, expr_constant, line2_relation, point2_distance,
     segment2_relation,
@@ -10,20 +14,25 @@ use hyperpath::{
 };
 use hyperreal::Real;
 
+/// Require a certified decision for each Hyperpath fixture.
 const POLICY: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Embed an integer fixture coordinate as an exact scalar.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Construct an exact planar point from two integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Build a directed segment from the integer endpoint fixtures.
 fn line(x0: i64, y0: i64, x1: i64, y1: i64) -> LinePathSegment {
     LinePathSegment::new(p(x0, y0), p(x1, y1), POLICY).unwrap()
 }
 
+/// Build a counterclockwise full turn with its seam at the east pole.
 fn full_circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     ExplicitCircularArc::new(
         p(center_x, 0),
@@ -36,6 +45,7 @@ fn full_circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     .unwrap()
 }
 
+/// Compare finite floating-point observations of metrics within a scaled tolerance.
 fn assert_close(left: f64, right: f64, context: &str) {
     let scale = 1.0_f64.max(left.abs()).max(right.abs());
     assert!(
@@ -44,6 +54,7 @@ fn assert_close(left: f64, right: f64, context: &str) {
     );
 }
 
+/// Check exact displacements, tangents and bounds alongside CORE lengths and axis predicates.
 #[test]
 fn line_path_segment_metric_direction_and_axis_facts_match() {
     let diagonal = line(-2, 3, 6, -3);
@@ -67,6 +78,7 @@ fn line_path_segment_metric_direction_and_axis_facts_match() {
     assert_eq!(horizontal.bounds_max(), &p(9, 4));
 }
 
+/// Check coincidence under reversal and after moving a single endpoint.
 #[test]
 fn endpoint_equality_matches_core_segment_coincidence() {
     let first = line(0, 0, 7, 3);
@@ -94,6 +106,7 @@ fn endpoint_equality_matches_core_segment_coincidence() {
     }
 }
 
+/// Check that strict point order follows segment traversal in both directions.
 #[test]
 fn certified_axis_parameter_order_matches_core_between_predicate() {
     let forward = line(0, 0, 10, 0);
@@ -118,6 +131,7 @@ fn certified_axis_parameter_order_matches_core_between_predicate() {
     );
 }
 
+/// Check a quarter circle against its chord, endpoint tangents and symbolic arc length.
 #[test]
 fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
     let arc = CircularArc::cardinal(
@@ -152,6 +166,7 @@ fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
     assert_eq!(circle2_distance(0, 5, 0, [2, -3, 2, 2]), 0.0);
 }
 
+/// Check on-circle, interior and exterior queries against the zero set of the point distance.
 #[test]
 fn full_circle_point_membership_matches_core_signed_distance_zero_set() {
     let circle = full_circle(0, 5);
@@ -171,6 +186,7 @@ fn full_circle_point_membership_matches_core_signed_distance_zero_set() {
     }
 }
 
+/// Compare diameter, supporting tangent and exterior segment with the corresponding metric signs.
 #[test]
 fn full_circle_segment_boundary_intersections_match() {
     let circle = full_circle(0, 5);
@@ -189,6 +205,7 @@ fn full_circle_segment_boundary_intersections_match() {
     }
 }
 
+/// Check six circle relations, several of which have the same clamped separation.
 #[test]
 fn retained_circle_relation_matches_core_clamped_separation() {
     let base = full_circle(0, 5);
@@ -233,14 +250,26 @@ fn retained_circle_relation_matches_core_clamped_separation() {
     }
 }
 
+/// A negative segment-to-center distance excess permits zero, one or two boundary hits.
 #[test]
-#[ignore = "CORE's circle-to-segment boundary distance is negative for a segment contained inside the disk, while hyperpath reports no boundary intersection"]
-fn contained_segment_boundary_intersection_contracts_match() {
+fn disk_penetration_preserves_distinct_segment_boundary_contacts() {
+    use LineExplicitArcIntersectionClass::{Disjoint, OneTransversePoint, Secant};
+
     let circle = full_circle(0, 5);
-    let segment = line(-1, 0, 1, 0);
-    assert_eq!(
-        circle.intersect_segment(&segment, POLICY).class,
-        LineExplicitArcIntersectionClass::Secant
-    );
-    assert_eq!(circle2_relation(1, 5, [0, 0, -1, 0, 1, 0]), -1);
+    for (start, end, class, points) in [
+        (-1, 1, Disjoint, vec![]),
+        (0, 10, OneTransversePoint, vec![p(5, 0)]),
+        (-10, 10, Secant, vec![p(-5, 0), p(5, 0)]),
+    ] {
+        let segment = line(start, 0, end, 0);
+        assert_eq!(circle2_relation(1, 5, [0, 0, start, 0, end, 0]), -1);
+        for hit in [
+            circle.intersect_segment(&segment, POLICY),
+            circle.intersect_axis_aligned_segment(&segment, POLICY),
+        ] {
+            assert_eq!(hit.class, class);
+            assert_eq!(hit.points.len(), points.len());
+            assert!(points.iter().all(|point| hit.points.contains(point)));
+        }
+    }
 }

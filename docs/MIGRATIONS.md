@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath finite line/arc contacts and arrangement splits (2026-12-13)
+
+Update exhaustive matches on `LineExplicitArcIntersectionClass`. A single
+witness is `Tangent` when the supporting line has a double root and
+`OneTransversePoint` when clipping retains one of two simple roots. A point
+segment on the selected arc yields `PointOnArc` from either intersection
+method. Arranging a point segment still returns `DegenerateSegment` with its
+source index. The mixed arrangement event enum also has `OneTransversePoint`.
+
+Read `line_pair_events` and `arc_pair_events` for within-family contacts in
+both mixed reports. Cross-family contacts remain in `events` on the line/arc
+report and `arc_events` on the mixed Bézier report. Fragment indices and face
+walks can change because every incident source now splits at the contact.
+
+Handle indexed undecidable line/line, line/arc and arc/arc decisions when
+constructing an arrangement. An unresolved incidence carries its source
+index, and an unresolved face area carries its edge index. This also applies
+when the caller permits approximate predicates but requests an exact graph.
+
 ## Hyperpath arc evidence, local offsets and detours (2026-12-13)
 
 Explicit arc construction under `APPROXIMATE_512` still accepts endpoint

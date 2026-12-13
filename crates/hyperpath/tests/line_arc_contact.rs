@@ -1,0 +1,289 @@
+//! Compare the local contact of a finite line and a circle with the retained witnesses after clipping.
+
+use hyperlimit::{Point2, PredicatePolicy};
+use hyperpath::{
+    ArcDirection, ExplicitCircularArc, LineArcArrangementEventClass as Event,
+    LineExplicitArcIntersectionClass as Contact, LinePathSegment,
+    arrange_line_segments_with_explicit_arcs,
+};
+
+/// Construct exact Cartesian coordinates for the unit and 3–4–5 circle fixtures.
+fn p(x: i32, y: i32) -> Point2 {
+    Point2::new(x.into(), y.into())
+}
+
+/// Select the counterclockwise radius-five sweep from the east pole to the supplied endpoint.
+fn sweep(end: Point2) -> ExplicitCircularArc {
+    ExplicitCircularArc::new(
+        p(0, 0),
+        5.into(),
+        p(5, 0),
+        end,
+        ArcDirection::Ccw,
+        PredicatePolicy::STRICT,
+    )
+    .unwrap()
+}
+
+/// At the east pole the horizontal line is transverse. Clipping its other root cannot make it tangent.
+#[test]
+fn segment_clipping_preserves_transverse_contact() {
+    let arc = sweep(p(5, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (start, end) in [(p(0, 0), p(5, 0)), (p(5, 0), p(0, 0))] {
+            let segment = LinePathSegment::new(start, end, policy).unwrap();
+            for hit in [
+                arc.intersect_segment(&segment, policy),
+                arc.intersect_axis_aligned_segment(&segment, policy),
+            ] {
+                assert_eq!(hit.points, vec![p(5, 0)]);
+                assert_eq!(hit.class, Contact::OneTransversePoint);
+            }
+            let mixed = arrange_line_segments_with_explicit_arcs(
+                std::slice::from_ref(&segment),
+                std::slice::from_ref(&arc),
+                policy,
+            )
+            .unwrap();
+            assert_eq!(mixed.events[0].points, vec![p(5, 0)]);
+            assert_eq!(mixed.events[0].class, Event::OneTransversePoint);
+        }
+    }
+}
+
+/// Both ends of this diameter extend beyond the circle. Only the first quadrant survives the arc trim.
+#[test]
+fn arc_clipping_preserves_transverse_contact() {
+    let quadrant = sweep(p(0, 5));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let diameter = LinePathSegment::new(p(-6, -8), p(6, 8), policy).unwrap();
+        let hit = quadrant.intersect_segment(&diameter, policy);
+        assert_eq!(hit.points, vec![p(3, 4)]);
+        assert_eq!(hit.class, Contact::OneTransversePoint);
+        let tangent = LinePathSegment::new(p(-1, 7), p(7, 1), policy).unwrap();
+        let tangent_hit = quadrant.intersect_segment(&tangent, policy);
+        assert_eq!(tangent_hit.class, Contact::Tangent);
+        assert_eq!(tangent_hit.points, hit.points);
+    }
+}
+
+/// A collapsed segment contributes its unique point when on the sweep and has no tangent direction.
+#[test]
+fn point_segments_have_consistent_membership_on_both_intersection_paths() {
+    let quadrant = sweep(p(0, 5));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (point, on_arc) in [
+            (p(3, 4), true),
+            (p(0, 5), true),
+            (p(0, -5), false),
+            (p(0, 0), false),
+        ] {
+            let segment = LinePathSegment::new(point.clone(), point.clone(), policy).unwrap();
+            let hit = quadrant.intersect_segment(&segment, policy);
+            let axis_hit = quadrant.intersect_axis_aligned_segment(&segment, policy);
+            assert_eq!(hit, axis_hit);
+            if on_arc {
+                assert_eq!(hit.points, vec![point]);
+                assert_eq!(hit.class, Contact::PointOnArc);
+            } else {
+                assert_eq!(hit.class, Contact::Disjoint);
+                assert!(hit.points.is_empty());
+            }
+            assert_eq!(
+                arrange_line_segments_with_explicit_arcs(
+                    &[segment],
+                    std::slice::from_ref(&quadrant),
+                    policy
+                )
+                .unwrap_err(),
+                hyperpath::LineArrangementError::DegenerateSegment { segment: 0 }
+            );
+        }
+    }
+}
+
+include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+/// Two horizontal segments separated by exactly 2^-2048 must never share a graph edge.
+#[test]
+fn qualified_coordinate_equality_cannot_merge_distinct_line_fragments() {
+    let h = hidden_positive();
+    let upper = LinePathSegment::new(
+        Point2::new(0.into(), h.clone()),
+        Point2::new(2.into(), h),
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    let lower = LinePathSegment::new(p(0, 0), p(2, 0), PredicatePolicy::STRICT).unwrap();
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let lines = [lower.clone(), upper.clone()];
+        let expected = hyperpath::LineArrangementError::UndecidableLinePair {
+            first: 0,
+            second: 1,
+        };
+        assert_eq!(
+            hyperpath::arrange_line_segments(&lines, policy).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            arrange_line_segments_with_explicit_arcs(&lines, &[], policy).unwrap_err(),
+            expected
+        );
+    }
+}
+
+/// The two diameters meet at the center as well as crossing the boundary. Each of four interior faces spans one quadrant.
+#[test]
+fn mixed_circle_and_diameters_split_all_three_sources() {
+    use hyperpath::CurveArrangementCellFaceClass;
+    use hyperreal::Real;
+    let circle = sweep(p(5, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let lines = [
+            LinePathSegment::new(p(-6, 0), p(6, 0), policy).unwrap(),
+            LinePathSegment::new(p(0, -6), p(0, 6), policy).unwrap(),
+        ];
+        let report =
+            arrange_line_segments_with_explicit_arcs(&lines, std::slice::from_ref(&circle), policy)
+                .unwrap();
+        for cuts in &report.line_breakpoints {
+            assert!(cuts.iter().any(|cut| cut.point == p(0, 0)));
+            assert_eq!(cuts.len(), 5);
+        }
+        assert_eq!(report.events.len(), 2);
+        assert_eq!(report.line_pair_events.len(), 1);
+        assert_eq!(report.line_pair_events[0].point, Some(p(0, 0)));
+        assert!(report.arc_pair_events.is_empty());
+        assert_eq!(report.line_fragments.len(), 8);
+        assert_eq!(report.arc_fragments.len(), 4);
+        let downstream = hyperpath::arrange_line_segments_with_mixed_curves(
+            &lines,
+            std::slice::from_ref(&circle),
+            &[],
+            &[],
+            &[],
+            policy,
+        )
+        .unwrap();
+        assert_eq!(downstream.line_pair_events, report.line_pair_events);
+        assert_eq!(downstream.arc_pair_events, report.arc_pair_events);
+        assert_eq!(downstream.arc_events, report.events);
+        assert_eq!(downstream.line_fragments.len(), 8);
+        assert_eq!(downstream.cell_graph, report.cell_graph);
+        let graph = &report.cell_graph;
+        let center = graph.vertices.iter().find(|v| v.point == p(0, 0)).unwrap();
+        assert_eq!(center.outgoing_half_edges.len(), 4);
+        let bounded: Vec<_> = graph
+            .faces
+            .iter()
+            .filter(|f| f.class == CurveArrangementCellFaceClass::Bounded)
+            .collect();
+        assert_eq!(bounded.len(), 4);
+        for face in bounded {
+            assert_eq!(face.half_edges.len(), 3);
+            assert_eq!(
+                face.signed_area_twice,
+                (Real::from(25) * Real::pi() / Real::from(2)).unwrap()
+            );
+        }
+    }
+}
+
+/// Two radius-five circles six units apart have two common points, including with no line operands.
+#[test]
+fn mixed_arrangement_replays_arc_arc_points_on_both_sources() {
+    let policy = PredicatePolicy::STRICT;
+    let circles = [
+        sweep(p(5, 0)),
+        ExplicitCircularArc::new(
+            p(6, 0),
+            5.into(),
+            p(11, 0),
+            p(11, 0),
+            ArcDirection::Ccw,
+            policy,
+        )
+        .unwrap(),
+    ];
+    let report = arrange_line_segments_with_explicit_arcs(&[], &circles, policy).unwrap();
+    for cuts in &report.arc_breakpoints {
+        assert_eq!(cuts.len(), 3);
+        for y in [-4, 4] {
+            assert!(cuts.iter().any(|cut| cut.point == p(3, y)));
+        }
+    }
+    assert_eq!(report.arc_pair_events.len(), 1);
+    assert_eq!(
+        report.arc_pair_events[0].class,
+        hyperpath::ExplicitArcArrangementClass::DifferentCircleTwoPoints
+    );
+    assert!(report.line_pair_events.is_empty());
+    assert_eq!(report.arc_fragments.len(), 6);
+    assert!(report.events.is_empty());
+}
+
+/// A segment just outside a full circle may be impossible to distinguish from a tangent.
+/// A completed graph must establish whether to split the circle before publishing any face.
+#[test]
+fn unresolved_contact_prevents_face_publication() {
+    use hyperreal::Real;
+    let circle = sweep(p(5, 0));
+    let y = Real::from(5) + hidden_positive();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let line = LinePathSegment::new(
+            Point2::new((-8).into(), y.clone()),
+            Point2::new(8.into(), y.clone()),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            circle.intersect_segment(&line, policy).class,
+            Contact::Unknown
+        );
+        assert_eq!(
+            arrange_line_segments_with_explicit_arcs(
+                &[line],
+                std::slice::from_ref(&circle),
+                policy
+            )
+            .unwrap_err(),
+            hyperpath::LineArrangementError::UndecidableLineArc { line: 0, arc: 0 }
+        );
+    }
+}
+
+/// A nearly tangent second circle keeps its source indices in the arc-only and mixed entry points.
+#[test]
+fn unresolved_circle_pair_has_the_same_source_indices_with_or_without_lines() {
+    use hyperreal::Real;
+    let center = Real::from(10) + hidden_positive();
+    let pole = Point2::new(center.clone(), 5.into());
+    let circles = [
+        sweep(p(5, 0)),
+        ExplicitCircularArc::new(
+            Point2::new(center, 0.into()),
+            5.into(),
+            pole.clone(),
+            pole,
+            ArcDirection::Ccw,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            hyperpath::arrange_explicit_arcs(&circles, policy).unwrap_err(),
+            hyperpath::ExplicitArcArrangementError::UndecidableArcPair {
+                first: 0,
+                second: 1
+            }
+        );
+        assert_eq!(
+            arrange_line_segments_with_explicit_arcs(&[], &circles, policy).unwrap_err(),
+            hyperpath::LineArrangementError::UndecidableArcPair {
+                first: 0,
+                second: 1
+            }
+        );
+    }
+}
