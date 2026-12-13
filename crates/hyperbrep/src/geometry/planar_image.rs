@@ -24,13 +24,20 @@ pub struct PlanarCurveGeometry<'a> {
     pub source_offset: &'a Real,
 }
 
+/// Owned planar source, injective spatial frame and affine source-parameter chart.
 #[derive(Clone, Debug)]
 pub(crate) struct PlanarCurve3 {
+    /// Original planar curve or its retained restriction.
     pub(crate) source: Curve2,
+    /// Spatial image of the planar origin.
     pub(crate) origin: Point3,
+    /// Spatial image of one unit of the planar x direction.
     pub(crate) u: Vector3,
+    /// Spatial image of one unit of the planar y direction.
     pub(crate) v: Vector3,
+    /// Nonzero slope from spatial parameter to planar source parameter.
     pub(crate) source_scale: Real,
+    /// Planar source parameter at spatial parameter zero.
     pub(crate) source_offset: Real,
 }
 
@@ -48,9 +55,10 @@ pub(crate) fn represented_curve_point(curve: &Curve2, t: &Real) -> GeometryResul
 }
 
 impl Curve3 {
-    /// Restricts a retained planar image without rebasing its source chart.
-    /// Selected endpoints remain selected; affine images share the same path.
-    /// Other native families use their existing [`Self::subcurve`] operation.
+    /// Restricts a planar or tensor image in its existing parameter chart.
+    /// Selected endpoints remain selected. An affine image delegates to its source.
+    /// Other families return [`GeometryError::UnsupportedSelectedEvaluation`].
+    /// Use [`Self::subcurve`] for represented trims on those native families.
     pub fn restrict_source(&self, range: ParameterRange) -> GeometryResult<Self> {
         crate::context::strict(|| {
             if !self.domain().contains(range.start())? || !self.domain().contains(range.end())? {
@@ -113,6 +121,7 @@ impl Curve3 {
         })
     }
 
+    /// Validate the plane basis, chart slope and both source endpoints before installing the spatial domain.
     pub(crate) fn from_planar_image(image: PlanarCurve3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             require_positive(
@@ -332,10 +341,12 @@ impl PlanarCurve3 {
         definitions_equal(&self.source, &projected)
     }
 
+    /// Map a represented spatial parameter into the original source chart.
     pub(super) fn parameter(&self, s: &Real) -> Real {
         &self.source_offset + &self.source_scale * s
     }
 
+    /// Invert the affine parameter map on both source bounds and return them in increasing spatial order.
     pub(super) fn spatial_domain(&self) -> GeometryResult<ParameterRange> {
         let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;
         let offset = -&self.source_offset * &inverse;
@@ -348,10 +359,12 @@ impl PlanarCurve3 {
         ParameterRange::new(start, end)
     }
 
+    /// Embed planar coordinates in the retained affine frame.
     pub(super) fn lift(&self, point: &CurvePoint2) -> Point3 {
         self.origin.clone() + self.u.clone() * point.x() + self.v.clone() * point.y()
     }
 
+    /// Map a scalar parameter to the source, require represented coordinates and lift them to space.
     pub(super) fn point_at(&self, s: &Real) -> GeometryResult<Point3> {
         Ok(self.lift(&represented_curve_point(&self.source, &self.parameter(s))?))
     }
@@ -448,6 +461,7 @@ impl PlanarCurve3 {
         Ok(self.lift(&point))
     }
 
+    /// Lift the requested positive-order source derivative and multiply by the chart slope raised to that order.
     pub(super) fn derivative_at(
         &self,
         s: &Parameter,
@@ -498,6 +512,7 @@ impl PlanarCurve3 {
         })
     }
 
+    /// Enclose the affine image of the four corners of the source bounding rectangle.
     pub(super) fn bounds(&self) -> GeometryResult<Aabb> {
         let bounds = self.source.bounds()?;
         exact_point_bounds(&[
@@ -520,6 +535,7 @@ impl PlanarCurve3 {
         ])
     }
 
+    /// Restrict at two represented spatial parameters, retaining the original source-to-world frame and chart.
     pub(super) fn restricted(&self, start: &Real, end: &Real) -> GeometryResult<Curve3> {
         let source_start = self.parameter(start);
         let source_end = self.parameter(end);
@@ -543,6 +559,7 @@ impl PlanarCurve3 {
         })
     }
 
+    /// Transport selected or represented bounds into the source chart and retain the restricted source without rebasing.
     pub(super) fn restricted_to(&self, range: &ParameterRange) -> GeometryResult<Self> {
         let source_range = range.affine_image(&self.source_scale, &self.source_offset)?;
         let domain = self.source.parameter_domain();
@@ -567,6 +584,7 @@ impl PlanarCurve3 {
         })
     }
 
+    /// Test membership in the supporting plane, project the point and transport the source preimages back into increasing spatial order. Continuous preimages retain their parameter sets.
     pub(super) fn parameters_of(
         &self,
         point: &GeometricPoint3,
@@ -622,6 +640,7 @@ impl PlanarCurve3 {
         })
     }
 
+    /// Transform the frame origin and directions, then validate that the transformed lift remains injective.
     pub(super) fn transformed(&self, transform: &Matrix4) -> GeometryResult<Curve3> {
         Curve3::from_planar_image(Self {
             origin: transform_point(transform, &self.origin)?,

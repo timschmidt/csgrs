@@ -56502,13 +56502,77 @@ formatting, 19 audit-script tests and all 115 integration-register digests
 passed. Of 3,198 indexed Rust files, 687 still lack an exact-path reference
 in this ledger.
 
+## Spatial overlap correspondence and selected contacts (13 December 2026)
+
+At `a1052dbcc`, the spatial adapter discarded an isolated contact whenever
+its first parameter lay in an overlap. The nodal cubic in
+`crates/hyperbrep/tests/curve_curve_contacts.rs` has a full diagonal
+overlap and two more visits to the same point, at the ordered parameter
+pairs (1/4, 3/4) and (3/4, 1/4). The old result contained only the overlap.
+The regression checks both pairs against the exact spatial point and repeats
+the intersection with the second curve reversed.
+
+Reviewed `crates/hyperbrep/src/geometry/curve_curve/overlap.rs` in full
+and followed its producers, operand swap and contact filter in
+`crates/hyperbrep/src/geometry/curve_curve.rs`. Lines retain the collinear
+affine map. Native circles retain the signed angular map, including the
+orientation determined by both frames and sweeps at a shared full-turn seam.
+Planar lifts and common-tensor images preserve the original planar
+correspondence and the local-to-spatial affine chart on each operand.
+The filter checks that the mapped parameter equals the reported second visit.
+Spatial components require closed bounds. The planar queries in
+`crates/hypercurve/src/curve_intersection.rs` also check excluded endpoints
+and preserve a typed refusal when an interior correspondence cannot be replayed.
+Fixtures check both parameter directions against original curve evaluations,
+including a projective reparameterization, nonunit spline knots, an independently
+selected irrational parameter and a reversed source on a tensor surface.
+
+Reviewed `crates/hyperbrep/src/geometry/planar_image.rs` in full. Its plane
+frame can be any injective affine frame. Materializing a planar pcurve in a
+second frame requires an admitted similarity. Restriction of planar and tensor
+images keeps selected endpoints, and affine images delegate to the retained
+source. Reviewed the new chart and range queries, their consumers and the
+updated spatial tests. The projection fallback and remaining dispatch routes
+still have open evidence items.
+
+The selected conic-contact path also overflowed a signed binomial product
+before recovering the root of a degree-72 Bernstein representation of
+`72t - 18`. The regression exercises the same root-proposal step that runs
+before exact comparison to a selected contact. It now uses Hypersolve's
+arbitrary-degree basis conversion and returns 1/4. This isolates coefficient
+conversion from the separate limits on factor search and coordinate recovery.
+
+In `crates/hyperbrep/src/geometry/tensor_image.rs`, the bounded quadratic
+factor search panicked when an integer sample equaled the signed 128-bit
+minimum. The degree-six witness is strictly negative at every real input.
+Both unit samples reach the integer minimum. Comparing the unsigned magnitude
+to the existing divisor bound lets the candidate search decline normally.
+The consuming code must still prove any proposed represented root against
+the original selection.
+
+All-feature native checks passed the 65 planar intersection cases, the native
+arc overlap restriction, 43 spatial integration cases across four targets,
+two spatial dispatcher unit tests, eight root-candidate tests and 12 Boolean
+seam tests. The spatial parameter-component suite also ran its fresh-process
+replay. Private HTML and JSON builds covered both crates. In the spatial
+dispatcher, overlap and planar-image modules, 110 of 124 emitted named items
+had directly attached Rustdoc. The remaining 14 were generated `Clone::clone`
+and `Debug::fmt` methods. Checked the expanded overlap clone and debug arms
+and registration of the two overflow regressions. All 19 audit-script tests,
+including the 115 current-file digests, and workspace formatting passed.
+All-target Clippy passed with Rust warnings denied for both crates. Cargo
+reported the existing optional dependency warnings for `curvo` and `i_overlay`.
+
+Of 3,199 tracked Rust files, 685 still lack an exact-path reference here.
+The tensor factor review covers the candidate path only. A reference in
+this ledger can describe a partial review.
+
 ## Next work
 
-Continue the spatial incidence audit through the remaining projection, lifted
-parameter and tensor-image dispatch paths. Trace general curve/curve overlap
-correspondence when native angular ranges are converted to spatial ranges.
-The coincident-circle and contact-ordering reviews above are partial coverage
-of the spatial dispatcher and its public test target. Check how the curve-string
+Trace how the noncoplanar rational-pair projection handles simultaneous
+shared-component, uncertainty and incomplete-replay blockers. Check the
+planar-view fallback after a refused similarity and the selected planar
+point fallback after an undecided coordinate comparison. Check how the curve-string
 trim selector reports multiple blockers when an overlap and an undecided
 point query appear in opposite orders.
 

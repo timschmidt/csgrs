@@ -600,10 +600,11 @@ impl TensorCurve3 {
     }
 }
 
-/// Exact candidate roots of a univariate polynomial (ascending powers): its
-/// rational roots from Hypersolve's bounded exact search with exact
-/// deflation, then the radical roots of a remaining factor of degree at most
-/// two. Candidates are proposals only; callers prove each by exact comparison.
+/// Propose represented roots of a polynomial in ascending powers. Deflate
+/// certified zero roots and bounded rational candidates, then try radical
+/// formulas through degree four or recursively split rational quadratic factors.
+/// An empty list can reflect the factor search bounds or an undecided sign.
+/// Callers certify each proposal against the selected parameter.
 pub(super) fn exact_root_candidates(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
     use hypersolve::curve_resultant::divide_univariate_polynomial_exact;
     use hypersolve::exact_factor::exact_rational_polynomial_root;
@@ -701,7 +702,7 @@ fn rational_quadratic_factor(polynomial: &[Real]) -> Option<(Vec<Real>, Vec<Real
     let values = [evaluate(0)?, evaluate(1)?, evaluate(-1)?];
     if values
         .iter()
-        .any(|value| *value == 0 || value.abs() > 1_000_000)
+        .any(|value| *value == 0 || value.unsigned_abs() > 1_000_000)
     {
         return None;
     }
@@ -1155,8 +1156,19 @@ impl TensorCurve3 {
 }
 
 #[cfg(test)]
+/// Bounded rational factor proposals and radical candidates for selected spatial contacts.
 mod quartic_tests {
     use super::*;
+
+    /// The degree-six polynomial is strictly negative. Its values at both unit
+    /// signs reach the signed integer minimum, outside the divisor-search bound.
+    #[test]
+    fn minimum_signed_factor_sample_declines_without_overflow() {
+        let mut polynomial = vec![Real::zero(); 7];
+        polynomial[0] = -Real::one();
+        polynomial[6] = Real::from(-i128::MAX);
+        assert!(exact_root_candidates(polynomial).unwrap().is_empty());
+    }
 
     /// (x^2 - 2)(x^3 - x - 1) = x^5 - 3x^3 - x^2 + 2x + 2 has no rational
     /// root; its rational quadratic factor yields exactly +-sqrt(2), and the

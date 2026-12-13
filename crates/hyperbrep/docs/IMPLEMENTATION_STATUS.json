@@ -5695,6 +5695,28 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#native-and-spatial-circular-contact-components-13-december-2026",
       "limits": "This protects publication of ordered points. Each intersection algorithm still has its own incidence and parameter-representation requirements."
+    },
+    {
+      "id": "retain-spatial-overlap-correspondence",
+      "source_base_revision": "a1052dbcc",
+      "properties": [
+        "P6",
+        "P15",
+        "P17",
+        "P19"
+      ],
+      "change": "Lift the exact parameter correspondence of each closed spatial overlap and omit an isolated planar or tensor-source pair only when the same correspondence accounts for it. Convert selected conic-contact numerators with the shared exact Bernstein basis conversion and compare integer factor-sample magnitudes without signed overflow.",
+      "source": "../src/geometry/curve_curve.rs",
+      "regressions": [
+        "nodal_planar_image_retains_isolated_spatial_parameter_pairs",
+        "spatial_overlap_replays_projective_parameters_on_nonunit_knots",
+        "tensor_overlap_replays_both_source_parameters",
+        "same_seam_spatial_overlap_maps_the_oriented_turn",
+        "elevated_conic_contact_numerator_preserves_the_quarter_root",
+        "minimum_signed_factor_sample_declines_without_overflow"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#spatial-overlap-correspondence-and-selected-contacts-13-december-2026",
+      "limits": "Open spatial overlaps and collapsed planar parameter components remain unsupported in this adapter. Candidate generation may decline a selected conic root."
     }
   ],
   "work_packages": [

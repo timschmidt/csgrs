@@ -51,8 +51,8 @@ pub use context::OperationContext;
 pub use error::{GeometryError, GeometryResult, NonConicalGeneratorReason};
 pub use geometry::{
     AffineCurveGeometry, Axis, CircularArcGeometry, ConeBranch, ConeGeometry, ConicalRevolution,
-    ConicalRevolutionChart, Curve3, Curve3Kind, CurveCurveIntersection, CurveCurvePoint,
-    CurveParameterLocation, CurveSurfaceComponents, CurveSurfaceContactKind,
+    ConicalRevolutionChart, Curve3, Curve3Kind, CurveCurveIntersection, CurveCurveOverlap,
+    CurveCurvePoint, CurveParameterLocation, CurveSurfaceComponents, CurveSurfaceContactKind,
     CurveSurfaceIntersection, CurveSurfacePoint, CylinderGeometry, GeometricPoint3,
     GeometricVector3, MaterializedSurfacePcurve, NurbsCurveGeometry, ParameterDomain, Pcurve,
     PlanarCurveGeometry, RationalBezierCurveGeometry, RotationCurveGeometry, Surface,

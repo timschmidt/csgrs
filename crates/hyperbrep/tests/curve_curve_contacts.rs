@@ -1,31 +1,36 @@
-//! Complete incidence between finite lines and lines, rational Bézier curves
-//! and NURBS curves in space.
+//! Spatial point incidences and overlap correspondences for native and lifted curve families.
 //!
 //! Expectations come from the defining geometry stated beside each witness.
 
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct an exact rational fixture value with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Assemble three represented coordinates into a spatial point.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Create a spatial point on the integer grid.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Construct the finite line segment between two distinct fixture points.
 fn line(start: Point3, end: Point3) -> Curve3 {
     Curve3::line(start, end).unwrap()
 }
 
+/// Require a strict comparison between a retained parameter and an independent exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
     parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
 }
 
+/// Extract isolated contacts and replay each parameter on both spatial curves.
 fn points(first: &Curve3, second: &Curve3) -> Vec<CurveCurvePoint> {
     match first.intersect_curve(second).unwrap() {
         CurveCurveIntersection::Points(points) => {
@@ -64,6 +69,7 @@ fn bump() -> Curve3 {
     .unwrap()
 }
 
+/// Compare crossing, disjoint, collinear and endpoint-touching segments against their exact parameters.
 #[test]
 fn line_pairs_cross_miss_overlap_and_touch() {
     let crossing = points(
@@ -92,14 +98,29 @@ fn line_pairs_cross_miss_overlap_and_touch() {
         ));
     }
     // Collinear segments [0, 2] and [1, 3] on the x axis share [1, 2].
-    let CurveCurveIntersection::Overlap { first, second } = line(pi(0, 0, 0), pi(2, 0, 0))
+    let CurveCurveIntersection::Overlap(overlap) = line(pi(0, 0, 0), pi(2, 0, 0))
         .intersect_curve(&line(pi(1, 0, 0), pi(3, 0, 0)))
         .unwrap()
     else {
         panic!("one coincident range required");
     };
+    let (first, second) = (overlap.first_range(), overlap.second_range());
     assert!(equal(first.start(), q(1, 2)) && equal(first.end(), Real::one()));
     assert!(equal(second.start(), Real::zero()) && equal(second.end(), q(1, 2)));
+    let reversed = line(pi(3, 0, 0), pi(1, 0, 0));
+    let forward = line(pi(0, 0, 0), pi(2, 0, 0));
+    let CurveCurveIntersection::Overlap(shared) = forward.intersect_curve(&reversed).unwrap()
+    else {
+        panic!("expected the reversed line overlap");
+    };
+    check_paired_visit(&shared, &forward, &reversed, q(3, 4), q(3, 4));
+    check_paired_visit(&shared, &forward, &reversed, q(1, 2), Real::one());
+    assert!(
+        shared
+            .second_parameter(&Real::zero().into())
+            .unwrap()
+            .is_none()
+    );
     // Collinear segments touching at (2, 0, 0) meet at one point.
     let touching = points(
         &line(pi(0, 0, 0), pi(2, 0, 0)),
@@ -272,10 +293,10 @@ fn coplanar_rational_curves_meet_at_selected_parameters() {
     }
     // A sub-arc of the cap overlaps it on [0, 1/2] of the cap's chart.
     let half = cap.subcurve(&Real::zero(), &q(1, 2)).unwrap();
-    let CurveCurveIntersection::Overlap { first, second } = cap.intersect_curve(&half).unwrap()
-    else {
+    let CurveCurveIntersection::Overlap(overlap) = cap.intersect_curve(&half).unwrap() else {
         panic!("one coincident range required");
     };
+    let (first, second) = (overlap.first_range(), overlap.second_range());
     assert!(equal(first.start(), Real::zero()) && equal(first.end(), q(1, 2)));
     assert!(equal(second.start(), Real::zero()) && equal(second.end(), Real::one()));
 }
@@ -575,6 +596,7 @@ fn line_meets_an_elliptic_arc_exactly() {
     );
 }
 
+/// Construct one full angular period on the supplied oriented circle frame.
 fn full_circle(center: Point3, x: Vector3, y: Vector3, radius: i64) -> Curve3 {
     Curve3::circle_arc(
         center,
@@ -634,27 +656,26 @@ fn circles_meet_exactly_in_and_across_planes() {
         ));
     }
     // A circle against itself is its whole coincident range.
-    let CurveCurveIntersection::Overlap { first, second } = base.intersect_curve(&base).unwrap()
-    else {
+    let CurveCurveIntersection::Overlap(overlap) = base.intersect_curve(&base).unwrap() else {
         panic!("one coincident range required");
     };
+    let (first, second) = (overlap.first_range(), overlap.second_range());
     let turn = Real::from(2) * Real::pi();
     assert!(equal(first.start(), Real::zero()) && equal(first.end(), turn.clone()));
     assert!(equal(second.start(), Real::zero()) && equal(second.end(), turn));
 }
 
+/// Construct a finite unit-circle sweep in the supplied frame at the origin.
 fn unit_arc(x: Vector3, y: Vector3, start: Real, end: Real) -> Curve3 {
     Curve3::circle_arc(Point3::origin(), x, y, Real::one(), start, end).unwrap()
 }
 
+/// Check both increasing chart bounds of a single coincident component.
 fn assert_overlap(result: CurveCurveIntersection, first: [Real; 2], second: [Real; 2]) {
-    let CurveCurveIntersection::Overlap {
-        first: a,
-        second: b,
-    } = result
-    else {
+    let CurveCurveIntersection::Overlap(overlap) = result else {
         panic!("one coincident range required, found {result:?}");
     };
+    let (a, b) = (overlap.first_range(), overlap.second_range());
     let [a0, a1] = first;
     let [b0, b1] = second;
     assert!(equal(a.start(), a0) && equal(a.end(), a1));
@@ -743,7 +764,8 @@ fn antipodal_circle_seams_keep_the_corresponding_spatial_half_turns() {
         };
         assert!(points.is_empty());
         assert_eq!(overlaps.len(), 2);
-        for (i, (first, second)) in overlaps.iter().enumerate() {
+        for (i, overlap) in overlaps.iter().enumerate() {
+            let (first, second) = (overlap.first_range(), overlap.second_range());
             let i = i as i32;
             let j = if clockwise { i } else { 1 - i };
             assert!(equal(first.start(), Real::from(i) * Real::pi()));
@@ -775,15 +797,16 @@ fn spatial_circle_overlap_keeps_the_isolated_east_endpoint() {
         };
         assert!(point.point.coincides_with(&pi_point(1, 0)).unwrap());
         assert!(equal(&point.first, t) && equal(&point.second, u));
-        let [(first, second)] = overlaps.as_slice() else {
+        let [overlap] = overlaps.as_slice() else {
             panic!("one common interval");
         };
-        for range in [first, second] {
+        for range in [overlap.first_range(), overlap.second_range()] {
             assert!(equal(range.start(), Real::pi()) && equal(range.end(), south.clone()));
         }
     }
 }
 
+/// Lift an integer xy point into the z=0 plane as geometric incidence evidence.
 fn pi_point(x: i64, y: i64) -> GeometricPoint3 {
     pi(x, y, 0).into()
 }
@@ -829,6 +852,7 @@ fn circles_meet_rational_curves_in_and_across_their_plane() {
     ));
 }
 
+/// Construct a full ellipse with the supplied center, axes and positive radii.
 fn whole_ellipse(center: Point3, x: Vector3, y: Vector3, rx: Real, ry: Real) -> Curve3 {
     Curve3::ellipse_arc(
         center,
@@ -1043,4 +1067,188 @@ fn circles_meet_rational_curves_at_cube_root_contacts() {
         circle.intersect_curve(&parabola),
         Err(GeometryError::UnsupportedIntersection)
     ));
+}
+
+/// The diagonal of this nodal cubic is a full overlap. Two off-diagonal
+/// parameter pairs meet at (3, 0, 2) inside the same parameter bounds.
+#[test]
+fn nodal_planar_image_retains_isolated_spatial_parameter_pairs() {
+    use hypercurve::{CubicBezier2, Curve2, Point2 as PlanarPoint};
+    let point = PlanarPoint::from_values;
+    let curve = Curve3::planar_image(
+        Curve2::from(CubicBezier2::new(
+            point(12, -9),
+            point(-4, 13),
+            point(-4, -13),
+            point(12, 9),
+        )),
+        pi(0, 0, 2),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    for reversed in [false, true] {
+        let other = if reversed {
+            curve.reversed().unwrap()
+        } else {
+            curve.clone()
+        };
+        let CurveCurveIntersection::Components { points, overlaps } =
+            curve.intersect_curve(&other).unwrap()
+        else {
+            panic!("expected a full parameter correspondence and two isolated pairs");
+        };
+        assert_eq!(overlaps.len(), 1);
+        assert_eq!(points.len(), 2);
+        for (point, (t, u)) in points.iter().zip([(q(1, 4), q(3, 4)), (q(3, 4), q(1, 4))]) {
+            assert!(equal(&point.first, t));
+            assert!(equal(
+                &point.second,
+                if reversed { Real::one() - u } else { u }
+            ));
+            assert!(point.point.coincides_with(&pi(3, 0, 2).into()).unwrap());
+        }
+    }
+}
+
+/// Check the two exact parameter maps, then consume their results on both original curves.
+fn check_paired_visit(
+    overlap: &CurveCurveOverlap,
+    first: &Curve3,
+    second: &Curve3,
+    t: Real,
+    u: Real,
+) {
+    let mapped_u = overlap
+        .second_parameter(&t.clone().into())
+        .unwrap()
+        .unwrap();
+    let mapped_t = overlap.first_parameter(&u.clone().into()).unwrap().unwrap();
+    assert!(equal(&mapped_u, u) && equal(&mapped_t, t));
+    assert!(
+        first
+            .point_at(&mapped_t)
+            .unwrap()
+            .coincides_with(&second.point_at(&mapped_u).unwrap())
+            .unwrap()
+    );
+}
+
+/// Equal-control quadratic spans with weights 1,2,4 traverse the unweighted
+/// parabola at t=2u/(1+u). The first NURBS knot chart is [2,5].
+#[test]
+fn spatial_overlap_replays_projective_parameters_on_nonunit_knots() {
+    let controls = vec![pi(0, 0, 2), pi(1, 2, 2), pi(2, 0, 2)];
+    let a = Curve3::nurbs(
+        2,
+        controls.clone(),
+        vec![Real::one(); 3],
+        [2, 2, 2, 5, 5, 5].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let b = Curve3::rational_bezier(controls, [1, 2, 4].map(Real::from).to_vec()).unwrap();
+    // The smaller root of the cubic/line contact fixture is an interior selected
+    // parameter t=1/2-sqrt(3)/6. Carry that selection into the nonunit knot chart.
+    let chord = line(
+        p((-4).into(), q(1, 4), q(-3, 2)),
+        p(4.into(), q(1, 4), q(9, 2)),
+    );
+    let selected = points(&chord, &bump())[0]
+        .second
+        .affine_image(&Real::from(3), &Real::from(2))
+        .unwrap();
+    let CurveCurveIntersection::Overlap(component) = a.intersect_curve(&b).unwrap() else {
+        panic!("expected the projective overlap");
+    };
+    let target = component.second_parameter(&selected).unwrap().unwrap();
+    let t = q(1, 2) - Real::from(3).sqrt().unwrap() * q(1, 6);
+    assert!(equal(&target, (&t / (Real::from(2) - &t)).unwrap()));
+    assert_eq!(
+        component
+            .first_parameter(&target)
+            .unwrap()
+            .unwrap()
+            .compare(&selected)
+            .unwrap(),
+        Ordering::Equal
+    );
+    for (first, second, t, u) in [(&a, &b, q(7, 2), q(1, 3)), (&b, &a, q(1, 3), q(7, 2))] {
+        let CurveCurveIntersection::Overlap(overlap) = first.intersect_curve(second).unwrap()
+        else {
+            panic!("one full shared parabola");
+        };
+        check_paired_visit(&overlap, first, second, t, u);
+        assert!(
+            overlap
+                .second_parameter(&(-Real::one()).into())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            overlap
+                .first_parameter(&Real::from(6).into())
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+/// The same UV parabola in two projective charts on z=xy retains its
+/// nonlinear correspondence after lifting to a nonplanar surface.
+#[test]
+fn tensor_overlap_replays_both_source_parameters() {
+    let patch = Surface::rational_bezier(
+        vec![
+            vec![pi(0, 0, 0), pi(1, 0, 0)],
+            vec![pi(0, 1, 0), pi(1, 1, 1)],
+        ],
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    let source = |weights| {
+        let pts = vec![
+            hypercurve::Point2::from_values(0, 0),
+            hypercurve::Point2::new(q(1, 2), Real::one()),
+            hypercurve::Point2::from_values(1, 0),
+        ];
+        Curve3::tensor_image(
+            patch.clone(),
+            hypercurve::Curve2::from(hypercurve::RationalBezier2::try_new(pts, weights).unwrap()),
+        )
+        .unwrap()
+    };
+    let a = source(vec![Real::one(); 3]);
+    let b = source([1, 2, 4].map(Real::from).to_vec())
+        .reversed()
+        .unwrap();
+    let CurveCurveIntersection::Overlap(overlap) = a.intersect_curve(&b).unwrap() else {
+        panic!("one tensor image correspondence");
+    };
+    check_paired_visit(&overlap, &a, &b, q(1, 2), q(2, 3));
+}
+
+/// A shared circular seam admits both angular lifts. Quarter-turn interiors
+/// identify traversal even though the endpoints and half-turn agree.
+#[test]
+fn same_seam_spatial_overlap_maps_the_oriented_turn() {
+    let a = unit_arc(Vector3::x(), Vector3::y(), Real::zero(), Real::tau());
+    let reflected = unit_arc(Vector3::x(), -Vector3::y(), Real::zero(), Real::tau());
+    for (b, increasing) in [
+        (a.clone(), true),
+        (a.reversed().unwrap(), false),
+        (reflected.clone(), false),
+        (reflected.reversed().unwrap(), true),
+    ] {
+        let CurveCurveIntersection::Overlap(overlap) = a.intersect_curve(&b).unwrap() else {
+            panic!("one full turn");
+        };
+        for t in [Real::zero(), Real::pi() * q(1, 2), Real::tau()] {
+            let u = if increasing {
+                t.clone()
+            } else {
+                Real::tau() - &t
+            };
+            check_paired_visit(&overlap, &a, &b, t, u);
+        }
+    }
 }

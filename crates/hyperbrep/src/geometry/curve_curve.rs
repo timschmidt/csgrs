@@ -1,5 +1,5 @@
-//! Complete incidence between finite lines and lines, rational Bézier curves
-//! or NURBS curves in space.
+//! Exact incidences between finite spatial curves, including isolated parameter pairs
+//! and positive-length overlaps with a reusable chart correspondence.
 //!
 //! For a line `A + t d` and a rational curve `C(s)`, the affine map
 //! `p -> (n1·(p - A), n2·(p - A))` with `n1, n2` spanning the normal plane of
@@ -11,6 +11,10 @@
 
 use super::*;
 use hypercurve::CurvePointLocations2;
+
+mod overlap;
+/// Closed spatial overlap returned by the curve intersection dispatcher.
+pub use overlap::CurveCurveOverlap;
 
 /// One isolated exact incidence between two spatial curves.
 #[derive(Clone, Debug)]
@@ -29,21 +33,23 @@ pub enum CurveCurveIntersection {
     /// The curves do not meet.
     None,
     /// The curves meet at isolated exact points, ordered by first parameter.
-    Points(Vec<CurveCurvePoint>),
-    /// The curves share one coincident range, given in both charts.
-    Overlap {
-        /// Range on the first curve.
-        first: ParameterRange,
-        /// Corresponding range on the second curve.
-        second: ParameterRange,
-    },
+    Points(
+        /// Each visit carries its source parameter on both operands.
+        Vec<CurveCurvePoint>,
+    ),
+    /// One closed coincident range with its reusable parameter correspondence.
+    Overlap(
+        /// The component used to transfer a split or query between operands.
+        CurveCurveOverlap,
+    ),
     /// Several coincident ranges, or isolated points together with ranges.
-    /// Points inside a range are omitted from the point list.
+    /// For lifted planar and tensor-source contacts, the point list retains each
+    /// isolated pair outside the reported correspondences.
     Components {
         /// Isolated incidences, ordered by first parameter.
         points: Vec<CurveCurvePoint>,
-        /// Coincident ranges, each given in both charts.
-        overlaps: Vec<(ParameterRange, ParameterRange)>,
+        /// Coincident components with bounds and a parameter map for each pair of charts.
+        overlaps: Vec<CurveCurveOverlap>,
     },
 }
 
@@ -51,34 +57,36 @@ impl Curve3 {
     /// Intersects this finite curve with another finite curve.
     ///
     /// Line pairs, and lines against positive-weight rational Bézier or NURBS
-    /// curves (in either order), return complete exact results with selected
-    /// parameters on both curves. Coplanar pairs of lines, rational Bézier or
-    /// NURBS curves and planar images are intersected completely in their
-    /// common plane, and a line crossing a planar image's plane is located on
-    /// it. Lines against circular or elliptic arcs solve one exact quadratic
+    /// curves (in either order), return isolated contacts with exact parameters
+    /// on both curves. Collinear line segments can also return an overlap.
+    /// Coplanar rational curves and planar images use their common plane
+    /// when both parameter charts can be lifted. Open overlaps and collapsed
+    /// parameter components in that route return an unsupported result. A
+    /// line crossing a planar image’s plane is located on the image.
+    /// Lines against circular or elliptic arcs solve one exact quadratic
     /// (coplanar) or locate the single plane crossing, with arc parameters from
     /// the arc's exact point location. Circular arcs meet on their radical line
     /// (coplanar) or on the line of their planes (otherwise), with both arc
     /// parameters exact; arcs of one circle return their exact coincident
     /// ranges and touching points in both charts. Both spatial ranges have
-    /// increasing bounds. A full-turn seam inside the overlap separates two
-    /// range pairs even when the geometric intersection is connected.
+    /// increasing bounds. Use [`CurveCurveOverlap::second_parameter`] or
+    /// [`CurveCurveOverlap::first_parameter`] to transfer a parameter. A full-turn seam
+    /// inside the overlap separates two range pairs even when the image is connected.
     /// Conic arcs against rational
     /// curves use an exact Bernstein numerator (coplanar) or plane contacts;
     /// arc angles need scalar contact points. Conic pairs other than two
     /// circles cover the first conic by four exact rational quadratic quarter
     /// spans and reuse that route. Tensor-image curves on one
     /// exact tensor meet where their UV sources meet. Noncoplanar rational
-    /// Bézier/NURBS pairs
-    /// are intersected through an
-    /// exact planar projection whose candidates are confirmed by exact spatial
-    /// coincidence. A rational curve lying along a line, spatial overlaps of
-    /// noncoplanar curves and other curve families fail with
+    /// Bézier/NURBS pairs use an exact planar projection whose candidates
+    /// are confirmed by spatial coincidence. A rational curve lying along
+    /// a line, unresolved shared components in the noncoplanar projection
+    /// route, and curve families outside these dispatch paths can fail with
     /// [`GeometryError::UnsupportedIntersection`].
     pub fn intersect_curve(&self, other: &Self) -> GeometryResult<CurveCurveIntersection> {
         crate::context::strict(|| {
             match (self.line_endpoints(), other.line_endpoints()) {
-                (Some(first), Some(second)) => return intersect_lines(self, first, other, second),
+                (Some(first), Some(second)) => return intersect_lines(self, first, second),
                 (Some(line), None) if rational_net(other).is_some() => {
                     return intersect_line_curve(self, line, other);
                 }
@@ -172,10 +180,9 @@ fn swap(result: CurveCurveIntersection) -> GeometryResult<CurveCurveIntersection
             sort_by_first(&mut points)?;
             CurveCurveIntersection::Points(points)
         }
-        CurveCurveIntersection::Overlap { first, second } => CurveCurveIntersection::Overlap {
-            first: second,
-            second: first,
-        },
+        CurveCurveIntersection::Overlap(overlap) => {
+            CurveCurveIntersection::Overlap(overlap.swapped())
+        }
         CurveCurveIntersection::Components { points, overlaps } => {
             let mut points = points
                 .into_iter()
@@ -188,7 +195,10 @@ fn swap(result: CurveCurveIntersection) -> GeometryResult<CurveCurveIntersection
             sort_by_first(&mut points)?;
             CurveCurveIntersection::Components {
                 points,
-                overlaps: overlaps.into_iter().map(|(a, b)| (b, a)).collect(),
+                overlaps: overlaps
+                    .into_iter()
+                    .map(CurveCurveOverlap::swapped)
+                    .collect(),
             }
         }
     })
@@ -217,15 +227,16 @@ fn order(first: &Real, second: &Real) -> GeometryResult<Ordering> {
     decided_order(compare_reals(first, second, crate::STRICT_PREDICATES))
 }
 
+/// Test both inclusive endpoints of the affine line parameter domain.
 fn in_unit(value: &Real) -> GeometryResult<bool> {
     Ok(order(value, &Real::zero())? != Ordering::Less
         && order(value, &Real::one())? != Ordering::Greater)
 }
 
+/// Solve line parameters in space and clip collinear images to their shared interval.
 fn intersect_lines(
     first: &Curve3,
     (a, a_end): (&Point3, &Point3),
-    second: &Curve3,
     (b, b_end): (&Point3, &Point3),
 ) -> GeometryResult<CurveCurveIntersection> {
     let d = a_end - a;
@@ -289,22 +300,29 @@ fn intersect_lines(
             } else {
                 (s_high, s_low)
             };
-            let _ = second;
-            Ok(CurveCurveIntersection::Overlap {
-                first: ParameterRange::new(low.into(), high.into())?,
-                second: ParameterRange::new(s_low.into(), s_high.into())?,
-            })
+            let scale = (Real::one() / &span).map_err(GeometryError::Numeric)?;
+            let offset = -start * &scale;
+            Ok(CurveCurveIntersection::Overlap(CurveCurveOverlap::affine(
+                ParameterRange::new(low.into(), high.into())?,
+                ParameterRange::new(s_low.into(), s_high.into())?,
+                scale,
+                offset,
+            )))
         }
     }
 }
 
 /// Native rational controls, weights and optional knots of a curve family.
 struct RationalNet {
+    /// Spatial control points in authored order.
     controls: Vec<Point3>,
+    /// Homogeneous weights paired with the controls.
     weights: Vec<Real>,
+    /// Spline degree and knot vector, absent for a single rational Bézier.
     knots: Option<(usize, Vec<Real>)>,
 }
 
+/// Extract the exact controls needed for rational projection, preserving spline knots.
 fn rational_net(curve: &Curve3) -> Option<RationalNet> {
     match &curve.data.geometry {
         CurveGeometry3::RationalBezier(bezier) => Some(RationalNet {
@@ -333,6 +351,10 @@ impl RationalNet {
     }
 }
 
+/// Locate the origin in the rational net projected normal to the line. Recover
+/// the axial parameter for each visit and clip both finite domains. A constant
+/// axial coordinate is reused directly. A projected interval or whole net on
+/// the line requires an overlap correspondence and returns an unsupported error.
 fn intersect_line_curve(
     line: &Curve3,
     (a, a_end): (&Point3, &Point3),
@@ -445,8 +467,11 @@ fn intersect_line_curve(
 /// A curve's exact image in a plane frame and its affine map back to the
 /// spatial chart: `spatial = scale * planar + offset`.
 struct PlanarView {
+    /// Projected geometry in the common plane or tensor UV chart.
     curve: Curve2,
+    /// Signed slope mapping the planar parameter to the spatial parameter.
     scale: Real,
+    /// Spatial parameter at planar parameter zero.
     offset: Real,
 }
 
@@ -550,6 +575,7 @@ fn planar_view(
     Ok(None)
 }
 
+/// Intersect two exact views in one plane when both spatial curves admit that frame.
 fn intersect_coplanar(
     first: &Curve3,
     second: &Curve3,
@@ -893,7 +919,10 @@ fn intersect_circles(
         let distance = between.norm_squared();
         if zero(&distance)? {
             return if order(r1, r2)? == Ordering::Equal {
-                intersect_coincident_arcs(first_curve, second_curve)
+                intersect_coincident_arcs(first_curve, second_curve, || {
+                    let aligned = order(&n1.dot(&n2), &Real::zero())? == Ordering::Greater;
+                    Ok(aligned == (first.direction == second.direction))
+                })
             } else {
                 Ok(CurveCurveIntersection::None)
             };
@@ -971,6 +1000,7 @@ fn intersect_circles(
 fn intersect_coincident_arcs(
     first: &Curve3,
     second: &Curve3,
+    same_traversal: impl Fn() -> GeometryResult<bool>,
 ) -> GeometryResult<CurveCurveIntersection> {
     let visits = |curve: &Curve3, point: &Point3| -> GeometryResult<Vec<Parameter>> {
         Ok(match curve.parameters_of(point)? {
@@ -1033,7 +1063,13 @@ fn intersect_coincident_arcs(
                 if order(&span, &length)? == Ordering::Equal
                     || order(&-span, &length)? == Ordering::Equal
                 {
-                    let range = if order(&b0r, &b1r)? == Ordering::Less {
+                    let increasing = order(&b0r, &b1r)? == Ordering::Less;
+                    // A full turn with a shared seam has identical range bounds and
+                    // midpoint in both directions. Its oriented frame selects the lift.
+                    if starts.len() > 1 && ends.len() > 1 && increasing != same_traversal()? {
+                        continue;
+                    }
+                    let range = if increasing {
                         ParameterRange::new(b0.clone(), b1.clone())?
                     } else {
                         ParameterRange::new(b1.clone(), b0.clone())?
@@ -1044,7 +1080,18 @@ fn intersect_coincident_arcs(
                     if (starts.len() > 1 || ends.len() > 1) && !range.contains(middle_visit)? {
                         continue;
                     }
-                    mapped = Some(range);
+                    let scale = if increasing {
+                        Real::one()
+                    } else {
+                        -Real::one()
+                    };
+                    let offset = b0r - &scale * a0;
+                    mapped = Some(CurveCurveOverlap::affine(
+                        ParameterRange::new(a0.clone().into(), a1.clone().into())?,
+                        range,
+                        scale,
+                        offset,
+                    ));
                     break 'pair;
                 }
             }
@@ -1054,10 +1101,7 @@ fn intersect_coincident_arcs(
         };
         covered[index] = true;
         covered[index + 1] = true;
-        overlaps.push((
-            ParameterRange::new(a0.clone().into(), a1.clone().into())?,
-            mapped,
-        ));
+        overlaps.push(mapped);
     }
     // Inside the first domain, every cut is a second-arc endpoint. If both
     // neighboring intervals are covered, that endpoint is the second seam:
@@ -1079,10 +1123,7 @@ fn intersect_coincident_arcs(
     Ok(match (points.is_empty(), overlaps.len()) {
         (true, 0) => CurveCurveIntersection::None,
         (false, 0) => CurveCurveIntersection::Points(points),
-        (true, 1) => {
-            let (first, second) = overlaps.pop().expect("one overlap");
-            CurveCurveIntersection::Overlap { first, second }
-        }
+        (true, 1) => CurveCurveIntersection::Overlap(overlaps.pop().expect("one overlap")),
         _ => CurveCurveIntersection::Components { points, overlaps },
     })
 }
@@ -1131,24 +1172,12 @@ fn intersect_planar_views(
     let spatial = |view: &PlanarView, parameter: &hypercurve::CurveParameter2| {
         Parameter::from_curve(parameter)?.affine_image(&view.scale, &view.offset)
     };
-    let range = |view: &PlanarView, index, local: &hypercurve::CurveParameterRange2| {
-        let start = spatial(view, &view.curve.parameter_from_span(index, local.start())?)?;
-        let end = spatial(view, &view.curve.parameter_from_span(index, local.end())?)?;
-        if start.compare(&end)? == Ordering::Greater {
-            ParameterRange::new(end, start)
-        } else {
-            ParameterRange::new(start, end)
-        }
-    };
     let mut overlaps = Vec::new();
     for overlap in intersection.overlaps() {
         if !overlap.includes_start() || !overlap.includes_end() {
             return Err(GeometryError::UnsupportedIntersection);
         }
-        overlaps.push((
-            range(a, overlap.first_span_index(), overlap.first_range())?,
-            range(b, overlap.second_span_index(), overlap.second_range())?,
-        ));
+        overlaps.push(CurveCurveOverlap::planar(overlap, a, b)?);
     }
     if !intersection.parameter_components().is_empty() {
         // Collapsed-span components need a point/range pairing not yet exposed.
@@ -1161,8 +1190,11 @@ fn intersect_planar_views(
         if !first.domain().contains(&t)? || !second.domain().contains(&s)? {
             continue;
         }
-        for (range, _) in &overlaps {
-            if range.contains(&t)? {
+        for overlap in &overlaps {
+            if overlap.second_range().contains(&s)?
+                && let Some(paired) = overlap.second_parameter(&t)?
+                && paired.compare(&s)? == Ordering::Equal
+            {
                 continue 'contact;
             }
         }
@@ -1176,10 +1208,7 @@ fn intersect_planar_views(
     Ok(match (points.is_empty(), overlaps.len()) {
         (true, 0) => CurveCurveIntersection::None,
         (false, 0) => CurveCurveIntersection::Points(points),
-        (true, 1) => {
-            let (first, second) = overlaps.pop().expect("one overlap");
-            CurveCurveIntersection::Overlap { first, second }
-        }
+        (true, 1) => CurveCurveIntersection::Overlap(overlaps.pop().expect("one overlap")),
         _ => CurveCurveIntersection::Components { points, overlaps },
     })
 }
@@ -1300,16 +1329,14 @@ fn intersect_conic_rational(
             let Some((numerator, start, length)) = &source else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
-            let certified = tensor_image::first_proved_equal(
-                tensor_image::exact_root_candidates(bernstein_to_power(numerator))?,
-                |local| {
+            let certified =
+                tensor_image::first_proved_equal(bernstein_root_candidates(numerator)?, |local| {
                     Parameter::from_real(local.clone())
                         .affine_image(length, start)?
                         .compare(&parameter)
-                },
-            )?
-            .map(|local| Parameter::from_real(local).affine_image(length, start))
-            .transpose()?;
+                })?
+                .map(|local| Parameter::from_real(local).affine_image(length, start))
+                .transpose()?;
             let Some(certified) = certified else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
@@ -1425,36 +1452,25 @@ fn intersect_conic_pair(
 /// A span's Bernstein numerator with the span's start and length.
 type SpanNumerator = (Vec<Real>, Real, Real);
 
-/// Power-basis coefficients on `[0, 1]` of a Bernstein polynomial:
-/// `a_i = C(n, i) sum_{k <= i} (-1)^(i - k) C(i, k) b_k`.
-fn bernstein_to_power(bernstein: &[Real]) -> Vec<Real> {
-    let degree = bernstein.len() - 1;
-    let binomial = |n: usize, k: usize| -> Real {
-        let mut value = 1_i64;
-        for i in 0..k {
-            value = value * (n - i) as i64 / (i + 1) as i64;
-        }
-        Real::from(value)
-    };
-    (0..=degree)
-        .map(|i| {
-            let sum = (0..=i).fold(Real::zero(), |total, k| {
-                let term = binomial(i, k) * &bernstein[k];
-                if (i - k) % 2 == 0 {
-                    total + term
-                } else {
-                    total - term
-                }
-            });
-            binomial(degree, i) * sum
-        })
-        .collect()
+/// Propose represented local parameters for a conic contact numerator. The
+/// caller must prove equality with the selected contact before using a candidate.
+fn bernstein_root_candidates(numerator: &[Real]) -> GeometryResult<Vec<Real>> {
+    let polynomial = hypersolve::curve_substitution::bernstein_scalar_power_basis(numerator);
+    tensor_image::exact_root_candidates(polynomial)
 }
 
 #[cfg(test)]
 /// Contact ordering at the boundary between certified incidence and publication.
 mod tests {
     use super::*;
+
+    /// Degree elevation of 72t - 18 preserves its single root at one quarter.
+    #[test]
+    fn elevated_conic_contact_numerator_preserves_the_quarter_root() {
+        let numerator: Vec<_> = (0..=72).map(|i| Real::from(i - 18)).collect();
+        let roots = bernstein_root_candidates(&numerator).unwrap();
+        assert_eq!(roots, vec![(Real::one() / Real::from(4)).unwrap()]);
+    }
 
     /// The second chart's two represented values cannot be strictly ordered
     /// within the predicate envelope. Swapping operands requires that order.
@@ -1481,7 +1497,12 @@ mod tests {
             CurveCurveIntersection::Points(points.clone()),
             CurveCurveIntersection::Components {
                 points,
-                overlaps: vec![(ParameterRange::unit(), ParameterRange::unit())],
+                overlaps: vec![CurveCurveOverlap::affine(
+                    ParameterRange::unit(),
+                    ParameterRange::unit(),
+                    Real::one(),
+                    Real::zero(),
+                )],
             },
         ] {
             assert_eq!(swap(relation).unwrap_err(), expected);

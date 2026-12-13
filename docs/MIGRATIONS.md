@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Spatial curve overlap correspondence (2026-12-13)
+
+Match `CurveCurveIntersection::Overlap(overlap)` in place of the former
+`Overlap { first, second }`. Each element of `Components.overlaps` is also
+a `CurveCurveOverlap`. Read the increasing spatial bounds with
+`first_range()` and `second_range()`. To split the other operand at the same
+visit, call `second_parameter(&first)` or its inverse
+`first_parameter(&second)`. These methods preserve reversed traversal,
+nonlinear reparameterizations and selected parameters. An input outside the
+component returns `Ok(None)`. A failed exact decision propagates an error.
+
+Process `Components.points` alongside the overlaps. A self-intersection can
+supply an isolated pair of visits even when each parameter lies inside its
+operand’s overlap range. The point list omits a pair only when the
+correspondence already accounts for it when planar or tensor-source contacts
+are lifted into space. Native circular arcs retain their full-turn seam
+convention described below.
+
 ## Native circular overlap ranges (2026-12-13)
 
 Exhaustive matches on `hypercurve::ArcArcIntersection` must handle

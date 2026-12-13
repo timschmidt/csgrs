@@ -3422,27 +3422,33 @@ impl Curve2 {
         span_index: usize,
         local_parameter: &CurveParameter2,
     ) -> ExactCurveResult<CurveParameter2> {
-        if self.polynomial_branch().is_some() {
-            return if span_index == 0 {
-                Ok(local_parameter.clone())
-            } else {
-                Err(ExactCurveError::invalid(
-                    CurveOperation2::Evaluation,
-                    self.family(),
-                    CurveError::InvalidCurveParameter,
-                ))
-            };
-        }
-        let policy = crate::policy::principal_context();
-        let spans = self.source_spans(&policy, CurveOperation2::Evaluation)?;
-        let span = spans.get(span_index).ok_or_else(|| {
+        let chart = self.span_parameter_chart(span_index)?;
+        CurveLocation2::new(span_index, chart, local_parameter.clone()).parameter()
+    }
+
+    /// Return the affine chart used by [`Self::parameter_from_span`] for this
+    /// span index. Its endpoints are the public parameter images of local zero
+    /// and one. A polynomial branch retains its abscissa as the identity chart
+    /// even when its selected interval occupies only part of that chart.
+    /// An invalid index or failure to promote the source propagates an error.
+    pub fn span_parameter_chart(&self, span_index: usize) -> ExactCurveResult<CurveSpanRange2> {
+        let invalid = || {
             ExactCurveError::invalid(
                 CurveOperation2::Evaluation,
                 self.family(),
                 CurveError::InvalidCurveParameter,
             )
-        })?;
-        CurveLocation2::new(span_index, span.chart(), local_parameter.clone()).parameter()
+        };
+        if self.polynomial_branch().is_some() {
+            return if span_index == 0 {
+                Ok(CurveSpanRange2::from_endpoints(Real::zero(), Real::one()))
+            } else {
+                Err(invalid())
+            };
+        }
+        let policy = crate::policy::principal_context();
+        let spans = self.source_spans(&policy, CurveOperation2::Evaluation)?;
+        Ok(spans.get(span_index).ok_or_else(invalid)?.chart())
     }
 }
 
@@ -3559,6 +3565,69 @@ impl CurveIntersectionPairBlocker2 {
 }
 
 impl CurveIntersectionOverlap2 {
+    /// Map a first-span local parameter to the corresponding second-span parameter.
+    /// Values outside this component, including excluded endpoints, return `None`.
+    /// An undecided comparison or unavailable interior map propagates a typed error.
+    pub fn second_parameter(
+        &self,
+        first: &CurveParameter2,
+    ) -> ExactCurveResult<Option<CurveParameter2>> {
+        self.paired_parameter(first, true)
+    }
+
+    /// Map a second-span local parameter back to the first span under the
+    /// same bounds, endpoint inclusion and predicate policy as [`Self::second_parameter`].
+    pub fn first_parameter(
+        &self,
+        second: &CurveParameter2,
+    ) -> ExactCurveResult<Option<CurveParameter2>> {
+        self.paired_parameter(second, false)
+    }
+
+    /// Check the active oriented bounds before consulting the original support map.
+    fn paired_parameter(
+        &self,
+        parameter: &CurveParameter2,
+        forward: bool,
+    ) -> ExactCurveResult<Option<CurveParameter2>> {
+        let (source, target) = if forward {
+            (&self.first_range, &self.second_range)
+        } else {
+            (&self.second_range, &self.first_range)
+        };
+        let op = CurveOperation2::Intersection;
+        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
+            let start = decided!(parameter.cmp_by_refinement(source.start(), policy)?, Ok);
+            if start == std::cmp::Ordering::Equal {
+                return Ok(Classification::Decided(
+                    self.includes_start().then(|| target.start().clone()),
+                ));
+            }
+            let end = decided!(parameter.cmp_by_refinement(source.end(), policy)?, Ok);
+            if end == std::cmp::Ordering::Equal {
+                return Ok(Classification::Decided(
+                    self.includes_end().then(|| target.end().clone()),
+                ));
+            }
+            if start == end {
+                return Ok(Classification::Decided(None));
+            }
+            Ok(
+                match self
+                    .parameter_correspondence
+                    .map_parameter(parameter, forward, policy)?
+                {
+                    Classification::Decided(None) => {
+                        Classification::Uncertain(UncertaintyReason::Unsupported)
+                    }
+                    result => result,
+                },
+            )
+        })
+        .map_err(|cause| ExactCurveError::invalid_unattributed(op, cause))
+        .and_then(|outcome| ExactCurveError::decided(op, outcome.into_value()))
+    }
+
     /// Restricts this positive-length component to two closed local domains.
     ///
     /// Each endpoint pair must belong to the corresponding operand span. Either
@@ -4946,6 +5015,32 @@ mod overlap_restriction_tests {
             .unwrap();
             assert!(!clipped.includes_start());
             assert!(clipped.includes_end());
+            assert!(
+                clipped
+                    .second_parameter(clipped.first_range().start())
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                clipped
+                    .first_parameter(clipped.second_range().start())
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                clipped
+                    .second_parameter(clipped.first_range().end())
+                    .unwrap()
+                    .as_ref(),
+                Some(clipped.second_range().end())
+            );
+            assert_eq!(
+                clipped
+                    .first_parameter(clipped.second_range().end())
+                    .unwrap()
+                    .as_ref(),
+                Some(clipped.first_range().end())
+            );
             let a = Curve2::from(
                 first_spans[overlap.first_span_index()]
                     .native_curve()
