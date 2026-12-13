@@ -58522,6 +58522,24 @@ passed. The all-feature library JSON recorded docs on all 943 declarations.
 Three EDA resource sweeps completed, and the fuzz executable replayed
 49 fixed input pairs covering both pin-bound token selectors.
 
+## Hyperreal unbounded rational proof model (2026-12-13)
+
+Reviewed all 34 definitions and lemmas, the fraction carrier and its two
+fields in `crates/hyperreal/verification/rational_model.rs`. A raw integer pair
+denotes a rational when its denominator is positive. Several cross-product
+identities hold for arbitrary pairs. Transitivity of the represented order and
+the reciprocal theorem have explicit domain hypotheses. The GCD lemmas connect
+equivalence of valid pairs to equality of their canonical fields. Executable
+kernels require their own refinement and range proofs.
+
+Verified the module in the pinned whole-proof-crate run. Verus reported
+614 verification units, zero errors, 95 named production contracts and 119
+named model theorems. The verifier lists 13 open full-crate obligation groups.
+Built private ghost-configuration Rustdoc with broken links denied, ran
+Verusdoc and matched the rendered prose for all 37 items against the source.
+The build retained the 874 previously recorded parentheses and empty-code-block
+warnings in the proof crate.
+
 ## Next work
 
 Trace interval-order diagnostics at package admission when both tokens parse
