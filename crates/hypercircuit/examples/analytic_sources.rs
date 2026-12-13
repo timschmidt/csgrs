@@ -1,3 +1,6 @@
+//! Drive a grounded one-ohm load with a unit sine delayed by half a time unit.
+//! Print the retained output voltage at accepted Gear BDF1 endpoints.
+
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitInstance, CircuitInstanceId, CircuitParameter,
     ComponentId, DeviceModel, DeviceModelId, DeviceModelKind, DevicePin, MnaUnknown, Net, NetId,
@@ -5,6 +8,7 @@ use hypercircuit::{
     TransientAdaptation, TransientPolicy, TransientRunPolicy,
 };
 
+/// Declare the required passive positive and negative terminals used by the two-pin models.
 fn pins() -> Vec<DevicePin> {
     ["+", "-"]
         .into_iter()
@@ -16,6 +20,7 @@ fn pins() -> Vec<DevicePin> {
         .collect()
 }
 
+/// Bind the required positive pin to OUT and the negative pin to ground, using model parameters.
 fn instance(id: &str, model: DeviceModelId, output: &NetId, ground: &NetId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -36,6 +41,8 @@ fn instance(id: &str, model: DeviceModelId, output: &NetId, ground: &NetId) -> C
     }
 }
 
+/// Request eight quarter-unit steps through time two and print the accepted OUT series.
+/// Scalar division and transient-run errors propagate. The fixed netlist provides OUT.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ground = NetId::new("GND").unwrap();
     let output = NetId::new("OUT").unwrap();

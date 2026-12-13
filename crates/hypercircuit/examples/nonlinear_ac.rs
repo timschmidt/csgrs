@@ -1,3 +1,6 @@
+//! Linearize a common-source NMOS circuit at its accepted DC operating point
+//! and compute the drain response to a unit real gate excitation at two angular frequencies.
+
 #![cfg(feature = "layout")]
 
 use std::collections::BTreeMap;
@@ -7,6 +10,10 @@ use hypercircuit::{
     MnaUnknown, MosfetNewtonPolicy, NetId, PcbStackup, Phasor, Real, parts,
 };
 
+/// Build the 5 V supply, 2 V gate bias and one-ohm load, promote the Newton
+/// report, then sweep at 1 and 1000 rad/s. Each output includes its AC replay
+/// decision. The device evidence records the operating region and derivatives.
+/// Construction, DC promotion and sweep failures propagate to the caller.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "common-source-small-signal",

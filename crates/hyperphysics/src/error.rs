@@ -115,7 +115,22 @@ pub enum PhysicsError {
     UnknownPhotochemicalDecision,
     /// A property interval had certified `lower > upper`.
     InvalidPropertyInterval,
-    /// An elastic constant was not certified inside its supported domain.
+    /// The isotropic shear calculation needs exact numeric evidence for both inputs.
+    UnresolvedElasticInputs {
+        /// Young's modulus resolution, including any predicate refusal.
+        young_modulus: crate::PropertyResolutionStatus,
+        /// Poisson ratio resolution, including any predicate refusal.
+        poisson_ratio: crate::PropertyResolutionStatus,
+    },
+    /// Exact input measurements differed in state or condition, or Poisson ratio
+    /// did not use the unscaled dimensionless unit `1`.
+    IncompatibleElasticScope {
+        /// Measurement labels of the Young's modulus input.
+        young_modulus: Box<crate::MaterialPropertyScope>,
+        /// Measurement labels of the Poisson ratio input.
+        poisson_ratio: Box<crate::MaterialPropertyScope>,
+    },
+    /// Young's modulus or the isotropic shear denominator was proved nonpositive.
     InvalidElasticConstant,
     /// A permittivity value was not certified strictly positive.
     NonPositivePermittivity,

@@ -148,6 +148,28 @@ pub struct MaterialAssertion {
     pub source: SourceSpec,
 }
 
+/// Unit and measurement conditions under which a reported property value applies.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaterialPropertyScope {
+    /// Source unit with surrounding whitespace removed. The value retains its authored scale.
+    pub unit: String,
+    /// Material state shared by the selected numeric assertions or declared by the proposal.
+    pub state: MaterialState,
+    /// Source condition compared verbatim. Absence is distinct from any specified condition.
+    pub condition: Option<String>,
+}
+
+impl From<&MaterialAssertion> for MaterialPropertyScope {
+    /// Copy the measurement labels without interpreting dimensions or converting the scalar.
+    fn from(row: &MaterialAssertion) -> Self {
+        Self {
+            unit: row.unit.trim().to_owned(),
+            state: row.state.clone(),
+            condition: row.condition.clone(),
+        }
+    }
+}
+
 /// Query port for material/circuit/thermal/optical handoff.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhysicalPort {
@@ -201,6 +223,9 @@ pub struct ResolvedPropertyReport {
     pub status: PropertyResolutionStatus,
     /// Resolved value, if any.
     pub value: Option<PropertyValue>,
+    /// Scope of the published value, including a selected external proposal.
+    /// Absent when the query yields no value.
+    pub scope: Option<MaterialPropertyScope>,
     /// Every matching source in insertion order, including proposals and unknowns.
     pub sources: Vec<SourceSpec>,
     /// Human-readable evidence and conflict notes.
@@ -214,6 +239,8 @@ pub struct ElasticDerivationReport {
     pub kind: MaterialPropertyKind,
     /// Derived exact value.
     pub value: Real,
+    /// Young's modulus unit and the shared measurement state and condition.
+    pub scope: MaterialPropertyScope,
     /// Sources considered by the two input queries, Young's modulus first.
     pub sources: Vec<SourceSpec>,
     /// Constitutive law assumed when combining the two exact input values.
@@ -298,7 +325,7 @@ impl MaterialPropertyGraph {
             match &row.value {
                 PropertyValue::ExactScalar(_) | PropertyValue::Interval { .. } => numeric.push(row),
                 PropertyValue::ExternalProposal { .. } => {
-                    proposal.get_or_insert(&row.value);
+                    proposal.get_or_insert(row);
                 }
                 PropertyValue::Unknown => {}
             }
@@ -341,10 +368,10 @@ impl MaterialPropertyGraph {
                     ),
                 }
             }
-        } else if let Some(value) = proposal {
+        } else if let Some(row) = proposal {
             (
                 Status::ExternalProposal,
-                Some(value.clone()),
+                Some(row.value.clone()),
                 "external proposal only",
             )
         } else if sources.is_empty() {
@@ -352,29 +379,66 @@ impl MaterialPropertyGraph {
         } else {
             (Status::Unknown, None, "only explicit unknown assertions")
         };
+        let scope = value.as_ref().map(|_| {
+            MaterialPropertyScope::from(
+                numeric
+                    .first()
+                    .copied()
+                    .or(proposal)
+                    .expect("a published property comes from a numeric assertion or proposal"),
+            )
+        });
         ResolvedPropertyReport {
             kind: kind.clone(),
             status,
             value,
+            scope,
             sources,
             evidence: vec![note.into()],
         }
     }
 
     /// Derives isotropic shear modulus `G = E / (2(1 + nu))` when both property
-    /// queries yield exact scalars. Other query outcomes produce `Ok(None)`.
-    /// Requires positive Young's modulus and denominator. Sign uncertainty and
-    /// division failures propagate. The caller supplies compatible conditions
-    /// across the two property kinds and a dimensionless Poisson ratio.
+    /// queries yield exact scalars at the same state and condition. Poisson ratio
+    /// must use the dimensionless unit label `1`. Young's modulus supplies the
+    /// result unit. Its pressure dimension and the isotropic law are source assumptions.
+    /// Positive Young's modulus and a positive denominator are required.
+    ///
+    /// Missing or explicitly unknown data gives `Ok(None)` when the other input
+    /// is exact or unknown. Every other non-exact combination reports both
+    /// resolution statuses. Incompatible measurements retain their scopes in
+    /// the error. Strict sign refusals and scalar division errors propagate.
     pub fn derive_isotropic_shear_modulus(&self) -> PhysicsResult<Option<ElasticDerivationReport>> {
+        use PropertyResolutionStatus as Status;
         let young = self.resolve(&MaterialPropertyKind::YoungModulus);
         let poisson = self.resolve(&MaterialPropertyKind::PoissonRatio);
-        let Some(PropertyValue::ExactScalar(young_value)) = young.value else {
-            return Ok(None);
+        let (
+            Some(PropertyValue::ExactScalar(young_value)),
+            Some(PropertyValue::ExactScalar(poisson_value)),
+        ) = (young.value, poisson.value)
+        else {
+            return match (young.status, poisson.status) {
+                (Status::Unknown, Status::Unknown | Status::ExactKnown)
+                | (Status::ExactKnown, Status::Unknown) => Ok(None),
+                (young_modulus, poisson_ratio) => Err(PhysicsError::UnresolvedElasticInputs {
+                    young_modulus,
+                    poisson_ratio,
+                }),
+            };
         };
-        let Some(PropertyValue::ExactScalar(poisson_value)) = poisson.value else {
-            return Ok(None);
-        };
+        let young_scope = young.scope.expect("an exact value has a measurement scope");
+        let poisson_scope = poisson
+            .scope
+            .expect("an exact value has a measurement scope");
+        if poisson_scope.unit != "1"
+            || young_scope.state != poisson_scope.state
+            || young_scope.condition != poisson_scope.condition
+        {
+            return Err(PhysicsError::IncompatibleElasticScope {
+                young_modulus: Box::new(young_scope),
+                poisson_ratio: Box::new(poisson_scope),
+            });
+        }
         require_positive(
             "young_modulus",
             young_value.as_ref(),
@@ -393,6 +457,7 @@ impl MaterialPropertyGraph {
         Ok(Some(ElasticDerivationReport {
             kind: MaterialPropertyKind::ShearModulus,
             value,
+            scope: young_scope,
             sources: young.sources.into_iter().chain(poisson.sources).collect(),
             assumption: "isotropic linear elasticity: G = E / (2(1 + nu))".into(),
         }))

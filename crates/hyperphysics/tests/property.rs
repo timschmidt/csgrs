@@ -2,8 +2,8 @@
 
 use hyperphysics::{
     ElasticDerivationReport, ExternalReplacementStatus, MaterialAssertion, MaterialPropertyGraph,
-    MaterialPropertyKind, MaterialState, PhysicsError, PropertyResolutionStatus, PropertyValue,
-    Real, SourceSpec,
+    MaterialPropertyKind, MaterialPropertyScope, MaterialState, PhysicsError,
+    PropertyResolutionStatus, PropertyValue, Real, SourceSpec,
 };
 use hyperreal::Rational;
 use proptest::prelude::*;
@@ -84,6 +84,7 @@ fn conflicting_exact_assertions_are_not_silently_averaged() {
     let report = graph.resolve(&MaterialPropertyKind::ThermalConductivity);
 
     assert_eq!(report.status, PropertyResolutionStatus::Conflict);
+    assert_eq!(report.scope, None);
     assert_eq!(report.value, None);
     assert!(
         report
@@ -165,6 +166,7 @@ fn interval_values_are_validated_and_resolved_without_point_guessing() {
     let report = graph.resolve(&MaterialPropertyKind::RefractiveIndex);
 
     assert_eq!(report.status, PropertyResolutionStatus::Interval);
+    assert_eq!(report.scope.unwrap().unit, "1");
     assert_eq!(report.value, Some(interval));
     assert_eq!(
         PropertyValue::interval(r(6), r(5)),
@@ -186,6 +188,7 @@ fn external_proposals_keep_replacement_status_visible() {
     let report = graph.resolve(&MaterialPropertyKind::Viscosity);
 
     assert_eq!(report.status, PropertyResolutionStatus::ExternalProposal);
+    assert_eq!(report.scope.unwrap().unit, "Pa*s");
     assert_eq!(
         report.value,
         Some(PropertyValue::external_proposal(
@@ -233,7 +236,15 @@ fn isotropic_shear_modulus_derivation_carries_sources_and_assumption() {
 
     assert_eq!(report.kind, MaterialPropertyKind::ShearModulus);
     assert_eq!(report.value, r(80));
-    assert_eq!(report.sources.len(), 2);
+    assert_eq!(report.sources, vec![source("young"), source("poisson")]);
+    assert_eq!(
+        report.scope,
+        MaterialPropertyScope {
+            unit: "GPa".into(),
+            state: MaterialState::Solid,
+            condition: None
+        }
+    );
     assert!(report.assumption.contains("isotropic"));
 }
 
@@ -486,4 +497,167 @@ fn a_decisive_later_source_survives_an_unresolved_comparison() {
         }
         assert_eq!(report.value, expected);
     }
+}
+
+/// A shear modulus can combine only measurements at the same state and condition,
+/// and the Poisson ratio must be a dimensionless fraction.
+#[test]
+fn shear_requires_comparable_measurements() {
+    let young = assertion(
+        MaterialPropertyKind::YoungModulus,
+        PropertyValue::exact_scalar(r(200)),
+        "GPa",
+        "young",
+    );
+    let poisson = assertion(
+        MaterialPropertyKind::PoissonRatio,
+        PropertyValue::exact_scalar(q(1, 4)),
+        "1",
+        "poisson",
+    );
+    for other in [
+        MaterialAssertion {
+            state: MaterialState::Cured,
+            ..poisson.clone()
+        },
+        MaterialAssertion {
+            condition: Some("cold".into()),
+            ..poisson.clone()
+        },
+        MaterialAssertion {
+            unit: "%".into(),
+            ..poisson
+        },
+    ] {
+        let mut graph = MaterialPropertyGraph::default();
+        graph.push(young.clone());
+        graph.push(other.clone());
+        let Err(PhysicsError::IncompatibleElasticScope {
+            young_modulus,
+            poisson_ratio,
+        }) = graph.derive_isotropic_shear_modulus()
+        else {
+            panic!("expected incompatible measurement scopes");
+        };
+        assert_eq!(young_modulus.unit, "GPa");
+        assert_eq!(young_modulus.state, MaterialState::Solid);
+        assert_eq!(young_modulus.condition, None);
+        assert_eq!(poisson_ratio.unit, other.unit);
+        assert_eq!(poisson_ratio.state, other.state);
+        assert_eq!(poisson_ratio.condition, other.condition);
+    }
+}
+
+/// A conflicting input remains a diagnostic even when the other input is absent.
+#[test]
+fn shear_preserves_each_input_resolution() {
+    let mut graph = MaterialPropertyGraph::default();
+    for value in [r(10), r(20)] {
+        graph.push(assertion(
+            MaterialPropertyKind::YoungModulus,
+            PropertyValue::exact_scalar(value),
+            "GPa",
+            "young",
+        ));
+    }
+    assert_eq!(
+        graph.derive_isotropic_shear_modulus(),
+        Err(PhysicsError::UnresolvedElasticInputs {
+            young_modulus: PropertyResolutionStatus::Conflict,
+            poisson_ratio: PropertyResolutionStatus::Unknown,
+        })
+    );
+    graph.push(assertion(
+        MaterialPropertyKind::PoissonRatio,
+        PropertyValue::interval(r(0), r(1)).unwrap(),
+        "1",
+        "band",
+    ));
+    assert_eq!(
+        graph.derive_isotropic_shear_modulus(),
+        Err(PhysicsError::UnresolvedElasticInputs {
+            young_modulus: PropertyResolutionStatus::Conflict,
+            poisson_ratio: PropertyResolutionStatus::Interval,
+        })
+    );
+}
+
+/// A missing modulus is optional, but an unresolved order in the ratio must survive that absence.
+#[test]
+fn shear_separates_missing_data_from_an_undecided_ratio() {
+    let mut graph = MaterialPropertyGraph::default();
+    assert_eq!(graph.derive_isotropic_shear_modulus(), Ok(None));
+    let a = (Real::pi() * Real::e()).ln().unwrap();
+    let b = Real::pi().ln().unwrap() + Real::e().ln().unwrap();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::compare_reals(&a, &b, hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected undecided equality")
+    };
+    graph.push(assertion(
+        MaterialPropertyKind::PoissonRatio,
+        PropertyValue::exact_scalar(a),
+        "1",
+        "a",
+    ));
+    assert_eq!(graph.derive_isotropic_shear_modulus(), Ok(None));
+    graph.push(assertion(
+        MaterialPropertyKind::PoissonRatio,
+        PropertyValue::exact_scalar(b),
+        "1",
+        "b",
+    ));
+    assert_eq!(
+        graph.derive_isotropic_shear_modulus(),
+        Err(PhysicsError::UnresolvedElasticInputs {
+            young_modulus: PropertyResolutionStatus::Unknown,
+            poisson_ratio: PropertyResolutionStatus::Undecided { needed, stage },
+        })
+    );
+}
+
+/// Published metadata follows the numeric measurements even when unknown or proposed rows precede them.
+#[test]
+fn shear_preserves_the_scope_of_the_supporting_measurements() {
+    let mut graph = MaterialPropertyGraph::default();
+    graph.push(assertion(
+        MaterialPropertyKind::YoungModulus,
+        PropertyValue::external_proposal(r(5), ExternalReplacementStatus::Temporary),
+        "bar",
+        "fallback",
+    ));
+    graph.push(assertion(
+        MaterialPropertyKind::PoissonRatio,
+        PropertyValue::Unknown,
+        "percent",
+        "missing",
+    ));
+    for (kind, value, unit, name) in [
+        (MaterialPropertyKind::YoungModulus, r(20), " MPa ", "E"),
+        (MaterialPropertyKind::PoissonRatio, q(1, 4), " 1 ", "nu"),
+    ] {
+        let mut row = assertion(kind, PropertyValue::exact_scalar(value), unit, name);
+        row.state = MaterialState::Cured;
+        row.condition = Some("room temperature".into());
+        graph.push(row);
+    }
+    let derived = graph.derive_isotropic_shear_modulus().unwrap().unwrap();
+    assert_eq!(derived.value, r(8));
+    assert_eq!(
+        derived.scope,
+        MaterialPropertyScope {
+            unit: "MPa".into(),
+            state: MaterialState::Cured,
+            condition: Some("room temperature".into())
+        }
+    );
+    assert_eq!(
+        derived.sources,
+        vec![
+            source("fallback"),
+            source("E"),
+            source("missing"),
+            source("nu")
+        ]
+    );
 }

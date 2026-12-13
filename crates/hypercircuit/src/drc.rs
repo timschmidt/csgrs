@@ -4,7 +4,7 @@
 //! lossy policy conversion. It does not run DRC itself; callers choose the
 //! relevant `hyperdrc` checks and release profile.
 
-use crate::predicate::RealPredicateExt as _;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use csgrs::curve;
@@ -34,11 +34,11 @@ use hyperdrc::{
     ReadinessContext, ReadinessRunner, Severity, Violation, default_checks,
     native_testpoint_coverage, opinionated_prototype_profile,
 };
+use hyperlimit::{PredicateOutcome, Sign};
 use hyperphysics::{
-    MaterialPropertyGraph, MaterialPropertyKind, PropertyResolutionStatus, PropertyValue,
-    SourceSpec,
+    MaterialPropertyGraph, MaterialPropertyKind, MaterialPropertyScope, PropertyResolutionStatus,
+    PropertyValue, SourceSpec,
 };
-use hyperreal::RealSign;
 
 use crate::{
     BoardSide, Circuit, CircuitId, DesignForTestIntent, DesignIntent, DrillShape,
@@ -115,7 +115,7 @@ impl PcbMaterialPropertyLibrary {
 /// Why a HyperPhysics PCB material property could not be certified for HyperDRC.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PcbMaterialPropertyIssue {
-    /// No matching assertion was present.
+    /// No matching value was supplied, including explicit unknowns.
     Unknown,
     /// The property was retained only as an interval.
     Interval,
@@ -134,11 +134,11 @@ pub enum PcbMaterialPropertyIssue {
     Conflict,
     /// The only usable-looking value was an explicitly external proposal.
     ExternalProposal,
-    /// A matching assertion did not use the required dimensionless unit `1`.
+    /// The resolved numeric value uses a unit other than the dimensionless label `1`.
     NonDimensionlessUnit,
-    /// Relative permittivity was not certified strictly positive.
+    /// Relative permittivity was proved zero or negative.
     NonPositive,
-    /// Loss tangent was not certified nonnegative.
+    /// Loss tangent was proved negative.
     Negative,
 }
 
@@ -149,13 +149,15 @@ pub struct DrcDielectricMaterialEvidence {
     pub layer: String,
     /// Retained HyperPhysics material handle.
     pub material: String,
+    /// Unit and measurement conditions shared by both exact values for this layer.
+    pub scope: MaterialPropertyScope,
     /// Exact dimensionless relative permittivity.
     pub relative_permittivity: Real,
-    /// Sources contributing to relative-permittivity resolution.
+    /// All sources considered for relative permittivity, including unknowns and proposals.
     pub relative_permittivity_sources: Vec<SourceSpec>,
     /// Exact dimensionless dielectric loss tangent.
     pub loss_tangent: Real,
-    /// Sources contributing to loss-tangent resolution.
+    /// All sources considered for loss tangent, including unknowns and proposals.
     pub loss_tangent_sources: Vec<SourceSpec>,
 }
 
@@ -194,6 +196,34 @@ pub enum DrcHandoffOmission {
         material: String,
         property: PcbDielectricProperty,
         issue: PcbMaterialPropertyIssue,
+    },
+    /// The two dielectric properties for one layer were measured under different conditions or states.
+    IncompatibleDielectricMeasurements {
+        /// Stackup layer whose measurement pair was refused.
+        layer: String,
+        /// Material handle used for both queries.
+        material: String,
+        /// Published relative-permittivity measurement.
+        relative_permittivity: Box<MaterialPropertyScope>,
+        /// Published loss-tangent measurement.
+        loss_tangent: Box<MaterialPropertyScope>,
+    },
+    /// Individually valid layer measurements have different declared test conditions.
+    IncompatibleDielectricLayerConditions {
+        /// First layer and first differently conditioned layer, in stackup order.
+        /// Their full measurements are retained in the handoff's per-layer evidence.
+        layers: [String; 2],
+    },
+    /// A strict comparison could not establish one board-wide value for the reported materials.
+    UndecidedDielectricHomogeneity {
+        /// Quantity compared across the dielectric layers.
+        property: PcbDielectricProperty,
+        /// Material handles of the two measurements whose equality was undecided.
+        materials: [String; 2],
+        /// Refinement requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last stage reached by the comparison.
+        stage: hyperlimit::Escalation,
     },
     /// HyperDRC currently accepts one board-wide value, but resolved layers differ.
     HeterogeneousDielectricProperty {
@@ -1544,6 +1574,7 @@ fn authored_component(
     }
 }
 
+/// Sum layer thicknesses and resolve dielectric evidence only for a stackup with an impedance target.
 fn stackup_config(
     layout: &PcbLayout,
     materials: &PcbMaterialPropertyLibrary,
@@ -1610,19 +1641,31 @@ fn stackup_config(
     }
 }
 
+/// Board-wide scalars admitted for the impedance-controlled stackup.
 #[derive(Debug)]
 struct ResolvedDielectricProperties {
+    /// Sorted distinct material handles represented by the dielectric layers.
     materials: Vec<String>,
+    /// Exact positive value certified equal across the layers.
     relative_permittivity: Real,
+    /// Exact nonnegative value certified equal across the layers.
     loss_tangent: Real,
 }
 
+/// One resolved scalar before pairing permittivity and loss tangent.
 #[derive(Debug)]
 struct ResolvedPcbMaterialProperty {
+    /// Exact dimensionless scalar admitted by the sign guard for this property.
     value: Real,
+    /// Published measurement labels for cross-property comparison.
+    scope: MaterialPropertyScope,
+    /// All rows considered by Hyperphysics for this kind, in insertion order.
     sources: Vec<SourceSpec>,
 }
 
+/// Collect per-layer evidence, requiring a common measurement scope within each pair.
+/// Board-wide values require a complete set of layers at a common declared
+/// test condition and certified scalar agreement. States belong to each material.
 fn resolve_dielectric_properties(
     layout: &PcbLayout,
     materials: &PcbMaterialPropertyLibrary,
@@ -1641,6 +1684,7 @@ fn resolve_dielectric_properties(
     let mut material_handles = BTreeSet::new();
     let mut relative_permittivities = Vec::new();
     let mut loss_tangents = Vec::new();
+    let first_new_evidence = evidence.len();
     let mut complete = true;
 
     for layer in layout
@@ -1673,30 +1717,37 @@ fn resolve_dielectric_properties(
             continue;
         };
 
-        let relative_permittivity = resolve_dimensionless_property(
-            graph,
-            &layer.name,
-            material,
-            PcbDielectricProperty::RelativePermittivity,
-            true,
-            omissions,
-        );
-        let loss_tangent = resolve_dimensionless_property(
-            graph,
-            &layer.name,
-            material,
-            PcbDielectricProperty::LossTangent,
-            false,
-            omissions,
-        );
+        let mut resolve = |property| {
+            resolve_dimensionless_property(graph, property).map_err(|issue| {
+                omissions.push(DrcHandoffOmission::UnresolvedDielectricProperty {
+                    layer: layer.name.clone(),
+                    material: material.to_owned(),
+                    property,
+                    issue,
+                });
+            })
+        };
+        let relative_permittivity = resolve(PcbDielectricProperty::RelativePermittivity);
+        let loss_tangent = resolve(PcbDielectricProperty::LossTangent);
         match (relative_permittivity, loss_tangent) {
-            (Some(relative_permittivity), Some(loss_tangent)) => {
+            (Ok(relative_permittivity), Ok(loss_tangent)) => {
+                if relative_permittivity.scope != loss_tangent.scope {
+                    complete = false;
+                    omissions.push(DrcHandoffOmission::IncompatibleDielectricMeasurements {
+                        layer: layer.name.clone(),
+                        material: material.to_owned(),
+                        relative_permittivity: Box::new(relative_permittivity.scope),
+                        loss_tangent: Box::new(loss_tangent.scope),
+                    });
+                    continue;
+                }
                 relative_permittivities
                     .push((material.to_owned(), relative_permittivity.value.clone()));
                 loss_tangents.push((material.to_owned(), loss_tangent.value.clone()));
                 evidence.push(DrcDielectricMaterialEvidence {
                     layer: layer.name.clone(),
                     material: material.to_owned(),
+                    scope: relative_permittivity.scope,
                     relative_permittivity: relative_permittivity.value,
                     relative_permittivity_sources: relative_permittivity.sources,
                     loss_tangent: loss_tangent.value,
@@ -1707,6 +1758,16 @@ fn resolve_dielectric_properties(
         }
     }
 
+    if let Some((first, rest)) = evidence[first_new_evidence..].split_first()
+        && let Some(other) = rest
+            .iter()
+            .find(|other| first.scope.condition != other.scope.condition)
+    {
+        omissions.push(DrcHandoffOmission::IncompatibleDielectricLayerConditions {
+            layers: [first.layer.clone(), other.layer.clone()],
+        });
+        return None;
+    }
     let relative_permittivity = homogeneous_property(
         PcbDielectricProperty::RelativePermittivity,
         &relative_permittivities,
@@ -1727,30 +1788,12 @@ fn resolve_dielectric_properties(
     })
 }
 
+/// Select the numeric source's unit and strictly check the property's sign domain.
 fn resolve_dimensionless_property(
     graph: &MaterialPropertyGraph,
-    layer: &str,
-    material: &str,
     property: PcbDielectricProperty,
-    require_positive: bool,
-    omissions: &mut Vec<DrcHandoffOmission>,
-) -> Option<ResolvedPcbMaterialProperty> {
-    let kind = MaterialPropertyKind::Custom(property.key().to_owned());
-    if graph
-        .assertions()
-        .iter()
-        .filter(|assertion| assertion.kind == kind)
-        .any(|assertion| assertion.unit.trim() != "1")
-    {
-        omissions.push(DrcHandoffOmission::UnresolvedDielectricProperty {
-            layer: layer.to_owned(),
-            material: material.to_owned(),
-            property,
-            issue: PcbMaterialPropertyIssue::NonDimensionlessUnit,
-        });
-        return None;
-    }
-    let resolution = graph.resolve(&kind);
+) -> Result<ResolvedPcbMaterialProperty, PcbMaterialPropertyIssue> {
+    let resolution = graph.resolve(&MaterialPropertyKind::Custom(property.key().to_owned()));
     let issue = match resolution.status {
         PropertyResolutionStatus::ExactKnown => None,
         PropertyResolutionStatus::InvalidInterval => {
@@ -1770,60 +1813,75 @@ fn resolve_dimensionless_property(
         PropertyResolutionStatus::Unknown => Some(PcbMaterialPropertyIssue::Unknown),
     };
     if let Some(issue) = issue {
-        omissions.push(DrcHandoffOmission::UnresolvedDielectricProperty {
-            layer: layer.to_owned(),
-            material: material.to_owned(),
-            property,
-            issue,
-        });
-        return None;
+        return Err(issue);
     }
-    let Some(PropertyValue::ExactScalar(value)) = resolution.value else {
-        unreachable!("exact HyperPhysics property resolution must carry an exact scalar");
+    let (Some(PropertyValue::ExactScalar(value)), Some(scope)) =
+        (resolution.value, resolution.scope)
+    else {
+        unreachable!("exact Hyperphysics resolution supplies a scalar and its measurement scope")
     };
-    let sign = value.predicate_sign();
-    let valid = if require_positive {
-        sign == Some(RealSign::Positive)
-    } else {
-        matches!(sign, Some(RealSign::Positive | RealSign::Zero))
-    };
-    if !valid {
-        omissions.push(DrcHandoffOmission::UnresolvedDielectricProperty {
-            layer: layer.to_owned(),
-            material: material.to_owned(),
-            property,
-            issue: if require_positive {
-                PcbMaterialPropertyIssue::NonPositive
-            } else {
-                PcbMaterialPropertyIssue::Negative
-            },
-        });
-        return None;
+    if scope.unit != "1" {
+        return Err(PcbMaterialPropertyIssue::NonDimensionlessUnit);
     }
-    Some(ResolvedPcbMaterialProperty {
+    match hyperlimit::classify_real_sign(&value, crate::PREDICATE_POLICY) {
+        PredicateOutcome::Unknown { needed, stage } => {
+            return Err(PcbMaterialPropertyIssue::Undecided { needed, stage });
+        }
+        PredicateOutcome::Decided { value: sign, .. } => match (property, sign) {
+            (PcbDielectricProperty::RelativePermittivity, Sign::Negative | Sign::Zero) => {
+                return Err(PcbMaterialPropertyIssue::NonPositive);
+            }
+            (PcbDielectricProperty::LossTangent, Sign::Negative) => {
+                return Err(PcbMaterialPropertyIssue::Negative);
+            }
+            _ => {}
+        },
+    }
+    Ok(ResolvedPcbMaterialProperty {
         value: *value,
+        scope,
         sources: resolution.sources,
     })
 }
 
+/// Find a shared board value. A proved inequality with the first layer takes
+/// precedence over an earlier unresolved comparison. Refusals carry both handles.
 fn homogeneous_property(
     property: PcbDielectricProperty,
     values: &[(String, Real)],
     omissions: &mut Vec<DrcHandoffOmission>,
 ) -> Option<Real> {
-    let (_, first) = values.first()?;
-    if values
-        .iter()
-        .any(|(_, value)| value.predicate_eq(first) != Some(true))
-    {
-        omissions.push(DrcHandoffOmission::HeterogeneousDielectricProperty {
+    let ((first_material, first), rest) = values.split_first()?;
+    let mut undecided = None;
+    for (material, value) in rest {
+        match hyperlimit::compare_reals(value, first, crate::PREDICATE_POLICY) {
+            PredicateOutcome::Decided {
+                value: Ordering::Equal,
+                ..
+            } => {}
+            PredicateOutcome::Decided { .. } => {
+                omissions.push(DrcHandoffOmission::HeterogeneousDielectricProperty {
+                    property,
+                    materials: values
+                        .iter()
+                        .map(|(material, _)| material.clone())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                });
+                return None;
+            }
+            PredicateOutcome::Unknown { needed, stage } => {
+                undecided.get_or_insert((material, needed, stage));
+            }
+        }
+    }
+    if let Some((material, needed, stage)) = undecided {
+        omissions.push(DrcHandoffOmission::UndecidedDielectricHomogeneity {
             property,
-            materials: values
-                .iter()
-                .map(|(material, _)| material.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+            materials: [first_material.clone(), material.clone()],
+            needed,
+            stage,
         });
         return None;
     }
@@ -2102,6 +2160,188 @@ mod tests {
             violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
                 && violation.severity == Severity::Warning
         }));
+    }
+
+    /// Conflicting measurement conditions for Dk and Df cannot describe a single layer.
+    #[test]
+    fn dielectric_pair_requires_matching_measurement_conditions() {
+        let graph = material_graph(Real::from(4), Real::zero());
+        let mut mixed = MaterialPropertyGraph::default();
+        for mut row in graph.assertions().iter().cloned() {
+            if row.kind == MaterialPropertyKind::Custom(PCB_LOSS_TANGENT_PROPERTY.into()) {
+                row.condition = Some("different test frequency".into());
+            }
+            mixed.push(row);
+        }
+        let materials = PcbMaterialPropertyLibrary::default().with_material("core", mixed);
+        let mut omissions = Vec::new();
+        let mut evidence = Vec::new();
+        let stackup = stackup_config(
+            &controlled_layout(Some("core")),
+            &materials,
+            &mut omissions,
+            &mut evidence,
+        );
+        assert!(stackup.material_dielectric_constant.is_none());
+        assert!(stackup.material_loss_tangent.is_none());
+        assert!(evidence.is_empty());
+        let [
+            DrcHandoffOmission::IncompatibleDielectricMeasurements {
+                layer,
+                material,
+                relative_permittivity,
+                loss_tangent,
+            },
+        ] = omissions.as_slice()
+        else {
+            panic!("expected one incompatible measurement pair, got {omissions:?}");
+        };
+        assert_eq!(layer, "Core");
+        assert_eq!(material, "core");
+        assert_eq!(
+            relative_permittivity.condition.as_deref(),
+            Some("datasheet nominal test condition")
+        );
+        assert_eq!(
+            loss_tangent.condition.as_deref(),
+            Some("different test frequency")
+        );
+    }
+
+    /// An unused datasheet cell with a different unit cannot disqualify a resolved scalar.
+    #[test]
+    fn dielectric_units_come_from_the_resolved_measurement() {
+        let mut graph = material_graph(Real::from(4), Real::zero());
+        let mut missing = graph.assertions()[0].clone();
+        missing.value = PropertyValue::Unknown;
+        missing.unit = "unspecified".into();
+        graph.push(missing);
+        let materials = PcbMaterialPropertyLibrary::default().with_material("core", graph);
+        let mut omissions = Vec::new();
+        let mut evidence = Vec::new();
+        let stackup = stackup_config(
+            &controlled_layout(Some("core")),
+            &materials,
+            &mut omissions,
+            &mut evidence,
+        );
+        assert_eq!(stackup.material_dielectric_constant, Some(Real::from(4)));
+        assert!(omissions.is_empty());
+    }
+
+    /// A strict sign refusal for an exact loss tangent is a request for refinement.
+    #[test]
+    fn dielectric_sign_retains_the_native_refinement_receipt() {
+        let loss = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin()
+            + Real::new("1e-700".parse().unwrap());
+        let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+            hyperlimit::classify_real_sign(&loss, hyperlimit::PredicatePolicy::STRICT)
+        else {
+            panic!("expected unresolved sign")
+        };
+        let materials = PcbMaterialPropertyLibrary::default()
+            .with_material("core", material_graph(Real::from(4), loss));
+        let mut omissions = Vec::new();
+        let mut evidence = Vec::new();
+        let stackup = stackup_config(
+            &controlled_layout(Some("core")),
+            &materials,
+            &mut omissions,
+            &mut evidence,
+        );
+        assert!(stackup.material_loss_tangent.is_none());
+        assert_eq!(
+            omissions,
+            vec![DrcHandoffOmission::UnresolvedDielectricProperty {
+                layer: "Core".into(),
+                material: "core".into(),
+                property: PcbDielectricProperty::LossTangent,
+                issue: PcbMaterialPropertyIssue::Undecided { needed, stage }
+            }]
+        );
+    }
+
+    /// Different expression trees for one value are insufficient evidence of heterogeneity.
+    #[test]
+    fn dielectric_homogeneity_preserves_uncertainty() {
+        let left = (Real::e() * Real::pi()).ln().unwrap();
+        let right = Real::e().ln().unwrap() + Real::pi().ln().unwrap();
+        let PredicateOutcome::Unknown { needed, stage } =
+            hyperlimit::compare_reals(&right, &left, crate::PREDICATE_POLICY)
+        else {
+            panic!("expected unresolved logarithm identity");
+        };
+        let mut omissions = Vec::new();
+        let values = vec![("A".into(), left), ("B".into(), right)];
+        let property = PcbDielectricProperty::RelativePermittivity;
+        assert_eq!(
+            homogeneous_property(property, &values, &mut omissions),
+            None
+        );
+        assert_eq!(
+            omissions,
+            vec![DrcHandoffOmission::UndecidedDielectricHomogeneity {
+                property,
+                materials: ["A".into(), "B".into()],
+                needed,
+                stage,
+            }]
+        );
+        omissions.clear();
+        let mut values = values;
+        values.push(("C".into(), Real::from(4)));
+        assert_eq!(
+            homogeneous_property(property, &values, &mut omissions),
+            None
+        );
+        assert_eq!(
+            omissions,
+            vec![DrcHandoffOmission::HeterogeneousDielectricProperty {
+                property,
+                materials: vec!["A".into(), "B".into(), "C".into()],
+            }]
+        );
+    }
+
+    /// Equal numbers at different test frequencies do not establish one board-wide measurement.
+    #[test]
+    fn dielectric_board_values_require_compatible_layer_conditions() {
+        let mut layout = controlled_layout(Some("A"));
+        let mut layer = layout.stackup.layers[1].clone();
+        layer.name = "Core B".into();
+        layer.material = Some("B".into());
+        layout.stackup.layers.insert(2, layer);
+        let first = material_graph(Real::from(4), Real::zero());
+        let mut second = MaterialPropertyGraph::default();
+        for mut row in first.assertions().iter().cloned() {
+            row.condition = Some("different frequency".into());
+            second.push(row);
+        }
+        let library = PcbMaterialPropertyLibrary::default()
+            .with_material("A", first)
+            .with_material("B", second);
+        let mut omissions = Vec::new();
+        let mut evidence = Vec::new();
+        let stackup = stackup_config(&layout, &library, &mut omissions, &mut evidence);
+        assert!(stackup.material_dielectric_constant.is_none());
+        assert!(stackup.material_loss_tangent.is_none());
+        assert_eq!(evidence.len(), 2);
+        assert_eq!(
+            evidence[0].scope.condition.as_deref(),
+            Some("datasheet nominal test condition")
+        );
+        assert_eq!(
+            evidence[1].scope.condition.as_deref(),
+            Some("different frequency")
+        );
+        assert_eq!(
+            omissions,
+            vec![DrcHandoffOmission::IncompatibleDielectricLayerConditions {
+                layers: ["Core".into(), "Core B".into()]
+            }]
+        );
     }
 
     /// A datasheet band excluding the nominal permittivity blocks the stackup handoff.

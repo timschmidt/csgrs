@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Dielectric evidence includes the measurement scope. Handle per-layer and
+  board-wide condition mismatches and undecided board-wide comparisons in
+  `DrcHandoffOmission`. A sign refusal now retains its strict predicate receipt.
+
 - PCB material handoff reports expose malformed intervals, incompatible assertion
   scopes and undecided strict comparisons through `PcbMaterialPropertyIssue`.
   A dielectric scalar excluded by a numeric source band blocks the handoff.

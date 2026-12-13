@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Measurement scope for elastic and dielectric properties (2026-12-13)
+
+`ResolvedPropertyReport::scope` accompanies every published value. It records
+the trimmed unit, material state and source condition. An external proposal
+carries its own scope. Source lists continue to include every considered row.
+
+`derive_isotropic_shear_modulus` accepts exact inputs measured in the same state
+and condition, with Poisson ratio expressed as a fraction in unit `1`. The
+reported shear modulus inherits the unit of Young's modulus. Convert percentage
+data to an exact fraction before supplying it. Handle
+`PhysicsError::IncompatibleElasticScope` for incompatible exact measurements
+and `UnresolvedElasticInputs` for an input conflict, interval, external proposal,
+invalid enclosure, incompatible rows or undecided comparison. The latter carries
+the status of each input. A missing input alone still yields `Ok(None)`.
+
+For controlled-impedance boards, each dielectric layer's permittivity and
+loss tangent must share a measurement scope. The board-wide pair requires a
+common declared test condition across layers. Per-layer evidence records its
+scope. Handle `IncompatibleDielectricMeasurements`,
+`IncompatibleDielectricLayerConditions` and `UndecidedDielectricHomogeneity` in
+matches on `DrcHandoffOmission`. An unresolved sign now carries the refinement
+request in `PcbMaterialPropertyIssue::Undecided`. A definite sign violation
+retains its existing diagnostic.
+
 ## Material property interval resolution (2026-12-13)
 
 Handle `InvalidInterval`, `IncompatibleScope` and `Undecided { needed, stage }`

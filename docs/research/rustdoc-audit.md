@@ -59133,12 +59133,82 @@ formatting and the 19 audit-script tests passed. Both crates built private
 HTML with all features and warnings denied. The expanded property test harness
 retained the authored descriptions on both generated property functions.
 
+## Measurement scope in shear and PCB dielectric reports (2026-12-13)
+
+On `4893f5aba`, the isotropic shear derivation combined exact constants
+from different material states and returned `Ok(None)` for a conflicting
+modulus paired with an absent ratio. Reviewed cross-property resolution in
+`crates/hyperphysics/src/property.rs`, the public errors in
+`crates/hyperphysics/src/error.rs` and the scope re-export in
+`crates/hyperphysics/src/lib.rs` under P6 and P30. Published values retain
+the supplying numeric or proposal scope. Shear retains the Young's modulus
+unit, checks both states and conditions, and requires an unscaled Poisson
+ratio. The source declares the pressure dimension of Young's modulus. These
+string labels have no dimensional conversion or test-condition algebra.
+
+The regressions in `crates/hyperphysics/tests/property.rs` cover state,
+condition, ratio unit, a prefixed pressure unit surrounded by whitespace,
+missing inputs, a conflict paired with an interval, and strict comparison
+refusal paired with absence. The independently expected shear value for
+20 MPa and a ratio of 1/4 is 8 MPa. Unknowns and proposals can precede
+the numeric rows without supplying the result scope. Source lists enumerate
+every row considered in the original order for each input.
+
+Four failing controls in `crates/hypercircuit/src/drc.rs` reproduced mixed
+test frequencies within one layer, a nonnumeric row vetoing an exact input,
+an unresolved sign reported as negative and an unresolved identity reported
+as heterogeneity. A fifth control exposed aggregation of identical scalar
+values from layers measured at different frequencies. The handoff now keeps
+valid per-layer evidence when board-wide conditions differ. A proved scalar
+difference and an undecided comparison have distinct omissions. The latter
+names both compared materials and retains the native refinement request and
+stage. This review covers dielectric resolution and the stackup handoff.
+
+All-feature private Rustdoc JSON for the property module contains attached
+prose on all 99 declarations and its authored trait implementation member.
+The error module has prose on all 70 declarations and both authored trait
+members. The modules also emit 44 and three derived trait members,
+respectively, without separately attached prose. All 133 native all-feature
+Hyperphysics tests passed. The 20 property tests also passed with default
+features on native and with all features on WASI Preview 1, where the listed
+test names matched the native executable.
+
+All 58 Hypercircuit library tests, five project-manifest tests and the
+controlled-impedance release workflow test passed with all features. Both
+crates built private HTML with warnings denied. Clippy passed for all
+Hyperphysics targets and the Hypercircuit library and five reviewed examples.
+Workspace formatting and the 19 audit-script tests passed.
+
+## Circuit operating-point and transient examples (2026-12-13)
+
+Reviewed every authored item in the following five example targets. Checked
+the solve and report consumers against the originating methods, including
+the DC promotion guard in `crates/hypercircuit/src/ac.rs`, the Newton
+report in `crates/hypercircuit/src/mosfet.rs`, and accepted endpoint series,
+sine evaluation and diode step evidence in `crates/hypercircuit/src/simulation.rs`.
+These library references cover the named paths within each implementation.
+
+| Example | Fixture and evidence |
+| --- | --- |
+| `crates/hypercircuit/examples/mosfet_dc.rs` | The 5 V supply, 2 V gate bias and one-ohm load yield a drain voltage of 9/2 and drain current of 1/2. The square-law report classifies saturation and reports exact-zero DC replay. |
+| `crates/hypercircuit/examples/nonlinear_ac.rs` | A converged DC report with accepted replay feeds small-signal AC. The real drain response is −1 with zero imaginary part at 1 and 1000 rad/s. Both AC solves accept replay. |
+| `crates/hypercircuit/examples/analytic_sources.rs` | A fixed-step Gear BDF1 run prints the voltage across a grounded unit load driven by a half-unit-delayed sine. The waveform lookup reads the accepted endpoints. |
+| `crates/hypercircuit/examples/transient_run.rs` | A trapezoidal run with step doubling drives a unit capacitor with a ramp followed by constant current. The example prints status, accepted and attempted step counts, current and voltage. |
+| `crates/hypercircuit/examples/diode_transient.rs` | Each accepted fixed step appends an endpoint sample and Newton evidence. Lossy decimal formatting of voltage and Kirchhoff residual happens after replay. The example prints both tolerance acceptance and exact-zero status. |
+
+All five examples ran natively. The delayed sine produced eight quarter-step
+samples through time 2. The ramp-and-hold run completed in three accepted
+steps and ended at voltage 4. The diode replay accepted all four endpoints.
+Only its first endpoint reported an exact-zero residual. All five example
+targets built private HTML with warnings denied. Their private Rustdoc JSON
+contains attached prose on all 20 emitted named items. The scope inventory
+references 2,830 of 3,211 tracked Rust paths, including partial reviews.
+
 ## Next work
 
-Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review cross-property state, condition and unit compatibility for the shear
-derivation and dielectric handoff. Trace missing versus inconclusive derivation
-inputs, qualification of contributing sources, and the sign and homogeneity
-receipts in the circuit consumer. Inspect the cure
+Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source
+locator. Consider how a standalone result can distinguish a contributing
+measurement from another considered source. Inspect the cure
 decision's retained margin and comparison receipt when layer ordering declines.
 
 Trace comparisons whose surviving rational log weights are fractional, and

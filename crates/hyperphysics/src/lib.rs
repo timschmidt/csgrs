@@ -67,6 +67,8 @@ pub use photochemistry::{
     PhotochemicalPolicy, ReactionDiffusionState, ReactionDiffusionTransport,
     VatPhotopolymerWorkingCurve, WorkingCurveReport,
 };
+/// Measurement unit, state and condition attached to a resolved material value.
+pub use property::MaterialPropertyScope;
 pub use property::{
     ElasticDerivationReport, ExternalReplacementStatus, MaterialAssertion, MaterialPropertyGraph,
     MaterialPropertyKind, MaterialState, PhysicalPort, PhysicsCertificationReport,

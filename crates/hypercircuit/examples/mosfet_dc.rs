@@ -1,3 +1,7 @@
+//! Solve a common-source NMOS bias point with a one-ohm drain load,
+//! five-volt supply and two-volt gate drive. The replay report supplies
+//! the device region, drain current and exact-zero residual flag.
+
 use std::collections::BTreeMap;
 
 use hypercircuit::{
@@ -6,6 +10,7 @@ use hypercircuit::{
     MosfetPolarity, Net, NetId, PinBinding, PinElectricalKind, PinRef, Real, TransientPolicy,
 };
 
+/// Declare a required passive terminal for the fixed, valid pin names in this circuit.
 fn pin(name: &str) -> DevicePin {
     DevicePin {
         pin: PinRef::new(name).unwrap(),
@@ -14,6 +19,7 @@ fn pin(name: &str) -> DevicePin {
     }
 }
 
+/// Attribute an exact device parameter and unit to the example netlist.
 fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -23,6 +29,9 @@ fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Bind the ideal sources, resistor and three-terminal transistor, solve with the
+/// default Newton policy and print the retained drain voltage and device replay.
+/// The fixture has one MOSFET and a non-ground drain. Solver errors propagate.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("VDD").unwrap();

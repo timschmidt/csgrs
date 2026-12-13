@@ -1,3 +1,7 @@
+//! Trace the response of a parallel capacitor and Shockley diode behind a one-ohm resistor.
+//! Display accepted endpoint voltages and Kirchhoff current residuals as lossy decimal
+//! values alongside the original replay decisions.
+
 use std::collections::BTreeMap;
 
 use hypercircuit::{
@@ -7,6 +11,7 @@ use hypercircuit::{
     SourceWaveform, TransientAdaptation, TransientPolicy, TransientRunPolicy,
 };
 
+/// Record an exact circuit parameter with its unit and diode-example provenance.
 fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -16,6 +21,7 @@ fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Declare the required passive positive and negative terminals used by the two-pin models.
 fn pins() -> Vec<DevicePin> {
     ["+", "-"]
         .into_iter()
@@ -27,6 +33,7 @@ fn pins() -> Vec<DevicePin> {
         .collect()
 }
 
+/// Attach the required positive and negative pins to the supplied nets in that order.
 fn instance(id: &str, model: DeviceModelId, pos: NetId, neg: NetId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -47,6 +54,8 @@ fn instance(id: &str, model: DeviceModelId, pos: NetId, neg: NetId) -> CircuitIn
     }
 }
 
+/// Connect a unit step at time one through a resistor to a grounded capacitor and diode.
+/// The diode uses saturation current 1/10 and thermal voltage 1/2.
 fn circuit() -> Circuit {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("SUPPLY").unwrap();
@@ -121,6 +130,9 @@ fn circuit() -> Circuit {
     })
 }
 
+/// Request four half-unit trapezoidal steps with at most 32 Newton iterations each.
+/// Print the paired endpoint and nonlinear evidence from the returned run.
+/// This fixed demonstration unwraps solve, lookup and display conversion results.
 fn main() {
     let half = (Real::one() / Real::from(2)).unwrap();
     let tolerance = (Real::one() / Real::from(100_000_000)).unwrap();

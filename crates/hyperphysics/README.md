@@ -115,8 +115,9 @@ boundaries.
 - `MaterialPropertyGraph::{push, assertions, resolve}` retains competing
   `MaterialAssertion` values and reports agreement, conflict, unknowns, and
   external replacement status.
-- `derive_isotropic_shear_modulus` derives supported elastic facts with source
-  and equation evidence.
+- `derive_isotropic_shear_modulus` combines exact Young's modulus and
+  dimensionless Poisson ratio measured at the same state and condition. The
+  report carries the modulus unit, source list and isotropic assumption.
 - `PhysicalPort` and `PhysicsCertificationReport` define explicit material and
   multiphysics handoff boundaries.
 

@@ -10,6 +10,10 @@
 
 ### Breaking
 
+- Resolved values and derived shear moduli carry their material measurement scope.
+  Exhaustive error matches must handle `UnresolvedElasticInputs` and
+  `IncompatibleElasticScope`. A missing elastic input can still yield `Ok(None)`.
+
 - Material resolution intersects comparable closed enclosures and checks exact
   assertions against each band. Handle `InvalidInterval`, `IncompatibleScope`
   and `Undecided { needed, stage }` in resolution reports. Interval construction

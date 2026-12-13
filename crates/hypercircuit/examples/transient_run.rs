@@ -1,3 +1,6 @@
+//! Charge a one-farad capacitor with a piecewise-linear current ramp.
+//! Report the adaptive run status and the voltage and source current at accepted endpoints.
+
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitInstance, CircuitInstanceId, CircuitParameter,
     ComponentId, DeviceModel, DeviceModelId, DeviceModelKind, DevicePin, MnaUnknown, Net, NetId,
@@ -5,6 +8,7 @@ use hypercircuit::{
     SourceWaveformPoint, TransientAdaptation, TransientPolicy, TransientRunPolicy,
 };
 
+/// Declare the required passive positive and negative terminals used by the two-pin models.
 fn pins() -> Vec<DevicePin> {
     ["+", "-"]
         .into_iter()
@@ -16,6 +20,7 @@ fn pins() -> Vec<DevicePin> {
         .collect()
 }
 
+/// Record the exact value, unit and example provenance for the capacitor model.
 fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -25,6 +30,9 @@ fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Ramp current from zero to two over two time units, then hold it for one unit.
+/// Trapezoidal step doubling uses absolute tolerance 1/10 and at most 1000
+/// accepted steps. The printed status distinguishes completion from a bounded prefix.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ground = NetId::new("GND").unwrap();
     let output = NetId::new("OUT").unwrap();
