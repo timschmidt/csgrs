@@ -1143,7 +1143,7 @@ fn main() {
         "mass",
         "mass properties (Hypermesh, cached)",
         "triangle count",
-        "Mass properties of a native Hypermesh mesh: convert fresh native buffers back to physics triangles and integrate. The thread-local report cache retains up to eight pairs of position and triangle buffers with their density and report.",
+        "Mass properties of a native Hypermesh mesh: validate native indices and integrate one oriented facet at a time on a cache miss. The thread-local report cache retains up to eight pairs of position and triangle buffers with their density and report.",
     );
     for kind in ["integer lattice", "rational (i/k)"] {
         atlas.sweep(

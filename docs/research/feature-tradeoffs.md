@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperphysics streaming native mass integration (13 December 2026)
+
+Retain one-facet-at-a-time integration on a native mass cache miss. An
+index-only pass preserves the existing invalid-input precedence. The
+oriented facet list and native mesh share one moment accumulator. Recheck
+the extra index traversal if the native carrier gains reusable index facts.
+
+Compared release builds against `6aaa96621` using the Hyperphysics
+`perf_atlas` example with `--quick --resources --filter 'mass properties
+(Hypermesh, cached)'`. Both builds completed 21 matching points on Linux
+x86-64. At 23,232 triangles the integer-lattice case's measured peak
+heap growth fell from 14,163,064 to 7,288 bytes. The rational case at that
+size fell from 14,158,608 to 2,832 bytes. Retained heap deltas and reported
+output shapes agreed on every completed point. Both builds hit the
+single-call ceiling on the 49,152-triangle integer case. These are
+operation-local heap deltas with source geometry already prepared.
+The release example binaries were 5,046,384 and 5,059,136 bytes respectively.
+They are development artifacts. Shipped binary size and repeatable timing
+differences were outside this measurement.
+
 ### Hyperbrep grouped face partition records (13 December 2026)
 
 Retain the shared edit record for each closed loop and boundary bridge cycle.

@@ -300,10 +300,16 @@ impl ClosedTriangleMesh3 {
     /// Emit three position rows per facet in traversal order and run the
     /// strict Hypermesh polygon-soup conversion before returning the mesh.
     /// Shared coordinate values can occupy separate rows. Storage grows
-    /// linearly with the facet count. Native conversion errors propagate.
+    /// linearly with the facet count. The expanded row count must fit the native
+    /// vertex ID space. An addressable staging table refused by the allocator
+    /// returns a native reservation error identifying the table and its cause.
+    /// Scalar clones and conversion into shared mesh storage can still allocate
+    /// infallibly. Native polygon-soup validation errors propagate.
     pub fn to_hypermesh_exact(&self) -> hypermesh::HypermeshResult<hypermesh::TriangleMesh> {
-        let mut positions = Vec::with_capacity(self.triangles.len() * 3);
-        let mut triangles = Vec::with_capacity(self.triangles.len());
+        let count = self.triangle_count();
+        let mut positions =
+            hypermesh::error::reserved(native_position_count(count)?, "physics facet positions")?;
+        let mut triangles = hypermesh::error::reserved(count, "physics facet triangles")?;
         for triangle in &self.triangles {
             let base = positions.len();
             for vertex in triangle.vertices() {
@@ -319,6 +325,22 @@ impl ClosedTriangleMesh3 {
         hypermesh::polygon_soup(&crate::STRICT_MESH_CONTEXT, &[mesh.as_ref()])?;
         Ok(mesh)
     }
+}
+
+/// Count three native rows per facet and check their last zero-based source
+/// vertex ID before allocating. A zero count requests an empty position table.
+fn native_position_count(facets: usize) -> hypermesh::HypermeshResult<usize> {
+    let rows = facets
+        .checked_mul(3)
+        .ok_or(hypermesh::HypermeshError::CapacityOverflow {
+            operation: "physics facet positions",
+        })?;
+    u32::try_from(rows.saturating_sub(1)).map_err(|_| {
+        hypermesh::HypermeshError::CapacityOverflow {
+            operation: "source triangle vertex ID",
+        }
+    })?;
+    Ok(rows)
 }
 
 impl AxisAlignedBox3 {
@@ -660,4 +682,34 @@ fn decide<T>(outcome: PredicateOutcome<T>) -> PhysicsResult<T> {
 /// Copy Cartesian coordinates into the predicate kernel without changing scalar values.
 fn point3_from_vector(vector: &Vector3) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(vector[0].clone(), vector[1].clone(), vector[2].clone())
+}
+
+#[cfg(test)]
+/// Exercise the address-space and native index limits without constructing oversized meshes.
+mod tests {
+    use super::native_position_count;
+    use hypermesh::HypermeshError;
+
+    /// Count empty input and the last complete facet addressable on this platform.
+    #[test]
+    fn expanded_positions_fit_native_indices_and_platform_counts() {
+        assert_eq!(native_position_count(0), Ok(0));
+        let last = u32::MAX as usize / 3;
+        assert_eq!(native_position_count(last), Ok(last * 3));
+        let operation = if usize::BITS > 32 {
+            "source triangle vertex ID"
+        } else {
+            "physics facet positions"
+        };
+        assert_eq!(
+            native_position_count(last + 1),
+            Err(HypermeshError::CapacityOverflow { operation })
+        );
+        assert_eq!(
+            native_position_count(usize::MAX),
+            Err(HypermeshError::CapacityOverflow {
+                operation: "physics facet positions"
+            })
+        );
+    }
 }

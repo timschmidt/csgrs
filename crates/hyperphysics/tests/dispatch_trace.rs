@@ -1,13 +1,18 @@
+//! Observe scalar decisions for one triangle point query and one velocity-first Euler step.
+//! The trace covers the operations inside the recording scope.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hyperphysics::{
     ForceAccumulator3, ForceContribution3, Real, StepReplayReport3, Triangle3, Vector3,
 };
 
+/// Build integer-valued Cartesian inputs for geometry and mechanics.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([Real::from(x), Real::from(y), Real::from(z)])
 }
 
+/// Require recorded sign or zero queries with no approximation or unknown-fact events.
 #[test]
 fn exact_query_and_step_paths_do_not_request_approximation() {
     hyperreal::dispatch_trace::reset();

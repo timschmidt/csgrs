@@ -59035,9 +59035,66 @@ features, the minimal CSGRS library and solid-expression test, and the fuzz
 target under its own manifest. All 19 audit-script tests passed. The ledger
 references 2,818 of 3,209 tracked Rust paths, including partial reviews.
 
+## Physical facet conversion and native mass integration (2026-12-13)
+
+On `6aaa96621`, refusing the 1,728-byte position reservation for four
+unit-tetrahedron faces aborted the conversion process. The per-thread
+injector reproduced a second abort on a native mass cache miss, at the
+same-sized allocation for an intermediate table of physics facets. After
+removing that table, a separate refusal demonstrated that the first cache
+insertion could still abort a completed integration (P5, P6).
+
+Reviewed the handoff in `crates/hyperphysics/src/shape.rs` against native
+source-index validation. The expanded count and final vertex ID are
+checked before reservation. The shared reservation in
+`crates/hypermesh/src/error.rs` classifies an unaddressable inline byte
+count and retains the allocator cause for addressable requests. Refusing
+either output table identifies the affected table. A retry preserves every
+corner, oriented index and the signed volume. The native shared-buffer
+conversion and scalar clones can still allocate infallibly.
+
+In `crates/hyperphysics/src/mass.rs`, a native cache miss checks all indices
+before density or moment arithmetic, then reads one facet at a time.
+Direct and native integration share the moment accumulator. Refusal to
+grow the optional cache returns the completed report. Two successive
+refusals and a later successful insertion and hit use the same native
+buffers and density. The test runs in its own executable so the cache is
+initially empty on single-threaded WASI as well as native targets.
+
+Reviewed `crates/hyperphysics/tests/mass_properties.rs`,
+`crates/hyperphysics/tests/support/tetrahedron.rs` and
+`crates/hyperphysics/tests/mass_cache.rs` against the shared one-shot
+allocator. The tests cover count boundaries without allocating huge meshes,
+a malformed final index paired with invalid density, and equality of the
+complete integration report. Reviewed `crates/hyperphysics/tests/dispatch_trace.rs`
+and documented the scope of its triangle and Euler fixture. On a fresh
+native process, every recorded dispatch row and correlation counter for
+the mass miss and hit matched the base revision. The miss recorded 634
+events and the hit zero. Absolute rational cache counts can differ when
+other tests run in the same process. The maintained assertions cover
+the volume and density sign route, predicate and linear-algebra counts,
+approximation count and the zero-work hit.
+
+All 122 all-feature Hyperphysics tests, ten default-feature mass and cache
+tests, three CSGRS modeling mass fixtures and the Hypermesh buffer-growth
+unit test passed. The physics invariant fuzz target replayed eight fixed inputs
+across its 64 coordinate pairs. In all-feature WASI Preview 1 guests all 22 library,
+dispatch, mass and cache cases passed with matching native inventories.
+Private all-feature Rustdoc built for both crates with warnings denied.
+All 146 named declarations from shape and mass had attached prose in the
+physics JSON inventory. Its 64 derived members had no separate prose.
+Workspace formatting, the 19 audit-script tests, all-target Hyperphysics
+Clippy and Hypermesh library Clippy passed.
+
+The release example and base comparison used separate target directories.
+The feature tradeoff ledger records the measured heap deltas on the 21
+matching completed resource cases. The updated atlas description in
+`crates/hyperphysics/examples/perf_atlas.rs` covers the streaming cache-miss
+path. The tracked scope inventory now references 2,821 of 3,211 Rust paths,
+including partial reviews.
+
 ## Next work
 
-Check reservation failures when physics facets are expanded to native mesh position rows.
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Audit source
 units and state selection in the property graph, interval construction and
 resolution of directly populated or conflicting intervals. Inspect the cure

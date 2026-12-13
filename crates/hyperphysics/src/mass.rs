@@ -1,13 +1,14 @@
 //! Exact uniform-density mass-property reports.
 
 use std::array::from_fn;
+use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use hyperlattice::{Point3, Vector3};
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
-use crate::{ClosedTriangleMesh3, ExactMaterial, PhysicsError, PhysicsResult};
+use crate::{ClosedTriangleMesh3, ExactMaterial, PhysicsError, PhysicsResult, Triangle3};
 
 /// One successful native-mesh integration. Owning both buffers prevents address
 /// reuse while the report is available for lookup on this thread.
@@ -146,14 +147,25 @@ impl ClosedTriangleMesh3 {
         &self,
         density: Real,
     ) -> PhysicsResult<MassPropertyReport3> {
+        Self::integrate_facets(self.triangles().iter(), density)
+    }
+
+    /// Accumulate the moments of a nonempty, index-validated facet sequence in
+    /// traversal order. Facets may be borrowed from the physics carrier or
+    /// produced one at a time from immutable native position and index buffers.
+    fn integrate_facets<T: Borrow<Triangle3>>(
+        facets: impl ExactSizeIterator<Item = T>,
+        density: Real,
+    ) -> PhysicsResult<MassPropertyReport3> {
+        let triangle_count = facets.len();
         crate::material::require_positive_density(&density)?;
 
         let mut signed_volume_numerator = Real::zero();
         let mut first_moment_numerator = Vector3::zero();
         let mut second_moment_numerators: [[Real; 3]; 3] = from_fn(|_| from_fn(|_| Real::zero()));
 
-        for triangle in self.triangles() {
-            let [a, b, c] = triangle.vertices();
+        for triangle in facets {
+            let [a, b, c] = triangle.borrow().vertices();
             let det = determinant3(a, b, c);
             signed_volume_numerator =
                 Real::signed_product_sum([true, true], [[&signed_volume_numerator], [&det]]);
@@ -243,7 +255,7 @@ impl ClosedTriangleMesh3 {
             inertia_about_center_of_mass,
             certificate: MassPropertyCertificate3 {
                 construction: hypermesh::ConstructionEvidence::UNTRACKED,
-                triangle_count: self.triangle_count(),
+                triangle_count,
                 signed_volume_sign: sign_certificate,
                 orientation_was_negative,
             },
@@ -265,11 +277,15 @@ impl ClosedTriangleMesh3 {
 /// Repeated queries against clones of the same immutable position and triangle
 /// buffers and a structurally equal density reuse the report on the same
 /// thread. Each entry retains strong references to both buffers. The cache
-/// evicts the oldest insertion after eight entries per thread. Its retained
+/// evicts the oldest insertion after eight entries per thread. A refused cache
+/// table growth skips insertion and returns the completed report. Its retained
 /// byte size depends on the meshes and their exact scalar graphs.
 ///
-/// On a miss this checks each referenced index, copies oriented facets, rejects
-/// an empty mesh, then applies [`ClosedTriangleMesh3::uniform_density_mass_properties`].
+/// On a miss, empty input and invalid indices are rejected before density
+/// admission or moment arithmetic. The integration reads one oriented facet
+/// at a time from the immutable buffers and accumulates the same moments as
+/// [`ClosedTriangleMesh3::uniform_density_mass_properties`]. Scalar arithmetic,
+/// cloning and report retention can still allocate.
 /// The caller supplies closure and winding. Failures do not populate the cache.
 pub fn triangle_mesh_uniform_density_mass_properties(
     mesh: &hypermesh::TriangleMesh,
@@ -299,33 +315,29 @@ fn cached_triangle_mesh_integrals(
         return Ok(report);
     }
 
-    let triangles = mesh
-        .triangles
-        .iter()
-        .map(|triangle| {
-            let [a, b, c] = triangle.indices();
-            let [Some(a), Some(b), Some(c)] = [
-                mesh.positions.get(a),
-                mesh.positions.get(b),
-                mesh.positions.get(c),
-            ] else {
-                return Err(PhysicsError::TriangleIndexOutOfBounds);
-            };
-            Ok(crate::Triangle3::new([
-                a.to_vector(),
-                b.to_vector(),
-                c.to_vector(),
-            ]))
-        })
-        .collect::<PhysicsResult<Vec<_>>>()?;
-    let report =
-        ClosedTriangleMesh3::new(triangles)?.uniform_density_mass_properties(density.clone())?;
+    if mesh.triangles.is_empty() {
+        return Err(PhysicsError::EmptyTriangleMesh);
+    }
+    for &triangle in mesh.triangles.iter() {
+        mesh.triangle_points(triangle)
+            .map_err(|_| PhysicsError::TriangleIndexOutOfBounds)?;
+    }
+    let facets = mesh.triangles.iter().map(|triangle| {
+        Triangle3::new(
+            triangle
+                .indices()
+                .map(|index| mesh.positions[index].to_vector()),
+        )
+    });
+    let report = ClosedTriangleMesh3::integrate_facets(facets, density.clone())?;
 
     TRIANGLE_MESH_MASS_PROPERTIES.with_borrow_mut(|entries| {
         /// Maximum retained mesh/density combinations on the current thread.
         const CAPACITY: usize = 8;
         if entries.len() == CAPACITY {
             entries.remove(0);
+        } else if entries.try_reserve(1).is_err() {
+            return;
         }
         entries.push(CachedTriangleMeshMassProperties {
             positions: Arc::clone(&mesh.positions),

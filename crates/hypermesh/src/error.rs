@@ -65,9 +65,12 @@ pub(crate) fn reserve_exact<T>(
         .map_err(|source| reservation_error(values, additional, operation, source))
 }
 
-/// Start an empty vector with room for the counted rows. Nested allocations
-/// owned by individual rows are outside this reservation.
-pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshResult<Vec<T>> {
+/// Start an empty vector with space for `count` mesh rows. An unaddressable
+/// inline byte count returns [`HypermeshError::CapacityOverflow`]. An allocator
+/// refusal returns [`HypermeshError::ReservationFailed`] with the supplied
+/// operation label and original cause. Nested allocations owned by individual
+/// rows are outside this reservation.
+pub fn reserved<T>(count: usize, operation: &'static str) -> HypermeshResult<Vec<T>> {
     let mut values = Vec::new();
     reserve_exact(&mut values, count, operation)?;
     Ok(values)
