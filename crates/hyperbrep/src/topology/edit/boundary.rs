@@ -3,6 +3,12 @@
 use crate::topology::*;
 
 impl ArenaModel {
+    /// Prove complete parameter coverage on the outer or hole wires, then
+    /// validate the spatial image against the actual face carrier. Line
+    /// overlaps carry paired ranges. Supported circular and polynomial-branch
+    /// overlaps retain their native span proofs. A gap, incomplete overlap
+    /// evidence or inapplicable chart yields no proof. Failed strict
+    /// comparisons and image validation errors propagate.
     pub(in crate::topology) fn retained_surface_trace_on_boundary(
         &self,
         face_id: FaceId,

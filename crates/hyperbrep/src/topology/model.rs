@@ -6,6 +6,33 @@
 
 use crate::topology::*;
 
+/// Identity shared by a builder and its typed keys. Publication binds those keys
+/// to the same immutable allocation used by model-reference equality.
+#[derive(Debug, Default)]
+pub(crate) struct ConstructionScope {
+    /// A weak reference keeps the allocation identity unique while a key exists.
+    /// The geometry and its caches drop with the last owning model.
+    published: OnceLock<std::sync::Weak<ModelData>>,
+}
+
+impl ConstructionScope {
+    /// Bind the scope after validation. Finishing consumes the only builder
+    /// that can publish to this scope.
+    pub(crate) fn publish(&self, model: &ArenaModel) {
+        self.published
+            .set(Arc::downgrade(&model.data))
+            .expect("a consumed builder publishes its revision once");
+    }
+
+    /// Check the live model against the published allocation. Before a
+    /// successful finish, keys from this scope resolve only inside the builder.
+    pub(crate) fn owns(&self, model: &ArenaModel) -> bool {
+        self.published
+            .get()
+            .is_some_and(|published| std::ptr::eq(published.as_ptr(), Arc::as_ptr(&model.data)))
+    }
+}
+
 impl ArenaModel {
     /// Test shared immutable arena ownership by allocation identity.
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
@@ -247,5 +274,29 @@ impl ArenaModel {
             Direction::Forward => (edge.start, edge.end),
             Direction::Reversed => (edge.end, edge.start),
         }
+    }
+}
+
+#[cfg(test)]
+mod construction_scope_tests {
+    //! Lifetime of the allocation identity retained by builder keys.
+
+    use super::*;
+
+    /// Dropping the last owning snapshot releases the model data even while
+    /// the key scope survives and is checked against an independent arena.
+    #[test]
+    fn published_scope_does_not_keep_the_geometry_alive() {
+        let scope = ConstructionScope::default();
+        let arena = ArenaModelBuilder::new().finish().unwrap();
+        assert!(!scope.owns(&arena));
+        scope.publish(&arena);
+        let alias = arena.clone();
+        drop(arena);
+        assert!(scope.owns(&alias));
+        drop(alias);
+        assert!(scope.published.get().unwrap().upgrade().is_none());
+        let other = ArenaModelBuilder::new().finish().unwrap();
+        assert!(!scope.owns(&other));
     }
 }

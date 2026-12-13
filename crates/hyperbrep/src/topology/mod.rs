@@ -49,6 +49,7 @@ pub use error::*;
 use helpers::*;
 pub(crate) use helpers::{circle_data_parameterizations_equal, compare_curve3_exact_data};
 pub use ids::*;
+pub(crate) use model::ConstructionScope;
 use records::FaceBoundary;
 pub use records::*;
 

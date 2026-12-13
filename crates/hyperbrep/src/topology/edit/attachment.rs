@@ -1,8 +1,12 @@
-//! Exact model edit attachment operations.
+//! Attach retained trace endpoints to a face boundary in the validated revision.
+//! A vertex hit reuses topology. An edge-interior hit retains the canonical
+//! parameter and can carry a face-local contact into edge subdivision.
 
 use crate::topology::*;
 
 impl ArenaModel {
+    /// Attach to the outer boundary. Return the source revision for a vertex
+    /// hit, or the new shared vertex and edge split for an interior hit.
     pub(in crate::topology) fn attach_surface_curve_split_endpoint(
         &self,
         face_id: FaceId,
@@ -34,6 +38,9 @@ impl ArenaModel {
         }
     }
 
+    /// Decide whether to dispatch this trace as closed. With contacts at both
+    /// ends, compare the located vertex IDs or the parameters on one edge.
+    /// Otherwise use exact spatial point coincidence.
     pub(in crate::topology) fn retained_surface_curve_endpoints_equal(
         &self,
         face_id: FaceId,
@@ -84,6 +91,9 @@ impl ArenaModel {
         Ok(start.coincides_with(end)?)
     }
 
+    /// Locate an outer-boundary attachment. Try a supplied contact first.
+    /// Without one, try the spatial inverse for represented coordinates.
+    /// An unavailable scalar parameter can still have an exact pcurve preimage.
     pub(in crate::topology) fn locate_surface_curve_split_endpoint(
         &self,
         face_id: FaceId,
@@ -156,6 +166,8 @@ impl ArenaModel {
         self.locate_surface_pcurve_endpoint(face_id, endpoint, &wires, point, intersection, operand)
     }
 
+    /// Attach to any material or hole wire and retain its slot for bridge
+    /// assembly. Only an edge-interior attachment creates a new revision.
     pub(in crate::topology) fn attach_surface_curve_boundary_endpoint(
         &self,
         face_id: FaceId,
@@ -246,6 +258,9 @@ impl ArenaModel {
         self.locate_retained_contact_endpoint(face_id, endpoint, wires, &contacts)
     }
 
+    /// Match each contact against the original spatial carrier and current
+    /// trim. Prefer a unique boundary vertex, then a unique wire/edge hit
+    /// with its split witness. Multiple candidate owners are ambiguous.
     fn locate_retained_contact_endpoint(
         &self,
         face_id: FaceId,

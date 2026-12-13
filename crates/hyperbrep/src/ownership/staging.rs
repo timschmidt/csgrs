@@ -64,7 +64,7 @@ construction_key!(SolidKey, SolidId, Solid);
 pub struct ModelBuilder {
     /// Mutable arenas and validation state used to stage geometry and topology.
     inner: ArenaModelBuilder,
-    /// Identity shared by all keys issued here and the model returned by finish.
+    /// Identity shared by issued keys and bound once to the validated arena at publication.
     scope: Arc<ConstructionScope>,
 }
 
@@ -73,7 +73,7 @@ impl Default for ModelBuilder {
     fn default() -> Self {
         Self {
             inner: ArenaModelBuilder::new(),
-            scope: Arc::new(ConstructionScope),
+            scope: Arc::default(),
         }
     }
 }
@@ -266,9 +266,8 @@ impl ModelBuilder {
     /// validated geometry. Unowned edge uses, wires or faces appear in the
     /// validation report. On success this builder’s keys resolve in the model.
     pub fn finish(self) -> Result<Model, ValidationReport> {
-        self.inner.finish().map(|inner| Model {
-            inner,
-            construction: Some(self.scope),
-        })
+        let inner = self.inner.finish()?;
+        self.scope.publish(&inner);
+        Ok(Model::from_arena(inner))
     }
 }

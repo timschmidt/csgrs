@@ -81,22 +81,37 @@ pub struct ArenaBoundaryBridgeCurveSplit {
     /// Index of this trace's bridge in [`ArenaBoundaryBridgeFaceSplit::edges`].
     pub bridge_index: usize,
     /// Shared bridge-cycle topology result.
-    pub face: ArenaBoundaryBridgeFaceSplit,
+    pub face: Arc<ArenaBoundaryBridgeFaceSplit>,
 }
 
 /// Stable result of one exact retained surface-curve split.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ArenaSurfaceCurveFaceSplit {
     /// An open trace attached to the source face's outer boundary.
-    Open(ArenaCurveFaceSplit),
+    Open(
+        /// Endpoint attachments and the shared cut between the two descendants.
+        ArenaCurveFaceSplit,
+    ),
     /// One member of a bridge cycle joining crossed boundary components.
-    Bridge(ArenaBoundaryBridgeCurveSplit),
+    Bridge(
+        /// This bridge’s position and the topology of its whole boundary cycle.
+        ArenaBoundaryBridgeCurveSplit,
+    ),
     /// A closed trace wholly inside the source face's material region.
-    Closed(ArenaClosedSurfaceCurveFaceSplit),
+    Closed(
+        /// Seam, two edge halves and their paired descendant boundaries.
+        ArenaClosedSurfaceCurveFaceSplit,
+    ),
     /// One piece of a closed chain of traces inside the source face.
-    LoopMember(ArenaLoopMemberCurveSplit),
+    LoopMember(
+        /// Position of this source piece and the shared enclosed-face edit.
+        ArenaLoopMemberCurveSplit,
+    ),
     /// One piece of an open chain split atomically between boundary points.
-    ChainMember(ArenaChainMemberCurveSplit),
+    ChainMember(
+        /// Position of this source piece and the shared boundary-to-boundary edit.
+        ArenaChainMemberCurveSplit,
+    ),
 }
 
 /// One piece of an open chain split as one face edit.
@@ -114,7 +129,7 @@ pub struct ArenaLoopMemberCurveSplit {
     /// Position of this piece in the oriented loop.
     pub loop_index: usize,
     /// The complete loop split shared by every piece.
-    pub face: ArenaSurfaceCurveLoopFaceSplit,
+    pub face: Arc<ArenaSurfaceCurveLoopFaceSplit>,
 }
 
 impl ArenaSurfaceCurveFaceSplit {
@@ -247,19 +262,26 @@ pub struct ArenaFaceTracePartition {
 /// An unchanged source boundary covering one complete retained surface trace.
 #[derive(Clone, Debug)]
 pub struct ArenaBoundarySurfaceTrace {
+    /// Revision owning every boundary use in the overlap proof.
     pub source: ArenaModel,
+    /// Original spatial trace with the parameter curves of both operands.
     pub intersection: SurfaceIntersectionCurve,
+    /// Operand whose chart was compared with the face boundary.
     pub operand: SurfaceIntersectionOperand,
+    /// Paired parameter intervals whose union covers the complete trace.
     pub overlaps: Vec<ArenaBoundaryTraceOverlap>,
 }
 
 /// Native boundary overlap in the two original public pcurve charts.
 #[derive(Clone, Debug)]
 pub struct ArenaBoundaryTraceOverlap {
+    /// Directed occurrence in the proof revision.
     pub edge_use: EdgeUseId,
+    /// Covered interval in the materialized trace chart.
     pub trace_range: hypercurve::ParamRange,
+    /// Corresponding interval in the boundary pcurve chart.
     pub boundary_range: hypercurve::ParamRange,
-    /// Complete native span witness for a circular overlap. Line overlaps
-    /// retain their affine paired ranges directly.
+    /// Span witness for circular or supported polynomial-branch overlap.
+    /// Line-line overlaps retain their paired affine ranges directly.
     pub native_overlap: Option<hypercurve::CurveIntersectionOverlap2>,
 }

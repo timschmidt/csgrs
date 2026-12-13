@@ -58,11 +58,7 @@ macro_rules! entity_reference {
             ///
             /// Keys from another builder or from an earlier revision are rejected.
             pub fn $one(&self, key: &$key) -> Result<$reference<'_>, GeometryReferenceError> {
-                if self
-                    .construction
-                    .as_ref()
-                    .is_some_and(|scope| Arc::ptr_eq(scope, &key.scope))
-                {
+                if key.scope.owns(&self.inner) {
                     Ok($reference {
                         model: self,
                         id: key.id,

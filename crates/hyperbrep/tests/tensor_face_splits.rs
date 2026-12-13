@@ -808,6 +808,33 @@ fn surface_curve_partitions_split_closed_trace_chains_as_loops() {
         .split_by_surface_curves(&pieces, SurfaceIntersectionOperand::First)
         .unwrap();
     assert_eq!(partition.model().faces().count(), 7);
+    // Both pieces share their endpoints. An interior point distinguishes the
+    // selected semicircles even when the partition reverses their traversal.
+    let midpoint = |curve: &Curve3| {
+        let domain = curve.domain();
+        let parameter = ((domain.represented_start().unwrap() + domain.represented_end().unwrap())
+            / Real::from(2))
+        .unwrap();
+        curve.point_at(&parameter.into()).unwrap()
+    };
+    let witnesses = pieces
+        .iter()
+        .map(|piece| midpoint(piece.curve()))
+        .collect::<Vec<_>>();
+    assert!(!witnesses[0].coincides_with(&witnesses[1]).unwrap());
+    let mut positions = [false; 2];
+    for trace in partition.details().traces() {
+        let step = trace.splits().next().unwrap();
+        let (position, edge) = step.loop_member().unwrap();
+        assert!(!std::mem::replace(&mut positions[position], true));
+        assert!(edge.model().same_revision(step.model()));
+        assert!(
+            midpoint(edge.curve().geometry())
+                .coincides_with(&witnesses[trace.source_index()])
+                .unwrap()
+        );
+    }
+    assert_eq!(positions, [true; 2]);
     let caps = partition
         .model()
         .faces()

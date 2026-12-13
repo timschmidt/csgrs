@@ -57241,11 +57241,59 @@ formatting and 19 audit-script tests passed. All 115 integration review
 digests match. Of 3,205 tracked Rust files, 561 lack an exact-path
 reference in this ledger, down from 582.
 
+## HyperBREP partition revisions and shared trace edges (13 December 2026)
+
+On `cc3ae6182`, an empty planar line partition returned the same snapshot as
+its input, yet looking up the original builder’s face key through the result
+returned `ForeignModel`. The first split’s source was wrapped by the same
+scope-discarding constructor. The owning public layer uses immutable snapshot
+identity for both entity equality and reference admission (P18, P19, P29).
+The regression uses a triangle built through public staging keys, checks the
+unchanged partition, and consumes both the source and edited step.
+
+Builder keys now share a single weak reference to the immutable arena
+allocation, installed after successful validation. A handle to that allocation
+resolves the key through the same identity as any other handle. A later edit,
+independent construction or validated archive reload has its own allocation.
+The weak reference retains allocation identity while keys survive. The last
+owning snapshot releases the geometry and caches.
+
+| Source | Review and witness |
+| --- | --- |
+| `crates/hyperbrep/src/ownership/changes.rs` | Reviewed every owned split, borrowed result, private field, constructor, edit entry point and iterator. A partition's top-level faces resolve in the final model. Per-trace edits borrow each step's before and after revisions. Boundary overlaps borrow the snapshot in which coverage was checked. Endpoint attachments inside a compound cut refer to slots in that edit’s output. |
+| `crates/hyperbrep/src/topology/edit/mod.rs` and `crates/hyperbrep/src/topology/edit/results.rs` | Checked edit module wiring and all result fields, variant payloads and projections. Open cuts, bridges, single closed traces, open-chain members and loop members each retain distinct incidence evidence. The two public member accessors return the oriented piece position and its step-local edge. |
+| `crates/hyperbrep/src/topology/edit/partition.rs` | Reviewed both partition routes, canonical ordering, deterministic ties, exact chart transport and contact subdivision, descendant selection, chain census and the bridge walk. The two function-local bridge records retain the source trace, attachment slots, spatial carrier and chart. A valid connected degree-two bridge cycle must also pass full wire revalidation after compaction. The cycle and loop now retain one shared topology record per edit. |
+| `crates/hyperbrep/src/topology/edit/attachment.rs` and `crates/hyperbrep/src/topology/edit/edge.rs` | Reviewed endpoint equality and attachment in the outer wire or all boundary wires, retained carrier matching, chart fallback, use-local subdivision and cache reset. Directed uses preserve traversal order. A selected quintic root remains the edge trim and spatial vertex after archive validation. Reviewed and documented the function-local use record and its fields. |
+| `crates/hyperbrep/src/topology/edit/boundary.rs` and `crates/hyperbrep/src/topology/edit/boundary/tests.rs` | Reviewed boundary range sorting, complete interval coverage, spatial image revalidation and all seven tests. The fixtures cover exact subdivisions, reversed and partial spans, near offsets, annular bridges, a bridge through a hole and an off-plane Bézier with correct endpoints. The optional native span witness includes supported polynomial branches. |
+| `crates/hyperbrep/src/ownership/staging.rs`, `crates/hyperbrep/src/ownership/references.rs`, `crates/hyperbrep/src/ownership/mod.rs`, `crates/hyperbrep/src/topology/model.rs` | Rechecked all ten builder key families, successful publication, lookup, clone, transform, edit and decoded snapshots. Lookups can inspect allocation identity without upgrading the weak reference. A lifetime regression drops the last owner while retaining the scope. |
+| `crates/hyperbrep/tests/ownership.rs` and `crates/hyperbrep/tests/tensor_face_splits.rs` | Checked source-key lookup and descendant rejection, opposite edge use ordering, and the closed-loop tensor partition. The two plane-section semicircles share both endpoints. Their distinct interior points resolve the source piece of each returned edge. |
+
+A six-input planar regression interleaves an open crosscut, triangle and
+already covered side. It checks each input position, endpoint pair and
+opposite edge use, the owning descendant faces, chain continuity, loop
+closure and the source boundary use. The open cut retains its own revision
+after the triangle splits one of its descendants. A separate three-bridge
+fixture checks sharing through two crossed holes under both operand pcurves
+and reversed input. Before/after native archive and storage measurements are
+in the [feature tradeoff ledger](feature-tradeoffs.md).
+
+On native Linux, 381 all-feature library tests, 56 tests across five
+integration targets, five doctests and seven default-feature ownership tests
+passed. The unchanged-partition regression also passed on 32-bit WASI.
+All-feature Clippy for the library and test targets, workspace formatting
+and 19 audit-script tests passed. Private default and all-feature Rustdoc
+built with warnings denied. Inspected seven rendered pages. The format-61
+inventory for the ownership changes, arena model and six edit modules
+reported 426 named items, including 127 fields. The only 79 items without
+directly attached prose were generated trait members. Function-local bridge
+and edge-use records were checked separately in source. Of 3,205 tracked Rust
+files, 553 lack an exact-path reference in this ledger, down from 561.
+
 ## Next work
 
-Continue the HyperBREP ownership review through the split and partition result
-accessors. Check the owning revision for each intermediate face, edge and
-edge use when a later trace replaces part of the topology.
+Continue the HyperBREP edit audit at wire simplicity and nesting after an
+ordinary cut. Check each edited wire against the material and hole boundaries,
+including a cut whose endpoints attach correctly but whose interior crosses a hole.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

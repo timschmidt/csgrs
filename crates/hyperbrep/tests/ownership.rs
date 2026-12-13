@@ -512,6 +512,17 @@ fn topology_edits_reject_foreign_related_entities_and_preserve_the_source() {
     assert!(!split.model().same_revision(model));
     assert_eq!(split.details().first().end(), split.details().vertex());
     assert_eq!(split.details().second().start(), split.details().vertex());
+    for (original, continuation) in split.details().edge_uses() {
+        let halves = match original.direction() {
+            Direction::Forward => [split.details().first(), split.details().second()],
+            Direction::Reversed => [split.details().second(), split.details().first()],
+        };
+        assert_eq!([original.edge(), continuation.edge()], halves);
+        assert_eq!(original.direction(), continuation.direction());
+        let uses = original.wire().edge_uses().collect::<Vec<_>>();
+        let position = uses.iter().position(|u| *u == original).unwrap();
+        assert_eq!(uses[position + 1], continuation);
+    }
     assert_eq!(
         split.model().solids().next().unwrap().volume().unwrap(),
         Real::from(8)
@@ -543,6 +554,35 @@ fn boolean_outputs_keep_source_and_result_faces_in_their_correct_models() {
     let empty = boolean::difference(&first, &first).unwrap();
     assert!(empty.is_empty());
     assert_eq!(empty.model().counts().solids, 0);
+}
+
+/// A retained alias of a published triangle resolves its builder keys. A split
+/// descendant rejects the same keys even when it reuses the source face slot.
+#[test]
+fn partition_snapshots_keep_keys_only_for_the_published_revision() {
+    let staged = staged();
+    let model = staged.builder.finish().unwrap();
+    let source = model.face(&staged.face).unwrap();
+    let unchanged = source.split_by_curves(&[]).unwrap();
+    assert!(unchanged.model().same_revision(&model));
+    assert_eq!(unchanged.model().face(&staged.face).unwrap(), source);
+
+    let line = Curve3::line(point(1, 0, 0), point(0, 1, 0)).unwrap();
+    let partition = source.split_by_curves(&[line]).unwrap();
+    let trace = partition.details().traces().next().unwrap();
+    let step = trace.splits().next().unwrap();
+    assert_eq!(step.source_model().face(&staged.face).unwrap(), source);
+    assert_eq!(
+        step.source_model().vertex(&staged.vertices[0]).unwrap(),
+        model.vertex(&staged.vertices[0]).unwrap()
+    );
+    assert!(!step.model().same_revision(&model));
+    assert!(matches!(
+        step.model().face(&staged.face),
+        Err(GeometryReferenceError::ForeignModel {
+            kind: EntityKind::Face
+        })
+    ));
 }
 
 #[test]

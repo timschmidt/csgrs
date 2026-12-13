@@ -1,4 +1,6 @@
-//! Exact model edit partition operations.
+//! Partition trimmed faces by spatial lines or retained surface-intersection
+//! traces. Each retained split has its own before and after snapshots. Shared
+//! endpoints can join traces into a single edit with one record per piece.
 
 use crate::topology::*;
 
@@ -9,8 +11,9 @@ impl ArenaModel {
     /// Curves use their retained exact data as a canonical ordering key when
     /// that comparison is certifiable. Otherwise their stable authored order
     /// and direction are retained; ordering is not a geometric predicate.
-    /// After each split, both endpoints of every remaining curve must belong to
-    /// exactly one current descendant. The selected operand pcurve is
+    /// Individual open segments attach to one current descendant. Uncrossed
+    /// pieces may form one atomic chain or loop, and complete boundary overlaps
+    /// retain their proof revision without splitting. The selected operand pcurve is
     /// materialized without inverse fitting, and every new edge remains
     /// identity-shared by its descendants.
     pub fn split_face_by_surface_curves(
@@ -507,8 +510,8 @@ impl ArenaModel {
                         Err(error) => return Err(error),
                     }
                 }
-                let [(next, split)] = accepted.as_slice() else {
-                    return Err(if accepted.is_empty() {
+                let [(next, split)] = <[_; 1]>::try_from(accepted).map_err(|candidates| {
+                    if candidates.is_empty() {
                         TopologyEditError::FaceSplitTraceNotInSingleRegion {
                             face: face_id,
                             trace: chain[0].source_index,
@@ -520,8 +523,9 @@ impl ArenaModel {
                             trace: chain[0].source_index,
                             segment: 0,
                         }
-                    });
-                };
+                    }
+                })?;
+                let split = Arc::new(split);
                 for (loop_index, trace) in chain.iter().enumerate() {
                     traces.push(ArenaFaceTracePartition {
                         source_index: trace.source_index,
@@ -537,7 +541,7 @@ impl ArenaModel {
                     });
                 }
                 faces.push(split.second_face);
-                staged = next.clone();
+                staged = next;
             }
             traces.extend(boundary_traces);
             Ok((
@@ -750,6 +754,11 @@ impl ArenaModel {
         })
     }
 
+    /// Recognize a connected cycle crossing the outer wire and one or more holes.
+    /// Every crossed wire must meet two bridges at distinct vertices. Return
+    /// `None` when the incidence graph does not describe such a cycle. Once
+    /// recognized, attachment, chart or validation failures propagate.
+    /// Compaction remaps surviving wires before either descendant is exposed.
     pub(in crate::topology) fn split_face_by_surface_bridge_cycle(
         &self,
         face_id: FaceId,
@@ -836,14 +845,23 @@ impl ArenaModel {
             .min_by_key(|wire| wire.index())
             .expect("a bridge cycle through the outer wire contains an inner wire");
 
+        /// One trace after both endpoints have been attached, before wire compaction.
         struct AttachedBridge {
+            /// Position in the original trace slice.
             source_index: usize,
+            /// Spatial curve and both operand charts.
             intersection: SurfaceIntersectionCurve,
+            /// Attached start vertex in the staged revision.
             start_vertex: VertexId,
+            /// Attached end vertex in the staged revision.
             end_vertex: VertexId,
+            /// Subdivision performed if the start lay inside an existing edge.
             start_edge: Option<ArenaEdgeSplit>,
+            /// Subdivision performed if the end lay inside an existing edge.
             end_edge: Option<ArenaEdgeSplit>,
+            /// Crossed boundary component at the start.
             start_wire: WireId,
+            /// Crossed boundary component at the end.
             end_wire: WireId,
         }
 
@@ -956,12 +974,19 @@ impl ArenaModel {
             boundary_uses.insert(*wire, uses);
         }
 
+        /// Geometry and chart transport used to construct both directed bridge occurrences.
         struct AuthoredBridge {
+            /// Spatial carrier of the canonical edge.
             curve: Curve3,
+            /// Forward parameter curve in the selected face chart.
             pcurve: Pcurve,
+            /// Map from the spatial parameter to the forward pcurve.
             correspondence: ParameterCorrespondence,
+            /// Whether the intersection certified this pcurve image on the selected operand.
             image_certificate: bool,
+            /// Canonical start of the bridge edge.
             start_vertex: VertexId,
+            /// Canonical end of the bridge edge.
             end_vertex: VertexId,
         }
         let authored = attached
@@ -1230,7 +1255,7 @@ impl ArenaModel {
         data.wires[first_wire.index()].simplicity_certificate = true;
         data.wires[second_wire.index()].simplicity_certificate = true;
 
-        let split = ArenaBoundaryBridgeFaceSplit {
+        let split = Arc::new(ArenaBoundaryBridgeFaceSplit {
             edges: bridge_edges,
             edge_uses: first_face_bridge_uses
                 .into_iter()
@@ -1242,7 +1267,7 @@ impl ArenaModel {
             wire_remap,
             first_face: face_id,
             second_face,
-        };
+        });
         let traces = attached
             .into_iter()
             .enumerate()

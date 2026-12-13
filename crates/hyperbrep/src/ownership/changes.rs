@@ -1,16 +1,26 @@
-//! Owned topology changes and borrowed result details.
+//! Model revisions and incidence records retained by validated topology edits.
+//!
+//! A standalone split owns its input and output models. In a partition,
+//! [`FacePartitionRef::faces`] borrows the final descendants, while each item
+//! from [`FaceTracePartitionRef::splits`] borrows the input and output of the
+//! edit that produced it. Several traces can belong to one atomic edit.
+//! Later cuts can change a face or edge at the same arena position.
 
 use super::*;
 
-/// Validated output of an exact topology operation.
+/// An exact interior subdivision of a canonical edge and every incident use.
 #[derive(Clone, Debug)]
 pub struct EdgeSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// Split vertex, canonical halves and continuation uses for each source occurrence.
     data: ArenaEdgeSplit,
 }
 
 impl EdgeSplit {
+    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
     pub(super) fn from_parts(source: &Model, model: ArenaModel, data: ArenaEdgeSplit) -> Self {
         Self {
             model: Model::from_arena(model),
@@ -40,11 +50,14 @@ impl EdgeSplit {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// Vertex and edge occurrences from an edge subdivision, viewed in its enclosing edit.
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// Slots allocated or reused for this subdivision. A later attachment in the edit can subdivide one half again.
     pub(super) data: &'a ArenaEdgeSplit,
 }
 impl<'a> EdgeSplitRef<'a> {
@@ -57,7 +70,7 @@ impl<'a> EdgeSplitRef<'a> {
         self.source
     }
 
-    /// Returns the vertex in the output revision.
+    /// The inserted vertex at the exact split parameter.
     pub fn vertex(self) -> VertexRef<'a> {
         VertexRef {
             model: self.model,
@@ -65,7 +78,7 @@ impl<'a> EdgeSplitRef<'a> {
         }
     }
 
-    /// Returns the first in the output revision.
+    /// Canonical half retaining the source edge slot and its start vertex.
     pub fn first(self) -> EdgeRef<'a> {
         EdgeRef {
             model: self.model,
@@ -73,7 +86,7 @@ impl<'a> EdgeSplitRef<'a> {
         }
     }
 
-    /// Returns the second in the output revision.
+    /// Appended canonical half starting at the split vertex.
     pub fn second(self) -> EdgeRef<'a> {
         EdgeRef {
             model: self.model,
@@ -81,7 +94,8 @@ impl<'a> EdgeSplitRef<'a> {
         }
     }
 
-    /// Iterates over original and continuation uses in the output revision.
+    /// Pairs the retained use with its appended continuation in wire traversal
+    /// order. A reversed use traverses the second canonical half first.
     pub fn edge_uses(self) -> impl ExactSizeIterator<Item = (EdgeUseRef<'a>, EdgeUseRef<'a>)> {
         self.data.edge_uses.iter().map(move |&(first, second)| {
             (
@@ -98,15 +112,19 @@ impl<'a> EdgeSplitRef<'a> {
     }
 }
 
-/// Validated output of an exact topology operation.
+/// A straight chord and the two descendants of a trimmed planar face.
 #[derive(Clone, Debug)]
 pub struct FaceSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// Shared chord, opposite uses and the outer wire of each descendant.
     data: ArenaFaceSplit,
 }
 
 impl FaceSplit {
+    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
     pub(super) fn from_parts(source: &Model, model: ArenaModel, data: ArenaFaceSplit) -> Self {
         Self {
             model: Model::from_arena(model),
@@ -136,11 +154,14 @@ impl FaceSplit {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// The shared cutting edge, its opposite uses and both descendant faces.
 #[derive(Clone, Copy, Debug)]
 pub struct FaceSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// Canonical edge and directed boundary slots in the resulting revision.
     pub(super) data: &'a ArenaFaceSplit,
 }
 impl<'a> FaceSplitRef<'a> {
@@ -193,7 +214,7 @@ impl<'a> FaceSplitRef<'a> {
         }
     }
 
-    /// Returns the ordered edge uses in the output revision.
+    /// Opposite occurrences of the cutting edge, in first-face then second-face order.
     pub fn edge_uses(self) -> [EdgeUseRef<'a>; 2] {
         self.data.edge_uses.map(|id| EdgeUseRef {
             model: self.model,
@@ -202,15 +223,19 @@ impl<'a> FaceSplitRef<'a> {
     }
 }
 
-/// Validated output of an exact topology operation.
+/// An exact spatial line attached to a planar face and used to divide it.
 #[derive(Clone, Debug)]
 pub struct CurveFaceSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// Any endpoint subdivisions together with the face cut they enable.
     data: ArenaCurveFaceSplit,
 }
 
 impl CurveFaceSplit {
+    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
     pub(super) fn from_parts(source: &Model, model: ArenaModel, data: ArenaCurveFaceSplit) -> Self {
         Self {
             model: Model::from_arena(model),
@@ -240,11 +265,14 @@ impl CurveFaceSplit {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// Boundary attachments and the resulting cut along one open trace.
 #[derive(Clone, Copy, Debug)]
 pub struct CurveFaceSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// Optional edge subdivisions at the two ends and their common face edit.
     pub(super) data: &'a ArenaCurveFaceSplit,
 }
 impl<'a> CurveFaceSplitRef<'a> {
@@ -257,7 +285,7 @@ impl<'a> CurveFaceSplitRef<'a> {
         self.source
     }
 
-    /// Borrows the optional start edge attachment split.
+    /// Start attachment in the output topology. An existing vertex needs no edge split.
     pub fn start_edge(self) -> Option<EdgeSplitRef<'a>> {
         self.data.start_edge.as_ref().map(|data| EdgeSplitRef {
             model: self.model,
@@ -266,7 +294,7 @@ impl<'a> CurveFaceSplitRef<'a> {
         })
     }
 
-    /// Borrows the optional end edge attachment split.
+    /// End attachment in the output topology. An existing vertex needs no edge split.
     pub fn end_edge(self) -> Option<EdgeSplitRef<'a>> {
         self.data.end_edge.as_ref().map(|data| EdgeSplitRef {
             model: self.model,
@@ -285,11 +313,14 @@ impl<'a> CurveFaceSplitRef<'a> {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// Two descendants formed by cutting across a cycle of boundary components.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundaryBridgeFaceSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// Shared bridge edges, paired uses and the wire compaction for this cycle.
     pub(super) data: &'a ArenaBoundaryBridgeFaceSplit,
 }
 impl<'a> BoundaryBridgeFaceSplitRef<'a> {
@@ -364,11 +395,14 @@ impl<'a> BoundaryBridgeFaceSplitRef<'a> {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// The contribution of one source trace to a boundary-component bridge cycle.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundaryBridgeCurveSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// Endpoint attachments and the position of this bridge in the shared cycle.
     pub(super) data: &'a ArenaBoundaryBridgeCurveSplit,
 }
 impl<'a> BoundaryBridgeCurveSplitRef<'a> {
@@ -381,7 +415,7 @@ impl<'a> BoundaryBridgeCurveSplitRef<'a> {
         self.source
     }
 
-    /// Borrows the optional start edge attachment split.
+    /// Start attachment in the output topology. An existing vertex needs no edge split.
     pub fn start_edge(self) -> Option<EdgeSplitRef<'a>> {
         self.data.start_edge.as_ref().map(|data| EdgeSplitRef {
             model: self.model,
@@ -390,7 +424,7 @@ impl<'a> BoundaryBridgeCurveSplitRef<'a> {
         })
     }
 
-    /// Borrows the optional end edge attachment split.
+    /// End attachment in the output topology. An existing vertex needs no edge split.
     pub fn end_edge(self) -> Option<EdgeSplitRef<'a>> {
         self.data.end_edge.as_ref().map(|data| EdgeSplitRef {
             model: self.model,
@@ -414,15 +448,19 @@ impl<'a> BoundaryBridgeCurveSplitRef<'a> {
     }
 }
 
-/// Validated output of an exact topology operation.
+/// A face cut along one spatial intersection with its retained operand pcurve.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurveFaceSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// The open or closed edit issued by the single-trace operation.
     data: ArenaSurfaceCurveFaceSplit,
 }
 
 impl SurfaceCurveFaceSplit {
+    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
     pub(super) fn from_parts(
         source: &Model,
         model: ArenaModel,
@@ -456,11 +494,14 @@ impl SurfaceCurveFaceSplit {
     }
 }
 
-/// Result of splitting a face along an open chain of surface curves.
+/// Two faces joined along an open chain of retained surface curves.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurveChainFaceSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// The boundary attachments, descendants and one canonical edge per oriented piece.
     data: ArenaSurfaceCurveChainFaceSplit,
 }
 
@@ -500,11 +541,14 @@ impl SurfaceCurveChainFaceSplit {
     }
 }
 
-/// Result of splitting a face along a closed chain of surface curves.
+/// Two faces joined along a closed loop of retained surface curves.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurveLoopFaceSplit {
+    /// Output revision that owns the returned topology.
     model: Model,
+    /// Input revision of the enclosing edit.
     source: Model,
+    /// Junction vertices, shared piece edges and the two oppositely traversed boundary wires.
     data: ArenaSurfaceCurveLoopFaceSplit,
 }
 
@@ -544,11 +588,14 @@ impl SurfaceCurveLoopFaceSplit {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// One surface-trace edit, including a single member of a grouped cut.
 #[derive(Clone, Copy, Debug)]
 pub struct SurfaceCurveFaceSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// The split variant and the incidence records published by this step.
     pub(super) data: &'a ArenaSurfaceCurveFaceSplit,
 }
 impl<'a> SurfaceCurveFaceSplitRef<'a> {
@@ -590,6 +637,38 @@ impl<'a> SurfaceCurveFaceSplitRef<'a> {
             })
     }
 
+    /// For a piece of an atomic open chain, return its zero-based position
+    /// along the oriented chain and its canonical edge in this step's output.
+    /// The caller's input position is available from the enclosing trace.
+    pub fn chain_member(self) -> Option<(usize, EdgeRef<'a>)> {
+        let ArenaSurfaceCurveFaceSplit::ChainMember(member) = self.data else {
+            return None;
+        };
+        Some((
+            member.chain_index,
+            EdgeRef {
+                model: self.model,
+                id: member.chain.edges[member.chain_index],
+            },
+        ))
+    }
+
+    /// For a piece of an atomic closed loop, return its zero-based position
+    /// around the oriented loop and its canonical edge in this step's output.
+    /// The adjacent descendants traverse this edge in opposite directions.
+    pub fn loop_member(self) -> Option<(usize, EdgeRef<'a>)> {
+        let ArenaSurfaceCurveFaceSplit::LoopMember(member) = self.data else {
+            return None;
+        };
+        Some((
+            member.loop_index,
+            EdgeRef {
+                model: self.model,
+                id: member.face.edges[member.loop_index],
+            },
+        ))
+    }
+
     /// Returns the first face in the output revision.
     pub fn first_face(self) -> FaceRef<'a> {
         FaceRef {
@@ -607,11 +686,14 @@ impl<'a> SurfaceCurveFaceSplitRef<'a> {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// The seam, two edge halves and adjacent faces produced by a single closed trace.
 #[derive(Clone, Copy, Debug)]
 pub struct ClosedSurfaceCurveFaceSplitRef<'a> {
+    /// Output revision that owns the returned topology.
     pub(super) model: &'a Model,
+    /// Input revision of the enclosing edit.
     pub(super) source: &'a Model,
+    /// The two-vertex representation of the closed curve and its incidence on each face.
     pub(super) data: &'a ArenaClosedSurfaceCurveFaceSplit,
 }
 impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
@@ -632,7 +714,7 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
         }
     }
 
-    /// Returns the midpoint vertex in the output revision.
+    /// Vertex at the parameter midpoint used to represent the closed trace by two edges.
     pub fn midpoint_vertex(self) -> VertexRef<'a> {
         VertexRef {
             model: self.model,
@@ -672,7 +754,7 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
         }
     }
 
-    /// Returns the ordered edges in the output revision.
+    /// Canonical trace halves in curve traversal order, beginning at the seam.
     pub fn edges(self) -> [EdgeRef<'a>; 2] {
         self.data.edges.map(|id| EdgeRef {
             model: self.model,
@@ -680,7 +762,7 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
         })
     }
 
-    /// Returns the ordered first edge uses in the output revision.
+    /// Directed uses in the traversal order of the first descendant’s new wire.
     pub fn first_edge_uses(self) -> [EdgeUseRef<'a>; 2] {
         self.data.first_edge_uses.map(|id| EdgeUseRef {
             model: self.model,
@@ -688,7 +770,7 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
         })
     }
 
-    /// Returns the ordered second edge uses in the output revision.
+    /// Directed uses in the traversal order of the second descendant’s new wire.
     pub fn second_edge_uses(self) -> [EdgeUseRef<'a>; 2] {
         self.data.second_edge_uses.map(|id| EdgeUseRef {
             model: self.model,
@@ -697,17 +779,23 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
     }
 }
 
-/// Validated output of an exact topology operation.
+/// A face partition with its final descendants and the history of individual trace edits.
 #[derive(Clone, Debug)]
 pub struct FacePartition {
+    /// Final revision containing the descendant faces.
     model: Model,
+    /// Original operand revision owning the source face.
     source: Model,
+    /// Source face, final face slots and ordered trace records with their spatial pieces.
     data: ArenaFacePartition,
+    /// Before and after snapshots indexed by trace and then by split step.
     trace_models: Vec<Vec<(Model, Model)>>,
+    /// Proof revision for each boundary-covered trace, in trace order.
     boundary_models: Vec<Option<Model>>,
 }
 
 impl FacePartition {
+    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
     pub(super) fn from_parts(
         source: &Model,
         model: ArenaModel,
@@ -770,13 +858,18 @@ impl FacePartition {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// The original face, final descendants and retained trace histories for a partition.
 #[derive(Clone, Copy, Debug)]
 pub struct FacePartitionRef<'a> {
+    /// Final revision containing the descendant faces.
     model: &'a Model,
+    /// Original operand revision owning the source face.
     source: &'a Model,
+    /// Source and descendant slots and the trace records aligned with the revision tables.
     data: &'a ArenaFacePartition,
+    /// Before and after snapshots indexed by trace and then by split step.
     trace_models: &'a [Vec<(Model, Model)>],
+    /// Proof revision for each boundary-covered trace, in trace order.
     boundary_models: &'a [Option<Model>],
 }
 impl<'a> FacePartitionRef<'a> {
@@ -822,13 +915,18 @@ impl<'a> FacePartitionRef<'a> {
     }
 }
 
-/// Borrowed exact topology-operation details.
+/// Arranged pieces and boundary or split evidence for one caller-supplied trace.
 #[derive(Clone, Copy, Debug)]
 pub struct FaceTracePartitionRef<'a> {
+    /// Final revision containing the descendant faces.
     model: &'a Model,
+    /// Original operand revision owning the source face.
     source: &'a Model,
+    /// Input position, spatial pieces, and boundary coverage or per-step topology.
     data: &'a ArenaFaceTracePartition,
+    /// Before and after revisions aligned with this trace’s split records.
     snapshots: &'a [(Model, Model)],
+    /// Revision whose boundary uses cover this trace, when coverage was proved.
     boundary_source: Option<&'a Model>,
 }
 impl<'a> FaceTracePartitionRef<'a> {
@@ -861,7 +959,9 @@ impl<'a> FaceTracePartitionRef<'a> {
                 data,
             })
     }
-    /// Iterates over interior split evidence; boundary traces have no splits.
+    /// Iterate the edits that installed this trace’s interior segments. Each
+    /// result borrows its own step revisions. A boundary-covered trace yields
+    /// no edits, and members of one chain, loop or bridge share an edit.
     pub fn splits(self) -> impl ExactSizeIterator<Item = SurfaceCurveFaceSplitRef<'a>> {
         self.data
             .splits
@@ -875,10 +975,12 @@ impl<'a> FaceTracePartitionRef<'a> {
     }
 }
 
-/// A retained surface trace already covered by its source face's boundary.
+/// An intersection whose selected pcurve is completely covered by a face boundary.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundarySurfaceTraceRef<'a> {
+    /// Revision whose directed edge uses established the overlap.
     source: &'a Model,
+    /// Spatial curve, both pcurves, selected operand and the overlap witnesses.
     data: &'a crate::topology::ArenaBoundarySurfaceTrace,
 }
 
@@ -911,15 +1013,17 @@ impl<'a> BoundarySurfaceTraceRef<'a> {
     }
 }
 
-/// Complete native line-pcurve overlap tied to an existing source edge use.
+/// One paired parameter interval contributing to a boundary coverage proof.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundaryTraceOverlapRef<'a> {
+    /// Revision whose directed edge uses established the overlap.
     source: &'a Model,
+    /// Directed use, paired public-chart intervals and any retained circular span witness.
     data: &'a crate::topology::ArenaBoundaryTraceOverlap,
 }
 
 impl<'a> BoundaryTraceOverlapRef<'a> {
-    /// Returns the original boundary use, bound to the unchanged source revision.
+    /// The directed boundary occurrence in the snapshot used to prove coverage.
     pub fn edge_use(self) -> EdgeUseRef<'a> {
         EdgeUseRef {
             model: self.source,
@@ -938,15 +1042,18 @@ impl<'a> BoundaryTraceOverlapRef<'a> {
         &self.data.boundary_range
     }
 
-    /// Returns the native circular span witness, including its original local
-    /// charts, orientation and complete parameter transport evidence.
+    /// Borrow the retained native overlap for a circular or supported
+    /// polynomial-branch trace. A line-line proof stores its paired ranges
+    /// directly and returns `None` here.
     pub fn native_overlap(self) -> Option<&'a hypercurve::CurveIntersectionOverlap2> {
         self.data.native_overlap.as_ref()
     }
 }
 
 impl EdgeRef<'_> {
-    /// Splits the exact edge and all its uses into a new validated revision.
+    /// Split at a strictly interior parameter and update every incident wire.
+    /// Endpoints and out-of-range parameters give an invalid parameter domain.
+    /// Exact comparison, pcurve subdivision or validation can also fail.
     pub fn split(self, parameter: Parameter) -> Result<EdgeSplit, TopologyEditError> {
         let (model, data) = self.model.inner.split_edge(self.id, parameter)?;
         Ok(EdgeSplit::from_parts(self.model, model, data))
@@ -954,7 +1061,9 @@ impl EdgeRef<'_> {
 }
 
 impl FaceRef<'_> {
-    /// Splits a planar face between two boundary vertices of the same revision.
+    /// Join two distinct, nonadjacent vertices on a trimmed planar face’s
+    /// outer wire by a straight chord. Both references must belong to this
+    /// revision. Each existing hole must be assigned to one descendant.
     pub fn split(
         self,
         start: VertexRef<'_>,
@@ -969,17 +1078,25 @@ impl FaceRef<'_> {
         let (model, data) = self.model.inner.split_face(self.id, start.id, end.id)?;
         Ok(FaceSplit::from_parts(self.model, model, data))
     }
-    /// Splits a supported planar face along an exact spatial curve.
+    /// Cut a trimmed plane face with a spatial line segment. Each endpoint
+    /// must attach to a unique outer-boundary vertex or edge interior.
+    /// Other spatial curve families produce an unsupported-curve error.
     pub fn split_by_curve(self, curve: &Curve3) -> Result<CurveFaceSplit, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curve(self.id, curve)?;
         Ok(CurveFaceSplit::from_parts(self.model, model, data))
     }
-    /// Partitions a planar face by a complete exact trace arrangement.
+    /// Partition a trimmed plane face by exact spatial line segments.
+    /// Later lines split at crossings with earlier cuts. An empty slice
+    /// retains the source face. Duplicate, overlapping or ambiguously
+    /// attached traces return a topology edit error.
     pub fn split_by_curves(self, curves: &[Curve3]) -> Result<FacePartition, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curves(self.id, curves)?;
         Ok(FacePartition::from_parts(self.model, model, data))
     }
-    /// Splits a face with retained spatial and face-local parameter evidence.
+    /// Cut with the spatial curve and the pcurve of the selected operand.
+    /// Open traces attach to the outer boundary. Supported closed traces
+    /// create paired boundary wires, including latitude cuts on a sphere.
+    /// An already covered trace is degenerate for this single-cut operation.
     pub fn split_by_surface_curve(
         self,
         curve: &SurfaceIntersectionCurve,
@@ -991,8 +1108,9 @@ impl FaceRef<'_> {
             .split_face_by_surface_curve(self.id, curve, operand)?;
         Ok(SurfaceCurveFaceSplit::from_parts(self.model, model, data))
     }
-    /// Splits a trimmed face along a closed chain of retained surface curves:
-    /// the source face gains the loop as a hole and a new face fills it.
+    /// Cut a trimmed face along at least two connected pieces in traversal
+    /// order. Each piece may reverse to meet its neighbor. The closed loop
+    /// becomes a hole of the retained face and encloses the new face.
     pub fn split_by_surface_curve_loop(
         self,
         curves: &[SurfaceIntersectionCurve],
@@ -1009,7 +1127,8 @@ impl FaceRef<'_> {
         })
     }
     /// Splits a trimmed face along an open chain of retained surface curves
-    /// that runs between two outer-boundary points.
+    /// that runs between two outer-boundary points. At least two pieces
+    /// must be supplied in connected order. Their directions may reverse.
     pub fn split_by_surface_curve_chain(
         self,
         curves: &[SurfaceIntersectionCurve],
@@ -1025,7 +1144,11 @@ impl FaceRef<'_> {
             data,
         })
     }
-    /// Partitions a supported face by retained surface-intersection traces.
+    /// Partition using the pcurves of the selected operand. Complete boundary
+    /// overlaps retain a coverage proof. Interior traces may split singly or
+    /// form an open chain, a closed loop or a boundary-component bridge.
+    /// Unresolved incidence, unsupported geometry and ambiguous attachment
+    /// propagate through the edit error.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],
@@ -1036,5 +1159,113 @@ impl FaceRef<'_> {
             .inner
             .split_face_by_surface_curves(self.id, curves, operand)?;
         Ok(FacePartition::from_parts(self.model, model, data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Provenance of grouped trace edits as seen through model-bound references.
+
+    use super::*;
+
+    /// Partition a cap by a two-piece crosscut, an enclosed triangle and an
+    /// already covered side. Each source piece must select its own edge even
+    /// when pieces arrive out of order and a later edit changes the face.
+    #[test]
+    fn chain_and_loop_members_identify_their_edges_in_the_edit_revision() {
+        let point = |(x, y): (i32, i32)| Point3::new(x.into(), y.into(), Real::one());
+        let body = builder::cuboid(Point3::origin(), point((8, 8))).unwrap();
+        let cap = body
+            .model()
+            .faces()
+            .find(|face| {
+                face.outer().unwrap().edge_uses().all(|usage| {
+                    usage.edge().end().point().try_coordinates().unwrap().z == Real::one()
+                })
+            })
+            .unwrap();
+        let lines = [
+            ((3, 4), (0, 4)), // crosscut
+            ((2, 2), (1, 1)), // triangle
+            ((8, 0), (0, 0)), // existing boundary
+            ((3, 4), (8, 4)), // crosscut
+            ((3, 1), (2, 2)), // triangle
+            ((1, 1), (3, 1)), // triangle
+        ];
+        let traces = lines.map(|(a, b)| {
+            SurfaceIntersectionCurve::on_plane(
+                Curve3::line(point(a), point(b)).unwrap(),
+                cap.surface().geometry(),
+            )
+            .unwrap()
+        });
+        let partition = cap
+            .split_by_surface_curves(&traces, SurfaceIntersectionOperand::First)
+            .unwrap();
+        assert_eq!(partition.details().source_face(), cap);
+        assert_eq!(partition.details().faces().len(), 3);
+        let mut seen = [false; 6];
+        let mut chain = [None; 2];
+        let mut ring = [None; 3];
+        let mut loop_record = None;
+        for trace in partition.details().traces() {
+            let index = trace.source_index();
+            assert!(!std::mem::replace(&mut seen[index], true));
+            if index == 2 {
+                let boundary = trace.boundary().unwrap();
+                assert!(boundary.source_model().same_revision(cap.model()));
+                assert_eq!(trace.splits().len(), 0);
+                assert_eq!(boundary.overlaps().len(), 1);
+                assert!(
+                    boundary
+                        .overlaps()
+                        .all(|overlap| overlap.edge_use().wire().face() == cap)
+                );
+                continue;
+            }
+            assert!(trace.boundary().is_none());
+            assert_eq!(trace.splits().len(), 1);
+            let step = trace.splits().next().unwrap();
+            let ((position, edge), slots) = if index == 0 || index == 3 {
+                assert!(step.source_model().same_revision(cap.model()));
+                assert!(!step.model().same_revision(partition.model()));
+                assert!(step.loop_member().is_none());
+                (step.chain_member().unwrap(), &mut chain[..])
+            } else {
+                assert!(step.model().same_revision(partition.model()));
+                assert!(step.chain_member().is_none());
+                let ArenaSurfaceCurveFaceSplit::LoopMember(member) = step.data else {
+                    unreachable!()
+                };
+                assert!(Arc::ptr_eq(
+                    *loop_record.get_or_insert(&member.face),
+                    &member.face
+                ));
+                (step.loop_member().unwrap(), &mut ring[..])
+            };
+            assert!(slots[position].replace(edge).is_none());
+            assert!(edge.model().same_revision(step.model()));
+            let (a, b) = lines[index];
+            let ends = [
+                edge.start().point().try_coordinates().unwrap(),
+                edge.end().point().try_coordinates().unwrap(),
+            ];
+            assert!(ends.contains(&&point(a)) && ends.contains(&&point(b)));
+            let uses: Vec<_> = edge.uses().collect();
+            assert_eq!(uses.len(), 2);
+            assert_ne!(uses[0].direction(), uses[1].direction());
+            let incident = [uses[0].wire().face(), uses[1].wire().face()];
+            assert!(
+                incident.contains(&step.first_face()) && incident.contains(&step.second_face())
+            );
+        }
+        assert!(seen.into_iter().all(|found| found));
+        let [a, b] = chain.map(Option::unwrap);
+        assert_eq!(a.end(), b.start());
+        let [a, b, c] = ring.map(Option::unwrap);
+        assert_eq!(
+            [a.end(), b.end(), c.end()],
+            [b.start(), c.start(), a.start()]
+        );
     }
 }

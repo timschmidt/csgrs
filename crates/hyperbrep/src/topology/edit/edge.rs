@@ -1,4 +1,6 @@
-//! Exact model edit edge operations.
+//! Interior subdivision of a canonical edge across all of its directed uses.
+//! Each half retains the same spatial carrier and a restricted parameter
+//! interval. The pcurve halves follow wire traversal on each incident face.
 
 use crate::topology::*;
 
@@ -18,6 +20,11 @@ impl ArenaModel {
         crate::context::strict(|| self.split_edge_with_pcurve_parameter(edge_id, parameter, None))
     }
 
+    /// Use a retained clip contact, when supplied, for the split vertex and
+    /// its face-local parameter evidence. The attachment caller establishes
+    /// that the contact belongs to this edge and use. Angular uses require a
+    /// represented sweep fraction. Selected parameters may survive affine or
+    /// coordinate transport without an independent Cartesian point.
     pub(in crate::topology) fn split_edge_with_pcurve_parameter(
         &self,
         edge_id: EdgeId,
@@ -64,15 +71,25 @@ impl ArenaModel {
             .cloned()
             .unwrap_or_else(|| parameter.clone());
 
+        /// Prepared chart subdivisions for one incident use, before topology mutation.
         struct UseSplit {
+            /// Original directed occurrence, reused for the first piece in wire order.
             use_id: EdgeUseId,
+            /// Source pcurve slot, replaceable only for a singly used pcurve.
             original_pcurve: PcurveId,
+            /// Pcurve restriction traversed before the split vertex.
             first_pcurve: Pcurve,
+            /// Pcurve restriction traversed after the split vertex.
             second_pcurve: Pcurve,
+            /// Canonical half traversed first by this occurrence.
             first_edge: EdgeId,
+            /// Canonical half traversed second by this occurrence.
             second_edge: EdgeId,
+            /// Orientation retained by both occurrences.
             direction: Direction,
+            /// Chart map for the first traversal interval.
             first_correspondence: ParameterCorrespondence,
+            /// Chart map for the continuation interval.
             second_correspondence: ParameterCorrespondence,
         }
 
@@ -309,8 +326,12 @@ impl ArenaModel {
 
 #[cfg(test)]
 mod retained_contact_tests {
+    //! Subdivision with a selected boundary point lacking Cartesian coordinates.
+
     use super::*;
 
+    /// Split both incident uses at the isolated root of t⁵ + t − 1, then
+    /// validate the same point and deterministic archive after reload.
     #[test]
     fn selected_boundary_contact_splits_all_incident_uses_and_replays() {
         let (model, _) = crate::construction::cuboid(

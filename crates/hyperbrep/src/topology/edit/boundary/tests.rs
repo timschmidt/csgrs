@@ -1,8 +1,12 @@
+//! Exact coverage, orientation, bridge topology and spatial-image regressions.
+
 use super::*;
 
+/// Embed integer fixture coordinates in model space.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Close a polygon in its supplied traversal order with exact line segments.
 fn path(points: &[(i32, i32)]) -> CurvePath2 {
     CurvePath2::try_new(
         (0..points.len())
@@ -21,6 +25,7 @@ fn path(points: &[(i32, i32)]) -> CurvePath2 {
     )
     .unwrap()
 }
+/// An eight-by-eight square sheet with a clockwise two-by-two square hole.
 fn fixture() -> (ArenaModel, FaceId) {
     crate::construction::planar_face(
         &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
@@ -31,6 +36,7 @@ fn fixture() -> (ArenaModel, FaceId) {
     )
     .unwrap()
 }
+/// Lift a spatial line already in the face plane to both operand charts.
 fn trace(model: &ArenaModel, face: FaceId, start: Point3, end: Point3) -> SurfaceIntersectionCurve {
     SurfaceIntersectionCurve::on_plane(
         Curve3::line(start, end).unwrap(),
@@ -39,6 +45,7 @@ fn trace(model: &ArenaModel, face: FaceId, start: Point3, end: Point3) -> Surfac
     .unwrap()
 }
 
+/// Join four quarter circles of the given integer radius around the origin.
 fn circle_path(radius: i32, clockwise: bool) -> CurvePath2 {
     let mut points = [(radius, 0), (0, radius), (-radius, 0), (0, -radius)];
     if clockwise {
@@ -65,6 +72,7 @@ fn circle_path(radius: i32, clockwise: bool) -> CurvePath2 {
 }
 
 #[test]
+/// Require both partition APIs to reject a bridge crossing the hole, in both input orders.
 fn bridge_partition_rejects_traces_crossing_a_hole() {
     let (model, face) = fixture();
     let original = model.to_json().unwrap();
@@ -106,6 +114,7 @@ fn bridge_partition_rejects_traces_crossing_a_hole() {
 }
 
 #[test]
+/// Split an annulus across two radial bridges and check both exact half areas and archive replay.
 fn planar_line_partition_consumes_complete_annular_bridge_cycles() {
     let (model, face) = crate::construction::planar_face(
         &circle_path(5, false),
@@ -162,6 +171,7 @@ fn planar_line_partition_consumes_complete_annular_bridge_cycles() {
 }
 
 #[test]
+/// Replay both chart endpoints of each overlap on the subdivided rim and on the hole in both directions.
 fn complete_circular_boundary_coverage_replays_native_charts_and_holes() {
     let (source, face) = crate::construction::planar_face(
         &circle_path(5, false),
@@ -242,6 +252,7 @@ fn complete_circular_boundary_coverage_replays_native_charts_and_holes() {
 }
 
 #[test]
+/// Distinguish complete circles from a smaller circle, a nearby radius and a semicircular rim.
 fn partial_circles_and_near_circles_do_not_become_boundary_proofs() {
     let (model, face) = crate::construction::planar_face(
         &circle_path(5, false),
@@ -318,6 +329,7 @@ fn partial_circles_and_near_circles_do_not_become_boundary_proofs() {
 }
 
 #[test]
+/// Check exact paired intervals across a subdivided side, a restricted trace and a hole edge.
 fn complete_boundary_coverage_retains_subdivision_direction_and_holes() {
     let (source, face) = fixture();
     let edge = source
@@ -384,6 +396,7 @@ fn complete_boundary_coverage_retains_subdivision_direction_and_holes() {
 }
 
 #[test]
+/// Reject overhanging, interior and slightly displaced lines as complete boundary coverage.
 fn partial_coverage_and_near_offsets_do_not_become_boundary_proofs() {
     let (model, face) = fixture();
     let tiny = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
@@ -407,6 +420,7 @@ fn partial_coverage_and_near_offsets_do_not_become_boundary_proofs() {
 }
 
 #[test]
+/// Reject a spatial Bézier arch with a straight boundary pcurve, then admit the true boundary line.
 fn boundary_endpoint_agreement_does_not_certify_a_forged_spatial_image() {
     let (model, face) = fixture();
     let original = model.to_json().unwrap();

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep partition provenance (2026-12-13)
+
+A key from `ModelBuilder` now resolves through every handle to its published
+revision, including the output of an empty face partition and the first
+split’s source model. Earlier versions could report `ForeignModel` through
+those handles. Edited descendants still require references obtained from
+their own model.
+
+For grouped surface traces, `SurfaceCurveFaceSplitRef::chain_member` and
+`loop_member` return the piece’s position in the oriented chain or loop and
+its canonical edge in the edit that created it. Use the enclosing trace’s
+`source_index` to recover the caller’s input position. A later edit can
+change the topology occupying the same slot.
+
 ## Hyperbrep chordal mesh storage (2026-12-13)
 
 A subdivision policy can request a representable number of vertices whose

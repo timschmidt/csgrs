@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::topology::ConstructionScope;
 use crate::*;
 
 pub mod boolean;
@@ -17,11 +18,6 @@ pub use changes::*;
 pub use edits::*;
 pub use references::*;
 pub use staging::*;
-
-/// Per-builder allocation whose identity binds issued keys to their published
-/// revision. Clones of the revision share this token.
-#[derive(Debug)]
-struct ConstructionScope;
 
 /// An immutable, validated model revision.
 ///
@@ -52,18 +48,13 @@ struct ConstructionScope;
 pub struct Model {
     /// Validated arena snapshot and its revision-local geometry caches.
     inner: ArenaModel,
-    /// Builder scope, present only when this revision was published by that builder.
-    construction: Option<Arc<ConstructionScope>>,
 }
 
 impl Model {
-    /// Wrap an independently published snapshot without granting access to any
-    /// earlier revision through its construction keys.
+    /// Wrap a validated snapshot. Its allocation identifies the revision to
+    /// every entity reference and every key issued for it.
     fn from_arena(inner: ArenaModel) -> Self {
-        Self {
-            inner,
-            construction: None,
-        }
+        Self { inner }
     }
 
     /// Whether two values share the same immutable revision.

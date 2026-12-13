@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperbrep grouped face partition records (13 December 2026)
+
+Retain the shared edit record for each closed loop and boundary bridge cycle.
+All members of a group have the same descendant faces and edge list. Each
+member keeps its own input position and attachment evidence. The public
+member accessor uses the position recorded during assembly.
+
+On a 12-by-8 planar face with two 2-by-2 holes, compared a three-piece
+triangular loop and three bridges joining the outer wire through both
+holes. On `cc3ae6182`, each edit retained three separately allocated
+three-edge arrays. Each now retains one. Both revisions produced
+byte-identical native JSON for each fixture, including after validated
+reload. This counts the distinct edge arrays in the live result. Overall
+heap use, timing and binary size were outside the measurement. Recheck
+sharing when changing per-trace topology or wire compaction.
+
 ### Hyperreal power-of-two rational weights (13 December 2026)
 
 Retain the exact binary-scale flag from the rational magnitude comparison.
