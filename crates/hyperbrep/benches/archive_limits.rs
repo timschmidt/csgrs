@@ -8,11 +8,19 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+#[path = "../tests/support/archive_quota_inputs.rs"]
+mod archive_quota_inputs;
+
+/// Install a system allocator with process-wide counters for measured intervals.
 struct CountingAllocator;
+/// Enable counters only during the timed loop.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Number of allocation, zeroed allocation and reallocation requests observed.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested sizes, including the full new size of each reallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 
+/// Charge one allocation request while measurement is enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -23,26 +31,32 @@ fn record(size: usize) {
 // SAFETY: every allocation operation delegates unchanged to System; the extra
 // atomic counters neither inspect nor alter allocated memory or pointer ownership.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the requested block size and delegate to the system allocator.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the requested size of a zeroed block before delegating.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the requested replacement size before delegating with the original pointer and layout.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release the block without changing the cumulative request counters.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
 
+/// Allocator for the benchmark process, including setup outside the measured interval.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Time a positive number of operations, accumulate their checksums and optionally require zero allocator calls.
 fn measure(
     name: &str,
     iterations: usize,
@@ -71,22 +85,24 @@ fn measure(
     );
 }
 
+/// Require the advertised resource and observed charge before counting a rejection as completed work.
 fn rejected(
     json: &str,
     limits: &ArchiveLimits,
     resource: ArchiveResource,
     observed: usize,
 ) -> usize {
-    let Err(PersistenceError::ResourceLimit(error)) =
-        RawModel::from_json(black_box(json), black_box(limits))
-    else {
-        panic!("input must fail admission");
+    let failure = RawModel::from_json(black_box(json), black_box(limits))
+        .expect_err("input must fail admission");
+    let PersistenceError::ResourceLimit(error) = failure else {
+        panic!("expected the {resource:?} limit, got {failure}");
     };
     assert_eq!(error.resource, resource);
     assert_eq!(error.observed, observed);
     1
 }
 
+/// Measure cuboid decoding and re-encoding and seven distinct archive admission refusals.
 fn main() {
     let model = builder::cuboid(
         Point3::origin(),
@@ -142,12 +158,12 @@ fn main() {
     measure("archive_limits/reject_records:", 10_000, false, || {
         rejected(&json, &limited, ArchiveResource::Records, 100)
     });
-    let high_degree = r#"{"version":9,"curves":[{"Nurbs":{"degree":300,"control_points":[],"weights":[],"knots":[]}}]}"#;
+    let archive = serde_json::from_str(&json).unwrap();
+    let [high_degree, large_controls, wide_wire] =
+        archive_quota_inputs::structural_inputs(&archive);
     measure("archive_limits/reject_degree:", 10_000, false, || {
-        rejected(high_degree, &limits, ArchiveResource::Degree, 300)
+        rejected(&high_degree, &limits, ArchiveResource::Degree, 300)
     });
-    let bad = serde_json::json!(vec!["not an exact scalar"; 128]);
-    let large_controls = serde_json::json!({"version":9,"pcurves":[{"RationalBezier":{"homogeneous_controls":bad}}]}).to_string();
     let limited = ArchiveLimits {
         geometry_elements: 64,
         ..limits
@@ -160,7 +176,6 @@ fn main() {
             128,
         )
     });
-    let wide_wire = serde_json::json!({"version":9,"wires":[{"edge_uses":bad}]}).to_string();
     let limited = ArchiveLimits {
         topology_references: 64,
         ..limits

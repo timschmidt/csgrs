@@ -38,6 +38,7 @@ use planar_points::RawPlanarPoint;
 use selection::{GraphEncoder, RawParameter, RawSelectionGraph, RawVertex, SelectionGraph};
 use spatial_points::{RawSpatialPoint, RawSurfacePoint};
 
+/// Schema written by the encoder and accepted by structural record admission.
 const FORMAT_VERSION: u32 = 17;
 
 /// Failure while encoding, decoding, or validating an exact model.
@@ -129,7 +130,8 @@ impl From<ValidationReport> for PersistenceError {
 
 /// Untrusted serialized-model carrier.
 ///
-/// A `ImportedModel` deliberately has no geometry or measurement operations.
+/// The raw carrier can be inspected through its encoding. Geometry and measurement
+/// operations require a validated model.
 /// [`ImportedModel::validate`] replays all records through [`ArenaModelBuilder`] before
 /// returning a trusted [`ArenaModel`].
 #[derive(Clone, Debug)]
@@ -1410,6 +1412,19 @@ fn vector3(vector: [Real; 3]) -> Vector3 {
     Vector3::new(vector)
 }
 
+/// Rebuild homogeneous Bézier controls through the native constructor. Its
+/// finite-endpoint checks retain the operation, family and cause on failure.
+/// Interior weights may be zero. Each consumer validates its own parameter range.
+fn decode_rational_source(controls: Vec<[Real; 3]>) -> Result<RationalBezier2, GeometryError> {
+    RationalBezier2::from_homogeneous_controls(
+        controls
+            .into_iter()
+            .map(|[x, y, w]| hypercurve::HomogeneousControl2::new(x, y, w))
+            .collect(),
+    )
+    .map_err(GeometryError::from)
+}
+
 fn curve_point2(point: [Real; 2]) -> CurvePoint2 {
     let [x, y] = point;
     CurvePoint2::new(x, y)
@@ -1515,19 +1530,7 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
         }
         RawPcurve::RationalBezier {
             homogeneous_controls,
-        } => {
-            let curve = crate::error::classified(RationalBezier2::from_homogeneous_controls(
-                homogeneous_controls
-                    .into_iter()
-                    .map(|[x, y, w]| hypercurve::HomogeneousControl2::new(x, y, w))
-                    .collect(),
-            ))
-            .map_err(GeometryError::from)?;
-            let hypercurve::Classification::Decided(curve) = curve else {
-                return Err(GeometryError::UnsupportedPcurveContour.into());
-            };
-            Ok(Curve2::from(curve))
-        }
+        } => Ok(Curve2::from(decode_rational_source(homogeneous_controls)?)),
         RawPcurve::RationalQuadraticBezier {
             control_points,
             weights,

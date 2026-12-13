@@ -6,6 +6,9 @@ use hyperbrep::{
 };
 use serde_json::{Value, json};
 
+#[path = "support/archive_quota_inputs.rs"]
+mod archive_quota_inputs;
+
 /// Produce the current empty archive through the public model builder and encoder.
 fn empty() -> Value {
     serde_json::from_str(&ModelBuilder::new().finish().unwrap().to_json().unwrap()).unwrap()
@@ -34,6 +37,31 @@ fn rejected(raw: &Value, limits: &ArchiveLimits, resource: ArchiveResource, obse
             observed,
         })
     );
+}
+
+/// Require the actual benchmark inputs to reach each advertised structural quota.
+#[test]
+fn benchmark_records_reach_their_structural_limits() {
+    let inputs = archive_quota_inputs::structural_inputs(&empty());
+    let limits = ArchiveLimits {
+        geometry_elements: 64,
+        topology_references: 64,
+        ..ArchiveLimits::default()
+    };
+    for (input, (resource, limit, observed)) in inputs.iter().zip([
+        (ArchiveResource::Degree, limits.degree, 300),
+        (ArchiveResource::GeometryElements, 64, 128),
+        (ArchiveResource::TopologyReferences, 64, 128),
+    ]) {
+        assert_eq!(
+            RawModel::from_json(input, &limits).unwrap_err(),
+            PersistenceError::ResourceLimit(ArchiveLimitExceeded {
+                resource,
+                limit,
+                observed
+            })
+        );
+    }
 }
 
 /// Check the inclusive 100-record and 30-reference budgets against a cuboid of exact
@@ -381,25 +409,29 @@ fn version_admission_is_independent_of_field_order_and_rejects_ambiguity() {
             PersistenceError::UnsupportedVersion(version)
         );
     }
-    for raw in [
-        r#"{"version":17,"version":17}"#,
-        r#"{"version":17,"version":9}"#,
-        r#"{"version":9,"version":17}"#,
-        r#"{"version":9,"version":9}"#,
-        r#"{"version":9,"version":8}"#,
-        r#"{"version":8,"version":9}"#,
-        r#"{"curves":[]}"#,
+    let raw = empty();
+    let version = raw["version"].as_u64().unwrap();
+    for (first, second) in [
+        (version, version),
+        (version, 9),
+        (9, version),
+        (9, 9),
+        (9, 8),
+        (8, 9),
     ] {
+        let duplicate = format!(r#"{{"version":{first},"version":{second}}}"#);
         assert!(matches!(
-            RawModel::from_json(raw, &limits),
+            RawModel::from_json(&duplicate, &limits),
             Err(PersistenceError::Json(_))
         ));
     }
-    let raw = empty();
+    assert!(matches!(
+        RawModel::from_json(r#"{"curves":[]}"#, &limits),
+        Err(PersistenceError::Json(_))
+    ));
     let canonical = raw.to_string();
     // The independent Value serializer orders keys lexically (version late).
     // Our encoder writes version first; both must admit the same exact model.
-    let version = &raw["version"];
     let first = format!("{{\"version\":{version},{}", &canonical[1..]);
     let first = first.replacen(&format!(",\"version\":{version}"), "", 1);
     for input in [&canonical, &first] {

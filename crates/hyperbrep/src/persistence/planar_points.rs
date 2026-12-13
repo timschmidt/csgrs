@@ -3,7 +3,7 @@
 use super::parallel::RawParallelSource;
 use super::selection::RawSelection;
 use super::*;
-use hypercurve::{CurvePointDefinition2, HomogeneousControl2, Similarity2};
+use hypercurve::{CurvePointDefinition2, Similarity2};
 
 /// Bivariate quotient defining two output coordinates over one source point.
 /// Coefficient rows index powers of x, and entries in each row index powers of y.
@@ -507,21 +507,10 @@ impl SelectionGraph {
             RawPlanarPoint::Rational {
                 homogeneous_controls,
                 parameter,
-            } => {
-                let source = crate::geometry::resolve_planar_classification(
-                    crate::error::classified(RationalBezier2::from_homogeneous_controls(
-                        homogeneous_controls
-                            .into_iter()
-                            .map(|[x, y, w]| HomogeneousControl2::new(x, y, w))
-                            .collect(),
-                    ))
-                    .map_err(GeometryError::from)?,
-                )?;
-                CurvePointDefinition2::Rational {
-                    source,
-                    parameter: self.curve_parameter(parameter)?,
-                }
-            }
+            } => CurvePointDefinition2::Rational {
+                source: decode_rational_source(homogeneous_controls)?,
+                parameter: self.curve_parameter(parameter)?,
+            },
             RawPlanarPoint::RationalExpression {
                 parameter,
                 x_numerator,

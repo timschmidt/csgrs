@@ -206,12 +206,15 @@ fn unknown_fields_consume_limits_before_version_or_record_decoding() {
 #[test]
 fn admission_does_not_replace_json_or_version_validation() {
     let limits = ArchiveLimits::default();
+    let archive = source();
+    let encoded: Value = serde_json::from_str(&archive).unwrap();
+    let version = encoded["version"].as_u64().unwrap();
     for invalid in [
         "{".to_owned(),
-        r#"{"version":17,"bad":"\q"}"#.to_owned(),
-        r#"{"version":17,"bad":[true false]}"#.to_owned(),
-        source() + " false",
-        r#"{"version":17}"#.to_owned(),
+        format!(r#"{{"version":{version},"bad":"\q"}}"#),
+        format!(r#"{{"version":{version},"bad":[true false]}}"#),
+        archive + " false",
+        json!({"version":version}).to_string(),
     ] {
         assert!(matches!(
             RawModel::from_json(&invalid, &limits),

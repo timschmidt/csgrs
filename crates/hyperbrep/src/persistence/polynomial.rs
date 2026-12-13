@@ -8,14 +8,18 @@ use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
 };
 
+/// Recorded limits for isolating ordinates over a selected abscissa.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawFiberConfig {
+    /// Maximum dyadic subdivision depth for separating roots in one fiber.
     max_subdivision_depth: usize,
+    /// Additional dyadic refinements requested after a root has been isolated.
     refinement_steps: usize,
 }
 
 impl From<AlgebraicFiberRootIsolationConfig> for RawFiberConfig {
+    /// Copy isolation settings from the exact fiber solver.
     fn from(value: AlgebraicFiberRootIsolationConfig) -> Self {
         Self {
             max_subdivision_depth: value.max_subdivision_depth,
@@ -25,6 +29,7 @@ impl From<AlgebraicFiberRootIsolationConfig> for RawFiberConfig {
 }
 
 impl From<RawFiberConfig> for AlgebraicFiberRootIsolationConfig {
+    /// Restore both dyadic isolation limits for replay.
     fn from(value: RawFiberConfig) -> Self {
         Self {
             max_subdivision_depth: value.max_subdivision_depth,
@@ -33,16 +38,22 @@ impl From<RawFiberConfig> for AlgebraicFiberRootIsolationConfig {
     }
 }
 
+/// Construction limits used to recompute slabs, event fibers and incidence.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawTopologyConfig {
+    /// Largest allowed stored power on either input axis.
     max_axis_degree: usize,
+    /// Bound on the projection resultant and combined event-polynomial degree.
     max_projection_degree: usize,
+    /// Maximum refinements per separation or strip search.
     max_refinement_rounds: usize,
+    /// Root isolation controls used during topology construction.
     fiber: RawFiberConfig,
 }
 
 impl From<BivariateTopologyConfig> for RawTopologyConfig {
+    /// Record the degree, search and fiber controls of the decomposition.
     fn from(value: BivariateTopologyConfig) -> Self {
         Self {
             max_axis_degree: value.max_axis_degree,
@@ -54,6 +65,7 @@ impl From<BivariateTopologyConfig> for RawTopologyConfig {
 }
 
 impl From<RawTopologyConfig> for BivariateTopologyConfig {
+    /// Restore the original limits when rebuilding topology.
     fn from(value: RawTopologyConfig) -> Self {
         Self {
             max_axis_degree: value.max_axis_degree,
@@ -64,16 +76,22 @@ impl From<RawTopologyConfig> for BivariateTopologyConfig {
     }
 }
 
+/// Shared definition of a zero set on a closed parameter rectangle, with its solver controls.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawPolynomialSource {
+    /// Power coefficients indexed first by the first parameter, then by the second.
     equation: Vec<Vec<Real>>,
+    /// Lower and upper bounds on the first and second parameters, respectively.
     domain: [[Real; 2]; 2],
+    /// Limits that governed the original decomposition.
     construction: RawTopologyConfig,
+    /// Fiber controls for subsequent evaluation of individual branches.
     evaluation: RawFiberConfig,
 }
 
 impl RawPolynomialSource {
+    /// Extract the defining polynomial, rectangle and both control sets from a retained branch.
     fn from_branch(branch: &PolynomialCurveBranch2) -> Self {
         let topology = branch.topology();
         Self {
@@ -87,6 +105,7 @@ impl RawPolynomialSource {
         }
     }
 
+    /// Recompute complete topology and construct its curve set, propagating topology and branch errors.
     pub(super) fn into_curves(self) -> Result<PolynomialCurveSet2, PersistenceError> {
         let [first, second] = self.domain;
         let topology = decompose_bivariate_curve(
@@ -102,19 +121,28 @@ impl RawPolynomialSource {
     }
 }
 
+/// Selection of one graph arc from a reconstructed source with its trim and image maps.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawPolynomialBranch {
+    /// Index in the selection graph’s polynomial source table.
     source: usize,
+    /// Index of the open slab in the source’s projection chart.
     slab: usize,
+    /// Ordinal of the graph arc in that slab.
     root: usize,
+    /// Increasing parameter limits on the graph before traversal reversal.
     range: [RawParameter; 2],
+    /// Whether traversal runs from the upper parameter to the lower.
     reversed: bool,
+    /// Optional final similarity as two matrix rows (a,b), (c,d) and a translation (x,y).
     transform: Option<[Real; 6]>,
+    /// Rational images applied in order before the final similarity.
     maps: Vec<RawRationalMap>,
 }
 
 impl GraphEncoder {
+    /// Intern the serialized source definition and store the branch selector, parameter range and image chain.
     pub(super) fn polynomial_branch(
         &mut self,
         curve: &Curve2,
@@ -159,6 +187,7 @@ impl GraphEncoder {
 }
 
 impl RawPolynomialBranch {
+    /// Look up the source, slab and root, restrict the rebuilt arc, then replay images and traversal in order.
     pub(super) fn into_curve(self, graph: &SelectionGraph) -> Result<Curve2, PersistenceError> {
         let source = graph.polynomial_sources.get(self.source).ok_or(
             PersistenceError::InvalidReference {

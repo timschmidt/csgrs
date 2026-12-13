@@ -1,3 +1,5 @@
+//! Native archive replay of signed Bézier parallels and their selected trims.
+
 use hyperbrep::{
     ArchiveLimits, ArchiveResource, Model, ModelBuilder, OperationContext, Parameter, Pcurve,
     PersistenceError, RawModel, Real, WorkBudget,
@@ -11,10 +13,12 @@ use hypercurve::{
 };
 use serde_json::{Value, json};
 
+/// Construct an exact fixture ratio from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Build the unit left parallel of the quadratic arch with middle control (2,2).
 fn arch() -> BezierParallel2 {
     QuadraticBezier2::new(
         Point2::from_values(0, 0),
@@ -25,10 +29,12 @@ fn arch() -> BezierParallel2 {
     .unwrap()
 }
 
+/// Admit a signed parallel on an interval with scalar or selected endpoints in traversal order.
 fn curve(parallel: BezierParallel2, a: BezierParameter2, b: BezierParameter2) -> Curve2 {
     Curve2::try_analytic_parallel(parallel, BezierParameterRange2::try_new(a, b).unwrap()).unwrap()
 }
 
+/// Admit a parallel between two represented exact parameters.
 fn span(parallel: BezierParallel2, a: Real, b: Real) -> Curve2 {
     curve(
         parallel,
@@ -37,6 +43,7 @@ fn span(parallel: BezierParallel2, a: Real, b: Real) -> Curve2 {
     )
 }
 
+/// Build a model containing only the supplied pcurve records, in input order.
 pub fn model(curves: Vec<Curve2>) -> Model {
     let mut builder = ModelBuilder::new();
     for curve in curves {
@@ -45,6 +52,7 @@ pub fn model(curves: Vec<Curve2>) -> Model {
     builder.finish().unwrap()
 }
 
+/// Validate under strict predicates and require certified, byte-identical re-encoding with matching counts.
 fn replay(source: &Model) -> Model {
     let json = source.to_json().unwrap();
     let outcome = hypercurve::evaluate_under(PredicatePolicy::STRICT, || {
@@ -57,6 +65,7 @@ fn replay(source: &Model) -> Model {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(directory) = std::env::var_os("HYPERBREP_PARALLEL_ARCHIVE_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Sequence number for optional native archive artifacts in this process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::path::PathBuf::from(directory);
         std::fs::create_dir_all(&directory).unwrap();
@@ -66,6 +75,7 @@ fn replay(source: &Model) -> Model {
     restored
 }
 
+/// Compare native controls, signed distance, traversal and both exact parameter selections.
 fn same_definition(original: &Curve2, restored: &Curve2) {
     let a = original.analytic_parallel().unwrap();
     let b = restored.analytic_parallel().unwrap();
@@ -87,6 +97,7 @@ fn same_definition(original: &Curve2, restored: &Curve2) {
     }
 }
 
+/// Compare the replayed arch with exact interior points across extended ranges and both traversal directions.
 pub fn nonlinear_parallel_pcurve_replays_exactly() {
     for (a, b) in [(0, 1), (1, 0), (-1, 2), (2, -1)] {
         let original = span(arch(), a.into(), b.into());
@@ -120,6 +131,7 @@ pub fn nonlinear_parallel_pcurve_replays_exactly() {
     }
 }
 
+/// Replay cubic, weighted, zero-weight-control and zero-distance sources and compare selected interior points.
 pub fn polynomial_and_rational_parallel_sources_replay() {
     let p = Point2::from_values;
     let homogeneous = RationalBezier2::from_homogeneous_controls(vec![
@@ -184,6 +196,7 @@ pub fn polynomial_and_rational_parallel_sources_replay() {
     }
 }
 
+/// Isolate the root of 2t³−1 in [3/4,7/8] for the trimmed parallel.
 fn selected() -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -200,6 +213,7 @@ fn selected() -> BezierParameter2 {
     )
 }
 
+/// Reuse an affine image of a cubic root as a split parameter in both directions after reload.
 pub fn selected_parallel_ranges_survive_replay_and_subdivision() {
     let selected = selected();
     assert!(selected.scalar().is_none());
@@ -256,6 +270,7 @@ pub fn selected_parallel_ranges_survive_replay_and_subdivision() {
     }
 }
 
+/// Split the unit left offset of (t,t²) at its isolated cusp into two admissible spans.
 fn cusp_parts() -> Vec<Curve2> {
     let parallel = QuadraticBezier2::new(
         Point2::from_values(0, 0),
@@ -280,6 +295,7 @@ fn cusp_parts() -> Vec<Curve2> {
     ]
 }
 
+/// Verify the two admitted spans still share their selected cusp after decoding.
 pub fn parallel_cusp_endpoints_remain_selected_on_replay() {
     let curves = cusp_parts();
     let restored = replay(&model(curves.clone()));
@@ -297,6 +313,7 @@ pub fn parallel_cusp_endpoints_remain_selected_on_replay() {
     );
 }
 
+/// Close the reversed arch parallel with three lines down to y = −2.
 pub fn cap_curves() -> Vec<Curve2> {
     let parallel = arch();
     let left = parallel.point_at(&Real::zero()).unwrap();
@@ -316,6 +333,7 @@ pub fn cap_curves() -> Vec<Curve2> {
     curves
 }
 
+/// Rebuild filled caps and classify points on either side of the parallel after reflection and reversal.
 pub fn replayed_parallel_pcurves_reenter_planar_modeling() {
     let reflection = Similarity2::try_from_real_affine(
         (-2).into(),
@@ -371,16 +389,20 @@ pub fn replayed_parallel_pcurves_reenter_planar_modeling() {
     }
 }
 
+/// Encode the fixture as editable archive data.
 fn parsed(source: &Model) -> Value {
     serde_json::from_str(&source.to_json().unwrap()).unwrap()
 }
+/// Decode the modified archive with default limits and validate the resulting model.
 fn decode(value: &Value) -> Result<Model, PersistenceError> {
     RawModel::from_json(&value.to_string(), &ArchiveLimits::default())?.validate()
 }
+/// Encode an integer as an exact scalar parameter in the archive.
 fn scalar(value: i32) -> Value {
     json!({"Scalar": Real::from(value)})
 }
 
+/// Reject invalid ranges, a collapsed source, a newly interior cusp, a missing selector and a rational pole.
 pub fn parallel_archives_reject_forged_definitions() {
     let good = model(vec![span(arch(), 0.into(), 1.into())]);
     for mode in 0..3 {
@@ -427,6 +449,7 @@ pub fn parallel_archives_reject_forged_definitions() {
     replay(&good);
 }
 
+/// Verify source charges, malformed-coordinate precedence, zero-work replay and retry of the selected cusp.
 pub fn parallel_archive_limits_and_exhaustion_recover() {
     let good = model(vec![span(arch(), 0.into(), 1.into())]);
     let json = good.to_json().unwrap();
@@ -515,4 +538,54 @@ pub fn parallel_archive_limits_and_exhaustion_recover() {
         hypercurve::evaluate_under(PredicatePolicy::APPROXIMATE_512, || replay(&selected));
     assert_eq!(provisional.certainty(), CurveCertainty::Certified);
     replay(&provisional.into_unverified());
+}
+
+/// Preserve the rational constructor's operation, family and boundary reason
+/// when either endpoint cannot be projected, through each archive consumer.
+pub fn rational_source_endpoint_diagnostics() {
+    use hyperbrep::{BuildError, GeometryError};
+    use hypercurve::{CurveFamily2, CurveOperation2, ExactCurveError, UncertaintyReason};
+
+    let original = parsed(&model(vec![span(arch(), 0.into(), 1.into())]));
+    for endpoint in [0, 1] {
+        let controls = [[1, 0, 1], [2, 0, 1]].map(|row| row.map(Real::from));
+        let rational = json!({"homogeneous_controls":controls});
+        for (slot, record, weights) in [
+            (
+                "/pcurves/0",
+                json!({"RationalBezier":rational}),
+                "/RationalBezier/homogeneous_controls",
+            ),
+            (
+                "/pcurves/0/AnalyticParallel/source",
+                json!({"Rational":rational}),
+                "/Rational/homogeneous_controls",
+            ),
+            (
+                "/selection/parameters",
+                json!([{"PlanarPoint":{"Rational":{
+                    "homogeneous_controls":controls,"parameter":scalar(1)
+                }}}]),
+                "/0/PlanarPoint/Rational/homogeneous_controls",
+            ),
+        ] {
+            let mut raw = original.clone();
+            *raw.pointer_mut(slot).unwrap() = record;
+            let valid = raw.clone();
+            raw.pointer_mut(slot).unwrap().pointer_mut(weights).unwrap()[endpoint][2] =
+                json!(Real::zero());
+            let failure = decode(&raw).unwrap_err();
+            assert!(
+                matches!(&failure,
+                    PersistenceError::Build(BuildError::Geometry(GeometryError::PlanarCurve(
+                        ExactCurveError::Blocked(blocker)
+                    ))) if blocker.operation() == CurveOperation2::Construction
+                        && blocker.family() == Some(CurveFamily2::RationalBezier)
+                        && blocker.reason() == UncertaintyReason::Boundary
+                ),
+                "{slot} endpoint {endpoint}: {failure:?}"
+            );
+            decode(&valid).unwrap();
+        }
+    }
 }

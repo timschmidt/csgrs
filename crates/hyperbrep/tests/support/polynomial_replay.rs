@@ -1,3 +1,5 @@
+//! Polynomial graph definitions, exact selected fibers and native archive replay.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -12,10 +14,12 @@ use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 
+/// Construct an exact fixture ratio from a numerator and nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Decompose the bivariate equation with 97 search rounds and distinct evaluation controls for replay checks.
 fn curves(equation: Vec<Vec<Real>>, domain: [[Real; 2]; 2]) -> PolynomialCurveSet2 {
     let [first, second] = domain;
     let config = BivariateTopologyConfig {
@@ -39,6 +43,7 @@ fn curves(equation: Vec<Vec<Real>>, domain: [[Real; 2]; 2]) -> PolynomialCurveSe
     .unwrap()
 }
 
+/// Construct the radius-quarter circle centered at (1/2,1/2) in the unit square.
 fn circle() -> PolynomialCurveSet2 {
     curves(
         vec![
@@ -50,6 +55,7 @@ fn circle() -> PolynomialCurveSet2 {
     )
 }
 
+/// Isolate the positive square root of two as a selected parameter between one and two.
 fn selected_sqrt_two() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -62,6 +68,7 @@ fn selected_sqrt_two() -> CurveParameter2 {
     .into()
 }
 
+/// Store each graph both as a pcurve and as a spatial edge lifted into a fixed skew plane.
 fn model(sources: &[Curve2]) -> Model {
     let mut builder = ModelBuilder::new();
     for source in sources {
@@ -86,6 +93,7 @@ fn model(sources: &[Curve2]) -> Model {
     builder.finish().unwrap()
 }
 
+/// Decode, validate and re-encode the model, then compare endpoint images and exercise spatial bounds.
 fn replay(model: &Model, tag: &str) -> Model {
     let archive = model.to_json().unwrap();
     if let Some(directory) = std::env::var_os("HYPERBREP_POLYNOMIAL_REPLAY_ARTIFACT_DIR") {
@@ -118,12 +126,14 @@ fn replay(model: &Model, tag: &str) -> Model {
     restored
 }
 
+/// Recover the immediate source of a restriction, or keep the original curve.
 fn source(curve: &Curve2) -> &Curve2 {
     curve
         .source_restriction()
         .map_or(curve, |(source, _, _)| source)
 }
 
+/// Check shared topology and both solver configurations across pcurves and spatial images.
 fn inspect_sources(model: &Model) {
     let branches = model
         .pcurves()
@@ -143,6 +153,7 @@ fn inspect_sources(model: &Model) {
     }
 }
 
+/// Verify both circle branches across splits, reversal, similarity, repeated replay and a spatial shear.
 pub fn complete_branches_compose_and_replay() {
     let set = circle();
     assert_eq!(set.curves().len(), 2);
@@ -214,6 +225,7 @@ pub fn complete_branches_compose_and_replay() {
     }
 }
 
+/// Check the cubic fiber at a selected square root, then use the restored points as sweep origins.
 pub fn selected_noncircular_restrictions_and_source_controls() {
     // y^3=x has a nonquadratic selected fiber over x=sqrt(2).
     let set = curves(
@@ -284,6 +296,7 @@ pub fn selected_noncircular_restrictions_and_source_controls() {
     replay(&builder.finish().unwrap(), "cubic-sweep");
 }
 
+/// Check nodal and cusp incidence, disconnected fibers and the exact radius of a tiny replayed circle.
 pub fn singular_disconnected_and_tiny_branches_replay() {
     let radius = (Real::one() / Real::from(1_000_000_000_000_u64)).unwrap();
     let cases = [
@@ -384,11 +397,24 @@ pub fn singular_disconnected_and_tiny_branches_replay() {
     }
 }
 
+/// Decode the edited document under default archive limits and validate its model.
 fn parsed(value: &Value) -> Result<Model, PersistenceError> {
     RawModel::from_json(&value.to_string(), &ArchiveLimits::default())?.validate()
 }
 
+/// Reject invalid graph selectors, trims, transforms and construction data, and check limits before scalar decoding.
 pub fn untrusted_branch_definitions_and_predecode_limits() {
+    use hypercurve::{CurveError, CurveFamily2, CurveOperation2, ExactCurveError};
+
+    let subdivision_error = |cause| {
+        PersistenceError::Build(BuildError::Geometry(GeometryError::PlanarCurve(
+            ExactCurveError::Invalid {
+                operation: CurveOperation2::Subdivision,
+                family: Some(CurveFamily2::ImplicitPolynomial),
+                cause,
+            },
+        )))
+    };
     let original: Value =
         serde_json::from_str(&model(circle().curves()).to_json().unwrap()).unwrap();
     for (key, index, kind) in [
@@ -406,21 +432,35 @@ pub fn untrusted_branch_definitions_and_predecode_limits() {
     let mut raw = original.clone();
     raw["pcurves"][0]["PolynomialBranch"]["range"][1] =
         raw["pcurves"][0]["PolynomialBranch"]["range"][0].clone();
-    assert!(parsed(&raw).is_err());
+    assert_eq!(
+        parsed(&raw).unwrap_err(),
+        subdivision_error(CurveError::InvalidCurveRange)
+    );
     let mut raw = original.clone();
     raw["pcurves"][0]["PolynomialBranch"]["range"][0] =
         json!({"Scalar": serde_json::to_value(Real::zero()).unwrap()});
-    assert!(parsed(&raw).is_err());
+    assert_eq!(
+        parsed(&raw).unwrap_err(),
+        subdivision_error(CurveError::InvalidCurveParameter)
+    );
     let mut raw = original.clone();
     raw["pcurves"][0]["PolynomialBranch"]["range"]
         .as_array_mut()
         .unwrap()
         .swap(0, 1);
-    assert!(parsed(&raw).is_err());
+    assert_eq!(
+        parsed(&raw).unwrap_err(),
+        subdivision_error(CurveError::InvalidCurveRange)
+    );
     let mut raw = original.clone();
     raw["pcurves"][0]["PolynomialBranch"]["transform"] =
         serde_json::to_value([1, 1, 0, 1, 0, 0].map(Real::from)).unwrap();
-    assert!(parsed(&raw).is_err());
+    assert_eq!(
+        parsed(&raw).unwrap_err(),
+        PersistenceError::Build(BuildError::Geometry(
+            GeometryError::PlanarCurveConstruction(CurveError::InvalidSimilarityTransform)
+        ))
+    );
     let mut raw = original.clone();
     raw["selection"]["polynomial_sources"][0]["equation"] =
         serde_json::to_value(vec![vec![Real::zero()]]).unwrap();
@@ -518,6 +558,7 @@ pub fn untrusted_branch_definitions_and_predecode_limits() {
     parsed(&original).unwrap();
 }
 
+/// Keep distinct evaluation controls for equal equations and check exact replay across budget and policy changes.
 pub fn branch_replay_policy_budget_and_recovery() {
     let limited = PolynomialCurveSet2::from_topology(
         circle().topology().clone(),

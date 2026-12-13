@@ -7,7 +7,7 @@ use super::PersistenceError;
 /// Caller-selected bounds checked before exact scalar/geometry deserialization.
 ///
 /// Syntax limits count the borrowed input, including unknown fields. Record
-/// limits inspect version 15 metadata without decoding coordinate values.
+/// limits inspect the supported archive schema before decoding coordinate values.
 /// They do not bound scalar arithmetic, allocations during scalar
 /// reconstruction, geometry validation, elapsed time, or native stack usage.
 /// Increasing a limit permits retry without changing exact geometry semantics.
@@ -31,9 +31,10 @@ pub struct ArchiveLimits {
     /// Shared point/chord definitions and their encoded reference occurrences count.
     /// Inline extrusion/revolution profiles, rotation origins and
     /// analytic-parallel sources count as additional geometry records.
+    /// Each rational image in a polynomial branch’s map chain counts as a record.
     /// Native fidelity graph definitions and each encoded reference also count.
     pub records: usize,
-    /// Largest authored spline/root degree (Bezier control count minus one).
+    /// Largest admitted spline or polynomial degree (Bézier control count minus one).
     /// Tensor Bezier and bivariate fiber extents use row count and maximum row
     /// width. Trailing zero coefficients are not simplified to reduce degree.
     /// Declared polynomial construction axis/projection degree limits also count.
@@ -47,6 +48,7 @@ pub struct ArchiveLimits {
     /// Total variable geometry-array entries: controls, weights, knots, root
     /// coefficients, analytic-parallel source controls, and tensor/fiber row headers.
     /// A control point counts once, including polynomial parallel controls.
+    /// Bivariate equations and rational image maps count coefficients and row headers.
     /// Native fidelity supports/arrays are inspected before exact scalar decoding.
     /// Empty tensor rows still count; fixed analytic coordinate fields do not.
     pub geometry_elements: usize,
@@ -90,7 +92,7 @@ pub enum ArchiveResource {
     Tokens,
     /// Topology/geometry and selected-graph records, including inline profiles.
     Records,
-    /// Authored spline or root degree.
+    /// Authored degree, stored axis power or declared construction degree limit.
     Degree,
     /// An individual declared solver refinement or subdivision control.
     SolverSteps,
@@ -113,6 +115,7 @@ pub struct ArchiveLimitExceeded {
 }
 
 impl fmt::Display for ArchiveLimitExceeded {
+    /// Report the resource and the observed count alongside its inclusive cap.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -124,6 +127,7 @@ impl fmt::Display for ArchiveLimitExceeded {
 
 impl std::error::Error for ArchiveLimitExceeded {}
 
+/// Accept the boundary itself and retain both counts in a typed refusal above it.
 fn check(resource: ArchiveResource, observed: usize, limit: usize) -> Result<(), PersistenceError> {
     if observed > limit {
         Err(PersistenceError::ResourceLimit(ArchiveLimitExceeded {
@@ -137,6 +141,9 @@ fn check(resource: ArchiveResource, observed: usize, limit: usize) -> Result<(),
 }
 
 impl ArchiveLimits {
+    /// Check byte length first, then token count and open-container depth in one
+    /// allocation-free scan. Skip escaped bytes inside quoted strings. Structural
+    /// and scalar decoding follow this scan and can still reject malformed JSON.
     pub(super) fn admit_json(&self, json: &str) -> Result<(), PersistenceError> {
         check(ArchiveResource::InputBytes, json.len(), self.input_bytes)?;
         let bytes = json.as_bytes();

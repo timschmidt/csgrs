@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP rational Bézier archive diagnostics (2026-12-13)
+
+When a homogeneous endpoint cannot be projected during native replay, inspect
+`GeometryError::PlanarCurve` inside `PersistenceError::Build`. Pcurves, rational
+sources of analytic parallels and rational point definitions now carry the same
+Hypercurve constructor diagnostic. A zero endpoint weight reports construction
+of a rational Bézier with the boundary reason. Interior controls can have zero
+weight when the source and its requested operation admit them.
+
 ## HyperBREP selected rulings on multi-span NURBS patches (2026-12-13)
 
 A plane parallel to the translation direction of a ruled NURBS patch can now

@@ -58105,6 +58105,63 @@ private Rustdoc, focused Clippy, formatting and the
 19 audit-script tests passed. The ledger references 2,720 of 3,206 tracked
 Rust files, including partial and historical records.
 
+## HyperBREP archive admission and reconstruction (13 December 2026)
+
+On `9ce8995a3`, the archive benchmark completed the byte, depth, token and
+record refusals, then aborted in the degree workload. The benchmark supplied
+schema 9 while the encoder wrote schema 17. An independent test of its inputs
+observed `UnsupportedVersion(9)` where it expected degree 300 against a cap
+of 256. The three structural inputs now take their version from an encoded
+model. A normal integration test consumes the same inputs and checks the
+exact resource, allowance and observed count, including 128 geometry entries
+or topology references against their respective caps of 64.
+
+The P6/P19/P30 replay review found that the same zero endpoint weight on a
+rational Bézier gave `UnsupportedPcurveContour` on a direct pcurve and
+`PlanarClassificationUnresolved(Boundary)` on its parallel-source and selected
+point forms. Reproduced for both endpoints. All three now propagate the
+native homogeneous constructor's diagnostic through `GeometryError::PlanarCurve`.
+The public archive regression checks construction, rational Bézier family and
+boundary reason in all six cases, then validates the corresponding document
+with the original finite weight. The existing semicircle fixture separately
+retains a zero-weight interior control. The polynomial replay fixture now
+distinguishes an out-of-domain parameter from an empty or reversed trim and
+checks the exact invalid-similarity diagnostic on a shear.
+
+| Whole files reviewed | Observations |
+| --- | --- |
+| `crates/hyperbrep/src/persistence/limits.rs` | Checked inclusive caps, observed counts, byte-first precedence, string escape handling, syntax tokens and container depth against the decoder and the independent JSON-tree tests. Updated the stale schema description and documented charges on polynomial image chains. |
+| `crates/hyperbrep/src/persistence/parallel.rs` | Traced control encoding, strict endpoint ordering, signed distance, traversal and full-span re-admission. A rational source projects its two endpoints during reconstruction. The parallel constructor subsequently checks the selected span. |
+| `crates/hyperbrep/src/persistence/polynomial.rs` | Checked both solver configurations, source interning, original-chart slab and root lookup, parameter restriction, ordered rational maps, final similarity and traversal reversal. |
+| `crates/hyperbrep/benches/archive_limits.rs` and `crates/hyperbrep/tests/support/archive_quota_inputs.rs` | Checked the allocator delegation, cumulative requested sizes, setup outside timing, byte-for-byte decode/encode workload and seven refusal workloads. The zero-allocation assertions cover the byte, depth and token refusals. |
+| `crates/hyperbrep/tests/parallel_pcurve_archive.rs` and `crates/hyperbrep/tests/support/parallel_pcurve_archive.rs` | Reviewed source control kinds, signed offsets, exact normal expectations, selected cuts, cusp incidence, reflection, region membership, malformed sources, quotas and retry. |
+| `crates/hyperbrep/tests/polynomial_replay.rs` and `crates/hyperbrep/tests/support/polynomial_replay.rs` | Reviewed both circle branches, selected cubic ordinates, nodal and cusp incidence, disconnected lines and tiny circles, distinct evaluation settings, invalid graph data and policy replay. |
+
+Reviewed the three rational reconstruction paths and their consumers in
+`crates/hyperbrep/src/persistence.rs` and
+`crates/hyperbrep/src/persistence/planar_points.rs`, and the benchmark
+regression in `crates/hyperbrep/tests/archive_structure.rs`. The duplicate
+version cases there and the malformed current-version cases in
+`crates/hyperbrep/tests/archive_limits.rs` now use the encoder’s current version.
+The historical versions in unsupported-version tests remain explicit.
+The private Rustdoc library inventory of limits, parallels and polynomial
+records found attached prose on 75 of 108 named items. All 33 others were
+derived clone, equality, debug, serialization or deserialization methods.
+It also emitted 57 anonymous records. Standalone private Rustdoc inventories
+of the parallel, polynomial, archive-structure and benchmark targets reported
+23/23, 16/16, 6/6 and 16/16 named items respectively. The three test harnesses
+expanded to eight, five and nine registered tests.
+
+All 405 library tests and 55 distinct tests across seven native integration
+targets passed with all HyperBREP features. This included cold selected-point
+and tensor-section replay. The complete archive benchmark ran in the test
+profile and checked its eight workload results, including zero allocator
+requests across 100,000 iterations of each syntax refusal. On 32-bit WASI,
+the syntax, structure, parallel and polynomial fixtures passed 27 tests.
+Six doctests, warning-denied private Rustdoc, test and benchmark Clippy,
+formatting and the 19 audit-script tests passed. The ledger references 2,730
+of 3,207 tracked Rust paths, including partial and historical reviews.
+
 ## Next work
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
