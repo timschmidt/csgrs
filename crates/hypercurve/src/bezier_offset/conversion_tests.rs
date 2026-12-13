@@ -61156,3 +61156,5 @@ fn coincident_diameter_fallback_keeps_resource_refusals() {
         );
     }
 }
+
+mod lazy_endpoint;

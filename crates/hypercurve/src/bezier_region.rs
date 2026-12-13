@@ -1718,7 +1718,27 @@ fn validate_retained_arrangement_chain_connectivity(
     Ok(())
 }
 
+/// Project the selected traversal endpoint, retaining its point construction
+/// when the source supports it. Consume fragment evidence before projection.
 pub(crate) fn curve_fragment_endpoint_point(
+    fragment: &BezierSplitFragment2,
+    start_endpoint: bool,
+    policy: &CurveContext,
+) -> CurveResult<Classification<Option<crate::CurvePoint2>>> {
+    decided!(fragment.validate_endpoint(start_endpoint, policy)?, Ok);
+    let result = project_fragment_endpoint(fragment, start_endpoint, policy);
+    decided!(crate::policy::decided_after_work(()), Ok);
+    match result {
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Ok(Classification::Uncertain(reason))
+        }
+        other => other,
+    }
+}
+
+/// Obtain the native endpoint of an admitted fragment in traversal order.
+/// Rational trims and normal parallels retain their parameter-dependent images.
+fn project_fragment_endpoint(
     fragment: &BezierSplitFragment2,
     start_endpoint: bool,
     policy: &CurveContext,
@@ -1802,6 +1822,12 @@ pub(crate) fn curve_fragment_endpoints_equal(
     second_start: bool,
     policy: &CurveContext,
 ) -> Classification<bool> {
+    for (fragment, start) in [(first, first_start), (second, second_start)] {
+        let valid = fragment
+            .validate_endpoint(start, policy)
+            .unwrap_or(Classification::Uncertain(UncertaintyReason::Predicate));
+        decided!(valid);
+    }
     if let (
         BezierSplitFragment2::RetainedBezier {
             source_curve: first_curve,
@@ -1851,7 +1877,17 @@ pub(crate) fn curve_fragment_endpoints_equal(
     }
 
     let first_point = curve_fragment_endpoint_point(first, first_start, policy);
+    if let Ok(Classification::Uncertain(reason)) = &first_point
+        && reason.is_resource_failure()
+    {
+        return Classification::Uncertain(*reason);
+    }
     let second_point = curve_fragment_endpoint_point(second, second_start, policy);
+    if let Ok(Classification::Uncertain(reason)) = &second_point
+        && reason.is_resource_failure()
+    {
+        return Classification::Uncertain(*reason);
+    }
     // A selected circle may certify a mapped chord contact without projecting
     // its own endpoint. Preserve that incidence before requiring both points.
     for (fragment, start, point) in [

@@ -9,6 +9,9 @@ use hypersolve::AlgebraicRootRepresentation;
 
 mod affine;
 mod definition;
+mod endpoint;
+/// Shared traversal endpoint and its strict projection cache.
+pub(crate) use endpoint::CurveEndpoint2;
 mod rational;
 mod rational_image;
 /// Affine scalar query bound to one retained planar point.
@@ -30,86 +33,7 @@ pub struct CurvePoint2(
     pub(crate) CurvePointData2,
 );
 
-/// Lazy endpoint projection sharing its carrier definition. The carrier owns
-/// no reverse reference, so cached points cannot create allocation cycles.
-#[derive(Debug)]
-pub(crate) struct CurveEndpoint2 {
-    /// Directed boundary piece whose parameter chart selects the endpoint.
-    pub(crate) fragment: std::sync::Arc<crate::BezierSplitFragment2>,
-    /// Select the traversal start when true and the traversal end otherwise.
-    pub(crate) start: bool,
-    /// First endpoint successfully projected under the strict counterpart policy.
-    resolved: std::sync::OnceLock<CurvePoint2>,
-}
-
-impl PartialEq for CurveEndpoint2 {
-    /// Compare the selector and fragment definition independently of the projection cache.
-    fn eq(&self, other: &Self) -> bool {
-        self.start == other.start
-            && (std::sync::Arc::ptr_eq(&self.fragment, &other.fragment)
-                || self.fragment == other.fragment)
-    }
-}
-
-impl CurveEndpoint2 {
-    /// Reuse a strictly resolved point or attempt strict projection first. A more
-    /// permissive caller can retry an unsuccessful projection under its own policy.
-    pub(crate) fn resolve(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<CurvePoint2>>> {
-        if let Some(point) = self.resolved.get() {
-            return Ok(Classification::Decided(Some(point.clone())));
-        }
-        let strict = policy.strict_counterpart();
-        let result = crate::bezier_region::curve_fragment_endpoint_point(
-            &self.fragment,
-            self.start,
-            &strict,
-        );
-        if let Ok(Classification::Decided(Some(point))) = &result {
-            let _ = self.resolved.set(point.clone());
-            return result;
-        }
-        if *policy == strict {
-            return result;
-        }
-        crate::bezier_region::curve_fragment_endpoint_point(&self.fragment, self.start, policy)
-    }
-
-    /// Refine the resolved endpoint enclosure. If projection supplies no point,
-    /// use the containing fragment's conservative query bounds.
-    pub(crate) fn bounds(
-        &self,
-        refinement_steps: usize,
-        policy: &CurveContext,
-    ) -> Classification<Aabb2> {
-        if let Ok(Classification::Decided(Some(point))) = self.resolve(policy) {
-            return crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
-                &point,
-                refinement_steps,
-                policy,
-            );
-        }
-        crate::bezier_region::retained_fragment_query_bounds(&self.fragment, policy)
-    }
-}
-
 impl CurvePoint2 {
-    /// Share a fragment and select its traversal endpoint without projecting coordinates.
-    pub(crate) fn from_endpoint(
-        fragment: std::sync::Arc<crate::BezierSplitFragment2>,
-        start: bool,
-    ) -> Self {
-        Self(CurvePointData2::Endpoint(std::sync::Arc::new(
-            CurveEndpoint2 {
-                fragment,
-                start,
-                resolved: std::sync::OnceLock::new(),
-            },
-        )))
-    }
-
     /// Returns stored `Real` coordinates when they are available.
     ///
     /// This view does not reconstruct selected coordinate images. Absence of
@@ -131,6 +55,9 @@ impl CurvePoint2 {
                 CurvePointData2::Similarity(image) => {
                     decided!(image.consume_policy(policy), Ok);
                     point = image.source();
+                }
+                CurvePointData2::Endpoint(endpoint) => {
+                    return endpoint.fragment.validate_endpoint(endpoint.start, policy);
                 }
                 CurvePointData2::AlgebraicChordPair(pair) => return Ok(pair.consume_policy(policy)),
                 CurvePointData2::AlgebraicChordParallel(displaced) => {
@@ -420,28 +347,30 @@ impl CurvePoint2 {
         other: &Self,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        let orders = [Axis2::X, Axis2::Y].map(|axis| {
-            crate::bezier_offset::algebraic_chord_point_coordinate_order(self, other, axis, policy)
-        });
-        if orders.iter().any(|order| {
-            matches!(
-                order,
-                Ok(Classification::Decided(
-                    std::cmp::Ordering::Less | std::cmp::Ordering::Greater
-                ))
-            )
-        }) {
-            Classification::Decided(false)
-        } else if orders.iter().all(|order| {
-            matches!(
-                order,
-                Ok(Classification::Decided(std::cmp::Ordering::Equal))
-            )
-        }) {
-            Classification::Decided(true)
-        } else {
-            Classification::Uncertain(UncertaintyReason::Predicate)
+        let mut equality = Classification::Decided(true);
+        for axis in [Axis2::X, Axis2::Y] {
+            let order = crate::bezier_offset::algebraic_chord_point_coordinate_order(
+                self, other, axis, policy,
+            );
+            let order = order.unwrap_or_else(|error| {
+                Classification::Uncertain(match error {
+                    crate::CurveError::UncertainFiniteCurveProjection { reason } => reason,
+                    _ => UncertaintyReason::Predicate,
+                })
+            });
+            match crate::policy::classification_after_work(order) {
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
+                Classification::Decided(std::cmp::Ordering::Equal) => {}
+                Classification::Decided(_) => equality = Classification::Decided(false),
+                Classification::Uncertain(_) if equality != Classification::Decided(false) => {
+                    equality = Classification::Uncertain(UncertaintyReason::Predicate);
+                }
+                Classification::Uncertain(_) => {}
+            }
         }
+        equality
     }
 
     /// Compares two retained affine points without materializing an algebraic

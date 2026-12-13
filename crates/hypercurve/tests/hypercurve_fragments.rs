@@ -1,3 +1,5 @@
+//! Contour cut provenance, marker admission and line/arc event retention under strict and preview policies.
+
 #![allow(clippy::too_many_arguments)]
 mod support;
 
@@ -9,26 +11,32 @@ use hypercurve::{
 };
 use proptest::prelude::*;
 
+/// Convert an integer fixture coordinate or parameter to an exact scalar.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a rational marker parameter from integers with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (s(numerator) / s(denominator)).unwrap()
 }
 
+/// Construct a point on the integer fixture grid.
 fn p(x: i32, y: i32) -> hypercurve::Point2 {
     hypercurve::Point2::new(s(x), s(y))
 }
 
+/// Set the start point and outgoing bulge of a closed contour edge.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(bulge))
 }
 
+/// Close a sequence of bulge vertices and require valid fixture geometry.
 fn contour(vertices: &[BulgeVertex2]) -> Contour2 {
     Contour2::from_bulge_vertices(vertices).unwrap()
 }
 
+/// Traverse four straight sides starting at the lower left of an ordered box.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     contour(&[
         vertex(xmin, ymin, 0),
@@ -38,6 +46,7 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     ])
 }
 
+/// Close a quarter circle centered at (1, 0) with two straight edges.
 fn arc_overlap_cutter() -> Contour2 {
     Contour2::try_new(vec![
         Segment2::Arc(CircularArc2::try_from_center(p(1, -1), p(2, 0), p(1, 0), false).unwrap()),
@@ -47,16 +56,56 @@ fn arc_overlap_cutter() -> Contour2 {
     .unwrap()
 }
 
+/// Select strict topology for exact contour fixtures.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Evaluate with absolute and relative edge-preview tolerances of 1e-7.
 fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
     CurvePreviewOptions::try_strict(1e-7, 1e-7)
         .unwrap()
         .evaluate(evaluate)
 }
 
+/// Select the topology contract for one generated contour query.
+#[derive(Clone, Copy)]
+enum FragmentMode {
+    /// Use strict predicates without display tolerances.
+    Strict,
+    /// Apply explicit display tolerances to the principal operation.
+    Preview,
+}
+
+impl FragmentMode {
+    /// Enter preview inside the explicit-policy scope so its tolerances reach the operation.
+    fn evaluate<T>(self, operation: impl FnOnce() -> T) -> T {
+        match self {
+            Self::Strict => operation(),
+            Self::Preview => preview(operation),
+        }
+    }
+
+    /// Return the value or failure of a fixture intersection or split.
+    fn value<T>(
+        self,
+        operation: impl FnOnce() -> hypercurve::ExactCurveResult<T>,
+    ) -> hypercurve::ExactCurveResult<T> {
+        crate::support::under_value(&PredicatePolicy::STRICT, || self.evaluate(operation))
+    }
+
+    /// Preserve split uncertainty and propagate invalid geometry to its assertion.
+    fn classified<T>(
+        self,
+        operation: impl FnOnce() -> hypercurve::ExactCurveResult<T>,
+    ) -> hypercurve::ExactCurveResult<Classification<T>> {
+        crate::support::under_classified_result(&PredicatePolicy::STRICT, || {
+            self.evaluate(operation)
+        })
+    }
+}
+
+/// Require the principal API to identify invalid topology with its kernel cause.
 fn assert_exact_topology_error<T>(result: hypercurve::ExactCurveResult<T>) {
     match result {
         Err(ExactCurveError::Invalid {
@@ -68,6 +117,7 @@ fn assert_exact_topology_error<T>(result: hypercurve::ExactCurveResult<T>) {
     }
 }
 
+/// Require a topology error directly from a fragment constructor.
 fn assert_topology_error<T>(result: hypercurve::CurveResult<T>) {
     match result {
         Err(CurveError::Topology(_)) => {}
@@ -76,10 +126,12 @@ fn assert_topology_error<T>(result: hypercurve::CurveResult<T>) {
     }
 }
 
+/// Build a directed nonzero straight edge from integer coordinates.
 fn line_segment(x0: i32, y0: i32, x1: i32, y1: i32) -> Segment2 {
     Segment2::Line(LineSeg2::try_new(p(x0, y0), p(x1, y1)).unwrap())
 }
 
+/// Two crossings partition the bottom edge of a rectangle at x = 1 and x = 3. Check the original edge and parameter range.
 #[test]
 fn contour_fragments_split_line_segments_at_point_events() {
     let a = rectangle(0, 0, 4, 4);
@@ -112,6 +164,7 @@ fn contour_fragments_split_line_segments_at_point_events() {
     assert_line(&fragments.fragments()[2].segment, p(3, 0), p(4, 0));
 }
 
+/// Accept an empty set and distinct cuts of one source, then reject a repeated cut.
 #[test]
 fn contour_fragment_set_constructor_rejects_duplicate_fragments() {
     ContourFragmentSet::new(Vec::new()).unwrap();
@@ -138,6 +191,7 @@ fn contour_fragment_set_constructor_rejects_duplicate_fragments() {
     assert_topology_error(ContourFragmentSet::new(vec![first.clone(), first]));
 }
 
+/// Replace the first operand index with the contour length and require a topology error.
 #[test]
 fn contour_split_rejects_events_outside_supplied_contour() {
     let a = rectangle(0, 0, 4, 4);
@@ -161,6 +215,7 @@ fn contour_split_rejects_events_outside_supplied_contour() {
     }));
 }
 
+/// Reject an off-line midpoint even though its marker parameter lies in the source range.
 #[test]
 fn contour_fragments_reject_forged_line_split_marker_geometry() {
     let contour = rectangle(0, 0, 4, 4);
@@ -226,6 +281,7 @@ fn contour_fragments_reject_forged_line_split_marker_geometry() {
     }));
 }
 
+/// Adjacent same-edge ranges may meet at one parameter. Reject reversed, empty, overlapping and out-of-domain ranges.
 #[test]
 fn contour_fragment_set_constructor_validates_source_ranges() {
     let base = ContourFragment {
@@ -275,6 +331,7 @@ fn contour_fragment_set_constructor_validates_source_ranges() {
     ContourFragmentSet::new(vec![base, same_range_different_source]).unwrap();
 }
 
+/// Clip a horizontal overlap to the first rectangle and verify both resulting bottom-edge pieces.
 #[test]
 fn contour_fragments_split_line_segments_at_overlap_endpoints() {
     let a = rectangle(0, 0, 4, 4);
@@ -300,6 +357,7 @@ fn contour_fragments_split_line_segments_at_overlap_endpoints() {
     assert_line(&fragments.fragments()[1].segment, p(2, 0), p(4, 0));
 }
 
+/// A vertical diameter cuts two semicircles into four arcs with their original center.
 #[test]
 fn contour_fragments_split_arc_segments_at_event_points() {
     let circle = contour(&[vertex(0, 0, 1), vertex(2, 0, 1)]);
@@ -328,6 +386,7 @@ fn contour_fragments_split_arc_segments_at_event_points() {
     assert_arc(&fragments.fragments()[3].segment, p(1, 1), p(0, 0));
 }
 
+/// Reject a midpoint on the opposite semicircle of the same supporting circle.
 #[test]
 fn contour_fragments_reject_forged_arc_split_marker_geometry() {
     let contour = contour(&[vertex(0, 0, 1), vertex(2, 0, 1)]);
@@ -369,6 +428,7 @@ fn contour_fragments_reject_forged_arc_split_marker_geometry() {
     }));
 }
 
+/// A quarter-circle overlap splits the lower semicircle once and preserves the upper one.
 #[test]
 fn contour_fragments_split_arc_segments_at_overlap_endpoints() {
     let circle = contour(&[vertex(0, 0, 1), vertex(2, 0, 1)]);
@@ -391,6 +451,7 @@ fn contour_fragments_split_arc_segments_at_overlap_endpoints() {
     assert_arc(&fragments.fragments()[2].segment, p(2, 0), p(0, 0));
 }
 
+/// An off-circle marker is admissible only with active preview tolerances. Check its coordinates and the two arc pieces.
 #[test]
 fn explicit_arc_preview_uses_source_radius_for_near_circle_split_points() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -443,7 +504,13 @@ fn explicit_arc_preview_uses_source_radius_for_near_circle_split_points() {
         }));
     }
 
-    let fragments = preview(|| ContourFragmentSet::from_split_markers(&contour, &markers)).unwrap();
+    let split = || ContourFragmentSet::from_split_markers(&contour, &markers);
+    assert_exact_topology_error(FragmentMode::Strict.classified(split));
+    let fragments = FragmentMode::Preview.value(split).unwrap();
+    assert!(matches!(
+        FragmentMode::Preview.classified(split).unwrap(),
+        Classification::Decided(_)
+    ));
 
     assert_eq!(fragments.len(), 3);
     assert_arc_approx(
@@ -458,6 +525,7 @@ fn explicit_arc_preview_uses_source_radius_for_near_circle_split_points() {
     );
 }
 
+/// Split both the lower semicircle and its nonadjacent vertical cutter at (1, -1).
 #[test]
 fn contour_self_fragments_split_nonadjacent_line_arc_crossing() {
     let contour = contour(&[
@@ -489,6 +557,7 @@ fn contour_self_fragments_split_nonadjacent_line_arc_crossing() {
     assert_line(&fragments.fragments()[5].segment, p(1, -1), p(1, -2));
 }
 
+/// Reject a self-intersection referencing a nonexistent second segment.
 #[test]
 fn contour_self_split_rejects_events_outside_supplied_contour() {
     let contour = contour(&[
@@ -514,6 +583,7 @@ fn contour_self_split_rejects_events_outside_supplied_contour() {
     }));
 }
 
+/// Preserve the interior crossing of adjacent edges after filtering their shared endpoint.
 #[test]
 fn contour_self_fragments_split_adjacent_line_arc_extra_crossing() {
     let contour = contour(&[
@@ -542,6 +612,7 @@ fn contour_self_fragments_split_adjacent_line_arc_extra_crossing() {
     assert_line(&fragments.fragments()[3].segment, p(1, -1), p(0, -2));
 }
 
+/// Replay the fixed rotated arc pair and require a direct intersection and a contour event for the same indices.
 #[test]
 fn edge_preview_retains_rotated_arc_arc_event_regression() {
     let (first, second) = approx_mixed_pair_contours(
@@ -560,30 +631,24 @@ fn edge_preview_retains_rotated_arc_arc_event_regression() {
         0.0,
         0.0,
     );
-    let direct = preview(|| {
-        crate::support::under_value(&PredicatePolicy::STRICT, || {
-            first.segments()[0].intersect_segment(&second.segments()[0])
-        })
-    })
-    .unwrap();
-    assert!(
-        relation_has_evidenceable_intersection(&direct),
-        "direct arc-arc relation should retain the preview hit: {direct:?}"
-    );
+    for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+        let direct = mode
+            .value(|| first.segments()[0].intersect_segment(&second.segments()[0]))
+            .unwrap();
+        assert!(
+            relation_has_evidenceable_intersection(&direct),
+            "direct arc-arc relation should retain the preview hit: {direct:?}"
+        );
 
-    let events = preview(|| {
-        crate::support::under_value(&PredicatePolicy::STRICT, || {
-            first.intersect_contour(&second)
-        })
-    })
-    .unwrap();
-    assert!(
-        events
-            .events()
-            .iter()
-            .any(|event| event_on_pair(event, 0, 0)),
-        "contour event pipeline should retain the preview arc-arc hit"
-    );
+        let events = mode.value(|| first.intersect_contour(&second)).unwrap();
+        assert!(
+            events
+                .events()
+                .iter()
+                .any(|event| event_on_pair(event, 0, 0)),
+            "contour event pipeline should retain the preview arc-arc hit"
+        );
+    }
 }
 
 proptest! {
@@ -593,6 +658,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
+    /// Check that neither intersection nor splitting reports a radius mismatch on generated radial contours. Other declines are permitted here.
     #[test]
     fn approximate_arc_heavy_slices_do_not_surface_radius_mismatch(
         vertex_count in 3_usize..9,
@@ -606,34 +672,35 @@ proptest! {
     ) {
         let first = approx_radial_contour(vertex_count, &first_radii, &first_bulges, 0.0, 0.0, 0.0);
         let second = approx_radial_contour(vertex_count, &second_radii, &second_bulges, dx, dy, angle_shift);
-        let events = match preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || first.intersect_contour(&second))) {
-            Ok(events) => events,
-            Err(error) => {
-                let no_radius_mismatch = !matches!(
-                    error,
-                    ExactCurveError::Invalid {
-                        cause: CurveError::RadiusMismatch,
-                        ..
-                    }
-                );
-                prop_assert!(no_radius_mismatch);
-                return Ok(());
-            }
-        };
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let events = match mode.value(|| first.intersect_contour(&second)) {
+                Ok(events) => events,
+                Err(error) => {
+                    let no_radius_mismatch = !matches!(
+                        error,
+                        ExactCurveError::Invalid {
+                            cause: CurveError::RadiusMismatch,
+                            ..
+                        }
+                    );
+                    prop_assert!(no_radius_mismatch);
+                    continue;
+                }
+            };
 
-        for (contour, operand) in [
-            (&first, ContourOperand::First),
-            (&second, ContourOperand::Second),
-        ] {
-            let split = preview(|| {
-                crate::support::under_classified_result(&PredicatePolicy::STRICT, || contour.split_at_intersections(&events, operand))
-            });
-            let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-            prop_assert!(no_radius_mismatch,
-                "split returned RadiusMismatch for {operand:?}");
+            for (contour, operand) in [
+                (&first, ContourOperand::First),
+                (&second, ContourOperand::Second),
+            ] {
+                let split = mode.classified(|| contour.split_at_intersections(&events, operand));
+                let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+                prop_assert!(no_radius_mismatch,
+                    "split returned RadiusMismatch for {operand:?}");
+            }
         }
     }
 
+    /// Require a point event on nonadjacent edges and multiple pieces on both sources whenever the split is decided.
     #[test]
     fn self_line_arc_slices_fuzz_nonadjacent_crossings(
         radius in 0.75_f64..30.0,
@@ -648,45 +715,50 @@ proptest! {
             radius * top_scale,
             -radius * bottom_scale,
         );
-        let events = preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || contour.intersect_self())).unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let events = mode.value(|| contour.intersect_self()).unwrap();
 
-        prop_assert!(
-            events.events().iter().any(|event| point_event_on_pair(event, 0, 3)),
-            "expected a retained self line-arc point between arc segment 0 and line segment 3"
-        );
+            prop_assert!(
+                events.events().iter().any(|event| point_event_on_pair(event, 0, 3)),
+                "expected a retained self line-arc point between arc segment 0 and line segment 3"
+            );
 
-        let split = preview(|| crate::support::under_classified_result(&PredicatePolicy::STRICT, || contour.split_at_self_intersections(&events)));
-        let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "self split returned RadiusMismatch");
-        let Classification::Decided(fragments) = split.unwrap() else {
-            return Ok(());
-        };
+            let split = mode.classified(|| contour.split_at_self_intersections(&events));
+            let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "self split returned RadiusMismatch");
+            let Classification::Decided(fragments) = split.unwrap() else {
+                continue;
+            };
 
-        prop_assert!(count_source_fragments(&fragments, 0) >= 2);
-        prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+        }
     }
 
+    /// A scaled adjacent cutter must retain its interior crossing and cut both sources on a decided split.
     #[test]
     fn self_line_arc_slices_fuzz_adjacent_crossings(radius in 0.75_f64..30.0) {
         let contour = approx_adjacent_self_line_arc_contour(radius);
-        let events = preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || contour.intersect_self())).unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let events = mode.value(|| contour.intersect_self()).unwrap();
 
-        prop_assert!(
-            events.events().iter().any(|event| point_event_on_pair(event, 0, 1)),
-            "expected the interior adjacent line-arc crossing to remain after endpoint filtering"
-        );
+            prop_assert!(
+                events.events().iter().any(|event| point_event_on_pair(event, 0, 1)),
+                "expected the interior adjacent line-arc crossing to remain after endpoint filtering"
+            );
 
-        let split = preview(|| crate::support::under_classified_result(&PredicatePolicy::STRICT, || contour.split_at_self_intersections(&events)));
-        let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "adjacent self split returned RadiusMismatch");
-        let Classification::Decided(fragments) = split.unwrap() else {
-            return Ok(());
-        };
+            let split = mode.classified(|| contour.split_at_self_intersections(&events));
+            let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "adjacent self split returned RadiusMismatch");
+            let Classification::Decided(fragments) = split.unwrap() else {
+                continue;
+            };
 
-        prop_assert!(count_source_fragments(&fragments, 0) >= 2);
-        prop_assert!(count_source_fragments(&fragments, 1) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 1) >= 2);
+        }
     }
 }
 
@@ -697,6 +769,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
+    /// Rotate and translate a semicircle with a secant in one contour and check the source indices of the cut.
     #[test]
     fn self_line_arc_slices_fuzz_rotated_secants(
         radius in 0.5_f64..60.0,
@@ -718,25 +791,28 @@ proptest! {
             tx,
             ty,
         );
-        let events = preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || contour.intersect_self())).unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let events = mode.value(|| contour.intersect_self()).unwrap();
 
-        prop_assert!(
-            events.events().iter().any(|event| point_event_on_pair(event, 0, 3)),
-            "expected a retained rotated line-arc self-slice event on arc 0 and cutter 3"
-        );
+            prop_assert!(
+                events.events().iter().any(|event| point_event_on_pair(event, 0, 3)),
+                "expected a retained rotated line-arc self-slice event on arc 0 and cutter 3"
+            );
 
-        let split = preview(|| crate::support::under_classified_result(&PredicatePolicy::STRICT, || contour.split_at_self_intersections(&events)));
-        let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "rotated self split returned RadiusMismatch");
-        let Classification::Decided(fragments) = split.unwrap() else {
-            return Ok(());
-        };
+            let split = mode.classified(|| contour.split_at_self_intersections(&events));
+            let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "rotated self split returned RadiusMismatch");
+            let Classification::Decided(fragments) = split.unwrap() else {
+                continue;
+            };
 
-        prop_assert!(count_source_fragments(&fragments, 0) >= 2);
-        prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+        }
     }
 
+    /// Check the secant event between two contours and both sets of source pieces when both splits complete.
     #[test]
     fn pair_line_arc_slices_fuzz_rotated_secants(
         radius in 0.5_f64..60.0,
@@ -758,36 +834,34 @@ proptest! {
             tx,
             ty,
         );
-        let events =
-            preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || arc_contour.intersect_contour(&cutter_contour))).unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let events =
+                mode.value(|| arc_contour.intersect_contour(&cutter_contour)).unwrap();
 
-        prop_assert!(
-            events.events().iter().any(|event| point_event_on_pair(event, 0, 0)),
-            "expected a retained rotated line-arc pair-slice event on arc 0 and cutter 0"
-        );
+            prop_assert!(
+                events.events().iter().any(|event| point_event_on_pair(event, 0, 0)),
+                "expected a retained rotated line-arc pair-slice event on arc 0 and cutter 0"
+            );
 
-        let first_split = preview(|| {
-            crate::support::under_classified_result(&PredicatePolicy::STRICT, || arc_contour.split_at_intersections(&events, ContourOperand::First))
-        });
-        let no_radius_mismatch = !matches!(first_split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "rotated pair split returned RadiusMismatch for first contour");
-        let second_split = preview(|| {
-            crate::support::under_classified_result(&PredicatePolicy::STRICT, || cutter_contour.split_at_intersections(&events, ContourOperand::Second))
-        });
-        let no_radius_mismatch = !matches!(second_split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "rotated pair split returned RadiusMismatch for second contour");
+            let first_split = mode.classified(|| arc_contour.split_at_intersections(&events, ContourOperand::First));
+            let no_radius_mismatch = !matches!(first_split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "rotated pair split returned RadiusMismatch for first contour");
+            let second_split = mode.classified(|| cutter_contour.split_at_intersections(&events, ContourOperand::Second));
+            let no_radius_mismatch = !matches!(second_split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "rotated pair split returned RadiusMismatch for second contour");
 
-        let Classification::Decided(first_fragments) = first_split.unwrap() else {
-            return Ok(());
-        };
-        let Classification::Decided(second_fragments) = second_split.unwrap() else {
-            return Ok(());
-        };
+            let Classification::Decided(first_fragments) = first_split.unwrap() else {
+                continue;
+            };
+            let Classification::Decided(second_fragments) = second_split.unwrap() else {
+                continue;
+            };
 
-        prop_assert!(count_source_fragments(&first_fragments, 0) >= 2);
-        prop_assert!(count_source_fragments(&second_fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&first_fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&second_fragments, 0) >= 2);
+        }
     }
 }
 
@@ -798,6 +872,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
+    /// Require an intersecting generated pair and a contour event referencing it for each of the three segment combinations.
     #[test]
     fn contour_event_fuzz_retains_direct_mixed_segment_hits(
         segment_kind in 0_u8..3,
@@ -831,23 +906,24 @@ proptest! {
             tx,
             ty,
         );
-        let direct = preview(|| {
-            crate::support::under_value(&PredicatePolicy::STRICT, || first.segments()[0].intersect_segment(&second.segments()[0]))
-        })
-        .unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let direct = mode.value(|| first.segments()[0].intersect_segment(&second.segments()[0]))
+            .unwrap();
 
-        prop_assert!(
-            relation_has_evidenceable_intersection(&direct),
-            "mixed pair generator should place a direct segment hit: {direct:?}"
-        );
+            prop_assert!(
+                relation_has_evidenceable_intersection(&direct),
+                "mixed pair generator should place a direct segment hit: {direct:?}"
+            );
 
-        let events = preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || first.intersect_contour(&second))).unwrap();
-        prop_assert!(
-            events.events().iter().any(|event| event_on_pair(event, 0, 0)),
-            "contour event pipeline lost a direct mixed segment hit: {direct:?}"
-        );
+            let events = mode.value(|| first.intersect_contour(&second)).unwrap();
+            prop_assert!(
+                events.events().iter().any(|event| event_on_pair(event, 0, 0)),
+                "contour event pipeline lost a direct mixed segment hit: {direct:?}"
+            );
+        }
     }
 
+    /// Track the generated hit on edges zero and three through self-intersection and any decided self-split.
     #[test]
     fn self_event_fuzz_retains_direct_mixed_segment_hits(
         segment_kind in 0_u8..3,
@@ -881,35 +957,36 @@ proptest! {
             tx,
             ty,
         );
-        let direct = preview(|| {
-            crate::support::under_value(&PredicatePolicy::STRICT, || contour.segments()[0].intersect_segment(&contour.segments()[3]))
-        })
-        .unwrap();
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let direct = mode.value(|| contour.segments()[0].intersect_segment(&contour.segments()[3]))
+            .unwrap();
 
-        prop_assert!(
-            relation_has_evidenceable_intersection(&direct),
-            "mixed self generator should place a direct segment hit: {direct:?}"
-        );
+            prop_assert!(
+                relation_has_evidenceable_intersection(&direct),
+                "mixed self generator should place a direct segment hit: {direct:?}"
+            );
 
-        let events = preview(|| crate::support::under_value(&PredicatePolicy::STRICT, || contour.intersect_self())).unwrap();
-        prop_assert!(
-            events.events().iter().any(|event| event_on_pair(event, 0, 3)),
-            "self event pipeline lost a direct mixed segment hit: {direct:?}"
-        );
+            let events = mode.value(|| contour.intersect_self()).unwrap();
+            prop_assert!(
+                events.events().iter().any(|event| event_on_pair(event, 0, 3)),
+                "self event pipeline lost a direct mixed segment hit: {direct:?}"
+            );
 
-        let split = preview(|| crate::support::under_classified_result(&PredicatePolicy::STRICT, || contour.split_at_self_intersections(&events)));
-        let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
-        prop_assert!(no_radius_mismatch,
-            "mixed self split returned RadiusMismatch");
-        let Classification::Decided(fragments) = split.unwrap() else {
-            return Ok(());
-        };
+            let split = mode.classified(|| contour.split_at_self_intersections(&events));
+            let no_radius_mismatch = !matches!(split, Err(ExactCurveError::Invalid { cause: CurveError::RadiusMismatch, .. }));
+            prop_assert!(no_radius_mismatch,
+                "mixed self split returned RadiusMismatch");
+            let Classification::Decided(fragments) = split.unwrap() else {
+                continue;
+            };
 
-        prop_assert!(count_source_fragments(&fragments, 0) >= 2);
-        prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 0) >= 2);
+            prop_assert!(count_source_fragments(&fragments, 3) >= 2);
+        }
     }
 }
 
+/// Check that a fragment remains a line between the expected traversal endpoints.
 fn assert_line(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::Point2) {
     let Segment2::Line(line) = segment else {
         panic!("expected line fragment");
@@ -918,6 +995,7 @@ fn assert_line(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::P
     assert_eq!(line.end(), &end);
 }
 
+/// Check traversal endpoints and the original supporting center (1, 0).
 fn assert_arc(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::Point2) {
     let Segment2::Arc(arc) = segment else {
         panic!("expected arc fragment");
@@ -927,6 +1005,7 @@ fn assert_arc(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::Po
     assert_eq!(arc.center(), &p(1, 0));
 }
 
+/// Count output pieces attributed to one source segment index.
 fn count_source_fragments(fragments: &ContourFragmentSet, source_segment_index: usize) -> usize {
     fragments
         .fragments()
@@ -935,18 +1014,22 @@ fn count_source_fragments(fragments: &ContourFragmentSet, source_segment_index: 
         .count()
 }
 
+/// Import the exact binary value of a finite generated floating-point input.
 fn af(value: f64) -> Real {
     Real::try_from(value).unwrap()
 }
 
+/// Import the two finite generated coordinates of a point.
 fn ap(x: f64, y: f64) -> Point2 {
     Point2::new(af(x), af(y))
 }
 
+/// Import a generated point and the bulge of its outgoing contour edge.
 fn av(x: f64, y: f64, bulge: f64) -> BulgeVertex2 {
     BulgeVertex2::new(ap(x, y), af(bulge))
 }
 
+/// Close a lower semicircle and a nonadjacent vertical cutter through the interior of its diameter.
 fn approx_self_line_arc_contour(radius: f64, x: f64, top: f64, bottom: f64) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         av(0.0, 0.0, 1.0),
@@ -960,6 +1043,7 @@ fn approx_self_line_arc_contour(radius: f64, x: f64, top: f64, bottom: f64) -> C
     .unwrap()
 }
 
+/// Follow the semicircle with a diagonal cutter that meets it again away from their join.
 fn approx_adjacent_self_line_arc_contour(radius: f64) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         av(0.0, 0.0, 1.0),
@@ -970,12 +1054,16 @@ fn approx_adjacent_self_line_arc_contour(radius: f64) -> Contour2 {
     .unwrap()
 }
 
+/// Cartesian generator coordinates before exact binary-value import into the geometry model.
 #[derive(Clone, Copy, Debug)]
 struct FPoint {
+    /// Horizontal generator coordinate.
     x: f64,
+    /// Vertical generator coordinate.
     y: f64,
 }
 
+/// Embed the transformed semicircle and secant at indices zero and three of one closed contour.
 fn approx_rotated_secant_self_contour(
     radius: f64,
     arc_fraction: f64,
@@ -1019,6 +1107,7 @@ fn approx_rotated_secant_self_contour(
     .unwrap()
 }
 
+/// Make the transformed target arc part of a circle and the secant the first edge of a narrow rectangle.
 fn approx_rotated_secant_pair_contours(
     radius: f64,
     arc_fraction: f64,
@@ -1069,6 +1158,7 @@ fn approx_rotated_secant_pair_contours(
     (arc_contour, cutter_contour)
 }
 
+/// Build two contours whose leading edges form a line pair, an arc and secant, or an arc pair.
 fn approx_mixed_pair_contours(
     segment_kind: u8,
     radius: f64,
@@ -1121,6 +1211,7 @@ fn approx_mixed_pair_contours(
     }
 }
 
+/// Place one of the three target edge combinations at indices zero and three of the same contour.
 fn approx_mixed_self_contour(
     segment_kind: u8,
     radius: f64,
@@ -1173,6 +1264,7 @@ fn approx_mixed_self_contour(
     }
 }
 
+/// Close each crossing line with a separate offset return path before applying the rigid transform.
 fn approx_line_line_pair_contours(
     radius: f64,
     crossing_fraction: f64,
@@ -1191,6 +1283,7 @@ fn approx_line_line_pair_contours(
     )
 }
 
+/// Join the two crossing lines through distant vertices while keeping their target indices fixed.
 fn approx_line_line_self_contour(
     radius: f64,
     crossing_fraction: f64,
@@ -1223,6 +1316,7 @@ fn approx_line_line_self_contour(
     .unwrap()
 }
 
+/// Center the oblique cutter at the requested interior fraction of the horizontal diameter.
 fn line_line_targets(
     radius: f64,
     crossing_fraction: f64,
@@ -1251,6 +1345,7 @@ fn line_line_targets(
     (a_start, a_end, b_start, b_end)
 }
 
+/// Close the target arcs separately using their signed bulges and offset return paths.
 fn approx_arc_arc_pair_contours(
     radius: f64,
     arc_fraction: f64,
@@ -1302,6 +1397,7 @@ fn approx_arc_arc_pair_contours(
     )
 }
 
+/// Place the two intersecting bulged edges in one contour with straight return edges.
 fn approx_arc_arc_self_contour(
     radius: f64,
     arc_fraction: f64,
@@ -1345,16 +1441,24 @@ fn approx_arc_arc_self_contour(
     .unwrap()
 }
 
+/// Endpoints and signed bulges for two arcs sharing a constructed target point.
 #[derive(Clone, Copy, Debug)]
 struct ArcArcTargets {
+    /// Left diameter endpoint of the first circle.
     first_start: FPoint,
+    /// Right diameter endpoint of the first circle.
     first_end: FPoint,
+    /// Sign selecting the upper or lower semicircle.
     first_bulge: f64,
+    /// Point half a signed sweep before the target.
     second_start: FPoint,
+    /// Point half a signed sweep after the target.
     second_end: FPoint,
+    /// Tangent of one quarter of the signed second sweep.
     second_bulge: f64,
 }
 
+/// Place the center of the second circle relative to a point on the first semicircle and center its signed sweep on that point.
 fn arc_arc_targets(
     radius: f64,
     arc_fraction: f64,
@@ -1400,6 +1504,7 @@ fn arc_arc_targets(
     }
 }
 
+/// Close an edge with three straight sides on its signed normal side, then rotate and translate each vertex.
 fn transformed_target_contour(
     start: FPoint,
     end: FPoint,
@@ -1434,21 +1539,30 @@ fn transformed_target_contour(
     .unwrap()
 }
 
+/// Rigidly transform one generator point while preserving its outgoing bulge.
 fn transformed_vertex(point: FPoint, bulge: f64, rotation: f64, tx: f64, ty: f64) -> BulgeVertex2 {
     let point = transform_point(point, rotation, tx, ty);
     av(point.x, point.y, bulge)
 }
 
+/// Transformed diameter, directed secant and semicircle orientation for a prescribed crossing.
 #[derive(Clone, Copy, Debug)]
 struct SecantGeometry {
+    /// Transformed left endpoint of the diameter.
     arc_start: FPoint,
+    /// Transformed right endpoint of the diameter.
     arc_end: FPoint,
+    /// Transformed secant endpoint before the crossing.
     line_start: FPoint,
+    /// Transformed secant endpoint after the crossing.
     line_end: FPoint,
+    /// Rotated unit direction used to offset the cutter.
     line_dir: FPoint,
+    /// Signed unit bulge selecting the target semicircle.
     bulge: f64,
 }
 
+/// Choose a point on the specified half circle, tilt its radius to form the secant and transform the whole fixture.
 fn rotated_secant_geometry(
     radius: f64,
     arc_fraction: f64,
@@ -1497,10 +1611,12 @@ fn rotated_secant_geometry(
     }
 }
 
+/// Size the return path from the circle radius and relative cutter length.
 fn route_scale(radius: f64, line_len_scale: f64) -> f64 {
     radius * (line_len_scale + 4.0) + 10.0
 }
 
+/// Rotate about the generator origin and then translate in world coordinates.
 fn transform_point(point: FPoint, rotation: f64, tx: f64, ty: f64) -> FPoint {
     FPoint {
         x: point.x * rotation.cos() - point.y * rotation.sin() + tx,
@@ -1508,6 +1624,7 @@ fn transform_point(point: FPoint, rotation: f64, tx: f64, ty: f64) -> FPoint {
     }
 }
 
+/// Match a finite point event attributed to the requested segment pair.
 fn point_event_on_pair(event: &ContourIntersection, first: usize, second: usize) -> bool {
     matches!(
         event,
@@ -1516,6 +1633,7 @@ fn point_event_on_pair(event: &ContourIntersection, first: usize, second: usize)
     )
 }
 
+/// Match the segment indices of a point, overlap or uncertain event.
 fn event_on_pair(event: &ContourIntersection, first: usize, second: usize) -> bool {
     match event {
         ContourIntersection::Point(point) => {
@@ -1530,6 +1648,7 @@ fn event_on_pair(event: &ContourIntersection, first: usize, second: usize) -> bo
     }
 }
 
+/// Require an explicit point or positive-length overlap in the direct segment relation.
 fn relation_has_evidenceable_intersection(relation: &SegmentIntersection) -> bool {
     match relation {
         SegmentIntersection::LineLine(LineLineIntersection::None)
@@ -1551,6 +1670,7 @@ fn relation_has_evidenceable_intersection(relation: &SegmentIntersection) -> boo
     }
 }
 
+/// Place vertices on sampled radial rays and choose a mix of bulged and straight edges near zero bulge.
 fn approx_radial_contour(
     vertex_count: usize,
     radii: &[f64],
@@ -1579,6 +1699,7 @@ fn approx_radial_contour(
     Contour2::from_bulge_vertices(&vertices).unwrap()
 }
 
+/// Check the arc variant and both preview endpoints in traversal order.
 fn assert_arc_approx(segment: &Segment2, start: (f64, f64), end: (f64, f64)) {
     let Segment2::Arc(arc) = segment else {
         panic!("expected approximate arc fragment");
@@ -1587,6 +1708,7 @@ fn assert_arc_approx(segment: &Segment2, start: (f64, f64), end: (f64, f64)) {
     assert_approx_point(arc.end(), end);
 }
 
+/// Compare the displayed coordinates component by component with absolute tolerance 1e-9.
 fn assert_approx_point(point: &Point2, expected: (f64, f64)) {
     let x = point.x().to_f64_lossy().unwrap();
     let y = point.y().to_f64_lossy().unwrap();

@@ -49,6 +49,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy.validate_retained_policy(self.data.policy)
     }
 
+    /// Consume the range qualification, including its frame and selected endpoint
+    /// policies, before using a cached image or an endpoint identity.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        policy.consume_retained_policy(self.data.policy)
+    }
+
     /// Select the complete forward unit chart and retain the frame’s construction
     /// qualification. Both ends initially lack an authored tangency certificate.
     pub(crate) fn full(semicircle: BezierAlgebraicCuspSemicircle2, policy: &CurveContext) -> Self {
@@ -3075,7 +3081,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     ) -> CurveResult<Classification<Option<RationalBezierAlgebraicPointImage2>>> {
         self.validate_policy(policy)?;
         decided!(crate::policy::decided_after_work(()), Ok);
-        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        decided!(self.consume_policy(policy), Ok);
         let cache = self.endpoint_image_slot(start_endpoint);
         if let Some(point) = cache.get() {
             return Ok(crate::policy::decided_after_work(Some(point.clone())));
@@ -3128,6 +3134,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<CurvePoint2>>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_policy(policy), Ok);
         let source_start = start_endpoint != self.data.reversed;
         let parameter = if source_start {
             &self.data.start

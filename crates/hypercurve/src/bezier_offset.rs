@@ -11874,7 +11874,9 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
     ));
     if matches!(
         &endpoint.0,
-        CurvePointData2::AlgebraicChordPair(_) | CurvePointData2::AlgebraicChordParallel(_)
+        CurvePointData2::AlgebraicChordPair(_)
+            | CurvePointData2::AlgebraicChordParallel(_)
+            | CurvePointData2::Endpoint(_)
     ) {
         match endpoint.validate_image(policy) {
             Ok(valid) => decided!(valid),

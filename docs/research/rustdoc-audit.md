@@ -54874,11 +54874,54 @@ and all 19 field and scope audit-script tests passed. The tracked-file scan
 found 825 Rust sources without an exact ledger reference. Repository-wide
 semantic review and configuration coverage remain in progress.
 
+## Lazy endpoint admission and contour fragment fixtures
+
+At `3ab307705`, the strict point identity query accepted a lazy endpoint of
+a selected semicircle whose range had consumed an approximate decision. In a
+separate fixture, asking for an endpoint definition after a denied refinement
+lost the work blocker. Hypercurve owns both failures. P8, P9 and P19 apply to
+the fragment and point evidence. P20 applies at cache admission, projection
+and the two-coordinate equality fallback.
+
+| Reviewed source | Contract and witness |
+| --- | --- |
+| `crates/hypercurve/src/curve_point/endpoint.rs` | Reviewed the endpoint selector, structural identity, strict projection cache and fragment enclosure fallback. The active pass must admit the retained range or selected endpoint before a shared identity or cached projection can answer. A denied projection stops the read and permits a later retry. |
+| `crates/hypercurve/src/bezier_offset/conversion_tests/lazy_endpoint.rs` | A selected unit semicircle has the independent start point (1, 0). Tests distinguish strict and qualified ranges in point identity, contour connectivity, coordinate order, enclosure and strict definition replay. A denied work scope is exercised before and after warming the cache. A fresh zero-work scope can read the certified definition. |
+| `crates/hypercurve/src/curve_support_intersection/endpoint_admission_tests.rs` | Reviewed the defining polynomial, fiber selector and independent radical for the same line cut. The injective chart admits its endpoint witness with zero promotions or refinements. The retraced quadratic excludes a different parameter for the same point. |
+| `crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs` | Reviewed all three resource fixtures. The lazy quadratic image retries with one promotion and reuses the completed image at zero work. The two conjugate-difference fixtures separately check undecided outcomes and their charged promotions or bisections. |
+| `crates/hypercurve/tests/hypercurve_fragments.rs` | Reviewed source ranges, forged marker checks, arc and line split expectations, all seven generated properties, and every geometry generator. The mixed-pair properties require a decided primitive hit and a contour record for its pair of source indices. That record can carry uncertainty. The checked-in rotated arc case remains alongside the generators. |
+
+The contour fixture previously wrapped explicit strict operations in a
+preview callback. The inner policy adapter suspends the outer preview.
+The generated cases now run with the original strict behavior and again
+with preview active during each query. The off-circle split marker exercises
+both fixture adapters with materially different strict and preview outcomes.
+
+All 197 default Hypercurve library tests matching `endpoint` passed, as did
+the three algebraic-image budget tests. With `svg,dispatch-trace`, all four
+tests matching `lazy_endpoint` passed along with all 34 tests across
+`hypercurve_curve_point`, `selected_point_definitions` and `svg_point_replay`.
+The contour-fragment harness passed all 21 tests with six generated cases
+per property at seed 12122026 and one at seed 42. Its checked-in property
+counts remain 512 or 1024. These were focused runs under the owner's waiver.
+
+Private Hypercurve HTML and JSON built with warnings denied. The endpoint
+module had attached prose on all ten authored items, including its three
+fields. Its derived Debug formatter had no directly attached prose. Cargo's
+integration-target Rustdoc invocation omitted the Hypercurve library from
+its externs. Running Rustdoc against the test build's actual externs
+produced a private fixture inventory with prose on all 65 authored items
+it emitted. Seven derived trait methods had no attached prose. The expanded
+test harness separately registered all 21 tests with their descriptions.
+Library and contour-fixture Clippy, workspace formatting, the 19 audit-script
+tests and the tracked-file scan passed. There are 822 Rust sources without
+an exact ledger reference.
+
 ## Next work
 
-Follow inherited policy through lazy fragment endpoints and the remaining
-specialized chord predicates. Trace work refusals through fragment endpoint
-bounds and the two-coordinate equality fallback.
+Trace resource refusals when finite projection asks for optional retained
+native line endpoints. Check preview cache isolation across endpoint reads
+and continue the specialized chord predicate review.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source

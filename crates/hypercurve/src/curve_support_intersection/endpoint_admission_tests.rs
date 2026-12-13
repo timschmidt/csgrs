@@ -1,3 +1,5 @@
+//! Endpoint admission on an injective line and a quadratic with repeated point preimages.
+
 use super::*;
 use crate::bezier_offset::BezierAlgebraicSelectedFiberParameter2;
 use crate::{
@@ -6,17 +8,8 @@ use crate::{
 use hypersolve::work_budget::{WorkBudget, with_budget};
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 
-fn q(n: i32, d: i32) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-
-fn exact<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("exact fixture required: {other:?}"),
-    }
-}
-
+/// Retain the same line cut as a selected fiber and as an independent radical.
+/// Supply its point as an endpoint witness on the trimmed unit line.
 fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) {
     // alpha=(3-sqrt(5))/2 and beta=(1-sqrt(7/2-8*alpha))/2.
     // Independently, 32*alpha+16*beta^2-16*beta-10=0 selects
@@ -24,10 +17,10 @@ fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) 
     let alpha = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 3.into(), (-1).into()])
             .unwrap(),
-        BezierParameterInterval::try_new(q(3, 8), q(2, 5)).unwrap(),
+        BezierParameterInterval::try_new(r!(3 / 8), r!(2 / 5)).unwrap(),
     )
     .unwrap();
-    let selected = exact(
+    let selected = crate::test_support::decided(
         BezierAlgebraicSelectedFiberParameter2::from_checked_roots(
             BivariatePolynomial::new(vec![
                 vec![(-10).into(), (-16).into(), 16.into()],
@@ -35,8 +28,8 @@ fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) 
             ]),
             alpha,
             &[IsolatedRootInterval {
-                lower: q(4, 25),
-                upper: q(17, 100),
+                lower: r!(4 / 25),
+                upper: r!(17 / 100),
                 exact_root: None,
                 distinct_root_count: 1,
             }],
@@ -47,7 +40,7 @@ fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) 
     .pop()
     .unwrap();
     let alpha = (Real::from(3) - Real::from(5).sqrt().unwrap()) / Real::from(2);
-    let beta = ((Real::one() - (q(7, 2) - Real::from(8) * alpha.unwrap()).sqrt().unwrap())
+    let beta = ((Real::one() - (r!(7 / 2) - Real::from(8) * alpha.unwrap()).sqrt().unwrap())
         / Real::from(2))
     .unwrap();
     let line: Curve2 = LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0))
@@ -65,6 +58,7 @@ fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) 
     )
 }
 
+/// On an injective chart the endpoint witness canonicalizes the selected parameter with zero work.
 #[test]
 fn retained_endpoint_identity_precedes_scalar_equality_refinement() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -85,6 +79,7 @@ fn retained_endpoint_identity_precedes_scalar_equality_refinement() {
     }
 }
 
+/// Without the witness, accept only a proved inclusion or an actual work refusal, then retry with the witness.
 #[test]
 fn missing_endpoint_proof_retains_exact_or_typed_resource_outcomes() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -124,6 +119,7 @@ fn missing_endpoint_proof_retains_exact_or_typed_resource_outcomes() {
     }
 }
 
+/// An equal point on the returning half of the quadratic cannot admit a parameter outside the retained range.
 #[test]
 fn coincident_endpoint_on_retraced_support_does_not_admit_the_other_preimage() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -136,10 +132,10 @@ fn coincident_endpoint_on_retraced_support_does_not_admit_the_other_preimage() {
                 Point2::from_values(1, 0),
                 Point2::from_values(0, 0),
             )));
-        span.range = CurveParameterRange2::try_new(beta.clone().into(), q(1, 2).into()).unwrap();
+        span.range = CurveParameterRange2::try_new(beta.clone().into(), r!(1 / 2).into()).unwrap();
         let point: CurvePoint2 =
             Point2::new(Real::from(2) * &beta * (Real::one() - &beta), Real::zero()).into();
-        span.endpoint_points = Some([point.clone(), Point2::new(q(1, 2), Real::zero()).into()]);
+        span.endpoint_points = Some([point.clone(), Point2::new(r!(1 / 2), Real::zero()).into()]);
         let mut other = parameter.affine_image(&-Real::one(), &Real::one()).unwrap();
         let pair = Pair {
             first: &span,

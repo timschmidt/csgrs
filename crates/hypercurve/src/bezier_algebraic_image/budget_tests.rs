@@ -6,13 +6,9 @@ use crate::{
     evaluate_with_budget,
 };
 
-/// Form an exact coordinate or isolation bound with a nonzero integer denominator.
-fn fraction(numerator: i32, denominator: i32) -> Real {
-    (Real::from(numerator) / Real::from(denominator)).unwrap()
-}
-
-/// Deny the initial promotion, recover the reference image with one promotion, then read the
-/// cached point with both work counters at zero.
+/// Evaluate the quadratic `(t + t², t)` at the root of `t³ + t = 1` in
+/// `(2/3, 3/4]`. Deny the first promotion, compare a one-promotion retry
+/// with an independently cached evaluation, then read with zero new work.
 #[test]
 fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retries() {
     let fresh_parameter = || {
@@ -21,14 +17,14 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
                 [-1, 1, 0, 1].into_iter().map(Real::from).collect(),
             )
             .unwrap(),
-            BezierParameterInterval::try_new(fraction(2, 3), fraction(3, 4)).unwrap(),
+            BezierParameterInterval::try_new(r!(2 / 3), r!(3 / 4)).unwrap(),
         )
         .unwrap()
     };
     let curve = RationalBezier2::try_new(
         vec![
             Point2::new(Real::zero(), Real::zero()),
-            Point2::new(fraction(1, 2), fraction(1, 2)),
+            Point2::new(r!(1 / 2), r!(1 / 2)),
             Point2::new(Real::from(2), Real::one()),
         ],
         vec![Real::one(); 3],
