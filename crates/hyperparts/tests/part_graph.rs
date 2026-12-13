@@ -944,15 +944,14 @@ fn part_queries_return_ranked_candidates_and_unknowns() {
     assert_eq!(custom.unknowns[0].field, "adapter-only");
 }
 
-/// Inspect the graph and all four handoffs from an exact board intake, including subsequent geometry qualification.
-#[test]
-fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
+/// A fully attributed board with one record for each downstream owner.
+fn exact_board_bundle() -> EdaAuthoringBundle {
     let board = part("eda:bench-board");
     let rev = variant("A");
-    let mut result = import_eda_authoring_bundle(EdaAuthoringBundle {
+    EdaAuthoringBundle {
         source: source(),
-        part: board.clone(),
-        variant: rev.clone(),
+        part: board,
+        variant: rev,
         display_name: "Bench Board".into(),
         circuit_records: vec![CircuitJsonSourceRecord {
             id: "R1".into(),
@@ -1013,7 +1012,16 @@ fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
             readiness: EdaFabricationReadiness::Ready,
             notes: vec!["fixture generated release files".into()],
         }],
-    });
+    }
+}
+
+/// Inspect the graph and all four handoffs from an exact board intake, including subsequent geometry qualification.
+#[test]
+fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
+    let bundle = exact_board_bundle();
+    let board = bundle.part.clone();
+    let rev = bundle.variant.clone();
+    let mut result = import_eda_authoring_bundle(bundle);
 
     assert_eq!(result.status, EdaIntakeStatus::Accepted);
     assert!(result.is_exact_ready());
@@ -1072,6 +1080,247 @@ fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
     result.geometry_handoffs[0].status = GeometryStatus::Exact;
     result.geometry_handoffs[0].geometry = None;
     assert!(!result.is_exact_ready());
+}
+
+/// Only strictly positive spacings can supply the routing grid, even for a certified source.
+#[test]
+fn route_grid_rejections_travel_with_the_affected_handoff() {
+    for status in [EdaRouteStatus::Exact, EdaRouteStatus::Certified] {
+        for grid in ["0", "-1/3", "invalid"] {
+            let mut bundle = exact_board_bundle();
+            let mut bad = bundle.routes[0].clone();
+            bad.route_id = "bad".into();
+            bad.exact_grid = Some(grid.into());
+            bad.status = status;
+            bundle.routes.push(bad);
+            let result = import_eda_authoring_bundle(bundle);
+            assert_eq!(result.status, EdaIntakeStatus::NeedsReview, "{grid}");
+            assert!(!result.is_exact_ready());
+            assert_eq!(result.route_handoffs[0].status, EdaHandoffStatus::Exact);
+            let handoff = &result.route_handoffs[1];
+            assert_eq!(handoff.status, EdaHandoffStatus::NeedsReview);
+            assert!(handoff.exact_grid.is_none());
+            let issue = result
+                .import_report
+                .rejected_fields
+                .iter()
+                .find(|i| i.field == "routes/bad/exact_grid")
+                .unwrap();
+            assert!(
+                handoff
+                    .evidence
+                    .facts
+                    .iter()
+                    .any(|fact| fact.contains(&issue.field) && fact.contains(&issue.detail))
+            );
+        }
+    }
+}
+
+/// A missing route or missing model namespace cannot publish a usable geometry reference.
+#[test]
+fn unavailable_route_and_model_references_remain_unresolved() {
+    let mut bundle = exact_board_bundle();
+    bundle.routes[0].status = EdaRouteStatus::Missing;
+    bundle.model_references[0].owner = " ".into();
+    let result = import_eda_authoring_bundle(bundle.clone());
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    assert!(!result.is_exact_ready());
+    let route = &result.route_handoffs[0];
+    assert_eq!(route.status, EdaHandoffStatus::Unknown);
+    assert!(route.geometry.is_none());
+    assert!(!route.unknowns.is_empty());
+    assert!(
+        route
+            .evidence
+            .facts
+            .iter()
+            .any(|fact| fact.contains("trace:vcc/exact"))
+    );
+    let model = &result.geometry_handoffs[0];
+    assert!(model.geometry.is_none());
+    let variant = result
+        .graph
+        .family(&bundle.part)
+        .unwrap()
+        .variant(&bundle.variant)
+        .unwrap();
+    assert!(!variant.assertions().iter().any(|a| matches!(a, PartAssertion::ShapeHandle(h) if h.value() == Some(&bundle.model_references[0].handle))));
+    for field in ["routes/route:vcc", "models/model:soic8-step/owner"] {
+        assert!(
+            result
+                .import_report
+                .unresolved_references
+                .iter()
+                .any(|i| i.field == field)
+        );
+    }
+}
+
+/// Re-evaluate each required handoff fact after an independent edit to an accepted result.
+#[test]
+fn handoff_readiness_rechecks_current_records() {
+    let accepted = import_eda_authoring_bundle(exact_board_bundle());
+    assert!(accepted.is_exact_ready());
+    let check = |field, edit: fn(&mut hyperparts::EdaAuthoringImportResult)| {
+        let mut changed = accepted.clone();
+        edit(&mut changed);
+        assert!(!changed.is_exact_ready(), "{field}");
+    };
+    check("route grid absent", |r| {
+        r.route_handoffs[0].exact_grid = None
+    });
+    check("route grid zero", |r| {
+        r.route_handoffs[0].exact_grid = Some(Real::zero())
+    });
+    check("route address", |r| {
+        r.route_handoffs[0]
+            .geometry
+            .as_mut()
+            .unwrap()
+            .handle
+            .clear()
+    });
+    check("route qualification", |r| {
+        r.route_handoffs[0]
+            .unknowns
+            .push("geometry unavailable".into())
+    });
+    check("circuit parameters", |r| {
+        r.circuit_handoffs[0].exact_parameters.clear()
+    });
+    check("circuit nets", |r| r.circuit_handoffs[0].nets.clear());
+    check("circuit qualification", |r| {
+        r.circuit_handoffs[0].unknowns.push("missing field".into())
+    });
+    check("fabrication readiness", |r| {
+        r.drc_handoffs[0].readiness = EdaFabricationReadiness::Failed
+    });
+    check("fabrication qualification", |r| {
+        r.drc_handoffs[0].unknowns.push("missing inspection".into())
+    });
+    check("model owner", |r| {
+        r.geometry_handoffs[0]
+            .geometry
+            .as_mut()
+            .unwrap()
+            .owner
+            .clear()
+    });
+    check("missing source", |r| {
+        r.route_handoffs[0].evidence.sources.clear()
+    });
+    check("audit evidence removed", |r| {
+        r.import_report.parsed_assertions.clear()
+    });
+    check("audit unknown", |r| r.import_report.unknown_field_count = 1);
+}
+
+/// A tiny positive grid remains exact. Omission leaves the original route geometry classification inspectable.
+#[test]
+fn positive_and_omitted_route_grids_preserve_geometry_evidence() {
+    let mut bundle = exact_board_bundle();
+    bundle.routes[0].exact_grid = Some("1e-400".into());
+    let result = import_eda_authoring_bundle(bundle.clone());
+    assert!(result.is_exact_ready());
+    let ratio = format!("1/1{}", "0".repeat(400));
+    assert_eq!(
+        result.route_handoffs[0].exact_grid,
+        Some(ratio.parse().unwrap())
+    );
+    for (status, expected) in [
+        (EdaRouteStatus::Exact, EdaHandoffStatus::Unknown),
+        (EdaRouteStatus::Certified, EdaHandoffStatus::Certified),
+    ] {
+        bundle.routes[0].status = status;
+        bundle.routes[0].exact_grid = None;
+        let result = import_eda_authoring_bundle(bundle.clone());
+        let route = &result.route_handoffs[0];
+        assert_eq!(result.status, EdaIntakeStatus::AcceptedWithUnknowns);
+        assert!(!result.is_exact_ready());
+        assert_eq!(route.status, expected);
+        assert!(route.exact_grid.is_none());
+        assert!(route.geometry.is_some());
+        assert!(
+            route
+                .unknowns
+                .iter()
+                .any(|field| field.contains("exact_grid"))
+        );
+    }
+}
+
+/// Unnamed circuit parameters and blank net entries qualify only their own residual record.
+#[test]
+fn residual_handoff_requires_named_fields_and_nets() {
+    let mut bundle = exact_board_bundle();
+    let mut bad = bundle.circuit_records[0].clone();
+    bad.id = "partial".into();
+    bad.exact_fields[0].field.clear();
+    bad.nets.push(" ".into());
+    bundle.circuit_records.push(bad);
+    let result = import_eda_authoring_bundle(bundle);
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    assert!(!result.is_exact_ready());
+    let partial = &result.circuit_handoffs[1];
+    assert!(partial.exact_parameters.is_empty());
+    assert!(
+        partial
+            .unknowns
+            .iter()
+            .any(|u| u.contains("partial/nets[2]"))
+    );
+    assert!(
+        partial
+            .evidence
+            .facts
+            .iter()
+            .any(|f| f.contains("parameter name is empty"))
+    );
+    assert_eq!(result.circuit_handoffs[0].status, EdaHandoffStatus::Exact);
+}
+
+/// Scientific notation belongs to the exact coefficient, while a unit beginning with e can remain literal.
+#[test]
+fn footprint_scientific_coefficients_retain_value_and_unit() {
+    let mut bundle = exact_board_bundle();
+    let footprint = bundle.footprint.as_mut().unwrap();
+    footprint.expression = "qfn:pitch=1e-3mm,offset=-2.5E+2µm,energy=3eV,literal=4 e2".into();
+    let result = import_eda_authoring_bundle(bundle.clone());
+    assert!(result.is_exact_ready());
+    let variant = result
+        .graph
+        .family(&bundle.part)
+        .unwrap()
+        .variant(&bundle.variant)
+        .unwrap();
+    for (key, value, unit) in [
+        ("pitch", "1/1000", "mm"),
+        ("offset", "-250", "µm"),
+        ("energy", "3", "eV"),
+        ("literal", "4", "e2"),
+    ] {
+        let key = format!("eda.footprint.footprint:soic8.{key}");
+        let expected = AssertionValue::exact_scalar(value.parse().unwrap());
+        assert!(
+            variant.assertions().iter().any(|a| matches!(
+                a, PartAssertion::General(fact) if fact.key == key && fact.value == expected
+                    && fact.unit.as_deref() == Some(unit) && fact.source == bundle.source
+            )),
+            "{key}"
+        );
+    }
+    for malformed in ["1e+mm", "1e2e-3mm", "1e2.5mm"] {
+        bundle.footprint.as_mut().unwrap().expression = format!("qfn:pitch={malformed}");
+        let bad = import_eda_authoring_bundle(bundle.clone());
+        assert_eq!(bad.status, EdaIntakeStatus::NeedsReview, "{malformed}");
+        assert!(
+            bad.import_report
+                .rejected_fields
+                .iter()
+                .any(|issue| issue.field == "footprint/pitch")
+        );
+    }
 }
 
 /// Preserve per-owner qualifications and field-specific diagnostics on a defective board bundle.

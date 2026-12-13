@@ -186,9 +186,9 @@ pub struct AutorouterOutputRecord {
     pub net: String,
     /// Geometry handle supplied by the router or source.
     pub geometry_handle: Option<String>,
-    /// Units associated with route geometry.
+    /// Optional source unit label shared by the geometry and routing grid.
     pub units: Option<String>,
-    /// Optional exact grid/step used by the router.
+    /// Optional grid spacing in the route units. A supplied step must be strictly positive.
     pub exact_grid: Option<String>,
     /// Declared route geometry status.
     pub status: EdaRouteStatus,
@@ -283,7 +283,7 @@ pub struct RouteGeometryHandoff {
     pub net: String,
     /// Geometry handle owned by the route/path layer.
     pub geometry: Option<GeometryHandle>,
-    /// Exact routing grid/step, when supplied.
+    /// Strictly positive routing step when successfully imported, in the geometry units.
     pub exact_grid: Option<Real>,
     /// Handoff status.
     pub status: EdaHandoffStatus,
@@ -333,33 +333,105 @@ pub struct EdaAuthoringImportResult {
     pub drc_handoffs: Vec<DrcFabricationHandoff>,
 }
 
-/// Inspect the intake and downstream handoff classifications.
+impl CircuitResidualFactHandoff {
+    /// Check the current residual record for identifiable inputs, parameters, nets and evidence.
+    fn is_exact_ready(&self) -> bool {
+        self.status == EdaHandoffStatus::Exact
+            && self.unknowns.is_empty()
+            && self.owner == "hypercircuit"
+            && !self.model_handle.trim().is_empty()
+            && !self.source_record_id.trim().is_empty()
+            && !self.record_kind.trim().is_empty()
+            && !self.nets.is_empty()
+            && self.nets.iter().all(|net| !net.trim().is_empty())
+            && !self.exact_parameters.is_empty()
+            && self
+                .exact_parameters
+                .iter()
+                .all(|parameter| !parameter.field.trim().is_empty())
+            && !self.evidence.sources.is_empty()
+    }
+}
+
+impl RouteGeometryHandoff {
+    /// Require a path-owned geometry reference and strict proof that the current grid is positive.
+    fn is_exact_ready(&self) -> bool {
+        self.status == EdaHandoffStatus::Exact
+            && self.unknowns.is_empty()
+            && self.owner == "hyperpath"
+            && !self.route_id.trim().is_empty()
+            && !self.net.trim().is_empty()
+            && self
+                .geometry
+                .as_ref()
+                .is_some_and(|g| g.owner == self.owner && !g.handle.trim().is_empty())
+            && !self.evidence.sources.is_empty()
+            && self
+                .exact_grid
+                .as_ref()
+                .is_some_and(|grid| grid_sign(grid) == Some(std::cmp::Ordering::Greater))
+    }
+}
+
+impl DrcFabricationHandoff {
+    /// Check the current artifact identity, source readiness and unresolved qualifications.
+    fn is_certified_ready(&self) -> bool {
+        self.status == EdaHandoffStatus::Certified
+            && self.readiness == EdaFabricationReadiness::Ready
+            && self.unknowns.is_empty()
+            && self.owner == "hyperdrc"
+            && !self.artifact_id.trim().is_empty()
+            && !self.format.trim().is_empty()
+            && !self.evidence.sources.is_empty()
+    }
+}
+
+/// Compare a route spacing to zero under the part graph's strict scalar policy.
+fn grid_sign(value: &Real) -> Option<std::cmp::Ordering> {
+    crate::predicate::compare(value, &Real::zero())
+}
+
 impl EdaAuthoringImportResult {
-    /// Require accepted intake, available exact or certified model references,
-    /// exact circuit and route statuses, and certified fabrication statuses.
-    /// Empty handoff collections satisfy their respective checks. These checks
-    /// describe imported evidence. Artifact validation belongs to each owner.
+    /// Check the current audit report and the required metadata of every supplied handoff.
+    /// Model references require an owner and handle. Exact circuit records require named
+    /// nets and parameters. Exact routes require a path-owned handle and a provably positive
+    /// grid. Certified fabrication records require a ready artifact. Each handoff needs
+    /// a source and any explicit unknown blocks readiness. Empty handoff lists are allowed.
+    ///
+    /// This checks metadata consistency. The receiving owners validate the referenced
+    /// artifacts, electrical behavior and fabrication conditions.
     pub fn is_exact_ready(&self) -> bool {
+        let report = &self.import_report;
         self.status == EdaIntakeStatus::Accepted
+            && !report.parsed_assertions.is_empty()
+            && report.unknown_field_count == 0
+            && report.rejected_fields.is_empty()
+            && report.lossy_conversions.is_empty()
+            && report.stale_sources.is_empty()
+            && report.unresolved_references.is_empty()
+            && report.review_requirements.is_empty()
             && self.geometry_handoffs.iter().all(|handoff| {
-                handoff.geometry.is_some()
-                    && matches!(
-                        handoff.status,
-                        GeometryStatus::Exact | GeometryStatus::Certified
-                    )
+                matches!(
+                    handoff.status,
+                    GeometryStatus::Exact | GeometryStatus::Certified
+                ) && !handoff.evidence.sources.is_empty()
+                    && handoff
+                        .geometry
+                        .as_ref()
+                        .is_some_and(|g| !g.owner.trim().is_empty() && !g.handle.trim().is_empty())
             })
             && self
                 .circuit_handoffs
                 .iter()
-                .all(|handoff| handoff.status == EdaHandoffStatus::Exact)
+                .all(CircuitResidualFactHandoff::is_exact_ready)
             && self
                 .route_handoffs
                 .iter()
-                .all(|handoff| handoff.status == EdaHandoffStatus::Exact)
+                .all(RouteGeometryHandoff::is_exact_ready)
             && self
                 .drc_handoffs
                 .iter()
-                .all(|handoff| handoff.status == EdaHandoffStatus::Certified)
+                .all(DrcFabricationHandoff::is_certified_ready)
     }
 }
 
@@ -470,6 +542,10 @@ fn import_circuit_records(
         let mut unknowns = Vec::with_capacity(record.exact_fields.len() + 1);
         for field in &record.exact_fields {
             let field_path = format!("{record_path}/{}", field.field);
+            if field.field.trim().is_empty() {
+                issues.reject(&field_path, "circuit parameter name is empty");
+                continue;
+            }
             match parse_exact_field(&field_path, field, issues) {
                 ParsedExactField::Exact(value) => {
                     variant.add_assertion(general_assertion(
@@ -502,6 +578,13 @@ fn import_circuit_records(
             let unknown = format!("{record_path}/nets omitted");
             issues.unknown(&unknown, "circuit record has no connected nets");
             unknowns.push(unknown);
+        }
+        for (index, net) in record.nets.iter().enumerate() {
+            if net.trim().is_empty() {
+                let net_path = format!("{record_path}/nets[{index}]");
+                issues.unknown(&net_path, "circuit record contains a blank net name");
+                unknowns.push(format!("{net_path} omitted"));
+            }
         }
 
         issues.parsed(
@@ -591,7 +674,9 @@ fn import_footprint(
     );
 }
 
-/// Translate declared model certainty into attributed handles, recording preview loss or missing references.
+/// Retain the source classification and evidence even when a missing owner prevents
+/// forming an addressable handle. Only addressable exact or certified models enter
+/// the variant's shape assertions.
 fn import_models(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -625,25 +710,27 @@ fn import_models(
             }
         };
 
-        if matches!(
-            model.status,
-            EdaModelStatus::Exact | EdaModelStatus::Certified
-        ) {
+        let has_owner = !model.owner.trim().is_empty();
+        if !has_owner {
+            issues.unresolved(format!("{path}/owner"), "model reference omitted its owner");
+        }
+        if has_owner
+            && matches!(
+                model.status,
+                EdaModelStatus::Exact | EdaModelStatus::Certified
+            )
+        {
             variant.add_assertion(PartAssertion::ShapeHandle(Assertion::known(
                 model.handle.clone(),
                 bundle.source.clone(),
             )));
         }
 
-        let geometry = if geometry_status == GeometryStatus::Missing {
+        let geometry = if !has_owner || geometry_status == GeometryStatus::Missing {
             None
         } else {
             Some(GeometryHandle {
-                owner: if model.owner.trim().is_empty() {
-                    "generated-model".into()
-                } else {
-                    model.owner.clone()
-                },
+                owner: model.owner.clone(),
                 handle: model.handle.clone(),
                 units: model.units.clone(),
             })
@@ -652,6 +739,9 @@ fn import_models(
             bundle.source.clone(),
             format!("model {} imported as {}", model.handle, model.format),
         );
+        if !has_owner {
+            evidence.facts.push(format!("{path}/owner omitted"));
+        }
         if let Some(uri) = &model.uri {
             evidence.facts.push(format!("source URI: {uri}"));
         }
@@ -820,7 +910,9 @@ fn import_package_pins(
     terminals
 }
 
-/// Build path-owner handoffs from identified routes. The exact classification requires a geometry handle and parsed grid.
+/// Build path-owner handoffs from identified routes. Exact status requires available
+/// geometry and positive spacing. A certified geometry reference can carry an omitted
+/// grid as an unknown. A rejected grid qualifies the affected handoff for review.
 fn import_routes(
     bundle: &EdaAuthoringBundle,
     handoffs: &mut Vec<RouteGeometryHandoff>,
@@ -837,51 +929,80 @@ fn import_routes(
             continue;
         }
         let mut unknowns = Vec::new();
-        let geometry = match &route.geometry_handle {
-            Some(handle) if !handle.trim().is_empty() => Some(GeometryHandle {
+        let mut evidence = PartQueryEvidence::from_fact(
+            bundle.source.clone(),
+            format!("route {} imported", route.route_id),
+        );
+        let geometry = match route
+            .geometry_handle
+            .as_deref()
+            .filter(|h| !h.trim().is_empty())
+        {
+            Some(handle) if route.status == EdaRouteStatus::Missing => {
+                issues.unresolved(&path, "source reports that route geometry is unavailable");
+                unknowns.push(format!("{path}/geometry_handle unavailable"));
+                evidence
+                    .facts
+                    .push(format!("unavailable geometry reference {handle}"));
+                None
+            }
+            Some(handle) => Some(GeometryHandle {
                 owner: "hyperpath".into(),
-                handle: handle.clone(),
+                handle: handle.into(),
                 units: route.units.clone(),
             }),
-            _ => {
+            None => {
                 issues.unresolved(&path, "autorouter output omitted route geometry handle");
                 unknowns.push(format!("{path}/geometry_handle omitted"));
                 None
             }
         };
-        let exact_grid = route.exact_grid.as_ref().and_then(|grid| {
-            let field = EdaExactField {
-                field: "exact_grid".into(),
-                value: Some(grid.clone()),
-                unit: route.units.clone(),
-            };
-            match parse_exact_field(&format!("{path}/exact_grid"), &field, issues) {
-                ParsedExactField::Exact(value) => Some(value),
-                ParsedExactField::Unknown => {
-                    unknowns.push(format!("{path}/exact_grid omitted"));
-                    None
-                }
-                ParsedExactField::Rejected => None,
+
+        let grid_path = format!("{path}/exact_grid");
+        let rejected_before = issues.rejected_fields.len();
+        let parsed_grid = match &route.exact_grid {
+            Some(text) => parse_exact_value(&grid_path, text, NumericDomain::PositiveGrid, issues),
+            None => {
+                issues.unknown(&grid_path, "autorouter output omitted exact routing grid");
+                ParsedExactField::Unknown
             }
-        });
-        if route.exact_grid.is_none() {
-            issues.unknown(
-                format!("{path}/exact_grid"),
-                "autorouter output omitted exact routing grid",
-            );
-            unknowns.push(format!("{path}/exact_grid omitted"));
-        }
+        };
+        let (exact_grid, needs_review) = match parsed_grid {
+            ParsedExactField::Exact(value) => (Some(value), false),
+            ParsedExactField::Unknown => {
+                let supplied = route
+                    .exact_grid
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                let reason = if supplied {
+                    "positivity is undecided"
+                } else {
+                    "omitted"
+                };
+                unknowns.push(format!("{grid_path} {reason}"));
+                (None, supplied)
+            }
+            ParsedExactField::Rejected => {
+                for issue in &issues.rejected_fields[rejected_before..] {
+                    evidence
+                        .facts
+                        .push(format!("rejected {}: {}", issue.field, issue.detail));
+                }
+                (None, true)
+            }
+        };
 
         let status = match route.status {
-            EdaRouteStatus::Exact if geometry.is_some() && exact_grid.is_some() => {
-                EdaHandoffStatus::Exact
-            }
-            EdaRouteStatus::Certified if geometry.is_some() => EdaHandoffStatus::Certified,
             EdaRouteStatus::Lossy => {
                 issues.lossy(&path, "autorouter output is a lossy sampled route");
                 EdaHandoffStatus::NeedsReview
             }
             EdaRouteStatus::Missing => EdaHandoffStatus::Unknown,
+            _ if needs_review => EdaHandoffStatus::NeedsReview,
+            EdaRouteStatus::Exact if geometry.is_some() && exact_grid.is_some() => {
+                EdaHandoffStatus::Exact
+            }
+            EdaRouteStatus::Certified if geometry.is_some() => EdaHandoffStatus::Certified,
             _ => EdaHandoffStatus::Unknown,
         };
         issues.parsed(
@@ -895,10 +1016,7 @@ fn import_routes(
             geometry,
             exact_grid,
             status,
-            evidence: PartQueryEvidence::from_fact(
-                bundle.source.clone(),
-                format!("route {} imported", route.route_id),
-            ),
+            evidence,
             unknowns,
         });
     }
@@ -971,10 +1089,19 @@ enum ParsedExactField {
         /// The decoded exact scalar before applying source unit metadata.
         Real,
     ),
-    /// Source omitted the value or supplied blank text.
+    /// Source omitted the value, supplied blank text or its required domain was undecided.
     Unknown,
-    /// A present token failed numeric validation.
+    /// A present token failed numeric parsing or a required domain check.
     Rejected,
+}
+
+/// Mathematical domain required by the consumer of a parsed source number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumericDomain {
+    /// Any exact scalar accepted by the source-number parser.
+    Scalar,
+    /// A route spacing whose strict order relative to zero must be positive.
+    PositiveGrid,
 }
 
 /// Classify an optional numeric source field and update the import audit.
@@ -987,7 +1114,7 @@ fn parse_exact_field(
         issues.unknown(field_path, "exact field omitted by source");
         return ParsedExactField::Unknown;
     };
-    parse_exact_value(field_path, value, issues)
+    parse_exact_value(field_path, value, NumericDomain::Scalar, issues)
 }
 
 /// Parse one present source string, distinguishing an empty value from an invalid
@@ -995,6 +1122,7 @@ fn parse_exact_field(
 fn parse_exact_value(
     field_path: &str,
     value: &str,
+    domain: NumericDomain,
     issues: &mut ImportIssueBuilder,
 ) -> ParsedExactField {
     let trimmed = value.trim();
@@ -1015,6 +1143,19 @@ fn parse_exact_value(
     }
     match trimmed.parse::<Real>() {
         Ok(value) => {
+            if domain == NumericDomain::PositiveGrid {
+                match grid_sign(&value) {
+                    Some(std::cmp::Ordering::Greater) => {}
+                    Some(_) => {
+                        issues.reject(field_path, "routing grid spacing must be strictly positive");
+                        return ParsedExactField::Rejected;
+                    }
+                    None => {
+                        issues.review(field_path, "routing grid positivity is undecided");
+                        return ParsedExactField::Unknown;
+                    }
+                }
+            }
             issues.parsed(field_path, "numeric field parsed as exact Real");
             ParsedExactField::Exact(value)
         }
@@ -1073,20 +1214,8 @@ fn parse_footprint_expression(
 
         if starts_like_number(value) {
             let (number, unit) = split_number_and_unit(value);
-            if number.is_empty() {
-                issues.reject(
-                    format!("footprint/{key}"),
-                    "numeric footprint parameter has no numeric prefix",
-                );
-                return None;
-            }
-            let field = EdaExactField {
-                field: key.into(),
-                value: Some(number.to_owned()),
-                unit: unit.clone(),
-            };
             let field_path = format!("footprint/{key}");
-            match parse_exact_field(&field_path, &field, issues) {
+            match parse_exact_value(&field_path, number, NumericDomain::Scalar, issues) {
                 ParsedExactField::Exact(value) => parameters.push(FootprintParameter {
                     key: key.into(),
                     value: AssertionValue::exact_scalar(value),
@@ -1117,8 +1246,18 @@ fn parse_pin_voltage(
 ) -> Option<VoltageEnvelope> {
     match (&pin.voltage_min, &pin.voltage_max) {
         (Some(min), Some(max)) => {
-            let min = parse_exact_value(&format!("{path}/voltage_min"), min, issues);
-            let max = parse_exact_value(&format!("{path}/voltage_max"), max, issues);
+            let min = parse_exact_value(
+                &format!("{path}/voltage_min"),
+                min,
+                NumericDomain::Scalar,
+                issues,
+            );
+            let max = parse_exact_value(
+                &format!("{path}/voltage_max"),
+                max,
+                NumericDomain::Scalar,
+                issues,
+            );
             let (ParsedExactField::Exact(min), ParsedExactField::Exact(max)) = (min, max) else {
                 return None;
             };
@@ -1149,14 +1288,24 @@ fn starts_like_number(value: &str) -> bool {
         .is_some_and(|ch| ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.'))
 }
 
-/// Split after the maximal ASCII digit/sign/dot/slash prefix. Keep the trimmed remainder as the source unit.
+/// Split an attached unit from its ASCII numeric prefix. An adjacent `e` or `E`
+/// followed by a digit or sign belongs to the number and is validated by Hyperreal.
+/// Thus `1e-3mm` has unit `mm`, `3eV` has unit `eV`, and whitespace forces a unit
+/// boundary. Malformed numeric continuations stay in the token for rejection.
 fn split_number_and_unit(value: &str) -> (&str, Option<String>) {
+    let bytes = value.as_bytes();
     let numeric_end = value
-        .char_indices()
-        .take_while(|(_, ch)| ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.' | '/'))
-        .last()
-        .map(|(index, ch)| index + ch.len_utf8())
-        .unwrap_or(0);
+        .bytes()
+        .enumerate()
+        .take_while(|(index, byte)| {
+            byte.is_ascii_digit()
+                || matches!(byte, b'+' | b'-' | b'.' | b'/')
+                || (matches!(byte, b'e' | b'E')
+                    && bytes
+                        .get(index + 1)
+                        .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-')))
+        })
+        .count();
     let (number, unit) = value.split_at(numeric_end);
     let unit = unit.trim();
     if unit.is_empty() {

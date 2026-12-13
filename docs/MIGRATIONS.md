@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts EDA handoff readiness and footprint units (2026-12-13)
+
+Supply a strictly positive `exact_grid` for an exact route. An invalid grid
+qualifies the route for review, and its handoff carries the field rejection.
+A route declared missing retains its source handle in evidence. A model with
+an omitted owner has an unresolved reference. Neither provides a usable
+geometry address until the source is corrected.
+
+After editing an intake result, call `is_exact_ready` to check the current
+report, source references, required handoff fields and recorded qualifications.
+The downstream owner validates the actual model, route, circuit or artifact.
+
+Scientific notation in compact footprint dimensions now contributes to the
+coefficient. For example, `pitch=1e-3mm` gives 1/1000 mm. A unit beginning
+with an exponent-like sequence can be separated by whitespace, as in `4 e2`.
+
 ## Hyperparts imported package pin roles and identities (2026-12-13)
 
 Use `Terminal::pin_function` to inspect the original source assertion, including

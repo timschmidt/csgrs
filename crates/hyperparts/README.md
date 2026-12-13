@@ -187,6 +187,8 @@ persist records without discarding source evidence.
 
 - `EdaExactField` carries the original source text into intake. The importer validates
   numeric tokens and places accepted `hyperreal::Real` values in the handoff.
+  In a compact footprint expression, `pitch=1e-3mm` gives an exact coefficient
+  of 1/1000 and unit `mm`. Whitespace can separate an ambiguous unit suffix.
 - `EdaAuthoringBundle` accepts Circuit-JSON-like source records, footprint
   expressions, package pins, generated-model references, autorouter output,
   and fabrication output.
@@ -197,9 +199,11 @@ persist records without discarding source evidence.
   An omitted pin function retains `PinFunction::Unknown`. When multiple pin
   rows use the same terminal ID, the import report identifies each rejected row
   by index. Unambiguous pins stay available in source order.
-- `EdaAuthoringImportResult::is_exact_ready` checks accepted intake, available exact or certified
-  model handles, exact circuit and route classifications, and certified
-  fabrication classifications. Owners validate the referenced artifacts.
+- `EdaAuthoringImportResult::is_exact_ready` checks the current report and
+  handoffs. Exact routes need an available path-owned handle and a strictly
+  positive grid. Models need an owner and handle, circuit records need named
+  nets and parameters, and fabrication records need a ready artifact. Explicit
+  unknowns and rejected fields remain visible. Owners validate the artifacts.
 
 ## Guarantees and boundaries
 

@@ -58411,11 +58411,63 @@ and pin importer. Workspace formatting and the 19 audit-script tests passed.
 The ledger references 2,767 of 3,207 tracked Rust paths, including partial and
 historical reviews.
 
+## Hyperparts route spacing, footprint units and handoff readiness (2026-12-13)
+
+Traced route, model, circuit and fabrication records from the source bundle in
+`crates/hyperparts/src/eda_intake.rs` through import diagnostics and the public
+readiness query. Reviewed the address, classification, grid and artifact
+carriers in `crates/hyperparts/src/geometry.rs`. Geometry status describes
+the source claim. An address requires both an owner and a handle, and the
+receiving owner validates the artifact.
+
+On `d9ae7e363`, an exact route with zero spacing passed intake as accepted.
+A route declared missing still published a supplied geometry handle, and
+a model without an owner acquired the literal namespace `generated-model`.
+Clearing the required grid after an accepted import also left readiness true.
+The footprint scanner interpreted the exponent in `pitch=1e-3mm` as part
+of the unit. The public regressions reproduced these failures.
+
+The P6/P19 checks in `crates/hyperparts/tests/part_graph.rs` now exercise
+invalid spacings on exact and source-certified routes, the rejected field's
+evidence on the affected handoff and the exact status of its neighbor.
+A positive step of 10⁻⁴⁰⁰ survives and equals an independently expressed
+ratio. Omission remains an unknown. Missing geometry retains its source
+reference in the route evidence. An unaddressable model cannot supply a
+discoverable shape handle. The footprint fixture checks scientific coefficients
+against exact integer and rational expectations, Unicode and exponent-like
+units, and rejection of malformed exponent continuations.
+
+Readiness rechecks current identifiers, geometry references, grid positivity,
+circuit nets and parameters, fabrication readiness, sources and explicit
+qualifications. Thirteen independent edits to an accepted result exercise
+these checks. A blank net or parameter label qualifies its own circuit record.
+The check assesses the supplied metadata and evidence. Downstream owners
+authenticate artifacts and validate geometry, circuit and fabrication behavior.
+
+All 35 public graph tests and three library tests passed natively and on
+32-bit WASI. The native doctest, dispatch, README and example tests passed.
+The quick start in `crates/hyperparts/examples/basic.rs` also ran directly.
+The query benchmark in `crates/hyperparts/benches/queries.rs` and all three
+EDA resource sweeps completed. The atlas counts qualified imports as completed
+work. The standalone EDA fuzz binary replayed 28 fixed inputs spanning the
+four source route statuses and seven grid-token forms.
+
+Private library HTML passed with warnings denied under both feature settings.
+All-feature private JSON found prose on all 940 named declarations. Private
+test-configuration JSON found 8/8 declarations in the graph suite, 1/1 in
+`crates/hyperparts/tests/dispatch_trace.rs`, 3/3 in
+`crates/hyperparts/tests/readme.rs`, 2/2 in the basic example and 6/6 in the
+benchmark. The integration target builds used the owning library's checked
+metadata explicitly. All 38 authored integration test functions have source
+documentation and ran. Rustdoc omitted them from those declaration counts.
+All-target Hyperparts Clippy, workspace formatting and the 19 audit-script
+tests passed. The ledger references 2,772 of 3,207 tracked Rust paths,
+including partial and historical reviews.
+
 ## Next work
 
-Trace route-grid validation, missing model owners and readiness after edits to
-public circuit, route and fabrication handoff records. Check the footprint
-parser's numeric prefix and unit split when a source supplies an exponent.
+Trace numeric parse resource failures into field diagnostics and check the
+remaining Hyperparts assertion and physics source records against their users.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.
