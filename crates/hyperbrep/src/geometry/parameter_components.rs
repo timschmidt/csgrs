@@ -92,7 +92,9 @@ fn source_component_point(
 impl CurveParameterLocation {
     /// Tests membership in the complete inverse locus, retaining continuous
     /// components and their open ends. Membership alone does not select a
-    /// unique source germ or an isolated contact for a topology edit. `domain`
+    /// unique source germ or an isolated contact for a topology edit. A later
+    /// member can settle an undecided comparison. Invalid comparisons and
+    /// resource failures propagate as soon as they are encountered. `domain`
     /// must be the unchanged active domain of the curve queried for this result.
     pub fn contains(&self, parameter: &Parameter, domain: &ParameterRange) -> GeometryResult<bool> {
         crate::context::strict(|| match self {
@@ -144,18 +146,28 @@ pub(super) fn spatial_components(
     })
 }
 
-/// A proved member settles an existential query. Otherwise return the first
-/// unresolved error, or false when every candidate was ruled out.
-fn any_proved(candidates: impl IntoIterator<Item = GeometryResult<bool>>) -> GeometryResult<bool> {
-    let mut unresolved = None;
-    for candidate in candidates {
-        match candidate {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
-            Err(error) => {
-                unresolved.get_or_insert(error);
-            }
+/// Failure propagation for inverse-locus membership.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Later membership evidence cannot consume an exhausted or invalid comparison.
+    #[test]
+    fn membership_propagates_hard_errors_before_a_later_match() {
+        for error in [
+            GeometryError::Numeric(hyperreal::Problem::Exhausted),
+            GeometryError::PlanarClassificationUnresolved(
+                hypercurve::UncertaintyReason::StorageUnavailable,
+            ),
+            GeometryError::InvalidParameterDomain,
+        ] {
+            let unknown = GeometryError::PlanarClassificationUnresolved(
+                hypercurve::UncertaintyReason::Ordering,
+            );
+            assert_eq!(
+                any_proved([Err(unknown), Err(error.clone()), Ok(true)]),
+                Err(error)
+            );
         }
     }
-    unresolved.map_or(Ok(false), Err)
 }

@@ -134,6 +134,34 @@ pub enum GeometryError {
     },
 }
 
+impl GeometryError {
+    /// Whether an independent exact witness may settle a comparison after
+    /// this proof path declined. Resource, boundary and invalid-input errors
+    /// must reach the caller even when another witness is available.
+    pub(crate) fn allows_alternative_proof(&self) -> bool {
+        use hypercurve::UncertaintyReason;
+        let reason = match self {
+            Self::PredicateUnresolved { .. }
+            | Self::Numeric(Problem::UnknownZero)
+            | Self::UnsupportedParameterLocation
+            | Self::UnsupportedSelectedEvaluation => return true,
+            Self::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker)) => blocker.reason(),
+            Self::PlanarClassificationUnresolved(reason)
+            | Self::PlanarCurveConstruction(
+                hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+            ) => *reason,
+            _ => return false,
+        };
+        matches!(
+            reason,
+            UncertaintyReason::RealSign
+                | UncertaintyReason::Predicate
+                | UncertaintyReason::Ordering
+                | UncertaintyReason::Unsupported
+        )
+    }
+}
+
 impl fmt::Display for GeometryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

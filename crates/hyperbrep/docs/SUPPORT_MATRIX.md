@@ -248,7 +248,9 @@ input families without complete inverses report `UnsupportedParameterLocation`. 
 joint queries without coordinate materialization. Hypercurve isolates roots
 over that query's selected coefficient field and checks both original planar
 equations, denominator guards and exact active domains; the spatial consumer
-then certifies all three coordinates at each selected root. NURBS queries
+then certifies all three coordinates at each selected root. For a native Bézier
+span, another coordinate plane can supply the inverse when a projected control
+comparison or planar root query is undecided. NURBS queries
 preserve authored knot charts and deduplicate isolated seam parameters. A
 preimage containing a whole span of a partly constant native NURBS uses
 `CurveParameterLocation::Components`. It retains closed span intervals and
@@ -257,7 +259,8 @@ isolated visits in their source charts. A wholly constant curve returns
 
 For represented line queries, a certified nonzero direction coordinate
 provides the candidate parameter. Any proved mismatch on the other coordinates
-excludes the point. Circle and ellipse inverses can use a certified half-plane
+excludes the point. For retained line queries the analogous witness is a nonzero
+normal residual evaluated on the original selected point. Circle and ellipse inverses can use a certified half-plane
 to recover the phase modulo a turn. A coordinate too small to represent in
 binary64 still contributes to that phase. Unresolved incidence or finite-chart
 membership remains a typed failure.

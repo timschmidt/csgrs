@@ -493,6 +493,93 @@ fn line_inverse_uses_a_certified_coordinate_after_an_unresolved_one() {
     ));
 }
 
+/// A certified yz inverse supplies the parameter while x still governs spatial incidence.
+#[test]
+fn bezier_inverse_can_skip_an_undecided_projection() {
+    let dx = tiny_positive_difference();
+    let curve = Curve3::rational_bezier(
+        vec![
+            Point3::origin(),
+            Point3::new(dx.clone(), 0.into(), 1.into()),
+        ],
+        vec![Real::one(); 2],
+    )
+    .unwrap();
+    let t = rational(1, 2);
+    let midpoint = Point3::new(&dx * &t, 0.into(), t.clone());
+    let found = parameters(&curve, &midpoint);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].try_real(), Some(&t));
+    assert_eq!(
+        curve.point_at(&found[0]).unwrap().try_coordinates(),
+        Some(&midpoint)
+    );
+    assert!(matches!(
+        curve
+            .parameters_of(Point3::new(1.into(), 0.into(), t.clone()))
+            .unwrap(),
+        CurveParameterLocation::None
+    ));
+    assert!(matches!(
+        curve.parameters_of(Point3::new(0.into(), 0.into(), t)),
+        Err(GeometryError::PredicateUnresolved { .. })
+    ));
+
+    let flat = Curve3::rational_bezier(
+        vec![Point3::origin(), Point3::new(dx, 0.into(), 0.into())],
+        vec![Real::one(); 2],
+    )
+    .unwrap();
+    assert!(matches!(
+        flat.parameters_of(Point3::origin()),
+        Err(GeometryError::PredicateUnresolved { .. })
+    ));
+
+    let constant =
+        Curve3::rational_bezier(vec![Point3::origin(); 2], vec![1.into(), 2.into()]).unwrap();
+    assert!(matches!(
+        constant.parameters_of(Point3::origin()).unwrap(),
+        CurveParameterLocation::EntireDomain
+    ));
+    assert!(matches!(
+        constant
+            .parameters_of(Point3::new(0.into(), 0.into(), 1.into()))
+            .unwrap(),
+        CurveParameterLocation::None
+    ));
+}
+
+/// A later control certifies a varying NURBS even when the first two controls have undecided order.
+#[test]
+fn nurbs_constant_check_can_use_a_later_control() {
+    let curve = Curve3::nurbs(
+        2,
+        vec![
+            Point3::origin(),
+            Point3::new(tiny_positive_difference(), 0.into(), 0.into()),
+            Point3::new(0.into(), 0.into(), 1.into()),
+        ],
+        vec![Real::one(); 3],
+        [2, 2, 2, 5, 5, 5].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    // In the unit span z = t², so z = 1 has exactly one visit at the final knot.
+    let endpoint = Point3::new(0.into(), 0.into(), 1.into());
+    let found = parameters(&curve, &endpoint);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].compare(&Real::from(5).into()).unwrap(),
+        Ordering::Equal
+    );
+    assert!(
+        curve
+            .point_at(&found[0])
+            .unwrap()
+            .coincides_with(&endpoint.into())
+            .unwrap()
+    );
+}
+
 /// An exact conic phase on either side of an axis remains distinct from that
 /// axis after inverse location, including across the negative-x branch cut.
 #[test]

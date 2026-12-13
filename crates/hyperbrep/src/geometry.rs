@@ -1737,9 +1737,12 @@ impl Curve3 {
     ///
     /// For a represented point on a line, one certified nonzero direction
     /// coordinate supplies a candidate. The remaining coordinates decide
-    /// incidence. On a circle or ellipse a certified open half-plane can
-    /// determine the phase modulo a full turn even if the principal quadrant
-    /// is unresolved. The finite angular domain selects the admissible lifts.
+    /// incidence. A selected line query can likewise be excluded by any certified
+    /// nonzero normal residual. A rational Bézier inverse can try another coordinate
+    /// plane when variation or planar incidence is undecided. It checks each
+    /// returned parameter on the spatial curve. On a circle or ellipse a certified
+    /// open half-plane can determine the phase modulo a full turn even if the
+    /// principal quadrant is unresolved. The finite angular domain selects the admissible lifts.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,
@@ -9923,28 +9926,24 @@ fn decompose_nurbs_into_bezier_segments(
     Ok(segments)
 }
 
-fn surface_projection_varies(
-    control_points: &[Point3],
-    axes: (usize, usize),
-) -> GeometryResult<bool> {
-    for point in &control_points[1..] {
-        if decided_order(compare_reals(
-            control_coordinate(point, axes.0),
-            control_coordinate(&control_points[0], axes.0),
-            crate::STRICT_PREDICATES,
-        ))? != Ordering::Equal
-            || decided_order(compare_reals(
-                control_coordinate(point, axes.1),
-                control_coordinate(&control_points[0], axes.1),
-                crate::STRICT_PREDICATES,
-            ))? != Ordering::Equal
-        {
-            return Ok(true);
+/// A certified witness settles an existential query. Retain the first undecided
+/// comparison if no witness succeeds. Invalid input and resource stops propagate immediately.
+fn any_proved(candidates: impl IntoIterator<Item = GeometryResult<bool>>) -> GeometryResult<bool> {
+    let mut unresolved = None;
+    for candidate in candidates {
+        match candidate {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) if error.allows_alternative_proof() => {
+                unresolved.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
         }
     }
-    Ok(false)
+    unresolved.map_or(Ok(false), Err)
 }
 
+/// Borrow one Cartesian coordinate for a spatial chart with axis indices 0 through 2.
 fn control_coordinate(point: &Point3, axis: usize) -> &Real {
     match axis {
         0 => &point.x,

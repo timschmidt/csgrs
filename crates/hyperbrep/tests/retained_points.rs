@@ -1,3 +1,5 @@
+//! Exact evaluation and comparison of spatial points whose parameter is a selected algebraic root.
+
 use std::cmp::Ordering;
 
 use hyperbrep::{
@@ -5,20 +7,24 @@ use hyperbrep::{
     OperationContext, Parameter, Point3, Real, Vector3, WorkBudget, WorkUsage,
 };
 
+/// Build a represented spatial point with integer coordinates.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Construct an exact fixture coefficient from integers with a nonzero denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Place the Bernstein controls of 32t⁵ − 2t − 1 on the x axis of a unit-chart curve.
 fn quintic_controls() -> Vec<Point3> {
     [-5, -7, -9, -11, -13, 145]
         .map(|n| Point3::new(rational(n, 5), Real::zero(), Real::zero()))
         .to_vec()
 }
 
+/// Locate the origin and require each returned parameter to retain its root selection.
 fn parameters(curve: &Curve3) -> Vec<Parameter> {
     let CurveParameterLocation::Parameters(parameters) =
         curve.parameters_of(Point3::origin()).unwrap()
@@ -33,11 +39,13 @@ fn parameters(curve: &Curve3) -> Vec<Parameter> {
     parameters
 }
 
+/// Select the unique unit-interval root of the quintic for evaluation on a second curve.
 fn root() -> Parameter {
     parameters(&Curve3::rational_bezier(quintic_controls(), vec![Real::one(); 6]).unwrap())
         .remove(0)
 }
 
+/// Check the generating line and selected parameter, then evaluate a represented midpoint.
 #[test]
 fn public_evaluation_retains_selected_images_and_authored_coordinate_views() {
     let parameter = root();
@@ -46,6 +54,8 @@ fn public_evaluation_retains_selected_images_and_authored_coordinate_views() {
     assert!(selected.try_coordinates().is_none());
     let (source, retained) = selected.curve_source().unwrap();
     assert_eq!(source.kind(), curve.kind());
+    assert_eq!(source.start().unwrap(), point(1, 2, 3));
+    assert_eq!(source.end().unwrap(), point(3, 5, 7));
     assert_eq!(retained.compare(&parameter).unwrap(), Ordering::Equal);
     let lower = GeometricPoint3::from_coordinates(point(2, 3, 5));
     let upper = GeometricPoint3::from_coordinates(point(3, 5, 6));
@@ -69,6 +79,7 @@ fn public_evaluation_retains_selected_images_and_authored_coordinate_views() {
     assert!(authored.curve_source().is_none());
 }
 
+/// Distinguish independent equal images from a translation of exactly 10⁻¹⁰⁰⁰ along z.
 #[test]
 fn independent_curves_compare_selected_images_and_preserve_tiny_separation() {
     let parameter = root();
@@ -104,6 +115,7 @@ fn independent_curves_compare_selected_images_and_preserve_tiny_separation() {
     );
 }
 
+/// Locate two ordered quartic roots and certify that both spatial images equal the origin.
 #[test]
 fn distinct_selected_parameters_can_reach_the_same_spatial_point() {
     let curve = Curve3::rational_bezier(
@@ -129,6 +141,7 @@ fn distinct_selected_parameters_can_reach_the_same_spatial_point() {
     );
 }
 
+/// Evaluate a selected quintic root in the NURBS knot interval [2, 5].
 #[test]
 fn selected_nurbs_evaluation_uses_the_authored_knot_chart() {
     let curve = Curve3::nurbs(
@@ -149,6 +162,7 @@ fn selected_nurbs_evaluation_uses_the_authored_knot_chart() {
     );
 }
 
+/// Compare a selected line point against both bounds on every axis, including constant axes.
 #[test]
 fn retained_point_bounds_enclose_all_coordinates_including_constant_projections() {
     let parameter = root();
@@ -174,6 +188,7 @@ fn retained_point_bounds_enclose_all_coordinates_including_constant_projections(
     }
 }
 
+/// Compare transformed line endpoints and replay 64 inverse transforms on the same root.
 #[test]
 fn affine_transform_composition_keeps_selected_points_exact() {
     let parameter = root();
@@ -212,6 +227,7 @@ fn affine_transform_composition_keeps_selected_points_exact() {
     }
 }
 
+/// Check distinct errors for an out-of-domain root, selected circle evaluation and affine collapse.
 #[test]
 fn selected_domain_errors_and_unsupported_angular_evaluation_remain_distinct() {
     let line = Curve3::line(point(0, 0, 0), point(1, 1, 1)).unwrap();
@@ -257,6 +273,7 @@ fn selected_domain_errors_and_unsupported_angular_evaluation_remain_distinct() {
     );
 }
 
+/// Compare shared point and source identities inside a zero-work operation context.
 #[test]
 fn shared_point_and_source_identity_do_not_require_solver_work() {
     let curve = Curve3::line(point(0, 0, 0), point(2, 3, 4)).unwrap();
@@ -271,10 +288,43 @@ fn shared_point_and_source_identity_do_not_require_solver_work() {
     assert_eq!(outcome.usage, WorkUsage::default());
 }
 
+/// An exactly positive displacement whose strict sign initially needs more precision.
+fn tiny_positive_difference() -> Real {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap()
+}
+
+/// A selected point outside the z axis has a nonzero x residual even if y order is unresolved.
+#[test]
+fn selected_line_inverse_recovers_a_proved_exclusion() {
+    let line = Curve3::line(Point3::origin(), point(0, 0, 1)).unwrap();
+    let parameter = root();
+    for x in [0, 1] {
+        let source = Curve3::rational_bezier(
+            vec![
+                point(x, 0, 0),
+                Point3::new(x.into(), tiny_positive_difference(), 1.into()),
+            ],
+            vec![Real::one(); 2],
+        )
+        .unwrap();
+        let query = source.point_at(&parameter).unwrap();
+        let first_error = query
+            .compare_linear_form(&(-Vector3::y()), &Real::zero())
+            .unwrap_err();
+        let locus = line.parameters_of(&query);
+        if x == 0 {
+            assert_eq!(locus.unwrap_err(), first_error);
+        } else {
+            assert!(matches!(locus.unwrap(), CurveParameterLocation::None));
+        }
+    }
+}
+
+/// Require strict point equality to decline an unresolved displacement inside either policy scope.
 #[test]
 fn point_comparison_cannot_consume_ambient_approximate_equality() {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    let delta = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let delta = tiny_positive_difference();
     let first = GeometricPoint3::from_coordinates(Point3::origin());
     let second = GeometricPoint3::from_coordinates(Point3::new(delta, Real::zero(), Real::zero()));
     assert!(first.coincides_with(&second).is_err());
@@ -282,10 +332,10 @@ fn point_comparison_cannot_consume_ambient_approximate_equality() {
     assert!(approximate.into_unverified().is_err());
 }
 
+/// Retry x order after refining the source scalar and independently certify separation along y.
 #[test]
 fn selected_comparison_retries_after_stronger_scalar_evidence() {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    let delta = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let delta = tiny_positive_difference();
     let curve = Curve3::rational_bezier(
         vec![
             Point3::origin(),
@@ -319,6 +369,7 @@ fn selected_comparison_retries_after_stronger_scalar_evidence() {
     assert!(selected.try_coordinates().is_none());
 }
 
+/// Use a positive variable denominator and the quintic root to certify the spatial image (0, 1, 3).
 #[test]
 fn weighted_selected_image_preserves_the_shared_denominator_in_every_coordinate() {
     let weights = (1..=6).map(Real::from).collect::<Vec<_>>();
@@ -351,6 +402,7 @@ fn weighted_selected_image_preserves_the_shared_denominator_in_every_coordinate(
     }
 }
 
+/// Repeat coincidence, order and bounds queries on shared selections from eight threads.
 #[test]
 fn concurrent_selected_queries_share_successful_evidence() {
     let parameter = root();
@@ -379,6 +431,7 @@ fn concurrent_selected_queries_share_successful_evidence() {
     });
 }
 
+/// Certify the same weighted linear form on a Bézier span and its nonunit NURBS chart.
 #[test]
 fn linear_forms_preserve_selected_roots_weights_and_nonunit_knot_charts() {
     let direction = Vector3::from_xyz(Real::from(2), Real::from(-3), Real::from(5));
@@ -467,10 +520,10 @@ fn linear_forms_preserve_selected_roots_weights_and_nonunit_knot_charts() {
     );
 }
 
+/// Refine a retained linear form’s source coefficient and retry its previously undecided sign.
 #[test]
 fn linear_form_uncertainty_is_strict_and_retries_after_refinement() {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    let delta = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let delta = tiny_positive_difference();
     let selected = Curve3::rational_bezier(
         vec![
             Point3::origin(),

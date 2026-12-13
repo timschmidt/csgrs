@@ -54278,12 +54278,70 @@ Clippy, workspace formatting and the 19 audit-tool tests passed. The file
 inventory has 886 Rust paths without an exact locator. The two partial
 source reviews above carry no whole-file coverage claim.
 
+## HyperBREP spatial inverse witnesses and retained points (12 December 2026)
+
+Reviewed `crates/hyperbrep/src/geometry/point_queries.rs`,
+`crates/hyperbrep/tests/retained_points.rs` and
+`crates/hyperbrep/benches/retained_points.rs` line by line.
+The selected-point projections transport joint coordinates through their
+original curve, plane or tensor source. The line-correspondence tests check
+parameter transport on restricted curves, including reversed traversal,
+distinct planes and a straight support with nonlinear parameterization.
+The retained-point fixtures check equality, strict order, denominator
+correlation, affine replay and concurrent cache use. The source-provenance
+fixture now checks the retained line's two endpoints and selected parameter.
+
+Rechecked the inverse paths in `crates/hyperbrep/src/geometry/location.rs`
+and membership in `crates/hyperbrep/src/geometry/parameter_components.rs`.
+The changes in `crates/hyperbrep/src/geometry.rs` and
+`crates/hyperbrep/src/error.rs` cover the shared comparison and its failure
+categories. These are partial reviews of those two files.
+
+On `6f77810d5`, the midpoint of a unit-weight Bézier from the origin to
+(δ, 0, 1) could not be located when strict comparison could not distinguish
+the positive δ from zero. The z coordinate fixes the parameter at ½. The
+regression in `crates/hyperbrep/tests/retained_parameters.rs` verifies that
+parameter, re-evaluates the image and changes only the omitted coordinate
+to check both exclusion and unresolved incidence. Separate controls check a
+proved constant span and one whose variation is undecided. Candidate roots
+are verified in the same source chart. A failed spatial verification still
+propagates when a planar chart has supplied the complete candidate set.
+
+The NURBS constant-control shortcut had the same early exit across controls.
+In the quadratic fixture the first difference is undecided, but the last
+control has z = 1 and the span has z(t) = t². Its sole visit to z = 1 is
+the final authored knot at 5. The test checks both the knot and its image.
+
+A retained point with x = 1 was previously undecided against the z axis
+because its y residual needed refinement. An independent normal now proves
+exclusion. When x = 0 the regression requires the original y diagnostic.
+Similarly, a unit displacement between native lines excludes a common
+support when their direction comparison is undecided. The companion case
+with zero displacement retains the direction error. The inverse-locus
+membership helper previously accepted a later witness after numeric
+exhaustion. Its regression checks numeric exhaustion, unavailable storage
+and invalid input following an undecided comparison.
+
+On native Linux, 85 tests in ten all-feature HyperBREP integration targets,
+five focused unit tests and six downstream STEP exchange tests passed.
+The retained-point benchmark completed seven checked workloads of 1,000
+iterations each. These runs verify the workload assertions under the test
+profile. The private HTML build and focused Clippy passed with warnings
+denied. Workspace formatting and the 19 audit-tool tests also passed.
+
+Nightly private Rustdoc JSON showed attached prose on all 25 named items
+from the inverse, point-query and parameter-component modules, and all
+eight named items from the retained-point benchmark. The two expanded
+integration harnesses retained documentation on all 43 authored functions
+and registered all 30 tests. The tracked-file inventory now has 883 Rust
+paths without an exact ledger reference. Configuration and repository-wide
+semantic review remain open.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.
-Follow coordinate selection through the varying-control projection used by
-rational Bézier inverse queries and the normal comparisons for retained
-spatial line queries.
+Trace failure propagation through the independent coordinate comparisons and
+optional tensor linear forms used by retained-point coincidence.
 The box and plane report migration above covers the general carrier's report
 validators. Check whether the foreign binding fixtures distinguish a drilled
 cube from an unchanged cube with the same outer bounds and paired edges.

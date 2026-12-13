@@ -1,5 +1,6 @@
 //! Correlated spatial queries retain their original point fields.
 
+use super::super::any_proved;
 use super::*;
 use hypersolve::BivariatePolynomial;
 
@@ -124,17 +125,21 @@ impl GeometricPoint3 {
 }
 
 impl From<&Point3> for GeometricPoint3 {
+    /// Copy the represented Cartesian coordinates into an owned point.
     fn from(point: &Point3) -> Self {
         Self::from_coordinates(point.clone())
     }
 }
 impl From<&GeometricPoint3> for GeometricPoint3 {
+    /// Clone the point while retaining any shared selection and source evidence.
     fn from(point: &GeometricPoint3) -> Self {
         point.clone()
     }
 }
 
 impl Curve3 {
+    /// Check the three line normals on the joint point. Any certified mismatch excludes it.
+    /// On the support, project onto the direction and check the finite parameter domain.
     pub(in crate::geometry) fn selected_line_parameters(
         &self,
         line: &super::super::Line3,
@@ -149,13 +154,12 @@ impl Curve3 {
             Vector3::new([direction[2].clone(), Real::zero(), -&direction[0]]),
             Vector3::new([-&direction[1], direction[0].clone(), Real::zero()]),
         ];
-        for normal in normals {
-            if point
-                .compare_linear_form(&normal, &normal.dot(&Vector3::from(line.start.clone())))?
-                != Ordering::Equal
-            {
-                return Ok(CurveParameterLocation::None);
-            }
+        if any_proved(normals.iter().map(|normal| {
+            point
+                .compare_linear_form(normal, &normal.dot(&Vector3::from(line.start.clone())))
+                .map(|order| !order.is_eq())
+        }))? {
+            return Ok(CurveParameterLocation::None);
         }
         let inverse = (Real::one() / direction.norm_squared()).map_err(GeometryError::Numeric)?;
         let parameter = point.linear_form_parameter(
@@ -185,18 +189,19 @@ impl Curve3 {
         let first_direction = &first.end - &first.start;
         let second_direction = &second.end - &second.start;
         let displacement = &first.start - &second.start;
-        for residual in [
+        let residuals = [
             first_direction.cross(&second_direction).norm_squared(),
             displacement.cross(&second_direction).norm_squared(),
-        ] {
-            match super::super::decided_order(compare_reals(
-                &residual,
+        ];
+        if any_proved(residuals.iter().map(|residual| {
+            super::super::decided_order(compare_reals(
+                residual,
                 &Real::zero(),
                 crate::STRICT_PREDICATES,
-            ))? {
-                Ordering::Equal => {}
-                _ => return Ok(None),
-            }
+            ))
+            .map(|order| !order.is_eq())
+        }))? {
+            return Ok(None);
         }
         // Both nonzero directions were admitted by their constructors.
         let inverse =
@@ -208,10 +213,37 @@ impl Curve3 {
     }
 }
 
+/// Exact support exclusions and parameter transport between native lines.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A unit z displacement excludes a common supporting line even when the tilt is undecided.
+    #[test]
+    fn separate_line_supports_with_unresolved_direction_order() {
+        let tiny: Real = "1e-2000".parse().unwrap();
+        let dy = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+        let target =
+            Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())).unwrap();
+        for z in [0, 1] {
+            let source = Curve3::line(
+                Point3::new(0.into(), 0.into(), z.into()),
+                Point3::new(1.into(), dy.clone(), z.into()),
+            )
+            .unwrap();
+            let map = source.affine_line_parameter_map_to(&target);
+            if z == 0 {
+                assert!(matches!(
+                    map,
+                    Err(GeometryError::PredicateUnresolved { .. })
+                ));
+            } else {
+                assert!(map.unwrap().is_none());
+            }
+        }
+    }
+
+    /// Transport a selected trim through both target orientations and reject distinct supports.
     #[test]
     fn native_line_chart_transport_preserves_selected_restrictions() {
         let half = (Real::one() / Real::from(2)).unwrap();
@@ -335,10 +367,12 @@ impl Curve3 {
     }
 }
 
+/// Parameter correspondences between restricted planar and tensor images.
 #[cfg(test)]
 mod image_map_tests {
     use super::*;
 
+    /// Check affine parameter identity across different planes and reject quadratic traversal.
     #[test]
     fn intersecting_plane_line_images_prove_the_full_parameter_law() {
         let half = (Real::one() / Real::from(2)).unwrap();
@@ -412,6 +446,7 @@ mod image_map_tests {
         );
     }
 
+    /// Check reversed and restricted image charts and reject a changed selected-point frame.
     #[test]
     fn selected_image_maps_transport_reversal_restriction_and_frame_evidence() {
         let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(

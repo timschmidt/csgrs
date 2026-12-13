@@ -1,3 +1,5 @@
+//! Timed spatial point queries with exact checks inside each measured iteration.
+
 use std::cmp::Ordering;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -6,8 +8,10 @@ use hyperbrep::{
     Axis, Curve3, CurveParameterLocation, GeometricPoint3, Matrix4, Parameter, Point3, Real,
 };
 
+/// Number of checked queries in each reported workload.
 const ITERATIONS: usize = 1000;
 
+/// Time a fixed batch and sum the per-query counts consumed by the optimizer barrier.
 fn measure(mut operation: impl FnMut() -> usize) -> (Duration, usize) {
     let mut checksum = 0;
     let start = Instant::now();
@@ -17,10 +21,12 @@ fn measure(mut operation: impl FnMut() -> usize) -> (Duration, usize) {
     (start.elapsed(), checksum)
 }
 
+/// Build an exact integer-coordinate point for line endpoints and comparison bounds.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Bernstein controls of 32t⁵ − 2t − 1 on the x axis, with unit-chart root between ½ and ¾.
 fn controls() -> Vec<Point3> {
     [-5, -7, -9, -11, -13, 145]
         .map(|n| {
@@ -33,6 +39,7 @@ fn controls() -> Vec<Point3> {
         .to_vec()
 }
 
+/// Require one preimage of the origin in the supplied curve’s chart with a retained root selector.
 fn root(curve: &Curve3) -> Parameter {
     let CurveParameterLocation::Parameters(mut parameters) =
         curve.parameters_of(Point3::origin()).unwrap()
@@ -45,6 +52,7 @@ fn root(curve: &Curve3) -> Parameter {
     parameter
 }
 
+/// Use weights 1 through 6 to give the selected quintic root the spatial image (0, 1, 3).
 fn weighted_curve() -> Curve3 {
     let weights = (1..=6).map(Real::from).collect::<Vec<_>>();
     let controls = controls()
@@ -58,6 +66,7 @@ fn weighted_curve() -> Curve3 {
     Curve3::rational_bezier(controls, weights).unwrap()
 }
 
+/// Report elapsed time and checked counts for represented and selected points, cache reuse and affine replay.
 fn main() {
     let root_curve = Curve3::rational_bezier(controls(), vec![Real::one(); 6]).unwrap();
     let parameter = root(&root_curve);

@@ -1,12 +1,14 @@
 //! Exact inverse queries on spatial curves, including selected roots.
 
 use super::{
-    Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3, RationalBezier3,
+    Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3, RationalBezier3, any_proved,
     certified_atan2, control_coordinate, decided_order, decompose_nurbs_into_bezier_segments,
-    ellipse_arc_parameters_at_angle, points_equal, surface_projection_varies,
+    ellipse_arc_parameters_at_angle, points_equal,
 };
 use crate::{GeometricPoint3, GeometryError, GeometryResult, Parameter, Point3, Real, Vector3};
-use hypercurve::{Curve2, CurvePointLocations2, Point2 as CurvePoint2, RationalBezier2};
+use hypercurve::{
+    Curve2, CurveLocation2, CurvePointLocations2, Point2 as CurvePoint2, RationalBezier2,
+};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 use std::cmp::Ordering;
 
@@ -70,20 +72,50 @@ pub(super) fn locate_rational_bezier_parameters(
     rational: &RationalBezier3,
     point: &GeometricPoint3,
 ) -> GeometryResult<CurveParameterLocation> {
-    let mut projection = None;
+    let mut unresolved = None;
     for axes in [(0, 1), (0, 2), (1, 2)] {
-        if surface_projection_varies(&rational.control_points, axes)? {
-            projection = Some(axes);
-            break;
+        match projected_bezier_locations(rational, point, axes) {
+            Ok(Some(locations)) => {
+                return verify_bezier_locations(curve, rational, point, axes, locations);
+            }
+            Ok(None) => {}
+            Err(error) if error.allows_alternative_proof() => {
+                unresolved.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
         }
     }
-    let Some((first_axis, second_axis)) = projection else {
-        return if point.coincides_with(&rational.control_points[0].clone().into())? {
-            Ok(CurveParameterLocation::EntireDomain)
-        } else {
-            Ok(CurveParameterLocation::None)
-        };
-    };
+    if let Some(error) = unresolved {
+        return Err(error);
+    }
+    if point.coincides_with(&rational.control_points[0].clone().into())? {
+        Ok(CurveParameterLocation::EntireDomain)
+    } else {
+        Ok(CurveParameterLocation::None)
+    }
+}
+
+/// A constant projection supplies no chart. For a varying projection return its
+/// complete list of visits, including an empty list when it excludes the point.
+fn projected_bezier_locations(
+    rational: &RationalBezier3,
+    point: &GeometricPoint3,
+    (first_axis, second_axis): (usize, usize),
+) -> GeometryResult<Option<Vec<CurveLocation2>>> {
+    let first = &rational.control_points[0];
+    let varies = any_proved(rational.control_points[1..].iter().flat_map(|control| {
+        [first_axis, second_axis].into_iter().map(move |axis| {
+            decided_order(compare_reals(
+                control_coordinate(control, axis),
+                control_coordinate(first, axis),
+                crate::STRICT_PREDICATES,
+            ))
+            .map(|order| !order.is_eq())
+        })
+    }))?;
+    if !varies {
+        return Ok(None);
+    }
     let projected = project_bezier(rational, (first_axis, second_axis))?;
     let query = if let Some(coordinates) = point.try_coordinates() {
         CurvePoint2::new(
@@ -96,76 +128,86 @@ pub(super) fn locate_rational_bezier_parameters(
         point.projected_to_plane_frame(&Point3::origin(), &axes[first_axis], &axes[second_axis])?
     };
     match projected.point_locations(&query)? {
+        CurvePointLocations2::Locations(locations) => Ok(Some(locations)),
         CurvePointLocations2::EntireCurve | CurvePointLocations2::Components(_) => {
             Err(GeometryError::UnsupportedParameterLocation)
         }
-        CurvePointLocations2::Locations(locations) => {
-            let mut parameters = Vec::new();
-            let mut remaining_projection = None;
-            let remaining_axis = 3 - first_axis - second_axis;
-            for location in locations {
-                // One unit-chart span: local and authored parameters agree.
-                let parameter = location.local_parameter();
-                let incident = if point.try_coordinates().is_none() {
-                    let selected = Parameter::from_curve(parameter)?;
-                    // A complete planar inverse only proposes spatial candidates.
-                    // The original three-coordinate image validates each one.
-                    curve.point_at(&selected)?.coincides_with(point)?
-                } else if let Some(value) = parameter.scalar() {
-                    // Preserve the represented-value path without constructing
-                    // another projected carrier or a selected point image.
-                    points_equal(
-                        &curve.evaluate_real(value)?,
-                        point.try_coordinates().expect("represented branch"),
-                    )?
-                } else if let Some(constant) = &rational.constant_coordinates[remaining_axis] {
-                    decided_order(compare_reals(
-                        constant,
-                        control_coordinate(
-                            point.try_coordinates().expect("represented branch"),
-                            remaining_axis,
-                        ),
-                        crate::STRICT_PREDICATES,
-                    ))? == Ordering::Equal
-                } else {
-                    // Replay the missing coordinate at the SAME selected root.
-                    // Independent projection roots need not describe one 3D point.
-                    if remaining_projection.is_none() {
-                        remaining_projection =
-                            Some(project_bezier(rational, (first_axis, remaining_axis))?);
-                    }
-                    let query = CurvePoint2::new(
-                        control_coordinate(
-                            point.try_coordinates().expect("represented branch"),
-                            first_axis,
-                        )
-                        .clone(),
-                        control_coordinate(
-                            point.try_coordinates().expect("represented branch"),
-                            remaining_axis,
-                        )
-                        .clone(),
-                    );
-                    remaining_projection
-                        .as_ref()
-                        .expect("projection initialized above")
-                        .point_at(parameter)?
-                        .coincides_with(&query.into())?
-                };
-                if incident {
-                    parameters.push(if let Some(native) = parameter.as_bezier_parameter() {
-                        Parameter::from_bezier(native.clone())
-                    } else {
-                        Parameter::from_curve(parameter)?
-                    });
-                }
+    }
+}
+
+/// Certify the spatial image at each projected parameter, retaining the same
+/// root selector for the omitted coordinate and the returned parameter.
+fn verify_bezier_locations(
+    curve: &Curve3,
+    rational: &RationalBezier3,
+    point: &GeometricPoint3,
+    (first_axis, second_axis): (usize, usize),
+    locations: Vec<CurveLocation2>,
+) -> GeometryResult<CurveParameterLocation> {
+    let mut parameters = Vec::new();
+    let mut remaining_projection = None;
+    let remaining_axis = 3 - first_axis - second_axis;
+    for location in locations {
+        // One unit-chart span: local and authored parameters agree.
+        let parameter = location.local_parameter();
+        let incident = if point.try_coordinates().is_none() {
+            let selected = Parameter::from_curve(parameter)?;
+            // A complete planar inverse only proposes spatial candidates.
+            // The original three-coordinate image validates each one.
+            curve.point_at(&selected)?.coincides_with(point)?
+        } else if let Some(value) = parameter.scalar() {
+            // Preserve the represented-value path without constructing
+            // another projected carrier or a selected point image.
+            points_equal(
+                &curve.evaluate_real(value)?,
+                point.try_coordinates().expect("represented branch"),
+            )?
+        } else if let Some(constant) = &rational.constant_coordinates[remaining_axis] {
+            decided_order(compare_reals(
+                constant,
+                control_coordinate(
+                    point.try_coordinates().expect("represented branch"),
+                    remaining_axis,
+                ),
+                crate::STRICT_PREDICATES,
+            ))? == Ordering::Equal
+        } else {
+            // Replay the missing coordinate at the SAME selected root.
+            // Independent projection roots need not describe one 3D point.
+            if remaining_projection.is_none() {
+                remaining_projection =
+                    Some(project_bezier(rational, (first_axis, remaining_axis))?);
             }
-            if parameters.is_empty() {
-                Ok(CurveParameterLocation::None)
+            let query = CurvePoint2::new(
+                control_coordinate(
+                    point.try_coordinates().expect("represented branch"),
+                    first_axis,
+                )
+                .clone(),
+                control_coordinate(
+                    point.try_coordinates().expect("represented branch"),
+                    remaining_axis,
+                )
+                .clone(),
+            );
+            remaining_projection
+                .as_ref()
+                .expect("projection initialized above")
+                .point_at(parameter)?
+                .coincides_with(&query.into())?
+        };
+        if incident {
+            parameters.push(if let Some(native) = parameter.as_bezier_parameter() {
+                Parameter::from_bezier(native.clone())
             } else {
-                Ok(CurveParameterLocation::Parameters(parameters))
-            }
+                Parameter::from_curve(parameter)?
+            });
         }
+    }
+    if parameters.is_empty() {
+        Ok(CurveParameterLocation::None)
+    } else {
+        Ok(CurveParameterLocation::Parameters(parameters))
     }
 }
 
@@ -193,14 +235,13 @@ pub(super) fn locate_nurbs_parameters(
     nurbs: &NurbsCurve3,
     point: &GeometricPoint3,
 ) -> GeometryResult<CurveParameterLocation> {
-    let mut all_controls_equal = true;
-    for control in &nurbs.control_points[1..] {
-        if !points_equal(control, &nurbs.control_points[0])? {
-            all_controls_equal = false;
-            break;
-        }
-    }
-    if all_controls_equal {
+    let first = &nurbs.control_points[0];
+    let varies = any_proved(
+        nurbs.control_points[1..]
+            .iter()
+            .map(|control| points_equal(control, first).map(|equal| !equal)),
+    )?;
+    if !varies {
         return if point.coincides_with(&nurbs.control_points[0].clone().into())? {
             Ok(CurveParameterLocation::EntireDomain)
         } else {

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP spatial inverse comparisons (2026-12-12)
+
+Retry previously undecided native Bézier point queries when another coordinate
+plane can establish the complete preimage. A candidate from that plane must
+still pass the spatial incidence check at the same parameter. For a native
+NURBS, any certified control difference allows the inverse to proceed to
+its Bézier spans.
+
+Queries on native lines can now exclude a retained point using a second
+normal residual, or exclude an affine correspondence using the displacement
+between supports when their direction comparison is undecided.
+Inverse-locus membership now propagates an invalid comparison or resource
+failure even when a later candidate could match.
+
 ## HyperBREP line and conic inverse parameters (2026-12-12)
 
 `Curve3::parameters_of` now preserves small exact displacements in circle
