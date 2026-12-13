@@ -2167,37 +2167,7 @@ impl PcbLayout {
                 .is_none_or(is_non_negative)
                 && (zone.islands.remove_unconnected || zone.islands.minimum_area.is_none());
             let stitching_valid = zone.stitching.as_ref().is_none_or(|stitching| {
-                let required_pitch = stitching.land_diameter.clone()
-                    + stitching.edge_clearance.clone()
-                    + stitching.edge_clearance.clone();
-                is_strictly_positive(&stitching.pitch)
-                    && is_non_negative(&stitching.edge_clearance)
-                    && is_strictly_positive(&stitching.land_diameter)
-                    && is_strictly_positive(&stitching.drill_diameter)
-                    && matches!(
-                        stitching
-                            .drill_diameter
-                            .predicate_cmp(&stitching.land_diameter),
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    )
-                    && matches!(
-                        stitching.pitch.predicate_cmp(&required_pitch),
-                        Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
-                    )
-                    && stitching.start_layer <= zone.layer
-                    && zone.layer <= stitching.end_layer
-                    && stitching.start_layer < stitching.end_layer
-                    && routing_layers.contains(&stitching.start_layer)
-                    && routing_layers.contains(&stitching.end_layer)
-                    && stitching.maximum_vias != 0
-                    && [&stitching.mask.front, &stitching.mask.back]
-                        .into_iter()
-                        .all(|mask| match mask {
-                            ViaMaskDisposition::Open { margin } => is_strictly_positive(
-                                &(stitching.land_diameter.clone() + margin + margin),
-                            ),
-                            ViaMaskDisposition::Unspecified | ViaMaskDisposition::Tented => true,
-                        })
+                stitching.admits(zone.layer, |layer| routing_layers.contains(&layer)) == Some(true)
             });
             if !is_non_negative(&zone.clearance)
                 || !fill_valid

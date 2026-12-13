@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Zone stitching admission and failure reports (2026-12-13)
+
+Use `ZoneStitchingEvidence::is_complete()` to check a zone and
+`ZoneStitchingReport::is_complete()` to check the whole realization.
+A malformed zone, missing copper layer, invalid or undecided policy, or
+failed board construction can stop a grid before it examines any centers.
+The optional `stop` field records that condition or an undecided grid extent.
+Current rejection counts refer to centers actually examined. Existing serialized
+evidence without the field remains readable. Add `stop: None` to existing
+Rust literals that describe a grid which started successfully.
+
+Inspect `first_board_failure` on the live report for the original construction
+cause or the first failed board query. Candidate diagnostics identify the
+zone, row and column. A partial report can contain accepted vias. The grid's
+maximum-via count bounds accepted output.
+
+For segment and rectangular board-clearance queries, inspect the returned
+`Classification::Uncertain(reason)`. An incomplete intersection report now
+supplies the first span-pair reason. Errors raised while constructing the
+report still carry the original curve error.
+
 ## Board boundary queries and construction receipts (2026-12-13)
 
 Use `BoardOutline::boundary_geometry_outcome` when the caller needs the

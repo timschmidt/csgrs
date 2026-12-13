@@ -659,18 +659,37 @@ impl CurveIntersectionCandidates2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveIntersectionPairBlockerKind2 {
     /// A required predicate remained undecided under the active policy.
-    Uncertain(UncertaintyReason),
+    Uncertain(
+        /// Decision, capability or resource that stopped this pair.
+        UncertaintyReason,
+    ),
     /// Candidate replay retained some contacts but not a complete pairing.
     IncompleteReplay,
     /// Elimination found a shared algebraic component requiring overlap ownership.
     SharedComponent,
 }
 
+impl CurveIntersectionPairBlockerKind2 {
+    /// Project a span-pair failure into a classification that cannot carry the
+    /// full pair evidence. An unresolved shared component requires boundary
+    /// ownership, while incomplete candidate replay requires a predicate decision.
+    pub const fn uncertainty_reason(&self) -> UncertaintyReason {
+        match self {
+            Self::Uncertain(reason) => *reason,
+            Self::IncompleteReplay => UncertaintyReason::Predicate,
+            Self::SharedComponent => UncertaintyReason::Boundary,
+        }
+    }
+}
+
 /// Blocker for one pair of promoted spans.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveIntersectionPairBlocker2 {
+    /// Span in the first operand that contributed the incomplete pair.
     first_span_index: usize,
+    /// Corresponding span in the second operand.
     second_span_index: usize,
+    /// Retained reason the pair could not publish complete evidence.
     kind: CurveIntersectionPairBlockerKind2,
 }
 
@@ -2910,11 +2929,7 @@ impl CurveIntersectionContext {
     fn build_topology(&self) -> ExactCurveResult<CurveIntersectionTopology2> {
         let result = self.result()?;
         if let Some(blocker) = result.blockers().first() {
-            let reason = match blocker.kind() {
-                CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-                CurveIntersectionPairBlockerKind2::IncompleteReplay => UncertaintyReason::Predicate,
-                CurveIntersectionPairBlockerKind2::SharedComponent => UncertaintyReason::Boundary,
-            };
+            let reason = blocker.kind().uncertainty_reason();
             return Err(ExactCurveError::blocked(
                 CurveOperation2::Arrangement,
                 self.data.first.family(),

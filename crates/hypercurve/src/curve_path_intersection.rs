@@ -6,9 +6,9 @@ use crate::curve_intersection::{CurveIntersectionContext, split_curve};
 use crate::policy::resolve_certified_operation;
 use crate::{
     Classification, Curve2, CurveContext, CurveIntersectionContact2, CurveIntersectionOverlap2,
-    CurveIntersectionPairBlocker2, CurveIntersectionPairBlockerKind2,
-    CurveIntersectionParameterComponent2, CurveOperation2, CurveOutcome, CurveParameter2,
-    CurvePath2, ExactCurveError, ExactCurveResult, UncertaintyReason,
+    CurveIntersectionPairBlocker2, CurveIntersectionParameterComponent2, CurveOperation2,
+    CurveOutcome, CurveParameter2, CurvePath2, ExactCurveError, ExactCurveResult,
+    UncertaintyReason,
 };
 
 /// One path-pair contact with authored curve and span indices.
@@ -382,11 +382,7 @@ impl<'a> CurvePathIntersectionContext<'a> {
     fn build_topology(&self) -> ExactCurveResult<CurvePathIntersectionTopology2> {
         let result = self.build_evidence()?;
         if let Some(blocker) = result.blockers().first() {
-            let reason = match blocker.blocker().kind() {
-                CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-                CurveIntersectionPairBlockerKind2::IncompleteReplay => UncertaintyReason::Predicate,
-                CurveIntersectionPairBlockerKind2::SharedComponent => UncertaintyReason::Boundary,
-            };
+            let reason = blocker.blocker().kind().uncertainty_reason();
             return Err(ExactCurveError::blocked(
                 CurveOperation2::Arrangement,
                 self.first.curves()[blocker.first_curve_index].family(),

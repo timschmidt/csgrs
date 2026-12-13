@@ -2560,15 +2560,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     },
                 );
                 let reason = match blocker {
-                    RegionPairBlocker::Common(blocker) => match blocker.kind() {
-                        crate::CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-                        crate::CurveIntersectionPairBlockerKind2::IncompleteReplay => {
-                            UncertaintyReason::Predicate
-                        }
-                        crate::CurveIntersectionPairBlockerKind2::SharedComponent => {
-                            UncertaintyReason::Boundary
-                        }
-                    },
+                    RegionPairBlocker::Common(blocker) => blocker.kind().uncertainty_reason(),
                     RegionPairBlocker::Uncertain(reason) => *reason,
                     RegionPairBlocker::IncompleteReplay => UncertaintyReason::Predicate,
                     RegionPairBlocker::PointImageParameterComponent => UncertaintyReason::Boundary,

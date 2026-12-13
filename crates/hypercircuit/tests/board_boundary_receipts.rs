@@ -2,6 +2,10 @@
 
 #![cfg(feature = "layout")]
 
+#[path = "support/symbolic.rs"]
+mod symbolic;
+use symbolic::symbolic_zero;
+
 use hypercircuit::{
     BoardBoundaryGeometry, BoardBoundaryGeometryError, BoardContour, BoardOutline, Real,
 };
@@ -22,15 +26,6 @@ fn board() -> BoardBoundaryGeometry {
         .unwrap()
         .boundary_geometry(PredicatePolicy::STRICT)
         .unwrap()
-}
-
-/// An identity from the sine addition formula whose two sides are structurally distinct.
-fn symbolic_zero() -> Real {
-    // Independently zero by the sine addition formula, but undecided by the
-    // current strict predicate kernel. This is a real terminal-consumption gate.
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
 }
 
 /// Exercise five queries at an unresolved boundary under strict, approximate, then strict policies.

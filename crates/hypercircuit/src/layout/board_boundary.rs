@@ -539,8 +539,10 @@ impl BoardBoundaryGeometry {
                         source: error,
                     }
                 })?;
-                if !result.is_complete() {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                if let Some(blocker) = result.blockers().first() {
+                    return Ok(Classification::Uncertain(
+                        blocker.blocker().kind().uncertainty_reason(),
+                    ));
                 }
                 if !result.is_disjoint() {
                     return Ok(Classification::Decided(false));
@@ -612,9 +614,9 @@ impl BoardBoundaryGeometry {
                     source: error,
                 }
             })?;
-            if !result.is_complete() {
+            if let Some(blocker) = result.blockers().first() {
                 return Ok(Some(Classification::Uncertain(
-                    UncertaintyReason::Predicate,
+                    blocker.blocker().kind().uncertainty_reason(),
                 )));
             }
             if !result.is_disjoint() {
@@ -710,8 +712,10 @@ impl BoardBoundaryGeometry {
                         source: error,
                     }
                 })?;
-                if !result.is_complete() {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                if let Some(blocker) = result.blockers().first() {
+                    return Ok(Classification::Uncertain(
+                        blocker.blocker().kind().uncertainty_reason(),
+                    ));
                 }
                 if !result.is_disjoint() {
                     return Ok(Classification::Decided(false));

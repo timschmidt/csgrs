@@ -55536,10 +55536,65 @@ functions and registered 13 and five tests respectively. The tracked-file invent
 completed with 768 of 3,184 Rust sources still lacking an exact ledger path.
 A path mention can record a targeted review as well as a whole-file audit.
 
+## Path-pair blockers and copper-zone stitching (2026-12-13)
+
+Reviewed `crates/hypercircuit/src/stitching.rs`,
+`crates/hypercircuit/tests/stitching.rs` and the shared test fixture in
+`crates/hypercircuit/tests/support/symbolic.rs` in full. The grid traverses
+each admitted zone in row-major order. This review covers explicit failure
+(P6), typed uncertainty (P14) and resource denial and retry (P20).
+The center must lie strictly inside
+the even-odd zone, and its land radius plus edge clearance must fit against
+each zone edge, the substrate and applicable keepouts. The via collision
+check uses both land radii and the edge clearance. Exact equality suffices
+for these squared-distance clearance tests. Generated IDs use the zone, row
+and column. The output cap counts accepted vias. It places no independent
+bound on rejected candidates.
+
+Two public witnesses failed on `2e507efdf`. Direct realization accepted a via
+at zero pitch despite layout validation rejecting the policy. A one-via cap
+kept the regression finite. A malformed cutout with a grid too small to
+visit its first point reported complete. Layout validation and realization
+now share the same policy predicate order. A zone setup failure has an
+explicit stop, and candidate-level board failures retain the first location
+and original reason on the live report. A third regression found an
+indeterminate rejection with zero examined candidates. An undecided vertex
+extremum or last row/column comparison now stops the grid separately.
+The seven-via release fixture covers routing, PCB preview, native interchange, KiCad, LCEDA, materialization,
+DRC handoff and fabrication. The optional stop field permits replay of
+historical aggregate evidence.
+
+The targeted review of `crates/hypercircuit/src/layout/board_boundary.rs`
+found three queries discarding the first retained span-pair reason. The
+classification projection in `crates/hypercurve/src/curve_intersection.rs`
+now supplies the same interpretation to board queries, curve and path
+topology, region admission, trimming and Boolean consumers. Hard errors from
+path preparation take a separate route. The public resource tests in
+`crates/hypercurve/tests/work_budget.rs` exercise both the reason projection
+and promotion denial on a pair of rational cubic paths. The pair evidence
+reader promotes resource failures to a hard error before publishing the
+report. Under both policies the larger-budget path retry found all three
+crossings. The reason-projection test covers each blocker kind individually.
+
+The combined `drc,lceda` Hypercircuit run passed 108 tests across the library,
+board receipts, curved outlines, layout, routing corpus, stitching and release
+workflow. Layout-only passed 32 tests. Hypercurve passed 11 work-budget tests
+and eight focused path, Boolean, region and trim tests. Workspace formatting
+and focused Clippy for both crates passed with warnings denied. Private HTML built for
+both crates with warnings denied. Private Rustdoc JSON attributed 85 named
+items to the stitching module. All 59 authored items had attached prose. The
+26 members without directly attached prose were derived trait members.
+The stitching harness source documented all 11 authored functions, and the
+combined-feature test executable registered all nine tests. The inventory
+found 766 of 3,185 tracked Rust sources without an exact ledger path.
+
 ## Next work
 
-Trace the first pair-specific blocker in incomplete board path intersections
-and the handling of query failures by stitching and placement constraints.
+Follow stitching and grid-bound uncertainty through serialized release
+evidence and the remaining placement and routing constraint consumers. The live
+report retains the first board diagnostic. Aggregate evidence records setup
+status and counts. Check cancellation and work limits across rejected grid
+sites and scalar-distance failures in the polygon helpers.
 Check native clearance against the regularized material boundary when authored
 contours overlap. Compare tangency at inset boundaries across native and
 other curve families.

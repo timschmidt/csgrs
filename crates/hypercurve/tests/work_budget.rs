@@ -410,3 +410,73 @@ fn retained_projective_denominator_preserves_enclosing_denial() {
         assert_eq!(retry.result.unwrap().certified().unwrap().unwrap(), root);
     }
 }
+
+/// The classification projection must preserve each explicit reason, including resource failures.
+/// Shared-component ownership and incomplete candidate replay have different downstream meanings.
+#[test]
+fn span_pair_blocker_projection_preserves_the_reason() {
+    use hypercurve::CurveIntersectionPairBlockerKind2 as Kind;
+    for reason in [
+        UncertaintyReason::RealSign,
+        UncertaintyReason::Ordering,
+        UncertaintyReason::Boundary,
+        UncertaintyReason::Predicate,
+        UncertaintyReason::Unsupported,
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        assert_eq!(Kind::Uncertain(reason).uncertainty_reason(), reason);
+    }
+    assert_eq!(
+        Kind::IncompleteReplay.uncertainty_reason(),
+        UncertaintyReason::Predicate
+    );
+    assert_eq!(
+        Kind::SharedComponent.uncertainty_reason(),
+        UncertaintyReason::Boundary
+    );
+}
+
+/// Path preparation must propagate a denied rational pair's original families and reason;
+/// the same paths must expose all three crossings once promotion is allowed.
+#[test]
+fn path_intersection_preserves_denied_pair_and_recovers_all_crossings() {
+    let (left, right) = crossing_rational_cubics();
+    let families = (left.family(), right.family());
+    let left = hypercurve::CurvePath2::try_new(vec![left]).unwrap();
+    let right = hypercurve::CurvePath2::try_new(vec![right]).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let denied = evaluate_with_budget(
+            policy,
+            WorkBudget {
+                refinements: 4096,
+                promotions: 0,
+            },
+            || {
+                let error = left.intersect_path(&right).unwrap_err();
+                assert!(matches!(error, ExactCurveError::Blocked(blocker)
+                if blocker.reason() == UncertaintyReason::BudgetExhausted
+                && blocker.family() == Some(families.0)
+                && blocker.counterpart_family() == Some(families.1)
+                && blocker.operation() == hypercurve::CurveOperation2::Intersection));
+            },
+        );
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = evaluate_with_budget(
+            policy,
+            WorkBudget {
+                refinements: 4096,
+                promotions: 128,
+            },
+            || left.intersect_path(&right),
+        );
+        let report = retry.result.unwrap().certified().unwrap().unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.contacts().len(), 3);
+        assert!(!report.is_disjoint());
+        assert!(report.overlaps().is_empty());
+    }
+}

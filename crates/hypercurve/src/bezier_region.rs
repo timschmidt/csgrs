@@ -86,12 +86,12 @@ use crate::{
     BezierParameterRange2, BezierSplitFragment2, BezierSubcurve2, BooleanOp, CircularArc2,
     Classification, Contour2, ContourPointLocation, CubicBezier2, Curve2, CurveCertainty,
     CurveContext, CurveCornerMode2, CurveCornerSolutions2, CurveError, CurveFamily2, CurveFillet2,
-    CurveGeometry2, CurveIntersectionPairBlockerKind2, CurveOperation2, CurveOutcome,
-    CurveParameter2, CurveParameterRange2, CurveParameterSide2, CurvePath2,
-    CurvePathIntersectionContact2, CurvePoint2, CurveResult, ExactCurveError, ExactCurveResult,
-    FillRule, LineSeg2, OffsetCap, OffsetCornerStyle2, Point2, QuadraticBezier2, RationalBezier2,
-    RationalBezierAlgebraicPointImage2, RationalBezierPointIncidence2, RationalQuadraticBezier2,
-    RegionPointLocation, Segment2, UncertaintyReason,
+    CurveGeometry2, CurveOperation2, CurveOutcome, CurveParameter2, CurveParameterRange2,
+    CurveParameterSide2, CurvePath2, CurvePathIntersectionContact2, CurvePoint2, CurveResult,
+    ExactCurveError, ExactCurveResult, FillRule, LineSeg2, OffsetCap, OffsetCornerStyle2, Point2,
+    QuadraticBezier2, RationalBezier2, RationalBezierAlgebraicPointImage2,
+    RationalBezierPointIncidence2, RationalQuadraticBezier2, RegionPointLocation, Segment2,
+    UncertaintyReason,
 };
 
 /// A closed native Bezier/conic boundary loop.
@@ -3344,15 +3344,7 @@ impl CurveRegion2 {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
                 if let Some(blocker) = intersections.blockers().first() {
-                    let reason = match blocker.blocker().kind() {
-                        CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-                        CurveIntersectionPairBlockerKind2::IncompleteReplay => {
-                            UncertaintyReason::Predicate
-                        }
-                        CurveIntersectionPairBlockerKind2::SharedComponent => {
-                            UncertaintyReason::Boundary
-                        }
-                    };
+                    let reason = blocker.blocker().kind().uncertainty_reason();
                     return Ok(Classification::Uncertain(reason));
                 }
             }
@@ -6130,11 +6122,7 @@ fn represented_boundary_loop_is_simple(
         .iter()
         .find(|blocker| blocker.first_curve_index() < blocker.second_curve_index())
     {
-        let reason = match blocker.blocker().kind() {
-            CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-            CurveIntersectionPairBlockerKind2::IncompleteReplay => UncertaintyReason::Predicate,
-            CurveIntersectionPairBlockerKind2::SharedComponent => UncertaintyReason::Boundary,
-        };
+        let reason = blocker.blocker().kind().uncertainty_reason();
         return Ok(Classification::Uncertain(reason));
     }
     if evidence

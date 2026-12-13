@@ -399,10 +399,7 @@ impl PcbLayout {
                     zone: evidence.zone.clone(),
                     generated_vias: evidence.accepted,
                 });
-            if evidence.truncated
-                || evidence.rejected.indeterminate != 0
-                || evidence.rejected.id_collision != 0
-            {
+            if !evidence.is_complete() {
                 emitter
                     .omissions
                     .push(KiCadExportOmission::ZoneStitchingIncomplete {

@@ -429,7 +429,10 @@ pub use simulation::{
     TransientStepReport,
 };
 #[cfg(feature = "layout")]
-pub use stitching::{ZoneStitchingEvidence, ZoneStitchingRejectionCounts, ZoneStitchingReport};
+pub use stitching::{
+    ZoneStitchingBoardFailure, ZoneStitchingEvidence, ZoneStitchingRejectionCounts,
+    ZoneStitchingReport, ZoneStitchingStop,
+};
 #[cfg(feature = "layout")]
 pub use test_intent::{
     BoundaryScanChain, DesignForTestIntent, FixtureConstraint, PowerDomainTestIntent,

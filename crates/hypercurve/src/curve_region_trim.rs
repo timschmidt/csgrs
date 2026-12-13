@@ -2,10 +2,10 @@
 
 use crate::policy::resolve_certified_operation;
 use crate::{
-    Classification, Curve2, CurveContext, CurveIntersectionPairBlockerKind2, CurveLocation2,
-    CurveOperation2, CurveOutcome, CurveParameter2, CurveParameterRange2, CurvePath2, CurvePoint2,
-    CurveRegion2, CurveRegionCarrier2, CurveResult, CurveSpanRange2, ExactCurveError,
-    ExactCurveResult, Real, RegionPointLocation, UncertaintyReason,
+    Classification, Curve2, CurveContext, CurveLocation2, CurveOperation2, CurveOutcome,
+    CurveParameter2, CurveParameterRange2, CurvePath2, CurvePoint2, CurveRegion2,
+    CurveRegionCarrier2, CurveResult, CurveSpanRange2, ExactCurveError, ExactCurveResult, Real,
+    RegionPointLocation, UncertaintyReason,
 };
 
 /// Which authored region boundary owns one exact trim contact.
@@ -399,15 +399,7 @@ impl<'a> PreparedTrimSource<'a> {
         let result = context.build_intersection_evidence()?;
         if let Some(blocker) = result.blockers().first() {
             let reason = if let Some(blocker) = blocker.pair_blocker() {
-                match blocker.kind() {
-                    CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
-                    CurveIntersectionPairBlockerKind2::IncompleteReplay => {
-                        UncertaintyReason::Predicate
-                    }
-                    CurveIntersectionPairBlockerKind2::SharedComponent => {
-                        UncertaintyReason::Boundary
-                    }
-                }
+                blocker.kind().uncertainty_reason()
             } else if let Some(reason) = blocker.uncertainty_reason() {
                 reason
             } else if blocker.is_point_image_parameter_component() {
