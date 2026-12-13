@@ -3,6 +3,7 @@
 mod fixture;
 use hyperbrep::*;
 
+/// Check face and edge counts, native replay and warm classification under five angular partitions and three period lifts.
 #[test]
 fn full_period_seam_and_unequal_side_partitions_survive_replay() {
     for rectangles in [
@@ -24,6 +25,7 @@ fn full_period_seam_and_unequal_side_partitions_survive_replay() {
     }
 }
 
+/// Verify radius-two solid measurements and locations after three mixed angular and axial tilings.
 #[test]
 fn axial_t_junctions_and_repeated_seams_cover_exactly_once() {
     for rectangles in [
@@ -37,6 +39,7 @@ fn axial_t_junctions_and_repeated_seams_cover_exactly_once() {
     }
 }
 
+/// Split the shared seam, reflect and replay the solid, then compare the original cylinder with the canonical Boolean operand.
 #[test]
 fn seam_subdivision_reflection_and_boolean_reuse_the_certificate() {
     let model = fixture::build(&[[0, 4, 0, 1]], 1, 0).unwrap();
@@ -67,6 +70,7 @@ fn seam_subdivision_reflection_and_boolean_reuse_the_certificate() {
     assert_eq!(boolean::difference(&a, &b).unwrap().bodies().count(), 0);
 }
 
+/// Reject missing and multiply covered side cells and each independently reversed archived face.
 #[test]
 fn invalid_side_coverage_and_archived_orientation_are_rejected() {
     for rectangles in [

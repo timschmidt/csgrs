@@ -5,23 +5,32 @@ use hyperbrep::*;
 use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as CurvePoint};
 use std::collections::BTreeMap;
 
+/// Construction state for quarter turns on a radius-two cylinder of height four.
 struct Grid {
+    /// Stages the shared geometry and oriented uses before validation.
     builder: ModelBuilder,
+    /// One vertex per angular residue and height level.
     vertices: BTreeMap<(usize, usize), VertexKey>,
+    /// Edge keys distinguish quarter arcs from axial lines at each grid location.
     edges: BTreeMap<(bool, usize, usize), EdgeKey>,
+    /// Positive number of equal axial intervals from the bottom to the top cap.
     levels: usize,
 }
 impl Grid {
+    /// Unwrapped angle of a quarter-turn grid index, including the terminal seam.
     fn angle(u: usize) -> Real {
-        (Real::pi() * Real::from(u as i32) / Real::from(2)).unwrap()
+        (Real::pi() * Real::from(u as u128) / Real::from(2)).unwrap()
     }
+    /// Map an index from zero through the positive level count into the exact height interval `[0, 4]`.
     fn height(&self, v: usize) -> Real {
-        (Real::from(4 * v as i32) / Real::from(self.levels as i32)).unwrap()
+        (Real::from(4) * Real::from(v as u128) / Real::from(self.levels as u128)).unwrap()
     }
+    /// Evaluate a cardinal point at the chosen axial level, wrapping only the angular index.
     fn point(&self, u: usize, v: usize) -> Point3 {
         let (x, y) = [(2, 0), (0, 2), (-2, 0), (0, -2)][u % 4];
         Point3::new(x.into(), y.into(), self.height(v))
     }
+    /// Reuse the topological vertex at the same angular residue and axial index.
     fn vertex(&mut self, u: usize, v: usize) -> VertexKey {
         let key = (u % 4, v);
         if let Some(vertex) = self.vertices.get(&key) {
@@ -31,6 +40,7 @@ impl Grid {
         self.vertices.insert(key, vertex.clone());
         vertex
     }
+    /// Share the forward quarter arc or axial step identified by its start grid location.
     fn edge(&mut self, horizontal: bool, u: usize, v: usize) -> EdgeKey {
         let key = (horizontal, u % 4, v);
         if let Some(edge) = self.edges.get(&key) {
@@ -67,6 +77,7 @@ impl Grid {
         self.edges.insert(key, edge.clone());
         edge
     }
+    /// Build an oriented straight UV trace with the supplied angular shift and a map into its spatial edge.
     fn side_use(
         &mut self,
         horizontal: bool,
@@ -109,6 +120,7 @@ impl Grid {
             .edge_use(&edge, direction, &pcurve, correspondence)
             .unwrap()
     }
+    /// Assemble four oriented arcs on the cap plane using the shared side edges.
     fn cap(&mut self, top: bool) -> FaceKey {
         let v = if top { self.levels } else { 0 };
         let mut uses = Vec::new();
@@ -170,7 +182,8 @@ impl Grid {
     }
 }
 
-/// Rectangles use U quarter-turn indices 0..4 and V height indices 0..levels.
+/// Rectangles use U quarter-turn indices 0..4 and V height indices 0..levels
+/// with positive `levels`. Their coordinates are `[u_min, u_max, v_min, v_max]`.
 /// This fixture deliberately permits bad rectangle lists for rejection tests;
 /// local edge/face construction is exact before shell/solid validation runs.
 pub fn build(rectangles: &[[usize; 4]], levels: usize, turns: i32) -> Result<Model, BuildError> {
@@ -220,6 +233,7 @@ pub fn build(rectangles: &[[usize; 4]], levels: usize, turns: i32) -> Result<Mod
     Ok(grid.builder.finish().unwrap())
 }
 
+/// Validate a JSON round trip with the default archive limits and require equal counts and bytes.
 pub fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -231,6 +245,7 @@ pub fn replay(model: &Model) -> Model {
     loaded
 }
 
+/// Verify the solid volume, summed face areas and six interior, exterior and boundary witnesses.
 pub fn check(model: &Model) {
     let solid = model.solids().next().unwrap();
     assert_eq!(solid.volume().unwrap(), Real::from(16) * Real::pi());
@@ -254,4 +269,19 @@ pub fn check(model: &Model) {
             location
         );
     }
+}
+
+/// Both the exact midpoint and cap height are representable at this 32-bit
+/// grid resolution. Checking the formula requires no face allocation.
+#[test]
+fn grid_heights_preserve_large_level_indices() {
+    let levels = 1_usize << 31;
+    let grid = Grid {
+        builder: ModelBuilder::new(),
+        vertices: BTreeMap::new(),
+        edges: BTreeMap::new(),
+        levels,
+    };
+    assert_eq!(grid.height(levels / 2), Real::from(2));
+    assert_eq!(grid.height(levels), Real::from(4));
 }

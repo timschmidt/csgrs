@@ -7,10 +7,12 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Represent an integer spatial witness exactly.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Construct the forward unit-slope cone about the positive z axis.
 fn cone() -> Surface {
     Surface::cone(
         Point3::origin(),
@@ -22,6 +24,7 @@ fn cone() -> Surface {
     .unwrap()
 }
 
+/// Build a sphere with represented center and positive integer radius.
 fn sphere(center: Point3, radius: i64) -> Surface {
     Surface::sphere(
         center,
@@ -33,6 +36,7 @@ fn sphere(center: Point3, radius: i64) -> Surface {
     .unwrap()
 }
 
+/// Require tensor-backed section curves with unavailable operand pcurves and evaluate both ends of every piece.
 fn ends(result: SurfaceSurfaceIntersection) -> Vec<GeometricPoint3> {
     let pieces = match result {
         SurfaceSurfaceIntersection::Curves(curves) => curves,
@@ -41,8 +45,14 @@ fn ends(result: SurfaceSurfaceIntersection) -> Vec<GeometricPoint3> {
     };
     for piece in &pieces {
         assert_eq!(piece.curve().kind(), Curve3Kind::TensorImage);
-        assert!(piece.first_pcurve().materialize().is_err());
-        assert!(piece.second_pcurve().materialize().is_err());
+        assert!(matches!(
+            piece.first_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
+        assert!(matches!(
+            piece.second_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
     }
     pieces
         .iter()
@@ -56,6 +66,7 @@ fn ends(result: SurfaceSurfaceIntersection) -> Vec<GeometricPoint3> {
         .collect()
 }
 
+/// Count endpoint visits satisfying all three represented coordinates under exact comparison.
 fn count(ends: &[GeometricPoint3], point: &Point3) -> usize {
     ends.iter()
         .filter(|end| {

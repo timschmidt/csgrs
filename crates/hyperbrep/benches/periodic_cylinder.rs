@@ -9,10 +9,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Delegate to the system allocator and observe requests while measurement is enabled.
 struct CountingAllocator;
+/// Process-wide flag for the currently measured batch.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Number of allocation, zeroed allocation and reallocation requests in the batch.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested size, including the new size on reallocation. Atomic counters wrap at the host word width.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Add one request and its size while the process-wide counters are enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -21,25 +26,31 @@ fn record(size: usize) {
 }
 // SAFETY: System receives the original layout/pointer; counters do not access allocations.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the requested layout size before forwarding the allocation.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count and forward a request for zero-initialized storage.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Record the new requested size before forwarding the reallocation.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Forward the deallocation without subtracting from cumulative requests.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
 #[global_allocator]
+/// Install the counting wrapper for this benchmark executable.
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Run a nonempty fixed iteration batch, timing the checked operation and counting allocation requests across the process.
 fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) {
     CALLS.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
@@ -62,11 +73,13 @@ fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) 
     );
 }
 
+/// Compute the wrapping 64-bit FNV-1a digest used to identify the serialized fixture bytes.
 fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
     })
 }
+/// Exercise indexed staircase coverage, three checked cylinder archive replays and one construction batch.
 fn main() {
     for (label, n, iterations) in [
         ("periodic_cover/staircase_1000:", 1_000, 1000),

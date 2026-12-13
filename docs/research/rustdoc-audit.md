@@ -56567,6 +56567,84 @@ Of 3,199 tracked Rust files, 685 still lack an exact-path reference here.
 The tensor factor review covers the candidate path only. A reference in
 this ledger can describe a partial review.
 
+## Periodic charts, cylinder atlas bounds and face coverage (13 December 2026)
+
+At `8e963c043`, an off-axis unit sphere centered at (9, 0, 2^160)
+returned `UnsupportedIntersection` against the unit cylinder about z.
+Every point of the sphere has x ≥ 8, so the correct result is empty.
+The exact cylinder atlas stopped after testing the symmetric heights
+1 through 2^127. Reviewed `crates/hyperbrep/src/geometry/cylinder_atlas.rs`
+through its patch construction, inter-patch contact filter and result assembly.
+The ordinary trials still select their original patches. Beyond them, a bounded
+carrier supplies a center projection and radius bound. Outward integer rows
+enclose the entire projected interval. For a transverse cylinder, a certified
+upper enclosure of the squared reach determines a strict dyadic height.
+The sine of the angle between the axes enters the squared-reach calculation.
+Neither construction bounds the cost of the subsequent patch sections.
+
+Reviewed `crates/hyperbrep/src/geometry/cone_atlas.rs` and
+`crates/hyperbrep/src/geometry/torus_atlas.rs`. The cone route tests the
+collapsed apex row before bounding the positive axial reach by doubling.
+The torus uses sixteen tensor patches and rejects possible duplicate-point
+comparisons only with a certified adjacency or boundary-coordinate exclusion.
+Reviewed `crates/hyperbrep/tests/cylinder_atlas_sections.rs`,
+`crates/hyperbrep/tests/cone_atlas_sections.rs` and
+`crates/hyperbrep/tests/torus_atlas_sections.rs`. The new public cylinder
+tests check radial separation for both signs of a large axial displacement
+and require the unique tangent visit (1, 0, 2^160 − 1) in both operand orders.
+A transverse-axis regression places the scaled height bound exactly at
+2^160. The torus/sphere test now checks all four independently derived seam
+junctions in each operand order. Torus/torus inverse checks distinguish
+an absent visit from an unexpected continuous preimage.
+
+Reviewed `crates/hyperbrep/src/geometry/pcurve.rs` and
+`crates/hyperbrep/src/geometry/selected_pcurves.rs`. Missing operand pcurves
+were reported as an unrepresentable scalar endpoint when materializing a
+selected domain. The direct regression compares that case with a represented
+domain and exercises the clipping consumer. Both now identify the missing
+map. The selected-chart suite also checks restrictions, reversal, native
+archive replay, the angular seam and classification in a trimmed face.
+
+Reviewed `crates/hyperbrep/src/geometry/periodic_charts.rs`,
+`crates/hyperbrep/src/geometry/periodic_tests.rs` and
+`crates/hyperbrep/src/boolean_kernel/periodic.rs`. For coincident cylinders
+the signed axis alignment applies to both UV coordinates. The chart
+regression now checks both slots against independently derived, unwrapped
+UV values at shifts of −100, zero and +100 turns. Evaluation in space alone
+could conceal an extra turn. The Boolean audit traced the positive-length
+clip requirement for varying coordinates, inclusive membership for constant
+coordinates, and the typed refusal beyond three candidate turns.
+
+Reviewed `crates/hyperbrep/tests/periodic_images.rs` and its
+`crates/hyperbrep/tests/support/angular_images.rs` angular sweep fixture,
+plus `crates/hyperbrep/tests/periodic_cylinder.rs` and
+`crates/hyperbrep/tests/support/periodic_cylinder.rs`. At 2^31 axial levels
+the grid fixture overflowed an intermediate signed integer before multiplying
+by the cylinder height. The regression checks heights two and four without
+allocating a grid of that size. Reviewed the indexed sweep in
+`crates/hyperbrep/src/topology/validation/rectangular_cover.rs`, its cell
+oracle in `crates/hyperbrep/src/topology/validation/rectangular_cover_tests.rs`,
+and `crates/hyperbrep/benches/periodic_cylinder.rs`. The sweep checks both
+multiplicity extrema between consecutive y events. The benchmark records
+cumulative allocation requests across each batch and verifies replayed
+geometry and archive bytes during measurement.
+
+All-feature native tests passed all 16 cylinder, cone and torus atlas cases,
+the strict transverse-height and torus adjacency cases, ten selected-pcurve
+cases, five clipping cases, 14 periodic library cases, 12 Boolean seam cases,
+six periodic integration cases and the three rectangle-sweep tests. The
+large grid and distant radial-separation regressions also passed on 32-bit
+WASI. The debug benchmark ran all six workloads at their specified iteration
+counts. These runs establish no general completion time or memory bound.
+
+All-target HyperBRep Clippy, private HTML and JSON Rustdoc, workspace
+formatting and 19 audit-script tests passed. The private library inventory
+found attached prose on 81 of 86 named items in the seven production
+modules reviewed here. The other five are generated `Clone`, `PartialEq`
+or `Default` methods. Checked expanded registration of the grid and
+transverse-height regressions. All 115 integration-register digests match.
+Of 3,199 tracked Rust files, 667 still lack an exact-path reference in this ledger.
+
 ## Next work
 
 Trace how the noncoplanar rational-pair projection handles simultaneous

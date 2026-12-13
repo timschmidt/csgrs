@@ -1,5 +1,7 @@
+//! Exact plane contacts in authored circular and elliptic angular charts.
 use super::*;
 
+/// Check both traversals at the lower endpoint, on each side of it, and at the tangent upper endpoint.
 #[test]
 fn conic_plane_contact_keeps_exact_endpoint_lifts() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -113,6 +115,7 @@ fn conic_plane_contact_keeps_exact_endpoint_lifts() {
     }
 }
 
+/// A chord through the seam gives two endpoint visits and one distinct interior visit.
 #[test]
 fn a_full_circle_contact_retains_both_seam_parameters() {
     let angle = (Real::from(3) / Real::from(4)).unwrap().atan().unwrap();

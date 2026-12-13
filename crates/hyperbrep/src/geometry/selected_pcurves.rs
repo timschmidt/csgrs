@@ -6,10 +6,12 @@ use hypercurve::{
     BezierParameterPolynomial, CurveParameter2, CurveParameterRange2, QuadraticBezier2,
 };
 
+/// Construct a small exact ratio for parameter and coordinate expectations.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Isolate the unique real cube root of one half between 3/4 and 7/8.
 fn selected() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -27,6 +29,7 @@ fn selected() -> CurveParameter2 {
     .into()
 }
 
+/// Restrict the parabola (t,t²) from 1/4 through the selected cubic parameter.
 fn retained() -> SurfaceIntersectionPcurve {
     let curve = Curve2::from(QuadraticBezier2::new(
         CurvePoint2::from_values(0, 0),
@@ -38,11 +41,13 @@ fn retained() -> SurfaceIntersectionPcurve {
     SurfaceIntersectionPcurve::retained_curve(curve).unwrap()
 }
 
+/// Materialize the retained parabola while its upper endpoint has only a root selection.
 #[test]
 fn selected_retained_pcurve_materializes() {
     assert!(retained().materialize().is_ok());
 }
 
+/// Replay the represented restriction in original, reversed and trimmed-then-reversed charts.
 #[test]
 fn represented_retained_pcurves_keep_directed_parameter_correspondence() {
     let curve = Curve2::from(QuadraticBezier2::new(
@@ -66,6 +71,7 @@ fn represented_retained_pcurves_keep_directed_parameter_correspondence() {
     }
 }
 
+/// Materialize both constant-axis choices with a selected endpoint and negative spatial-to-source slope.
 #[test]
 fn selected_iso_pcurve_materializes() {
     let domain = retained().domain;
@@ -84,6 +90,7 @@ fn selected_iso_pcurve_materializes() {
     }
 }
 
+/// Compare both mapped endpoints and their spatial parameters, check the retained parabola at an interior point and validate native archive replay.
 fn verify_selected_mapping(mapping: &SurfaceIntersectionPcurve) {
     let materialized = mapping.materialize().unwrap();
     if matches!(
@@ -177,6 +184,7 @@ fn verify_selected_mapping(mapping: &SurfaceIntersectionPcurve) {
     );
 }
 
+/// Exercise signed chart maps through reversal, selected and represented restriction, rejected ranges and archive replay.
 #[test]
 fn selected_charts_keep_affine_maps_reversal_restriction_and_archives() {
     let original = retained();
@@ -233,6 +241,7 @@ fn selected_charts_keep_affine_maps_reversal_restriction_and_archives() {
     verify_selected_mapping(&inner);
 }
 
+/// Check both angular seam identities, represented interior success, selected interior refusal and exterior rejection.
 #[test]
 fn angular_maps_keep_seams_and_reject_exterior_selected_parameters() {
     let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
@@ -270,6 +279,7 @@ fn angular_maps_keep_seams_and_reject_exterior_selected_parameters() {
     }
 }
 
+/// Reject represented queries on either side of a materialized iso segment.
 #[test]
 fn materialized_parameter_map_checks_domain() {
     let mapping = SurfaceIntersectionPcurve::tensor_iso_v(ParameterRange::unit(), 3.into())
@@ -283,6 +293,7 @@ fn materialized_parameter_map_checks_domain() {
     }
 }
 
+/// Compare both coordinates against a scaled quarter turn and archive a chord using each selected image.
 #[test]
 fn projected_selected_planar_images_keep_the_source_chart() {
     let source = retained().materialize().unwrap().curve().clone();
@@ -352,6 +363,7 @@ fn projected_selected_planar_images_keep_the_source_chart() {
     }
 }
 
+/// Distinguish a missing operand chart from an unavailable selected angular evaluation and keep both endpoint visits.
 #[test]
 fn unavailable_and_selected_angular_images_remain_typed() {
     let parameter = Parameter::from_curve(&selected()).unwrap();
@@ -359,6 +371,14 @@ fn unavailable_and_selected_angular_images_remain_typed() {
         SurfaceIntersectionPcurve::unsupported(ParameterRange::unit()).point_at(&parameter),
         Err(GeometryError::UnsupportedIntersection)
     ));
+    for domain in [ParameterRange::unit(), retained().domain] {
+        let unavailable = SurfaceIntersectionPcurve::unsupported(domain);
+        assert!(unavailable.clipping_carriers().unwrap().is_none());
+        assert!(matches!(
+            unavailable.materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
+    }
     let plane = PlaneSurface {
         origin: Point3::origin(),
         u: Vector3::x(),
@@ -389,6 +409,7 @@ fn unavailable_and_selected_angular_images_remain_typed() {
     }
 }
 
+/// Evaluate an algebraic parameter on each spline span in both axis orders, including reversal and restriction.
 #[test]
 fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
     // Two unequal knot spans represent (t+2,0,0), t in [-2,7].
@@ -459,6 +480,7 @@ fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
     }
 }
 
+/// Classify a selected UV point inside, on and outside the square as its constant coordinate changes.
 #[test]
 fn face_classification_consumes_retained_pcurve_images() {
     let vertices = [(0, 0), (1, 0), (1, 1), (0, 1)];

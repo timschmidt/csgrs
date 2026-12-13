@@ -8,18 +8,22 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Represent a fixture ratio with nonzero integer denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Use the nonnegative exact square root in seam and radius expectations.
 fn root(n: i64) -> Real {
     Real::from(n).sqrt().unwrap()
 }
 
+/// Build a point from its three represented coordinates.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Lift integer coordinates exactly into the spatial test frame.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
@@ -48,6 +52,7 @@ fn x_cylinder(radius: Real) -> Surface {
     .unwrap()
 }
 
+/// Require one or more section curves, rejecting isolated and mixed responses for these loop fixtures.
 fn pieces(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     match result {
         SurfaceSurfaceIntersection::Curves(curves) => curves,
@@ -56,6 +61,7 @@ fn pieces(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     }
 }
 
+/// Evaluate both locations of the retained parameter domain with their selection evidence.
 fn endpoints(piece: &SurfaceIntersectionCurve) -> [GeometricPoint3; 2] {
     let curve = piece.curve();
     [
@@ -67,9 +73,13 @@ fn endpoints(piece: &SurfaceIntersectionCurve) -> [GeometricPoint3; 2] {
 /// Exact seam points of the atlas of a cylinder about an origin with frame
 /// (`x`, `y`) and radius `r`, as `origin + r(c x + s y)` without the height.
 struct Seams {
+    /// Origin of the circle frame.
     origin: Point3,
+    /// Spatial direction of the first circle coordinate.
     x: Vector3,
+    /// Spatial direction of the second circle coordinate.
     y: Vector3,
+    /// Scale applied to the unit-circle seam coordinates.
     radius: Real,
     /// Axis whose sign separates the loops; on every seam line each sign-half
     /// of the fixture's intersection crosses exactly once (argued per test).
@@ -103,6 +113,7 @@ impl Seams {
 /// patches is needed. Interior event ends are matched by exact coincidence
 /// only with ends of the same patch and sign.
 fn loops(pieces: &[SurfaceIntersectionCurve], seams: &Seams) -> usize {
+    /// Seam index, sign half and (for a non-seam event) patch origin.
     type Key = (Option<usize>, Ordering, Option<Point3>);
     let mut nodes = Vec::<(Key, GeometricPoint3, usize)>::new();
     let mut node = |piece: &SurfaceIntersectionCurve, point: GeometricPoint3| -> usize {
@@ -159,6 +170,7 @@ fn loops(pieces: &[SurfaceIntersectionCurve], seams: &Seams) -> usize {
         "open or branched junction"
     );
     let mut parent = (0..count).collect::<Vec<_>>();
+    /// Return the connected component representative while shortening the parent path.
     fn find(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -229,8 +241,14 @@ fn unequal_perpendicular_cylinders_give_two_exact_loops() {
     for piece in &all {
         assert_eq!(piece.curve().kind(), Curve3Kind::TensorImage);
         // The atlas is internal; no operand pcurve is claimed.
-        assert!(piece.first_pcurve().materialize().is_err());
-        assert!(piece.second_pcurve().materialize().is_err());
+        assert!(matches!(
+            piece.first_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
+        assert!(matches!(
+            piece.second_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
     }
     assert_eq!(loops(&all, &unit_seams()), 2);
     // Each loop crosses every atlas seam (c, s) at z = ±sqrt(2 - s^2).
@@ -387,6 +405,7 @@ fn off_axis_torus_gives_two_loops() {
     assert_eq!(loops(&all, &thin_seams), 2);
 }
 
+/// Radial separation proves the sphere and skew-cylinder controls both have empty intersections.
 #[test]
 fn distant_carriers_give_complete_empty_results() {
     let far = Surface::sphere(
@@ -414,4 +433,66 @@ fn distant_carriers_give_complete_empty_results() {
         z_cylinder(1.into()).intersect_surface(&skew).unwrap(),
         SurfaceSurfaceIntersection::None
     ));
+}
+
+/// Axial translation preserves radial separation. The sphere has x >= 8,
+/// the torus has x >= 5, and every cylinder point has |x| <= 1.
+#[test]
+fn radial_separation_survives_large_cylinder_atlas_heights() {
+    let cylinder = z_cylinder(Real::one());
+    for sign in [-1, 1] {
+        let height = Real::from(sign) * Real::from(2).powi_i64(160).unwrap();
+        let sphere = Surface::sphere(
+            p(9.into(), 0.into(), height.clone()),
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            Real::one(),
+        )
+        .unwrap();
+        let torus = Surface::torus(
+            p(9.into(), 0.into(), height + q(1, 3)),
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            3.into(),
+            Real::one(),
+        )
+        .unwrap();
+        for other in [sphere, torus] {
+            for (first, second) in [(&cylinder, &other), (&other, &cylinder)] {
+                assert!(matches!(
+                    first.intersect_surface(second).unwrap(),
+                    SurfaceSurfaceIntersection::None
+                ));
+            }
+        }
+    }
+}
+
+/// The unit cylinder and the unit sphere about (2,0,h) touch only at (1,0,h).
+/// The positive height also places the sphere's upper bound exactly at 2^160.
+#[test]
+fn distant_sphere_tangency_keeps_its_seam_point() {
+    let height = Real::from(2).powi_i64(160).unwrap() - Real::one();
+    let cylinder = z_cylinder(Real::one());
+    let sphere = Surface::sphere(
+        p(2.into(), 0.into(), height.clone()),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        Real::one(),
+    )
+    .unwrap();
+    for (first, second) in [(&cylinder, &sphere), (&sphere, &cylinder)] {
+        let SurfaceSurfaceIntersection::Point(point) = first.intersect_surface(second).unwrap()
+        else {
+            panic!("one isolated contact on the cylinder seam")
+        };
+        assert!(
+            point
+                .coincides_with(&p(1.into(), 0.into(), height.clone()).into())
+                .unwrap()
+        );
+    }
 }

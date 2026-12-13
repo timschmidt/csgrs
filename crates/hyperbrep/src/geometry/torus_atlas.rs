@@ -2,9 +2,10 @@
 //!
 //! A ring torus is the tensor product of two rational circles: its major
 //! circle and the meridian circle of its tube. Using the same four exact arcs
-//! as the cylinder atlas for both circles gives sixteen rational biquadratic
-//! patches whose controls and weights are rational in the torus frame. The torus is bounded, so no height bound is needed; each
-//! patch is sectioned completely by the implicit/tensor route.
+//! from the coarse circle table for both circles gives sixteen rational biquadratic
+//! patches whose normalized controls and weights are rational. The radii and
+//! frame determine their spatial coordinates. Each bounded patch is sectioned
+//! by the implicit/tensor route.
 
 use super::curve_implicit::ImplicitCarrier;
 use super::cylinder_atlas::{
@@ -125,6 +126,7 @@ pub(super) fn special_route_applies(
 }
 
 #[cfg(test)]
+/// Check the chart adjacency filter against the controls of all sixteen patches.
 mod contact_tests {
     use super::*;
 

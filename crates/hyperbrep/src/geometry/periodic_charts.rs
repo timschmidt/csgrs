@@ -2,9 +2,12 @@
 use super::*;
 
 impl SurfaceIntersectionCurve {
-    /// The source pcurve is an already validated complete edge image. Cylinder
-    /// frames prove a global angular reversal/phase and axial reversal/offset;
-    /// target trim lifting subsequently chooses the authored whole-period lift.
+    /// Transport a validated affine iso boundary to the selected target slot.
+    /// Matching cylinder, cone or torus parameterizations reuse both charts.
+    /// Coincident cylinders with different frames use a signed angular phase
+    /// and height translation. The source slot keeps its original chart.
+    /// A non-iso pcurve or an unavailable transition gives `None`. Failed
+    /// predicates and arithmetic propagate. The target trim chooses the period lift.
     pub(crate) fn from_coincident_iso_boundary(
         curve: Curve3,
         pcurve: &Pcurve,
@@ -47,7 +50,11 @@ impl SurfaceIntersectionCurve {
 }
 
 impl Surface {
-    /// A global chart equivalence, established from complete cylinder frames.
+    /// For two equal-radius cylinders on the same axis line, return
+    /// `(sign, phase, height)`. Target coordinates are
+    /// `(sign * u + phase, sign * v + height)`, where the right-handed
+    /// frames make the same sign apply to both coordinates. Distinct
+    /// carriers and other families yield `None`. Undecided tests propagate.
     fn coincident_cylinder_chart(
         &self,
         target: &Self,
@@ -82,6 +89,8 @@ impl Surface {
         Ok(Some((sign, phase, height)))
     }
 
+    /// Map a source UV point into a coincident cylinder's unwrapped target chart.
+    /// The caller selects whole-period copies against its authored face trim.
     pub(crate) fn coincident_cylinder_parameter(
         &self,
         target: &Self,
@@ -96,8 +105,10 @@ impl Surface {
 }
 
 #[cfg(test)]
+/// Cylinder chart transport at translated origins and opposite frame orientations.
 mod tests {
     use super::*;
+    /// Check the unwrapped angle, height and spatial image in both operand slots.
     #[test]
     fn cylinder_chart_preserves_complete_images_and_authored_periods() {
         let source = Surface::cylinder(
@@ -175,19 +186,43 @@ mod tests {
                         .unwrap()
                         .unwrap();
                         for n in 0..=8 {
+                            let fraction = (Real::from(n) / Real::from(8)).unwrap();
                             let t = curve.domain().represented_start().unwrap()
                                 + (curve.domain().represented_end().unwrap()
                                     - curve.domain().represented_start().unwrap())
-                                    * (Real::from(n) / Real::from(8)).unwrap();
-                            let actual = target
-                                .evaluate_real(
-                                    &trace
-                                        .pcurve(operand)
-                                        .point_at(&Real::clone(&t).into())
-                                        .map(crate::geometry::represented_test_surface_parameter)
-                                        .unwrap(),
+                                    * &fraction;
+                            let source_uv = if axial {
+                                Point2::new(
+                                    angle.clone(),
+                                    Real::from(-2) + Real::from(10) * &fraction,
                                 )
-                                .unwrap();
+                            } else {
+                                Point2::new(&angle + Real::pi() * &fraction, (-2).into())
+                            };
+                            let sign = Real::from(if reversed { -1 } else { 1 });
+                            let target_uv = Point2::new(
+                                &sign * (&source_uv.x - (Real::pi() / Real::from(2)).unwrap()),
+                                &sign * (&source_uv.y - Real::from(13)),
+                            );
+                            let at = |slot| {
+                                crate::geometry::represented_test_surface_parameter(
+                                    trace.pcurve(slot).point_at(&t.clone().into()).unwrap(),
+                                )
+                            };
+                            let mapped = at(operand);
+                            for (uv, expected) in
+                                [(&mapped, &target_uv), (&at(operand.swapped()), &source_uv)]
+                            {
+                                for (value, wanted) in [(&uv.x, &expected.x), (&uv.y, &expected.y)]
+                                {
+                                    assert_eq!(
+                                        compare_reals(value, wanted, crate::STRICT_PREDICATES)
+                                            .value(),
+                                        Some(Ordering::Equal)
+                                    );
+                                }
+                            }
+                            let actual = target.evaluate_real(&mapped).unwrap();
                             assert_eq!(
                                 point3_equal(
                                     &actual,
@@ -204,6 +239,7 @@ mod tests {
         }
     }
 
+    /// A radial axis shift or radius change of one trillionth changes the carrier.
     #[test]
     fn cylinder_chart_rejects_near_distinct_carriers() {
         let delta: Real = "1e-12".parse().unwrap();

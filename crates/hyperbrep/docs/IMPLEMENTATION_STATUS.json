@@ -5717,6 +5717,27 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#spatial-overlap-correspondence-and-selected-contacts-13-december-2026",
       "limits": "Open spatial overlaps and collapsed planar parameter components remain unsupported in this adapter. Candidate generation may decline a selected conic root."
+    },
+    {
+      "id": "strict-distant-cylinder-atlas-slabs",
+      "source_base_revision": "8e963c043",
+      "properties": [
+        "P3",
+        "P6",
+        "P15",
+        "P17",
+        "P19"
+      ],
+      "change": "Enclose distant bounded carriers in a rational axial slab and cover a transverse cylinder using a certified squared-reach enclosure when ordinary symmetric heights are too small. Report missing operand pcurves independently of the representation of the spatial endpoints.",
+      "source": "../src/geometry/cylinder_atlas.rs",
+      "regressions": [
+        "radial_separation_survives_large_cylinder_atlas_heights",
+        "distant_sphere_tangency_keeps_its_seam_point",
+        "transverse_height_includes_axis_scale_and_strict_dyadic_boundary",
+        "unavailable_and_selected_angular_images_remain_typed"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#periodic-charts-cylinder-atlas-bounds-and-face-coverage-13-december-2026",
+      "limits": "Atlas sectioning still depends on exact patch topology and candidate comparisons. A certified finite scalar enclosure supplies a geometric bound, not total-work or memory accounting."
     }
   ],
   "work_packages": [

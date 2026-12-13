@@ -3,6 +3,7 @@
 use super::*;
 
 impl SurfaceIntersectionPcurve {
+    /// Recognize native lines, circular projections, retained arcs and polynomial branches accepted by boundary clipping.
     pub(crate) fn materializes_native_boundary_segment(&self) -> bool {
         self.materializes_native_line()
             || match &self.mapping {
@@ -39,6 +40,7 @@ impl SurfaceIntersectionPcurve {
         }
     }
 
+    /// Identify a mapping with one stored constant UV coordinate, independent of endpoint representation.
     pub(crate) fn is_iso_parameter_line(&self) -> bool {
         matches!(
             self.mapping,
@@ -47,6 +49,7 @@ impl SurfaceIntersectionPcurve {
         )
     }
 
+    /// Keep the spatial interval of a trace whose image in this operand’s chart is unavailable.
     pub(super) fn unsupported(domain: impl Into<ParameterRange>) -> Self {
         Self {
             domain: domain.into(),
@@ -56,6 +59,7 @@ impl SurfaceIntersectionPcurve {
         }
     }
 
+    /// Adopt a planar carrier in its own parameter chart, requiring increasing spatial bounds.
     pub(super) fn retained_curve(curve: Curve2) -> GeometryResult<Self> {
         let curve_domain = curve.parameter_domain();
         Ok(Self {
@@ -69,6 +73,7 @@ impl SurfaceIntersectionPcurve {
         })
     }
 
+    /// Retain the full spatial curve and the target plane frame for evaluation and exact planar materialization.
     pub(super) fn plane_projection(curve: Curve3, plane: &PlaneSurface) -> Self {
         Self {
             domain: curve.domain().clone(),
@@ -83,6 +88,7 @@ impl SurfaceIntersectionPcurve {
         }
     }
 
+    /// Store the profile and plane equation for a section with a known nonzero denominator. The affine coefficient maps its solved coordinate into the chosen UV chart.
     pub(super) fn linear_plane_section(
         profile: Curve3,
         plane: &PlaneSurface,
@@ -107,6 +113,7 @@ impl SurfaceIntersectionPcurve {
         }
     }
 
+    /// Use the spatial parameter unchanged as u along the given constant v.
     pub(super) fn tensor_iso_v(domain: impl Into<ParameterRange>, constant: Real) -> Self {
         Self {
             domain: domain.into(),
@@ -116,6 +123,7 @@ impl SurfaceIntersectionPcurve {
         }
     }
 
+    /// Hold the selected axis constant and map the spatial parameter affinely to the other coordinate.
     pub(super) fn tensor_iso(
         domain: impl Into<ParameterRange>,
         constant: Real,
@@ -140,6 +148,7 @@ impl SurfaceIntersectionPcurve {
         &self.domain
     }
 
+    /// Report whether this operand carries a mapping definition. Evaluation and materialization have further preconditions.
     pub(crate) fn is_available(&self) -> bool {
         !matches!(self.mapping, SurfaceIntersectionPcurveMapping::Unsupported)
     }
@@ -283,9 +292,13 @@ impl SurfaceIntersectionPcurve {
     /// The returned correspondence maps native pcurve parameters to spatial
     /// parameters, including angular sweep correspondence for circular arcs.
     /// A mapping that cannot be represented by one Hypercurve carrier remains
-    /// explicitly unsupported.
+    /// explicitly unsupported. A trace with no operand chart returns
+    /// [`GeometryError::UnsupportedIntersection`] even when a domain endpoint is selected.
     pub fn materialize(&self) -> GeometryResult<MaterializedSurfacePcurve> {
         crate::context::strict(|| {
+            if !self.is_available() {
+                return Err(GeometryError::UnsupportedIntersection);
+            }
             if let Some(carrier) = self.materialize_selected_chart()? {
                 return Ok(carrier);
             }
@@ -553,6 +566,7 @@ impl SurfaceIntersectionPcurve {
         .map(Some)
     }
 
+    /// Map the target interval endpoints affinely to two represented locations in this domain, preserving their supplied order.
     pub(super) fn reparameterized_subcurve(
         &self,
         start: &Real,
@@ -576,6 +590,7 @@ impl SurfaceIntersectionPcurve {
         })
     }
 
+    /// Return the ordered exact planar pieces for clipping. Linear sections expose restricted rational spans. An unavailable mapping gives `None`, and other failures propagate.
     pub(crate) fn clipping_carriers(
         &self,
     ) -> GeometryResult<Option<Vec<MaterializedSurfacePcurve>>> {

@@ -1,7 +1,9 @@
+//! Indexed rectangle sweep compared against direct cell multiplicities and storage boundary cases.
 use super::rectangular_cover::exactly_covers;
 use crate::{BuildError, GeometryError};
 use hyperreal::Problem;
 
+/// Independent oracle counting half-open rectangle membership at every elementary cell of a small grid.
 fn cells(width: usize, height: usize, rectangles: &[[usize; 4]]) -> bool {
     (0..width).all(|x| {
         (0..height).all(|y| {
@@ -14,6 +16,7 @@ fn cells(width: usize, height: usize, rectangles: &[[usize; 4]]) -> bool {
     })
 }
 
+/// Compare all 512 subsets of the nine admissible rectangles with the cell oracle and reject duplicate covers.
 #[test]
 fn sweep_matches_independent_cell_counts_for_every_two_by_two_subset() {
     let mut choices = Vec::new();
@@ -42,6 +45,7 @@ fn sweep_matches_independent_cell_counts_for_every_two_by_two_subset() {
     assert!(!exactly_covers(2, 2, &[[0, 2, 0, 1], [0, 2, 0, 1]]).unwrap()); // equal total area, overlap and gap
 }
 
+/// Compare both input orders on 2,000 small cases, then exercise malformed ranges and host-sized dimensions.
 #[test]
 fn event_order_and_invalid_ranges_never_hide_gaps_or_overlap() {
     let mut seed = 0x51d41cc50u64;
@@ -83,6 +87,7 @@ fn event_order_and_invalid_ranges_never_hide_gaps_or_overlap() {
     assert!(exactly_covers(1, usize::MAX, &[[0, 1, 0, usize::MAX]]).unwrap());
 }
 
+/// Check a 10,000-square staircase cover and expose the gap made by dropping its last rectangle.
 #[test]
 fn a_hundred_million_implicit_cells_need_only_linear_storage() {
     let n = 10_000;

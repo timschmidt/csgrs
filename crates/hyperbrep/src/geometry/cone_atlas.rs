@@ -12,7 +12,10 @@ use super::curve_implicit::ImplicitCarrier;
 use super::cylinder_atlas::{FINE_TANGENTS, section_patches, unit_arcs};
 use super::*;
 
-/// Intersects `cone` with an off-axis `sphere` through the exact cone atlas.
+/// Intersect the forward nappe with an off-axis sphere. Apex incidence
+/// declines before constructing the singular row. A sphere at or below
+/// the apex plane with no apex contact gives an empty section. For positive
+/// axial reach the first strictly larger height in 1, 2, 4, … closes the patches.
 pub(super) fn intersect(
     cone: &ConeSurface,
     sphere: &SphereSurface,

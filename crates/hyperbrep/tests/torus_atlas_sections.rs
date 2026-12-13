@@ -9,14 +9,17 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Represent a fixture ratio with a nonzero integer denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Construct a nonnegative exact square root for the independently derived seam coordinates.
 fn root(n: i64) -> Real {
     Real::from(n).sqrt().unwrap()
 }
 
+/// Form a represented point from three integer coordinates.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
@@ -34,6 +37,7 @@ fn torus(center: Point3) -> Surface {
     .unwrap()
 }
 
+/// Require tensor-backed curves with unavailable authored pcurves and evaluate both ends of each piece.
 fn ends(result: SurfaceSurfaceIntersection) -> Vec<GeometricPoint3> {
     let pieces = match result {
         SurfaceSurfaceIntersection::Curves(curves) => curves,
@@ -42,8 +46,14 @@ fn ends(result: SurfaceSurfaceIntersection) -> Vec<GeometricPoint3> {
     };
     for piece in &pieces {
         assert_eq!(piece.curve().kind(), Curve3Kind::TensorImage);
-        assert!(piece.first_pcurve().materialize().is_err());
-        assert!(piece.second_pcurve().materialize().is_err());
+        assert!(matches!(
+            piece.first_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
+        assert!(matches!(
+            piece.second_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
     }
     pieces
         .iter()
@@ -88,20 +98,18 @@ fn off_axis_sphere_crosses_known_torus_seams() {
         1.into(),
     )
     .unwrap();
-    let ends = ends(torus(Point3::origin()).intersect_surface(&sphere).unwrap());
-    let z = (root(3) / Real::from(2)).unwrap();
-    assert_junction(&ends, q(7, 2), Real::zero(), z.clone());
-    assert_junction(&ends, q(7, 2), Real::zero(), -z);
-    let y = (root(63) / Real::from(8)).unwrap();
-    assert_junction(&ends, q(31, 8), y.clone(), Real::zero());
-    assert_junction(&ends, q(31, 8), -y, Real::zero());
-    // Both operand orders chart the torus.
-    let swapped = ends_of_swapped(&sphere);
-    assert_eq!(swapped.len(), ends.len());
-}
-
-fn ends_of_swapped(sphere: &Surface) -> Vec<GeometricPoint3> {
-    ends(sphere.intersect_surface(&torus(Point3::origin())).unwrap())
+    let torus = torus(Point3::origin());
+    let forward = ends(torus.intersect_surface(&sphere).unwrap());
+    let reverse = ends(sphere.intersect_surface(&torus).unwrap());
+    assert_eq!(forward.len(), reverse.len());
+    for ends in [forward, reverse] {
+        let z = (root(3) / Real::from(2)).unwrap();
+        assert_junction(&ends, q(7, 2), Real::zero(), z.clone());
+        assert_junction(&ends, q(7, 2), Real::zero(), -z);
+        let y = (root(63) / Real::from(8)).unwrap();
+        assert_junction(&ends, q(31, 8), y.clone(), Real::zero());
+        assert_junction(&ends, q(31, 8), -y, Real::zero());
+    }
 }
 
 /// The (3, 1) torus at the origin and the parallel but off-axis (1, 1/2)
@@ -131,7 +139,8 @@ fn non_coaxial_torus_pairs_cross_known_seam_points() {
             .iter()
             .map(|piece| match piece.curve().parameters_of(point).unwrap() {
                 CurveParameterLocation::Parameters(found) => found.len(),
-                _ => 0,
+                CurveParameterLocation::None => 0,
+                other => panic!("expected isolated visits on a regular seam: {other:?}"),
             })
             .sum::<usize>()
     };
@@ -176,6 +185,7 @@ fn off_axis_downward_cone_crosses_known_torus_seams() {
     assert_junction(&ends, Real::from(-3) + &half, Real::zero(), half);
 }
 
+/// Separate a unit sphere centered at x = 9 from a torus with maximum x = 4.
 #[test]
 fn distant_sphere_gives_a_complete_empty_result() {
     let far = Surface::sphere(
@@ -196,8 +206,7 @@ fn distant_sphere_gives_a_complete_empty_result() {
 /// (R, r) = (3, 1) torus at the origin and a tilted (1, 1/2) torus whose
 /// bounding ball (radius 3/2) is separated from the first ball (radius 4),
 /// lies above the first torus's slab |z| <= 1, or lies inside its central
-/// hole of radius 2. Each is the exact empty result in both orders; the
-/// overlapping pair above stays typed.
+/// hole of radius 2. Each pair returns the exact empty result in both orders.
 #[test]
 fn certifiably_disjoint_non_coaxial_tori_do_not_meet() {
     let tilted = |center: Point3| {
@@ -263,7 +272,7 @@ fn non_coaxial_equal_tori_cross_known_points() {
     for point in [pi(3, 0, 1), pi(4, 0, 0), pi(-2, 0, 0), pi(-3, 0, 1)] {
         assert!(pieces.iter().any(|piece| matches!(
             piece.curve().parameters_of(&point).unwrap(),
-            CurveParameterLocation::Parameters(_)
+            CurveParameterLocation::Parameters(visits) if !visits.is_empty()
         )));
     }
 }

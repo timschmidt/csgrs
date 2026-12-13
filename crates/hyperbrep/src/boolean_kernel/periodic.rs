@@ -93,6 +93,8 @@ pub(super) fn disjoint_iso_traces(
     curves: Vec<SurfaceIntersectionCurve>,
     operand: SurfaceIntersectionOperand,
 ) -> Result<Vec<SurfaceIntersectionCurve>, GeometryError> {
+    /// Extract the constant axis and increasing extent of the varying coordinate.
+    /// A non-iso pcurve declines, and unrepresentable endpoints propagate an error.
     fn interval(
         trace: &SurfaceIntersectionCurve,
         operand: SurfaceIntersectionOperand,
@@ -129,6 +131,8 @@ pub(super) fn disjoint_iso_traces(
             Ok(None)
         }
     }
+    /// Pull the retained UV interval back through the trace's affine parameter
+    /// map and put the resulting spatial parameters in traversal order.
     fn subtrace(
         trace: &SurfaceIntersectionCurve,
         operand: SurfaceIntersectionOperand,
@@ -199,6 +203,9 @@ pub(super) fn disjoint_iso_traces(
     Ok(result)
 }
 
+/// Shift only the selected operand's iso pcurve by each pair of whole periods
+/// that can meet this face's trim bounds. Boundaryless, nonperiodic and
+/// non-iso cases reuse the original trace. An undecided trim box propagates.
 pub(super) fn periodic_face_trace_lifts(
     model: &ArenaModel,
     face: FaceId,
@@ -259,7 +266,10 @@ pub(super) fn periodic_face_trace_lifts(
     Ok(lifts)
 }
 
-/// Enumerate exact whole-period lifts intersecting one admitted trim chart.
+/// Return whole-period translations that give a positive-length intersection
+/// with the trim interval. A constant input coordinate also retains equality
+/// at either trim endpoint. A nonperiodic coordinate gets zero translation.
+/// More than three candidate turns exceeds this chart implementation.
 pub(super) fn periodic_offsets(
     domain: &crate::SurfaceParameterDomain,
     a: &Real,

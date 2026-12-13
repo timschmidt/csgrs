@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Unavailable spatial intersection pcurves (2026-12-13)
+
+A surface intersection can retain an exact spatial curve while one or both
+operands lack a map into their authored UV charts. Calling
+`SurfaceIntersectionPcurve::materialize` on such a mapping now returns
+`GeometryError::UnsupportedIntersection` for represented and algebraically
+selected endpoint domains alike. Callers matching `UnrepresentableParameter`
+for this case should handle the missing mapping explicitly. The spatial
+curve remains available for evaluation and further supported operations.
+
 ## Spatial curve overlap correspondence (2026-12-13)
 
 Match `CurveCurveIntersection::Overlap(overlap)` in place of the former

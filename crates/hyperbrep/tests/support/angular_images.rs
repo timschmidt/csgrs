@@ -2,6 +2,9 @@
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv};
 
+/// Check that asin(3/5) and atan(3/4) define the same span even after
+/// subdivision. Exercise both directions twice on each builder. An extra
+/// turn or a rational angular gap must fail whole-image admission.
 pub fn proofs() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
     let spatial = q(3, 5).asin().unwrap();
