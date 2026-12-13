@@ -55430,11 +55430,74 @@ containment rule, private transformed substrate fields and typed frame
 diagnostic. The tracked-file inventory
 completed with 778 of 3,182 Rust sources still lacking an exact ledger path.
 
+## Assembly placement, CSV replay and panel identities (2026-12-13)
+
+Reviewed all of `crates/hypercircuit/src/assembly.rs` and the assembly CSV
+implementation now in `crates/hypercircuit/src/assembly/csv.rs`. The former
+owns population, BOM grouping, unplaced references, exact placement records,
+evidence availability and canonical v2 emission. The latter owns CSV
+rendering, field syntax, dialect declarations, parsing and reconciliation.
+Checked the public fields, private decoding helpers and local BOM fact type.
+The builder groups fitted placements by part, model and footprint. Explicit
+DNPs receive canonical records. Unplaced fitted components block the CSV audit.
+
+On `87a6d6fbc`, a 90-degree panel rotation moved a 37-degree component but
+still reported 37 degrees. A reflected child retained a front-side probe.
+The placement composition shared with layout modules now transports the
+angle and mounting face. Tests use both physical faces, independently
+calculated centroids and the angles 127 and 53 degrees. The release fixture
+decodes assembly and probe JSON from a verified bundle and checks the
+panel-space coordinates, quarter turn and back face. A separate fixture
+found only three distinct component IDs for four records because a child
+name could contain the qualification delimiter. Only the two nonterminal
+name segments need escaping to recover the panel, child and trailing ID.
+Tests cover that boundary in both assembly and access output.
+
+Two further regressions recovered nine BOM names from six authored names,
+and rejected the writer's own mixed-fraction coordinate. The tests compare
+the recovered references, coordinates and angles with the retained values.
+They exercise whitespace, quotes, the tagged list prefix, malformed list
+syntax, signed improper fractions and historical mixed notation. Physical
+line diagnostics account for lone CR, LF and CRLF inside a quoted field.
+Scalar reconciliation previously used display-string equality. The sine
+addition identity fixture produced a field mismatch for a mathematically
+zero expression whose strict comparison with zero is undecided. The issue
+now retains the predicate stage and refinement need (P1, P3, P6, P8, P19).
+General symbolic display still has no numeric CSV replay grammar.
+
+Reviewed all of `crates/hypercircuit/tests/layout.rs` and
+`crates/hypercircuit/tests/layout_module.rs`, including fixture construction,
+native/finite KiCad interchange boundaries, omission receipts, group and
+module reflection, scoped constraints and exact native replay. The module
+materialization witness explicitly truncates routes and clears zones.
+The orientation and packaging follow-ups touch specific items in
+`crates/hypercircuit/src/layout.rs`, `crates/hypercircuit/src/layout_module.rs`,
+`crates/hypercircuit/src/coordinates.rs`, `crates/hypercircuit/src/panel.rs`,
+`crates/hypercircuit/src/panel/tests.rs` and
+`crates/hypercircuit/tests/workflow.rs`.
+
+The layout-only run passed 17 library tests, 19 layout tests and two
+layout-module tests. The combined `drc,interchange` run passed 51 library,
+19 layout, three layout-module, nine release-workflow, ten workflow and
+two CLI tests. The private combined-feature JSON showed prose on all
+160 named authored items emitted from the assembly module and all 30 from
+its CSV module. The inventory flagged 64 and two derived trait members
+respectively without directly attached prose. The tracked-file inventory
+completed with 774 of 3,183 Rust sources still lacking an exact ledger path.
+The compiler-expanded layout and layout-module harnesses retained the
+descriptions of all 21 and nine authored functions and registered all 19
+and three tests respectively. Workspace formatting, focused Clippy with
+warnings denied and private HTML in both feature selections with warnings
+denied passed. The rendered pages include the placement origin, the
+undecided comparison fields, the references-list grammar and legacy number
+reader.
+
 ## Next work
 
 Trace the construction errors carried as text by board-boundary conversion.
-Review orientation and side in panel assembly and the treatment of authored
-access frames during panel expansion. Trace evidence-specific JSON
+Check how authored access and assembly coordinates in other units, axis
+conventions or views reach panel output. The cardinal placement and reflection
+witnesses use native axes and a common unit. Trace evidence-specific JSON
 and UTF-8 failures converted into diagnostic text. Reconcile which fabrication files
 and blocker counts are independently checked against the release catalog
 and which come from the inner fabrication manifest.

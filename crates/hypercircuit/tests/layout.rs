@@ -1,3 +1,5 @@
+//! Exercise layout validation, exact placement and assembly, routing handoff and KiCad interchange.
+
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
@@ -16,10 +18,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, PcbViaStack, SpecctraRoute, TraceLayer, ViaDrillIntent};
 
+/// Construct an exact board point from integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Check a front and mirrored back footprint against independent cardinal images, then invert both.
 #[test]
 fn placement_inverse_transform_exactly_replays_front_and_back_side_semantics() {
     let local = p(2, 3);
@@ -40,6 +44,7 @@ fn placement_inverse_transform_exactly_replays_front_and_back_side_semantics() {
     assert_eq!(placement.inverse_transform_point(&back), local);
 }
 
+/// Make a two-conductor board with one placed resistor, two connected traces, a via, zone and keepout.
 fn fixture() -> (Circuit, PcbLayout) {
     let ground = NetId::new("GND").unwrap();
     let signal = NetId::new("SIGNAL").unwrap();
@@ -211,6 +216,7 @@ fn fixture() -> (Circuit, PcbLayout) {
     (circuit, layout)
 }
 
+/// Validate the fixture and lower its two straight traces and through via to the routing carrier.
 #[test]
 fn representative_board_validates_and_lowers_routes_to_hyperpath() {
     let (circuit, layout) = fixture();
@@ -225,6 +231,7 @@ fn representative_board_validates_and_lowers_routes_to_hyperpath() {
     assert!(layout.vias[0].to_hyperpath(route_alias).is_ok());
 }
 
+/// Check the owning footprint and model index on a blank model URI and collapsed Z scale.
 #[test]
 fn invalid_package_model_reports_its_independent_record() {
     let (circuit, mut layout) = fixture();
@@ -247,6 +254,7 @@ fn invalid_package_model_reports_its_independent_record() {
     ));
 }
 
+/// Replay accepted traces and vias, retaining their net, width and plating, into a valid PCB.
 #[test]
 fn board_routing_problem_round_trips_accepted_hyperpath_candidates() {
     let (circuit, layout) = fixture();
@@ -277,6 +285,7 @@ fn board_routing_problem_round_trips_accepted_hyperpath_candidates() {
     assert!(rerouted.validate(&circuit).is_valid());
 }
 
+/// Require a new via to carry default mask intent and an explicit process-data omission.
 #[test]
 fn newly_routed_vias_report_missing_process_intent() {
     let (circuit, layout) = fixture();
@@ -308,6 +317,7 @@ fn newly_routed_vias_report_missing_process_intent() {
     );
 }
 
+/// Reject a negative opening margin large enough to eliminate the via opening.
 #[test]
 fn via_mask_opening_must_retain_positive_geometry() {
     let (circuit, mut layout) = fixture();
@@ -320,6 +330,7 @@ fn via_mask_opening_must_retain_positive_geometry() {
     }));
 }
 
+/// Check the fitted BOM, exact placement, CSV replay, schema and two child-qualified assembly copies.
 #[test]
 fn assembly_views_derive_bom_and_pick_and_place_from_retained_identities() {
     let (circuit, layout) = fixture();
@@ -416,6 +427,120 @@ fn assembly_views_derive_bom_and_pick_and_place_from_retained_identities() {
     );
 }
 
+/// A child rotation and local-X reflection transport the footprint's angle and mounting face.
+#[test]
+fn cardinal_panel_placement_composes_component_orientation() {
+    let (circuit, layout) = fixture();
+    let mut assembly = AssemblyOutputs::from_design(&circuit, &layout).unwrap();
+    assembly.pick_and_place[0].position = p(2, 3);
+    assembly.pick_and_place[0].rotation_degrees = Real::from(37);
+    for (mirrored, origin, rotation) in [(false, [17, 12], 127), (true, [17, 8], 53)] {
+        for (side, reflected_side) in [
+            (BoardSide::Front, BoardSide::Back),
+            (BoardSide::Back, BoardSide::Front),
+        ] {
+            assembly.pick_and_place[0].side = side;
+            let transform = RigidTransform2::new([20.into(), 10.into()], 1, mirrored).unwrap();
+            let canonical = assembly.canonical_v2(
+                "release",
+                CoordinateFrame2::panel_default(),
+                None,
+                Some(&transform),
+            );
+            let component = &canonical.components[0];
+            assert_eq!(component.centroid, Some(origin.map(Real::from)));
+            assert_eq!(component.rotation_degrees, Some(Real::from(rotation)));
+            assert_eq!(
+                component.side,
+                Some(if mirrored { reflected_side } else { side })
+            );
+        }
+    }
+}
+
+/// CSV must recover the complete ordered names even when they contain the BOM list separator.
+#[test]
+fn assembly_bom_preserves_whitespace_in_reference_names() {
+    let (circuit, layout) = fixture();
+    let mut output = AssemblyOutputs::from_design(&circuit, &layout).unwrap();
+    output.bom[0].references = [" A", "A B", "C\tD", "Q,\"X\"", "U\n1", "\tjson:[]"]
+        .map(|name| CircuitInstanceId::new(name).unwrap())
+        .into();
+    output.bom[0].quantity = output.bom[0].references.len();
+    output.bom[0].references.sort();
+    let footprint = &output.pick_and_place[0];
+    output.pick_and_place = output.bom[0]
+        .references
+        .iter()
+        .map(|reference| hypercircuit::PickAndPlaceRow {
+            reference: reference.clone(),
+            ..footprint.clone()
+        })
+        .collect();
+    let report = output.audit_csv_round_trip();
+    assert_eq!(report.issues, []);
+    assert_eq!(report.bom, output.bom);
+    assert_eq!(report.pick_and_place, output.pick_and_place);
+    let malformed = "quantity,references,part,model,land_pattern\n1,\tjson:{},,resistor,R_0603\n";
+    let report =
+        output.audit_csv_documents(malformed, &output.pick_and_place_csv(), &output.dnp_csv());
+    assert!(
+        matches!(&report.issues[0], hypercircuit::AssemblyRoundTripIssue::InvalidField { line: 2, field, .. } if field == "references")
+    );
+}
+
+/// An improper fraction in any of the three placement columns reimports with its exact sign.
+#[test]
+fn assembly_csv_preserves_signed_improper_fractions() {
+    let (circuit, layout) = fixture();
+    let mut output = AssemblyOutputs::from_design(&circuit, &layout).unwrap();
+    output.pick_and_place[0].position =
+        Point2::new("5/3".parse().unwrap(), "-9/4".parse().unwrap());
+    output.pick_and_place[0].rotation_degrees = "-361/2".parse().unwrap();
+    let report = output.audit_csv_round_trip();
+    assert_eq!(report.issues, []);
+    assert_eq!(report.pick_and_place, output.pick_and_place);
+    assert!(output.pick_and_place_csv().contains(",5/3,-9/4,-361/2,"));
+    let legacy = output
+        .pick_and_place_csv()
+        .replace("5/3,-9/4,-361/2", "1 2/3,-2 1/4,-180 1/2");
+    assert_eq!(
+        output.audit_csv_documents(&output.bom_csv(), &legacy, &output.dnp_csv()),
+        report
+    );
+}
+
+/// An unresolved sine identity and a parsed zero cannot support a proved coordinate mismatch.
+#[test]
+fn assembly_csv_preserves_an_undecided_scalar_comparison() {
+    let (circuit, layout) = fixture();
+    let mut expected = AssemblyOutputs::from_design(&circuit, &layout).unwrap();
+    expected.pick_and_place[0].position.x = Real::zero();
+    let wire = expected.pick_and_place_csv();
+    expected.pick_and_place[0].position.x = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let report = expected.audit_csv_documents(&expected.bom_csv(), &wire, &expected.dnp_csv());
+    assert!(!report.is_release_clean());
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::compare_reals(
+        &expected.pick_and_place[0].position.x,
+        &Real::zero(),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("the strict comparison must remain undecided on this witness")
+    };
+    assert_eq!(
+        report.issues,
+        [hypercircuit::AssemblyRoundTripIssue::UndecidedPlacement {
+            reference: CircuitInstanceId::new("R1").unwrap(),
+            field: hypercircuit::AssemblyCsvField::PositionX,
+            needed,
+            stage,
+        }]
+    );
+}
+
+/// Round-trip an escaped part handle, then inspect field, quantity, syntax, line and unplaced errors.
 #[test]
 fn assembly_csv_reimport_reports_typed_tampering_and_handles_quoted_parts() {
     let (mut circuit, layout) = fixture();
@@ -465,6 +590,21 @@ fn assembly_csv_reimport_reports_typed_tampering_and_handles_quoted_parts() {
         }
     )));
 
+    for newline in ["\r", "\n", "\r\n"] {
+        let malformed = format!(
+            "quantity,references,part,model,land_pattern\n1,R1,\"line{newline}break\"x,M,P\n"
+        );
+        let audit = assembly.audit_csv_documents(
+            &malformed,
+            &assembly.pick_and_place_csv(),
+            &assembly.dnp_csv(),
+        );
+        assert!(matches!(
+            &audit.issues[0],
+            hypercircuit::AssemblyRoundTripIssue::CsvSyntax { line: 3, .. }
+        ));
+    }
+
     let mut unplaced_layout = layout;
     unplaced_layout.placements.clear();
     let unplaced = AssemblyOutputs::from_design(&circuit, &unplaced_layout).unwrap();
@@ -477,6 +617,7 @@ fn assembly_csv_reimport_reports_typed_tampering_and_handles_quoted_parts() {
     }));
 }
 
+/// Distinguish duplicate pin mapping from a placed pin with no pad mapping.
 #[test]
 fn placed_instances_require_complete_nonduplicated_pin_to_pad_mappings() {
     let (circuit, mut layout) = fixture();
@@ -500,6 +641,7 @@ fn placed_instances_require_complete_nonduplicated_pin_to_pad_mappings() {
     );
 }
 
+/// Inspect review text, projection receipts and omissions for keepouts and via masks.
 #[test]
 fn kicad_review_board_exports_all_retained_copper_feature_families() {
     let (circuit, layout) = fixture();
@@ -522,6 +664,7 @@ fn kicad_review_board_exports_all_retained_copper_feature_families() {
     )));
 }
 
+/// Replay a rotated slotted pad, stackup and explicit omissions across a trace-width edit.
 #[test]
 fn kicad_semantic_round_trip_can_be_edited_and_reexported() {
     let (circuit, mut layout) = fixture();
@@ -626,6 +769,7 @@ fn kicad_semantic_round_trip_can_be_edited_and_reexported() {
     );
 }
 
+/// Require a round-drill projection and named omission for a diagonal routed slot.
 #[test]
 fn kicad_projects_non_native_routed_slots_to_valid_round_drills() {
     let (circuit, mut layout) = fixture();
@@ -648,6 +792,7 @@ fn kicad_projects_non_native_routed_slots_to_valid_round_drills() {
     )));
 }
 
+/// Recover native stackup and class minima from board, project and rule companions across two exports.
 #[test]
 fn kicad_stackup_and_custom_rule_companion_round_trip_exact_policy() {
     let (circuit, mut layout) = fixture();
@@ -771,6 +916,7 @@ fn kicad_stackup_and_custom_rule_companion_round_trip_exact_policy() {
     );
 }
 
+/// Check emitted inherited minima, preferred values and the signal-integrity omission.
 #[test]
 fn kicad_custom_rules_report_flattened_and_nonrepresentable_class_policy() {
     let (circuit, mut layout) = fixture();
@@ -841,6 +987,7 @@ fn kicad_custom_rules_report_flattened_and_nonrepresentable_class_policy() {
     assert!(export.design_rule_projections[0].flattened_inheritance);
 }
 
+/// Recover preferred project values and report unsupported composite assignments and wildcard patterns.
 #[test]
 fn kicad_project_import_keeps_native_defaults_and_reports_composite_patterns() {
     let (circuit, mut layout) = fixture();

@@ -78,17 +78,17 @@ impl LayoutTransform {
         }
     }
 
+    /// Compose the child footprint's signed angle and mounted face in the parent board.
     fn transform_orientation(&self, rotation_degrees: &Real, side: BoardSide) -> (Real, BoardSide) {
-        match self.side {
-            BoardSide::Front => (
-                self.rotation_degrees.clone() + rotation_degrees.clone(),
-                side,
+        let reflected = self.side == BoardSide::Back;
+        (
+            crate::coordinates::compose_placement_angle(
+                &self.rotation_degrees,
+                reflected,
+                rotation_degrees,
             ),
-            BoardSide::Back => (
-                self.rotation_degrees.clone() - rotation_degrees.clone(),
-                flip_side(side),
-            ),
-        }
+            side.after_reflection(reflected),
+        )
     }
 }
 
@@ -870,10 +870,3 @@ stable_id!(
     LengthTuningPatternId,
     PhaseTuningGroupId,
 );
-
-fn flip_side(side: BoardSide) -> BoardSide {
-    match side {
-        BoardSide::Front => BoardSide::Back,
-        BoardSide::Back => BoardSide::Front,
-    }
-}

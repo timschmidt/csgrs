@@ -1,3 +1,5 @@
+//! Hierarchical layout placement, reflection, rule qualification and native replay.
+
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
@@ -17,10 +19,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{ArcDirection, CubicBezier, ExplicitCircularArc, LinePathSegment, TraceLayer};
 
+/// Build an integer point in the local or parent frame.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Define a child with one exported input, a local net and two named part instances.
 fn child_circuit() -> Circuit {
     let input = NetId::new("IN").unwrap();
     let local = NetId::new("LOCAL").unwrap();
@@ -68,6 +72,7 @@ fn child_circuit() -> Circuit {
     })
 }
 
+/// Bind two copies of the sensor module to the same bus in the root circuit.
 fn hierarchy() -> CircuitLibrary {
     let bus = NetId::new("BUS").unwrap();
     let child = |id: &str| SubcircuitInstance {
@@ -96,6 +101,7 @@ fn hierarchy() -> CircuitLibrary {
     }
 }
 
+/// Make the empty single-copper-layer parent that receives both module placements.
 fn board() -> PcbLayout {
     PcbLayout {
         id: BoardId::new("module-board").unwrap(),
@@ -124,6 +130,7 @@ fn board() -> PcbLayout {
     }
 }
 
+/// Define grouped placements, line, arc and Bézier routing, via, zone, keepout and local rule references.
 fn module() -> LayoutModule {
     let local = NetId::new("LOCAL").unwrap();
     let pattern = LandPatternId::new("MODULE_PATTERN").unwrap();
@@ -313,6 +320,7 @@ fn module() -> LayoutModule {
     }
 }
 
+/// Place one reflected copy at (20, 0) and a second copy at the origin.
 fn assembly() -> LayoutAssembly {
     LayoutAssembly {
         board: board(),
@@ -336,6 +344,8 @@ fn assembly() -> LayoutAssembly {
     }
 }
 
+/// Check qualified identities, rule inheritance, reflection, arc direction and route lowering.
+/// The geometry-feature witness materializes the retained line portion with zones removed.
 #[test]
 fn reusable_layout_modules_compose_to_flat_hyperpath_ready_intent() {
     let report = assembly().compose(&hierarchy()).unwrap();
@@ -460,6 +470,7 @@ fn reusable_layout_modules_compose_to_flat_hyperpath_ready_intent() {
     }
 }
 
+/// Require typed rejections for an unknown grouped placement, side conflict and duplicate or missing hierarchy path.
 #[test]
 fn module_validation_and_scope_binding_fail_before_partial_composition() {
     let circuits = hierarchy();
@@ -511,6 +522,7 @@ fn module_validation_and_scope_binding_fail_before_partial_composition() {
 }
 
 #[cfg(feature = "interchange")]
+/// Re-import the complete native layout assembly and compose both hierarchical children.
 #[test]
 fn reusable_layout_assembly_round_trips_before_composition() {
     let assembly = assembly();

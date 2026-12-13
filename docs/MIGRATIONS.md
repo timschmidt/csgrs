@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Panel placement and assembly CSV replay (2026-12-13)
+
+Regenerate assembly and test-access artifacts for rotated or mirrored panel
+children. The assembly angle in native board axes is the child's quarter-turn
+angle plus the component angle for an unreflected child, and their difference
+for a reflected child. Reflection swaps the physical mounting or probe face.
+The centroid field is the placed footprint origin. Supply board-local input
+coordinates in the placement's length unit. Panel and child name
+segments in qualified output IDs now escape literal `%` as `%25` and `/` as
+`%2F`. The trailing component or access name retains its original text.
+
+Placement CSV now emits signed improper fractions such as `-9/4`. The reader
+also accepts the historical mixed spelling `-2 1/4`. An ordinary BOM
+references cell still contains space-separated designators. When any
+designator in the group contains whitespace, the decoded cell starts with a
+literal tab followed by `json:` and a JSON array of the complete names.
+External readers should check for this prefix after decoding CSV quoting.
+Handle `AssemblyRoundTripIssue::UndecidedPlacement` when strict comparison
+of a parsed coordinate or angle needs further refinement. Its designator,
+field, stage and refinement need identify the blocked decision.
+
 ## Panel substrate checks and diagnostics (2026-12-13)
 
 Panel validation now measures the placed, filled linear outlines, including

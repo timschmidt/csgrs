@@ -1,7 +1,8 @@
 //! Deterministic BOM and pick-and-place views over retained circuit/layout intent.
 
+mod csv;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use hyperlattice::Point2;
 
@@ -20,41 +21,74 @@ pub const ASSEMBLY_DATA_VERSION: u32 = 2;
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssemblyEvidence<T> {
-    Provided(T),
-    NotProvided { reason: String },
-    NotRequired { reason: String },
+    /// Evidence retained for this field.
+    Provided(
+        /// Actual value supplied by the source.
+        T,
+    ),
+    /// A fitted component has no retained evidence for this field.
+    NotProvided {
+        /// What the source would need to supply.
+        reason: String,
+    },
+    /// This field is inapplicable to this component's population status.
+    NotRequired {
+        /// Why the assembly does not need this fact.
+        reason: String,
+    },
 }
 
 /// One machine-neutral canonical component record.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssemblyComponentV2 {
+    /// Identity used by the assembly document, qualified by panel and child on expansion.
     pub stable_component_id: String,
+    /// Original logical designator, shared by all copies of one board.
     pub reference: CircuitInstanceId,
+    /// Selected part override or base part handle for a fitted instance.
     pub chosen_part: Option<PartRef>,
+    /// Whether the selected variant explicitly omits population.
     pub dnp: bool,
+    /// Child instance name when expanded for a panel.
     pub panel_child: Option<String>,
+    /// Mounting face after any physical reflection, absent for DNP.
     pub side: Option<BoardSide>,
+    /// Footprint placement origin in the declared output coordinates, absent for DNP.
     pub centroid: Option<[Real; 2]>,
+    /// Exact composed footprint angle in degrees, before any machine-specific normalization.
     pub rotation_degrees: Option<Real>,
+    /// Caller-declared convention of the emitted placement.
     pub coordinate_frame: CoordinateFrame2,
+    /// Availability of a component polarity mark.
     pub polarity: AssemblyEvidence<String>,
+    /// Availability of the pin-one marker.
     pub pin_one: AssemblyEvidence<String>,
+    /// Availability of the selected package height.
     pub height: AssemblyEvidence<Real>,
+    /// Retained physical land pattern for a fitted placement.
     pub package: Option<LandPatternId>,
+    /// Source handles supporting this record, currently the selected part when present.
     pub provenance: Vec<String>,
 }
 
-/// Canonical assembly schema v2; CSV remains a rendered adapter.
+/// Exact canonical assembly records for one release and population variant.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssemblyDataV2 {
+    /// Assembly document family identifier.
     pub schema: String,
+    /// Schema revision used to encode the records.
     pub version: u32,
+    /// Release identity supplied by the caller.
     pub release: String,
+    /// Selected population variant name, or `default`.
     pub variant: String,
+    /// Panel name when supplied.
     pub panel: Option<String>,
+    /// Coordinate convention declared for the component records.
     pub coordinate_frame: CoordinateFrame2,
+    /// Fitted placements and explicit DNP records, ordered by child then reference on a panel.
     pub components: Vec<AssemblyComponentV2>,
 }
 
@@ -62,13 +96,21 @@ pub struct AssemblyDataV2 {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssemblyCsvDialect {
+    /// Identifier of the CSV sidecar format.
     pub schema: String,
+    /// Revision of the sidecar schema.
     pub schema_version: u32,
+    /// BOM, pick-and-place or DNP document name.
     pub document: String,
+    /// Field separator used by the writer.
     pub delimiter: char,
+    /// Character doubled inside a quoted field.
     pub quote: char,
+    /// Record separator emitted by the writer, named as LF.
     pub line_ending: String,
+    /// Text encoding of the rendered bytes.
     pub encoding: String,
+    /// Required column names in wire order.
     pub columns: Vec<String>,
     /// JSON Schema for the decoded row object after CSV parsing.
     pub row_schema: serde_json::Value,
@@ -100,21 +142,36 @@ pub enum AssemblyVariantIssue {
     /// Circuit or layout structural validation failed before variant selection.
     InvalidDesign,
     /// DNP list repeats one instance.
-    DuplicateDnp(CircuitInstanceId),
+    DuplicateDnp(
+        /// Repeated unpopulated designator.
+        CircuitInstanceId,
+    ),
     /// DNP list references no circuit instance.
-    UnknownDnp(CircuitInstanceId),
+    UnknownDnp(
+        /// Unpopulated designator absent from the circuit.
+        CircuitInstanceId,
+    ),
     /// More than one part override targets an instance.
-    DuplicatePartOverride(CircuitInstanceId),
+    DuplicatePartOverride(
+        /// Designator with several substitutions.
+        CircuitInstanceId,
+    ),
     /// Part override references no circuit instance.
-    UnknownPartOverride(CircuitInstanceId),
+    UnknownPartOverride(
+        /// Substitution target absent from the circuit.
+        CircuitInstanceId,
+    ),
     /// A DNP instance also declares a fitted-part override.
-    OverrideOnDnp(CircuitInstanceId),
+    OverrideOnDnp(
+        /// Designator declared both unpopulated and substituted.
+        CircuitInstanceId,
+    ),
 }
 
 /// Deterministic variant validation report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssemblyVariantValidationReport {
-    /// Every population/reference issue in authored order.
+    /// DNP findings in authored order followed by override findings in authored order.
     pub issues: Vec<AssemblyVariantIssue>,
 }
 
@@ -205,17 +262,20 @@ pub enum AssemblyCsvField {
 pub enum AssemblyRoundTripIssue {
     /// A fitted logical instance has no physical placement and cannot appear
     /// in either emitted assembly document.
-    UnplacedInstance(CircuitInstanceId),
+    UnplacedInstance(
+        /// Fitted reference missing a PCB placement.
+        CircuitInstanceId,
+    ),
     /// CSV quoting or record termination is malformed.
     CsvSyntax {
         /// Affected document.
         document: AssemblyCsvDocument,
-        /// One-based source line.
+        /// One-based physical source line.
         line: usize,
         /// Parser diagnostic.
         detail: String,
     },
-    /// The exact expected column header was not recovered.
+    /// The expected column header was missing or differed in content or order.
     Header {
         /// Affected document.
         document: AssemblyCsvDocument,
@@ -228,7 +288,7 @@ pub enum AssemblyRoundTripIssue {
     RowWidth {
         /// Affected document.
         document: AssemblyCsvDocument,
-        /// One-based source line.
+        /// One-based physical source line.
         line: usize,
         /// Expected field count.
         expected: usize,
@@ -239,7 +299,7 @@ pub enum AssemblyRoundTripIssue {
     InvalidField {
         /// Affected document.
         document: AssemblyCsvDocument,
-        /// One-based source line.
+        /// One-based physical source line.
         line: usize,
         /// Column name.
         field: String,
@@ -248,7 +308,7 @@ pub enum AssemblyRoundTripIssue {
     },
     /// A BOM quantity differs from its recovered reference count.
     BomQuantity {
-        /// One-based source line.
+        /// One-based physical source line.
         line: usize,
         /// Declared quantity.
         declared: usize,
@@ -275,6 +335,17 @@ pub enum AssemblyRoundTripIssue {
         document: AssemblyCsvDocument,
         /// Unexpected logical reference.
         reference: CircuitInstanceId,
+    },
+    /// Strict numeric comparison could not establish equality or inequality for a placement field.
+    UndecidedPlacement {
+        /// Designator shared by the retained and parsed rows.
+        reference: CircuitInstanceId,
+        /// Coordinate or rotation requiring a comparison.
+        field: AssemblyCsvField,
+        /// Further work or capability identified by the strict predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage at which the predicate stopped.
+        stage: hyperlimit::Escalation,
     },
     /// A design-owned field differs after re-import.
     FieldMismatch {
@@ -305,7 +376,7 @@ pub struct AssemblyRoundTripReport {
 }
 
 impl AssemblyRoundTripReport {
-    /// Whether every design-owned assembly field round-tripped exactly.
+    /// True when parsing and reconciliation recorded no syntax, field, grouping or placement issue.
     pub fn is_release_clean(&self) -> bool {
         self.issues.is_empty()
     }
@@ -318,9 +389,9 @@ pub struct AssemblyOutputs {
     pub variant: Option<AssemblyVariantId>,
     /// Grouped BOM lines.
     pub bom: Vec<BomLine>,
-    /// One row per placed logical instance.
+    /// One row per fitted and placed logical instance.
     pub pick_and_place: Vec<PickAndPlaceRow>,
-    /// Logical instances absent from the PCB placement set.
+    /// Fitted logical instances absent from the PCB placement set.
     pub unplaced_instances: Vec<CircuitInstanceId>,
     /// Explicit DNP instances excluded from BOM and placement output.
     pub dnp_instances: Vec<CircuitInstanceId>,
@@ -353,6 +424,8 @@ impl AssemblyOutputs {
         Ok(Self::build(circuit, layout, Some(variant)))
     }
 
+    /// Group placed fitted instances by selected part, electrical model and land pattern.
+    /// Preserve unplaced fitted references separately and omit DNP instances from both views.
     fn build(circuit: &Circuit, layout: &PcbLayout, variant: Option<&AssemblyVariant>) -> Self {
         let placements = layout
             .placements
@@ -438,67 +511,11 @@ impl AssemblyOutputs {
         }
     }
 
-    /// Writes a deterministic reviewable BOM CSV.
-    pub fn bom_csv(&self) -> String {
-        let mut output = "quantity,references,part,model,land_pattern\n".to_owned();
-        for line in &self.bom {
-            let references = line
-                .references
-                .iter()
-                .map(CircuitInstanceId::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            output.push_str(&format!(
-                "{},{},{},{},{}\n",
-                line.quantity,
-                csv(&references),
-                csv(line.part.as_ref().map(PartRef::as_str).unwrap_or("")),
-                csv(line.model.as_str()),
-                csv(line.land_pattern.as_str())
-            ));
-        }
-        output
-    }
-
-    /// Writes deterministic exact-coordinate pick-and-place CSV.
-    pub fn pick_and_place_csv(&self) -> String {
-        let mut output = "reference,part,land_pattern,x,y,rotation_degrees,side\n".to_owned();
-        for row in &self.pick_and_place {
-            output.push_str(&format!(
-                "{},{},{},{},{},{},{}\n",
-                csv(row.reference.as_str()),
-                csv(row.part.as_ref().map(PartRef::as_str).unwrap_or("")),
-                csv(row.land_pattern.as_str()),
-                csv(&row.position.x.to_string()),
-                csv(&row.position.y.to_string()),
-                csv(&row.rotation_degrees.to_string()),
-                match row.side {
-                    BoardSide::Front => "front",
-                    BoardSide::Back => "back",
-                }
-            ));
-        }
-        output
-    }
-
-    /// Writes an explicit DNP list for assembly documentation.
-    pub fn dnp_csv(&self) -> String {
-        let mut output = "reference,variant\n".to_owned();
-        for instance in &self.dnp_instances {
-            output.push_str(&format!(
-                "{},{}\n",
-                csv(instance.as_str()),
-                csv(self
-                    .variant
-                    .as_ref()
-                    .map(AssemblyVariantId::as_str)
-                    .unwrap_or(""))
-            ));
-        }
-        output
-    }
-
-    /// Builds canonical assembly schema v2 using exact retained coordinates.
+    /// Build sorted fitted and DNP records in the caller's declared frame. A placement
+    /// transform moves origins and composes rotations and mounting faces. Input and output
+    /// use the placement's common length unit and native-axis angle convention. The frame
+    /// declaration itself supplies no unit, view or axis conversion. The centroid field
+    /// is the authored footprint origin. Unplaced fitted instances remain in the source report.
     pub fn canonical_v2(
         &self,
         release: impl Into<String>,
@@ -511,17 +528,27 @@ impl AssemblyOutputs {
             .iter()
             .map(|row| {
                 let centroid = [row.position.x.clone(), row.position.y.clone()];
-                let centroid =
-                    board_to_panel.map_or(centroid.clone(), |transform| transform.apply(centroid));
+                let (centroid, rotation, side) = match board_to_panel {
+                    Some(transform) => (
+                        transform.apply(centroid),
+                        crate::coordinates::compose_placement_angle(
+                            &Real::from(90_u16 * u16::from(transform.quarter_turns())),
+                            transform.mirror_x,
+                            &row.rotation_degrees,
+                        ),
+                        row.side.after_reflection(transform.mirror_x),
+                    ),
+                    None => (centroid, row.rotation_degrees.clone(), row.side),
+                };
                 AssemblyComponentV2 {
                     stable_component_id: format!("component:{}", row.reference.as_str()),
                     reference: row.reference.clone(),
                     chosen_part: row.part.clone(),
                     dnp: false,
                     panel_child: None,
-                    side: Some(row.side),
+                    side: Some(side),
                     centroid: Some(centroid),
-                    rotation_degrees: Some(row.rotation_degrees.clone()),
+                    rotation_degrees: Some(rotation),
                     coordinate_frame: frame.clone(),
                     polarity: AssemblyEvidence::NotProvided {
                         reason: "no typed polarity marker retained for this component".into(),
@@ -586,6 +613,7 @@ impl AssemblyOutputs {
 
     /// Expand canonical assembly records for matching children with unique instance names.
     /// Missing boards and ambiguous child identities produce panel diagnostics.
+    /// Materializes one record per matching child and fitted placement or explicit DNP.
     pub fn canonical_v2_for_panel(
         &self,
         release: impl Into<String>,
@@ -602,11 +630,10 @@ impl AssemblyOutputs {
                 Some(panel.id.clone()),
                 Some(&child.transform),
             );
+            let prefix = panel.child_output_prefix(&child.id);
             for component in &mut child_data.components {
-                component.stable_component_id = format!(
-                    "panel:{}/child:{}/{}",
-                    panel.id, child.id, component.stable_component_id
-                );
+                component.stable_component_id =
+                    format!("{prefix}/{}", component.stable_component_id);
                 component.panel_child = Some(child.id.clone());
             }
             components.extend(child_data.components);
@@ -645,7 +672,8 @@ impl AssemblyOutputs {
             .expect("canonical assembly data is infallibly serializable")
     }
 
-    /// JSON Schema for the stable top-level assembly-data v2 contract.
+    /// Schema for document keys and component structure. Exact scalar payloads and frame
+    /// invariants require the native decoder and consumer validation.
     pub fn canonical_v2_json_schema() -> serde_json::Value {
         serde_json::json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -714,114 +742,6 @@ impl AssemblyOutputs {
             }
         })
     }
-
-    /// Describes each rendered CSV's exact parser dialect and columns.
-    pub fn csv_dialect(document: AssemblyCsvDocument) -> AssemblyCsvDialect {
-        let (name, columns) = match document {
-            AssemblyCsvDocument::Bom => (
-                "bom",
-                vec!["quantity", "references", "part", "model", "land_pattern"],
-            ),
-            AssemblyCsvDocument::PickAndPlace => (
-                "pick_and_place",
-                vec![
-                    "reference",
-                    "part",
-                    "land_pattern",
-                    "x",
-                    "y",
-                    "rotation_degrees",
-                    "side",
-                ],
-            ),
-            AssemblyCsvDocument::Dnp => ("dnp", vec!["reference", "variant"]),
-        };
-        AssemblyCsvDialect {
-            schema: "hypercircuit.assembly-csv-dialect".into(),
-            schema_version: 1,
-            document: name.into(),
-            delimiter: ',',
-            quote: '"',
-            line_ending: "LF".into(),
-            encoding: "UTF-8".into(),
-            columns: columns.into_iter().map(str::to_owned).collect(),
-            row_schema: Self::csv_row_json_schema(document),
-        }
-    }
-
-    /// JSON Schema for one decoded row of a rendered assembly CSV.
-    pub fn csv_row_json_schema(document: AssemblyCsvDocument) -> serde_json::Value {
-        let dialect = match document {
-            AssemblyCsvDocument::Bom => (
-                "bom",
-                vec!["quantity", "references", "part", "model", "land_pattern"],
-            ),
-            AssemblyCsvDocument::PickAndPlace => (
-                "pick-and-place",
-                vec![
-                    "reference",
-                    "part",
-                    "land_pattern",
-                    "x",
-                    "y",
-                    "rotation_degrees",
-                    "side",
-                ],
-            ),
-            AssemblyCsvDocument::Dnp => ("dnp", vec!["reference", "variant"]),
-        };
-        let properties = dialect
-            .1
-            .iter()
-            .map(|column| {
-                (
-                    (*column).to_owned(),
-                    serde_json::json!({ "type": "string" }),
-                )
-            })
-            .collect::<serde_json::Map<_, _>>();
-        serde_json::json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": format!("urn:hypercircuit:assembly-csv-row:{}:1", dialect.0),
-            "type": "object",
-            "additionalProperties": false,
-            "required": dialect.1,
-            "properties": properties
-        })
-    }
-
-    /// Serializes and independently re-imports all assembly CSV documents.
-    pub fn audit_csv_round_trip(&self) -> AssemblyRoundTripReport {
-        self.audit_csv_documents(&self.bom_csv(), &self.pick_and_place_csv(), &self.dnp_csv())
-    }
-
-    /// Re-imports caller-supplied assembly CSV and reconciles every
-    /// design-owned field with this retained output.
-    pub fn audit_csv_documents(
-        &self,
-        bom_csv: &str,
-        pick_and_place_csv: &str,
-        dnp_csv: &str,
-    ) -> AssemblyRoundTripReport {
-        let mut issues = self
-            .unplaced_instances
-            .iter()
-            .cloned()
-            .map(AssemblyRoundTripIssue::UnplacedInstance)
-            .collect::<Vec<_>>();
-        let bom = parse_bom_csv(bom_csv, &mut issues);
-        let pick_and_place = parse_pick_and_place_csv(pick_and_place_csv, &mut issues);
-        let dnp = parse_dnp_csv(dnp_csv, &mut issues);
-        reconcile_bom(&self.bom, &bom, &mut issues);
-        reconcile_pick_and_place(&self.pick_and_place, &pick_and_place, &mut issues);
-        reconcile_dnp(self, &dnp, &mut issues);
-        AssemblyRoundTripReport {
-            bom,
-            pick_and_place,
-            dnp,
-            issues,
-        }
-    }
 }
 
 impl AssemblyVariant {
@@ -861,631 +781,5 @@ impl AssemblyVariant {
             }
         }
         AssemblyVariantValidationReport { issues }
-    }
-}
-
-fn csv(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_owned()
-    }
-}
-
-#[derive(Clone, Debug)]
-struct CsvRecord {
-    line: usize,
-    fields: Vec<String>,
-}
-
-fn parse_csv(
-    input: &str,
-    document: AssemblyCsvDocument,
-) -> Result<Vec<CsvRecord>, AssemblyRoundTripIssue> {
-    let mut records = Vec::new();
-    let mut fields = Vec::new();
-    let mut field = String::new();
-    let mut chars = input.chars().peekable();
-    let mut line = 1;
-    let mut record_line = 1;
-    let mut quoted = false;
-    let mut quote_closed = false;
-    let mut field_started = false;
-
-    while let Some(ch) = chars.next() {
-        if quoted {
-            match ch {
-                '"' if chars.peek() == Some(&'"') => {
-                    chars.next();
-                    field.push('"');
-                }
-                '"' => {
-                    quoted = false;
-                    quote_closed = true;
-                }
-                '\n' => {
-                    field.push('\n');
-                    line += 1;
-                }
-                _ => field.push(ch),
-            }
-            continue;
-        }
-        if quote_closed && !matches!(ch, ',' | '\n' | '\r') {
-            return Err(AssemblyRoundTripIssue::CsvSyntax {
-                document,
-                line,
-                detail: "characters follow a closing quote".into(),
-            });
-        }
-        match ch {
-            '"' if !field_started => {
-                quoted = true;
-                field_started = true;
-            }
-            '"' => {
-                return Err(AssemblyRoundTripIssue::CsvSyntax {
-                    document,
-                    line,
-                    detail: "quote appears inside an unquoted field".into(),
-                });
-            }
-            ',' => {
-                fields.push(std::mem::take(&mut field));
-                field_started = false;
-                quote_closed = false;
-            }
-            '\n' => {
-                fields.push(std::mem::take(&mut field));
-                records.push(CsvRecord {
-                    line: record_line,
-                    fields: std::mem::take(&mut fields),
-                });
-                line += 1;
-                record_line = line;
-                field_started = false;
-                quote_closed = false;
-            }
-            '\r' if chars.peek() == Some(&'\n') => {}
-            '\r' => {
-                fields.push(std::mem::take(&mut field));
-                records.push(CsvRecord {
-                    line: record_line,
-                    fields: std::mem::take(&mut fields),
-                });
-                line += 1;
-                record_line = line;
-                field_started = false;
-                quote_closed = false;
-            }
-            _ => {
-                field.push(ch);
-                field_started = true;
-            }
-        }
-    }
-    if quoted {
-        return Err(AssemblyRoundTripIssue::CsvSyntax {
-            document,
-            line,
-            detail: "unterminated quoted field".into(),
-        });
-    }
-    if field_started || quote_closed || !fields.is_empty() {
-        fields.push(field);
-        records.push(CsvRecord {
-            line: record_line,
-            fields,
-        });
-    }
-    Ok(records)
-}
-
-fn records_with_header(
-    input: &str,
-    document: AssemblyCsvDocument,
-    expected: &[&str],
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) -> Vec<CsvRecord> {
-    let records = match parse_csv(input, document) {
-        Ok(records) => records,
-        Err(issue) => {
-            issues.push(issue);
-            return Vec::new();
-        }
-    };
-    let Some((header, rows)) = records.split_first() else {
-        issues.push(AssemblyRoundTripIssue::Header {
-            document,
-            expected: expected.iter().map(|field| (*field).to_owned()).collect(),
-            parsed: Vec::new(),
-        });
-        return Vec::new();
-    };
-    let expected = expected
-        .iter()
-        .map(|field| (*field).to_owned())
-        .collect::<Vec<_>>();
-    if header.fields != expected {
-        issues.push(AssemblyRoundTripIssue::Header {
-            document,
-            expected,
-            parsed: header.fields.clone(),
-        });
-        return Vec::new();
-    }
-    rows.to_vec()
-}
-
-fn row_width(
-    record: &CsvRecord,
-    document: AssemblyCsvDocument,
-    expected: usize,
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) -> bool {
-    if record.fields.len() == expected {
-        true
-    } else {
-        issues.push(AssemblyRoundTripIssue::RowWidth {
-            document,
-            line: record.line,
-            expected,
-            parsed: record.fields.len(),
-        });
-        false
-    }
-}
-
-fn invalid_field(
-    document: AssemblyCsvDocument,
-    record: &CsvRecord,
-    field: &str,
-    index: usize,
-) -> AssemblyRoundTripIssue {
-    AssemblyRoundTripIssue::InvalidField {
-        document,
-        line: record.line,
-        field: field.into(),
-        value: record.fields[index].clone(),
-    }
-}
-
-fn parse_bom_csv(input: &str, issues: &mut Vec<AssemblyRoundTripIssue>) -> Vec<BomLine> {
-    let document = AssemblyCsvDocument::Bom;
-    let records = records_with_header(
-        input,
-        document,
-        &["quantity", "references", "part", "model", "land_pattern"],
-        issues,
-    );
-    let mut output = Vec::new();
-    let mut seen = BTreeSet::new();
-    for record in records {
-        if !row_width(&record, document, 5, issues) {
-            continue;
-        }
-        let Ok(quantity) = record.fields[0].parse::<usize>() else {
-            issues.push(invalid_field(document, &record, "quantity", 0));
-            continue;
-        };
-        let mut references = Vec::new();
-        let mut valid = true;
-        for value in record.fields[1].split_whitespace() {
-            match CircuitInstanceId::new(value) {
-                Ok(reference) => {
-                    if !seen.insert(reference.clone()) {
-                        issues.push(AssemblyRoundTripIssue::DuplicateReference {
-                            document,
-                            reference: reference.clone(),
-                        });
-                    }
-                    references.push(reference);
-                }
-                Err(_) => {
-                    issues.push(invalid_field(document, &record, "references", 1));
-                    valid = false;
-                }
-            }
-        }
-        if quantity != references.len() {
-            issues.push(AssemblyRoundTripIssue::BomQuantity {
-                line: record.line,
-                declared: quantity,
-                references: references.len(),
-            });
-        }
-        let part = if record.fields[2].is_empty() {
-            None
-        } else {
-            match PartRef::new(record.fields[2].clone()) {
-                Ok(part) => Some(part),
-                Err(_) => {
-                    issues.push(invalid_field(document, &record, "part", 2));
-                    valid = false;
-                    None
-                }
-            }
-        };
-        let model = match DeviceModelId::new(record.fields[3].clone()) {
-            Ok(model) => model,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "model", 3));
-                continue;
-            }
-        };
-        let land_pattern = match LandPatternId::new(record.fields[4].clone()) {
-            Ok(pattern) => pattern,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "land_pattern", 4));
-                continue;
-            }
-        };
-        if valid {
-            output.push(BomLine {
-                part,
-                model,
-                land_pattern,
-                quantity,
-                references,
-            });
-        }
-    }
-    output
-}
-
-fn parse_pick_and_place_csv(
-    input: &str,
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) -> Vec<PickAndPlaceRow> {
-    let document = AssemblyCsvDocument::PickAndPlace;
-    let records = records_with_header(
-        input,
-        document,
-        &[
-            "reference",
-            "part",
-            "land_pattern",
-            "x",
-            "y",
-            "rotation_degrees",
-            "side",
-        ],
-        issues,
-    );
-    let mut output = Vec::new();
-    let mut seen = BTreeSet::new();
-    for record in records {
-        if !row_width(&record, document, 7, issues) {
-            continue;
-        }
-        let reference = match CircuitInstanceId::new(record.fields[0].clone()) {
-            Ok(reference) => reference,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "reference", 0));
-                continue;
-            }
-        };
-        if !seen.insert(reference.clone()) {
-            issues.push(AssemblyRoundTripIssue::DuplicateReference {
-                document,
-                reference: reference.clone(),
-            });
-        }
-        let part = if record.fields[1].is_empty() {
-            None
-        } else {
-            match PartRef::new(record.fields[1].clone()) {
-                Ok(part) => Some(part),
-                Err(_) => {
-                    issues.push(invalid_field(document, &record, "part", 1));
-                    continue;
-                }
-            }
-        };
-        let land_pattern = match LandPatternId::new(record.fields[2].clone()) {
-            Ok(pattern) => pattern,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "land_pattern", 2));
-                continue;
-            }
-        };
-        let x = match Real::from_str(&record.fields[3]) {
-            Ok(value) => value,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "x", 3));
-                continue;
-            }
-        };
-        let y = match Real::from_str(&record.fields[4]) {
-            Ok(value) => value,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "y", 4));
-                continue;
-            }
-        };
-        let rotation_degrees = match Real::from_str(&record.fields[5]) {
-            Ok(value) => value,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "rotation_degrees", 5));
-                continue;
-            }
-        };
-        let side = match record.fields[6].as_str() {
-            "front" => BoardSide::Front,
-            "back" => BoardSide::Back,
-            _ => {
-                issues.push(invalid_field(document, &record, "side", 6));
-                continue;
-            }
-        };
-        output.push(PickAndPlaceRow {
-            reference,
-            part,
-            land_pattern,
-            position: Point2::new(x, y),
-            rotation_degrees,
-            side,
-        });
-    }
-    output
-}
-
-fn parse_dnp_csv(input: &str, issues: &mut Vec<AssemblyRoundTripIssue>) -> Vec<AssemblyDnpRow> {
-    let document = AssemblyCsvDocument::Dnp;
-    let records = records_with_header(input, document, &["reference", "variant"], issues);
-    let mut output = Vec::new();
-    let mut seen = BTreeSet::new();
-    for record in records {
-        if !row_width(&record, document, 2, issues) {
-            continue;
-        }
-        let reference = match CircuitInstanceId::new(record.fields[0].clone()) {
-            Ok(reference) => reference,
-            Err(_) => {
-                issues.push(invalid_field(document, &record, "reference", 0));
-                continue;
-            }
-        };
-        if !seen.insert(reference.clone()) {
-            issues.push(AssemblyRoundTripIssue::DuplicateReference {
-                document,
-                reference: reference.clone(),
-            });
-        }
-        let variant = if record.fields[1].is_empty() {
-            None
-        } else {
-            match AssemblyVariantId::new(record.fields[1].clone()) {
-                Ok(variant) => Some(variant),
-                Err(_) => {
-                    issues.push(invalid_field(document, &record, "variant", 1));
-                    continue;
-                }
-            }
-        };
-        output.push(AssemblyDnpRow { reference, variant });
-    }
-    output
-}
-
-fn reconcile_reference_sets<T, U>(
-    document: AssemblyCsvDocument,
-    expected: &BTreeMap<CircuitInstanceId, T>,
-    parsed: &BTreeMap<CircuitInstanceId, U>,
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) {
-    for reference in expected.keys() {
-        if !parsed.contains_key(reference) {
-            issues.push(AssemblyRoundTripIssue::MissingReference {
-                document,
-                reference: reference.clone(),
-            });
-        }
-    }
-    for reference in parsed.keys() {
-        if !expected.contains_key(reference) {
-            issues.push(AssemblyRoundTripIssue::UnexpectedReference {
-                document,
-                reference: reference.clone(),
-            });
-        }
-    }
-}
-
-fn mismatch(
-    document: AssemblyCsvDocument,
-    reference: Option<&CircuitInstanceId>,
-    field: AssemblyCsvField,
-    expected: impl Into<String>,
-    parsed: impl Into<String>,
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) {
-    issues.push(AssemblyRoundTripIssue::FieldMismatch {
-        document,
-        reference: reference.cloned(),
-        field,
-        expected: expected.into(),
-        parsed: parsed.into(),
-    });
-}
-
-fn optional_part(part: Option<&PartRef>) -> &str {
-    part.map(PartRef::as_str).unwrap_or("")
-}
-
-fn reconcile_bom(
-    expected: &[BomLine],
-    parsed: &[BomLine],
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) {
-    type BomFacts = (Option<PartRef>, DeviceModelId, LandPatternId);
-    let flatten = |lines: &[BomLine]| {
-        lines
-            .iter()
-            .flat_map(|line| {
-                line.references.iter().cloned().map(|reference| {
-                    (
-                        reference,
-                        (
-                            line.part.clone(),
-                            line.model.clone(),
-                            line.land_pattern.clone(),
-                        ),
-                    )
-                })
-            })
-            .collect::<BTreeMap<CircuitInstanceId, BomFacts>>()
-    };
-    let expected_map = flatten(expected);
-    let parsed_map = flatten(parsed);
-    reconcile_reference_sets(AssemblyCsvDocument::Bom, &expected_map, &parsed_map, issues);
-    for (reference, (expected_part, expected_model, expected_pattern)) in &expected_map {
-        let Some((parsed_part, parsed_model, parsed_pattern)) = parsed_map.get(reference) else {
-            continue;
-        };
-        if expected_part != parsed_part {
-            mismatch(
-                AssemblyCsvDocument::Bom,
-                Some(reference),
-                AssemblyCsvField::Part,
-                optional_part(expected_part.as_ref()),
-                optional_part(parsed_part.as_ref()),
-                issues,
-            );
-        }
-        if expected_model != parsed_model {
-            mismatch(
-                AssemblyCsvDocument::Bom,
-                Some(reference),
-                AssemblyCsvField::Model,
-                expected_model.as_str(),
-                parsed_model.as_str(),
-                issues,
-            );
-        }
-        if expected_pattern != parsed_pattern {
-            mismatch(
-                AssemblyCsvDocument::Bom,
-                Some(reference),
-                AssemblyCsvField::LandPattern,
-                expected_pattern.as_str(),
-                parsed_pattern.as_str(),
-                issues,
-            );
-        }
-    }
-    if expected_map == parsed_map && expected != parsed {
-        mismatch(
-            AssemblyCsvDocument::Bom,
-            None,
-            AssemblyCsvField::Grouping,
-            "canonical grouped BOM",
-            "noncanonical grouping or ordering",
-            issues,
-        );
-    }
-}
-
-fn reconcile_pick_and_place(
-    expected: &[PickAndPlaceRow],
-    parsed: &[PickAndPlaceRow],
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) {
-    let expected = expected
-        .iter()
-        .map(|row| (row.reference.clone(), row))
-        .collect::<BTreeMap<_, _>>();
-    let parsed = parsed
-        .iter()
-        .map(|row| (row.reference.clone(), row))
-        .collect::<BTreeMap<_, _>>();
-    reconcile_reference_sets(
-        AssemblyCsvDocument::PickAndPlace,
-        &expected,
-        &parsed,
-        issues,
-    );
-    for (reference, expected) in &expected {
-        let Some(parsed) = parsed.get(reference) else {
-            continue;
-        };
-        let comparisons = [
-            (
-                AssemblyCsvField::Part,
-                optional_part(expected.part.as_ref()).to_owned(),
-                optional_part(parsed.part.as_ref()).to_owned(),
-            ),
-            (
-                AssemblyCsvField::LandPattern,
-                expected.land_pattern.as_str().to_owned(),
-                parsed.land_pattern.as_str().to_owned(),
-            ),
-            (
-                AssemblyCsvField::PositionX,
-                expected.position.x.to_string(),
-                parsed.position.x.to_string(),
-            ),
-            (
-                AssemblyCsvField::PositionY,
-                expected.position.y.to_string(),
-                parsed.position.y.to_string(),
-            ),
-            (
-                AssemblyCsvField::RotationDegrees,
-                expected.rotation_degrees.to_string(),
-                parsed.rotation_degrees.to_string(),
-            ),
-            (
-                AssemblyCsvField::Side,
-                format!("{:?}", expected.side),
-                format!("{:?}", parsed.side),
-            ),
-        ];
-        for (field, expected_value, parsed_value) in comparisons {
-            if expected_value != parsed_value {
-                mismatch(
-                    AssemblyCsvDocument::PickAndPlace,
-                    Some(reference),
-                    field,
-                    expected_value,
-                    parsed_value,
-                    issues,
-                );
-            }
-        }
-    }
-}
-
-fn reconcile_dnp(
-    expected: &AssemblyOutputs,
-    parsed: &[AssemblyDnpRow],
-    issues: &mut Vec<AssemblyRoundTripIssue>,
-) {
-    let expected = expected
-        .dnp_instances
-        .iter()
-        .map(|reference| (reference.clone(), expected.variant.as_ref()))
-        .collect::<BTreeMap<_, _>>();
-    let parsed = parsed
-        .iter()
-        .map(|row| (row.reference.clone(), row.variant.as_ref()))
-        .collect::<BTreeMap<_, _>>();
-    reconcile_reference_sets(AssemblyCsvDocument::Dnp, &expected, &parsed, issues);
-    for (reference, expected_variant) in &expected {
-        let Some(parsed_variant) = parsed.get(reference) else {
-            continue;
-        };
-        if expected_variant != parsed_variant {
-            mismatch(
-                AssemblyCsvDocument::Dnp,
-                Some(reference),
-                AssemblyCsvField::Variant,
-                expected_variant
-                    .map(AssemblyVariantId::as_str)
-                    .unwrap_or(""),
-                parsed_variant.map(AssemblyVariantId::as_str).unwrap_or(""),
-                issues,
-            );
-        }
     }
 }

@@ -271,6 +271,60 @@ fn duplicate_children_cannot_identify_a_panel_output() {
     );
 }
 
+/// Delimiters inside names cannot identify a different child or a different output record.
+#[test]
+fn qualified_panel_ids_preserve_component_boundaries() {
+    let mut panel = two_board_panel();
+    let board = panel.children[0].board.clone();
+    panel.children[1].board = board.clone();
+    panel.id = "%2F/".into();
+    assert_eq!(
+        panel.child_output_prefix("a%2F/b"),
+        "panel:%252F%2F/child:a%252F%2Fb"
+    );
+    panel.children[1].id = "a/component:b".into();
+    let assembly = crate::AssemblyOutputs {
+        variant: None,
+        bom: vec![],
+        pick_and_place: vec![],
+        unplaced_instances: vec![],
+        dnp_instances: ["c", "b/component:c"]
+            .map(|name| crate::CircuitInstanceId::new(name).unwrap())
+            .into(),
+    };
+    let outputs = assembly
+        .canonical_v2_for_panel("release", &panel, &board)
+        .unwrap();
+    let ids: BTreeSet<_> = outputs
+        .components
+        .iter()
+        .map(|row| &row.stable_component_id)
+        .collect();
+    assert_eq!(ids.len(), 4);
+    panel.children[1].id = "a/access:b".into();
+    let access = |name: &str| TestAccess {
+        id: name.into(),
+        target: crate::TestTarget::Net {
+            circuit: crate::CircuitId::new("board").unwrap(),
+            net: crate::NetId::new("gnd").unwrap(),
+        },
+        method: crate::TestCoverageMethod::PhysicalAccess,
+        position: Some(Point2::new(1.into(), 2.into())),
+        frame: CoordinateFrame2::board_default(),
+        side: crate::BoardSide::Front,
+        reference: None,
+        pad_or_pin: None,
+        probe_diameter: None,
+    };
+    let intent = DesignForTestIntent {
+        access: vec![access("c"), access("b/access:c")],
+        ..Default::default()
+    };
+    let outputs = panel.panelize_test_access(&board, &intent).unwrap();
+    let ids: BTreeSet<_> = outputs.iter().map(|row| &row.access.id).collect();
+    assert_eq!(ids.len(), 4);
+}
+
 /// Corner-to-corner separation at (3,4) is accepted at 5 and refused above it.
 #[test]
 fn corner_web_includes_equality() {
@@ -356,4 +410,5 @@ fn panelizes_access_with_child_identity_and_exact_mirrored_rotation() {
     let position = transformed[0].access.position.as_ref().unwrap();
     assert_eq!([position.x.clone(), position.y.clone()], expected);
     assert_eq!(transformed[0].access.frame, panel.frame);
+    assert_eq!(transformed[0].access.side, crate::BoardSide::Back);
 }

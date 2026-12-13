@@ -730,7 +730,7 @@ fn panel_release_expands_components_and_test_access_without_losing_child_identit
             id: "unit-1".into(),
             board: pcb.id.clone(),
             outline: pcb.outline.clone(),
-            transform: RigidTransform2::new([Real::from(50), Real::from(50)], 0, false).unwrap(),
+            transform: RigidTransform2::new([Real::from(50), Real::from(50)], 1, true).unwrap(),
         }],
         rails: Vec::new(),
         keepouts: Vec::new(),
@@ -778,6 +778,20 @@ fn panel_release_expands_components_and_test_access_without_losing_child_identit
         serde_json::from_slice(&bundle.files["assembly/assembly-v2.json"]).unwrap();
     assert_eq!(assembly["panel"], "panel-a");
     assert_eq!(assembly["components"][0]["panel_child"], "unit-1");
+    let data: hypercircuit::AssemblyDataV2 =
+        serde_json::from_slice(&bundle.files["assembly/assembly-v2.json"]).unwrap();
+    let resistor = data
+        .components
+        .iter()
+        .find(|row| row.reference.as_str() == "R1")
+        .unwrap();
+    assert_eq!(resistor.centroid, Some([45.into(), 25.into()]));
+    assert_eq!(resistor.rotation_degrees, Some(90.into()));
+    assert_eq!(resistor.side, Some(BoardSide::Back));
+    let access: Vec<hypercircuit::PanelTestAccess> =
+        serde_json::from_slice(&bundle.files["test/panel-test-access.json"]).unwrap();
+    assert_eq!(access[0].access.position, Some(point(40, 40)));
+    assert_eq!(access[0].access.side, BoardSide::Back);
     let report = document.release_report(ReleaseOptions::default()).unwrap();
     let mut invalid = document.clone();
     invalid.panel.as_mut().unwrap().children[0]

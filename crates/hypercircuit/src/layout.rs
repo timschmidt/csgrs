@@ -1155,6 +1155,17 @@ pub enum BoardSide {
     Back,
 }
 
+impl BoardSide {
+    /// Return the mounted face after a physical local-X reflection of the containing board.
+    pub(crate) fn after_reflection(self, reflected: bool) -> Self {
+        match (reflected, self) {
+            (false, side) => side,
+            (true, Self::Front) => Self::Back,
+            (true, Self::Back) => Self::Front,
+        }
+    }
+}
+
 /// Retained pad land shape in footprint-local coordinates.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]

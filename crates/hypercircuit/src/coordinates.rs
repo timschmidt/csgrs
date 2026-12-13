@@ -219,6 +219,17 @@ impl RigidTransform2 {
     }
 }
 
+/// Compose exact counterclockwise placement angles in the native board axes.
+/// Reflecting local X before the parent rotation reverses the child's signed turn.
+/// Degree values retain their winding and need no trigonometry or normalization.
+pub(crate) fn compose_placement_angle(parent: &Real, mirror_x: bool, child: &Real) -> Real {
+    if mirror_x {
+        parent - child
+    } else {
+        parent + child
+    }
+}
+
 /// Identity-preserving mapping from one panel child to board coordinates.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]

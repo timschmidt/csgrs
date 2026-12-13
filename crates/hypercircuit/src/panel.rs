@@ -388,6 +388,17 @@ impl PanelDefinition {
         Ok(selected)
     }
 
+    /// Prefix for child-qualified output identities. Escape the delimiter and escape
+    /// character in both nonterminal names so the remaining component or access ID
+    /// can contain arbitrary text and still be recovered as one trailing field.
+    pub(crate) fn child_output_prefix(&self, child: &str) -> String {
+        /// Percent-encode the two reserved characters without altering ordinary labels.
+        fn segment(name: &str) -> String {
+            name.replace('%', "%25").replace('/', "%2F")
+        }
+        format!("panel:{}/child:{}", segment(&self.id), segment(child))
+    }
+
     /// Apply the named child’s placement to exact board coordinates in the placement's
     /// length unit. Blank, absent and ambiguous child names have distinct diagnostics.
     pub fn child_point_to_panel(
@@ -413,8 +424,9 @@ impl PanelDefinition {
 
     /// Expand each access claim once per matching child, in child then access order.
     /// Transform an available point, replace the frame and qualify the ID. The input
-    /// positions are board-local in the placement’s length unit. Other fields, including
-    /// the authored board side, are copied. A board without a child returns an error.
+    /// positions are board-local in the placement’s length unit. Reflection swaps the
+    /// physical board face. The target and probe diameter are copied. Missing boards
+    /// and ambiguous child names return panel diagnostics.
     pub fn panelize_test_access(
         &self,
         board: &BoardId,
@@ -423,16 +435,17 @@ impl PanelDefinition {
         let children = self.output_children(board)?;
         let mut output = Vec::new();
         for child in children {
+            let prefix = self.child_output_prefix(&child.id);
             for access in &intent.access {
                 let mut transformed = access.clone();
-                transformed.id =
-                    format!("panel:{}/child:{}/access:{}", self.id, child.id, access.id);
+                transformed.id = format!("{prefix}/access:{}", access.id);
                 transformed.position = access.position.as_ref().map(|position| {
                     let [x, y] = child
                         .transform
                         .apply([position.x.clone(), position.y.clone()]);
                     Point2::new(x, y)
                 });
+                transformed.side = access.side.after_reflection(child.transform.mirror_x);
                 transformed.frame = self.frame.clone();
                 output.push(PanelTestAccess {
                     child: child.id.clone(),
