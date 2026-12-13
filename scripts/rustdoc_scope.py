@@ -120,9 +120,10 @@ def file_content(path):
 def file_record(root, relative, entries):
     """Observe one indexed path, retaining missing/conflicted/unsafe states explicitly.
 
-    Gitlinks need a separate repository inventory. A symlinked parent outside the
-    checkout is declined before opening content. Type changes and observable stat
-    changes invalidate this observation; this is not a filesystem race-proof API.
+    Gitlinks need a separate repository inventory. A redirected parent directory
+    cannot supply bytes for the indexed path, even inside the checkout.
+    Type changes and observable stat changes invalidate this observation.
+    Concurrent filesystem mutations can still race the checks.
     """
     record = {"path": relative, "index_entries": entries, "rust_source": relative.endswith(".rs")}
     if any(entry["stage"] != 0 for entry in entries):
@@ -131,8 +132,11 @@ def file_record(root, relative, entries):
         return record | {"state": "gitlink_unexpanded"}
     path = root / relative
     try:
-        if not path.parent.resolve().is_relative_to(root):
+        parent = path.parent.resolve()
+        if not parent.is_relative_to(root):
             return record | {"state": "parent_outside_repository"}
+        if parent != path.parent:
+            return record | {"state": "parent_redirected"}
         before = path.lstat()
         expected_link = entries[0]["mode"] == "120000"
         if stat.S_ISLNK(before.st_mode) and expected_link:

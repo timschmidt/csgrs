@@ -1,9 +1,13 @@
-//! Completed strict-float workload and integer-code inspection entry points.
+//! Native timing fixture and six named Rust entry points for code-generation inspection.
+//! The inspection script locates the unmangled symbols in an optimized executable.
+//! Each takes finite, ordered endpoints on a qualified backend and returns the
+//! library's validation or arithmetic error when its preconditions fail.
 use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
 use std::{hint::black_box, time::Instant};
 
-// Unique, stable symbols for recursive object-code inspection. These example
-// exports confer no public-library authority or ABI guarantee.
+/// Enclose the reciprocal of one plus the square of the affine image
+/// `-x/2 + 1/4` on the supplied binary64 interval. Propagate the first
+/// construction or arithmetic error, including finite-endpoint overflow.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn hyperinterval_strict_chain64(a: f64, b: f64) -> Result<F64Enclosure, IntervalError> {
@@ -14,6 +18,8 @@ pub fn hyperinterval_strict_chain64(a: f64, b: f64) -> Result<F64Enclosure, Inte
         .reciprocal()
 }
 
+/// Apply the same staged affine, square, addition and reciprocal operations
+/// at binary32 precision, retaining each intermediate outward enclosure.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn hyperinterval_strict_chain32(a: f32, b: f32) -> Result<F32Enclosure, IntervalError> {
@@ -24,6 +30,9 @@ pub fn hyperinterval_strict_chain32(a: f32, b: f32) -> Result<F32Enclosure, Inte
         .reciprocal()
 }
 
+/// Enclose the square root over the nonnegative portion of a binary32
+/// interval and report the input's domain coverage alongside its range.
+/// A strictly negative interval returns `EmptyDomain`.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn hyperinterval_strict_sqrt32(
@@ -32,6 +41,7 @@ pub fn hyperinterval_strict_sqrt32(
 ) -> Result<hyperinterval::RangeEnclosure<F32Enclosure>, IntervalError> {
     F32Enclosure::new(a, b)?.sqrt()
 }
+/// Apply the domain-aware square-root query after checked binary64 ingress.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn hyperinterval_strict_sqrt64(
@@ -41,8 +51,14 @@ pub fn hyperinterval_strict_sqrt64(
     F64Enclosure::new(a, b)?.sqrt()
 }
 
+/// Emit one out-of-line surface probe per IEEE endpoint width.
 macro_rules! inspect {
     ($name:ident, $interval:ident, $float:ty) => {
+        /// Exercise the power, adjacent-endpoint, set-image and predicate paths.
+        /// For input interval X, form a hull of X and the restricted expanded
+        /// power, then subtract the negated X from that hull and divide by two.
+        /// Checked operations return the first error, including an unavailable
+        /// finite neighbor of an extreme endpoint.
         #[unsafe(no_mangle)]
         #[inline(never)]
         pub fn $name(a: $float, b: $float, exponent: u32) -> Result<$interval, IntervalError> {
@@ -79,6 +95,9 @@ macro_rules! inspect {
 inspect!(hyperinterval_strict_surface32, F32Enclosure, f32);
 inspect!(hyperinterval_strict_surface64, F64Enclosure, f64);
 
+/// On qualified hosts, check the reciprocal-chain fixture at both widths and
+/// exercise the four untimed surface and square-root entry points. Print layout
+/// sizes on stderr and timing samples on stdout. An unqualified host exits early.
 fn main() {
     if !F64Enclosure::backend_supported() {
         return;
@@ -104,6 +123,8 @@ fn main() {
     black_box(hyperinterval_strict_sqrt32(black_box(-1.0), black_box(2.0)).unwrap());
     black_box(hyperinterval_strict_sqrt64(black_box(-1.0), black_box(2.0)).unwrap());
     println!("width,sample,elapsed_ns,completed_chains,checksum");
+    /// Time 16,384 chains per sample, including retrieval of both endpoints
+    /// and a wrapping sum of their XORed bit patterns. Emit 30 samples per width.
     macro_rules! measure {
         ($name:ident, $width:literal) => {
             for sample in 0..30 {

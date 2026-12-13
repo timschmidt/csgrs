@@ -13668,9 +13668,10 @@ audit, larger retained reports, historical records and generated-item gaps remai
 ## Hyperlattice-interval foundation, scalar adapters and cleanup witnesses (2026-11-27)
 
 Target revision: b48e834ac8947acb583d363ccf651886b75ec372, on rustdoc.
-Whole-file review covers src/lib.rs (144 original / 220 final lines), src/backend.rs
-(345 / 463), src/tests.rs (82 / 102), and the unchanged 81-line Cargo.toml in
-crates/hyperlattice-interval. The three Rust files contain 147 source documentation
+Whole-file review covers `crates/hyperlattice-interval/src/lib.rs` (144 original / 220 final lines),
+`crates/hyperlattice-interval/src/backend.rs` (345 / 463),
+`crates/hyperlattice-interval/src/tests.rs` (82 / 102), and the unchanged 81-line
+`crates/hyperlattice-interval/Cargo.toml`. The three Rust files contain 147 source documentation
 blocks after this batch; this is a scoped source/rendering count, not repository
 coverage or a count of distinct expanded methods. No implementation, signature,
 feature selection, dependency, assertion or scalar dispatch sequence changed.
@@ -13775,7 +13776,7 @@ Read every line of four companion files and their final documentation changes:
 | src/vector.rs | 177 | 238 | 20 |
 | src/matrix.rs | 246 | 323 | 24 |
 | tests/cartesian.rs | 603 | 679 | 20 |
-| tests/replay.rs | 79 | 99 | 5 |
+| `crates/hyperlattice-interval/tests/replay.rs` | 79 | 99 | 5 |
 
 Owning layer: fixed-dimensional Cartesian interval algebra, with scalar authority
 in Hyperinterval. P1/P3/P5/P6/P17/P18/P20/P26/P27/P37 and the admission protocol
@@ -13881,7 +13882,7 @@ Whole-file review and documentation cover five companion files:
 | --- | ---: | ---: | ---: |
 | src/widths.rs | 62 | 82 | 4 |
 | src/subdivision.rs | 66 | 95 | 5 |
-| tests/widths.rs | 242 | 282 | 10 |
+| `crates/hyperlattice-interval/tests/widths.rs` | 242 | 282 | 10 |
 | tests/dyadic_subdivision.rs | 85 | 112 | 8 |
 | tests/width_replay.rs | 67 | 83 | 4 |
 
@@ -15134,9 +15135,11 @@ Whole-file review on target revision 732eaf68c73c33f38b7ab4fd9c065a9f4180a41e:
 
 - `crates/hyperlattice-interval/conformance/primitive-layouts/src/probe.rs`
   (26 -> 41 lines).
-- Its src/bin/native-probe.rs and src/bin/soa-probe.rs (5 -> 7 lines each).
-- Its src/bin/cost.rs (149 -> 179 lines).
-- Its wasm/src/lib.rs (87 -> 129 lines), wasm/Cargo.toml (22 lines, unchanged)
+- `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/native-probe.rs`
+  and `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/soa-probe.rs` (5 -> 7 lines each).
+- `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/cost.rs` (149 -> 179 lines).
+- `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/src/lib.rs`
+  (87 -> 129 lines), wasm/Cargo.toml (22 lines, unchanged)
   and wasm/Cargo.lock (310 lines, unchanged).
 
 The owning layer is conformance executable/ABI support. P1/P5/P6/P18/P26/P28/P30/P37
@@ -15248,7 +15251,7 @@ universal resource bounds, release/MSRV qualification or a layout-adoption decis
 Whole-file review on target revision 4b5c292ff9198a4084e5d87fd032a0ff3aea06e5:
 
 - `crates/hyperlattice-interval/conformance/alumina-foc/src/lib.rs` (147 -> 209 lines).
-- Its src/samples.rs (158 -> 205 lines).
+- `crates/hyperlattice-interval/conformance/alumina-foc/src/samples.rs` (158 -> 205 lines).
 - Its Cargo.toml (25 lines) and Cargo.lock (34 lines), unchanged.
 
 The owning layer is the unpublished FOC conformance adapter and shared fixture
@@ -15361,9 +15364,11 @@ conformance files and the complete repository-wide Rustdoc audit remain open.
 Whole-file review on target revision 1cd6ca641a9b820f9deea9fc79cd5d82a6fe1bb2:
 
 - `crates/hyperlattice-interval/conformance/alumina-foc/tests/transforms.rs`
-  (410 -> 480 lines) and tests/no_alloc.rs (75 -> 84 lines).
-- Its src/bin/cost.rs (47 -> 66 lines), native_probe.rs and shared_probe.rs
-  (2 -> 4 lines each), and probe_body.inc (19 -> 28 lines).
+  (410 -> 480 lines) and `crates/hyperlattice-interval/conformance/alumina-foc/tests/no_alloc.rs` (75 -> 84 lines).
+- `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/cost.rs` (47 -> 66 lines),
+  `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/native_probe.rs` and
+  `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/shared_probe.rs` (2 -> 4 lines each),
+  and probe_body.inc (19 -> 28 lines).
 
 The owning layer is conformance acceptance, measurement and executable comparison.
 P1/P5/P6/P18/P26/P27/P36/P37 and the admission protocol govern exact expectations,
@@ -35766,8 +35771,13 @@ refer to the builds recorded there.
 
 **Measurement construction.** Reviewed the rational constructor in
 `crates/hyperinterval/src/rational.rs`, its Interface caller, and the complete
-standalone measurement client's fixture library, two probe binaries, two
-integration harnesses, Wasm export and Node oracle. The constructor returns
+standalone measurement client's fixture library
+`crates/hyperinterval/conformance/alumina-measurements/src/lib.rs`, its binaries
+`crates/hyperinterval/conformance/alumina-measurements/src/bin/cost.rs` and
+`crates/hyperinterval/conformance/alumina-measurements/src/bin/probe.rs`, the harnesses
+`crates/hyperinterval/conformance/alumina-measurements/tests/allocations.rs` and
+`crates/hyperinterval/conformance/alumina-measurements/tests/measurements.rs`, the Wasm export
+and the Node oracle. The constructor returns
 the exact nonempty closed interval for every nonnegative rational radius.
 The Interface wrapper carries millimetres or seconds as a type parameter.
 The scalar serializer carries the endpoints. The grid test now checks both
@@ -39002,7 +39012,8 @@ sketch-filtered smoke cases. Ran six deterministic byte inputs on each
 affected fuzz binary. These runs exercise the maintained workload without
 providing a timing comparison.
 
-Reviewed the complete fixed and integer midpoint integration files, including
+Reviewed `crates/hyperinterval/tests/fixed_midpoint.rs` and
+`crates/hyperinterval/tests/integer_midpoint.rs` in full, including
 their macros and function-local type alias. Compared the shared unsigned
 endpoint-distance kernel with the tests' independent widened and split-sum
 oracles. The fixed fixture covers all 96 valid width/scale combinations and
@@ -53889,6 +53900,47 @@ A native one-generation Jacobi campaign completed all 44 observations.
 All 22 distinct winners matched their six-byte files, the old seed was
 excluded and all 268 recorded source digests matched. The replay contract
 is documented beside the historical E1 campaign.
+
+## Interval cost examples and audit path attribution (12 December 2026)
+
+Reviewed `crates/hyperinterval/conformance/host_cost.rs` and
+`crates/hyperinterval/conformance/float_cost.rs` in full. The rational probe
+times construction, consumption and disposal of owned product endpoints.
+The IEEE probe times a staged reciprocal chain and exports six symbols for
+code-generation inspection. Documented the input and error contracts, timer
+boundaries, checksum inputs and generated entry points. Private example HTML
+built with warnings denied. All ten top-level functions, the callback type
+and the inspection macro have rendered docs. The function-local timing macro
+was reviewed in source.
+Independent rational products and expected IEEE endpoint bits reproduced the
+counts and checksums in all 180 rational and 60 IEEE release samples. The
+native code-generation check passed across 71 emitted symbols.
+
+Added repository-relative paths to the existing interval review records. On
+`3a7722c05`, 13 Hyperlattice interval sources matched their reviewed Git blobs
+at `29e8ce17a`, `5fbf8c835`, `4b5c292ff`, `1cd6ca641` or `662659407`.
+Five Hyperinterval measurement sources matched `805866f8a` and two midpoint
+suites matched `cb2f56d7c`. Their platform and firmware evidence remains
+historical. Re-read the changed `crates/hyperlattice-interval/tests/widths.rs`
+against the implementation and the earlier `4167658dc` review. It now checks
+exact overflow variants, zero-dimensional IEEE queries on unqualified targets,
+and zero-budget selection of a sole axis followed by exact bisection. The two
+library, three replay and six width tests passed on the native all-feature
+build. Private library HTML built with warnings denied. The width target's
+private HTML renders the shared qualification function. Its six test bodies
+were checked in source and executed by the test harness.
+
+On the same base revision the file inventory reported a tracked path as
+present after an ancestor directory was replaced by a link to a different
+directory inside the checkout. The regression in `scripts/test-rustdoc-scope.py`
+reproduced that attribution. `scripts/rustdoc_scope.py` now records
+`parent_redirected`, omits the digest and marks the scan incomplete. The
+existing tests also exercise linked worktrees, indexed leaf links and links
+leading outside the checkout. The review-digest test caught a stale entry
+for the Hyperspatial receipt measurements. The preceding ledger bytes matched
+the registered digest. Checked the added section against its reviewed fixture
+and audit record before updating the register. All 12 scope tests and seven
+field-checker tests passed.
 
 ## Next work
 

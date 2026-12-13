@@ -118,6 +118,21 @@ class ScopeInventory(unittest.TestCase):
         self.assertNotIn("sha256", record)
         self.assertFalse(escaped["metadata_scan_complete"])
 
+    def test_redirected_ancestor_cannot_supply_an_indexed_files_contents(self):
+        """An in-tree directory alias cannot stand in for the indexed directory."""
+        original = self.write("indexed/nested/value.rs", "reviewed source")
+        self.git("add", "indexed")
+        original.unlink()
+        original.parent.rmdir()
+        original.parent.parent.rmdir()
+        self.write("replacement/nested/value.rs", "different source")
+        (self.root / "indexed").symlink_to("replacement", target_is_directory=True)
+        report = self.report()
+        record = next(row for row in report["files"] if row["path"] == "indexed/nested/value.rs")
+        self.assertEqual(record["state"], "parent_redirected")
+        self.assertNotIn("sha256", record)
+        self.assertFalse(report["metadata_scan_complete"])
+
     def test_utf8_chunks_binary_and_empty_files_have_honest_line_counts(self):
         """Multibyte boundaries preserve text; NUL and invalid tails have no line count."""
         for contents, lines in [(b"", 0), (b"abc", 1), ("abcé\n".encode(), 1),

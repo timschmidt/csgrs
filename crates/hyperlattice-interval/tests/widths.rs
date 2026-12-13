@@ -131,9 +131,9 @@ fn dyadic_widths_and_ties() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Check both IEEE width families on exact small integers and nonprojectable differences.
-/// Empty and unit widths remain available on unqualified targets. The local macro checks ordering that rounded
-/// width enclosures cannot distinguish, and a width exceeding the largest finite float.
-/// Those retained exact values must remain usable even when interval projection fails.
+/// On an unqualified target only zero-dimensional empty and unit products are
+/// exercised. On a qualified target the macro orders exact widths with identical
+/// rounded enclosures, then selects a width whose finite projection returns overflow.
 fn float_widths_and_ties() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
     if !ieee::qualified() {
@@ -228,7 +228,9 @@ fn full_range_widths_remain_ordered() {
 #[cfg(feature = "dyadic")]
 #[test]
 /// Check exact dyadic work boundaries, size errors and downstream width consumption.
-/// The fixture has widths 10, 20 and 16: axis one wins and their norm-one sum is 46.
+/// A one-lane box selects axis zero with no budget even when measuring its width
+/// exceeds the bit cap. The returned axis drives an exact bisection with a fresh
+/// budget. The three-lane fixture has widths 10, 20 and 16 and a norm-one sum of 46.
 /// Measured work completes exactly, one fewer unit fails, and unchanged operands retry.
 /// An extreme exponent gap orders under a small bit cap without materializing alignment;
 /// empty/unit queries also succeed with zero budgets. These are accounting witnesses,

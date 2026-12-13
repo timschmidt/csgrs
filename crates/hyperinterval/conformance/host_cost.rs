@@ -6,6 +6,8 @@ use std::{hint::black_box, time::Instant};
 #[path = "../tests/support/legacy_rational_product.rs"]
 mod legacy;
 
+/// Multiply two nonempty intervals using the frozen sign-dispatch baseline.
+/// The fixture supplies ordered endpoints and takes ownership of both extrema.
 #[inline(never)]
 fn old(a: &RationalInterval, b: &RationalInterval) -> (Rational, Rational) {
     let (a0, a1) = a.bounds().unwrap();
@@ -13,13 +15,20 @@ fn old(a: &RationalInterval, b: &RationalInterval) -> (Rational, Rational) {
     legacy::rational_interval_product(a0, a1, b0, b1)
 }
 
+/// Consume the production product into its exact lower and upper endpoints.
+/// The fixture excludes empty factors, so the result always has bounds.
 #[inline(never)]
 fn shared(a: &RationalInterval, b: &RationalInterval) -> (Rational, Rational) {
     a.mul(b).into_bounds().unwrap()
 }
 
+/// Out-of-line measurement callback with borrowed operands and owned results.
 type Product = fn(&RationalInterval, &RationalInterval) -> (Rational, Rational);
 
+/// Compare exact endpoints before timing positive, mixed-sign and wide operands.
+/// After warm-up, alternate backend order across 30 samples. Each timed loop
+/// includes 16,384 products, endpoint disposal and a wrapping sum of numerator
+/// bit lengths. Parsing, the initial comparison and CSV output are outside it.
 fn main() {
     let cases = [
         ("positive", "1/7", "3/5", "2/9", "7/11"),
