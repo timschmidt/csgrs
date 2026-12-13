@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack portfolio ranking evidence (2026-12-13)
+
+Supply `undecided_rankings` when constructing a `SheetPortfolioReport2` or
+`CuboidPortfolioReport3`. Each entry names the incumbent and challenger from
+the evaluated schedule whose used area or volume remained unordered. The
+portfolio keeps its incumbent for that comparison. An empty list is
+appropriate for a zero budget or a run with no unresolved ranking.
+`Complete` describes the evaluated prefix. Each proposal's replay and trace
+supply its placement evidence.
+
 ## Hyperpack sheet proposal uncertainty (2026-12-13)
 
 Supply `undecided_fit_items` in `SheetHeuristicReport2` literals. It lists

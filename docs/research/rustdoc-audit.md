@@ -56247,12 +56247,60 @@ fuzz manifest check, workspace formatting and all 19 audit-script tests passed. 
 Of 3,196 indexed Rust files, 702 lack an exact-path reference in this ledger.
 The large feasibility integration target still requires line-by-line review.
 
+## Hyperpack feasibility fixtures and portfolio comparisons (2026-12-13)
+
+Reviewed the full integration target in `crates/hyperpack/tests/feasibility.rs`.
+Its 14 helpers construct exact scalars, identified stock, rectangles, cuboids,
+bins, orientations and placements. The 107 fixed tests cover admission,
+containment and separation, clearance, support and direct loads, snapshots,
+bounds, model exports, heuristic schedules and replayed search. The 45
+Proptest cases use bounded integer dimensions, selected permutations, gaps,
+seeds, identifiers and costs. Documented the individual fixture domains and
+the evidence actually checked. The binary substring checks in this target
+cover selected bytes. The independent v1 stock frame and reconstructed
+layouts are exercised separately in `crates/hyperpack/tests/snapshot_replay.rs`.
+
+Checked the original expanded harness. All 166 function bodies retained
+their source descriptions and all 152 tests were registered. A private
+Rustdoc inspection copy with test attributes removed exposed all 166
+documented functions, including the generated Proptest functions. Executable
+checks used the unchanged test attributes.
+
+On `765556b33`, a shelf and a skyline layout each placed one of two
+rectangles. Both replays were feasible, and both fit traces were decided.
+The integral fixture produced a proved area tie. A trigonometric residual
+in the other fixture left the area comparison unresolved. Both portfolios
+kept the shelf and returned empty portfolio facts. Volume and max-side
+ordering similarly placed different single cuboids with unresolved volume
+order. P6, P19 and P30 apply to the ranking decision across the report
+boundary, independently of the certainty of either placement.
+
+The scheduler in `crates/hyperpack/src/portfolio.rs` now records the two
+algorithm labels at each unresolved comparison. The public tests in
+`crates/hyperpack/tests/model_admission/portfolio.rs` distinguish greater,
+less, equal and undecided measures. On the five-rectangle fixture, minimum
+waste later places four items using 21 square units. The retained refusal
+still names the original shelf and bottom-left skyline. The zero-budget
+fixtures check that no comparisons were recorded. The two-entry rational
+tie fixture in `crates/hyperpack/tests/portfolio_dispatch.rs` recorded the
+same 40 dispatch events per dimension before and after the change, with ten
+predicate events for sheets, eight for cuboids and zero approximate or
+unknown-fact events.
+
+Private all-feature library JSON showed attached prose on all 1,163
+declarations, 205 named re-exports and seven authored trait members. The
+inventory counted 476 derived members separately. The private library and
+example docs built with warnings denied. The 229 all-feature tests, crate
+doctest, both benchmark executables, 197 default-feature feasibility and
+admission tests, all-target Clippy, fuzz manifest, workspace formatting and
+19 audit-script tests passed. All 115 integration-register digests matched.
+Of 3,198 indexed Rust files, 701 still lack an exact-path reference here.
+
 ## Next work
 
-Review Hyperpack’s large feasibility integration target, including the
-generated Proptest cases. Trace scoring ties through the portfolio consumers
-and compare their reported evidence with the retained heuristic traces.
-
+Review the Hypercurve offset and corner-editing benchmark fixtures. Check
+which operations they complete, which exact results they validate and which
+lanes measure a typed blocker.
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

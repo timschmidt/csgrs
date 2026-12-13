@@ -1,3 +1,7 @@
+//! Public packing admission, proposal, search, accounting and replay fixtures.
+//! Fixed examples check geometric configurations and typed outcomes. Proptest cases
+//! vary bounded integer data, with independent length, area and volume expectations.
+
 use hyperpack::{
     AxisBox3, Bin3, BinId, BinInstance3, CapacityBoundStatus, ClearanceStatus2, ClearanceStatus3,
     CuboidHeuristic3, CuboidPortfolioBudget3, CuboidPortfolioStatus3, DomainBoxFact3,
@@ -46,14 +50,17 @@ use hyperpack::{
 use hyperreal::Rational;
 use proptest::prelude::*;
 
+/// Lift an integer coordinate or measure into the exact scalar domain.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact fraction for fixtures with a nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Build a named cuboid with three positive integral extents.
 fn item(id: &str, x: i32, y: i32, z: i32) -> Item3 {
     Item3 {
         id: ItemId::new(id).unwrap(),
@@ -61,6 +68,7 @@ fn item(id: &str, x: i32, y: i32, z: i32) -> Item3 {
     }
 }
 
+/// Place the named cuboid at the supplied integer origin in its stored orientation.
 fn placement(id: &str, x: i32, y: i32, z: i32) -> Placement3 {
     Placement3 {
         item: ItemId::new(id).unwrap(),
@@ -70,6 +78,7 @@ fn placement(id: &str, x: i32, y: i32, z: i32) -> Placement3 {
     }
 }
 
+/// Associate an exact nonnegative cost and positive cuboid extents with a named bin.
 fn bin_instance(id: &str, x: i32, y: i32, z: i32, cost: i32) -> BinInstance3 {
     BinInstance3::new(
         BinId::new(id).unwrap(),
@@ -81,6 +90,7 @@ fn bin_instance(id: &str, x: i32, y: i32, z: i32, cost: i32) -> BinInstance3 {
     .unwrap()
 }
 
+/// Assign a named item to a bin at the specified local origin.
 fn multi_placement(bin: &str, item: &str, x: i32, y: i32, z: i32) -> MultiBinPlacement3 {
     MultiBinPlacement3 {
         bin: BinId::new(bin).unwrap(),
@@ -91,10 +101,12 @@ fn multi_placement(bin: &str, item: &str, x: i32, y: i32, z: i32) -> MultiBinPla
     }
 }
 
+/// Declare a named stock item with a positive integral cut length.
 fn stock_item(id: &str, length: i32) -> StockItem1 {
     StockItem1::new(ItemId::new(id).unwrap(), r(length)).unwrap()
 }
 
+/// Locate a stock item by its left endpoint along the bin.
 fn stock_placement(id: &str, start: i32) -> StockPlacement1 {
     StockPlacement1 {
         item: ItemId::new(id).unwrap(),
@@ -102,10 +114,12 @@ fn stock_placement(id: &str, start: i32) -> StockPlacement1 {
     }
 }
 
+/// Build a named fixed-orientation rectangle with positive integer sides.
 fn sheet_item(id: &str, x: i32, y: i32) -> SheetItem2 {
     SheetItem2::new(ItemId::new(id).unwrap(), Rect2::new(r(x), r(y)).unwrap())
 }
 
+/// Position a named rectangle by its lower-left corner.
 fn sheet_placement(id: &str, x: i32, y: i32) -> SheetPlacement2 {
     SheetPlacement2 {
         item: ItemId::new(id).unwrap(),
@@ -114,6 +128,7 @@ fn sheet_placement(id: &str, x: i32, y: i32) -> SheetPlacement2 {
     }
 }
 
+/// Attach a list of allowed cardinal rotations and a common source unit to a rectangle.
 fn oriented_sheet_item(id: &str, x: i32, y: i32, allowed: Vec<Orientation2>) -> OrientedSheetItem2 {
     OrientedSheetItem2::new(
         ItemId::new(id).unwrap(),
@@ -123,6 +138,8 @@ fn oriented_sheet_item(id: &str, x: i32, y: i32, allowed: Vec<Orientation2>) -> 
     )
 }
 
+/// Request a rotation for a rectangle at the supplied sheet coordinates, including illegal
+/// fixture choices.
 fn oriented_sheet_placement(
     id: &str,
     x: i32,
@@ -137,6 +154,7 @@ fn oriented_sheet_placement(
     }
 }
 
+/// Attach the supplied permutation policy to a cuboid in the fixture's source unit.
 fn oriented_item3(id: &str, x: i32, y: i32, z: i32, allowed: Vec<Orientation3>) -> OrientedItem3 {
     OrientedItem3::new(
         ItemId::new(id).unwrap(),
@@ -146,6 +164,7 @@ fn oriented_item3(id: &str, x: i32, y: i32, z: i32, allowed: Vec<Orientation3>) 
     )
 }
 
+/// Pair a requested cuboid axis permutation with its exact placement origin.
 fn oriented_placement3(
     id: &str,
     x: i32,
@@ -162,6 +181,7 @@ fn oriented_placement3(
     }
 }
 
+/// Replay in all three dimensions must validate inventory uniqueness even with zero placements.
 #[test]
 fn declared_item_ids_must_be_unique_in_every_dimension() {
     let id = ItemId::new("duplicate").unwrap();
@@ -199,6 +219,7 @@ fn declared_item_ids_must_be_unique_in_every_dimension() {
     );
 }
 
+/// Two touching lengths exactly fill ten units with one separation check and no waste.
 #[test]
 fn exact_1d_verification_accepts_contained_non_overlapping_intervals() {
     let bin = StockBin1::new(r(10)).unwrap();
@@ -214,6 +235,8 @@ fn exact_1d_verification_accepts_contained_non_overlapping_intervals() {
     assert_eq!(report.objective.waste_length, r(0));
 }
 
+/// Overlap and overrun each produce a geometric diagnostic. Reusing a short item leaves two
+/// others unplaced.
 #[test]
 fn exact_1d_verification_rejects_overlap_outside_and_duplicates() {
     let bin = StockBin1::new(r(10)).unwrap();
@@ -244,6 +267,7 @@ fn exact_1d_verification_rejects_overlap_outside_and_duplicates() {
     assert_eq!(duplicate.duplicates[0].as_str(), "c");
 }
 
+/// Pin the complete stock text fixture, including the escaped newline and integer spelling.
 #[test]
 fn deterministic_stock_snapshot_serializes_exact_scalars_as_text() {
     let bin = StockBin1::new(r(10)).unwrap();
@@ -259,6 +283,7 @@ fn deterministic_stock_snapshot_serializes_exact_scalars_as_text() {
     assert!(!snapshot.contains("10.0"));
 }
 
+/// Check the binary magic, raw newline in the identifier and exact spelling of ten.
 #[test]
 fn deterministic_stock_binary_snapshot_uses_length_prefixed_exact_text_fields() {
     let bin = StockBin1::new(r(10)).unwrap();
@@ -273,6 +298,7 @@ fn deterministic_stock_binary_snapshot_uses_length_prefixed_exact_text_fields() 
     assert!(snapshot.windows(3).any(|window| window == b"a\nb"));
 }
 
+/// Two full-height rectangles share an edge and occupy all fifty square units.
 #[test]
 fn exact_2d_verification_accepts_contained_non_overlapping_rectangles() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(5)).unwrap());
@@ -288,6 +314,8 @@ fn exact_2d_verification_accepts_contained_non_overlapping_rectangles() {
     assert_eq!(report.objective.waste_area, r(0));
 }
 
+/// Check distinct diagnostics for overlap and overrun, and track both missing IDs when one item
+/// is placed twice.
 #[test]
 fn exact_2d_verification_rejects_overlap_outside_and_duplicates() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(10)).unwrap());
@@ -322,6 +350,7 @@ fn exact_2d_verification_rejects_overlap_outside_and_duplicates() {
     assert_eq!(duplicate.duplicates[0].as_str(), "c");
 }
 
+/// Exercise shared edges, a unit-wide empty strip and exact thirds covering the unit square.
 #[test]
 fn exact_2d_replay_accepts_edge_contacts_gaps_and_prime_denominators() {
     let touching_bin = SheetBin2::new(Rect2::new(r(6), r(3)).unwrap());
@@ -376,6 +405,7 @@ fn exact_2d_replay_accepts_edge_contacts_gaps_and_prime_denominators() {
     assert_eq!(rational.objective.waste_area, r(0));
 }
 
+/// A touching edge meets zero kerf. Only the separated pair supplies the requested unit gap.
 #[test]
 fn exact_2d_clearance_distinguishes_edge_contact_from_kerf_gap() {
     let items = [sheet_item("left", 2, 2), sheet_item("right", 2, 2)];
@@ -400,6 +430,7 @@ fn exact_2d_clearance_distinguishes_edge_contact_from_kerf_gap() {
     assert_eq!(satisfied.pairs[0].separating_gap, Some(r(1)));
 }
 
+/// Reject a negative requested clearance even when a single rectangle generates no pairs.
 #[test]
 fn exact_2d_clearance_rejects_negative_kerf() {
     let items = [sheet_item("only", 1, 1)];
@@ -411,6 +442,7 @@ fn exact_2d_clearance_rejects_negative_kerf() {
     );
 }
 
+/// Both a collapsed width and a negative height must fail rectangle construction.
 #[test]
 fn exact_2d_rejects_zero_and_negative_dimensions() {
     assert_eq!(
@@ -423,6 +455,8 @@ fn exact_2d_rejects_zero_and_negative_dimensions() {
     );
 }
 
+/// Pin the complete sheet text record with integral dimensions and a tab escaped in the
+/// identifier.
 #[test]
 fn deterministic_sheet_snapshot_serializes_exact_scalars_as_text() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(5)).unwrap());
@@ -438,6 +472,8 @@ fn deterministic_sheet_snapshot_serializes_exact_scalars_as_text() {
     assert!(!snapshot.contains(".0"));
 }
 
+/// Check that the binary sheet fixture contains a raw tab, the frame magic and integral scalar
+/// bytes.
 #[test]
 fn deterministic_sheet_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(5)).unwrap());
@@ -452,6 +488,8 @@ fn deterministic_sheet_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     assert!(!snapshot.windows(4).any(|window| window == b"10.0"));
 }
 
+/// The two equal-height rectangles retain source order and the short rectangle opens a second
+/// row.
 #[test]
 fn shelf_nfdh_proposes_rows_and_replays_exactly() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -475,6 +513,8 @@ fn shelf_nfdh_proposes_rows_and_replays_exactly() {
     assert!(!report.free_rects.is_empty());
 }
 
+/// A five-unit square fills the sheet. The six-unit-wide item appears in the omissions and replay
+/// facts.
 #[test]
 fn shelf_nfdh_reports_rejected_impossible_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(5), r(5)).unwrap());
@@ -494,6 +534,7 @@ fn shelf_nfdh_reports_rejected_impossible_items_before_replay() {
     );
 }
 
+/// The third rectangle returns to row zero at x = 4 after the second opens a new row.
 #[test]
 fn shelf_ffdh_uses_first_existing_shelf_that_fits() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(6)).unwrap());
@@ -514,6 +555,7 @@ fn shelf_ffdh_uses_first_existing_shelf_that_fits() {
     assert_eq!(report.candidates[2].placement.y, r(0));
 }
 
+/// The two-unit item leaves only one unused unit on row zero, the tighter of two fitting rows.
 #[test]
 fn shelf_bfdh_uses_tightest_certified_shelf_that_fits() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(8)).unwrap());
@@ -534,6 +576,7 @@ fn shelf_bfdh_uses_tightest_certified_shelf_that_fits() {
     assert_eq!(report.candidates[2].placement.y, r(0));
 }
 
+/// Require the three lower-left placements at (0, 0), (3, 0) and (0, 2) and a feasible replay.
 #[test]
 fn skyline_bottom_left_fills_lowest_leftmost_exact_candidate() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -557,6 +600,8 @@ fn skyline_bottom_left_fills_lowest_leftmost_exact_candidate() {
     assert_eq!(report.candidates[2].placement.y, r(2));
 }
 
+/// After a square fills the sheet, skyline replay retains the omitted unit square in its
+/// diagnostic.
 #[test]
 fn skyline_bottom_left_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -576,6 +621,8 @@ fn skyline_bottom_left_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// The minimum-waste site is above the wide strip, while bottom-left puts the upright at its
+/// right end.
 #[test]
 fn skyline_minimum_waste_can_choose_higher_tighter_candidate() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(5)).unwrap());
@@ -596,6 +643,8 @@ fn skyline_minimum_waste_can_choose_higher_tighter_candidate() {
     assert_eq!(minimum_waste.candidates[1].placement.y, r(1));
 }
 
+/// Filling the sheet leaves no minimum-waste site for the second item. Replay accepts the first
+/// alone.
 #[test]
 fn skyline_minimum_waste_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -615,6 +664,7 @@ fn skyline_minimum_waste_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// Place the final square at (4, 2) by the short-side score and retain a residual rectangle.
 #[test]
 fn maxrects_bssf_chooses_tight_short_side_free_rectangle() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -634,6 +684,7 @@ fn maxrects_bssf_chooses_tight_short_side_free_rectangle() {
     assert!(!report.free_rects.is_empty());
 }
 
+/// The full-sheet placement leaves an omitted square and a feasible MaxRects subset.
 #[test]
 fn maxrects_bssf_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -653,6 +704,8 @@ fn maxrects_bssf_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// Check both score labels, three placements and the final long-side x and area-fit y
+/// coordinates.
 #[test]
 fn maxrects_blsf_and_baf_report_distinct_heuristics_with_exact_replay() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -678,6 +731,7 @@ fn maxrects_blsf_and_baf_report_distinct_heuristics_with_exact_replay() {
     assert_eq!(area_fit.candidates[2].placement.y, r(2));
 }
 
+/// Both ranking rules omit the blocked square and replay the full-sheet square successfully.
 #[test]
 fn maxrects_blsf_and_baf_report_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -692,6 +746,7 @@ fn maxrects_blsf_and_baf_report_unplaceable_items_before_replay() {
     assert_eq!(area_fit.replay.status, FeasibilityStatus::Feasible);
 }
 
+/// Bottom-left partition ranking puts the third rectangle at (0, 2).
 #[test]
 fn maxrects_bottom_left_reports_heuristic_and_exact_replay() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -710,6 +765,7 @@ fn maxrects_bottom_left_reports_heuristic_and_exact_replay() {
     assert_eq!(report.candidates[2].placement.y, r(2));
 }
 
+/// An empty partition after a full-sheet square leaves the unit square unplaced.
 #[test]
 fn maxrects_bottom_left_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -721,6 +777,7 @@ fn maxrects_bottom_left_reports_unplaceable_items_before_replay() {
     assert_eq!(report.replay.status, FeasibilityStatus::Feasible);
 }
 
+/// Contact ranking selects the upper-right residual at (4, 2) for the last square.
 #[test]
 fn maxrects_contact_point_prefers_edge_and_neighbor_contact() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -739,6 +796,7 @@ fn maxrects_contact_point_prefers_edge_and_neighbor_contact() {
     assert_eq!(report.candidates[2].placement.y, r(2));
 }
 
+/// A filled sheet leaves a contact-point omission recorded alongside feasible subset replay.
 #[test]
 fn maxrects_contact_point_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -757,6 +815,7 @@ fn maxrects_contact_point_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// The three guillotine placements use all 24 square units and exhaust the residual partition.
 #[test]
 fn guillotine_best_area_fit_splits_and_replays_exactly() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -775,6 +834,7 @@ fn guillotine_best_area_fit_splits_and_replays_exactly() {
     assert!(report.free_rects.is_empty());
 }
 
+/// A full-sheet guillotine cut leaves one accepted square and one reported omission.
 #[test]
 fn guillotine_best_area_fit_reports_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -795,6 +855,8 @@ fn guillotine_best_area_fit_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// Both side scores fill the 24-unit sheet with three rectangles and retain distinct algorithm
+/// labels.
 #[test]
 fn guillotine_short_and_long_side_variants_report_distinct_heuristics() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(4)).unwrap());
@@ -817,6 +879,7 @@ fn guillotine_short_and_long_side_variants_report_distinct_heuristics() {
     assert_eq!(long.replay.objective.used_area, r(24));
 }
 
+/// Both guillotine side scores report one placement, one omitted square and a feasible subset.
 #[test]
 fn guillotine_short_and_long_side_variants_report_unplaceable_items_before_replay() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(3)).unwrap());
@@ -835,6 +898,7 @@ fn guillotine_short_and_long_side_variants_report_unplaceable_items_before_repla
     assert_eq!(long.replay.status, FeasibilityStatus::Feasible);
 }
 
+/// A five-engine prefix selects a feasible two-item replay using nine square units.
 #[test]
 fn auto_sheet_portfolio_ranks_exact_replay_objectives() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(5)).unwrap());
@@ -865,6 +929,8 @@ fn auto_sheet_portfolio_ranks_exact_replay_objectives() {
     );
 }
 
+/// Zero allowed sheet evaluations produce a budget explanation, an empty schedule and no
+/// incumbent.
 #[test]
 fn auto_sheet_portfolio_reports_zero_budget_explicitly() {
     let bin = SheetBin2::new(Rect2::new(r(6), r(5)).unwrap());
@@ -877,8 +943,11 @@ fn auto_sheet_portfolio_reports_zero_budget_explicitly() {
     assert!(report.best.is_none());
     assert!(report.evaluated.is_empty());
     assert!(report.facts[0].contains("budget"));
+    assert!(report.undecided_rankings.is_empty());
 }
 
+/// A legal quarter turn fills the three-by-four sheet with twelve square units and no orientation
+/// diagnostics.
 #[test]
 fn oriented_2d_verification_applies_legal_cardinal_rotation_exactly() {
     let bin = SheetBin2::new(Rect2::new(r(3), r(4)).unwrap());
@@ -905,6 +974,7 @@ fn oriented_2d_verification_applies_legal_cardinal_rotation_exactly() {
     assert_eq!(report.sheet.objective.waste_area, r(0));
 }
 
+/// Report the empty policy and both disallowed sheet placements by item ID.
 #[test]
 fn oriented_2d_verification_rejects_empty_and_illegal_orientation_policies() {
     let bin = SheetBin2::new(Rect2::new(r(5), r(5)).unwrap());
@@ -941,6 +1011,7 @@ fn oriented_2d_verification_rejects_empty_and_illegal_orientation_policies() {
     );
 }
 
+/// Two touching cubes need two containment checks and one separation check.
 #[test]
 fn exact_replay_accepts_contained_non_overlapping_boxes() {
     let bin = Bin3 {
@@ -956,6 +1027,7 @@ fn exact_replay_accepts_contained_non_overlapping_boxes() {
     assert_eq!(replay.no_overlap_checks, 1);
 }
 
+/// Intersecting six-unit cubes and a single overrun produce distinct replay diagnostics.
 #[test]
 fn exact_replay_rejects_overlap_and_outside_bin() {
     let bin = Bin3 {
@@ -977,6 +1049,8 @@ fn exact_replay_rejects_overlap_and_outside_bin() {
     assert!(outside.facts[0].contains("outside"));
 }
 
+/// Six pair checks admit face, edge and corner contacts. A separate gap leaves one unused cubic
+/// unit.
 #[test]
 fn exact_3d_replay_accepts_face_edge_corner_contacts_and_gaps() {
     let bin = Bin3 {
@@ -1015,6 +1089,7 @@ fn exact_3d_replay_accepts_face_edge_corner_contacts_and_gaps() {
     assert_eq!(gap.objective.waste_volume, r(1));
 }
 
+/// Check the certified gap on touching and separated unit cubes against zero and unit clearances.
 #[test]
 fn clearance_replay_distinguishes_contact_from_positive_gap() {
     let items = [item("left", 1, 1, 1), item("right", 1, 1, 1)];
@@ -1033,6 +1108,7 @@ fn clearance_replay_distinguishes_contact_from_positive_gap() {
     assert_eq!(satisfied.pairs[0].separating_gap, Some(r(1)));
 }
 
+/// Reject a negative cuboid clearance before a one-item replay can conclude there are no pairs.
 #[test]
 fn clearance_replay_rejects_negative_clearance() {
     let items = [item("only", 1, 1, 1)];
@@ -1044,6 +1120,8 @@ fn clearance_replay_rejects_negative_clearance() {
     );
 }
 
+/// Ordering moves item a ahead of b while preserving the raw replay's status, used volume and
+/// waste.
 #[test]
 fn ordered_3d_replay_agrees_with_input_order_for_permuted_layouts() {
     let bin = Bin3 {
@@ -1064,6 +1142,8 @@ fn ordered_3d_replay_agrees_with_input_order_for_permuted_layouts() {
     assert_eq!(replay.objective.waste_volume, raw.objective.waste_volume);
 }
 
+/// Equal extents collapse into one demand class while grid, pair-count, capacity and free-volume
+/// facts persist.
 #[test]
 fn packing_analysis_3d_collapses_demand_and_summarizes_exact_problem_facts() {
     let bin = Bin3 {
@@ -1111,6 +1191,8 @@ fn packing_analysis_3d_collapses_demand_and_summarizes_exact_problem_facts() {
     assert!(analysis.facts.iter().any(|fact| fact.contains("collapsed")));
 }
 
+/// Individually oversized extents prove a capacity violation even with an empty incompatible-pair
+/// list.
 #[test]
 fn packing_analysis_3d_preserves_lower_bound_violations() {
     let bin = Bin3 {
@@ -1135,6 +1217,7 @@ fn packing_analysis_3d_preserves_lower_bound_violations() {
     assert!(analysis.pair_bound.incompatible_pairs.is_empty());
 }
 
+/// Pin the cuboid text records, including doubled backslashes in item and placement identifiers.
 #[test]
 fn deterministic_3d_snapshot_serializes_exact_scalars_as_text() {
     let bin = Bin3 {
@@ -1152,6 +1235,8 @@ fn deterministic_3d_snapshot_serializes_exact_scalars_as_text() {
     assert!(!snapshot.contains(".0"));
 }
 
+/// The binary cuboid record carries the raw backslash and integral extent spelling after the
+/// frame magic.
 #[test]
 fn deterministic_3d_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     let bin = Bin3 {
@@ -1168,6 +1253,7 @@ fn deterministic_3d_binary_snapshot_preserves_raw_ids_and_exact_scalars() {
     assert!(!snapshot.windows(4).any(|window| window == b"10.0"));
 }
 
+/// The permitted Yzx permutation fills a two-by-three-by-four bin and preserves volume 24.
 #[test]
 fn oriented_3d_verification_applies_legal_axis_permutation_exactly() {
     let bin = Bin3 {
@@ -1189,6 +1275,7 @@ fn oriented_3d_verification_applies_legal_axis_permutation_exactly() {
     assert_eq!(report.packing.objective.waste_volume, r(0));
 }
 
+/// Report an empty cuboid orientation policy and both IDs placed with disallowed permutations.
 #[test]
 fn oriented_3d_verification_rejects_empty_and_illegal_orientation_policies() {
     let bin = Bin3 {
@@ -1231,6 +1318,8 @@ fn oriented_3d_verification_rejects_empty_and_illegal_orientation_policies() {
     );
 }
 
+/// A centered upper box covers four supported square units on its named base and passes both
+/// support policies.
 #[test]
 fn support_replay_accepts_full_base_stack_and_threshold_support() {
     let items = [item("base", 4, 4, 1), item("top", 2, 2, 1)];
@@ -1254,6 +1343,8 @@ fn support_replay_accepts_full_base_stack_and_threshold_support() {
     assert_eq!(full.evidence[1].supporters[0].as_str(), "base");
 }
 
+/// Half coverage meets a one-half threshold, fails full-base support and leaves zero-denominator
+/// ratios invalid.
 #[test]
 fn support_replay_rejects_overhang_and_invalid_ratio() {
     let items = [item("base", 2, 2, 1), item("top", 4, 2, 1)];
@@ -1289,6 +1380,8 @@ fn support_replay_rejects_overhang_and_invalid_ratio() {
     );
 }
 
+/// Coincident supporting patches cover only four of eight square units despite having two
+/// supporter IDs.
 #[test]
 fn support_replay_unions_overlapping_contact_patches() {
     let items = [
@@ -1309,6 +1402,7 @@ fn support_replay_unions_overlapping_contact_patches() {
     assert_eq!(report.evidence[2].footprint_area, r(8));
 }
 
+/// Moving the base changes whether the center of the overhanging footprint projects onto support.
 #[test]
 fn support_replay_checks_center_of_mass_projection_patch() {
     let items = [item("base", 2, 2, 1), item("top", 5, 2, 1)];
@@ -1326,6 +1420,8 @@ fn support_replay_checks_center_of_mass_projection_patch() {
     assert_eq!(overhung_report.evidence[1].center_projected, Some(false));
 }
 
+/// A directly supported weight of three meets a limit of three and violates two. The other
+/// missing limit qualifies the first report.
 #[test]
 fn direct_stack_load_accepts_and_rejects_exact_limits() {
     let items = [item("base", 4, 4, 1), item("top", 2, 2, 1)];
@@ -1355,6 +1451,7 @@ fn direct_stack_load_accepts_and_rejects_exact_limits() {
     );
 }
 
+/// A missing upper weight leaves the load unknown. Negative weights and limits fail construction.
 #[test]
 fn direct_stack_load_reports_missing_weight_and_negative_input() {
     let items = [item("base", 4, 4, 1), item("top", 2, 2, 1)];
@@ -1376,6 +1473,7 @@ fn direct_stack_load_reports_missing_weight_and_negative_input() {
     );
 }
 
+/// Duplicate weight and limit records each have a distinct keyed-input error.
 #[test]
 fn direct_stack_load_rejects_conflicting_keyed_evidence() {
     let items = [item("base", 4, 4, 1)];
@@ -1399,6 +1497,7 @@ fn direct_stack_load_rejects_conflicting_keyed_evidence() {
     );
 }
 
+/// Place the smaller cuboid against the first box's right face at (3, 0, 0).
 #[test]
 fn cuboid_first_fit_decreasing_volume_places_at_first_exact_corner() {
     let bin = Bin3 {
@@ -1420,6 +1519,7 @@ fn cuboid_first_fit_decreasing_volume_places_at_first_exact_corner() {
     assert_eq!(report.candidates[1].placement.z, r(0));
 }
 
+/// A full-bin cube leaves a unit cube unplaced and a rejection fact attached to feasible replay.
 #[test]
 fn cuboid_best_fit_decreasing_volume_reports_rejection_before_replay() {
     let bin = Bin3 {
@@ -1447,6 +1547,8 @@ fn cuboid_best_fit_decreasing_volume_reports_rejection_before_replay() {
     );
 }
 
+/// Run both first- and best-fit under max-side and footprint ordering, checking each label and
+/// subset replay.
 #[test]
 fn cuboid_max_side_and_footprint_orders_report_distinct_heuristics() {
     let bin = Bin3 {
@@ -1497,6 +1599,7 @@ fn cuboid_max_side_and_footprint_orders_report_distinct_heuristics() {
     );
 }
 
+/// The extreme-point score selects (4, 0, 0) for the second cuboid.
 #[test]
 fn cuboid_extreme_point_prefers_deep_bottom_left_exact_corner() {
     let bin = Bin3 {
@@ -1520,6 +1623,7 @@ fn cuboid_extreme_point_prefers_deep_bottom_left_exact_corner() {
     assert_eq!(report.candidates[1].placement.z, r(0));
 }
 
+/// Three boxes use all 48 cubic units and exhaust the retained free-box partition.
 #[test]
 fn cuboid_maximal_space_splits_free_boxes_and_replays_exactly() {
     let bin = Bin3 {
@@ -1546,6 +1650,7 @@ fn cuboid_maximal_space_splits_free_boxes_and_replays_exactly() {
     assert!(report.free_boxes.is_empty());
 }
 
+/// A full-bin placement leaves no free box for the unit cube and records its omission.
 #[test]
 fn cuboid_maximal_space_reports_unplaceable_items_before_replay() {
     let bin = Bin3 {
@@ -1572,6 +1677,7 @@ fn cuboid_maximal_space_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// A three-piece cut fills the bin with zero waste after at least three site visits.
 #[test]
 fn cuboid_guillotine_best_volume_fit_reports_cut_state_and_replay() {
     let bin = Bin3 {
@@ -1595,6 +1701,7 @@ fn cuboid_guillotine_best_volume_fit_reports_cut_state_and_replay() {
     assert_eq!(report.replay.objective.waste_volume, r(0));
 }
 
+/// Guillotine replay preserves the accepted full-bin cube and a diagnostic for the omitted item.
 #[test]
 fn cuboid_guillotine_best_volume_fit_reports_unplaceable_items_before_replay() {
     let bin = Bin3 {
@@ -1621,6 +1728,7 @@ fn cuboid_guillotine_best_volume_fit_reports_unplaceable_items_before_replay() {
     );
 }
 
+/// The largest-footprint proposal accepts all three pieces and uses forty cubic units.
 #[test]
 fn cuboid_laff_largest_area_fit_first_reports_low_layer_replay() {
     let bin = Bin3 {
@@ -1644,6 +1752,7 @@ fn cuboid_laff_largest_area_fit_first_reports_low_layer_replay() {
     assert_eq!(report.replay.objective.used_volume, r(40));
 }
 
+/// A bin-sized cube leaves one reported omission under largest-area-first packing.
 #[test]
 fn cuboid_laff_reports_unplaceable_items_before_replay() {
     let bin = Bin3 {
@@ -1708,6 +1817,7 @@ fn complete_portfolios_retain_the_first_tied_replay() {
     );
 }
 
+/// The ten-algorithm prefix selects a feasible two-box layout using all 24 cubic units.
 #[test]
 fn auto_cuboid_portfolio_ranks_exact_replay_objectives() {
     let bin = Bin3 {
@@ -1741,6 +1851,7 @@ fn auto_cuboid_portfolio_ranks_exact_replay_objectives() {
     );
 }
 
+/// A zero cuboid budget yields an empty evaluation list, no incumbent and a budget diagnostic.
 #[test]
 fn auto_cuboid_portfolio_reports_zero_budget_explicitly() {
     let bin = Bin3 {
@@ -1756,8 +1867,10 @@ fn auto_cuboid_portfolio_reports_zero_budget_explicitly() {
     assert!(report.best.is_none());
     assert!(report.evaluated.is_empty());
     assert!(report.facts[0].contains("budget"));
+    assert!(report.undecided_rankings.is_empty());
 }
 
+/// A manually assembled proposal exposes its seed, retained free box and lower-bound method.
 #[test]
 fn proposal_reports_keep_heuristic_lower_bound_and_free_space_evidence() {
     let report = PackingReport3 {
@@ -1779,6 +1892,8 @@ fn proposal_reports_keep_heuristic_lower_bound_and_free_space_evidence() {
     assert_eq!(report.lower_bound.unwrap().method, "area");
 }
 
+/// Repeated placements contribute to used volume while distinct item counts identify one
+/// duplicate and one omission.
 #[test]
 fn verification_reports_unplaced_duplicates_and_exact_waste() {
     let bin = Bin3 {
@@ -1811,6 +1926,7 @@ fn verification_reports_unplaced_duplicates_and_exact_waste() {
     );
 }
 
+/// A two-box stack reaches height five in a ten-unit bin with every comparison decided.
 #[test]
 fn height_objective_reports_exact_used_and_remaining_height() {
     let bin = Bin3 {
@@ -1828,6 +1944,7 @@ fn height_objective_reports_exact_used_and_remaining_height() {
     assert_eq!(report.unknown_comparisons, 0);
 }
 
+/// Height analysis sees both placements of a repeated ID and rejects an undeclared ID.
 #[test]
 fn height_objective_counts_duplicate_records_and_rejects_missing_items() {
     let bin = Bin3 {
@@ -1846,6 +1963,8 @@ fn height_objective_counts_duplicate_records_and_rejects_missing_items() {
     );
 }
 
+/// Placing the block alongside four strips wins on the first and only objective term, the
+/// omission count.
 #[test]
 fn objective_comparison_uses_explicit_lexicographic_policy() {
     let bin = Bin3 {
@@ -1891,6 +2010,7 @@ fn objective_comparison_uses_explicit_lexicographic_policy() {
     assert_eq!(comparison.unknown_terms, 0);
 }
 
+/// Equal volume passes ranking to used height, which favors the side-by-side cubes.
 #[test]
 fn objective_comparison_can_use_height_after_volume_tie() {
     let bin = Bin3 {
@@ -1923,6 +2043,7 @@ fn objective_comparison_can_use_height_after_volume_tie() {
     assert_eq!(comparison.compared_terms, 2);
 }
 
+/// Requesting height without either height report leaves ordering and decisive term absent.
 #[test]
 fn objective_comparison_reports_missing_height_as_unknown() {
     let bin = Bin3 {
@@ -1946,6 +2067,7 @@ fn objective_comparison_reports_missing_height_as_unknown() {
     assert!(comparison.facts[0].contains("MinimizeUsedHeight"));
 }
 
+/// Packing both items in the cheap bin incurs cost five and uses its entire capacity.
 #[test]
 fn multi_bin_replay_aggregates_exact_cost_and_waste() {
     let bins = [
@@ -1969,6 +2091,8 @@ fn multi_bin_replay_aggregates_exact_cost_and_waste() {
     assert_eq!(report.bins[0].bin.as_str(), "cheap");
 }
 
+/// Cross-bin duplication retains both bin costs and the missing item. Invalid or repeated bin IDs
+/// get typed errors.
 #[test]
 fn multi_bin_replay_reports_duplicates_unplaced_and_missing_bins() {
     let bins = [bin_instance("a", 2, 2, 1, 3), bin_instance("b", 2, 2, 1, 4)];
@@ -2012,6 +2136,8 @@ fn multi_bin_replay_reports_duplicates_unplaced_and_missing_bins() {
     );
 }
 
+/// Moving the right item out of the spare bin produces one accepted move and a feasible one-bin
+/// layout at cost five.
 #[test]
 fn bin_emptying_repair_moves_assignments_into_existing_bin_with_exact_replay() {
     let bins = [
@@ -2045,6 +2171,7 @@ fn bin_emptying_repair_moves_assignments_into_existing_bin_with_exact_replay() {
     assert_eq!(report.best.replay.status, FeasibilityStatus::Feasible);
 }
 
+/// A zero bin budget stops before any relocation attempt and records no moves.
 #[test]
 fn bin_emptying_repair_reports_bin_limit_explicitly() {
     let bins = [bin_instance("a", 2, 2, 1, 3), bin_instance("b", 2, 2, 1, 4)];
@@ -2070,6 +2197,8 @@ fn bin_emptying_repair_reports_bin_limit_explicitly() {
     assert!(report.accepted_moves.is_empty());
 }
 
+/// Total volume seventeen exceeds capacity sixteen. A separate five-unit width violates the x
+/// bound alone.
 #[test]
 fn capacity_bounds_reject_volume_and_dimension_impossibilities() {
     let bin = Bin3 {
@@ -2093,6 +2222,8 @@ fn capacity_bounds_reject_volume_and_dimension_impossibilities() {
     assert!(dimension.proves_infeasible());
 }
 
+/// Seventeen square units exceed the sheet area by one. A separate tall item violates the y
+/// bound.
 #[test]
 fn capacity_bounds_2d_reject_area_and_dimension_impossibilities() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(4)).unwrap());
@@ -2114,6 +2245,8 @@ fn capacity_bounds_2d_reject_area_and_dimension_impossibilities() {
     assert!(dimension.proves_infeasible());
 }
 
+/// Of three pairs, only the six- and five-unit cubes lack separation on every axis of the
+/// ten-unit bin.
 #[test]
 fn pair_incompatibilities_reject_pairs_without_any_separating_axis() {
     let bin = Bin3 {
@@ -2137,6 +2270,7 @@ fn pair_incompatibilities_reject_pairs_without_any_separating_axis() {
     assert!(report.proves_infeasible());
 }
 
+/// The six- and five-unit squares are the only incompatible pair on a ten-unit sheet.
 #[test]
 fn pair_incompatibilities_2d_reject_pairs_without_any_separating_axis() {
     let bin = SheetBin2::new(Rect2::new(r(10), r(10)).unwrap());
@@ -2158,6 +2292,7 @@ fn pair_incompatibilities_2d_reject_pairs_without_any_separating_axis() {
     assert!(report.proves_infeasible());
 }
 
+/// Two full-height rectangles can slide in x from zero to two. Export exactly the two x orders.
 #[test]
 fn no_overlap_model_export_2d_preserves_exact_domains_and_disjunctions() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(2)).unwrap());
@@ -2180,6 +2315,8 @@ fn no_overlap_model_export_2d_preserves_exact_domains_and_disjunctions() {
     );
 }
 
+/// Expose both the negative origin range for a wide rectangle and the empty disjunction for two
+/// incompatible squares.
 #[test]
 fn no_overlap_model_export_2d_reports_impossible_domains_and_pairs() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(4)).unwrap());
@@ -2202,6 +2339,7 @@ fn no_overlap_model_export_2d_reports_impossible_domains_and_pairs() {
     assert!(pair.facts.iter().any(|fact| fact.contains("no feasible")));
 }
 
+/// Two boxes filling depth and height retain a zero y/z upper bound and both x separation orders.
 #[test]
 fn no_overlap_model_export_preserves_exact_domains_and_disjunctions() {
     let bin = Bin3 {
@@ -2227,6 +2365,8 @@ fn no_overlap_model_export_preserves_exact_domains_and_disjunctions() {
     );
 }
 
+/// A five-unit extent gives x_max = −1. Two three-unit squares extruded to full height have no
+/// separating disjunct.
 #[test]
 fn no_overlap_model_export_reports_impossible_domains_and_pairs() {
     let bin = Bin3 {
@@ -2256,6 +2396,7 @@ fn no_overlap_model_export_reports_impossible_domains_and_pairs() {
     );
 }
 
+/// Exact part and container facts supply the named item and the expected volumes of 24 and 500.
 #[test]
 fn domain_imports_exact_hyperparts_items_and_bin_with_provenance() {
     let item_fact = DomainBoxFact3::new(
@@ -2285,6 +2426,8 @@ fn domain_imports_exact_hyperparts_items_and_bin_with_provenance() {
     assert_eq!(bin.bin.unwrap().size.volume(), r(500));
 }
 
+/// Lossy occupancy and undecided curve facts both remain counted and leave the exact inventory
+/// empty.
 #[test]
 fn domain_imports_preserve_lossy_and_unknown_facts_as_evidence() {
     let lossy = DomainBoxFact3::new(
@@ -2313,6 +2456,8 @@ fn domain_imports_preserve_lossy_and_unknown_facts_as_evidence() {
     assert!(report.facts.iter().any(|fact| fact.contains("Unknown")));
 }
 
+/// A violated design rule decides aggregate status while all three source handoffs remain
+/// available.
 #[test]
 fn domain_handoff_summary_keeps_violations_and_lossy_status_visible() {
     let report = summarize_domain_handoffs(vec![
@@ -2341,6 +2486,8 @@ fn domain_handoff_summary_keeps_violations_and_lossy_status_visible() {
     assert!(report.facts[2].contains("Violated"));
 }
 
+/// Search within 32 nodes finds placements for both squares and returns the feasible incumbent
+/// replay.
 #[test]
 fn bounded_exact_search_finds_small_feasible_packing() {
     let bin = Bin3 {
@@ -2561,6 +2708,8 @@ fn bounded_exact_search_validates_public_dimensions_and_ids() {
     );
 }
 
+/// A volume violation ends search before any nodes. A zero item limit yields an unknown result
+/// with an item-limit blocker.
 #[test]
 fn bounded_exact_search_reports_bound_violation_and_limits() {
     let bin = Bin3 {
@@ -2596,6 +2745,8 @@ fn bounded_exact_search_reports_bound_violation_and_limits() {
     assert!(unknown.incumbent.is_none());
 }
 
+/// Local search explores neighbors and retains a feasible incumbent with no increase in
+/// omissions.
 #[test]
 fn local_search_order_reports_replay_gated_non_worsening_result() {
     let bin = Bin3 {
@@ -2632,6 +2783,7 @@ fn local_search_order_reports_replay_gated_non_worsening_result() {
     );
 }
 
+/// With zero neighbors per step, local search evaluates and commits no moves.
 #[test]
 fn local_search_order_reports_neighbor_limit_explicitly() {
     let bin = Bin3 {
@@ -2654,6 +2806,8 @@ fn local_search_order_reports_neighbor_limit_explicitly() {
     assert!(report.accepted_moves.is_empty());
 }
 
+/// Three tabu steps commit three moves, retain at most two memory entries and preserve the best
+/// feasible omission count.
 #[test]
 fn tabu_search_order_reports_memory_and_replay_gated_best() {
     let bin = Bin3 {
@@ -2690,6 +2844,7 @@ fn tabu_search_order_reports_memory_and_replay_gated_best() {
     );
 }
 
+/// A zero tabu neighbor budget leaves the move list and tabu memory empty.
 #[test]
 fn tabu_search_order_reports_neighbor_limit_explicitly() {
     let bin = Bin3 {
@@ -2714,6 +2869,8 @@ fn tabu_search_order_reports_neighbor_limit_explicitly() {
     assert!(report.tabu_memory.is_empty());
 }
 
+/// Five seeded starts span seeds seven through eleven, vary the visited order and return a
+/// feasible incumbent.
 #[test]
 fn multistart_order_reports_seeded_replay_ranked_candidates() {
     let bin = Bin3 {
@@ -2749,6 +2906,7 @@ fn multistart_order_reports_seeded_replay_ranked_candidates() {
     }));
 }
 
+/// With no starts, multistart reports budget exhaustion and retains no evaluations or incumbent.
 #[test]
 fn multistart_order_reports_zero_budget_explicitly() {
     let bin = Bin3 {
@@ -2771,6 +2929,8 @@ fn multistart_order_reports_zero_budget_explicitly() {
     assert!(report.best.is_none());
 }
 
+/// Reinserting the initially omitted block once yields a feasible layout containing all four
+/// strips and the block.
 #[test]
 fn reinsert_unplaced_repairs_fragmenting_order_with_exact_replay() {
     let bin = Bin3 {
@@ -2806,6 +2966,8 @@ fn reinsert_unplaced_repairs_fragmenting_order_with_exact_replay() {
     assert!(report.evaluated_reinsertions > 0);
 }
 
+/// With two full-bin items and zero reinsertion trials, return the trial limit without accepting
+/// a move.
 #[test]
 fn reinsert_unplaced_reports_trial_limit_explicitly() {
     let bin = Bin3 {
@@ -2828,6 +2990,7 @@ fn reinsert_unplaced_reports_trial_limit_explicitly() {
     assert!(report.accepted_moves.is_empty());
 }
 
+/// Reject a collapsed cuboid axis and a replay placement referencing an undeclared item.
 #[test]
 fn invalid_dimensions_and_missing_items_are_rejected() {
     assert_eq!(
@@ -2844,6 +3007,7 @@ fn invalid_dimensions_and_missing_items_are_rejected() {
 }
 
 proptest! {
+    /// Across generated strings, only the empty identifier fails construction.
     #[test]
     fn empty_item_ids_are_rejected(id in "\\PC*") {
         if id.is_empty() {
@@ -2853,6 +3017,8 @@ proptest! {
         }
     }
 
+    /// For bounded positive integers that fit, compare used and waste volumes against independent
+    /// integer products.
     #[test]
     fn generated_single_item_verification_volume_is_exact(
         bin_x in 1_i32..=40,
@@ -2881,6 +3047,8 @@ proptest! {
         );
     }
 
+    /// For an admitted z offset, used height equals z plus thickness and remaining height is the
+    /// exact complement.
     #[test]
     fn generated_height_objective_accepts_single_contained_item(
         bin_x in 1_i32..=40,
@@ -2907,6 +3075,8 @@ proptest! {
         prop_assert_eq!(report.unknown_comparisons, 0);
     }
 
+    /// Comparing a single replay with itself ties the omission, volume and height terms without a
+    /// refusal.
     #[test]
     fn generated_objective_comparison_equal_for_same_single_item(
         bin_x in 1_i32..=40,
@@ -2944,6 +3114,7 @@ proptest! {
         prop_assert_eq!(comparison.unknown_terms, 0);
     }
 
+    /// A generated nonnegative x gap leaves exactly its slab volume unused between the boxes.
     #[test]
     fn generated_two_cuboids_touching_on_grid_remain_feasible(
         left_x in 1_i32..=20,
@@ -2969,6 +3140,8 @@ proptest! {
         prop_assert_eq!(report.objective.waste_volume, r(extra_gap * y * z));
     }
 
+    /// Setting the clearance to the generated separation certifies the pair, including zero-gap
+    /// contact.
     #[test]
     fn generated_two_cuboids_exact_gap_satisfies_matching_clearance(
         left_x in 1_i32..=20,
@@ -2990,6 +3163,7 @@ proptest! {
         prop_assert_eq!(report.pairs[0].satisfied, Some(true));
     }
 
+    /// Assigning one fitting box to the only bin charges exactly its declared nonnegative cost.
     #[test]
     fn generated_multi_bin_single_used_bin_cost_is_exact(
         bin_x in 1_i32..=30,
@@ -3018,6 +3192,7 @@ proptest! {
         );
     }
 
+    /// A feasible one-bin assignment completes bin emptying without evaluating a source bin.
     #[test]
     fn generated_bin_emptying_single_bin_is_complete(
         bin_x in 1_i32..=30,
@@ -3051,6 +3226,8 @@ proptest! {
         prop_assert_eq!(report.evaluated_bins, 0);
     }
 
+    /// Canonical placement order preserves raw replay status and volume accounting for separated
+    /// boxes.
     #[test]
     fn generated_ordered_replay_agrees_with_input_order_for_two_cuboids(
         left_x in 1_i32..=20,
@@ -3078,6 +3255,8 @@ proptest! {
         prop_assert_eq!(order.input_placements, placements.len());
     }
 
+    /// One positive integer box gives one demand class, an integer grid, no pair checks and the
+    /// whole bin as initial free space.
     #[test]
     fn generated_packing_analysis_summarizes_single_exact_item(
         item_x in 1_i32..=20,
@@ -3106,6 +3285,8 @@ proptest! {
         prop_assert_eq!(&analysis.initial_free_boxes[0].size, &bin.size);
     }
 
+    /// Shifting the second origin one unit inside the first box yields an explicit overlap
+    /// diagnostic.
     #[test]
     fn generated_two_cuboids_with_one_unit_overlap_are_rejected(
         left_x in 2_i32..=20,
@@ -3128,6 +3309,8 @@ proptest! {
         prop_assert!(report.feasibility.facts.iter().any(|fact| fact.contains("overlaps")));
     }
 
+    /// A floor placement receives its whole footprint as support under the area check and also
+    /// passes center projection.
     #[test]
     fn generated_floor_item_support_is_exactly_satisfied(
         item_x in 1_i32..=20,
@@ -3150,6 +3333,8 @@ proptest! {
         prop_assert_eq!(report.evidence[0].supported, Some(true));
     }
 
+    /// A supported upper box contributes exactly its own weight to a base with sufficient load
+    /// capacity.
     #[test]
     fn generated_direct_stack_load_accepts_exact_limit(
         base_x in 1_i32..=20,
@@ -3179,6 +3364,8 @@ proptest! {
         prop_assert_eq!(report.evidence[0].within_limit, Some(true));
     }
 
+    /// Within eight nodes the one-box search returns an incumbent with the exact product of its
+    /// extents.
     #[test]
     fn generated_bounded_exact_search_accepts_single_contained_item(
         bin_x in 1_i32..=20,
@@ -3213,6 +3400,7 @@ proptest! {
         );
     }
 
+    /// The one-item local-search order retains a feasible replay, full volume and zero omissions.
     #[test]
     fn generated_local_search_order_accepts_single_contained_item(
         bin_x in 1_i32..=20,
@@ -3248,6 +3436,7 @@ proptest! {
         );
     }
 
+    /// On a singleton order the tabu incumbent retains the entire item volume and omits no items.
     #[test]
     fn generated_tabu_search_order_accepts_single_contained_item(
         bin_x in 1_i32..=20,
@@ -3284,6 +3473,8 @@ proptest! {
         );
     }
 
+    /// Three starts from an arbitrary 64-bit seed all admit evaluation and the selected replay
+    /// has the item volume.
     #[test]
     fn generated_multistart_order_accepts_single_contained_item(
         bin_x in 1_i32..=20,
@@ -3321,6 +3512,8 @@ proptest! {
         );
     }
 
+    /// Reinsertion completes on an already placed single box with a feasible replay and no
+    /// omissions.
     #[test]
     fn generated_reinsert_unplaced_accepts_single_contained_item(
         bin_x in 1_i32..=20,
@@ -3353,6 +3546,8 @@ proptest! {
         prop_assert_eq!(report.best.replay.objective.unplaced_items, 0);
     }
 
+    /// Importing one exact part fact preserves its integer volume and records one exact source
+    /// fact.
     #[test]
     fn generated_domain_exact_item_import_preserves_volume(
         item_x in 1_i32..=20,
@@ -3375,6 +3570,8 @@ proptest! {
         prop_assert_eq!(report.exact_facts, 1);
     }
 
+    /// Each of the ten cuboid heuristics emits one candidate with feasible replay and the
+    /// independently computed item volume.
     #[test]
     fn generated_cuboid_decreasing_volume_accepts_single_contained_item(
         bin_x in 1_i32..=40,
@@ -3495,6 +3692,8 @@ proptest! {
         );
     }
 
+    /// Over the ten-engine cuboid schedule the selected single-item replay has full volume and
+    /// zero omissions.
     #[test]
     fn generated_auto_cuboid_portfolio_accepts_single_contained_item(
         bin_x in 1_i32..=40,
@@ -3541,6 +3740,7 @@ proptest! {
         );
     }
 
+    /// A single interval at zero accounts for its whole length and the exact unused suffix.
     #[test]
     fn generated_single_stock_item_verification_length_is_exact(
         bin_length in 1_i32..=100,
@@ -3558,6 +3758,8 @@ proptest! {
         prop_assert_eq!(report.objective.waste_length, r(bin_length - item_length));
     }
 
+    /// A rectangle at the origin uses the product of its sides and leaves the sheet area less
+    /// that product.
     #[test]
     fn generated_single_sheet_item_verification_area_is_exact(
         bin_x in 1_i32..=60,
@@ -3581,6 +3783,7 @@ proptest! {
         );
     }
 
+    /// Adjacent full-height rectangles with a generated x gap leave exactly the gap strip unused.
     #[test]
     fn generated_two_sheet_items_touching_on_grid_remain_feasible(
         left_x in 1_i32..=20,
@@ -3603,6 +3806,7 @@ proptest! {
         prop_assert_eq!(report.objective.waste_area, r(extra_gap * height));
     }
 
+    /// Requesting the generated gap as kerf returns that same certified separating distance.
     #[test]
     fn generated_two_sheet_items_exact_gap_satisfies_matching_clearance(
         left_x in 1_i32..=20,
@@ -3623,6 +3827,8 @@ proptest! {
         prop_assert_eq!(report.pairs[0].satisfied, Some(true));
     }
 
+    /// Moving the second rectangle one unit inside the first produces a replay overlap
+    /// diagnostic.
     #[test]
     fn generated_two_sheet_items_with_one_unit_overlap_are_rejected(
         left_x in 2_i32..=20,
@@ -3642,6 +3848,8 @@ proptest! {
         prop_assert!(report.facts.iter().any(|fact| fact.contains("overlaps")));
     }
 
+    /// Next-fit emits the fitting rectangle once and accounts for its exact area without
+    /// rejection.
     #[test]
     fn generated_shelf_nfdh_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3662,6 +3870,8 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// First-fit and best-fit shelf proposals both emit one fitting rectangle and retain its
+    /// exact area.
     #[test]
     fn generated_shelf_ffdh_and_bfdh_accept_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3685,6 +3895,8 @@ proptest! {
         prop_assert_eq!(best_fit.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// The single bottom-left skyline candidate occupies the origin and accounts for the entire
+    /// item area.
     #[test]
     fn generated_skyline_bottom_left_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3707,6 +3919,7 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// With an empty skyline the minimum-waste rule accepts the origin with no rejected items.
     #[test]
     fn generated_skyline_minimum_waste_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3729,6 +3942,8 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// An uncut sheet admits the single area-ranked guillotine item at the origin with its exact
+    /// area.
     #[test]
     fn generated_guillotine_best_area_fit_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3751,6 +3966,7 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// Both side-ranked guillotine rules accept the rectangle at x = 0 and preserve its area.
     #[test]
     fn generated_guillotine_short_and_long_side_accept_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3778,6 +3994,8 @@ proptest! {
         prop_assert_eq!(long.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// Short-side MaxRects accepts a rectangle fitting the initial cell at (0, 0) with zero
+    /// rejections.
     #[test]
     fn generated_maxrects_bssf_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3800,6 +4018,8 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// The eleven-engine sheet prefix selects a feasible replay using the rectangle's full area
+    /// with zero omissions.
     #[test]
     fn generated_auto_sheet_portfolio_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3841,6 +4061,8 @@ proptest! {
         );
     }
 
+    /// Both long-side and area-fit partition rules emit one candidate and report the exact
+    /// rectangle area.
     #[test]
     fn generated_maxrects_blsf_and_baf_accept_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3864,6 +4086,8 @@ proptest! {
         prop_assert_eq!(area_fit.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// Bottom-left partition ranking places the generated item at the sheet origin with feasible
+    /// area accounting.
     #[test]
     fn generated_maxrects_bottom_left_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3886,6 +4110,8 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// Contact-point ranking accepts the first item at the origin without losing its exact
+    /// dimensions in replay.
     #[test]
     fn generated_maxrects_contact_point_accepts_single_contained_item(
         bin_x in 1_i32..=60,
@@ -3908,6 +4134,8 @@ proptest! {
         prop_assert_eq!(report.replay.objective.used_area, r(item_x * item_y));
     }
 
+    /// Test either allowed sheet orientation after filtering on rotated extents, checking area
+    /// and remaining waste.
     #[test]
     fn generated_oriented_sheet_rotation_preserves_exact_area(
         bin_x in 1_i32..=60,
@@ -3942,6 +4170,8 @@ proptest! {
         );
     }
 
+    /// Check all six possible axis permutations against independently permuted dimensions and the
+    /// original integer volume.
     #[test]
     fn generated_oriented_3d_axis_permutation_preserves_exact_volume(
         bin_x in 1_i32..=60,
@@ -4003,6 +4233,8 @@ proptest! {
         );
     }
 
+    /// A fitting cuboid satisfies volume and individual extent bounds and produces no volume
+    /// excess.
     #[test]
     fn generated_capacity_bounds_accept_single_contained_item(
         bin_x in 1_i32..=40,
@@ -4030,6 +4262,7 @@ proptest! {
         prop_assert!(!report.proves_infeasible());
     }
 
+    /// A fitting rectangle satisfies area and extent bounds without an excess-area witness.
     #[test]
     fn generated_capacity_bounds_2d_accept_single_contained_item(
         bin_x in 1_i32..=40,
@@ -4052,6 +4285,7 @@ proptest! {
         prop_assert!(!report.proves_infeasible());
     }
 
+    /// Two boxes whose widths sum within the bin pass the single-pair incompatibility check.
     #[test]
     fn generated_pair_bound_accepts_two_items_with_x_separation(
         bin_x in 2_i32..=80,
@@ -4078,6 +4312,8 @@ proptest! {
         prop_assert!(!report.proves_infeasible());
     }
 
+    /// Two rectangles fitting side by side yield one checked pair and an empty incompatibility
+    /// list.
     #[test]
     fn generated_pair_bound_2d_accepts_two_items_with_x_separation(
         bin_x in 2_i32..=80,
@@ -4099,6 +4335,7 @@ proptest! {
         prop_assert!(!report.proves_infeasible());
     }
 
+    /// For two full-height rectangles, the solver handoff includes both orders of x separation.
     #[test]
     fn generated_no_overlap_model_2d_exports_x_disjunction_for_two_items(
         left_x in 1_i32..=20,
@@ -4120,6 +4357,7 @@ proptest! {
             .contains(&NoOverlapDisjunct2::RightBeforeLeftX));
     }
 
+    /// The exported model for two full-depth, full-height boxes includes both x-axis disjuncts.
     #[test]
     fn generated_no_overlap_model_exports_x_disjunction_for_two_items(
         left_x in 1_i32..=20,

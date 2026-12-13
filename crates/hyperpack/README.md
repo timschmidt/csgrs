@@ -159,7 +159,9 @@ one conflicting definition.
 - Guillotine proposals: best-area, best-short-side, and best-long-side
   functions.
 - `auto_sheet_portfolio_2d` runs a deterministic, budgeted portfolio and
-  retains each evaluation and authoritative replay.
+  retains each evaluation and authoritative replay. Both the sheet and cuboid
+  portfolios expose `undecided_rankings`, identifying the two algorithms when
+  used area or volume could not settle a comparison.
 
 Each `SheetHeuristicReport2` replays the emitted placements and lists omitted
 items. Its `undecided_fit_items` identifies omissions with an unresolved

@@ -863,3 +863,6 @@ fn cuboid_symbolic_sort_does_not_cross_an_undecided_key() {
 
 #[path = "model_admission/sheet.rs"]
 mod sheet;
+
+#[path = "model_admission/portfolio.rs"]
+mod portfolio;

@@ -4,7 +4,8 @@
 //! every attempted algorithm's replay and a clone of the selected report. A zero
 //! budget returns before inspecting the inventory. A positive budget counts whole
 //! algorithm calls and places no bound on their predicate work or report storage.
-//! A selected heuristic result carries its own replay status. Selection proves
+//! The portfolio records unresolved comparisons between replays independently of
+//! the decisions made within each proposal. A selected result carries its own replay status. Selection proves
 //! neither maximum packed measure nor global optimality.
 
 use hyperreal::Real;
@@ -23,6 +24,16 @@ use crate::{
     shelf_best_fit_decreasing_height_2d, shelf_first_fit_decreasing_height_2d,
     shelf_next_fit_decreasing_height_2d, skyline_bottom_left_2d, skyline_minimum_waste_2d,
 };
+
+/// Two replays with the same feasibility rank and unplaced count whose used areas
+/// or volumes could not be ordered. Both labels identify entries in the same portfolio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UndecidedPortfolioRanking<H> {
+    /// Algorithm retained when this comparison declined.
+    pub incumbent: H,
+    /// Later algorithm whose used area or volume was compared with the incumbent's.
+    pub challenger: H,
+}
 
 /// Deterministic budget for a fixed 2D sheet heuristic portfolio.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,8 +60,12 @@ pub struct SheetPortfolioReport2 {
     pub evaluated: Vec<SheetHeuristic2>,
     /// Reports emitted by evaluated algorithms.
     pub reports: Vec<SheetHeuristicReport2>,
-    /// Clone of the preferred report among the evaluated prefix, including its replay status.
+    /// Selected incumbent with its own replay status. See `undecided_rankings` for
+    /// challengers retained in the schedule whose comparison declined.
     pub best: Option<SheetHeuristicReport2>,
+    /// Comparisons with an unresolved used area, in schedule order. Earlier
+    /// refusals remain here even if a later algorithm replaces the incumbent.
+    pub undecided_rankings: Vec<UndecidedPortfolioRanking<SheetHeuristic2>>,
     /// Contains the zero-budget explanation when the evaluated prefix is empty.
     pub facts: Vec<String>,
 }
@@ -80,8 +95,12 @@ pub struct CuboidPortfolioReport3 {
     pub evaluated: Vec<CuboidHeuristic3>,
     /// Reports emitted by evaluated algorithms.
     pub reports: Vec<CuboidHeuristicReport3>,
-    /// Clone of the preferred report among the evaluated prefix, including its replay status.
+    /// Selected incumbent with its own replay status. See `undecided_rankings` for
+    /// challengers retained in the schedule whose comparison declined.
     pub best: Option<CuboidHeuristicReport3>,
+    /// Comparisons with an unresolved used volume, in schedule order. Earlier
+    /// refusals remain here even if a later algorithm replaces the incumbent.
+    pub undecided_rankings: Vec<UndecidedPortfolioRanking<CuboidHeuristic3>>,
     /// Contains the zero-budget explanation when the evaluated prefix is empty.
     pub facts: Vec<String>,
 }
@@ -92,7 +111,7 @@ pub struct CuboidPortfolioReport3 {
 /// Rank feasibility as feasible, unknown, infeasible. Within a rank prefer fewer
 /// unplaced items, then a proved larger used area. Fewer duplicate placements break
 /// ties only after certified area equality. An undecided comparison keeps the
-/// incumbent unless a subsequent equality check proves the tie. Exact ties retain
+/// incumbent and records both algorithms if the equality check also declines. Exact ties retain
 /// the first report. An algorithm error aborts the call without a partial report.
 pub fn auto_sheet_portfolio_2d(
     bin: &SheetBin2,
@@ -105,6 +124,7 @@ pub fn auto_sheet_portfolio_2d(
             evaluated: Vec::new(),
             reports: Vec::new(),
             best: None,
+            undecided_rankings: Vec::new(),
             facts: vec!["portfolio budget allowed no algorithms".into()],
         });
     }
@@ -113,11 +133,12 @@ pub fn auto_sheet_portfolio_2d(
     let mut evaluated = Vec::new();
     let mut reports = Vec::new();
     let mut best = None::<SheetHeuristicReport2>;
+    let mut undecided_rankings = Vec::new();
     for (heuristic, algorithm) in algorithms.into_iter().take(budget.max_algorithms) {
         let report = algorithm(bin, items)?;
         if best
             .as_ref()
-            .is_none_or(|current| sheet_report_better(&report, current))
+            .is_none_or(|current| sheet_report_better(&report, current, &mut undecided_rankings))
         {
             best = Some(report.clone());
         }
@@ -130,6 +151,7 @@ pub fn auto_sheet_portfolio_2d(
         evaluated,
         reports,
         best,
+        undecided_rankings,
         facts: Vec::new(),
     })
 }
@@ -151,6 +173,7 @@ pub fn auto_cuboid_portfolio_3d(
             evaluated: Vec::new(),
             reports: Vec::new(),
             best: None,
+            undecided_rankings: Vec::new(),
             facts: vec!["portfolio budget allowed no algorithms".into()],
         });
     }
@@ -159,11 +182,12 @@ pub fn auto_cuboid_portfolio_3d(
     let mut evaluated = Vec::new();
     let mut reports = Vec::new();
     let mut best = None::<CuboidHeuristicReport3>;
+    let mut undecided_rankings = Vec::new();
     for (heuristic, algorithm) in algorithms.into_iter().take(budget.max_algorithms) {
         let report = algorithm(bin, items)?;
         if best
             .as_ref()
-            .is_none_or(|current| cuboid_report_better(&report, current))
+            .is_none_or(|current| cuboid_report_better(&report, current, &mut undecided_rankings))
         {
             best = Some(report.clone());
         }
@@ -176,6 +200,7 @@ pub fn auto_cuboid_portfolio_3d(
         evaluated,
         reports,
         best,
+        undecided_rankings,
         facts: Vec::new(),
     })
 }
@@ -284,7 +309,11 @@ fn cuboid_portfolio_algorithms() -> Vec<(CuboidHeuristic3, CuboidAlgorithm3)> {
 }
 
 /// Decide whether this challenger displaces the incumbent under the sheet ranking.
-fn sheet_report_better(candidate: &SheetHeuristicReport2, current: &SheetHeuristicReport2) -> bool {
+fn sheet_report_better(
+    candidate: &SheetHeuristicReport2,
+    current: &SheetHeuristicReport2,
+    undecided: &mut Vec<UndecidedPortfolioRanking<SheetHeuristic2>>,
+) -> bool {
     let candidate_rank = feasibility_rank(candidate.replay.status);
     let current_rank = feasibility_rank(current.replay.status);
     if candidate_rank != current_rank {
@@ -293,25 +322,24 @@ fn sheet_report_better(candidate: &SheetHeuristicReport2, current: &SheetHeurist
     if candidate.replay.objective.unplaced_items != current.replay.objective.unplaced_items {
         return candidate.replay.objective.unplaced_items < current.replay.objective.unplaced_items;
     }
-    if gt(
+    prefer_used_measure(
         &candidate.replay.objective.used_area,
         &current.replay.objective.used_area,
+        candidate.replay.objective.duplicate_placements
+            < current.replay.objective.duplicate_placements,
+        UndecidedPortfolioRanking {
+            incumbent: current.heuristic,
+            challenger: candidate.heuristic,
+        },
+        undecided,
     )
-    .unwrap_or(false)
-    {
-        return true;
-    }
-    exact_eq(
-        &candidate.replay.objective.used_area,
-        &current.replay.objective.used_area,
-    ) && candidate.replay.objective.duplicate_placements
-        < current.replay.objective.duplicate_placements
 }
 
 /// Apply the same ordered ranking to a cuboid replay, comparing used volume.
 fn cuboid_report_better(
     candidate: &CuboidHeuristicReport3,
     current: &CuboidHeuristicReport3,
+    undecided: &mut Vec<UndecidedPortfolioRanking<CuboidHeuristic3>>,
 ) -> bool {
     let candidate_rank = feasibility_rank(candidate.replay.feasibility.status);
     let current_rank = feasibility_rank(current.replay.feasibility.status);
@@ -321,19 +349,17 @@ fn cuboid_report_better(
     if candidate.replay.objective.unplaced_items != current.replay.objective.unplaced_items {
         return candidate.replay.objective.unplaced_items < current.replay.objective.unplaced_items;
     }
-    if gt(
+    prefer_used_measure(
         &candidate.replay.objective.used_volume,
         &current.replay.objective.used_volume,
+        candidate.replay.objective.duplicate_placements
+            < current.replay.objective.duplicate_placements,
+        UndecidedPortfolioRanking {
+            incumbent: current.heuristic,
+            challenger: candidate.heuristic,
+        },
+        undecided,
     )
-    .unwrap_or(false)
-    {
-        return true;
-    }
-    exact_eq(
-        &candidate.replay.objective.used_volume,
-        &current.replay.objective.used_volume,
-    ) && candidate.replay.objective.duplicate_placements
-        < current.replay.objective.duplicate_placements
 }
 
 /// A smaller rank wins. An undecided replay precedes a proved infeasible one.
@@ -345,12 +371,26 @@ fn feasibility_rank(status: FeasibilityStatus) -> u8 {
     }
 }
 
-/// Request a strict ordering and propagate an undecided comparison as None.
-fn gt(left: &Real, right: &Real) -> Option<bool> {
-    Some(crate::predicate::compare(left, right)?.is_gt())
-}
-
-/// Permit the duplicate-count tiebreak only when the scalar predicate certifies equality.
-fn exact_eq(left: &Real, right: &Real) -> bool {
-    crate::predicate::equal(left, right)
+/// Test strict improvement first, then check for a tie. Preserve a decision from
+/// either query and use the duplicate count only on certified equality.
+fn prefer_used_measure<H>(
+    candidate: &Real,
+    current: &Real,
+    fewer_duplicates: bool,
+    pair: UndecidedPortfolioRanking<H>,
+    undecided: &mut Vec<UndecidedPortfolioRanking<H>>,
+) -> bool {
+    use std::cmp::Ordering;
+    let first = crate::predicate::compare(candidate, current);
+    if first == Some(Ordering::Greater) {
+        return true;
+    }
+    match crate::predicate::compare(candidate, current).or(first) {
+        Some(Ordering::Equal) => fewer_duplicates,
+        Some(order) => order.is_gt(),
+        None => {
+            undecided.push(pair);
+            false
+        }
+    }
 }

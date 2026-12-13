@@ -129,6 +129,8 @@ pub use orientation::{
     Orientation3, OrientationValidationReport3, OrientedItem3, OrientedPackingVerification3,
     OrientedPlacement3, verify_oriented_packing_3d,
 };
+/// Identifies both source replays when a portfolio cannot order their used measures.
+pub use portfolio::UndecidedPortfolioRanking;
 /// A portfolio ranks the evaluated prefix of a deterministic heuristic schedule and retains each replay.
 pub use portfolio::{
     CuboidPortfolioBudget3, CuboidPortfolioReport3, CuboidPortfolioStatus3, SheetPortfolioBudget2,
