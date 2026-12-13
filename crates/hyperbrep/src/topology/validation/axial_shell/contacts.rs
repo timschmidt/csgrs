@@ -2,6 +2,9 @@
 use super::*;
 use hypercurve::{ArcArcIntersection, LineArcIntersection, SegmentIntersection};
 
+/// Accepts disjoint segments or isolated contacts whose positions match allowed
+/// vertex images. Any common interval fails this ownership test. An unresolved
+/// primitive relation propagates its planar classification reason.
 pub(super) fn only_contacts_at(
     a: &Segment2,
     b: &Segment2,
@@ -35,7 +38,9 @@ pub(super) fn only_contacts_at(
                 points.push(first.point);
                 points.push(second.point)
             }
-            ArcArcIntersection::Overlap { .. } => return Ok(false),
+            ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_) => {
+                return Ok(false);
+            }
             ArcArcIntersection::Uncertain { reason } => {
                 return Err(GeometryError::PlanarClassificationUnresolved(reason).into());
             }
@@ -57,10 +62,13 @@ pub(super) fn only_contacts_at(
 }
 
 impl ArenaModelBuilder {
+    /// Builds the link at each vertex from oriented edge ends and face corners.
+    /// A closed manifold link must be connected and have degree two throughout.
     pub(super) fn axial_vertex_links(&self, shell: ShellId) -> Result<(), BuildError> {
         // Endpoint germs distinguish the two ends of one closed edge. Each
         // face corner joins its incoming germ to its outgoing germ. Closed
         // incidence supplies degree two; connectedness excludes pinches.
+        /// An edge ID and one of its two ends, distinct even on a loop edge.
         type Germ = (EdgeId, bool);
         let mut links = std::collections::BTreeMap::<
             VertexId,
@@ -99,6 +107,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Checks coincident vertices and horizontal-edge contacts at shell event heights,
+    /// then checks vertical edges against intervening vertices and horizontal edges.
+    /// Each allowed endpoint incidence must use the same topological vertex.
     pub(super) fn axial_event_contacts(
         &self,
         shell: ShellId,

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native circular overlap ranges (2026-12-13)
+
+Exhaustive matches on `hypercurve::ArcArcIntersection` must handle
+`TwoOverlaps(parts)`. Visit both parts in first-operand order. Each
+`ArcArcOverlap` supplies a segment and two directed angular ranges in
+the original unit charts. The segments can meet at a full-circle seam or
+belong to disconnected portions of two proper arcs. In either case, emit
+both ranges when splitting a contour. The second range descends when the
+operands traverse in opposite directions.
+
+Two full turns with the same seam return one `Overlap` covering both unit
+charts. At a full-turn seam, the same geometric point can carry zero at
+departure and one at arrival.
+
 ## Hyperpack portfolio ranking evidence (2026-12-13)
 
 Supply `undecided_rankings` when constructing a `SheetPortfolioReport2` or

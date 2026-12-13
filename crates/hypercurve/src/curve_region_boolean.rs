@@ -8186,7 +8186,7 @@ fn contacts_decided_same_from_circular_carriers(
                 ArcArcIntersection::TwoPoints { first, second } => {
                     vec![first.point, second.point]
                 }
-                ArcArcIntersection::Overlap { .. } => {
+                ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_) => {
                     uncertainty.get_or_insert(UncertaintyReason::Boundary);
                     continue;
                 }

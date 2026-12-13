@@ -1400,6 +1400,8 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
     ))
 }
 
+/// Converts the primitive relation to contour events with the original segment indices.
+/// Each continuous overlap range contributes one event for subsequent marker replay.
 fn append_segment_relation_events(
     events: &mut Vec<ContourIntersection>,
     a_segment_index: usize,
@@ -1409,6 +1411,19 @@ fn append_segment_relation_events(
     relation: SegmentIntersection,
     policy: &CurveContext,
 ) -> CurveResult<()> {
+    let mut append_overlap = |segment, a_range, b_range| {
+        events.push(ContourIntersection::Overlap(Box::new(
+            ContourOverlapIntersection {
+                a_segment_index,
+                b_segment_index,
+                a_segment_kind: a_segment.kind(),
+                b_segment_kind: b_segment.kind(),
+                segment: Segment2::Arc(segment),
+                a_range,
+                b_range,
+            },
+        )));
+    };
     match relation {
         SegmentIntersection::LineLine(LineLineIntersection::None) => {}
         SegmentIntersection::LineLine(LineLineIntersection::Point {
@@ -1508,17 +1523,14 @@ fn append_segment_relation_events(
             segment,
             a_range,
             b_range,
-        }) => events.push(ContourIntersection::Overlap(Box::new(
-            ContourOverlapIntersection {
-                a_segment_index,
-                b_segment_index,
-                a_segment_kind: a_segment.kind(),
-                b_segment_kind: b_segment.kind(),
-                segment: Segment2::Arc(segment),
-                a_range,
-                b_range,
-            },
-        ))),
+        }) => {
+            append_overlap(segment, a_range, b_range);
+        }
+        SegmentIntersection::ArcArc(ArcArcIntersection::TwoOverlaps(parts)) => {
+            for part in *parts {
+                append_overlap(part.segment, part.a_range, part.b_range);
+            }
+        }
         SegmentIntersection::ArcArc(ArcArcIntersection::Uncertain { reason }) => {
             append_uncertain(
                 events,

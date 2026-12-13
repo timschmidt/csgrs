@@ -53,7 +53,7 @@ fn line_segment(start: Point2, end: Point2) -> Segment2 {
 }
 
 /// Intersects two bounded sweeps under strict predicates, assigning weights 0–2
-/// to discrete point counts and 3 to an overlap. An undecided relation fails the run.
+/// to discrete point counts and 3 per overlap interval. An undecided relation fails the run.
 fn bench_arc_arc_case(
     name: &str,
     first: &CircularArc2,
@@ -72,6 +72,7 @@ fn bench_arc_arc_case(
             ArcArcIntersection::Point(_) => 1,
             ArcArcIntersection::TwoPoints { .. } => 2,
             ArcArcIntersection::Overlap { .. } => 3,
+            ArcArcIntersection::TwoOverlaps(_) => 6,
             ArcArcIntersection::Uncertain { reason } => {
                 panic!("{name} became uncertain during benchmark: {reason:?}");
             }

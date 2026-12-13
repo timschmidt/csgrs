@@ -365,7 +365,9 @@ fn arc_arc_has_contact(
             contact_is_non_connectivity(&first.point, connectivity_vertices, policy),
             contact_is_non_connectivity(&second.point, connectivity_vertices, policy),
         ),
-        ArcArcIntersection::Overlap { .. } => Classification::Decided(true),
+        ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_) => {
+            Classification::Decided(true)
+        }
     }
 }
 

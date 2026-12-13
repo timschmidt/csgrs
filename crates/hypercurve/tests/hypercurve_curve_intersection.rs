@@ -3013,6 +3013,199 @@ fn same_circle_overlap_preserves_the_separate_endpoint() {
     }
 }
 
+/// The seam of two coincident full turns represents both ends of their overlap.
+#[test]
+fn native_full_turn_shared_seam() {
+    let circle = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
+    for other in [circle.clone(), circle.reversed()] {
+        let hypercurve::ArcArcIntersection::Overlap {
+            segment,
+            a_range,
+            b_range,
+        } = circle.intersect_arc(&other).unwrap()
+        else {
+            panic!("expected the full unit circle");
+        };
+        assert_eq!(segment.start(), circle.start());
+        assert_eq!(segment.end(), circle.end());
+        assert_eq!(segment.is_clockwise(), circle.is_clockwise());
+        assert_eq!((a_range.start(), a_range.end()), (&r(0), &r(1)));
+        let (start, end) = if other.is_clockwise() { (1, 0) } else { (0, 1) };
+        assert_eq!((b_range.start(), b_range.end()), (&r(start), &r(end)));
+    }
+}
+
+/// A seam off the axes yields non-quarter angular fractions. Query both directed
+/// source charts and reuse those values to evaluate every returned endpoint.
+#[test]
+fn native_full_turn_noncardinal_seams_replay_on_both_sources() {
+    let a = CircularArc2::try_from_center(p(5, 0), p(5, 0), p(0, 0), false).unwrap();
+    let b = CircularArc2::try_from_center(p(3, 4), p(3, 4), p(0, 0), true).unwrap();
+    let hypercurve::ArcArcIntersection::TwoOverlaps(parts) = a.intersect_arc(&b).unwrap() else {
+        panic!("expected paired ranges at the two distinct seams");
+    };
+    let first_cut = a.sweep_fraction(b.start()).unwrap();
+    let second_cut = b.sweep_fraction(a.start()).unwrap();
+    let [first, second] = parts.as_ref();
+    assert_eq!(first.a_range.start(), &r(0));
+    assert_eq!(first.a_range.end(), &first_cut);
+    assert_eq!(second.a_range.start(), &first_cut);
+    assert_eq!(second.a_range.end(), &r(1));
+    assert_eq!(first.b_range.start(), &second_cut);
+    assert_eq!(first.b_range.end(), &r(0));
+    assert_eq!(second.b_range.start(), &r(1));
+    assert_eq!(second.b_range.end(), &second_cut);
+    for part in parts.iter() {
+        for (source, range) in [(&a, &part.a_range), (&b, &part.b_range)] {
+            assert_eq!(
+                source.point_at_sweep_fraction(range.start()).unwrap(),
+                *part.segment.start()
+            );
+            assert_eq!(
+                source.point_at_sweep_fraction(range.end()).unwrap(),
+                *part.segment.end()
+            );
+        }
+    }
+}
+
+/// The two syntactically different seam coordinates have a certified zero
+/// difference. They must close the same full turn and retain both chart ends.
+#[test]
+fn native_full_turn_geometrically_equal_seam() {
+    let zero = support::proved_trigonometric_zero();
+    let seam = Point2::new(r(1), zero);
+    assert_ne!(seam, p(1, 0));
+    let a = CircularArc2::try_from_center(p(1, 0), seam, p(0, 0), false).unwrap();
+    let b = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
+    let outcome = support::under(&PredicatePolicy::STRICT, || a.intersect_arc(&b)).unwrap();
+    assert_eq!(outcome.certainty, CurveCertainty::Certified);
+    let hypercurve::ArcArcIntersection::Overlap {
+        a_range, b_range, ..
+    } = outcome.value
+    else {
+        panic!("expected a certified common full turn");
+    };
+    assert_eq!((a_range.start(), a_range.end()), (&r(0), &r(1)));
+    assert_eq!(a_range, b_range);
+}
+
+/// Cardinal points in counterclockwise quarter-turn order.
+fn cardinal(index: i32) -> Point2 {
+    match index.rem_euclid(4) {
+        0 => p(1, 0),
+        1 => p(0, 1),
+        2 => p(-1, 0),
+        _ => p(0, -1),
+    }
+}
+
+/// Walk the common open quarter-arcs, coalescing neighbors only while their
+/// endpoint parameters agree on both charts. The integer bounds count steps
+/// along the original operands.
+fn common_quarter_ranges(a_steps: i32, b_origin: i32, b_steps: i32) -> Vec<[i32; 4]> {
+    let mut result: Vec<[i32; 4]> = Vec::new();
+    for i in 0..a_steps.abs() {
+        let a_edge = (i * a_steps.signum(), (i + 1) * a_steps.signum());
+        for j in 0..b_steps.abs() {
+            let b_edge = (
+                b_origin + j * b_steps.signum(),
+                b_origin + (j + 1) * b_steps.signum(),
+            );
+            let (start, end) = if a_steps.signum() == b_steps.signum() {
+                if (a_edge.0 - b_edge.0).rem_euclid(4) != 0 {
+                    continue;
+                }
+                (j, j + 1)
+            } else {
+                if (a_edge.0 - b_edge.1).rem_euclid(4) != 0 {
+                    continue;
+                }
+                (j + 1, j)
+            };
+            if let Some(last) = result.last_mut()
+                && last[1] == i
+                && last[3] == start
+            {
+                last[1] = i + 1;
+                last[3] = end;
+            } else {
+                result.push([i, i + 1, start, end]);
+            }
+        }
+    }
+    result
+}
+
+/// Every cardinal rotation, operand order and traversal of a full turn against
+/// a quarter, half, three-quarter or full turn yields the exact paired ranges.
+#[test]
+fn native_full_turn_ranges_match_quarter_arc_incidence() {
+    use hypercurve::ArcArcIntersection;
+    let arc = |origin: i32, steps: i32| {
+        CircularArc2::try_from_center(
+            cardinal(origin),
+            cardinal(origin + steps),
+            p(0, 0),
+            steps < 0,
+        )
+        .unwrap()
+    };
+    let steps = [-4_i32, -3, -2, -1, 1, 2, 3, 4];
+    for a_steps in steps {
+        let a = arc(0, a_steps);
+        for b_steps in steps {
+            for origin in 0..4 {
+                let expected = common_quarter_ranges(a_steps, origin, b_steps);
+                // Include disconnected overlaps of two proper arcs as well.
+                if a_steps.abs() != 4 && b_steps.abs() != 4 && expected.len() != 2 {
+                    continue;
+                }
+                let b = arc(origin, b_steps);
+                for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                    let outcome = support::under(&policy, || a.intersect_arc(&b)).unwrap();
+                    assert_eq!(outcome.certainty, CurveCertainty::Certified);
+                    let parts = match outcome.value {
+                        ArcArcIntersection::Overlap {
+                            segment,
+                            a_range,
+                            b_range,
+                        } => vec![(segment, a_range, b_range)],
+                        ArcArcIntersection::TwoOverlaps(parts) => parts
+                            .into_iter()
+                            .map(|part| (part.segment, part.a_range, part.b_range))
+                            .collect(),
+                        other => panic!("a={a_steps}, b={origin}+{b_steps}: {other:?}"),
+                    };
+                    assert_eq!(parts.len(), expected.len());
+                    for ((segment, a_range, b_range), &[lo, hi, paired_start, paired_end]) in
+                        parts.iter().zip(&expected)
+                    {
+                        assert_eq!(segment.start(), &cardinal(a_steps.signum() * lo));
+                        assert_eq!(segment.end(), &cardinal(a_steps.signum() * hi));
+                        assert_eq!(segment.center(), a.center());
+                        assert_eq!(segment.radius_squared(), r(1));
+                        assert_eq!(segment.is_clockwise(), a_steps < 0);
+                        for (value, ticks, length) in [
+                            (a_range.start(), lo, a_steps.abs()),
+                            (a_range.end(), hi, a_steps.abs()),
+                            (b_range.start(), paired_start, b_steps.abs()),
+                            (b_range.end(), paired_end, b_steps.abs()),
+                        ] {
+                            let actual = BezierParameter2::Exact(value.clone());
+                            let want = BezierParameter2::Exact(q(ticks, length));
+                            assert_eq!(
+                                actual.cmp_by_interval(&want).unwrap(),
+                                std::cmp::Ordering::Equal
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Keeps the overlap ranges and orientation when a native subarc is reversed.
 #[test]
 fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {

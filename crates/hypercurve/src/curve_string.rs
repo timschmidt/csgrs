@@ -1136,7 +1136,9 @@ fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitEx
                 hits.push(second.point.clone());
             }
             SegmentIntersection::LineLine(LineLineIntersection::Overlap { .. })
-            | SegmentIntersection::ArcArc(ArcArcIntersection::Overlap { .. }) => {
+            | SegmentIntersection::ArcArc(
+                ArcArcIntersection::Overlap { .. } | ArcArcIntersection::TwoOverlaps(_),
+            ) => {
                 blocker = Some(UncertaintyReason::Unsupported);
             }
             SegmentIntersection::LineLine(LineLineIntersection::Uncertain { reason })

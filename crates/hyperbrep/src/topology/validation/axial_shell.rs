@@ -12,49 +12,72 @@ mod sections;
 #[cfg(test)]
 mod tests;
 
+/// Coordinate frame inherited from the shell's first cylindrical support.
 struct Frame {
+    /// Reference for section coordinates and event heights.
     origin: Point3,
+    /// First in-plane projection direction.
     u: Vector3,
+    /// Second in-plane projection direction.
     v: Vector3,
+    /// Cylinder axis defining increasing band height.
     axis: Vector3,
 }
 
 impl Frame {
+    /// Signed axial coordinate relative to the reference origin.
     fn height(&self, point: &Point3) -> Real {
         (point - &self.origin).dot(&self.axis)
     }
 
+    /// Project onto the frame's two transverse directions at any height.
     fn project(&self, point: &Point3) -> CurvePoint2 {
         let offset = point - &self.origin;
         CurvePoint2::new(offset.dot(&self.u), offset.dot(&self.v))
     }
 }
 
+/// Lateral face with rectilinear trim boundaries in its section-coordinate/height chart.
 struct Side {
+    /// Native support used to evaluate cylindrical section endpoints.
     surface: Surface,
-    // Plane coordinate increases along axis × outward normal. Cylinder
-    // coordinate is the authored angular chart, with its orientation retained.
+    /// Planar chart origin and tangent along axis × oriented normal.
+    /// Cylinders use their authored angular coordinate and store `None`.
     plane: Option<(Point3, Vector3)>,
+    /// Frame height of the cylinder origin, or zero for a plane.
     height_offset: Real,
+    /// Axial height change per unit cylinder parameter, or one for a plane.
     height_scale: Real,
+    /// Reverse cylindrical section traversal when the face orientation and axis alignment require it.
     reversed: bool,
+    /// Outer contour followed by holes in section-coordinate/height space.
     contours: Vec<Contour2>,
+    /// Chart segments paired with their model edge IDs for matching section endpoints.
     boundaries: Vec<(EdgeId, LineSeg2)>,
 }
 
+/// One oriented planar section segment with its two incident axial model edges.
 #[derive(Clone)]
 struct SectionEdge {
+    /// Directed section geometry in the transverse plane.
     segment: Segment2,
+    /// Axial model edge intersected at the segment start.
     start: EdgeId,
+    /// Axial model edge intersected at the segment end, possibly the same seam edge.
     end: EdgeId,
 }
 
+/// Projected horizontal face used to check the material change at an event height.
 struct Cap {
+    /// Signed frame height of the supporting plane.
     height: Real,
+    /// Whether the oriented face normal points toward increasing height.
     upward: bool,
+    /// Filled footprint of the face with its authored outer and hole roles.
     region: CurveRegion2,
 }
 
+/// Require a decided strict ordering, propagating the model comparison error.
 fn order(a: &Real, b: &Real) -> Result<Ordering, BuildError> {
     Ok(decided_model_order(compare_reals(
         a,
@@ -63,15 +86,22 @@ fn order(a: &Real, b: &Real) -> Result<Ordering, BuildError> {
     ))?)
 }
 
+/// Test exact equality to zero under the shell's strict ordering contract.
 fn zero(value: Real) -> Result<bool, BuildError> {
     Ok(order(&value, &Real::zero())? == Ordering::Equal)
 }
 
+/// Compare section coordinates, testing the second component only when the first agrees.
 fn equal_point(a: &CurvePoint2, b: &CurvePoint2) -> Result<bool, BuildError> {
     Ok(real_values_equal(a.x(), b.x())? && real_values_equal(a.y(), b.y())?)
 }
 
 impl ArenaModelBuilder {
+    /// Certify the positive-area bands and oriented cap transitions of a shell with
+    /// a cylindrical reference frame, axis-parallel cylinders and axial or transverse
+    /// planes. Return `None` when this specialization cannot prove the shell.
+    /// Invalid contacts and links, geometry failures and undecided comparisons
+    /// propagate as build errors.
     pub(in crate::topology) fn certified_axial_shell(
         &self,
         shell: ShellId,
@@ -247,6 +277,9 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Project the directed wires of a horizontal face and retain the first as
+    /// its outer boundary. An absent outer wire or unsupported edge declines
+    /// the cap, while contour and region construction errors propagate.
     fn axial_cap_region(
         &self,
         id: FaceId,
@@ -274,6 +307,9 @@ impl ArenaModelBuilder {
         ))
     }
 
+    /// Trim a native line or circular arc to the edge domain, project it into
+    /// the transverse frame, and orient it for this wire use. Unsupported
+    /// carriers or unavailable projections return `None`.
     fn axial_projected_edge(
         &self,
         edge_use: EdgeUseId,

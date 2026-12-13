@@ -274,6 +274,8 @@ pub use hypersolve::work_budget::WorkBudget;
 pub use hypersolve::work_budget::WorkKind;
 /// Counts refinement and promotion units admitted during this scope, including nested work.
 pub use hypersolve::work_budget::WorkUsage;
+/// One continuous pair of angular ranges in a split circular overlap.
+pub use intersect::ArcArcOverlap;
 pub use intersect::{
     ArcArcIntersection, ArcArcIntersectionPoint, CircleCircleRelation, IntersectionKind,
     LineArcIntersection, LineArcIntersectionPoint, LineArcOrder, LineCircleRelation,

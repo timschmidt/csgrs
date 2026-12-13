@@ -1,5 +1,7 @@
+//! Axial shell admission, section winding, and ownership of vertex and edge contacts.
 use super::*;
 
+/// Remove a half-width slab from the middle of a cylinder to produce three axial bands.
 fn notch() -> ArenaModel {
     let p = |x: i32, y: i32, z: i32| Point3::new(x.into(), y.into(), z.into());
     let (a, aid) = crate::construction::cylinder(5.into(), 6.into()).unwrap();
@@ -19,6 +21,7 @@ fn notch() -> ArenaModel {
     model
 }
 
+/// Transfer the shell topology into a fresh builder after dropping its solid records.
 fn shell_builder(mut model: ArenaModel) -> ArenaModelBuilder {
     Arc::make_mut(&mut model.data).solids.clear();
     let mut builder = ArenaModelBuilder::new();
@@ -26,6 +29,7 @@ fn shell_builder(mut model: ArenaModel) -> ArenaModelBuilder {
     builder
 }
 
+/// Rebuild a removed axial certificate and check volume and serialized topology after transfer.
 #[test]
 fn axial_admission_rebuilds_absent_proof_and_transfer_preserves_it() {
     let source = notch();
@@ -57,6 +61,7 @@ fn axial_admission_rebuilds_absent_proof_and_transfer_preserves_it() {
     }
 }
 
+/// Removing or duplicating any face breaks edge incidence. Reversing one defeats the axial proof.
 #[test]
 fn axial_shell_rejects_missing_duplicate_and_reversed_faces() {
     let source = notch();
@@ -87,6 +92,7 @@ fn axial_shell_rejects_missing_duplicate_and_reversed_faces() {
     }
 }
 
+/// Make an oriented square section, assigning four consecutive axial edge IDs at its corners.
 fn square(x: i32, y: i32, size: i32, offset: u32, reversed: bool) -> Vec<SectionEdge> {
     let points = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)];
     (0..4)
@@ -106,6 +112,7 @@ fn square(x: i32, y: i32, size: i32, offset: u32, reversed: bool) -> Vec<Section
         .collect()
 }
 
+/// Admit an annulus and exercise winding, shared-image and unowned-contact refusals.
 #[test]
 fn axial_section_proves_per_loop_winding_and_contact_identity() {
     let shell = ShellId(0);
@@ -137,6 +144,25 @@ fn axial_section_proves_per_loop_winding_and_contact_identity() {
     }
 }
 
+/// Even when both seam images are permitted contacts, a common circle has interior.
+#[test]
+fn axial_section_rejects_full_circle_overlap_at_allowed_seams() {
+    let p = |x: i32| CurvePoint2::new(x.into(), Real::zero());
+    let circle = |x, clockwise| {
+        Segment2::Arc(CircularArc2::try_from_center(p(x), p(x), p(0), clockwise).unwrap())
+    };
+    let a = circle(1, false);
+    for seam in [1, -1] {
+        for clockwise in [false, true] {
+            assert!(
+                !contacts::only_contacts_at(&a, &circle(seam, clockwise), &[p(1), p(seam)])
+                    .unwrap()
+            );
+        }
+    }
+}
+
+/// Two disjoint face fans at one vertex violate connectivity even with degree two at each germ.
 #[test]
 fn axial_vertex_link_rejects_two_cycles_joined_at_one_vertex() {
     let mut builder = shell_builder(notch());
@@ -174,6 +200,7 @@ fn axial_vertex_link_rejects_two_cycles_joined_at_one_vertex() {
     ));
 }
 
+/// An added vertex with a distinct ID may coincide with neither an endpoint nor an axial edge interior.
 #[test]
 fn axial_events_reject_unshared_coincident_vertices_and_edge_interior_contacts() {
     let source = notch();

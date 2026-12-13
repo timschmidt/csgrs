@@ -1973,6 +1973,9 @@ fn build_native_arc_evidence(
     })
 }
 
+/// Intersects coincident circular supports in native span pairs, then certifies the
+/// endpoint locations and parameter correspondence in each rational chart. Errors or
+/// unresolved relations propagate before publication of the complete report.
 fn build_native_coincident_arc_evidence(
     first: &Curve2,
     second: &Curve2,
@@ -2025,6 +2028,85 @@ fn build_native_coincident_arc_evidence(
             let relation = first_span
                 .intersect_arc_with_policy(&second_span, policy)
                 .map_err(|cause| native_arc_parameter_error(first, cause))?;
+            let mut append_overlap = |segment: &CircularArc2| -> ExactCurveResult<()> {
+                let first_range = native_arc_overlap_range(
+                    first,
+                    &first_evaluators[first_span_index],
+                    segment,
+                    policy,
+                )?;
+                let second_range = native_arc_overlap_range(
+                    second,
+                    &second_evaluators[second_span_index],
+                    segment,
+                    policy,
+                )?;
+                let orientation = match second_range
+                    .start()
+                    .cmp_by_interval_with_policy(second_range.end(), policy)
+                    .map_err(|cause| native_arc_parameter_error(second, cause))?
+                {
+                    Classification::Decided(std::cmp::Ordering::Less) => {
+                        CurveOverlapOrientation2::Same
+                    }
+                    Classification::Decided(std::cmp::Ordering::Greater) => {
+                        CurveOverlapOrientation2::Reversed
+                    }
+                    Classification::Decided(std::cmp::Ordering::Equal) => {
+                        return Err(native_arc_parameter_error(
+                            second,
+                            CurveError::DegenerateOverlapRange,
+                        ));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Err(ExactCurveError::blocked(
+                            CurveOperation2::Intersection,
+                            second.family(),
+                            reason,
+                        ));
+                    }
+                };
+                if !(bezier_parameter_range_covers_unit(&first_range, first, policy)?
+                    && bezier_parameter_range_covers_unit(&second_range, second, policy)?)
+                {
+                    append_native_arc_span_contact(
+                        &mut contacts,
+                        first,
+                        second,
+                        first_span_index,
+                        second_span_index,
+                        segment.start(),
+                        policy,
+                    )?;
+                    append_native_arc_span_contact(
+                        &mut contacts,
+                        first,
+                        second,
+                        first_span_index,
+                        second_span_index,
+                        segment.end(),
+                        policy,
+                    )?;
+                }
+                let correspondence = CurveOverlapCorrespondence2::for_rational_ranges(
+                    &first_evaluators[first_span_index],
+                    &second_evaluators[second_span_index],
+                    &first_range,
+                    &second_range,
+                    orientation,
+                    policy,
+                );
+                overlaps.push(CurveIntersectionOverlap2 {
+                    first_span_index,
+                    second_span_index,
+                    first_range: CurveParameterRange2::from_bezier_range(first_range),
+                    second_range: CurveParameterRange2::from_bezier_range(second_range),
+                    orientation,
+                    endpoint_inclusion: [true, true],
+                    parameter_correspondence: correspondence,
+                });
+                Ok(())
+            };
             match relation {
                 ArcArcIntersection::None => {}
                 ArcArcIntersection::Point(hit) => append_native_arc_span_contact(
@@ -2059,83 +2141,11 @@ fn build_native_coincident_arc_evidence(
                         policy,
                     )?;
                 }
-                ArcArcIntersection::Overlap { segment, .. } => {
-                    let first_range = native_arc_overlap_range(
-                        first,
-                        &first_evaluators[first_span_index],
-                        &segment,
-                        policy,
-                    )?;
-                    let second_range = native_arc_overlap_range(
-                        second,
-                        &second_evaluators[second_span_index],
-                        &segment,
-                        policy,
-                    )?;
-                    let orientation = match second_range
-                        .start()
-                        .cmp_by_interval_with_policy(second_range.end(), policy)
-                        .map_err(|cause| native_arc_parameter_error(second, cause))?
-                    {
-                        Classification::Decided(std::cmp::Ordering::Less) => {
-                            CurveOverlapOrientation2::Same
-                        }
-                        Classification::Decided(std::cmp::Ordering::Greater) => {
-                            CurveOverlapOrientation2::Reversed
-                        }
-                        Classification::Decided(std::cmp::Ordering::Equal) => {
-                            return Err(native_arc_parameter_error(
-                                second,
-                                CurveError::DegenerateOverlapRange,
-                            ));
-                        }
-                        Classification::Uncertain(reason) => {
-                            return Err(ExactCurveError::blocked(
-                                CurveOperation2::Intersection,
-                                second.family(),
-                                reason,
-                            ));
-                        }
-                    };
-                    if !(bezier_parameter_range_covers_unit(&first_range, first, policy)?
-                        && bezier_parameter_range_covers_unit(&second_range, second, policy)?)
-                    {
-                        append_native_arc_span_contact(
-                            &mut contacts,
-                            first,
-                            second,
-                            first_span_index,
-                            second_span_index,
-                            segment.start(),
-                            policy,
-                        )?;
-                        append_native_arc_span_contact(
-                            &mut contacts,
-                            first,
-                            second,
-                            first_span_index,
-                            second_span_index,
-                            segment.end(),
-                            policy,
-                        )?;
+                ArcArcIntersection::Overlap { segment, .. } => append_overlap(&segment)?,
+                ArcArcIntersection::TwoOverlaps(parts) => {
+                    for part in parts.iter() {
+                        append_overlap(&part.segment)?;
                     }
-                    let correspondence = CurveOverlapCorrespondence2::for_rational_ranges(
-                        &first_evaluators[first_span_index],
-                        &second_evaluators[second_span_index],
-                        &first_range,
-                        &second_range,
-                        orientation,
-                        policy,
-                    );
-                    overlaps.push(CurveIntersectionOverlap2 {
-                        first_span_index,
-                        second_span_index,
-                        first_range: CurveParameterRange2::from_bezier_range(first_range),
-                        second_range: CurveParameterRange2::from_bezier_range(second_range),
-                        orientation,
-                        endpoint_inclusion: [true, true],
-                        parameter_correspondence: correspondence,
-                    });
                 }
                 ArcArcIntersection::Uncertain { reason } => {
                     return Err(ExactCurveError::blocked(

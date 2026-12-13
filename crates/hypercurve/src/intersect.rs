@@ -371,6 +371,17 @@ pub struct ArcArcIntersectionPoint {
     pub kind: IntersectionKind,
 }
 
+/// A positive-length common sweep with paired, continuous angular parameter ranges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArcArcOverlap {
+    /// Common segment oriented in the first operand's traversal direction.
+    pub segment: CircularArc2,
+    /// Increasing sweep fractions on the first operand.
+    pub a_range: ParamRange,
+    /// Sweep fractions on the second operand, paired in the same geometric order.
+    pub b_range: ParamRange,
+}
+
 /// Intersection between two circular arcs.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -386,15 +397,21 @@ pub enum ArcArcIntersection {
         /// Second hit in deterministic construction order.
         second: ArcArcIntersectionPoint,
     },
-    /// A same-circle overlapping arc interval.
+    /// A single same-circle interval with continuous parameter ranges on both operands.
     Overlap {
         /// Overlapping arc geometry, oriented in the first arc's direction.
         segment: CircularArc2,
-        /// Parameter range on the first arc segment.
+        /// Increasing angular fractions on the first arc segment.
         a_range: ParamRange,
-        /// Parameter range on the second arc segment.
+        /// Angular fractions at the corresponding points on the second operand.
         b_range: ParamRange,
     },
+    /// Two common intervals in first-operand order. A full-turn seam can divide one
+    /// connected geometric overlap into two continuous parameter correspondences.
+    TwoOverlaps(
+        /// Each part contains its own geometry and both local parameter ranges.
+        Box<[ArcArcOverlap; 2]>,
+    ),
     /// The active policy could not classify this relation, or the relation is
     /// outside this slice.
     Uncertain {
@@ -1297,9 +1314,12 @@ impl CircularArc2 {
     /// Distinct centers use the usual radical-axis construction; coincident
     /// centers split into same-radius overlap handling and disjoint concentric
     /// circles. On proper same-circle arcs, a common interval together with an
-    /// isolated contact exceeds the single-overlap result and returns
+    /// isolated contact exceeds the primitive result and returns
     /// [`ArcArcIntersection::Uncertain`] with reason [`UncertaintyReason::Unsupported`].
     /// [`crate::Curve2::intersect_curve`] retains separate overlaps and contacts.
+    /// A positive-length intersection crossing a full-turn seam is split into
+    /// continuous paired ranges. Two disconnected shared intervals on proper
+    /// arcs also yield [`ArcArcIntersection::TwoOverlaps`].
     pub fn intersect_arc(&self, other: &Self) -> crate::ExactCurveResult<ArcArcIntersection> {
         self.intersect_arc_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1796,6 +1816,7 @@ fn line_arc_two_candidates(
     }
 }
 
+/// Resolves the remaining radius equality after the centers have been proved equal.
 fn intersect_concentric_arcs(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -1811,8 +1832,8 @@ fn intersect_concentric_arcs(
     }
 }
 
-#[derive(Clone, Debug)]
 /// A distinct common endpoint with its directed sweep fraction on each input.
+#[derive(Clone, Debug)]
 struct SameCircleArcCandidate {
     /// Exact point admitted by both sweeps.
     point: Point2,
@@ -1822,6 +1843,8 @@ struct SameCircleArcCandidate {
     b_param: Real,
 }
 
+/// Uses shared endpoints to partition coincident supports in first-operand order.
+/// A common full-turn seam contributes both limits of its angular chart.
 fn intersect_same_circle_arcs(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -1836,9 +1859,33 @@ fn intersect_same_circle_arcs(
 
     // Common endpoints delimit possible overlap intervals on the first sweep.
     let mut candidates = Vec::new();
-    for point in [a.start(), a.end(), b.start(), b.end()] {
-        if let Some(reason) = insert_same_circle_candidate(&mut candidates, a, b, point, policy)? {
-            return Ok(ArcArcIntersection::Uncertain { reason });
+    let mut indices = [None; 4];
+    for (slot, point) in indices
+        .iter_mut()
+        .zip([a.start(), a.end(), b.start(), b.end()])
+    {
+        match insert_same_circle_candidate(&mut candidates, a, b, point, policy)? {
+            Classification::Decided(index) => *slot = index,
+            Classification::Uncertain(reason) => {
+                return Ok(ArcArcIntersection::Uncertain { reason });
+            }
+        }
+    }
+    // Deduplication already proved which endpoint pairs name the same common point.
+    // Only a seam on the common image needs a second parameter value.
+    let a_seam = indices[0].filter(|index| Some(*index) == indices[1]);
+    let b_seam = indices[2].is_some() && indices[2] == indices[3];
+    if a_seam.is_some() || b_seam {
+        for arc in [a, b] {
+            if let Classification::Uncertain(reason) =
+                crate::ExactCurveError::classify_result(arc.validate_circle_support(
+                    crate::CurveOperation2::Intersection,
+                    crate::CurveFamily2::CircularArc,
+                    policy,
+                ))?
+            {
+                return Ok(ArcArcIntersection::Uncertain { reason });
+            }
         }
     }
 
@@ -1846,11 +1893,18 @@ fn intersect_same_circle_arcs(
         return Ok(ArcArcIntersection::None);
     }
 
+    if let Some(index) = a_seam {
+        let mut last = candidates[index].clone();
+        last.a_param = Real::one();
+        candidates.push(last);
+    }
     if let Some(reason) = sort_same_circle_candidates(&mut candidates, policy) {
         return Ok(ArcArcIntersection::Uncertain { reason });
     }
 
-    if let Some(overlap) = same_circle_overlap_interval(a, b, &candidates, policy)? {
+    if let Some(overlap) =
+        same_circle_overlap_intervals(a, b, &candidates, a_seam.is_some(), b_seam, policy)?
+    {
         return Ok(overlap);
     }
 
@@ -1881,6 +1935,8 @@ fn intersect_same_circle_arcs(
     }
 }
 
+/// Recognizes exactly one structurally shared endpoint once both directed sweeps
+/// are proved minor and the endpoint roles give disjoint interiors.
 fn same_circle_adjacent_minor_arc_contact(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -1933,6 +1989,8 @@ fn same_circle_adjacent_minor_arc_contact(
     }))
 }
 
+/// Uses opposite sides of a center axis to exclude an intersection of two minor
+/// sweeps. At least one side must be strict at both endpoints.
 fn same_circle_minor_arcs_decided_axis_separated(
     first: &CircularArc2,
     second: &CircularArc2,
@@ -1999,48 +2057,52 @@ fn same_circle_minor_arcs_decided_axis_separated(
     false
 }
 
+/// Returns the common endpoint's index, reusing a previous incidence on proved equality.
+/// A point outside either sweep contributes no candidate.
 fn insert_same_circle_candidate(
     candidates: &mut Vec<SameCircleArcCandidate>,
     a: &CircularArc2,
     b: &CircularArc2,
     point: &Point2,
     policy: &CurveContext,
-) -> CurveResult<Option<UncertaintyReason>> {
+) -> CurveResult<Classification<Option<usize>>> {
     match a.contains_sweep_point_with_policy(point, policy) {
         Classification::Decided(true) => {}
-        Classification::Decided(false) => return Ok(None),
-        Classification::Uncertain(reason) => return Ok(Some(reason)),
+        Classification::Decided(false) => return Ok(Classification::Decided(None)),
+        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
     match b.contains_sweep_point_with_policy(point, policy) {
         Classification::Decided(true) => {}
-        Classification::Decided(false) => return Ok(None),
-        Classification::Uncertain(reason) => return Ok(Some(reason)),
+        Classification::Decided(false) => return Ok(Classification::Decided(None)),
+        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
 
-    for existing in candidates.iter() {
+    for (index, existing) in candidates.iter().enumerate() {
         match is_zero(&existing.point.distance_squared(point), policy) {
-            Some(true) => return Ok(None),
+            Some(true) => return Ok(Classification::Decided(Some(index))),
             Some(false) => {}
-            None => return Ok(Some(UncertaintyReason::RealSign)),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
     }
 
     let a_param = match a.sweep_fraction_for_incident_point(point, policy)? {
         Classification::Decided(param) => param,
-        Classification::Uncertain(reason) => return Ok(Some(reason)),
+        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     let b_param = match b.sweep_fraction_for_incident_point(point, policy)? {
         Classification::Decided(param) => param,
-        Classification::Uncertain(reason) => return Ok(Some(reason)),
+        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     candidates.push(SameCircleArcCandidate {
         point: point.clone(),
         a_param,
         b_param,
     });
-    Ok(None)
+    Ok(Classification::Decided(Some(candidates.len() - 1)))
 }
 
+/// Orders common endpoints by their first-arc fractions. An unresolved comparison
+/// leaves the subdivision undecided.
 fn sort_same_circle_candidates(
     candidates: &mut [SameCircleArcCandidate],
     policy: &CurveContext,
@@ -2064,16 +2126,20 @@ fn sort_same_circle_candidates(
     None
 }
 
-/// Tests each interval between consecutive common endpoints. A single primitive
-/// overlap must account for every common endpoint as well as the shared interior.
-fn same_circle_overlap_interval(
+/// Selects common intervals in increasing first-arc order. The seam flags record
+/// proved coincidence of the corresponding operand's endpoints on the common image.
+/// The first seam has both chart limits in `candidates`; the second is lifted to
+/// one on the appropriate side of a returned interval.
+fn same_circle_overlap_intervals(
     a: &CircularArc2,
     b: &CircularArc2,
     candidates: &[SameCircleArcCandidate],
+    a_seam: bool,
+    b_seam: bool,
     policy: &CurveContext,
 ) -> CurveResult<Option<ArcArcIntersection>> {
-    let mut overlap = None;
-
+    let same_direction = a.is_clockwise() == b.is_clockwise();
+    let mut first_overlap = None;
     for adjacent in candidates.windows(2) {
         let start = &adjacent[0];
         let end = &adjacent[1];
@@ -2086,47 +2152,96 @@ fn same_circle_overlap_interval(
                 }));
             }
         }
-
-        let segment = CircularArc2::try_from_center(
-            start.point.clone(),
-            end.point.clone(),
-            a.center().clone(),
-            a.is_clockwise(),
-        )?;
-        let representative = match segment.representative_point_with_policy(policy)? {
-            Classification::Decided(representative) => representative,
-            Classification::Uncertain(reason) => {
-                return Ok(Some(ArcArcIntersection::Uncertain { reason }));
+        let a_range = ParamRange::new(start.a_param.clone(), end.a_param.clone());
+        let segment = if a_seam || b_seam {
+            // A proper second arc excludes the gap from its exit back to its entry.
+            // Endpoint sweep fractions were retained as exact zero and one at insertion.
+            if !b_seam {
+                let (entry, exit) = if same_direction {
+                    (Real::zero(), Real::one())
+                } else {
+                    (Real::one(), Real::zero())
+                };
+                if start.b_param == exit || end.b_param == entry {
+                    continue;
+                }
+            }
+            if a_range.start() == &Real::zero() && a_range.end() == &Real::one() {
+                a.clone()
+            } else {
+                match a.fragment_between_sweep_range(
+                    start.point.clone(),
+                    end.point.clone(),
+                    &a_range,
+                    policy,
+                )? {
+                    Classification::Decided(fragment) => fragment,
+                    Classification::Uncertain(reason) => {
+                        return Ok(Some(ArcArcIntersection::Uncertain { reason }));
+                    }
+                }
+            }
+        } else {
+            let segment = CircularArc2::try_from_center(
+                start.point.clone(),
+                end.point.clone(),
+                a.center().clone(),
+                a.is_clockwise(),
+            )?;
+            let representative = match segment.representative_point_with_policy(policy)? {
+                Classification::Decided(point) => point,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(ArcArcIntersection::Uncertain { reason }));
+                }
+            };
+            match b.contains_sweep_point_with_policy(&representative, policy) {
+                Classification::Decided(true) => segment,
+                Classification::Decided(false) => continue,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(ArcArcIntersection::Uncertain { reason }));
+                }
             }
         };
-        match b.contains_sweep_point_with_policy(&representative, policy) {
-            Classification::Decided(true) => {
-                if overlap.is_some() {
-                    return Ok(Some(ArcArcIntersection::Uncertain {
-                        reason: UncertaintyReason::Unsupported,
-                    }));
-                }
-                overlap = Some(ArcArcIntersection::Overlap {
-                    segment,
-                    a_range: ParamRange::new(start.a_param.clone(), end.a_param.clone()),
-                    b_range: ParamRange::new(start.b_param.clone(), end.b_param.clone()),
-                });
+        // The second circle stores its seam as zero. Arrival in its own direction
+        // (or departure against it) uses the other end of the chart.
+        let b_start = if b_seam && !same_direction && start.b_param == Real::zero() {
+            Real::one()
+        } else {
+            start.b_param.clone()
+        };
+        let b_end = if b_seam && same_direction && end.b_param == Real::zero() {
+            Real::one()
+        } else {
+            end.b_param.clone()
+        };
+        let part = ArcArcOverlap {
+            segment,
+            a_range,
+            b_range: ParamRange::new(b_start, b_end),
+        };
+        if let Some(first) = first_overlap {
+            // Two connected circular sweeps have at most two overlap intervals,
+            // including a split where either operand's unit chart wraps.
+            return Ok(Some(ArcArcIntersection::TwoOverlaps(Box::new([
+                first, part,
+            ]))));
+        }
+        first_overlap = Some(part);
+    }
+    Ok(first_overlap.map(|part| {
+        if !a_seam && !b_seam && candidates.len() > 2 {
+            // A third distinct endpoint on two proper arcs lies outside this interval.
+            ArcArcIntersection::Uncertain {
+                reason: UncertaintyReason::Unsupported,
             }
-            Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => {
-                return Ok(Some(ArcArcIntersection::Uncertain { reason }));
+        } else {
+            ArcArcIntersection::Overlap {
+                segment: part.segment,
+                a_range: part.a_range,
+                b_range: part.b_range,
             }
         }
-    }
-
-    // The retained interval joins two adjacent candidates in first-arc order.
-    // Any third distinct common endpoint lies outside that parameter interval.
-    if overlap.is_some() && candidates.len() > 2 {
-        return Ok(Some(ArcArcIntersection::Uncertain {
-            reason: UncertaintyReason::Unsupported,
-        }));
-    }
-    Ok(overlap)
+    }))
 }
 
 fn intersect_distinct_circle_arcs(

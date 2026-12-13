@@ -530,3 +530,75 @@ fn unsplit_full_circle_survives_marker_replay() {
         }
     }
 }
+
+/// Shifted full-turn seams produce two native events. Both operand charts can
+/// reconstruct and intersect their resulting semicircles, including clockwise replay.
+#[test]
+fn shifted_full_turn_seams_split_both_contours() {
+    use hypercurve::{ArcArcIntersection, CircularArc2, ContourIntersection, Segment2};
+    for clockwise in [false, true] {
+        let circle = |seam: hypercurve::Point2, cw| {
+            Contour2::try_new(vec![Segment2::Arc(
+                CircularArc2::try_from_center(seam.clone(), seam, p(0, 0), cw).unwrap(),
+            )])
+            .unwrap()
+        };
+        let a = circle(p(1, 0), false);
+        let b = circle(p(-1, 0), clockwise);
+        let events = a.intersect_contour(&b).unwrap();
+        assert_eq!(events.events().len(), 2);
+        assert!(
+            events
+                .events()
+                .iter()
+                .all(|e| matches!(e, ContourIntersection::Overlap(_)))
+        );
+        for (contour, operand) in [(&a, ContourOperand::First), (&b, ContourOperand::Second)] {
+            let fragments = contour.split_at_intersections(&events, operand).unwrap();
+            assert_eq!(fragments.len(), 2);
+            for (index, piece) in fragments.fragments().iter().enumerate() {
+                assert_eq!(piece.source_range.start(), &q(index as i32, 2));
+                assert_eq!(piece.source_range.end(), &q(index as i32 + 1, 2));
+                let Segment2::Arc(arc) = &piece.segment else {
+                    panic!("expected a semicircle")
+                };
+                let Segment2::Arc(source) = &contour.segments()[0] else {
+                    unreachable!()
+                };
+                let ArcArcIntersection::Overlap {
+                    segment, a_range, ..
+                } = source.intersect_arc(arc).unwrap()
+                else {
+                    panic!("the reconstructed half must overlap its source");
+                };
+                assert_eq!(a_range, piece.source_range);
+                assert_eq!(segment.start(), arc.start());
+                assert_eq!(segment.end(), arc.end());
+            }
+        }
+    }
+}
+
+/// Replaying a full overlap without the native evidence cache must preserve
+/// each source's complete traversal, including the reversed second range.
+#[test]
+fn shared_full_turn_seam_survives_raw_overlap_replay() {
+    use hypercurve::{
+        CircularArc2, ContourIntersection, ContourIntersectionSet, ParamRange, Segment2,
+    };
+    let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
+    let a = Contour2::try_new(vec![Segment2::Arc(arc.clone())]).unwrap();
+    for other in [arc.clone(), arc.reversed()] {
+        let b = Contour2::try_new(vec![Segment2::Arc(other)]).unwrap();
+        let events = a.intersect_contour(&b).unwrap();
+        assert!(matches!(events.events(), [ContourIntersection::Overlap(_)]));
+        let replay = ContourIntersectionSet::new(events.events().to_vec()).unwrap();
+        for (source, operand) in [(&a, ContourOperand::First), (&b, ContourOperand::Second)] {
+            let pieces = source.split_at_intersections(&replay, operand).unwrap();
+            assert_eq!(pieces.len(), 1);
+            let piece = &pieces.fragments()[0];
+            assert_eq!(piece.segment, source.segments()[0]);
+            assert_eq!(piece.source_range, ParamRange::new(s(0), s(1)));
+        }
+    }
+}

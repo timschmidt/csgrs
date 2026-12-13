@@ -56378,16 +56378,72 @@ focused Clippy with warnings denied, workspace formatting and the 19 audit
 script tests passed. All 115 integration-register digests matched. Of 3,198
 indexed Rust files, 696 still lack an exact-path reference in this ledger.
 
+## 2026-12-13 — Circular overlap ranges and axial shell contact ownership
+
+On `c447ac8f3`, the strict primitive intersection of two identical unit
+circles failed the shared-seam regression. Deduplicating their one endpoint
+removed the distinction between the start and the end of a full traversal.
+In `crates/hypercurve/src/intersect.rs`, a seam on the common image now
+retains both limits of its unit chart. Each positive-length overlap has
+directed ranges on both original sweeps. Two pieces can meet at a chart
+seam or occupy disconnected intervals of two proper major arcs (P6, P17,
+P19). The public migration describes how to consume both.
+
+The native intersection tests walk unit-circle quarters independently of
+the angular implementation. They compare the exact image endpoints,
+center, radius, traversal, and paired ranges for 116 ordered inputs under
+both policies. Additional strict cases use a (3, 4) seam on the radius-five
+circle and structurally different seam coordinates with a certified zero
+difference. The contour tests split both operands at shifted seams, reuse
+each semicircle in an intersection, and replay a shared full-turn overlap
+from raw records with either relative traversal.
+
+Reviewed the band proof in
+`crates/hyperbrep/src/topology/validation/axial_shell.rs`,
+contact and link validation in
+`crates/hyperbrep/src/topology/validation/axial_shell/contacts.rs`,
+section extraction and winding in
+`crates/hyperbrep/src/topology/validation/axial_shell/sections.rs`, and
+their fixtures in
+`crates/hyperbrep/src/topology/validation/axial_shell/tests.rs`.
+The proof uses the first cylinder's frame, checks lateral edges across
+open height bands, and compares directed differences of adjacent sections
+with the actual caps. A section contact requires the model edge identity
+and the projected point to agree. A common circular interval fails isolated
+vertex ownership even when the caller allows both seam points. A regression
+exercises that distinction for equal and antipodal seams in both directions.
+
+Private all-feature HTML and JSON builds covered both libraries. All six
+new native overlap records, fields and variant entries inspected in the
+Hypercurve JSON have attached prose. Across the axial validator and its two
+production submodules, 38 of 39 named JSON items have attached prose. The
+remaining entry is the derived `SectionEdge::clone`, which clones the native
+segment and copies the two edge IDs. Its trait method is present in private
+HTML. The function-local edge-end alias and test-only items were reviewed
+in source. The all-feature test expansion confirmed the fieldwise clone and
+all six test descriptors and calls. All six axial unit tests passed.
+
+All 65 curve intersection, 15 contour split, four dispatch-trace, eight
+filtered arc library and ten axial shell integration tests passed. Twenty
+fragment tests passed, including the randomized direct-evidence consumers.
+The separate 512-case approximate arc-heavy stress fixture was stopped after
+15 minutes in the debug build and its outcome remains unverified.
+
+The two-crate all-target Clippy run completed with warnings denied for Rust
+code. Cargo also reported two unused optional dependency declarations in the
+Hypercurve manifest (`curvo` and `i_overlay`). The debug intersection
+benchmark completed all eight lanes at the original iteration counts. The
+workspace formatting check and 19 audit-script tests passed, and all 115
+integration-register digests matched. Of 3,198 indexed Rust files, 692 still
+lack an exact-path reference in this ledger.
+
 ## Next work
 
-Resolve full-circle seam handling in the primitive circular intersection
-result. Two identical counterclockwise unit circles starting at (1, 0)
-returned a single point in a direct probe. The general curve report contained
-four overlaps. Intersecting that full circle with the counterclockwise
-south-to-east quarter-circle returned two points with the full circle first
-and an interval with the quarter-circle first. Check shared and distinct seams,
-reversed traversal and proper arcs crossing or ending at a seam. Verify paired
-parameter ranges as well as the geometric image.
+Extend the native circular intersection result to carry a common interval
+and a separate isolated endpoint on two proper arcs. The mixed-contact
+fixture currently expects the primitive's explicit unsupported result and
+the general curve report certifies both components. Preserve the point and
+its two parameter values alongside the interval through contour events.
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

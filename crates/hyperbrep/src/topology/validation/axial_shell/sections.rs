@@ -2,6 +2,12 @@
 use super::*;
 
 impl ArenaModelBuilder {
+    /// Express a candidate side face in horizontal-coordinate/axial-height space.
+    /// A plane uses its oriented section tangent and straight model edges. A
+    /// cylinder uses straight pcurves in a single angular span of at most one
+    /// turn. Each chart edge must vary in exactly one coordinate. Return
+    /// `None` when the face falls outside this construction and propagate
+    /// topology lookup, arithmetic, comparison and contour construction errors.
     pub(super) fn axial_side(&self, id: FaceId, frame: &Frame) -> Result<Option<Side>, BuildError> {
         let face = self.face_ref(id)?;
         let surface = self.surface_ref(face.surface)?;
@@ -89,6 +95,11 @@ impl ArenaModelBuilder {
 }
 
 impl Side {
+    /// Slice strictly between consecutive endpoint heights. Sort the vertical
+    /// crossings, reject tied coordinates, and retain each intervening span
+    /// whose midpoint is inside the outer contour and outside every hole.
+    /// Emit oriented lines or circular arcs with the model edge IDs at their
+    /// endpoints. An empty slice contributes no section edges.
     pub(super) fn section(
         &self,
         frame: &Frame,
@@ -196,6 +207,11 @@ impl Side {
     }
 }
 
+/// Assemble section edges into oriented loops using their axial edge IDs. A
+/// contact outside the shared endpoints is a shell error. Empty input, failed
+/// cycle assembly, unavailable or zero signed area, and winding inconsistent
+/// with unit material multiplicity decline this proof with `None`.
+/// Successful loops become the native nonzero-fill region for the band.
 pub(super) fn section_region(
     edges: Vec<SectionEdge>,
     shell: ShellId,
