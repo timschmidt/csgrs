@@ -24,18 +24,19 @@ pub type IrregularPackResult2<T> = Result<T, IrregularPackError2>;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IrregularPackError2 {
     /// Packing-model validation failed.
-    Pack(PackError),
+    Pack(#[doc = "Original packing admission diagnostic."] PackError),
     /// Exact curve construction or evaluation failed.
-    Curve(CurveError),
+    Curve(#[doc = "Underlying curve construction or evaluation error."] CurveError),
     /// An exact curve operation reported invalid input or an undecided
     /// predicate with its operation context.
-    ExactCurve(ExactCurveError),
+    ExactCurve(#[doc = "Operation-scoped curve diagnostic."] ExactCurveError),
 }
 
 impl fmt::Display for IrregularPackError2 {
+    /// Describe the packing or curve operation that failed.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Pack(error) => write!(formatter, "packing validation failed: {error:?}"),
+            Self::Pack(error) => write!(formatter, "packing validation failed: {error}"),
             Self::Curve(error) => write!(formatter, "curve operation failed: {error}"),
             Self::ExactCurve(error) => write!(formatter, "exact curve operation failed: {error}"),
         }
@@ -43,9 +44,10 @@ impl fmt::Display for IrregularPackError2 {
 }
 
 impl std::error::Error for IrregularPackError2 {
+    /// Expose the typed cause for every diagnostic variant.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Pack(_) => None,
+            Self::Pack(error) => Some(error),
             Self::Curve(error) => Some(error),
             Self::ExactCurve(error) => Some(error),
         }
@@ -53,18 +55,21 @@ impl std::error::Error for IrregularPackError2 {
 }
 
 impl From<PackError> for IrregularPackError2 {
+    /// Retain the packing admission error for downstream inspection.
     fn from(error: PackError) -> Self {
         Self::Pack(error)
     }
 }
 
 impl From<CurveError> for IrregularPackError2 {
+    /// Retain the underlying curve error.
     fn from(error: CurveError) -> Self {
         Self::Curve(error)
     }
 }
 
 impl From<ExactCurveError> for IrregularPackError2 {
+    /// Retain the exact operation context.
     fn from(error: ExactCurveError) -> Self {
         Self::ExactCurve(error)
     }
@@ -93,9 +98,13 @@ pub struct IrregularSheetPlacement2 {
 /// Cached no-fit result for one canonical unordered pair of item ids.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrregularNoFitPair2 {
+    /// Smaller inventory ID, defining the stationary frame.
     fixed_item: ItemId,
+    /// Larger inventory ID, defining the relative translation.
     moving_item: ItemId,
+    /// Certified translation obstacle for this pair when available.
     obstacle: Option<TranslationObstacle2>,
+    /// Construction reason retained for an unavailable obstacle.
     blocker: Option<TranslationObstacleBlocker2>,
 }
 
@@ -124,9 +133,13 @@ impl IrregularNoFitPair2 {
 /// Immutable item inventory and pairwise no-fit cache for repeated search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrregularPacking2 {
+    /// Owned source contours indexed by unique item ID.
     items: BTreeMap<ItemId, IrregularSheetItem2>,
+    /// One construction result per pair of distinct IDs in canonical order.
     pairs: BTreeMap<(ItemId, ItemId), IrregularNoFitPair2>,
+    /// Number of cached pairs with a usable translation obstacle.
     ready_pair_count: usize,
+    /// Number of cached pairs without a usable translation obstacle.
     blocked_pair_count: usize,
 }
 
@@ -357,6 +370,7 @@ impl IrregularPacking2 {
         bin: &SheetBin2,
         placements: &[IrregularSheetPlacement2],
     ) -> IrregularPackResult2<IrregularSheetVerification2> {
+        bin.size.validate()?;
         let policy = PredicatePolicy::STRICT;
         let mut status = FeasibilityStatus::Feasible;
         let mut containment_checks = 0;
@@ -407,7 +421,9 @@ impl IrregularPacking2 {
                             ));
                         }
                         PairStatus::Unknown => {
-                            status = FeasibilityStatus::Unknown;
+                            if status != FeasibilityStatus::Infeasible {
+                                status = FeasibilityStatus::Unknown;
+                            }
                             facts.push(format!(
                                 "{} / {} no-fit classification is unavailable",
                                 left.item.as_str(),
@@ -478,13 +494,18 @@ impl IrregularPacking2 {
     }
 }
 
+/// Interior-overlap decision from a relative translation in the cached obstacle frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PairStatus {
+    /// The relative translation lies on or outside the obstacle boundary.
     SeparatedOrTouching,
+    /// The relative translation lies in the obstacle interior.
     Overlapping,
+    /// A blocked construction or point classification left overlap undecided.
     Unknown,
 }
 
+/// Look up the cache entry for two distinct admitted IDs, regardless of placement order.
 fn canonical_pair<'a>(
     packing: &'a IrregularPacking2,
     left: &ItemId,
@@ -501,6 +522,7 @@ fn canonical_pair<'a>(
         .expect("packing cache contains every distinct item pair")
 }
 
+/// Classify moving minus fixed translation. A construction or classification blocker leaves overlap unknown.
 fn classify_pair(
     packing: &IrregularPacking2,
     left: &IrregularSheetPlacement2,
@@ -530,6 +552,7 @@ fn classify_pair(
     })
 }
 
+/// Bound a closed, nonempty polygon by its vertices. Curved edges and undecided orders yield no bounds.
 fn contour_bounds(contour: &Contour2) -> Option<(Real, Real, Real, Real)> {
     let first = contour.segments().first()?.start();
     let mut min_x = first.x().clone();
@@ -549,6 +572,7 @@ fn contour_bounds(contour: &Contour2) -> Option<(Real, Real, Real, Real)> {
     Some((min_x, min_y, max_x, max_y))
 }
 
+/// Replace the lower bound on a certified strict decrease.
 fn update_min(current: &mut Real, candidate: &Real) -> Option<()> {
     if real_cmp(candidate, current)? == Ordering::Less {
         *current = candidate.clone();
@@ -556,6 +580,7 @@ fn update_min(current: &mut Real, candidate: &Real) -> Option<()> {
     Some(())
 }
 
+/// Replace the upper bound on a certified strict increase.
 fn update_max(current: &mut Real, candidate: &Real) -> Option<()> {
     if real_cmp(candidate, current)? == Ordering::Greater {
         *current = candidate.clone();
@@ -563,6 +588,7 @@ fn update_max(current: &mut Real, candidate: &Real) -> Option<()> {
     Some(())
 }
 
+/// Rank by y and then x, with an unresolved coordinate order propagated to the search.
 fn compare_bottom_left(
     left: &IrregularSheetPlacement2,
     right: &IrregularSheetPlacement2,
@@ -573,10 +599,12 @@ fn compare_bottom_left(
     }
 }
 
+/// Compare exact search coordinates with the packing replay policy.
 fn real_cmp(left: &Real, right: &Real) -> Option<Ordering> {
     crate::predicate::compare(left, right)
 }
 
+/// Test translated polygon vertices against closed sheet edges. Curved edges or unresolved signs can stop the check.
 fn contained_in_sheet(
     bin: &SheetBin2,
     item: &IrregularSheetItem2,
@@ -600,6 +628,7 @@ fn contained_in_sheet(
     Some(true)
 }
 
+/// Recover unsigned area from signed area when its sign is certified. Propagate curve errors.
 fn absolute_contour_area(contour: &Contour2) -> Result<Option<Real>, CurveError> {
     let Some(area) = contour.signed_area()? else {
         return Ok(None);
@@ -611,6 +640,7 @@ fn absolute_contour_area(contour: &Contour2) -> Result<Option<Real>, CurveError>
     })
 }
 
+/// Polygon cache construction, replay and proposal selection fixtures.
 #[cfg(test)]
 mod tests {
     use hypercurve::{Contour2, LineSeg2, Point2, Segment2};
@@ -618,14 +648,17 @@ mod tests {
     use super::*;
     use crate::Rect2;
 
+    /// Convert a fixture integer exactly.
     fn r(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Require a nonempty inventory key for a fixture.
     fn id(value: &str) -> ItemId {
         ItemId::new(value).unwrap()
     }
 
+    /// Close an integer vertex loop with line segments.
     fn polygon(points: &[(i64, i64)]) -> Contour2 {
         let points = points
             .iter()
@@ -645,6 +678,7 @@ mod tests {
         Contour2::try_new(segments).unwrap()
     }
 
+    /// Construct an origin-aligned polygonal inventory item.
     fn rectangle(name: &str, width: i64, height: i64) -> IrregularSheetItem2 {
         IrregularSheetItem2 {
             id: id(name),
@@ -652,6 +686,7 @@ mod tests {
         }
     }
 
+    /// Three distinct rectangles yield three ready unordered cache entries.
     #[test]
     fn constructs_one_canonical_cache_entry_per_unordered_pair() {
         let packing = IrregularPacking2::new(&[
@@ -666,6 +701,7 @@ mod tests {
         assert_eq!(packing.blocked_pair_count(), 0);
     }
 
+    /// Sharing a rectangle edge is admissible and a unit interior overlap is infeasible.
     #[test]
     fn replay_allows_boundary_contact_and_rejects_interior_overlap() {
         let bin = SheetBin2::new(Rect2::new(r(10), r(10)).unwrap());
@@ -710,6 +746,7 @@ mod tests {
         assert_eq!(overlapping.status, FeasibilityStatus::Infeasible);
     }
 
+    /// Two touching squares fill the sheet using cached obstacle vertices.
     #[test]
     fn bottom_left_reuses_no_fit_vertices_and_replays_the_proposal() {
         let bin = SheetBin2::new(Rect2::new(r(4), r(2)).unwrap());
@@ -726,6 +763,34 @@ mod tests {
         assert_eq!(report.placements[1].x, r(2));
     }
 
+    /// A blocked concave pair leaves an independently certified rectangle collision in force.
+    #[test]
+    fn unknown_pair_preserves_proved_overlap_in_either_order() {
+        let packing = IrregularPacking2::new(&[
+            rectangle("a", 2, 2),
+            rectangle("b", 2, 2),
+            IrregularSheetItem2 {
+                id: id("c"),
+                shape: polygon(&[(0, 0), (2, 0), (1, 1), (2, 2), (0, 2)]),
+            },
+        ])
+        .unwrap();
+        let bin = SheetBin2::new(Rect2::new(r(10), r(10)).unwrap());
+        for order in [["a", "b", "c"], ["c", "a", "b"]] {
+            let placements = order.map(|name| IrregularSheetPlacement2 {
+                item: id(name),
+                x: if name == "c" { r(5) } else { r(0) },
+                y: r(0),
+            });
+            let report = packing.verify(&bin, &placements).unwrap();
+            assert_eq!(report.status, FeasibilityStatus::Infeasible);
+            assert_eq!(report.no_overlap_checks, 3);
+            assert!(report.facts.iter().any(|fact| fact.contains("overlaps")));
+            assert!(report.facts.iter().any(|fact| fact.contains("unavailable")));
+        }
+    }
+
+    /// A concave operand retains a construction blocker even when placements are far apart.
     #[test]
     fn concave_pairs_retain_a_blocker_and_replay_unknown() {
         let concave = IrregularSheetItem2 {

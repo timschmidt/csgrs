@@ -8,7 +8,7 @@
 //! folded into geometric acceptance.
 
 use crate::{AxisBox3, Bin3, Item3, ItemId, PackError, PackResult};
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 /// Hyper ecosystem domain that produced a handoff fact.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,7 +59,7 @@ pub enum DomainHandoffStatus {
     Lossy,
 }
 
-/// Exact item/bin fact imported from a domain crate.
+/// Item/bin dimension claim supplied from a domain crate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DomainBoxFact3 {
     /// Owning domain.
@@ -81,8 +81,10 @@ pub struct DomainBoxFact3 {
 /// Report from importing domain box facts into exact packing carriers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DomainImportReport3 {
-    /// Domain source.
+    /// Caller’s batch label for items, or the source of the supplied bin fact.
     pub source: DomainCrate,
+    /// Original records in input order, including the source, status and provenance of skipped facts.
+    pub input_facts: Vec<DomainBoxFact3>,
     /// Imported exact items.
     pub items: Vec<Item3>,
     /// Imported exact bin, if a bin fact was supplied.
@@ -136,6 +138,7 @@ impl DomainBoxFact3 {
         if id.is_empty() {
             return Err(PackError::EmptyIdentifier);
         }
+        size.validate()?;
         Ok(Self {
             source,
             id,
@@ -152,13 +155,15 @@ impl DomainBoxFact3 {
 ///
 /// Only [`DomainFactStatus::Exact`] facts are converted to items. Conservative,
 /// lossy, and unknown facts remain evidence because using them as exact
-/// dimensions would collapse the domain boundary.
+/// dimensions would collapse the domain boundary. The report retains every original record
+/// in order. Each exact record must still have a nonempty identifier and positive extents.
 pub fn import_domain_items_3d(
     source: DomainCrate,
     facts: &[DomainBoxFact3],
 ) -> PackResult<DomainImportReport3> {
     let mut report = DomainImportReport3 {
         source,
+        input_facts: facts.to_vec(),
         items: Vec::new(),
         bin: None,
         exact_facts: 0,
@@ -184,10 +189,11 @@ pub fn import_domain_items_3d(
     Ok(report)
 }
 
-/// Imports one exact domain box fact into a `Bin3` carrier.
+/// Retains the input fact and emits a bin only for an exact claim with a nonempty ID and positive extents.
 pub fn import_domain_bin_3d(fact: &DomainBoxFact3) -> PackResult<DomainImportReport3> {
     let mut report = DomainImportReport3 {
         source: fact.source.clone(),
+        input_facts: vec![fact.clone()],
         items: Vec::new(),
         bin: None,
         exact_facts: 0,
@@ -198,6 +204,9 @@ pub fn import_domain_bin_3d(fact: &DomainBoxFact3) -> PackResult<DomainImportRep
     };
     count_status(fact.status, &mut report);
     if fact.status == DomainFactStatus::Exact {
+        if fact.id.is_empty() {
+            return Err(PackError::EmptyIdentifier);
+        }
         report.bin = Some(Bin3 {
             size: exact_box_from_fact(fact)?,
         });
@@ -243,20 +252,12 @@ pub fn summarize_domain_handoffs(handoffs: Vec<DomainConstraintHandoff>) -> Doma
     }
 }
 
+/// Revalidate the editable extents when an exact claim is admitted to packing.
 fn exact_box_from_fact(fact: &DomainBoxFact3) -> PackResult<AxisBox3> {
-    validate_exact(&fact.x)?;
-    validate_exact(&fact.y)?;
-    validate_exact(&fact.z)?;
     AxisBox3::new(fact.x.clone(), fact.y.clone(), fact.z.clone())
 }
 
-fn validate_exact(value: &Real) -> PackResult<()> {
-    match crate::predicate::sign(value) {
-        Some(RealSign::Positive) => Ok(()),
-        Some(RealSign::Zero | RealSign::Negative) | None => Err(PackError::NonPositiveDimension),
-    }
-}
-
+/// Count each input status once, regardless of whether a corresponding carrier is emitted.
 fn count_status(status: DomainFactStatus, report: &mut DomainImportReport3) {
     match status {
         DomainFactStatus::Exact => report.exact_facts += 1,

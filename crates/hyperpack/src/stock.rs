@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
-use crate::sheet::require_positive;
-use crate::{FeasibilityStatus, ItemId, PackError, PackResult, model::unique_item_map};
+use crate::predicate::require_positive;
+use crate::{FeasibilityStatus, ItemId, PackResult, model::unique_item_map};
 
 /// Exact one-dimensional stock/bin length.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,27 +92,26 @@ impl StockItem1 {
 
 /// Verifies one-stock 1D packing geometry and item accounting.
 ///
-/// The current model uses quantity-one semantics: every declared item should
-/// appear exactly once. Duplicate placements are infeasible even if the
-/// intervals are disjoint because they claim the same source item twice.
+/// Every declared length must be positive and each placement must name a declared item.
+/// Unplaced inventory is reported. A repeated placement makes the result infeasible
+/// and contributes its full length to usage each time.
 pub fn verify_packing_1d(
     bin: &StockBin1,
     items: &[StockItem1],
     placements: &[StockPlacement1],
 ) -> PackResult<StockVerification1> {
     let item_map = unique_item_map(items, |item| item.id.clone())?;
+    require_positive(&bin.length)?;
+    for item in items {
+        require_positive(&item.length)?;
+    }
     let mut facts = Vec::new();
     let mut containment_checks = 0_usize;
     let mut no_overlap_checks = 0_usize;
     let mut status = FeasibilityStatus::Feasible;
-    let mut placement_items = Vec::with_capacity(placements.len());
-
-    for placement in placements {
-        let item = item_map
-            .get(&placement.item)
-            .copied()
-            .ok_or(PackError::MissingItem)?;
-        placement_items.push(item);
+    let placement_items =
+        crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
+    for (placement, item) in placements.iter().zip(&placement_items) {
         containment_checks += 1;
         match contains(bin, item, placement) {
             Some(true) => {}
@@ -214,6 +213,7 @@ pub fn verify_packing_1d(
     })
 }
 
+/// Test all closed bounds of the stock interval against the translated item.
 fn contains(bin: &StockBin1, item: &StockItem1, placement: &StockPlacement1) -> Option<bool> {
     crate::predicate::decide_all!(
         nonnegative(&placement.start),
@@ -224,6 +224,7 @@ fn contains(bin: &StockBin1, item: &StockItem1, placement: &StockPlacement1) -> 
     )
 }
 
+/// Accept touching boundaries when a separating axis is proved. An undecided separation can yield unknown.
 fn disjoint(
     left_item: &StockItem1,
     left: &StockPlacement1,
@@ -242,6 +243,7 @@ fn disjoint(
     )
 }
 
+/// Compare closed bounds under the strict packing policy.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

@@ -6,7 +6,7 @@
 //! margin. Separation uses exact interval comparisons, and uncertified
 //! comparisons become explicit unknowns rather than tolerance decisions.
 
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{
     Item3, ItemId, PackError, PackResult, Placement3, SheetItem2, SheetPlacement2,
@@ -104,20 +104,14 @@ pub fn verify_clearance_2d(
     placements: &[SheetPlacement2],
     required_clearance: Real,
 ) -> PackResult<ClearanceReport2> {
-    if negative(&required_clearance).unwrap_or(true) {
-        return Err(PackError::NegativeClearance);
-    }
+    crate::predicate::require_nonnegative(&required_clearance, PackError::NegativeClearance)?;
 
     let item_map = unique_item_map(items, |item| item.id.clone())?;
-    let placement_items = placements
-        .iter()
-        .map(|placement| {
-            item_map
-                .get(&placement.item)
-                .copied()
-                .ok_or(PackError::MissingItem)
-        })
-        .collect::<PackResult<Vec<_>>>()?;
+    for item in items {
+        item.size.validate()?;
+    }
+    let placement_items =
+        crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
     let mut pairs = Vec::new();
     let mut facts = Vec::new();
     let mut status = ClearanceStatus2::Satisfied;
@@ -186,20 +180,14 @@ pub fn verify_clearance_3d(
     placements: &[Placement3],
     required_clearance: Real,
 ) -> PackResult<ClearanceReport3> {
-    if negative(&required_clearance).unwrap_or(true) {
-        return Err(PackError::NegativeClearance);
-    }
+    crate::predicate::require_nonnegative(&required_clearance, PackError::NegativeClearance)?;
 
     let item_map = unique_item_map(items, |item| item.id.clone())?;
-    let placement_items = placements
-        .iter()
-        .map(|placement| {
-            item_map
-                .get(&placement.item)
-                .copied()
-                .ok_or(PackError::MissingItem)
-        })
-        .collect::<PackResult<Vec<_>>>()?;
+    for item in items {
+        item.size.validate()?;
+    }
+    let placement_items =
+        crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
     let mut pairs = Vec::new();
     let mut facts = Vec::new();
     let mut status = ClearanceStatus3::Satisfied;
@@ -255,6 +243,7 @@ pub fn verify_clearance_3d(
     })
 }
 
+/// Test four directed axis gaps in order. Return the first certified threshold witness.
 fn clearance_evidence_2d(
     left_item: &SheetItem2,
     left: &SheetPlacement2,
@@ -284,6 +273,7 @@ fn clearance_evidence_2d(
     }
 }
 
+/// Test six directed axis gaps in order. An uncertain gap matters only if none certifies the clearance.
 fn clearance_evidence_3d(
     left_item: &Item3,
     left: &Placement3,
@@ -315,13 +305,7 @@ fn clearance_evidence_3d(
     }
 }
 
+/// Compare the requested clearance inclusively with an exact directed gap.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
-}
-
-pub(crate) fn negative(value: &Real) -> Option<bool> {
-    match crate::predicate::sign(value)? {
-        RealSign::Negative => Some(true),
-        RealSign::Zero | RealSign::Positive => Some(false),
-    }
 }

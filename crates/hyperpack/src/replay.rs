@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
-use crate::{Bin3, Item3, ItemId, PackError, PackResult, Placement3};
+use crate::{Bin3, Item3, ItemId, PackResult, Placement3};
 
 /// Replay status for a proposed packing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,8 +71,8 @@ pub struct PackingVerification3 {
 impl FeasibilityReplay3 {
     /// Check distinct inventory ids and certified positive dimensions, then
     /// closed bin containment and pairwise interior disjointness. The first
-    /// undecided or failed geometric check ends replay. An encountered unknown
-    /// placement id is [`PackError::MissingItem`]. This method checks the
+    /// undecided or failed geometric check ends replay. An unknown
+    /// placement id yields [`crate::PackError::MissingItem`] before containment. This method checks the
     /// supplied subset and allows multiple placements of the same declared id
     /// when their interiors are disjoint.
     pub fn replay(bin: &Bin3, items: &[Item3], placements: &[Placement3]) -> PackResult<Self> {
@@ -80,14 +80,9 @@ impl FeasibilityReplay3 {
         let mut facts = Vec::new();
         let mut containment_checks = 0;
         let mut no_overlap_checks = 0;
-        let mut placement_items = Vec::with_capacity(placements.len());
-
-        for placement in placements {
-            let item = item_map
-                .get(&placement.item)
-                .copied()
-                .ok_or(PackError::MissingItem)?;
-            placement_items.push(item);
+        let placement_items =
+            crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
+        for (placement, item) in placements.iter().zip(&placement_items) {
             containment_checks += 1;
             match contains(bin, item, placement) {
                 Some(true) => {}

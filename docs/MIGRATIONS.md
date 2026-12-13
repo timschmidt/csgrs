@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack model admission and support reports (2026-12-13)
+
+Handle `PackError::UndecidedSign { needed, stage }` when strict sign
+classification cannot certify an input dimension, weight, cost, limit or
+clearance. The existing sign errors now indicate proved violations. Replay
+checks public dimensions and load claims even for unplaced inventory.
+Stock, sheet and cuboid replay resolve all placement IDs before containment.
+
+Use `DomainImportReport3::input_facts` for original per-record provenance
+and status. Check `SupportEvidence3::area_complete` before consuming
+`supported_area` as the total. An incomplete area is a certified lower
+bound and can still establish a support threshold. Update exhaustive
+matches and struct literals that construct these reports.
+
+Repeated assignments within one bin now produce an infeasible replay
+with per-bin and aggregate duplicate accounting. Every placement contributes
+to used volume and each used bin contributes its cost once.
+
 ## KiCad rectangular outlines and quoted delimiters (2026-12-13)
 
 Board import now accepts a straight-sided `gr_rect` or `fp_rect` on

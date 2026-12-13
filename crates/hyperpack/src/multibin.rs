@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::Real;
 
-use crate::clearance::negative;
+use crate::predicate::require_nonnegative;
 use crate::{
     Bin3, FeasibilityStatus, Item3, ItemId, PackError, PackResult, PackingVerification3,
     Placement3, model::unique_item_map, verify_packing_3d,
@@ -18,9 +18,9 @@ use crate::{
 
 /// Stable bin id for a multi-bin packing proposal.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct BinId(String);
+pub struct BinId(#[doc = "Nonempty caller-supplied inventory key, compared verbatim."] String);
 
-/// Exact bin instance with optional cost.
+/// Named bin with a fixed cost charged once on use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BinInstance3 {
     /// Stable bin id.
@@ -112,20 +112,18 @@ impl BinId {
 impl BinInstance3 {
     /// Creates a named bin with exact nonnegative cost.
     pub fn new(id: BinId, bin: Bin3, cost: Real) -> PackResult<Self> {
-        if negative(&cost).unwrap_or(true) {
-            return Err(PackError::NegativeLoadValue);
-        }
+        require_nonnegative(&cost, PackError::NegativeLoadValue)?;
+        bin.size.validate()?;
         Ok(Self { id, bin, cost })
     }
 }
 
 /// Replays a fixed multi-bin assignment with exact per-bin geometry.
 ///
-/// This function assumes quantity-one item semantics across the whole
-/// assignment: each declared item should appear in exactly one placement in one
-/// bin. Per-bin geometry is checked by [`verify_packing_3d`] with only the
-/// items assigned to that bin, so an item assigned to two bins is still
-/// reported as a duplicate at the aggregate layer.
+/// Unassigned inventory is listed in the report. Each assigned item may occur
+/// once across all bins. Repeating an assignment counts every placement toward
+/// volume and makes the aggregate infeasible. [`verify_packing_3d`] receives
+/// the distinct inventory entries and every placement for each used bin.
 pub fn verify_multi_bin_packing_3d(
     bins: &[BinInstance3],
     items: &[Item3],
@@ -139,6 +137,13 @@ pub fn verify_multi_bin_packing_3d(
         return Err(PackError::DuplicateBin);
     }
     let item_map = unique_item_map(items, |item| item.id.clone())?;
+    for item in items {
+        item.size.validate()?;
+    }
+    for bin in bins {
+        bin.bin.size.validate()?;
+        require_nonnegative(&bin.cost, PackError::NegativeLoadValue)?;
+    }
     let mut by_bin = BTreeMap::<BinId, Vec<Placement3>>::new();
     let mut counts = BTreeMap::<ItemId, usize>::new();
     let mut facts = Vec::new();
@@ -188,8 +193,10 @@ pub fn verify_multi_bin_packing_3d(
     let mut total_bin_volume = Real::zero();
     for (bin_id, bin_placements) in &by_bin {
         let bin = bin_map.get(bin_id).ok_or(PackError::MissingBin)?;
+        let mut assigned_ids = BTreeSet::new();
         let assigned_items = bin_placements
             .iter()
+            .filter(|placement| assigned_ids.insert(&placement.item))
             .map(|placement| {
                 item_map
                     .get(&placement.item)
@@ -222,10 +229,7 @@ pub fn verify_multi_bin_packing_3d(
     if !duplicates.is_empty() {
         status = FeasibilityStatus::Infeasible;
         for duplicate in &duplicates {
-            facts.push(format!(
-                "{} assigned more than once across bins",
-                duplicate.as_str()
-            ));
+            facts.push(format!("{} assigned more than once", duplicate.as_str()));
         }
     }
 

@@ -55919,7 +55919,67 @@ both formatting checks and five fixed fuzz inputs passed. The repository
 path inventory found 727 of 3,188 tracked Rust sources without an exact
 ledger reference.
 
+## Hyperpack inventory admission, support and irregular replay (2026-12-13)
+
+Reviewed the implementations and callers of the stock, sheet, cuboid orientation,
+clearance, multibin and support APIs. Whole-file reviews covered
+`crates/hyperpack/src/stock.rs`, `crates/hyperpack/src/sheet.rs`,
+`crates/hyperpack/src/orientation.rs`, `crates/hyperpack/src/clearance.rs`,
+`crates/hyperpack/src/multibin.rs`, `crates/hyperpack/src/support.rs`,
+`crates/hyperpack/src/irregular2d.rs`, `crates/hyperpack/src/predicate.rs`,
+`crates/hyperpack/src/error.rs` and `crates/hyperpack/src/domain.rs`.
+Rechecked the shared placement lookup and its consumers in the previously
+reviewed `crates/hyperpack/src/model.rs` and `crates/hyperpack/src/replay.rs`.
+Read the runnable quick start in `crates/hyperpack/examples/basic.rs`,
+its packaged copy, the release and quick-start checks in
+`crates/hyperpack/tests/readme.rs`, the rational predicate trace in
+`crates/hyperpack/tests/dispatch_trace.rs` and the new regression corpus in
+`crates/hyperpack/tests/model_admission.rs`.
+
+P6, P19, P30 and P37 apply to the owning packing replay and domain adapters.
+At `b7144d38b`, nine regression cases failed. Examples included a negative
+stock length accepted with an empty placement list, an out-of-bin placement
+masking a subsequent missing item, a same-bin duplicate misreported as
+duplicate inventory, and loss of the packing cause at the irregular error
+boundary. Replay now admits the complete supplied inventory and resolves
+references before early containment exits. Unplaced stock remains legal.
+The predicate owner retains the strict sign decision's stage and requested
+refinement. Mixed-source imports retain each original fact including its ID,
+source, status, provenance and extents. Only an admitted exact record
+produces a usable carrier.
+
+An unresolved additional contact previously hid a certified supporting face.
+The support regression checks the known unit area, supporting item and policy
+decision under full-base, ratio and center projection. The undecided-floor
+case checks the lower-bound qualification. Direct-load evidence retains a
+known item's supplied weight when an earlier uncertain contact prevents an
+exact total. Another regression places overlapping squares and a concave item
+in two orders. Both reports retain the proved violation and the blocked pair.
+The row counters in support and load reports charge geometric comparison
+groups, including members skipped by short circuit.
+
+The all-feature private library inventory attached prose to 509 named
+items in the twelve reviewed modules. Its remaining 230 named members
+came from derives. Inspected the rendered support-area qualification,
+multi-bin subset contract and domain source records.
+
+The all-feature suite passed 180 tests, including 15 new regressions. The
+14 model admission tests also passed with default features disabled. Cargo's
+test-target Rustdoc invocation omitted the package library. Direct private
+Rustdoc with Cargo's test-profile dependencies covered all nine emitted
+named items in the three integration roots. Their expanded harnesses
+registered all 17 tests and retained the authored descriptions. The runnable
+quick start, all-target Hyperpack Clippy, warning-denied private library and
+example HTML, locked fuzz-target compilation and workspace formatting passed.
+The index contains 3,189 Rust paths, of which 714 still lack an exact-path
+reference in this ledger. Path references alone do not establish review.
+
 ## Next work
+
+Trace editable inventory into Hyperpack capacity bounds, pair incompatibility
+and solver-model export. These entry points return reports directly. Check
+their invalid-input behavior independently of placement replay.
+
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

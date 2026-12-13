@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{PackError, PackResult};
 
@@ -139,7 +139,7 @@ impl ItemId {
 
 impl AxisBox3 {
     /// Require three certified strictly positive extents, returning
-    /// [`PackError::NonPositiveDimension`] for a nonpositive or undecided sign.
+    /// [`PackError::NonPositiveDimension`] for a proved violation or [`PackError::UndecidedSign`] when strict classification stops.
     pub fn new(x: Real, y: Real, z: Real) -> PackResult<Self> {
         let size = Self { x, y, z };
         size.validate()?;
@@ -149,12 +149,7 @@ impl AxisBox3 {
     /// Check each public extent before using positive lengths in a proof.
     pub(crate) fn validate(&self) -> PackResult<()> {
         for value in [&self.x, &self.y, &self.z] {
-            match crate::predicate::sign(value) {
-                Some(RealSign::Positive) => {}
-                Some(RealSign::Negative | RealSign::Zero) | None => {
-                    return Err(PackError::NonPositiveDimension);
-                }
-            }
+            crate::predicate::require_positive(value)?;
         }
         Ok(())
     }
@@ -194,4 +189,13 @@ where
         return Err(PackError::DuplicateItem);
     }
     Ok(item_map)
+}
+
+/// Resolve every placement in order before a geometric early exit can withhold an unknown-id error.
+pub(crate) fn placement_items<'a, 'i, T>(
+    items: &BTreeMap<ItemId, &'a T>,
+    ids: impl Iterator<Item = &'i ItemId>,
+) -> PackResult<Vec<&'a T>> {
+    ids.map(|id| items.get(id).copied().ok_or(PackError::MissingItem))
+        .collect()
 }

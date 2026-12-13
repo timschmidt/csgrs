@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use hyperreal::{Real, RealSign};
+use crate::predicate::require_positive;
+use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
 use crate::{FeasibilityStatus, ItemId, PackError, PackResult, model::unique_item_map};
@@ -142,16 +143,22 @@ pub struct OrientationValidationReport2 {
 pub struct OrientedSheetVerification2 {
     /// Orientation-policy validation facts.
     pub orientation: OrientationValidationReport2,
-    /// Exact fixed-orientation replay after legal cardinal orientation.
+    /// Sheet replay using the first supplied orientation per item, including reported policy violations.
     pub sheet: SheetVerification2,
 }
 
 impl Rect2 {
     /// Creates positive exact rectangle dimensions.
     pub fn new(x: Real, y: Real) -> PackResult<Self> {
-        require_positive(&x)?;
-        require_positive(&y)?;
-        Ok(Self { x, y })
+        let size = Self { x, y };
+        size.validate()?;
+        Ok(size)
+    }
+
+    /// Recheck both editable extents in axis order before geometric replay.
+    pub(crate) fn validate(&self) -> PackResult<()> {
+        require_positive(&self.x)?;
+        require_positive(&self.y)
     }
 
     /// Exact area.
@@ -161,14 +168,14 @@ impl Rect2 {
 }
 
 impl SheetBin2 {
-    /// Creates a sheet with positive exact dimensions.
+    /// Wraps the supplied extents as a sheet. Replay checks their current values.
     pub fn new(size: Rect2) -> Self {
         Self { size }
     }
 }
 
 impl SheetItem2 {
-    /// Creates a rectangular item with positive exact dimensions.
+    /// Associates an inventory identifier with the supplied rectangle. Replay checks its current extents.
     pub fn new(id: ItemId, size: Rect2) -> Self {
         Self { id, size }
     }
@@ -206,7 +213,8 @@ impl Orientation2 {
 
 /// Verifies one-sheet 2D packing geometry and item accounting.
 ///
-/// This entry point uses fixed-orientation, quantity-one rectangles. Use
+/// Replay admits positive extents for every bin and inventory item and resolves all placement IDs.
+/// An unplaced item is permitted. Repeated placements are infeasible and each consumes its area. Use
 /// [`verify_oriented_packing_2d`] for cardinal rotations and
 /// [`crate::verify_clearance_2d`] for kerf or trim clearance.
 pub fn verify_packing_2d(
@@ -215,18 +223,17 @@ pub fn verify_packing_2d(
     placements: &[SheetPlacement2],
 ) -> PackResult<SheetVerification2> {
     let item_map = unique_item_map(items, |item| item.id.clone())?;
+    bin.size.validate()?;
+    for item in items {
+        item.size.validate()?;
+    }
     let mut facts = Vec::new();
     let mut containment_checks = 0_usize;
     let mut no_overlap_checks = 0_usize;
     let mut status = FeasibilityStatus::Feasible;
-    let mut placement_items = Vec::with_capacity(placements.len());
-
-    for placement in placements {
-        let item = item_map
-            .get(&placement.item)
-            .copied()
-            .ok_or(PackError::MissingItem)?;
-        placement_items.push(item);
+    let placement_items =
+        crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
+    for (placement, item) in placements.iter().zip(&placement_items) {
         containment_checks += 1;
         match contains(bin, item, placement) {
             Some(true) => {}
@@ -401,6 +408,7 @@ pub fn verify_oriented_packing_2d(
     Ok(OrientedSheetVerification2 { orientation, sheet })
 }
 
+/// Test all closed bounds of the sheet rectangle against the translated item.
 fn contains(bin: &SheetBin2, item: &SheetItem2, placement: &SheetPlacement2) -> Option<bool> {
     crate::predicate::decide_all!(
         nonnegative(&placement.x),
@@ -410,6 +418,7 @@ fn contains(bin: &SheetBin2, item: &SheetItem2, placement: &SheetPlacement2) -> 
     )
 }
 
+/// Accept touching boundaries when a separating axis is proved. An undecided separation can yield unknown.
 fn disjoint(
     left_item: &SheetItem2,
     left: &SheetPlacement2,
@@ -424,13 +433,7 @@ fn disjoint(
     )
 }
 
-pub(crate) fn require_positive(value: &Real) -> PackResult<()> {
-    match crate::predicate::sign(value) {
-        Some(RealSign::Positive) => Ok(()),
-        Some(RealSign::Negative | RealSign::Zero) | None => Err(PackError::NonPositiveDimension),
-    }
-}
-
+/// Compare closed bounds under the strict packing policy.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

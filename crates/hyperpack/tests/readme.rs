@@ -1,6 +1,11 @@
+//! Keep the published quick start and release metadata in sync with the crate.
+
+/// Packaged documentation containing the marked example block.
 const README: &str = include_str!("../README.md");
+/// Source that Cargo compiles as the basic example.
 const QUICKSTART: &str = include_str!("../examples/basic.rs");
 
+/// Require the marked Rust block to match the runnable source after trimming outer whitespace.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
@@ -15,6 +20,7 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(block.trim(), QUICKSTART.trim());
 }
 
+/// Check the package version and user-facing sections are present.
 #[test]
 fn readme_release_metadata_matches_the_manifest() {
     assert!(README.contains(env!("CARGO_PKG_VERSION")));

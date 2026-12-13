@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use hyperreal::{Real, RealSign};
 
-use crate::clearance::negative;
+use crate::predicate::require_nonnegative;
 use crate::{Item3, ItemId, PackError, PackResult, Placement3, model::unique_item_map};
 
 /// Support policy applied to 3D cuboid placements.
@@ -24,7 +24,7 @@ pub enum SupportPolicy3 {
     None,
     /// Every item must either rest on the floor or have full exact base contact.
     FullBase,
-    /// Every non-floor item must meet `supported_area / footprint >= numerator / denominator`.
+    /// Require a supported fraction of at least `numerator / denominator`. The floor covers the entire footprint.
     AreaRatio {
         /// Required support-ratio numerator.
         numerator: u32,
@@ -42,8 +42,10 @@ pub struct SupportEvidence3 {
     pub item: ItemId,
     /// Exact item footprint area.
     pub footprint_area: Real,
-    /// Exact base area supported by floor or item top faces.
+    /// Certified lower bound on base area supported by the floor or item top faces.
     pub supported_area: Real,
+    /// True when replay established that `supported_area` covers all contact.
+    pub area_complete: bool,
     /// True when direct contact with the bin floor was certified.
     pub on_floor: bool,
     /// Support item ids contributing positive exact contact area.
@@ -63,7 +65,7 @@ pub struct SupportReport3 {
     pub status: SupportStatus3,
     /// Per-placement evidence.
     pub evidence: Vec<SupportEvidence3>,
-    /// Exact comparisons performed by support replay.
+    /// Geometric comparison slots charged by support replay, including short-circuited group members.
     pub exact_comparisons: usize,
     /// Human-readable facts.
     pub facts: Vec<String>,
@@ -122,7 +124,7 @@ pub struct LoadReport3 {
     pub status: SupportStatus3,
     /// Per-placement load evidence.
     pub evidence: Vec<LoadEvidence3>,
-    /// Exact comparisons performed by the load replay.
+    /// Geometric comparison slots charged by load replay, including short-circuited group members.
     pub exact_comparisons: usize,
     /// Human-readable facts.
     pub facts: Vec<String>,
@@ -138,9 +140,7 @@ impl SupportReport3 {
 impl ItemWeight3 {
     /// Creates exact nonnegative item weight evidence.
     pub fn new(item: ItemId, weight: Real) -> PackResult<Self> {
-        if negative(&weight).unwrap_or(true) {
-            return Err(PackError::NegativeLoadValue);
-        }
+        require_nonnegative(&weight, PackError::NegativeLoadValue)?;
         Ok(Self { item, weight })
     }
 }
@@ -148,9 +148,7 @@ impl ItemWeight3 {
 impl LoadLimit3 {
     /// Creates an exact nonnegative direct supported-load limit.
     pub fn new(item: ItemId, max_supported_weight: Real) -> PackResult<Self> {
-        if negative(&max_supported_weight).unwrap_or(true) {
-            return Err(PackError::NegativeLoadValue);
-        }
+        require_nonnegative(&max_supported_weight, PackError::NegativeLoadValue)?;
         Ok(Self {
             item,
             max_supported_weight,
@@ -173,6 +171,9 @@ pub fn verify_support_3d(
     }
 
     let item_map = unique_item_map(items, |item| item.id.clone())?;
+    for item in items {
+        item.size.validate()?;
+    }
     let mut evidence = Vec::new();
     let mut facts = Vec::new();
     let mut exact_comparisons = 0_usize;
@@ -193,7 +194,8 @@ pub fn verify_support_3d(
         };
         let mut supporters = Vec::new();
         let mut center_projected = on_floor.then_some(true);
-        let mut uncertain_support = floor_relation.is_none();
+        let mut area_complete = floor_relation.is_some();
+        let mut uncertain_center = floor_relation.is_none();
         let mut patches = Vec::new();
 
         if !on_floor {
@@ -210,7 +212,8 @@ pub fn verify_support_3d(
                     Some(true) => {}
                     Some(false) => continue,
                     None => {
-                        uncertain_support = true;
+                        area_complete = false;
+                        uncertain_center = true;
                         continue;
                     }
                 }
@@ -224,38 +227,39 @@ pub fn verify_support_3d(
                     PatchRelation::Contact(patch) => patch,
                     PatchRelation::Disjoint => continue,
                     PatchRelation::Unknown => {
-                        uncertain_support = true;
+                        area_complete = false;
+                        uncertain_center = true;
                         continue;
                     }
                 };
                 match center_inside_patch(item, placement, &patch, &mut exact_comparisons) {
                     Some(true) => center_projected = Some(true),
                     Some(false) => {}
-                    None => uncertain_support = true,
+                    None => uncertain_center = true,
                 }
                 supporters.push(support.item.clone());
                 patches.push(patch);
             }
             match rectangle_union_area(&patches, &mut exact_comparisons) {
                 Some(area) => supported_area = area,
-                None => uncertain_support = true,
+                None => area_complete = false,
             }
             if center_projected != Some(true) {
-                center_projected = (!uncertain_support).then_some(false);
+                center_projected = (!uncertain_center).then_some(false);
             }
         }
 
-        let supported = if uncertain_support && policy != SupportPolicy3::None {
-            None
-        } else {
-            support_satisfies_policy(
-                &policy,
-                &footprint_area,
-                &supported_area,
-                center_projected,
-                &mut exact_comparisons,
-            )
-        };
+        let supported = support_satisfies_policy(
+            &policy,
+            &footprint_area,
+            &supported_area,
+            area_complete,
+            center_projected,
+            &mut exact_comparisons,
+        );
+        if policy == SupportPolicy3::FullBase && supported == Some(true) {
+            area_complete = true;
+        }
         match supported {
             Some(true) => {}
             Some(false) => {
@@ -279,6 +283,7 @@ pub fn verify_support_3d(
             item: placement.item.clone(),
             footprint_area,
             supported_area,
+            area_complete,
             on_floor,
             supporters,
             center_projected,
@@ -310,6 +315,9 @@ pub fn verify_direct_stack_load_3d(
     limits: &[LoadLimit3],
 ) -> PackResult<LoadReport3> {
     let item_map = unique_item_map(items, |item| item.id.clone())?;
+    for item in items {
+        item.size.validate()?;
+    }
     let weight_map = weights
         .iter()
         .map(|weight| (weight.item.clone(), weight.weight.clone()))
@@ -323,6 +331,12 @@ pub fn verify_direct_stack_load_3d(
     }
     if limit_map.len() != limits.len() {
         return Err(PackError::DuplicateLoadLimit);
+    }
+    for weight in weights {
+        require_nonnegative(&weight.weight, PackError::NegativeLoadValue)?;
+    }
+    for limit in limits {
+        require_nonnegative(&limit.max_supported_weight, PackError::NegativeLoadValue)?;
     }
     let mut exact_comparisons = 0_usize;
     let mut facts = Vec::new();
@@ -385,14 +399,13 @@ pub fn verify_direct_stack_load_3d(
                 }
             }
             supported_items.push(carried.item.clone());
-            match (
-                direct_supported_weight.take(),
-                weight_map.get(&carried.item),
-            ) {
-                (Some(total), Some(weight)) => {
-                    direct_supported_weight = Some(total + weight.clone());
+            match weight_map.get(&carried.item) {
+                Some(weight) => {
+                    if let Some(total) = &mut direct_supported_weight {
+                        *total += weight.clone();
+                    }
                 }
-                _ => {
+                None => {
                     direct_supported_weight = None;
                     status = status_unknown_unless_violated(status);
                     facts.push(format!(
@@ -457,6 +470,7 @@ pub fn verify_direct_stack_load_3d(
     })
 }
 
+/// Retain a certified violation when another placement lacks evidence.
 fn status_unknown_unless_violated(status: SupportStatus3) -> SupportStatus3 {
     match status {
         SupportStatus3::Violated => SupportStatus3::Violated,
@@ -464,10 +478,12 @@ fn status_unknown_unless_violated(status: SupportStatus3) -> SupportStatus3 {
     }
 }
 
+/// Test the selected threshold against certified contact. An incomplete lower bound can prove sufficiency only.
 fn support_satisfies_policy(
     policy: &SupportPolicy3,
     footprint_area: &Real,
     supported_area: &Real,
+    area_complete: bool,
     center_projected: Option<bool>,
     exact_comparisons: &mut usize,
 ) -> Option<bool> {
@@ -475,7 +491,7 @@ fn support_satisfies_policy(
         SupportPolicy3::None => Some(true),
         SupportPolicy3::FullBase => {
             *exact_comparisons += 1;
-            leq(footprint_area, supported_area)
+            leq(footprint_area, supported_area).filter(|enough| *enough || area_complete)
         }
         SupportPolicy3::AreaRatio {
             numerator,
@@ -484,32 +500,49 @@ fn support_satisfies_policy(
             let required_left = supported_area.clone() * Real::from(*denominator as i64);
             let required_right = footprint_area.clone() * Real::from(*numerator as i64);
             *exact_comparisons += 1;
-            leq(&required_right, &required_left)
+            leq(&required_right, &required_left).filter(|enough| *enough || area_complete)
         }
         SupportPolicy3::CenterOfMassProjection => center_projected,
     }
 }
 
+/// Positive-area intersection of two axis-aligned footprints.
 #[derive(Clone, Debug, PartialEq)]
 struct SupportPatch3 {
+    /// Left edge of the shared footprint.
     x0: Real,
+    /// Right edge of the shared footprint.
     x1: Real,
+    /// Bottom edge of the shared footprint.
     y0: Real,
+    /// Top edge of the shared footprint.
     y1: Real,
 }
 
+/// Decision on positive-area footprint contact.
 enum PatchRelation {
+    /// The intersection has zero area.
     Disjoint,
-    Contact(SupportPatch3),
+    /// Both axes have a positive-width overlap.
+    Contact(#[doc = "Exact bounds of the shared patch."] SupportPatch3),
+    /// An undecided endpoint order prevented classification.
     Unknown,
 }
 
+/// Decision on positive length shared along one axis.
 enum AxisOverlap {
+    /// Interiors are disjoint, including intervals meeting only at an endpoint.
     Disjoint,
-    Interval(Real, Real),
+    /// Closed extent of a positive-length intersection.
+    Interval(
+        #[doc = "Larger lower endpoint."] Real,
+        #[doc = "Smaller upper endpoint."] Real,
+    ),
+    /// Strict order could not select or compare the endpoints.
     Unknown,
 }
 
+/// Intersect the two footprints. Zero width on either axis rules out positive-area contact.
 fn xy_overlap_patch(
     item: &Item3,
     placement: &Placement3,
@@ -540,6 +573,7 @@ fn xy_overlap_patch(
     }
 }
 
+/// Compare twice the footprint center against the doubled closed patch bounds.
 fn center_inside_patch(
     item: &Item3,
     placement: &Placement3,
@@ -562,6 +596,7 @@ fn center_inside_patch(
     )
 }
 
+/// Select the larger start and smaller end, then test for strictly positive width.
 fn axis_overlap(
     left_start: &Real,
     left_end: &Real,
@@ -588,6 +623,7 @@ fn axis_overlap(
     }
 }
 
+/// Count each covered grid cell once. For n patches the cell and patch loops take O(n³) tests in the worst case.
 fn rectangle_union_area(patches: &[SupportPatch3], exact_comparisons: &mut usize) -> Option<Real> {
     let mut xs = Vec::with_capacity(patches.len() * 2);
     let mut ys = Vec::with_capacity(patches.len() * 2);
@@ -629,6 +665,7 @@ fn rectangle_union_area(patches: &[SupportPatch3], exact_comparisons: &mut usize
     Some(area)
 }
 
+/// Insert one boundary in exact order, coalescing equal coordinates. An undecided order stops the union calculation.
 fn insert_coordinate(
     coordinates: &mut Vec<Real>,
     value: Real,
@@ -649,14 +686,17 @@ fn insert_coordinate(
     Some(())
 }
 
+/// Decide equality through strict ordering, retaining an unresolved comparison.
 fn exact_eq(left: &Real, right: &Real) -> Option<bool> {
     Some(crate::predicate::compare(left, right)?.is_eq())
 }
 
+/// Decide floor contact by the strict sign of the placement height.
 fn exact_eq_zero(value: &Real) -> Option<bool> {
     Some(matches!(crate::predicate::sign(value)?, RealSign::Zero))
 }
 
+/// Decide inclusive ordering, retaining an unresolved endpoint comparison.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

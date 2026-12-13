@@ -40,7 +40,7 @@ pub struct OrientedItem3 {
     pub size: AxisBox3,
     /// Orientations this item may legally use.
     pub allowed_orientations: Vec<Orientation3>,
-    /// Source unit/provenance label for validation reports.
+    /// Caller-supplied unit label retained on the source item. Replay uses the extents as supplied.
     pub source_unit: String,
 }
 
@@ -79,12 +79,12 @@ pub struct OrientationValidationReport3 {
 pub struct OrientedPackingVerification3 {
     /// Orientation-policy validation facts.
     pub orientation: OrientationValidationReport3,
-    /// Exact 3D replay after legal axis permutation.
+    /// Cuboid replay using the first supplied permutation per item, with orientation violations included in feasibility.
     pub packing: PackingVerification3,
 }
 
 impl OrientedItem3 {
-    /// Creates an oriented cuboid item policy.
+    /// Stores the policy and unit label verbatim. Replay reports an empty orientation list as infeasible.
     pub fn new(
         id: ItemId,
         size: AxisBox3,

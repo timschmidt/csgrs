@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::{Real, RealSign};
 
+/// Packing admission and replay accept only strict predicate decisions.
 const POLICY: PredicatePolicy = PredicatePolicy::STRICT;
 
 /// Three-valued conjunction with decisive-false short-circuiting.
@@ -41,7 +42,9 @@ macro_rules! decide_any {
     }};
 }
 
+/// Conjunction used by containment and separation checks in the packing models.
 pub(crate) use decide_all;
+/// Disjunction used to find a separating axis from certified comparisons.
 pub(crate) use decide_any;
 
 /// Classifies one exact scalar through Hyperlimit's active certainty cascade.
@@ -63,6 +66,35 @@ pub(crate) fn sign(value: &Real) -> Option<RealSign> {
     }
 }
 
+/// Keep Hyperlimit's diagnostic when admission cannot establish the sign of an input.
+fn input_sign(value: &Real) -> crate::PackResult<Sign> {
+    match hyperlimit::classify_real_sign(value, POLICY) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => {
+            Err(crate::PackError::UndecidedSign { needed, stage })
+        }
+    }
+}
+
+/// Require a strictly positive extent before using its endpoints, area or volume.
+pub(crate) fn require_positive(value: &Real) -> crate::PackResult<()> {
+    match input_sign(value)? {
+        Sign::Positive => Ok(()),
+        Sign::Zero | Sign::Negative => Err(crate::PackError::NonPositiveDimension),
+    }
+}
+
+/// Admit zero or positive input and return the caller's domain error for a proved negative.
+pub(crate) fn require_nonnegative(
+    value: &Real,
+    negative: crate::PackError,
+) -> crate::PackResult<()> {
+    match input_sign(value)? {
+        Sign::Zero | Sign::Positive => Ok(()),
+        Sign::Negative => Err(negative),
+    }
+}
+
 /// Compares two exact scalars through the same centralized cascade.
 #[inline]
 pub(crate) fn compare(left: &Real, right: &Real) -> Option<Ordering> {
@@ -75,12 +107,14 @@ pub(crate) fn equal(left: &Real, right: &Real) -> bool {
     compare(left, right).is_some_and(Ordering::is_eq)
 }
 
+/// Strict scalar and three-valued combination regression fixtures.
 #[cfg(test)]
 mod tests {
     use hyperreal::Rational;
 
     use super::*;
 
+    /// Separate pi from its 100-decimal truncation after a 64-bit sign request was inconclusive.
     #[test]
     fn centralized_policy_resolves_beyond_the_removed_64_bit_cutoff() {
         let truncated_pi: Rational = concat!(
@@ -95,6 +129,7 @@ mod tests {
         assert_eq!(sign(&residual), Some(RealSign::Positive));
     }
 
+    /// An unknown operand can precede a decisive false conjunction or true disjunction.
     #[test]
     fn three_valued_combinators_preserve_decisive_truth_values() {
         assert_eq!(decide_all!(None, Some(true), Some(false)), Some(false));

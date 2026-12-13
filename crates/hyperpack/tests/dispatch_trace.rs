@@ -1,3 +1,4 @@
+//! Rational touching-box replay and bound dispatch under instrumentation.
 #![cfg(feature = "dispatch-trace")]
 
 use hyperpack::{
@@ -6,10 +7,12 @@ use hyperpack::{
 };
 use hyperreal::Rational;
 
+/// Construct an exact fraction from fixture integers with a nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Touching thirds fit exactly and exercise rational reduction with zero approximate or unknown events.
 #[test]
 fn exact_replay_and_bounds_do_not_request_approximation() {
     hyperreal::dispatch_trace::reset();
