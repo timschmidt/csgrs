@@ -1,5 +1,9 @@
 # Voxelis Benchmarks - Enhanced Comparison Tables
 
+These historical results predate the corrected edit streams and per-tree LOD
+selection. See the [workload notes](benches.md#reproducing-the-workloads)
+before comparing them to a current run.
+
 ## Batch vs Single Operations - Key Insights
 
 This table provides a comparison of single vs batch operations across octree sizes, with calculated speedup factors and color-coding to highlight performance characteristics.

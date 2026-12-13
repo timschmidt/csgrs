@@ -54746,11 +54746,50 @@ Clippy with warnings denied, both workspace formatting checks and the
 19 audit-script tests passed. Zizmor 1.33.1 reported no findings with
 pedantic and strict collection enabled.
 
+## Voxelis octree benchmark workloads
+
+Reviewed `crates/hypervoxel/voxelis/benches/voxtree_bench.rs`,
+`crates/hypervoxel/voxelis/benches/support/workload.rs` and
+`crates/hypervoxel/voxelis/tests/benchmark_workloads.rs`. The owning layer
+is the Criterion harness. P35–P37 apply to fixture state, regression
+promotion and comparisons of the same completed work. The guide and historical
+tables now identify which measurements used the earlier input streams.
+
+At `0d703a584` the random-material batch loop wrote 11 at the origin and
+23 at its neighbor in a depth-one reproducer. The second application removed
+the origin. Recording zero sets a pending clear bit. The corrected benchmark
+uses one patch per timed edit, and direct and batch callbacks start from the
+same seed. A regression checks all eight cells and each change flag after
+distinct writes, a replacement and an unchanged revisit. A second regression
+checks the alternating materials used by patterned edits, including the
+coordinate-sum offsets 1 and 1000. The previous direct gradient could reach
+material zero and clear a slice while its matching batch kept it occupied.
+
+The original root-only invocation panicked before registering any measurements.
+Dense and mesh groups now select levels against the depth of their own tree,
+including the uniform mesh. A third regression checks depth zero, a zero
+request, intermediate counts and mixed depth limits. Criterion smoke mode
+executed 76 root-only rows and 757 rows at the default depths. These runs
+establish executability; replacement timing samples were outside this audit.
+
+The source review covered function-local depth constants, the coordinate-sum
+macro, sphere inclusion, all write and read loops, clear setup and the
+reused mesh buffers. Direct private HTML and JSON builds used the all-feature
+Cargo artifacts because standalone Cargo Rustdoc omitted the package library
+from the bench externs. The two inventories contained 27 and 13 named records.
+Five derived members and Criterion's two generated entry points had no
+attached prose. The benchmark module documents those entry points. Rustdoc
+omitted the function-local constants and the three test functions from JSON;
+their source carries documentation. All three regressions passed with default
+and all features. Focused all-feature Clippy and both workspace formatting
+checks and 19 audit-script tests passed. Cargo reported existing manifest
+metadata warnings. The inventory contains 827 tracked Rust sources without
+an exact ledger reference.
+
 ## Next work
 
-Continue the Hypervoxel audit with the interactive greedy-meshing example
-and the octree benchmark. Check which settings actually reach the geometry
-generator and which benchmark results consume completed edits.
+Continue the Hypervoxel audit with the interactive greedy-meshing example.
+Check which settings reach the geometry generator.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source

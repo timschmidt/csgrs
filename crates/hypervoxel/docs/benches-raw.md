@@ -1,5 +1,9 @@
 # Benchmarks
 
+These historical results predate the corrected edit streams and per-tree LOD
+selection. See the [workload notes](benches.md#reproducing-the-workloads)
+before comparing them to a current run.
+
 ## voxtree_create
 
 ```accesslog

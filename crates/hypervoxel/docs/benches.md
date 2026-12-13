@@ -24,6 +24,25 @@ Benchmarks were performed using the Rust `criterion` library. Each test was run 
   cargo bench --profile=final --bench voxtree_bench -- voxtree_set_terrain_
   ```
 
+### Reproducing the workloads
+
+`VOXTREE_MIN_DEPTH` and `VOXTREE_MAX_DEPTH` select an inclusive range from
+0 through 6. The default is 3 through 6. `VOXTREE_MAX_LOD` limits the number
+of levels measured. A depth-three tree measures levels 0, 1 and 2 by default, and a depth-zero
+tree measures level 0. Set `VOXTREE_BENCHMARK_TYPES` to `single` or `batch`
+to select one write path and `VOXTREE_MESH_TYPES` to `naive` or `greedy`
+to select one mesher. Both paths run by default.
+
+The tables below retain historical measurements. The current harness alternates
+the same two material patterns on direct writes and prebuilt batch applications.
+Earlier direct rows advanced the material on every iteration. Random-write rows
+now start each Criterion callback with the same seed for both paths. Each random-write batch
+contains exactly one edit and its allocation and application are timed.
+The earlier random-position-and-value batch carried clear operations from
+previous iterations, so its timings cannot establish the cost of accumulating
+single-voxel edits. Uniform mesh rows now use the same per-tree LOD bound
+as the other mesh fixtures.
+
 ## Table of Contents
 
 - [Voxelis Benchmarks](#voxelis-benchmarks)
@@ -604,11 +623,11 @@ voxtree_set_terrain_surface_and_below/64/batch
 
 ### voxtree_set_random_position_same_value
 
-Sets a single voxel at a random position to a fixed value. Tests performance of random access patterns.
+Writes material one at a random position. Revisiting a populated voxel can leave the tree unchanged.
 
 ```rust
 // Example code
-let mut rng = rand::rng();
+let mut rng = rand::rngs::StdRng::seed_from_u64(0); // once per callback
 let x = rng.random_range(0..size as i32);
 let y = rng.random_range(0..size as i32);
 let z = rng.random_range(0..size as i32);
@@ -637,11 +656,11 @@ voxtree_set_random_position_same_value/64/batch
 
 ### voxtree_set_random_position_and_value
 
-Sets a single voxel at a random position to a random value. Tests combined random access and value patterns.
+Writes a nonzero random material at one position, preserving the other voxels. The historical batch figures below predate the one-edit patch correction.
 
 ```rust
 // Example code
-let mut rng = rand::rng();
+let mut rng = rand::rngs::StdRng::seed_from_u64(0); // once per callback
 let x = rng.random_range(0..size as i32);
 let y = rng.random_range(0..size as i32);
 let z = rng.random_range(0..size as i32);
