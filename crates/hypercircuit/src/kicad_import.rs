@@ -141,6 +141,18 @@ pub enum KiCadImportError {
     InvalidConductorThickness,
     /// No closed polygonal Edge.Cuts contour was found.
     MissingBoardOutline,
+    /// Opposite corners have a common coordinate, collapsing a required Edge.Cuts loop.
+    DegenerateBoardRectangle(
+        /// Location of the rectangle in the board or footprint.
+        String,
+    ),
+    /// An Edge.Cuts rectangle contains an attribute outside the supported corner-pair grammar.
+    UnsupportedRectangleAttribute {
+        /// Location of the rectangle in its source.
+        field: String,
+        /// Attribute name or bare atom.
+        attribute: String,
+    },
     /// Exact board-outline area ordering remained undecided.
     IndeterminateBoardOutline,
     /// An imported geometric ordering decision remained undecided.
@@ -169,6 +181,13 @@ impl Display for KiCadImportError {
             Self::MissingBoardOutline => {
                 formatter.write_str("KiCad board has no closed polygonal Edge.Cuts contour")
             }
+            Self::DegenerateBoardRectangle(field) => {
+                write!(formatter, "KiCad rectangle at {field} has a zero side")
+            }
+            Self::UnsupportedRectangleAttribute { field, attribute } => write!(
+                formatter,
+                "unsupported KiCad rectangle attribute {attribute:?} at {field}"
+            ),
             Self::IndeterminateBoardOutline => {
                 formatter.write_str("KiCad board outline area ordering remained undecided")
             }
@@ -878,15 +897,19 @@ impl Importer {
         self.number_token(decimal, field)
     }
 
+    /// Collect closed rectangles and stitch line and arc edges in board coordinates.
+    /// The largest absolute anchor-polygon area selects the exterior.
     fn parse_outline(&mut self) -> Result<BoardOutline, KiCadImportError> {
         let primitives = self.root.children().to_vec();
         let mut edges = Vec::new();
+        let mut contours = Vec::new();
         for (index, primitive) in primitives.iter().enumerate() {
             self.parse_outline_primitive(
                 primitive,
                 &format!("outline[{index}]"),
                 None,
                 &mut edges,
+                &mut contours,
             )?;
         }
 
@@ -954,10 +977,11 @@ impl Importer {
                     &format!("footprint[{footprint_index}].outline[{primitive_index}]"),
                     Some(&placement),
                     &mut edges,
+                    &mut contours,
                 )?;
             }
         }
-        let contours = stitch_board_contours(edges)?;
+        contours.extend(stitch_board_contours(edges)?);
         if contours.is_empty() {
             return Err(KiCadImportError::MissingBoardOutline);
         }
@@ -969,12 +993,14 @@ impl Importer {
         })
     }
 
+    /// Keep a closed rectangle as a unit. Other supported edges enter the shared stitching pass.
     fn parse_outline_primitive(
         &mut self,
         primitive: &sexp::Sexp,
         field: &str,
         placement: Option<&PcbPlacement>,
         edges: &mut Vec<BoardContourSegment>,
+        contours: &mut Vec<BoardContour>,
     ) -> Result<(), KiCadImportError> {
         let on_edge = primitive
             .named_child("layer")
@@ -990,6 +1016,63 @@ impl Importer {
             )
         };
         match primitive.list_name() {
+            Some("gr_rect" | "fp_rect") => {
+                for child in &primitive.children()[1..] {
+                    if !matches!(
+                        child.list_name(),
+                        Some(
+                            "start"
+                                | "end"
+                                | "layer"
+                                | "stroke"
+                                | "width"
+                                | "fill"
+                                | "uuid"
+                                | "tstamp"
+                                | "locked"
+                        )
+                    ) && child.as_atom() != Some("locked")
+                    {
+                        return Err(KiCadImportError::UnsupportedRectangleAttribute {
+                            field: field.into(),
+                            attribute: child
+                                .list_name()
+                                .or_else(|| child.as_atom())
+                                .unwrap_or("<unnamed>")
+                                .into(),
+                        });
+                    }
+                }
+                for name in ["start", "end"] {
+                    let mut fields = primitive.named_children(name);
+                    if !fields
+                        .next()
+                        .is_some_and(|point| point.children().len() == 3)
+                        || fields.next().is_some()
+                    {
+                        return Err(KiCadImportError::Parse(format!(
+                            "{field}: rectangle requires one two-coordinate {name}"
+                        )));
+                    }
+                }
+                let start = self.point_child(primitive, "start", &format!("{field}.start"))?;
+                let end = self.point_child(primitive, "end", &format!("{field}.end"))?;
+                match (start.x.predicate_eq(&end.x), start.y.predicate_eq(&end.y)) {
+                    (Some(true), _) | (_, Some(true)) => {
+                        return Err(KiCadImportError::DegenerateBoardRectangle(field.into()));
+                    }
+                    (Some(false), Some(false)) => {}
+                    _ => {
+                        return Err(KiCadImportError::IndeterminateGeometry(format!(
+                            "{field}.rectangle"
+                        )));
+                    }
+                }
+                let vertices = crate::kicad::rectangle_vertices(start, end).map(transform);
+                contours.push(BoardContour::polygon(vertices.into()).map_err(|_| {
+                    KiCadImportError::IndeterminateGeometry(format!("{field}.rectangle"))
+                })?);
+            }
             Some("gr_line" | "fp_line") => {
                 let start =
                     transform(self.point_child(primitive, "start", &format!("{field}.start"))?);

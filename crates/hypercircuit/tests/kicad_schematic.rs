@@ -1,3 +1,5 @@
+//! Exercise KiCad schematic presentation, connectivity and sheet identity against an authored circuit.
+
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -13,6 +15,16 @@ use hypercircuit::{
     SchematicWire, SchematicWireId, TransientPolicy,
 };
 
+/// Scope KiCad's temporary IPC directory and user settings to the current test.
+fn kicad_cli(directory: &std::path::Path) -> Command {
+    let mut command = Command::new("kicad-cli");
+    command
+        .env("TMPDIR", directory)
+        .env("XDG_CONFIG_HOME", directory.join("config"));
+    command
+}
+
+/// Make a required pin with the electrical role used by the fixture model.
 fn pin(name: &str, kind: PinElectricalKind) -> DevicePin {
     DevicePin {
         pin: PinRef::new(name).unwrap(),
@@ -21,6 +33,7 @@ fn pin(name: &str, kind: PinElectricalKind) -> DevicePin {
     }
 }
 
+/// Attach named model pins to existing nets in the source circuit.
 fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -38,6 +51,7 @@ fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstan
     }
 }
 
+/// Make a grounded three-net divider with two public ports and reusable resistor instances.
 fn divider() -> Circuit {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("VCC").unwrap();
@@ -106,6 +120,7 @@ fn divider() -> Circuit {
     ))
 }
 
+/// Place the two resistors on linked sheets and validate both sides of their shared OUT net.
 fn hierarchical_divider() -> (Circuit, SchematicLayout) {
     let circuit = divider();
     let generated = circuit
@@ -203,6 +218,7 @@ fn hierarchical_divider() -> (Circuit, SchematicLayout) {
     (circuit, layout)
 }
 
+/// Round-trip two units of one symbol definition and their complete graphic data, then render the drawing.
 #[test]
 fn reusable_multipart_library_and_exact_graphics_round_trip_once() {
     let circuit = divider();
@@ -274,6 +290,12 @@ fn reusable_multipart_library_and_exact_graphics_round_trip_once() {
             size: Real::from(2),
             quarter_turns: 0,
         },
+        SchematicGraphic::Text {
+            position: SchematicPoint::new(Real::from(3), Real::from(3)),
+            text: "(".into(),
+            size: Real::one(),
+            quarter_turns: 0,
+        },
     ];
     definition.units = vec![unit_a, unit_b];
     let layout = SchematicLayout {
@@ -306,17 +328,14 @@ fn reusable_multipart_library_and_exact_graphics_round_trip_once() {
     assert!(svg.contains("<path"));
     assert!(svg.contains(">B</text>"));
 
-    if Command::new("kicad-cli").arg("version").output().is_ok() {
-        let directory = std::env::temp_dir().join(format!(
-            "hypercircuit-kicad-multipart-{}",
-            std::process::id()
-        ));
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
+    if kicad_cli(directory).arg("version").output().is_ok() {
         let output = directory.join("svg");
         std::fs::create_dir_all(&output).unwrap();
         let schematic = directory.join("multipart.kicad_sch");
         std::fs::write(&schematic, exported.schematic).unwrap();
-        let result = Command::new("kicad-cli")
-            .env("XDG_CONFIG_HOME", directory.join("config"))
+        let result = kicad_cli(directory)
             .args(["sch", "export", "svg", "--exclude-drawing-sheet"])
             .arg("--output")
             .arg(&output)
@@ -331,6 +350,7 @@ fn reusable_multipart_library_and_exact_graphics_round_trip_once() {
     }
 }
 
+/// Check recovered symbols, ports and drawing counts, including the receipt for regenerated wire identities.
 #[test]
 fn native_schematic_round_trip_reconstructs_presentation_against_circuit_truth() {
     let circuit = divider();
@@ -362,6 +382,7 @@ fn native_schematic_round_trip_reconstructs_presentation_against_circuit_truth()
     );
 }
 
+/// Split a two-bend ground wire into three native segments and recover one validated ground connection.
 #[test]
 fn bent_wires_split_into_native_segments_and_rejoin_as_valid_connectivity() {
     let circuit = divider();
@@ -407,6 +428,7 @@ fn bent_wires_split_into_native_segments_and_rejoin_as_valid_connectivity() {
     );
 }
 
+/// Edit a native symbol position and recover the exact decimal ratios on the same circuit instance.
 #[test]
 fn native_symbol_position_edits_reimport_without_changing_circuit_topology() {
     let circuit = divider();
@@ -457,6 +479,7 @@ fn native_symbol_position_edits_reimport_without_changing_circuit_topology() {
     assert_eq!(imported.layout.symbols[0].instance, symbol.instance);
 }
 
+/// Check the friendly-label projection receipt and the single-file rejection of sheet hierarchy.
 #[test]
 fn label_projection_and_hierarchy_boundary_are_typed() {
     let circuit = divider();
@@ -497,9 +520,12 @@ fn label_projection_and_hierarchy_boundary_are_typed() {
     );
 }
 
+/// When KiCad CLI is available, render five increasingly complete schematics and check for SVG output.
 #[test]
 fn installed_kicad_cli_can_render_the_generated_native_file() {
-    let available = Command::new("kicad-cli").arg("version").output();
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
+    let available = kicad_cli(directory).arg("version").output();
     if available.is_err() {
         return;
     }
@@ -508,8 +534,6 @@ fn installed_kicad_cli_can_render_the_generated_native_file() {
         .auto_schematic(SchematicAutoLayoutPolicy::default())
         .unwrap()
         .layout;
-    let directory =
-        std::env::temp_dir().join(format!("hypercircuit-kicad-sch-{}", std::process::id()));
     let output = directory.join("svg");
     std::fs::create_dir_all(&output).unwrap();
     let stages = [
@@ -549,8 +573,7 @@ fn installed_kicad_cli_can_render_the_generated_native_file() {
             .unwrap();
         let schematic = directory.join(format!("{stage}.kicad_sch"));
         std::fs::write(&schematic, exported.schematic).unwrap();
-        let result = Command::new("kicad-cli")
-            .env("XDG_CONFIG_HOME", directory.join("config"))
+        let result = kicad_cli(directory)
             .args(["sch", "export", "svg", "--exclude-drawing-sheet"])
             .arg("--output")
             .arg(&output)
@@ -571,15 +594,11 @@ fn installed_kicad_cli_can_render_the_generated_native_file() {
             .extension()
             .is_some_and(|ext| ext == "svg")
     }));
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
+/// Check the two-sheet book against circuit truth and, when available, render both sheets with KiCad CLI.
 #[test]
 fn installed_kicad_cli_can_follow_the_generated_native_hierarchy() {
-    let available = Command::new("kicad-cli").arg("version").output();
-    if available.is_err() {
-        return;
-    }
     let (circuit, layout) = hierarchical_divider();
     let exported = layout
         .export_kicad_schematic_book(
@@ -638,15 +657,18 @@ fn installed_kicad_cli_can_follow_the_generated_native_hierarchy() {
         ]
     );
 
-    let directory =
-        std::env::temp_dir().join(format!("hypercircuit-kicad-book-{}", std::process::id()));
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
+    let available = kicad_cli(directory).arg("version").output();
+    if available.is_err() {
+        return;
+    }
     let output = directory.join("svg");
     std::fs::create_dir_all(&output).unwrap();
     for file in &exported.files {
         std::fs::write(directory.join(&file.projection.filename), &file.schematic).unwrap();
     }
-    let result = Command::new("kicad-cli")
-        .env("XDG_CONFIG_HOME", directory.join("config"))
+    let result = kicad_cli(directory)
         .args(["sch", "export", "svg", "--exclude-drawing-sheet"])
         .arg("--output")
         .arg(&output)
@@ -667,9 +689,9 @@ fn installed_kicad_cli_can_follow_the_generated_native_hierarchy() {
             .count(),
         2
     );
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
+/// Recover a three-sheet hierarchy, its projected port name and typed failure for a missing leaf file.
 #[test]
 fn nested_book_round_trip_restores_link_identity_and_reports_missing_files() {
     let (circuit, mut layout) = hierarchical_divider();
@@ -756,6 +778,7 @@ fn nested_book_round_trip_restores_link_identity_and_reports_missing_files() {
     );
 }
 
+/// Reject a board passed to schematic import and an out-of-range export precision.
 #[test]
 fn non_schematic_roots_are_rejected_without_mutating_circuit_truth() {
     let circuit = divider();

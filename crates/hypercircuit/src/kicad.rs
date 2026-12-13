@@ -9,6 +9,7 @@ use crate::predicate::RealPredicateExt as _;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Write};
 
+use hyperlattice::Point2;
 use hyperpath::{ArcDirection, ExplicitArcSweepClass, ExplicitCircularArc, TraceLayer};
 use hyperreal::Real;
 
@@ -17,6 +18,13 @@ use crate::{
     LandPatternGraphicPrimitive, LandPatternPad, LayerRole, NetId, PadShape, PcbLayout, Plating,
     StackupLayerKind,
 };
+
+/// Walk the four corners of a local, axis-aligned KiCad rectangle from its authored start.
+pub(crate) fn rectangle_vertices(start: Point2, end: Point2) -> [Point2; 4] {
+    let second = Point2::new(end.x.clone(), start.y.clone());
+    let fourth = Point2::new(start.x.clone(), end.y.clone());
+    [start, second, end, fourth]
+}
 
 /// Finite-decimal output policy for KiCad interchange.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

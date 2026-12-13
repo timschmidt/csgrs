@@ -936,12 +936,7 @@ impl LibraryImporter {
                     self.point_child(node, "start", &format!("footprint.graphics[{index}]"))?;
                 let end = self.point_child(node, "end", &format!("footprint.graphics[{index}]"))?;
                 LandPatternGraphicPrimitive::Polygon {
-                    vertices: vec![
-                        start.clone(),
-                        Point2::new(end.x.clone(), start.y.clone()),
-                        end.clone(),
-                        Point2::new(start.x, end.y),
-                    ],
+                    vertices: crate::kicad::rectangle_vertices(start, end).into(),
                     filled: node
                         .named_child("fill")
                         .and_then(|fill| fill.atom_at(1))

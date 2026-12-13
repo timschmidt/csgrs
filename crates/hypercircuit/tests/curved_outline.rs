@@ -482,3 +482,102 @@ fn lceda_curved_contour_chords_are_explicitly_audited() {
             if contour == "board.cutout[0]"
     )));
 }
+
+/// Import a rectangular board with a known straight route and optional extra board items.
+fn rectangular_board(extra: &str) -> Result<KiCadImportReport, hypercircuit::KiCadImportError> {
+    // Minimized from hyperdrc's rule-export.kicad_pcb, retaining its outline and routed net.
+    let body = r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+        (net 1 "probe") (segment (start 10 10) (end 20 10) (width 0.1) (layer "F.Cu") (net 1))
+        (gr_rect (start 0 0) (end 30 20) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts"))"#;
+    import_board(&format!("{body}{extra})"))
+}
+
+/// Read board coordinates exactly, supplying the conductor thickness absent from KiCad.
+fn import_board(board: &str) -> Result<KiCadImportReport, hypercircuit::KiCadImportError> {
+    KiCadImportReport::from_str(
+        board,
+        KiCadImportOptions::new(
+            CircuitId::new("rect-import").unwrap(),
+            BoardId::new("rect-import").unwrap(),
+            Real::one(),
+        ),
+    )
+}
+
+/// Check every directed edge including closure, allowing the starting corner to rotate.
+fn assert_corner_cycle(contour: &BoardContour, expected: [Point2; 4]) {
+    assert!(contour.is_valid());
+    let corners = contour.linear_vertices().unwrap();
+    assert_eq!(corners.len(), expected.len());
+    let start = corners
+        .iter()
+        .position(|point| point == &expected[0])
+        .unwrap();
+    for (index, point) in expected.iter().enumerate() {
+        assert_eq!(&corners[(start + index) % corners.len()], point);
+    }
+}
+
+/// Retain a native rectangular perimeter through route-width editing and KiCad replay.
+#[test]
+fn rectangular_outline_survives_edit_and_export() {
+    let mut imported = rectangular_board("").unwrap();
+    let corners = [p(0, 0), p(30, 0), p(30, 20), p(0, 20)];
+    assert_corner_cycle(&imported.layout.outline.exterior, corners.clone());
+    assert!(imported.layout.outline.cutouts.is_empty());
+    assert_eq!(imported.layout.routes.len(), 1);
+    let width = (Real::one() / Real::from(4)).unwrap();
+    imported.layout.routes[0].width = width.clone();
+    let export = imported
+        .layout
+        .export_kicad(&imported.circuit, KiCadExportOptions::default())
+        .unwrap();
+    let replay = import_board(&export.board).unwrap();
+    assert_corner_cycle(&replay.layout.outline.exterior, corners);
+    assert!(replay.layout.outline.cutouts.is_empty());
+    assert_eq!(replay.layout.routes, imported.layout.routes);
+}
+
+/// Expand each footprint rectangle in local coordinates before its back-side placement.
+#[test]
+fn rear_footprint_rectangle_becomes_a_placed_cutout() {
+    let imported = rectangular_board(
+        r#"(footprint "hole" (layer "B.Cu") (at 12 12 90)
+        (property "Reference" "H1")
+        (fp_rect (start 1 1) (end 3 2) (layer "Edge.Cuts")))"#,
+    )
+    .unwrap();
+    assert_corner_cycle(
+        &imported.layout.outline.exterior,
+        [p(0, 0), p(30, 0), p(30, 20), p(0, 20)],
+    );
+    assert_eq!(imported.layout.outline.cutouts.len(), 1);
+    assert_corner_cycle(
+        &imported.layout.outline.cutouts[0],
+        [p(11, 11), p(11, 9), p(10, 9), p(10, 11)],
+    );
+}
+
+/// A valid perimeter cannot hide a collapsed or unrecognized rectangular hole.
+#[test]
+fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
+    use hypercircuit::KiCadImportError;
+    assert!(matches!(
+        rectangular_board(r#"(gr_rect (start 1 1) (end 1 2) (layer "Edge.Cuts"))"#),
+        Err(KiCadImportError::DegenerateBoardRectangle(_))
+    ));
+    assert!(
+        matches!(rectangular_board(r#"(gr_rect (start 1 1) (end 2 2) (radius 1) (layer "Edge.Cuts"))"#), Err(KiCadImportError::UnsupportedRectangleAttribute { attribute, .. }) if attribute == "radius")
+    );
+    for fields in [
+        "(start 1 1) (end 2 2 3)",
+        "(start 1 1) (start 2 2) (end 3 3)",
+    ] {
+        let error =
+            rectangular_board(&format!("(gr_rect {fields} (layer \"Edge.Cuts\"))")).unwrap_err();
+        assert!(
+            matches!(error, hypercircuit::KiCadImportError::Parse(ref message) if message.contains("rectangle")),
+            "{error}"
+        );
+    }
+}
