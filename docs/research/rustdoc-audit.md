@@ -55089,7 +55089,70 @@ registered all eight integration tests and retained their descriptions.
 The inventory counted 813 of 3,180 tracked Rust sources without an exact
 ledger reference. Semantic review and configuration coverage remain open.
 
+## NURBS interpolation admission and B-spline workloads
+
+On `df1c2a842`, fitting a line under an already denied refinement returned a
+NURBS inside the active scope. The outer budget still reported the denial.
+The operation itself must preserve that failure under P6 and P20. Reproduced
+the failure in the integration target before changing the interpolation layer.
+
+- Reviewed all five constructors, their policy adapters, the eight-entry
+  uniform-system cache, the homogeneous collocation rows, both coordinate
+  solves and residual/error mapping in
+  `crates/hypercurve/src/nurbs_interpolation.rs`. A denial blocks entry,
+  uniform matrix replay and publication, and publication of a finished fit.
+  The uniform rational matrix depends on degree and point count. A fit
+  computes fresh right-hand sides and residual reports for its input points.
+  The matrix occupies quadratic storage. The cache capacity counts systems.
+- `crates/hypercurve/tests/hypercurve_nurbs_interpolation.rs` exercises the
+  five public constructors under both policies, including a warmed uniform
+  matrix and a fresh zero-work retry. The module test cancels between
+  producing a candidate line and returning it. The discontinuous linear
+  fixture gives independent limits (2, 0) and (0, 3) at parameter one.
+  Collocation selects the right limit. Unsided point evaluation reports a
+  boundary blocker and explicit one-sided replay recovers each limit.
+- Reviewed the complete workload in `crates/hypercurve/benches/bspline.rs`
+  and the published invocation in `crates/hypercurve/PERFORMANCE.md`.
+  The old four-control run reported zero for both checksums over two
+  identical iterations. Its warm midpoint checksum used only the binary64
+  x coordinate and accepted a missing projection as zero. The revised run
+  counts each expected native span and compares both exact coordinates
+  against independently evaluated homogeneous de Boor controls. The
+  symbolic interpolation workload checks the certainty of every timed fit.
+  The two previously identical cold cubic measurements now exercise the
+  borrowed unified fragments and the owned native subcurve vector.
+  Previously reported timings apply to their original workloads.
+- Reviewed all fixtures and callback boundaries in
+  `crates/hypercurve/benches/dispatch_trace.rs`. The trace resets before each
+  callback and requires a successful result and a nonempty dispatch or rational
+  temporary count. The spline fixture fits a quadratic through three integer
+  points. The star contours import the actual finite binary64 vertices and
+  the triangulation feature adds a polygon with a hole.
+
+The two interpolation library tests passed, including cancellation during the
+fit. All nine public integration tests passed with default features and with
+`svg,dispatch-trace`. All 25 debug-profile B-spline workload rows completed.
+Separate two-iteration checks used 4, 5, 6, 7, 8, 255, 256 and 1,024
+controls, covering both span-interior and exactly-on-knot midpoints.
+The tracing harness completed all 12 workloads with triangulation enabled.
+The quick integration atlas reached its time ceiling at 64 points on the
+integer and rational placements and 32 on the irrational placement. Larger
+points were skipped by the harness.
+
+Private Hypercurve HTML and JSON built with warnings denied. The interpolation
+source had prose on all 46 named authored items emitted by the library build.
+One derived clone method lacked directly attached prose. The private target
+inventories had prose on all 11 named B-spline benchmark items, seven dispatch
+trace items and four interpolation harness items in their respective source
+files. Expansion separately registered the nine integration tests. Workspace
+formatting and focused Clippy passed. Of 3,180 tracked Rust sources, 810
+still lack an exact ledger reference. The semantic audit remains open.
+
 ## Next work
+
+Follow the dense Bareiss elimination and Cramer fallback through mid-solve
+cancellation and allocation failure. The interpolation boundary now rejects
+a denied result. Its entry and exit checks do not measure work inside the solver.
 
 Check preview cache isolation across endpoint reads and continue the specialized
 chord predicate review. Follow resource propagation during selected-circle

@@ -255,3 +255,87 @@ proptest! {
         prop_assert_eq!(interpolation.weights(), &[r(1), r(1), r(1), r(1)]);
     }
 }
+
+/// Every interpolation entry point must expose a prior work denial on the operation
+/// itself, including a uniform fit whose collocation matrix is already retained.
+#[test]
+fn interpolation_checks_denied_work_and_allows_exact_retry() {
+    use hypercurve::{CurveFamily2, CurveOperation2, ExactCurveError, UncertaintyReason};
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let points = || vec![p(0, 0), p(2, 0)];
+    let fits = || {
+        [
+            NurbsCurve2::interpolate_uniform(1, points()),
+            NurbsCurve2::interpolate_global(1, points(), vec![r(0), r(1)]),
+            NurbsCurve2::interpolate_chord_length(1, points()),
+            NurbsCurve2::interpolate_centripetal(1, points()),
+            NurbsCurve2::interpolate_with_parameters_and_knots(
+                1,
+                points(),
+                vec![r(0), r(1)],
+                vec![r(1); 2],
+                vec![r(0), r(0), r(1), r(1)],
+            ),
+        ]
+    };
+    NurbsCurve2::interpolate_uniform(1, points()).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for fit in hypercurve::evaluate_under(policy, fits)
+                .certified()
+                .unwrap()
+            {
+                assert!(
+                    matches!(fit, Err(ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::BudgetExhausted
+                    && b.operation() == CurveOperation2::Interpolation
+                    && b.family() == Some(CurveFamily2::Nurbs)),
+                    "{fit:?}"
+                );
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        for fit in with_budget(WorkBudget::ZERO, || {
+            hypercurve::evaluate_under(policy, fits)
+        })
+        .result
+        .unwrap()
+        .certified()
+        .unwrap()
+        {
+            assert_eq!(fit.unwrap().point_at(&q(1, 2)).unwrap(), p(1, 0));
+        }
+    }
+}
+
+/// Collocation at a full interior knot selects the right span. The independent
+/// left and right lines have different limits there, requiring an explicit side.
+#[test]
+fn explicit_interpolation_selects_the_right_row_at_a_jump() {
+    use hypercurve::{CurveParameterSide2, ExactCurveError, UncertaintyReason};
+    let curve = NurbsCurve2::interpolate_with_parameters_and_knots(
+        1,
+        vec![p(0, 0), p(1, 0), p(0, 3), p(2, 3)],
+        vec![r(0), q(1, 2), r(1), r(2)],
+        vec![r(1); 4],
+        vec![r(0), r(0), r(1), r(1), r(2), r(2)],
+    )
+    .unwrap();
+    assert_eq!(
+        curve
+            .point_at_side(&r(1), CurveParameterSide2::Left)
+            .unwrap(),
+        p(2, 0)
+    );
+    assert_eq!(
+        curve
+            .point_at_side(&r(1), CurveParameterSide2::Right)
+            .unwrap(),
+        p(0, 3)
+    );
+    assert!(
+        matches!(curve.point_at(&r(1)), Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::Boundary)
+    );
+    assert_eq!(curve.point_at(&q(3, 2)).unwrap(), p(1, 3));
+}

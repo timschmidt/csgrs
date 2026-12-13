@@ -1,8 +1,11 @@
-//! Exact global interpolation for planar NURBS curves.
+//! Global collocation of planar points by a nonperiodic NURBS with fixed control weights.
+//! The dense weighted basis matrix has one row per parameter and one column per
+//! control. The two coordinate solves share elimination and replay their residuals.
+//! Uniform fits can reuse the rational matrix across data sets. For n points, its
+//! storage alone is quadratic in n. The solver work budget covers charged operations
+//! and cancellation and does not bound the size of this matrix or its scalar expressions.
 
-use hypersolve::{
-    BareissError, PredicateCertainty, PredicatePolicy, solve_dense_linear_system_bareiss_multi_rhs,
-};
+use hypersolve::{BareissError, PredicateCertainty, solve_dense_linear_system_bareiss_multi_rhs};
 use std::cmp::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -12,24 +15,38 @@ use crate::{
     ExactCurveResult, NurbsCurve2, Point2, Real, UncertaintyReason,
 };
 
+/// Binary precision exponent supplied to the dense pivot and residual predicates.
 const INTERPOLATION_SOLVE_PRECISION: i32 = -128;
+/// FIFO capacity in systems, independent of the number of coefficients per system.
 const MAX_RETAINED_UNIFORM_INTERPOLATION_SYSTEMS: usize = 8;
 
+/// Process-wide cache of unit-weight systems on uniform rational parameters. Coordinates
+/// appear only in the right-hand sides and therefore do not participate in this key.
 static UNIFORM_INTERPOLATION_SYSTEMS: OnceLock<Mutex<Vec<Arc<InterpolationSystem>>>> =
     OnceLock::new();
 
+/// Choose the positive increment between successive interpolation parameters.
 #[derive(Clone, Copy)]
 enum DistanceParameterization {
+    /// Use the Euclidean distance between adjacent data points.
     ChordLength,
+    /// Use the square root of that distance.
     Centripetal,
 }
 
+/// Immutable collocation data for one degree and number of uniformly spaced parameters.
 struct InterpolationSystem {
+    /// Spline degree used for the averaged knots and basis recurrence.
     degree: usize,
+    /// Number of data points, basis functions and equations.
     point_count: usize,
+    /// Unit weights of the uniform polynomial fit.
     control_weights: Arc<[Real]>,
+    /// Clamped knot vector averaged from the uniform parameters on [0, 1].
     knots: Arc<[Real]>,
+    /// Weighted basis evaluations, indexed first by sample then by control.
     coefficient_matrix: Arc<[Vec<Real>]>,
+    /// Nonzero row sums multiplying the corresponding affine data coordinates.
     denominators: Arc<[Real]>,
 }
 
@@ -38,8 +55,14 @@ impl NurbsCurve2 {
     ///
     /// A clamped knot vector is derived by the standard averaging construction.
     /// Unit control weights produce a polynomial B-spline represented by the
-    /// top-level NURBS carrier. The outcome covers every parameter, solve, and
-    /// replay decision under the selected policy.
+    /// NURBS carrier. Supply more points than the positive degree and one strictly
+    /// increasing parameter per point. A singular system or undecidable residual
+    /// fails the fit. An enclosing [`crate::evaluate_under`] reports terminal use.
+    ///
+    /// All interpolation constructors assemble or reuse a dense square matrix
+    /// with one row per sample. Its entries alone require quadratic storage.
+    /// An active solver work denial or cancellation returns an interpolation
+    /// blocker with reason [`UncertaintyReason::BudgetExhausted`].
     pub fn interpolate_global(
         degree: usize,
         data_points: Vec<Point2>,
@@ -61,7 +84,7 @@ impl NurbsCurve2 {
         parameters: Vec<Real>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_interpolation(policy, |attempt| {
             let knots = averaged_interpolation_knots(degree, &data_points, &parameters, attempt)?;
             interpolate_with_inputs(
                 degree,
@@ -76,8 +99,10 @@ impl NurbsCurve2 {
 
     /// Globally interpolates exact points at uniformly spaced exact parameters.
     ///
-    /// The outcome records any terminal decision consumed by solving or
-    /// replaying the complete exact interpolation.
+    /// Uses unit weights and parameters from zero to one inclusive. Fits of the
+    /// same degree and size can share a rational collocation matrix. Each fit
+    /// solves and replays its own coordinates under the active predicate policy.
+    /// Degree, storage and work constraints follow [`Self::interpolate_global`].
     pub fn interpolate_uniform(
         degree: usize,
         data_points: Vec<Point2>,
@@ -96,7 +121,7 @@ impl NurbsCurve2 {
         data_points: Vec<Point2>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_interpolation(policy, |attempt| {
             let system = uniform_interpolation_system(degree, &data_points, attempt)?;
             interpolate_with_precomputed_system(
                 degree,
@@ -111,6 +136,8 @@ impl NurbsCurve2 {
     }
 
     /// Globally interpolates using exact Euclidean chord-length parameters.
+    /// Adjacent points must be provably separated. Normalize cumulative chord
+    /// lengths to [0, 1], then use the fit described by [`Self::interpolate_global`].
     pub fn interpolate_chord_length(
         degree: usize,
         data_points: Vec<Point2>,
@@ -129,7 +156,7 @@ impl NurbsCurve2 {
         data_points: Vec<Point2>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_interpolation(policy, |attempt| {
             interpolate_distance_parameterized(
                 degree,
                 data_points,
@@ -140,6 +167,9 @@ impl NurbsCurve2 {
     }
 
     /// Globally interpolates using exact centripetal parameters.
+    /// Normalize cumulative square roots of successive Euclidean chord lengths
+    /// to [0, 1] and fit as in [`Self::interpolate_global`]. A zero increment is
+    /// invalid and an undecidable sign blocks the fit.
     pub fn interpolate_centripetal(
         degree: usize,
         data_points: Vec<Point2>,
@@ -158,7 +188,7 @@ impl NurbsCurve2 {
         data_points: Vec<Point2>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_interpolation(policy, |attempt| {
             interpolate_distance_parameterized(
                 degree,
                 data_points,
@@ -173,9 +203,18 @@ impl NurbsCurve2 {
     /// The fixed control weights make this a linear homogeneous interpolation
     /// problem. Every solved coordinate is replayed against the coefficient
     /// matrix by `hypersolve`. Those rows are the exact homogenized authored
-    /// point constraints; together with certified nonzero row denominators,
-    /// their residual reports are the authoritative interpolation proof. The
-    /// outcome records any selected terminal consumed along that complete path.
+    /// point constraints. The row denominators must be nonzero and each residual
+    /// must be accepted under the active policy. Terminal decisions qualify the
+    /// enclosing observation. Storage and work constraints follow
+    /// [`Self::interpolate_global`].
+    ///
+    /// Supply one parameter and weight per point, more points than the positive
+    /// degree, and a nondecreasing knot vector of length points + degree + 1.
+    /// The first and last parameters must match the active knot-domain endpoints.
+    /// Rows use the right-hand span at interior knots and the final span at
+    /// the upper endpoint. At a discontinuity, replay the authored sample with
+    /// [`Self::point_at_side`] and [`crate::CurveParameterSide2::Right`].
+    /// Unsided evaluation there requires equal limits.
     pub fn interpolate_with_parameters_and_knots(
         degree: usize,
         data_points: Vec<Point2>,
@@ -203,7 +242,7 @@ impl NurbsCurve2 {
         knots: Vec<Real>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_interpolation(policy, |attempt| {
             interpolate_with_inputs(
                 degree,
                 data_points,
@@ -216,6 +255,29 @@ impl NurbsCurve2 {
     }
 }
 
+/// Attribute an active solver denial to interpolation, including cancellation detected
+/// while waiting to reuse or publish a uniform system.
+fn check_interpolation_work() -> ExactCurveResult<()> {
+    ExactCurveError::decided_for(
+        CurveOperation2::Interpolation,
+        CurveFamily2::Nurbs,
+        crate::policy::decided_after_work(()),
+    )
+}
+
+/// Observe the whole fit under its caller’s policy. A denied solve cannot publish a
+/// curve or be reported as an ordinary geometric or pivot failure.
+fn resolve_interpolation(
+    policy: &CurveContext,
+    evaluate: impl FnOnce(&CurveContext) -> ExactCurveResult<NurbsCurve2>,
+) -> ExactCurveResult<CurveOutcome<NurbsCurve2>> {
+    check_interpolation_work()?;
+    let result = resolve_certified_operation(policy, evaluate);
+    check_interpolation_work()?;
+    result
+}
+
+/// Validate the authored chart, assemble its weighted basis rows, and solve both coordinates.
 fn interpolate_with_inputs(
     degree: usize,
     data_points: Vec<Point2>,
@@ -252,6 +314,7 @@ fn interpolate_with_inputs(
     )
 }
 
+/// Materialize one dense row per sample in its authored parameter order.
 fn build_interpolation_coefficient_matrix(
     degree: usize,
     point_count: usize,
@@ -275,6 +338,7 @@ fn build_interpolation_coefficient_matrix(
         .collect()
 }
 
+/// Sum each homogeneous weight row and require a nonzero denominator at the sample.
 fn interpolation_denominators(
     coefficient_matrix: &[Vec<Real>],
     policy: &CurveContext,
@@ -289,6 +353,8 @@ fn interpolation_denominators(
         .collect()
 }
 
+/// Scale the two right-hand sides by the row denominators. Use the replayed affine
+/// solutions as the control net and apply ordinary NURBS admission to the result.
 fn interpolate_with_precomputed_system(
     degree: usize,
     data_points: Vec<Point2>,
@@ -306,6 +372,7 @@ fn interpolate_with_precomputed_system(
         rhs_x.push(point.x() * denominator);
         rhs_y.push(point.y() * denominator);
     }
+    check_interpolation_work()?;
     let [x_solution, y_solution] =
         solve_interpolation_coordinates_bareiss(coefficient_matrix, &[rhs_x, rhs_y], policy)?;
     let control_points = x_solution
@@ -319,6 +386,8 @@ fn interpolate_with_precomputed_system(
     Ok(curve)
 }
 
+/// Reuse or build the uniformly spaced rational coefficient system. Build outside the
+/// mutex, then reuse a racing winner or evict the oldest of eight entries.
 fn uniform_interpolation_system(
     degree: usize,
     data_points: &[Point2],
@@ -332,6 +401,7 @@ fn uniform_interpolation_system(
         .iter()
         .find(|system| system.degree == degree && system.point_count == point_count)
     {
+        check_interpolation_work()?;
         return Ok(Arc::clone(system));
     }
 
@@ -367,6 +437,7 @@ fn uniform_interpolation_system(
     let mut systems = systems
         .lock()
         .expect("uniform interpolation system cache mutex poisoned");
+    check_interpolation_work()?;
     if let Some(retained) = systems
         .iter()
         .find(|retained| retained.degree == degree && retained.point_count == point_count)
@@ -380,6 +451,8 @@ fn uniform_interpolation_system(
     Ok(system)
 }
 
+/// Solve both columns with shared fraction-free elimination and its available fallback.
+/// Observe terminal use and reject any failed residual row before returning controls.
 fn solve_interpolation_coordinates_bareiss(
     coefficient_matrix: &[Vec<Real>],
     right_hand_sides: &[Vec<Real>; 2],
@@ -389,7 +462,7 @@ fn solve_interpolation_coordinates_bareiss(
         coefficient_matrix,
         right_hand_sides,
         INTERPOLATION_SOLVE_PRECISION,
-        interpolation_predicate_policy(policy),
+        policy.predicate_policy(),
     )
     .map_err(interpolation_solve_error)?;
     if evidence.certainty == PredicateCertainty::Approximate {
@@ -415,10 +488,7 @@ fn solve_interpolation_coordinates_bareiss(
         .expect("two right-hand sides were supplied"))
 }
 
-fn interpolation_predicate_policy(policy: &CurveContext) -> PredicatePolicy {
-    policy.predicate_policy()
-}
-
+/// Construct a unit-weight fit with averaged knots at the normalized distance parameters.
 fn interpolate_distance_parameterized(
     degree: usize,
     data_points: Vec<Point2>,
@@ -437,6 +507,8 @@ fn interpolate_distance_parameterized(
     )
 }
 
+/// Accumulate strictly positive chord or square-root-chord increments and normalize
+/// by their sum. The first and last samples have parameters zero and one.
 fn distance_interpolation_parameters(
     data_points: &[Point2],
     parameterization: DistanceParameterization,
@@ -490,6 +562,7 @@ fn distance_interpolation_parameters(
     Ok(parameters)
 }
 
+/// Require a signed nonzero row sum. Distinguish a zero denominator from an unresolved sign.
 fn certify_interpolation_denominator(
     denominator: &Real,
     policy: &CurveContext,
@@ -505,6 +578,8 @@ fn certify_interpolation_denominator(
     }
 }
 
+/// Clamp both ends degree + 1 times. Each internal knot is the mean of degree
+/// consecutive parameters, beginning with the second parameter.
 fn averaged_interpolation_knots(
     degree: usize,
     data_points: &[Point2],
@@ -537,6 +612,7 @@ fn averaged_interpolation_knots(
     Ok(knots)
 }
 
+/// Return the exact fractions i/(n−1) in increasing order for at least two samples.
 fn uniform_interpolation_parameters(point_count: usize) -> ExactCurveResult<Vec<Real>> {
     if point_count < 2 {
         return Err(invalid_interpolation());
@@ -555,12 +631,15 @@ fn uniform_interpolation_parameters(point_count: usize) -> ExactCurveResult<Vec<
         .collect()
 }
 
+/// Embed a count exactly through the scalar’s unsigned 64-bit conversion.
 fn interpolation_usize_real(value: usize) -> ExactCurveResult<Real> {
     u64::try_from(value)
         .map(Real::from)
         .map_err(|_| invalid_interpolation())
 }
 
+/// Check dimensions, strict parameter order, nondecreasing knots and agreement
+/// of the first and last parameters with the active knot-domain endpoints.
 fn validate_interpolation_inputs(
     degree: usize,
     data_points: &[Point2],
@@ -596,6 +675,7 @@ fn validate_interpolation_inputs(
     }
 }
 
+/// Require at least two parameters and prove strict increase between neighbors.
 fn validate_parameters(parameters: &[Real], policy: &CurveContext) -> ExactCurveResult<()> {
     if parameters.len() < 2 {
         return Err(invalid_interpolation());
@@ -610,6 +690,8 @@ fn validate_parameters(parameters: &[Real], policy: &CurveContext) -> ExactCurve
     Ok(())
 }
 
+/// Evaluate the degree + 1 active basis functions by the triangular B-spline
+/// recurrence, multiply by the corresponding weights and pad other columns with zero.
 fn weighted_basis_row(
     degree: usize,
     control_count: usize,
@@ -650,6 +732,8 @@ fn weighted_basis_row(
     Ok(row)
 }
 
+/// Find the left-closed, right-open span containing the parameter. Assign the active
+/// upper endpoint to the final span so a clamped final sample uses its left limit.
 fn interpolation_span(
     degree: usize,
     control_count: usize,
@@ -676,6 +760,7 @@ fn interpolation_span(
     Err(invalid_interpolation())
 }
 
+/// Map dense solver failures to the interpolation operation, preserving pivot or division indices.
 fn interpolation_solve_error(error: BareissError) -> ExactCurveError {
     match error {
         BareissError::DimensionMismatch => invalid_interpolation(),
@@ -699,6 +784,7 @@ fn interpolation_solve_error(error: BareissError) -> ExactCurveError {
     }
 }
 
+/// Keep the construction cause or blocker reason and identify interpolation as the caller.
 fn remap_interpolation_error(error: ExactCurveError) -> ExactCurveError {
     match error {
         ExactCurveError::Invalid { cause, .. } => {
@@ -712,6 +798,7 @@ fn remap_interpolation_error(error: ExactCurveError) -> ExactCurveError {
     }
 }
 
+/// Report inconsistent input dimensions or invalid knot or parameter ordering.
 fn invalid_interpolation() -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Interpolation,
@@ -720,18 +807,43 @@ fn invalid_interpolation() -> ExactCurveError {
     )
 }
 
+/// Identify an unresolved interpolation predicate with its original uncertainty reason.
 fn blocked_interpolation(reason: UncertaintyReason) -> ExactCurveError {
     ExactCurveError::blocked(CurveOperation2::Interpolation, CurveFamily2::Nurbs, reason)
 }
 
+/// Uniform collocation reuse and exact replay against independent data.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Make an integer affine sample.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(x.into(), y.into())
     }
 
+    /// Cancellation arriving after the fit starts must outrank its computed curve.
+    #[test]
+    fn cancellation_before_interpolation_returns_prevents_success() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let line = NurbsCurve2::interpolate_uniform(1, vec![point(0, 0), point(1, 0)]).unwrap();
+        let cancellation = CancellationToken::new();
+        let report = with_cancellable_budget(WorkBudget::ZERO, &cancellation, || {
+            let result = resolve_interpolation(&CurveContext::STRICT, |_| {
+                cancellation.cancel();
+                Ok(line)
+            });
+            assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::Interpolation
+                    && b.family() == Some(CurveFamily2::Nurbs)
+                    && b.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+
+    /// Reuse a rational matrix for two distinct control solves and replay the second fit.
     #[test]
     fn uniform_system_cache_is_exact_and_independent_of_data_coordinates() {
         let first_points = vec![point(0, 0), point(1, 4), point(4, 3), point(6, 0)];

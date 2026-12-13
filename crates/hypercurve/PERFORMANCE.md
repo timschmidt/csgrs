@@ -4253,6 +4253,14 @@ HYPERCURVE_BENCH_ARRANGEMENT_CURVES=1024 \
   HYPERCURVE_BENCH_ARRANGEMENT_ITERATIONS=1 cargo bench --bench bezier_arrangement
 ```
 
+The current `bspline` harness checks one native fragment per nonempty span
+on the large cold run. Its warm midpoint timing includes an exact comparison
+of both coordinates against a de Boor reference prepared before timing.
+Earlier warm runs converted the x coordinate to binary64 for a checksum.
+The fixed-size cubic workload labeled `owned_native_subcurves` now
+materializes an owned vector of native curves. Its predecessor repeated
+the unified fragment query. Treat these as different timed workloads.
+
 At this checkpoint the all-family pathological cell remained an explicit next
 target. It prepared 84 candidate pairs in about 659 ms and blocked Boolean
 selection on a `RationalQuadraticBezier` `RealSign` classification, while its

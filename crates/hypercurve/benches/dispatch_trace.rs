@@ -1,3 +1,6 @@
+//! Collect per-operation dispatch traces for strict modeling fixtures. Each snapshot
+//! covers one callback. Geometry prepared before that callback is outside its trace.
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 #[cfg(feature = "triangulation")]
@@ -8,14 +11,17 @@ use hypercurve::{
     QuadraticBezier2, Real, Similarity2, StraightSkeletonStage2,
 };
 
+/// Embed a signed integer exactly in the fixture scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct an exact integer point for line, arc, spline or polygon operations.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Make a closed axis-aligned contour with four straight edges from opposite corners.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(p(xmin, ymin), r(0)),
@@ -26,6 +32,8 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .expect("trace rectangle is valid")
 }
 
+/// Alternate two radii at equally spaced binary64 angles. Import each finite coordinate
+/// exactly as that binary64 value and join the vertices with straight edges.
 fn star(vertex_count: usize, center: (f64, f64), radii: (f64, f64), rotation: f64) -> Contour2 {
     let vertices = (0..vertex_count)
         .map(|index| {
@@ -41,6 +49,9 @@ fn star(vertex_count: usize, center: (f64, f64), radii: (f64, f64), rotation: f6
     Contour2::from_bulge_vertices(&vertices).expect("trace star is valid")
 }
 
+/// Reset the counters, execute one fallible callback with recording enabled, and print
+/// the correlation, rational temporary counts and per-operation totals. Require a
+/// successful callback and at least one dispatch event or rational temporary.
 fn trace<T, E: std::fmt::Display>(name: &str, workload: impl FnOnce() -> Result<T, E>) {
     hyperreal::dispatch_trace::reset();
     let result = hyperreal::dispatch_trace::with_recording(workload)
@@ -64,6 +75,8 @@ fn trace<T, E: std::fmt::Display>(name: &str, workload: impl FnOnce() -> Result<
     }
 }
 
+/// Run the primitive, spline, skeleton and region fixtures under strict predicates.
+/// Include the finite polygon with a hole when triangulation is enabled.
 fn main() {
     let policy = PredicatePolicy::STRICT;
     let horizontal = LineSeg2::try_new(p(-4, 0), p(4, 0)).expect("line is valid");

@@ -1,34 +1,44 @@
+//! Exercise exact polynomial and rational spline construction, native span materialization,
+//! differential evaluation, knot edits, degree elevation and interpolation. The large
+//! cubic fixture also checks its midpoint against homogeneous de Boor evaluation.
+//! Set `HYPERCURVE_BENCH_NURBS_ONLY` to run just that fixture.
+
 #[path = "../tests/support/mod.rs"]
 mod support;
+use crate::support::IntoCertified;
 use std::hint::black_box;
 use std::time::Instant;
 
-use hypercurve::{
-    Curve2, CurveCertainty, CurveResult, NurbsCurve2, Point2, PolynomialSplineCurve2,
-    PredicatePolicy, Real,
-};
+use hypercurve::{Curve2, NurbsCurve2, Point2, PolynomialSplineCurve2, PredicatePolicy, Real};
 
+/// Embed an integer exactly in the benchmark’s scalar field.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an affine point in the integer fixture grid.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct an exact ratio with a nonzero fixture denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).expect("benchmark denominator is nonzero")
 }
 
-/// Counts the exact Bezier spans of a spline through the unified curve API.
-fn fragment_count(curve: impl Into<Curve2>, policy: &PredicatePolicy) -> usize {
+/// Materialize native fragments on a unified carrier and require the expected
+/// number of nonempty parameter intervals before reporting the count.
+fn fragment_count(curve: impl Into<Curve2>, policy: &PredicatePolicy, expected: usize) -> usize {
     let curve = curve.into();
-    crate::support::under(policy, || curve.native_bezier_fragments())
+    let count = crate::support::under(policy, || curve.native_bezier_fragments())
         .expect("benchmark spline decomposition remains exact")
-        .into_value()
-        .len()
+        .into_certified()
+        .len();
+    assert_eq!(count, expected);
+    count
 }
 
+/// Read the control count, defaulting to 256 and clamping to the cubic fixture’s index range.
 fn large_nurbs_control_count() -> usize {
     std::env::var("HYPERCURVE_BENCH_NURBS_CONTROLS")
         .ok()
@@ -37,6 +47,7 @@ fn large_nurbs_control_count() -> usize {
         .clamp(4, i32::MAX as usize)
 }
 
+/// Read the large workload repetition count, defaulting to 50 and enforcing at least one.
 fn large_nurbs_iterations() -> u32 {
     std::env::var("HYPERCURVE_BENCH_NURBS_ITERATIONS")
         .ok()
@@ -45,6 +56,8 @@ fn large_nurbs_iterations() -> u32 {
         .max(1)
 }
 
+/// Build an open clamped cubic with positive weights cycling from one to five,
+/// integer breaks and ordinates given by the wrapped index product modulo 31, shifted by −15.
 fn large_nurbs_inputs(control_count: usize) -> (Vec<Point2>, Vec<Real>, Vec<Real>) {
     let controls = (0..control_count)
         .map(|index| {
@@ -64,17 +77,54 @@ fn large_nurbs_inputs(control_count: usize) -> (Vec<Point2>, Vec<Real>, Vec<Real
     (controls, weights, knots)
 }
 
+/// Independently evaluate the midpoint of the clamped cubic fixture. Three de Boor
+/// steps combine the four active homogeneous controls before a single affine division.
+/// All knot differences used here straddle the selected nonempty unit span.
+fn large_nurbs_midpoint(
+    controls: &[Point2],
+    weights: &[Real],
+    knots: &[Real],
+    parameter: &Real,
+) -> Point2 {
+    let first = (controls.len() - 3) / 2;
+    let mut net: [[Real; 3]; 4] = std::array::from_fn(|j| {
+        let i = first + j;
+        [
+            controls[i].x() * &weights[i],
+            controls[i].y() * &weights[i],
+            weights[i].clone(),
+        ]
+    });
+    for step in 1..=3 {
+        for j in (step..=3).rev() {
+            let i = first + j;
+            let alpha = ((parameter - &knots[i]) / (&knots[i + 4 - step] - &knots[i])).unwrap();
+            net[j] = std::array::from_fn(|axis| {
+                &net[j - 1][axis] + &alpha * (&net[j][axis] - &net[j - 1][axis])
+            });
+        }
+    }
+    let [x, y, w] = &net[3];
+    Point2::new((x / w).unwrap(), (y / w).unwrap())
+}
+
+/// Time fresh construction plus native fragments and repeated midpoint queries on
+/// one prepared carrier. Check both exact coordinates on every timed evaluation.
 fn bench_large_nurbs() {
     let control_count = large_nurbs_control_count();
     let iterations = large_nurbs_iterations();
     let (controls, weights, knots) = large_nurbs_inputs(control_count);
 
     let started = Instant::now();
-    let mut cold_checksum = 0_usize;
+    let mut cold_checksum = 0_u64;
     for _ in 0..iterations {
         let curve =
             NurbsCurve2::try_new(3, controls.clone(), weights.clone(), knots.clone()).unwrap();
-        cold_checksum ^= black_box(fragment_count(curve, &PredicatePolicy::STRICT));
+        cold_checksum += black_box(fragment_count(
+            curve,
+            &PredicatePolicy::STRICT,
+            control_count - 3,
+        )) as u64;
     }
     let elapsed = started.elapsed();
     println!(
@@ -82,29 +132,29 @@ fn bench_large_nurbs() {
         elapsed / iterations
     );
 
-    let curve = NurbsCurve2::try_new(3, controls, weights, knots).unwrap();
     let domain_end = i32::try_from(control_count - 3).unwrap();
     let parameter = q(domain_end, 2);
-    crate::support::under(&PredicatePolicy::STRICT, || curve.point_at(&parameter))
-        .expect("large NURBS midpoint evaluates exactly");
+    let expected = large_nurbs_midpoint(&controls, &weights, &knots, &parameter);
+    let curve = NurbsCurve2::try_new(3, controls, weights, knots).unwrap();
+    assert_eq!(curve.point_at(&parameter).unwrap(), expected);
     let started = Instant::now();
-    let mut evaluation_checksum = 0_usize;
     for _ in 0..iterations {
-        let point = curve.point_at(&parameter).unwrap();
-        evaluation_checksum ^=
-            black_box(point.x().to_f64_lossy().unwrap_or_default().to_bits() as usize);
+        let point = black_box(curve.point_at(&parameter).unwrap());
+        assert_eq!(point, expected);
     }
     let elapsed = started.elapsed();
     println!(
-        "nurbs_large_cached_evaluation_{control_count}_controls: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={evaluation_checksum}",
+        "nurbs_large_cached_evaluation_{control_count}_controls: {iterations} iterations in {elapsed:?} ({:?}/iter), verified_points={iterations}",
         elapsed / iterations
     );
 }
 
-fn main() -> CurveResult<()> {
+/// Run the fixed cold and warm workloads followed by the configurable cubic, or
+/// run only the latter when the large-fixture selector is present.
+fn main() {
     if std::env::var_os("HYPERCURVE_BENCH_NURBS_ONLY").is_some() {
         bench_large_nurbs();
-        return Ok(());
+        return;
     }
 
     let policy = PredicatePolicy::STRICT;
@@ -117,7 +167,7 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("benchmark spline operation remains exact")
-        .into_value()
+        .into_certified()
     };
 
     let iterations = 20_000_u32;
@@ -125,7 +175,7 @@ fn main() -> CurveResult<()> {
     let mut checksum = 0_usize;
     for _ in 0..iterations {
         let curve = spline();
-        checksum ^= black_box(fragment_count(curve, &policy));
+        checksum += black_box(fragment_count(curve, &policy, 2));
     }
     let elapsed = started.elapsed();
     println!(
@@ -141,13 +191,15 @@ fn main() -> CurveResult<()> {
         )
     })
     .expect("benchmark polynomial spline is valid")
-    .into_value();
+    .into_certified();
+    fragment_count(cached_polynomial.clone(), &policy, 2);
     let started = Instant::now();
     let mut cached_polynomial_checksum = 0_usize;
     for _ in 0..iterations {
-        cached_polynomial_checksum ^= black_box(fragment_count(
+        cached_polynomial_checksum += black_box(fragment_count(
             cached_polynomial.clone(),
             &PredicatePolicy::STRICT,
+            2,
         ));
     }
     let elapsed = started.elapsed();
@@ -157,10 +209,14 @@ fn main() -> CurveResult<()> {
     );
 
     let promoted_polynomial = Curve2::from(cached_polynomial);
+    assert_eq!(
+        promoted_polynomial.native_bezier_fragments().unwrap().len(),
+        2
+    );
     let started = Instant::now();
     let mut promotion_checksum = 0_usize;
     for _ in 0..iterations {
-        promotion_checksum ^= black_box(
+        promotion_checksum += black_box(
             promoted_polynomial
                 .native_bezier_fragments()
                 .expect("polynomial promotion remains exact")
@@ -183,13 +239,13 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("benchmark spline operation remains exact")
-        .into_value()
+        .into_certified()
     };
     let started = Instant::now();
     let mut rational_checksum = 0_usize;
     for _ in 0..iterations {
         let curve = rational();
-        rational_checksum ^= black_box(fragment_count(curve, &policy));
+        rational_checksum += black_box(fragment_count(curve, &policy, 2));
     }
     let elapsed = started.elapsed();
     println!(
@@ -207,13 +263,13 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("benchmark spline operation remains exact")
-        .into_value()
+        .into_certified()
     };
     let started = Instant::now();
     let mut rational_cubic_checksum = 0_usize;
     for _ in 0..iterations {
         let curve = rational_cubic();
-        rational_cubic_checksum ^= black_box(fragment_count(curve, &policy));
+        rational_cubic_checksum += black_box(fragment_count(curve, &policy, 2));
     }
     let elapsed = started.elapsed();
     println!(
@@ -231,13 +287,13 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("benchmark spline operation remains exact")
-        .into_value()
+        .into_certified()
     };
     let started = Instant::now();
     let mut native_checksum = 0_usize;
     for _ in 0..iterations {
         let curve = equal_weight_rational_cubic();
-        native_checksum ^= black_box(fragment_count(curve, &policy));
+        native_checksum += black_box(fragment_count(curve, &policy, 2));
     }
     let elapsed = started.elapsed();
     println!(
@@ -249,11 +305,13 @@ fn main() -> CurveResult<()> {
     let mut general_native_checksum = 0_usize;
     for _ in 0..iterations {
         let curve = rational_cubic();
-        general_native_checksum ^= black_box(fragment_count(curve, &policy));
+        let owned = curve.native_subcurves().unwrap();
+        assert_eq!(owned.len(), 2);
+        general_native_checksum += black_box(owned.len());
     }
     let elapsed = started.elapsed();
     println!(
-        "nurbs_cubic_cold_construction_decomposition_and_promotion: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={general_native_checksum}",
+        "nurbs_cubic_cold_construction_and_owned_native_subcurves: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={general_native_checksum}",
         elapsed / iterations
     );
 
@@ -266,14 +324,15 @@ fn main() -> CurveResult<()> {
         )
     })
     .expect("benchmark NURBS is valid")
-    .into_value();
+    .into_certified();
+    assert_eq!(cached_nurbs.native_subcurves().unwrap().len(), 2);
     let started = Instant::now();
     let mut cached_checksum = 0_usize;
     for _ in 0..iterations {
         let native = cached_nurbs
             .native_subcurves()
             .expect("general rational cubic remains native");
-        cached_checksum ^= black_box(native.len());
+        cached_checksum += black_box(native.len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -356,8 +415,8 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("periodic benchmark NURBS is valid")
-        .into_value();
-        periodic_construction_checksum ^=
+        .into_certified();
+        periodic_construction_checksum +=
             black_box(curve.homogeneous_controls().len() + curve.knots().len());
     }
     let elapsed = started.elapsed();
@@ -370,7 +429,7 @@ fn main() -> CurveResult<()> {
         NurbsCurve2::try_new_periodic(2, periodic_controls, periodic_weights, periodic_knots)
     })
     .expect("periodic benchmark NURBS is valid")
-    .into_value();
+    .into_certified();
     let wrapped_parameter = r(4_000_000) + q(1, 2);
     crate::support::under(&PredicatePolicy::STRICT, || {
         periodic.point_at_wrapped(&wrapped_parameter)
@@ -403,7 +462,7 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("refinement benchmark NURBS is valid")
-        .into_value()
+        .into_certified()
     };
     let refinement_iterations = 2_000_u32;
     let cold_batch_inputs = (0..refinement_iterations)
@@ -412,10 +471,10 @@ fn main() -> CurveResult<()> {
     let started = Instant::now();
     let mut batch_refinement_checksum = 0_usize;
     for curve in &cold_batch_inputs {
-        batch_refinement_checksum ^= black_box(
+        batch_refinement_checksum += black_box(
             crate::support::under(&policy, || curve.insert_knots(vec![r(1), r(1)]))
                 .unwrap()
-                .into_value()
+                .into_certified()
                 .homogeneous_controls()
                 .len(),
         );
@@ -432,15 +491,15 @@ fn main() -> CurveResult<()> {
     let started = Instant::now();
     let mut sequential_refinement_checksum = 0_usize;
     for curve in &cold_sequential_inputs {
-        sequential_refinement_checksum ^= black_box(
+        sequential_refinement_checksum += black_box(
             crate::support::under(&policy, || {
                 crate::support::under(&policy, || curve.insert_knot(r(1)))
                     .unwrap()
-                    .into_value()
+                    .into_certified()
                     .insert_knot(r(1))
             })
             .unwrap()
-            .into_value()
+            .into_certified()
             .homogeneous_controls()
             .len(),
         );
@@ -459,12 +518,12 @@ fn main() -> CurveResult<()> {
     let started = Instant::now();
     let mut retained_refinement_checksum = 0_usize;
     for _ in 0..iterations {
-        retained_refinement_checksum ^= black_box(
+        retained_refinement_checksum += black_box(
             crate::support::under(&policy, || {
                 retained_refinement.insert_knots(vec![r(1), r(1)])
             })
             .unwrap()
-            .into_value()
+            .into_certified()
             .homogeneous_controls()
             .len(),
         );
@@ -481,7 +540,7 @@ fn main() -> CurveResult<()> {
             refinement_source().insert_knot(removal_knot.clone())
         })
         .expect("removal benchmark refinement remains exact")
-        .into_value()
+        .into_certified()
     };
     let removal_inputs = (0..refinement_iterations)
         .map(|_| removal_source())
@@ -489,10 +548,10 @@ fn main() -> CurveResult<()> {
     let started = Instant::now();
     let mut removal_checksum = 0_usize;
     for curve in &removal_inputs {
-        removal_checksum ^= black_box(
+        removal_checksum += black_box(
             crate::support::under(&policy, || curve.remove_knot(removal_knot.clone()))
                 .unwrap()
-                .into_value()
+                .into_certified()
                 .expect("inserted benchmark knot is removable")
                 .homogeneous_controls()
                 .len(),
@@ -509,17 +568,17 @@ fn main() -> CurveResult<()> {
         retained_removal.remove_knot(removal_knot.clone())
     })
     .unwrap()
-    .into_value()
+    .into_certified()
     .expect("inserted benchmark knot is removable");
     let started = Instant::now();
     let mut retained_removal_checksum = 0_usize;
     for _ in 0..iterations {
-        retained_removal_checksum ^= black_box(
+        retained_removal_checksum += black_box(
             crate::support::under(&policy, || {
                 retained_removal.remove_knot(removal_knot.clone())
             })
             .unwrap()
-            .into_value()
+            .into_certified()
             .expect("retained benchmark knot is removable")
             .homogeneous_controls()
             .len(),
@@ -541,7 +600,7 @@ fn main() -> CurveResult<()> {
             )
         })
         .expect("degree-elevation benchmark NURBS is valid")
-        .into_value()
+        .into_certified()
     };
     let elevated_curve_inputs = (0..1_000).map(|_| elevation_source()).collect::<Vec<_>>();
     let started = Instant::now();
@@ -549,8 +608,8 @@ fn main() -> CurveResult<()> {
     for curve in &elevated_curve_inputs {
         let elevated = crate::support::under(&policy, || curve.elevated_to_degree(6))
             .unwrap()
-            .into_value();
-        elevated_curve_checksum ^= black_box(
+            .into_certified();
+        elevated_curve_checksum += black_box(
             elevated.homogeneous_controls().len() + elevated.knots().len() + elevated.degree(),
         );
     }
@@ -569,8 +628,8 @@ fn main() -> CurveResult<()> {
         let elevated =
             crate::support::under(&policy, || retained_elevated_curve.elevated_to_degree(6))
                 .unwrap()
-                .into_value();
-        retained_elevated_curve_checksum ^= black_box(elevated.homogeneous_controls().len());
+                .into_certified();
+        retained_elevated_curve_checksum += black_box(elevated.homogeneous_controls().len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -587,8 +646,8 @@ fn main() -> CurveResult<()> {
     for points in interpolation_inputs {
         let curve = crate::support::under(&policy, || NurbsCurve2::interpolate_uniform(3, points))
             .unwrap()
-            .into_value();
-        interpolation_checksum ^= black_box(curve.homogeneous_controls().len());
+            .into_certified();
+        interpolation_checksum += black_box(curve.homogeneous_controls().len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -598,13 +657,11 @@ fn main() -> CurveResult<()> {
 
     let symbolic_interpolation_points = vec![p(0, 0), p(1, 0), p(3, 0), p(6, 0)];
     let symbolic_policy = PredicatePolicy::APPROXIMATE_512;
-    let symbolic_preflight = crate::support::under(&symbolic_policy, || {
+    crate::support::under(&symbolic_policy, || {
         NurbsCurve2::interpolate_centripetal(2, symbolic_interpolation_points.clone())
     })
-    .unwrap();
-    // The square-root centripetal knots are certified exactly; no
-    // approximation budget is consumed.
-    assert_eq!(symbolic_preflight.certainty, CurveCertainty::Certified);
+    .unwrap()
+    .into_certified();
     let symbolic_interpolation_count = 100_u32;
     let started = Instant::now();
     let mut symbolic_interpolation_checksum = 0_usize;
@@ -613,8 +670,8 @@ fn main() -> CurveResult<()> {
             NurbsCurve2::interpolate_centripetal(2, symbolic_interpolation_points.clone())
         })
         .unwrap()
-        .into_value();
-        symbolic_interpolation_checksum ^= black_box(curve.homogeneous_controls().len());
+        .into_certified();
+        symbolic_interpolation_checksum += black_box(curve.homogeneous_controls().len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -626,12 +683,12 @@ fn main() -> CurveResult<()> {
         NurbsCurve2::interpolate_uniform(3, interpolation_points)
     })
     .unwrap()
-    .into_value();
+    .into_certified();
     let started = Instant::now();
     let mut retained_interpolation_checksum = 0_usize;
     for _ in 0..iterations {
         let replay = retained_interpolation.clone();
-        retained_interpolation_checksum ^= black_box(replay.homogeneous_controls().len());
+        retained_interpolation_checksum += black_box(replay.homogeneous_controls().len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -640,6 +697,4 @@ fn main() -> CurveResult<()> {
     );
 
     bench_large_nurbs();
-
-    Ok(())
 }
