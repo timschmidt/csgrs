@@ -1081,7 +1081,8 @@ impl FaceRef<'_> {
     }
     /// Cut a trimmed plane face with a spatial line segment. Each endpoint
     /// must attach to a unique outer-boundary vertex or edge interior.
-    /// The cut and the assigned holes must bound valid faces. Other spatial
+    /// A spatial incidence or trim order that cannot be decided returns its
+    /// geometry error. The cut and the assigned holes must bound valid faces. Other spatial
     /// curve families produce an unsupported-curve error.
     pub fn split_by_curve(self, curve: &Curve3) -> Result<CurveFaceSplit, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curve(self.id, curve)?;

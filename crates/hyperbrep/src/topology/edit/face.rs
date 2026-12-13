@@ -145,10 +145,16 @@ impl ArenaModel {
             let curve = self.curve(edge.curve).expect("validated edge curve");
             let parameters = match curve.parameters_of(point)? {
                 CurveParameterLocation::Parameters(parameters) => parameters,
+                CurveParameterLocation::EntireDomain => {
+                    return Err(TopologyEditError::FaceSplitEndpointAmbiguous {
+                        face: face_id,
+                        endpoint,
+                    });
+                }
                 CurveParameterLocation::Components(_) => {
                     return Err(GeometryError::UnsupportedParameterLocation.into());
                 }
-                _ => continue,
+                CurveParameterLocation::None => continue,
             };
             for parameter in parameters {
                 let parameter = parameter
@@ -197,10 +203,9 @@ impl ArenaModel {
         }
     }
 
-    /// Collect certified vertex matches on the outer wire, then certified
-    /// strictly interior edge parameters. This spatial route skips unresolved
-    /// vertex coincidences and unresolved inverse predicates. Its no-match
-    /// result can therefore include candidates it could not decide.
+    /// Locate the unique outer vertex or strictly interior edge preimage.
+    /// A failed coincidence, inverse or required trim comparison propagates.
+    /// Either certified trim bound can independently exclude a preimage.
     pub(in crate::topology) fn locate_face_split_endpoint(
         &self,
         face_id: FaceId,
@@ -230,13 +235,12 @@ impl ArenaModel {
         }
         let mut matching_vertices = Vec::new();
         for vertex in boundary_vertices {
-            if matches!(
-                self.vertex(vertex)
-                    .expect("validated boundary vertex")
-                    .point
-                    .coincides_with(&point.clone().into()),
-                Ok(true)
-            ) {
+            if self
+                .vertex(vertex)
+                .expect("validated boundary vertex")
+                .point
+                .coincides_with(&point.clone().into())?
+            {
                 matching_vertices.push(vertex);
             }
         }
@@ -255,13 +259,18 @@ impl ArenaModel {
         for edge_id in boundary_edges {
             let edge = self.edge(edge_id).expect("validated canonical edge");
             let curve = self.curve(edge.curve).expect("validated edge curve");
-            let parameters = match curve.parameters_of(point) {
-                Ok(CurveParameterLocation::Parameters(parameters)) => parameters,
-                Ok(CurveParameterLocation::Components(_)) => {
+            let parameters = match curve.parameters_of(point)? {
+                CurveParameterLocation::Parameters(parameters) => parameters,
+                CurveParameterLocation::EntireDomain => {
+                    return Err(TopologyEditError::FaceSplitEndpointAmbiguous {
+                        face: face_id,
+                        endpoint,
+                    });
+                }
+                CurveParameterLocation::Components(_) => {
                     return Err(GeometryError::UnsupportedParameterLocation.into());
                 }
-                Ok(_) | Err(GeometryError::PredicateUnresolved { .. }) => continue,
-                Err(error) => return Err(error.into()),
+                CurveParameterLocation::None => continue,
             };
             for parameter in parameters {
                 let parameter = parameter
@@ -282,20 +291,14 @@ impl ArenaModel {
                         .ok_or(crate::GeometryError::UnrepresentableParameter)?,
                     crate::STRICT_PREDICATES,
                 );
-                if matches!(
-                    after_start,
-                    PredicateOutcome::Decided {
-                        value: std::cmp::Ordering::Greater,
-                        ..
-                    }
-                ) && matches!(
-                    before_end,
-                    PredicateOutcome::Decided {
-                        value: std::cmp::Ordering::Less,
-                        ..
-                    }
+                match (
+                    decided_model_order(after_start),
+                    decided_model_order(before_end),
                 ) {
-                    locations.push((edge_id, parameter));
+                    (Ok(std::cmp::Ordering::Less | std::cmp::Ordering::Equal), _)
+                    | (_, Ok(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)) => {}
+                    (Ok(_), Ok(_)) => locations.push((edge_id, parameter)),
+                    (Err(error), _) | (_, Err(error)) => return Err(error.into()),
                 }
             }
         }

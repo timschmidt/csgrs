@@ -1,8 +1,13 @@
-//! Validated construction: validation wire.
+//! Validate oriented boundary wires in a face’s parameter chart. Reuse
+//! source restrictions when assembling the path for simplicity, winding and
+//! nesting. The model retains its original directed uses and edge identities.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Compare signed chart area with the winding required by face orientation and
+    /// outer or hole role. If the contour lacks a signed area formula, try path
+    /// area and the tensor graph or simple-loop orientation witnesses.
     pub(in crate::topology) fn validate_wire_orientation(
         &self,
         wire: WireId,
@@ -62,6 +67,9 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Infer traversal for a closed rectangular tensor chart with one rational
+    /// graph piece and axis-parallel segments. Compare the graph endpoints and
+    /// the occupied sides. Independent axis witnesses must agree when both apply.
     pub(in crate::topology) fn tensor_graph_wire_orientation(
         &self,
         wire: WireId,
@@ -256,6 +264,9 @@ impl ArenaModelBuilder {
         Ok(first)
     }
 
+    /// Require one constant latitude strictly between the poles. The directed
+    /// linear pieces must join continuously in longitude and advance exactly
+    /// one signed turn without reversing direction.
     pub(in crate::topology) fn validate_spherical_trim(
         &self,
         wire: WireId,
@@ -328,6 +339,8 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Read the first latitude and net longitude direction from the first and
+    /// last chart segments of a validated latitude wire.
     pub(in crate::topology) fn spherical_trim_coordinates(
         &self,
         wire_id: WireId,
@@ -354,6 +367,9 @@ impl ArenaModelBuilder {
         ))
     }
 
+    /// Require the hole boundaries to be disjoint from the outer wire and from
+    /// one another. After disjointness, classify one point per wire to certify
+    /// strict containment and exclude either direction of nesting between holes.
     pub(in crate::topology) fn validate_wire_nesting(
         &self,
         outer: WireId,
@@ -365,15 +381,7 @@ impl ArenaModelBuilder {
         let outer_path = self.build_wire_curve_path(outer)?;
         for wire in inner {
             let path = self.build_wire_curve_path(*wire)?;
-            let intersection = outer_path
-                .intersect_path(&path)
-                .map_err(GeometryError::from)?;
-            if !intersection.is_disjoint() {
-                return Err(BuildError::IntersectingFaceWires {
-                    first: outer,
-                    second: *wire,
-                });
-            }
+            require_disjoint_wires(outer, &outer_path, *wire, &path)?;
             match crate::error::classified(outer_path.classify_point(&path.start()))
                 .map_err(GeometryError::from)?
             {
@@ -390,15 +398,7 @@ impl ArenaModelBuilder {
             let first_path = self.build_wire_curve_path(*first)?;
             for second in &inner[(index + 1)..] {
                 let second_path = self.build_wire_curve_path(*second)?;
-                let intersection = first_path
-                    .intersect_path(&second_path)
-                    .map_err(GeometryError::from)?;
-                if !intersection.is_disjoint() {
-                    return Err(BuildError::IntersectingFaceWires {
-                        first: *first,
-                        second: *second,
-                    });
-                }
+                require_disjoint_wires(*first, &first_path, *second, &second_path)?;
                 let nested = classification_is_inside(
                     crate::error::classified(first_path.classify_point(&second_path.start()))
                         .map_err(GeometryError::from)?,
@@ -417,6 +417,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Check a retained planar image with the path owner. For native wires try
+    /// axis-aligned lines, arcs and chords on one disk, or separated quadratic
+    /// control hulls before testing the curve pairs in the assembled path.
     pub(in crate::topology) fn validate_wire_simplicity(
         &self,
         wire: WireId,
@@ -453,6 +456,10 @@ impl ArenaModelBuilder {
         self.validate_curve_path_simplicity(wire)
     }
 
+    /// Certify each rational quadratic via an injective coordinate and like-signed
+    /// weights, then separate its control hull from nonincident hulls and limit
+    /// adjacent hull intersections to the intended endpoint. Return `None` if
+    /// these sufficient inequalities cannot certify every pair.
     pub(in crate::topology) fn rational_quadratic_control_hull_wire_is_simple(
         &self,
         wire: WireId,
@@ -661,6 +668,10 @@ impl ArenaModelBuilder {
         Ok(Some(true))
     }
 
+    /// Check connected, consistently oriented arcs on one circle with total
+    /// sweep below one turn and chords in its closed disk. Test angular contacts
+    /// and chord intersections against cyclic incidence. A different circle or
+    /// an exterior chord defers to general path validation.
     pub(in crate::topology) fn circular_arc_chord_wire_is_simple(
         &self,
         wire: WireId,
@@ -820,13 +831,33 @@ impl ArenaModelBuilder {
         Ok(Some(true))
     }
 
+    /// For a wire of horizontal and vertical segments, reject contacts between
+    /// nonadjacent closed coordinate intervals. Cyclic neighbors are skipped.
+    /// A non-axis-aligned segment requests the general check.
     pub(in crate::topology) fn axis_aligned_line_wire_is_simple(
         &self,
         wire: WireId,
     ) -> Result<Option<bool>, BuildError> {
+        /// Ordered closed chart interval used for pairwise segment incidence.
         enum AxisLine {
-            Horizontal { y: Real, min: Real, max: Real },
-            Vertical { x: Real, min: Real, max: Real },
+            /// Segment at constant ordinate.
+            Horizontal {
+                /// Common y coordinate.
+                y: Real,
+                /// Lesser x coordinate.
+                min: Real,
+                /// Greater x coordinate.
+                max: Real,
+            },
+            /// Segment at constant abscissa.
+            Vertical {
+                /// Common x coordinate.
+                x: Real,
+                /// Lesser y coordinate.
+                min: Real,
+                /// Greater y coordinate.
+                max: Real,
+            },
         }
 
         let ordered = |first: &Real, second: &Real| -> Result<(Real, Real), BuildError> {
@@ -938,6 +969,10 @@ impl ArenaModelBuilder {
         Ok(Some(true))
     }
 
+    /// Check contacts between distinct pieces in the assembled chart path.
+    /// Neighbors must meet at the paired traversal endpoints, including both
+    /// ends of a two-piece loop. Nonadjacent pieces must be disjoint. A missing
+    /// contact count requires complete replay of the corresponding pair.
     pub(in crate::topology) fn validate_curve_path_simplicity(
         &self,
         wire: WireId,
@@ -948,9 +983,9 @@ impl ArenaModelBuilder {
             let relation = curves[0]
                 .intersect_curve(&curves[1])
                 .map_err(GeometryError::from)?;
-            if !relation.is_complete()
-                || !relation.overlaps().is_empty()
-                || relation.contacts().len() != 2
+            if !relation.overlaps().is_empty()
+                || !relation.parameter_components().is_empty()
+                || relation.contacts().len() > 2
             {
                 return Err(BuildError::SelfIntersectingWire(wire));
             }
@@ -997,8 +1032,15 @@ impl ArenaModelBuilder {
                 };
                 matched[index] = true;
             }
+            if let Some(blocker) = relation.blockers().first() {
+                return Err(BuildError::IncompleteWireIntersection {
+                    wires: [wire, wire],
+                    curves: [0, 1],
+                    blocker: blocker.clone(),
+                });
+            }
             return if matched.into_iter().all(|value| value) {
-                Ok(())
+                validate_piece_self_contacts(wire, curves)
             } else {
                 Err(BuildError::SelfIntersectingWire(wire))
             };
@@ -1008,18 +1050,23 @@ impl ArenaModelBuilder {
                 let relation = curves[first_index]
                     .intersect_curve(&curves[second_index])
                     .map_err(GeometryError::from)?;
-                if !relation.is_complete() {
-                    return Err(GeometryError::UnsupportedIntersection.into());
-                }
                 let adjacent = second_index == first_index + 1
                     || (first_index == 0 && second_index + 1 == curves.len());
-                if !relation.overlaps().is_empty() {
+                if !relation.overlaps().is_empty()
+                    || !relation.parameter_components().is_empty()
+                    || (!adjacent && !relation.contacts().is_empty())
+                    || (adjacent && relation.contacts().len() > 1)
+                {
                     return Err(BuildError::SelfIntersectingWire(wire));
                 }
+                if let Some(blocker) = relation.blockers().first() {
+                    return Err(BuildError::IncompleteWireIntersection {
+                        wires: [wire, wire],
+                        curves: [first_index, second_index],
+                        blocker: blocker.clone(),
+                    });
+                }
                 if !adjacent {
-                    if !relation.contacts().is_empty() {
-                        return Err(BuildError::SelfIntersectingWire(wire));
-                    }
                     continue;
                 }
                 let (expected_first, expected_second) = if second_index == first_index + 1 {
@@ -1060,9 +1107,11 @@ impl ArenaModelBuilder {
                 }
             }
         }
-        Ok(())
+        validate_piece_self_contacts(wire, curves)
     }
 
+    /// Join the wire’s directed pcurves after coalescing compatible source
+    /// restrictions. Path construction also checks successive endpoint incidence.
     pub(in crate::topology) fn build_wire_curve_path(
         &self,
         wire: WireId,
@@ -1089,6 +1138,8 @@ impl ArenaModelBuilder {
         )?)
     }
 
+    /// Use native contour segments if all pcurves supply them. On an unsupported
+    /// segment, retry after coalescing restrictions. Propagate other failures.
     pub(in crate::topology) fn build_wire_contour(
         &self,
         wire: WireId,
@@ -1116,6 +1167,8 @@ impl ArenaModelBuilder {
         Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
     }
 
+    /// Sum the shoelace determinants for an all-line wire. Otherwise request
+    /// twice the signed area from the native or reassembled contour.
     pub(in crate::topology) fn signed_wire_double_area(
         &self,
         wire: WireId,
@@ -1141,4 +1194,80 @@ impl ArenaModelBuilder {
             .map(|area| Real::from(2) * area)
             .ok_or(BuildError::DegenerateWireArea(wire))
     }
+}
+
+/// Require two boundary images to be disjoint. Any certified shared image
+/// establishes contact. Otherwise an incomplete result retains the first
+/// blocked curve and span pair in the validation paths' traversal order.
+fn require_disjoint_wires(
+    first: WireId,
+    first_path: &CurvePath2,
+    second: WireId,
+    second_path: &CurvePath2,
+) -> Result<(), BuildError> {
+    let relation = first_path
+        .intersect_path(second_path)
+        .map_err(GeometryError::from)?;
+    if !relation.contacts().is_empty()
+        || !relation.overlaps().is_empty()
+        || !relation.parameter_components().is_empty()
+    {
+        return Err(BuildError::IntersectingFaceWires { first, second });
+    }
+    if let Some(pair) = relation.blockers().first() {
+        return Err(BuildError::IncompleteWireIntersection {
+            wires: [first, second],
+            curves: [pair.first_curve_index(), pair.second_curve_index()],
+            blocker: pair.blocker().clone(),
+        });
+    }
+    Ok(())
+}
+
+/// Check off-diagonal visits within each piece after inter-piece incidence
+/// succeeds. In a one-piece loop the two parameter endpoints may represent
+/// the closing seam. Every other repeated visit or retracing violates simplicity.
+fn validate_piece_self_contacts(wire: WireId, curves: &[Curve2]) -> Result<(), BuildError> {
+    for (index, curve) in curves.iter().enumerate() {
+        if matches!(
+            curve.geometry(),
+            Some(CurveGeometry2::Line(_) | CurveGeometry2::CircularArc(_))
+        ) {
+            continue;
+        }
+        let relation = curve.self_intersections().map_err(GeometryError::from)?;
+        if !relation.overlaps().is_empty() || !relation.parameter_components().is_empty() {
+            return Err(BuildError::SelfIntersectingWire(wire));
+        }
+        for contact in relation.contacts() {
+            if curves.len() != 1 {
+                return Err(BuildError::SelfIntersectingWire(wire));
+            }
+            let first = contact.first().parameter().map_err(GeometryError::from)?;
+            let second = contact.second().parameter().map_err(GeometryError::from)?;
+            let (start, end) = curve.parameter_endpoints();
+            let other_endpoint = if first.compare(start).map_err(GeometryError::from)?.is_eq() {
+                end
+            } else if first.compare(end).map_err(GeometryError::from)?.is_eq() {
+                start
+            } else {
+                return Err(BuildError::SelfIntersectingWire(wire));
+            };
+            if !second
+                .compare(other_endpoint)
+                .map_err(GeometryError::from)?
+                .is_eq()
+            {
+                return Err(BuildError::SelfIntersectingWire(wire));
+            }
+        }
+        if let Some(blocker) = relation.blockers().first() {
+            return Err(BuildError::IncompleteWireIntersection {
+                wires: [wire, wire],
+                curves: [index, index],
+                blocker: blocker.clone(),
+            });
+        }
+    }
+    Ok(())
 }

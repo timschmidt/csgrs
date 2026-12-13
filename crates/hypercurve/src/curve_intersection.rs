@@ -656,7 +656,7 @@ impl CurveIntersectionCandidates2 {
 }
 
 /// Reason one promoted span pair did not produce complete contact topology.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CurveIntersectionPairBlockerKind2 {
     /// A required predicate remained undecided under the active policy.
     Uncertain(
@@ -683,7 +683,7 @@ impl CurveIntersectionPairBlockerKind2 {
 }
 
 /// Blocker for one pair of promoted spans.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CurveIntersectionPairBlocker2 {
     /// Span in the first operand that contributed the incomplete pair.
     first_span_index: usize,

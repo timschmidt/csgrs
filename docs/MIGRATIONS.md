@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep boundary incidence and incomplete wire intersections (2026-12-13)
+
+A spatial face cut can return the original geometry error when it cannot
+decide vertex coincidence, edge incidence or a required trim bound. Callers
+that use an off-boundary result to try another face should preserve these
+errors for the caller of the overall operation.
+
+Exhaustive matches on `BuildError` need an arm for
+`IncompleteWireIntersection { wires, curves, blocker }`. During face
+validation this reports a curve pair whose planar intersection remains
+incomplete. The two indices address curves in the assembled validation paths.
+The blocker records the promoted spans and the solver’s reason. A certified
+contact between distinct wires still produces `IntersectingFaceWires`.
+A native wire with a certified interior self-contact on a single piece now
+fails with `SelfIntersectingWire`, even if it meets each neighbor only at the
+intended endpoint. Existing archives with such a crossing can fail validation
+on reload.
+
 ## Hyperbrep face cut validation (2026-12-13)
 
 An open face cut must produce two valid outer wires, with every existing

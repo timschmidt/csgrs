@@ -695,3 +695,61 @@ fn trim_admission_distinguishes_invalid_undecided_and_selected_bounds() {
             .unwrap()
     );
 }
+
+/// A height too small to certify can obstruct vertex or edge incidence on a
+/// planar sheet. Preserve that refusal through both spatial cut entry points.
+#[test]
+fn planar_cut_preserves_undecided_boundary_incidence() {
+    use hyperbrep::{TopologyEditError, Vector3, builder};
+    use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
+
+    let corners = [(0, 0), (1, 0), (1, 1), (0, 1)];
+    let outer = CurvePath2::try_new(
+        (0..4)
+            .map(|i| {
+                let (x, y) = corners[i];
+                let (u, v) = corners[(i + 1) % 4];
+                Curve2::from(
+                    LineSeg2::try_new(Point2::from_values(x, y), Point2::from_values(u, v))
+                        .unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let sheet =
+        builder::planar_face(&outer, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let face = sheet.faces().next().unwrap();
+    let before = sheet.model().to_json().unwrap();
+    for y in [Real::zero(), rational(1, 2)] {
+        let base = Point3::new(Real::zero(), y.clone(), Real::zero());
+        let start = Point3::new(Real::zero(), y.clone(), tiny_positive_difference());
+        let expected = hyperbrep::GeometricPoint3::from_coordinates(base.clone())
+            .coincides_with(&start.clone().into())
+            .unwrap_err();
+        assert!(matches!(
+            expected,
+            GeometryError::PredicateUnresolved { .. }
+        ));
+        let end = Point3::new(Real::one(), rational(3, 4), Real::zero());
+        let cut = Curve3::line(start, end.clone()).unwrap();
+        let expected = TopologyEditError::Geometry(expected);
+        assert_eq!(face.split_by_curve(&cut).unwrap_err(), expected);
+        assert_eq!(face.split_by_curves(&[cut]).unwrap_err(), expected);
+        let outside = Curve3::line(Point3::new(Real::zero(), y, Real::one()), end.clone()).unwrap();
+        assert!(matches!(
+            face.split_by_curve(&outside),
+            Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. })
+        ));
+        let valid = Curve3::line(base, end).unwrap();
+        assert_eq!(
+            face.split_by_curves(&[valid])
+                .unwrap()
+                .details()
+                .faces()
+                .len(),
+            2
+        );
+    }
+    assert_eq!(sheet.model().to_json().unwrap(), before);
+}

@@ -1,13 +1,30 @@
+//! Exact simplicity, area and archive replay for planar circular wires and chords.
+
 use crate::topology::*;
 
+/// Embed an integer point in the xy support plane.
 fn point(x: i32, y: i32) -> Point3 {
     Point3::new(x.into(), y.into(), Real::zero())
 }
 
+/// Stage directed edges, materialized pcurves and their parameter correspondences
+/// in one planar sheet, then return its first construction or validation failure.
 fn native_sheet(curves: Vec<Curve3>) -> Result<ArenaModel, BuildError> {
     let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y())?;
     let mut builder = ArenaModelBuilder::new();
     let surface = builder.surface(plane.clone())?;
+    let wire = native_wire(&mut builder, &plane, &curves)?;
+    let face = builder.face(surface, Orientation::Forward, wire, vec![])?;
+    builder.shell(vec![face])?;
+    builder.finish().map_err(|report| report.errors[0].clone())
+}
+
+/// Stage one directed wire on the supplied plane using native edge domains.
+fn native_wire(
+    builder: &mut ArenaModelBuilder,
+    plane: &Surface,
+    curves: &[Curve3],
+) -> Result<WireId, BuildError> {
     let vertices = curves
         .iter()
         .map(|curve| builder.vertex(curve.start()?.into()))
@@ -21,7 +38,7 @@ fn native_sheet(curves: Vec<Curve3>) -> Result<ArenaModel, BuildError> {
             id,
             curve.domain().clone(),
         )?;
-        let trace = SurfaceIntersectionCurve::on_plane(curve.clone(), &plane)?;
+        let trace = SurfaceIntersectionCurve::on_plane(curve.clone(), plane)?;
         let materialized = trace.first_pcurve().materialize()?;
         let correspondence = match materialized.correspondence() {
             SurfacePcurveCorrespondence::Affine { scale, offset } => {
@@ -34,12 +51,10 @@ fn native_sheet(curves: Vec<Curve3>) -> Result<ArenaModel, BuildError> {
         let pcurve = builder.pcurve(Pcurve::new(materialized.curve().clone()))?;
         uses.push(builder.edge_use(edge, Direction::Forward, pcurve, correspondence)?);
     }
-    let wire = builder.wire(uses)?;
-    let face = builder.face(surface, Orientation::Forward, wire, vec![])?;
-    builder.shell(vec![face])?;
-    builder.finish().map_err(|report| report.errors[0].clone())
+    builder.wire(uses)
 }
 
+/// Trace a counterclockwise circle between integer multiples of a quarter turn.
 fn arc(radius: i32, first_quarter: i32, last_quarter: i32) -> Curve3 {
     let quarter = (Real::pi() / Real::from(2)).unwrap();
     Curve3::circle_arc(
@@ -53,6 +68,7 @@ fn arc(radius: i32, first_quarter: i32, last_quarter: i32) -> Curve3 {
     .unwrap()
 }
 
+/// Check the exact face area before and after validation and verify deterministic re-encoding.
 fn replay_area(model: &ArenaModel, expected: &Real) {
     let json = model.to_json().unwrap();
     let replay =
@@ -75,6 +91,7 @@ fn replay_area(model: &ArenaModel, expected: &Real) {
     }
 }
 
+/// Join two concentric semicircles with radial segments and verify the half-annulus area.
 #[test]
 fn circular_wire_specialization_falls_back_for_distinct_supports() {
     let model = native_sheet(vec![
@@ -89,6 +106,7 @@ fn circular_wire_specialization_falls_back_for_distinct_supports() {
     replay_area(&model, &(Real::from(20) * Real::pi()));
 }
 
+/// Admit a simple exterior polyline and reject its self-crossing permutation.
 #[test]
 fn circular_wire_specialization_falls_back_for_exterior_chords() {
     let model = native_sheet(vec![
@@ -113,6 +131,7 @@ fn circular_wire_specialization_falls_back_for_exterior_chords() {
     );
 }
 
+/// Certify the positive area between a small-radius arc and its closing chord.
 #[test]
 fn circular_segment_area_preserves_its_certified_sign() {
     let radius = (Real::one() / Real::from(20)).unwrap();
@@ -137,6 +156,7 @@ fn circular_segment_area_preserves_its_certified_sign() {
     replay_area(&model, &expected);
 }
 
+/// Admit a two-edge loop bounded by a thirty-degree arc and its chord.
 #[test]
 fn single_circular_arc_and_chord_is_simple() {
     let angle = (Real::pi() / Real::from(6)).unwrap();
@@ -157,6 +177,7 @@ fn single_circular_arc_and_chord_is_simple() {
     );
 }
 
+/// Split an arc in its angular chart and recover the original segment area on replay.
 #[test]
 fn circular_segment_area_replays_split_angular_source() {
     let angle = (Real::pi() / Real::from(6)).unwrap();
@@ -190,6 +211,8 @@ fn circular_segment_area_replays_split_angular_source() {
     replay_area(&split, &expected);
 }
 
+/// Retain circular-segment area through a tilted irrational similarity,
+/// angular subdivision and a second rational rescaling.
 #[test]
 fn split_circular_segment_area_survives_irrational_similarities() {
     let center = point(5, 0);
@@ -257,4 +280,162 @@ fn split_circular_segment_area_survives_irrational_similarities() {
     replay_area(&split, &(&expected * Real::from(2)));
     let final_model = split.transformed(&map(q(1, 1000))).unwrap();
     replay_area(&final_model, &(expected * q(2, 1_000_000)));
+}
+
+/// A positive difference of exponentials whose sign requires more precision
+/// than the default strict comparison supplies.
+fn small_positive_height() -> Real {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + &tiny).exp().unwrap()
+}
+
+/// A thin quadratic lens has two distinct branches. An unresolved planar pair
+/// must preserve the failure to certify them instead of reporting a crossing.
+#[test]
+fn undecided_wire_simplicity_retains_its_pair_blocker() {
+    let height = small_positive_height();
+    let lens = |h| {
+        vec![
+            Curve3::line(point(0, 0), point(2, 0)).unwrap(),
+            Curve3::rational_bezier(
+                vec![
+                    point(2, 0),
+                    Point3::new(Real::one(), h, Real::zero()),
+                    point(0, 0),
+                ],
+                vec![Real::one(); 3],
+            )
+            .unwrap(),
+        ]
+    };
+    for split_base in [false, true] {
+        let mut curves = lens(height.clone());
+        if split_base {
+            curves.splice(
+                0..1,
+                [
+                    Curve3::line(point(0, 0), point(1, 0)).unwrap(),
+                    Curve3::line(point(1, 0), point(2, 0)).unwrap(),
+                ],
+            );
+        }
+        let error = native_sheet(curves).unwrap_err();
+        let BuildError::IncompleteWireIntersection {
+            wires,
+            curves,
+            blocker,
+        } = error
+        else {
+            panic!("thin lens returned {error:?}");
+        };
+        assert_eq!(wires.map(WireId::index), [0, 0]);
+        assert_eq!(curves, [0, if split_base { 2 } else { 1 }]);
+        assert_eq!(
+            (blocker.first_span_index(), blocker.second_span_index()),
+            (0, 0)
+        );
+        assert_eq!(
+            blocker.kind(),
+            &hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(
+                hypercurve::UncertaintyReason::RealSign
+            )
+        );
+    }
+    replay_area(
+        &native_sheet(lens(Real::one())).unwrap(),
+        &(Real::from(2) / Real::from(3)).unwrap(),
+    );
+}
+
+/// A hole's quadratic lower boundary comes close to the bottom of a rectangle.
+/// Query the actual staged wires, retaining incomplete intersection evidence.
+#[test]
+fn undecided_nesting_retains_its_pair_blocker() {
+    let height = small_positive_height();
+    let mut builder = ArenaModelBuilder::new();
+    let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let corners = [point(0, 0), point(4, 0), point(4, 4), point(0, 4)];
+    let outer_curves = (0..4)
+        .map(|i| Curve3::line(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap())
+        .collect::<Vec<_>>();
+    let outer = native_wire(&mut builder, &plane, &outer_curves).unwrap();
+    let inner_curves = vec![
+        Curve3::line(point(1, 1), point(1, 2)).unwrap(),
+        Curve3::line(point(1, 2), point(3, 2)).unwrap(),
+        Curve3::line(point(3, 2), point(3, 1)).unwrap(),
+        Curve3::rational_bezier(
+            vec![
+                point(3, 1),
+                Point3::new(2.into(), height - Real::one(), 0.into()),
+                point(1, 1),
+            ],
+            vec![Real::one(); 3],
+        )
+        .unwrap(),
+    ];
+    let inner = native_wire(&mut builder, &plane, &inner_curves).unwrap();
+    let relation = builder
+        .build_wire_curve_path(outer)
+        .unwrap()
+        .intersect_path(&builder.build_wire_curve_path(inner).unwrap())
+        .unwrap();
+    assert!(
+        !relation.is_complete() && relation.contacts().is_empty(),
+        "{relation:?}"
+    );
+    let pair = &relation.blockers()[0];
+    assert_eq!(
+        [pair.first_curve_index(), pair.second_curve_index()],
+        [0, 3]
+    );
+    let expected = Err(BuildError::IncompleteWireIntersection {
+        wires: [outer, inner],
+        curves: [0, 3],
+        blocker: pair.blocker().clone(),
+    });
+    assert_eq!(builder.validate_wire_nesting(outer, &[inner]), expected);
+
+    // With both wires inside a larger rectangle, the same blocked span pair
+    // is reached during the hole-to-hole pass.
+    let corners = [point(-1, -1), point(5, -1), point(5, 5), point(-1, 5)];
+    let enclosing = (0..4)
+        .map(|i| Curve3::line(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap())
+        .collect::<Vec<_>>();
+    let enclosing = native_wire(&mut builder, &plane, &enclosing).unwrap();
+    assert_eq!(
+        builder.validate_wire_nesting(enclosing, &[outer, inner]),
+        expected
+    );
+}
+
+/// The chord meets this returning cubic only at its ends. Its own interior
+/// visits (6,6) twice, at t = 1/3 and t = 2/3.
+#[test]
+fn a_self_crossing_inside_one_cubic_invalidates_its_wire() {
+    let cubic = Curve3::rational_bezier(
+        vec![point(12, 0), point(-1, 9), point(13, 9), point(0, 0)],
+        vec![Real::one(); 4],
+    )
+    .unwrap();
+    for n in [1, 2] {
+        let t = (Real::from(n) / Real::from(3)).unwrap().into();
+        assert_eq!(
+            cubic.point_at(&t).unwrap().try_coordinates(),
+            Some(&point(6, 6))
+        );
+    }
+    let chord = Curve3::line(point(0, 0), point(12, 0)).unwrap();
+    let result = native_sheet(vec![chord.clone(), cubic]).map(|_| ());
+    assert!(
+        matches!(result, Err(BuildError::SelfIntersectingWire(_))),
+        "{result:?}"
+    );
+
+    // x = 12(1-t), y = 27t(1-t) enclose exactly 54 square units.
+    let simple = Curve3::rational_bezier(
+        vec![point(12, 0), point(8, 9), point(4, 9), point(0, 0)],
+        vec![Real::one(); 4],
+    )
+    .unwrap();
+    replay_area(&native_sheet(vec![chord, simple]).unwrap(), &Real::from(54));
 }

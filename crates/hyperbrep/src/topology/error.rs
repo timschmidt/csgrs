@@ -1,4 +1,7 @@
-//! Typed construction, query and edit failures.
+//! Failures from model ownership, staging, validation, queries and topology edits.
+//! Arena indices identify slots in the model or builder that issued the error.
+//! Wrapped errors retain their typed causes. A validation report can carry more
+//! than one blocker, accessible through [`ValidationReport::errors`].
 
 use super::*;
 
@@ -18,6 +21,7 @@ pub enum GeometryReferenceError {
 }
 
 impl fmt::Display for GeometryReferenceError {
+    /// Format the rejected entity family and the scope requirement.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ForeignBuilder { kind } => {
@@ -69,10 +73,14 @@ pub enum QueryError {
         index: usize,
     },
     /// Exact geometry evaluation failed.
-    Geometry(GeometryError),
+    Geometry(
+        /// Original geometry failure, including any unresolved predicate.
+        GeometryError,
+    ),
 }
 
 impl fmt::Display for QueryError {
+    /// Report the invalid index or display the underlying geometry failure.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidReference { kind, index } => {
@@ -84,6 +92,7 @@ impl fmt::Display for QueryError {
 }
 
 impl std::error::Error for QueryError {
+    /// Expose the geometry cause when evaluation failed.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Geometry(error) => Some(error),
@@ -93,6 +102,7 @@ impl std::error::Error for QueryError {
 }
 
 impl From<GeometryError> for QueryError {
+    /// Preserve the original geometry failure as the typed cause.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
@@ -102,9 +112,15 @@ impl From<GeometryError> for QueryError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EditError {
     /// A target or related entity belongs to another model revision.
-    Reference(GeometryReferenceError),
+    Reference(
+        /// Scope mismatch from the rejected key or reference.
+        GeometryReferenceError,
+    ),
     /// Exact geometry transformation failed.
-    Geometry(GeometryError),
+    Geometry(
+        /// Original geometry failure, including any unresolved predicate.
+        GeometryError,
+    ),
     /// A replacement targeted an ID outside the staged model.
     InvalidReference {
         /// Referenced record family.
@@ -113,10 +129,14 @@ pub enum EditError {
         index: usize,
     },
     /// The staged snapshot did not pass canonical model validation.
-    Validation(ValidationReport),
+    Validation(
+        /// Findings from the failed validation pass.
+        ValidationReport,
+    ),
 }
 
 impl fmt::Display for EditError {
+    /// Identify the invalid edit target or delegate to the retained cause.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Reference(error) => error.fmt(formatter),
@@ -130,6 +150,7 @@ impl fmt::Display for EditError {
 }
 
 impl std::error::Error for EditError {
+    /// Expose ownership, geometry or validation failures from the staged edit.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Reference(error) => Some(error),
@@ -141,6 +162,7 @@ impl std::error::Error for EditError {
 }
 
 impl From<GeometryError> for EditError {
+    /// Preserve the original geometry failure as the typed cause.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
@@ -150,7 +172,10 @@ impl From<GeometryError> for EditError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TopologyEditError {
     /// A related entity belongs to another model revision.
-    Reference(GeometryReferenceError),
+    Reference(
+        /// Scope mismatch from the rejected key or reference.
+        GeometryReferenceError,
+    ),
     /// The target record does not exist in this model.
     InvalidReference {
         /// Referenced record family.
@@ -159,13 +184,22 @@ pub enum TopologyEditError {
         index: usize,
     },
     /// A face split was requested for a complete closed-surface face.
-    WholeSurfaceFace(FaceId),
+    WholeSurfaceFace(
+        /// Target face without an outer wire.
+        FaceId,
+    ),
     /// The vertex-only chord API supports only parameterized planes; authored
     /// surface curves use [`crate::FaceRef::split_by_surface_curve`].
-    UnsupportedFaceSplitSurface(SurfaceKind),
+    UnsupportedFaceSplitSurface(
+        /// Surface family of the requested target.
+        SurfaceKind,
+    ),
     /// The requested curve family or parameter correspondence has no complete
     /// exact face-split certificate.
-    UnsupportedFaceSplitCurve(Curve3Kind),
+    UnsupportedFaceSplitCurve(
+        /// Spatial curve family supplied to the edit.
+        Curve3Kind,
+    ),
     /// One curve endpoint does not lie on the face's outer boundary.
     FaceSplitEndpointNotOnOuterBoundary {
         /// Face being split.
@@ -207,8 +241,7 @@ pub enum TopologyEditError {
         /// Second overlapping index in the caller's trace slice.
         second: usize,
     },
-    /// One arranged trace segment does not belong to exactly one current
-    /// descendant face.
+    /// The edit could not assign the arranged trace segment to a descendant face.
     FaceSplitTraceNotInSingleRegion {
         /// Original face being partitioned.
         face: FaceId,
@@ -234,17 +267,29 @@ pub enum TopologyEditError {
         /// Vertex absent from, or repeated by, the outer boundary.
         vertex: VertexId,
     },
-    /// The two split vertices are equal or adjacent on the outer boundary.
+    /// The inputs do not form a cut of the requested kind. Examples include
+    /// an adjacent-vertex chord, a disconnected chain, a trace already on
+    /// the boundary, or a closed cut with zero signed chart area.
     DegenerateFaceSplit,
     /// The requested exact geometry operation failed.
-    Geometry(GeometryError),
+    Geometry(
+        /// Original geometry failure, including any unresolved predicate.
+        GeometryError,
+    ),
     /// Rebuilding an edited local record failed.
-    Build(BuildError),
+    Build(
+        /// Original construction failure for the edited record.
+        BuildError,
+    ),
     /// The complete edited snapshot did not pass canonical validation.
-    Validation(ValidationReport),
+    Validation(
+        /// Findings from the failed validation pass.
+        ValidationReport,
+    ),
 }
 
 impl fmt::Display for TopologyEditError {
+    /// Describe the failing attachment or partition, or display its nested cause.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Reference(error) => error.fmt(formatter),
@@ -340,6 +385,7 @@ impl fmt::Display for TopologyEditError {
 }
 
 impl std::error::Error for TopologyEditError {
+    /// Expose a wrapped scope, geometry, construction or validation failure.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Reference(error) => Some(error),
@@ -352,12 +398,14 @@ impl std::error::Error for TopologyEditError {
 }
 
 impl From<GeometryError> for TopologyEditError {
+    /// Preserve the original geometry failure as the typed cause.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
 }
 
 impl From<BuildError> for TopologyEditError {
+    /// Preserve the original construction failure as the typed cause.
     fn from(value: BuildError) -> Self {
         Self::Build(value)
     }
@@ -376,9 +424,15 @@ pub enum Endpoint {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BuildError {
     /// An input key was issued by a different builder.
-    Reference(GeometryReferenceError),
+    Reference(
+        /// Scope mismatch from the rejected key or reference.
+        GeometryReferenceError,
+    ),
     /// An arena cannot assign another compact identifier.
-    CapacityExceeded(EntityKind),
+    CapacityExceeded(
+        /// Arena whose next index cannot be represented.
+        EntityKind,
+    ),
     /// A supplied typed ID does not resolve in this builder.
     InvalidReference {
         /// Referenced record family.
@@ -387,9 +441,15 @@ pub enum BuildError {
         index: usize,
     },
     /// Exact geometry construction or evaluation failed.
-    Geometry(GeometryError),
+    Geometry(
+        /// Original geometry failure, including any unresolved predicate.
+        GeometryError,
+    ),
     /// This curve family lacks a certificate for a regular closed edge.
-    UnsupportedClosedEdge(Curve3Kind),
+    UnsupportedClosedEdge(
+        /// Spatial family of the proposed one-vertex edge.
+        Curve3Kind,
+    ),
     /// A closed circular/elliptic edge does not span exactly one period.
     ClosedEdgePeriodMismatch,
     /// A curve/domain endpoint does not agree with the edge's vertex point.
@@ -402,9 +462,15 @@ pub enum BuildError {
     /// A wire has no edge uses.
     EmptyWire,
     /// One edge use appeared more than once in a wire.
-    DuplicateEdgeUse(EdgeUseId),
+    DuplicateEdgeUse(
+        /// Use encountered twice in the proposed wire.
+        EdgeUseId,
+    ),
     /// An edge use already belongs to another wire.
-    EdgeUseAlreadyOwned(EdgeUseId),
+    EdgeUseAlreadyOwned(
+        /// Use already claimed by another wire.
+        EdgeUseId,
+    ),
     /// Consecutive oriented edge uses do not share a topological vertex.
     DisconnectedWire {
         /// Index of the first edge use in the broken pair.
@@ -413,24 +479,63 @@ pub enum BuildError {
     /// A wire is not closed by topological vertex identity.
     OpenWire,
     /// A face repeats one of its wires.
-    DuplicateWire(WireId),
+    DuplicateWire(
+        /// Repeated boundary wire in the proposed face.
+        WireId,
+    ),
     /// A wire already belongs to another face.
-    WireAlreadyOwned(WireId),
+    WireAlreadyOwned(
+        /// Boundary wire already assigned to a face.
+        WireId,
+    ),
     /// A boundaryless whole face was requested for a non-closed carrier.
-    UnsupportedWholeSurface(SurfaceKind),
+    UnsupportedWholeSurface(
+        /// Carrier family requested for a face without trim wires.
+        SurfaceKind,
+    ),
     /// A complete closed-surface face cannot also carry trimming wires.
     WholeSurfaceHasInnerBoundaries,
     /// A planar wire encloses no certified nonzero parameter-space area.
-    DegenerateWireArea(WireId),
-    /// A planar outer wire's winding disagrees with its face orientation.
-    InconsistentWireOrientation(WireId),
-    /// A periodic spherical trim has inner wires or a non-latitude boundary.
-    UnsupportedSphericalTrim(WireId),
-    /// A spherical latitude wire does not close by exactly one periodic turn.
-    InvalidSphericalTrim(WireId),
+    DegenerateWireArea(
+        /// Wire whose chart supplied no usable nonzero signed area.
+        WireId,
+    ),
+    /// The chart winding disagrees with the face orientation and outer or hole role.
+    InconsistentWireOrientation(
+        /// Wire with the unexpected traversal direction.
+        WireId,
+    ),
+    /// The periodic latitude validator cannot represent the supplied wire or
+    /// hole arrangement. A band can have one inner latitude wire.
+    UnsupportedSphericalTrim(
+        /// Wire at which the latitude specialization declined.
+        WireId,
+    ),
+    /// A latitude trim violates chart continuity, direction, latitude range
+    /// or the one-turn closure rule, or a band's two latitudes are misordered
+    /// or incorrectly oriented.
+    InvalidSphericalTrim(
+        /// Wire associated with the failed latitude or band check.
+        WireId,
+    ),
     /// A face wire crosses or overlaps itself.
-    SelfIntersectingWire(WireId),
-    /// A face boundary wire crosses or overlaps another boundary wire.
+    SelfIntersectingWire(
+        /// Boundary wire rejected by the simplicity check.
+        WireId,
+    ),
+    /// The planar intersection solver could not complete a span pair needed
+    /// for wire simplicity or disjointness. Repeated wire IDs indicate a
+    /// comparison within one loop.
+    IncompleteWireIntersection {
+        /// Wires supplying the first and second operands.
+        wires: [WireId; 2],
+        /// Curve positions in the two validation paths after contiguous
+        /// restrictions have been reassembled.
+        curves: [usize; 2],
+        /// First unresolved promoted span pair, including its original reason.
+        blocker: hypercurve::CurveIntersectionPairBlocker2,
+    },
+    /// Two face boundary wires have a certified shared point or arc.
     IntersectingFaceWires {
         /// First conflicting wire.
         first: WireId,
@@ -438,7 +543,10 @@ pub enum BuildError {
         second: WireId,
     },
     /// An inner wire is not strictly contained by the outer wire.
-    InnerWireOutside(WireId),
+    InnerWireOutside(
+        /// Hole rejected by the outer-boundary containment check.
+        WireId,
+    ),
     /// Two inner wires are nested rather than defining disjoint holes.
     NestedInnerWires {
         /// First nested wire.
@@ -474,15 +582,27 @@ pub enum BuildError {
     /// A shell has no faces.
     EmptyShell,
     /// A shell repeats one face.
-    DuplicateFace(FaceId),
+    DuplicateFace(
+        /// Repeated face in the proposed shell.
+        FaceId,
+    ),
     /// A face already belongs to another shell.
-    FaceAlreadyOwned(FaceId),
+    FaceAlreadyOwned(
+        /// Face already assigned to a shell.
+        FaceId,
+    ),
     /// Shell faces do not form one edge-connected component.
     DisconnectedShell,
     /// A solid repeats one shell.
-    DuplicateShell(ShellId),
+    DuplicateShell(
+        /// Repeated shell in the proposed solid.
+        ShellId,
+    ),
     /// A shell already belongs to another solid.
-    ShellAlreadyOwned(ShellId),
+    ShellAlreadyOwned(
+        /// Shell already assigned to a solid.
+        ShellId,
+    ),
     /// A shell edge does not have exactly two uses.
     NonManifoldSolidEdge {
         /// Edge with invalid use count.
@@ -491,21 +611,45 @@ pub enum BuildError {
         uses: usize,
     },
     /// A closed-shell edge pair traverses in the same direction.
-    InconsistentSolidEdgeOrientation(EdgeId),
+    InconsistentSolidEdgeOrientation(
+        /// Edge whose paired uses have matching direction.
+        EdgeId,
+    ),
     /// The incident edge germs do not form one circular vertex link.
-    NonManifoldSolidVertex(VertexId),
+    NonManifoldSolidVertex(
+        /// Vertex whose incident edge germs failed the link check.
+        VertexId,
+    ),
     /// A closed planar shell encloses no certified nonzero signed volume.
-    DegenerateShellVolume(ShellId),
+    DegenerateShellVolume(
+        /// Shell rejected by the signed-volume check.
+        ShellId,
+    ),
     /// A solid's outer shell is not certified outward-oriented.
-    InwardSolidShell(ShellId),
+    InwardSolidShell(
+        /// Outer shell rejected by the outward-orientation check.
+        ShellId,
+    ),
     /// A void shell is not certified inward-oriented.
-    OutwardVoidShell(ShellId),
+    OutwardVoidShell(
+        /// Void shell rejected by the inward-orientation check.
+        ShellId,
+    ),
     /// The shell is not recognized by the active non-self-intersection proof.
-    UnsupportedSolidShell(ShellId),
+    UnsupportedSolidShell(
+        /// Shell lacking a recognized validation certificate.
+        ShellId,
+    ),
     /// Face sheets contact away from one shared topological edge or vertex.
-    SelfIntersectingSolidShell(ShellId),
+    SelfIntersectingSolidShell(
+        /// Shell with an impermissible contact between sheets.
+        ShellId,
+    ),
     /// A void shell is not strictly contained by the outer shell.
-    VoidShellOutside(ShellId),
+    VoidShellOutside(
+        /// Void shell rejected by the outer-shell containment check.
+        ShellId,
+    ),
     /// Two void shells touch, overlap, or contain one another.
     IntersectingVoidShells {
         /// First conflicting void shell.
@@ -514,20 +658,31 @@ pub enum BuildError {
         second: ShellId,
     },
     /// A staged edge use was never assigned to a wire.
-    OrphanEdgeUse(EdgeUseId),
+    OrphanEdgeUse(
+        /// Stored use without an owning wire.
+        EdgeUseId,
+    ),
     /// A staged wire was never assigned to a face.
-    OrphanWire(WireId),
+    OrphanWire(
+        /// Stored wire without an owning face.
+        WireId,
+    ),
     /// A staged face was never assigned to a shell.
-    OrphanFace(FaceId),
+    OrphanFace(
+        /// Stored face without an owning shell.
+        FaceId,
+    ),
 }
 
 impl fmt::Display for BuildError {
+    /// Display the variant and its diagnostic fields in debug form.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
 impl std::error::Error for BuildError {
+    /// Expose the original scope or geometry error when present.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Reference(error) => Some(error),
@@ -538,30 +693,35 @@ impl std::error::Error for BuildError {
 }
 
 impl From<GeometryError> for BuildError {
+    /// Preserve the original geometry failure as the typed cause.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
 }
 
-/// Complete set of blockers found while committing a staged model.
+/// Blockers reported by one failed validation pass. Finishing a builder groups
+/// orphan uses, wires and faces in arena order. A failed record replay or
+/// solid-certificate check can stop the pass at its first error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationReport {
+    /// Typed findings in the order the failing pass reported them.
     pub(super) errors: Vec<BuildError>,
 }
 
 impl ValidationReport {
-    /// Returns all known blockers in deterministic arena order.
+    /// Borrows the reported blockers in validation order.
     pub fn errors(&self) -> &[BuildError] {
         &self.errors
     }
 
-    /// Consumes the report into its blockers.
+    /// Transfers ownership of the same ordered findings.
     pub fn into_errors(self) -> Vec<BuildError> {
         self.errors
     }
 }
 
 impl fmt::Display for ValidationReport {
+    /// Display the number of blockers. Inspect the report for their individual causes.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
