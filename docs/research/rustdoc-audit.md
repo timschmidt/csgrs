@@ -58284,6 +58284,54 @@ workspace formatting and the 19 audit-script tests passed. The ledger now
 references 2,753 of 3,207 tracked Rust paths, including partial and historical
 reviews.
 
+## Hyperparts family queries and process evidence (2026-12-13)
+
+Reviewed the family and variant indexes, import records, terminal lookup and
+query evaluator in `crates/hyperparts/src/graph.rs`, the request/result types in
+`crates/hyperparts/src/query.rs` and the process declarations in
+`crates/hyperparts/src/process.rs`. The graph stores source declarations. A
+family can satisfy interface and geometry constraints on different variants.
+An input or output handle is looked up across the whole graph. Matching it
+establishes that a declaration exists. The complete capability records retain
+their conditions, fixture requirements and individual review statuses.
+
+On `87daf3b18`, the public family query matched two capability constraints
+but returned an empty source list. The P19 regression in
+`crates/hyperparts/tests/part_graph.rs` checks the two source locators and
+facts, their constraint order, the review qualification, candidate order and
+rank. Two graph-wide records match the input handle. The query takes the
+first witness in insertion order even when that claim needs review. Both
+candidate families receive the output and input evidence. A second regression
+failed to compile on the base revision because the graph had no reader for a
+variant's stored process statements. It now retrieves both statements in
+insertion order through a family and variant lookup.
+
+Traced the graph keys in `crates/hyperparts/src/identity.rs`, the relationship
+records in `crates/hyperparts/src/compatibility.rs`, and the lookup errors in
+`crates/hyperparts/src/error.rs`. The identity macro emits seven distinct
+string keys, their seven private fields and fourteen public methods. Reviewed
+the terminal and interface constructors in `crates/hyperparts/src/interface.rs`
+and the non-strict endpoint comparisons used for closed-interval overlap in
+`crates/hyperparts/src/predicate.rs`. Terminal voltage records built by direct
+field assignment require caller-maintained endpoint order. The connection
+query documents this precondition. The constructor checks ordering and the
+overlap test consumes it.
+
+Private HTML built with warnings denied with all features and with defaults
+disabled. All-feature library Rustdoc JSON attached prose to 925 of 925
+named declarations, including the new accessor and private target iterator.
+Of the 143 named re-exports in `crates/hyperparts/src/lib.rs`, 142 resolved
+to documented targets and the external `hyperreal::Real` was outside the
+local index. The 451 generated trait members had no directly attached prose.
+
+All 24 public graph tests passed natively and on 32-bit WASI. The native
+library, dispatch, README, example and doctest targets passed, as did
+all-target Hyperparts Clippy with warnings denied, workspace formatting
+and the 19 audit-script tests. Ran the basic example, the query benchmark and
+the atlas resource sweep for all five family query series. The ledger now
+references 2,763 of 3,207 tracked Rust paths, including partial and historical
+reviews.
+
 ## Next work
 
 Trace replay of branches spanning multiple knot cells, and root enclosures

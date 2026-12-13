@@ -15,7 +15,7 @@ use crate::{
 pub struct PartQueryEvidence {
     /// Sources consulted.
     pub sources: Vec<SourceRef>,
-    /// Short machine-readable facts used in the decision.
+    /// Fact strings supplied by sources or recorded by the query that used them.
     pub facts: Vec<String>,
 }
 
@@ -122,7 +122,7 @@ pub struct ImportReport {
 pub struct PartFamily {
     /// Stable key used in the graph’s ordered family index.
     id: PartId,
-    /// Source display label used for substring queries.
+    /// Display label searched verbatim by [`PartConstraint::FamilyNameContains`].
     name: String,
     /// Variants ordered by their stable identities.
     variants: BTreeMap<VariantId, PartVariant>,
@@ -264,9 +264,15 @@ impl PartVariant {
         self.subparts.push(part);
     }
 
-    /// Adds a process capability.
+    /// Append a process statement to this variant. Graph-wide target lookup uses
+    /// the separate records inserted by [`PartGraph::add_capability`].
     pub fn add_process(&mut self, process: ProcessCapability) {
         self.processes.push(process);
+    }
+
+    /// Borrow this variant's process statements in the order supplied to [`Self::add_process`].
+    pub fn processes(&self) -> &[ProcessCapability] {
+        &self.processes
     }
 
     /// Returns a terminal by id.
@@ -369,26 +375,15 @@ impl PartGraph {
             .collect()
     }
 
-    /// Finds typed capabilities that declare the target as an input or output.
+    /// Collect every declaration with this exact input or output handle in insertion order.
+    /// Each record retains its operating envelope, review status and evidence.
     pub fn capabilities_for_target(&self, target: &str) -> Vec<&Capability> {
-        self.capabilities
-            .iter()
-            .filter(|capability| {
-                capability.inputs.iter().any(|input| input.handle == target)
-                    || capability
-                        .outputs
-                        .iter()
-                        .any(|output| output.handle == target)
-            })
-            .collect()
+        self.matching_capabilities(target).collect()
     }
 
-    /// Returns whether any typed capability declares the target as an input or output.
-    ///
-    /// Use this when only existence matters; unlike [`Self::capabilities_for_target`],
-    /// it stops at the first match and does not allocate a result vector.
-    pub fn has_capability_target(&self, target: &str) -> bool {
-        self.capabilities.iter().any(|capability| {
+    /// Visit each matching declaration once, even if several roles reference the handle.
+    fn matching_capabilities<'a>(&'a self, target: &str) -> impl Iterator<Item = &'a Capability> {
+        self.capabilities.iter().filter(move |capability| {
             capability.inputs.iter().any(|input| input.handle == target)
                 || capability
                     .outputs
@@ -397,11 +392,27 @@ impl PartGraph {
         })
     }
 
-    /// Require every visited constraint to match. Compare family names and IDs
-    /// by case-sensitive substring. Capability targets are graph-wide. Geometry
-    /// requires a known nonblank shape handle and retains its source. Order by
-    /// descending rank and then ascending family ID. Unsupported constraints or
-    /// unavailable handles can produce unknowns alongside successful candidates.
+    /// Test for a declaration of this input or output handle, stopping at the first match
+    /// without allocating a collection.
+    pub fn has_capability_target(&self, target: &str) -> bool {
+        self.matching_capabilities(target).next().is_some()
+    }
+
+    /// Select families satisfying every constraint, stopping at the first failure per family.
+    /// Name and ID substrings are case-sensitive and score ten points each. Interface and
+    /// geometry presence score five each and may be witnessed by different variants.
+    /// A geometry match retains the first known nonblank handle and its source.
+    ///
+    /// Each graph-wide capability target scores three points. Its first declaration in
+    /// insertion order supplies the candidate's sources and facts, with the tool, process
+    /// and review status recorded in the notes. An exact match establishes the presence
+    /// of the requested metadata. Use [`Self::capabilities_for_target`] to inspect all
+    /// applicable declarations and their conditions.
+    ///
+    /// Sort by descending score, breaking ties by ascending family ID. An empty query
+    /// selects every family at zero. Unsupported constraints and unusable shape assertions
+    /// can yield unknowns alongside matches. An empty result with no specific unknown
+    /// gets a general no-match reason.
     pub fn query_parts(&self, query: &PartQuery) -> QueryResult<PartId> {
         let mut unknowns = Vec::new();
         let mut candidates = Vec::new();
@@ -409,12 +420,12 @@ impl PartGraph {
         // those constraints once before visiting candidate families instead of
         // rescanning (and allocating a match vector from) the capability graph
         // for every family.
-        let capability_matches: Vec<bool> = query
+        let capability_matches: Vec<_> = query
             .constraints
             .iter()
             .filter_map(|constraint| match constraint {
                 PartConstraint::HasCapabilityTarget(target) => {
-                    Some(self.has_capability_target(target))
+                    Some(self.matching_capabilities(target).next())
                 }
                 _ => None,
             })
@@ -485,12 +496,18 @@ impl PartGraph {
                         }
                     }
                     PartConstraint::HasCapabilityTarget(target) => {
-                        if *capability_matches
+                        if let Some(claim) = capability_matches
                             .next()
                             .expect("each capability constraint is precompiled")
                         {
                             rank += 3;
                             notes.push(format!("capability target {target} exists"));
+                            notes.push(format!(
+                                "{target} declared by {} using {} ({:?})",
+                                claim.tool.handle, claim.process.handle, claim.status
+                            ));
+                            evidence.sources.extend_from_slice(&claim.evidence.sources);
+                            evidence.facts.extend_from_slice(&claim.evidence.facts);
                         } else {
                             matched = false;
                         }
@@ -545,7 +562,9 @@ impl PartGraph {
 
     /// Look up two variant terminals and classify their connection, retaining the
     /// two polarities as evidence. A missing family, variant or terminal returns
-    /// the corresponding lookup error.
+    /// the corresponding lookup error. This decision covers the recorded polarity
+    /// and, for power pairs, voltage intersection. The caller must preserve
+    /// ordered endpoints when supplying a [`crate::VoltageEnvelope`] directly.
     ///
     /// Ground pairs and signal/passive pairs are safe. Power-to-ground is unsafe.
     /// Two power terminals use closed voltage envelopes. Overlap, including

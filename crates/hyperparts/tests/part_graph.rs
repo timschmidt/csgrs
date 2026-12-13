@@ -202,6 +202,39 @@ fn unknown_import_fields_stay_explicit() {
     assert_eq!(graph.tools().len(), 1);
 }
 
+/// Retrieve authored process statements through their owning variant, in insertion order.
+#[test]
+fn variant_processes_survive_graph_insertion() {
+    let family_id = part("panel");
+    let variant_id = variant("A");
+    let mut record = hyperparts::PartVariant::new(variant_id.clone(), None);
+    let processes = [
+        ProcessCapability {
+            kind: ProcessKind::Subtractive,
+            statement: "drill the panel".into(),
+        },
+        ProcessCapability {
+            kind: ProcessKind::Inspection,
+            statement: "check hole spacing".into(),
+        },
+    ];
+    assert!(record.processes().is_empty());
+    for process in &processes {
+        record.add_process(process.clone());
+    }
+    let mut family = PartFamily::new(family_id.clone(), "Panel");
+    family.insert_variant(record);
+    let mut graph = PartGraph::default();
+    graph.insert_family(family);
+    let stored = graph
+        .family(&family_id)
+        .unwrap()
+        .variant(&variant_id)
+        .unwrap();
+    assert_eq!(stored.processes(), processes);
+    assert!(graph.capabilities().is_empty());
+}
+
 /// Inspect structured qualification categories and counts in an authored NopSCADlib report.
 #[test]
 fn importer_reports_keep_rejected_lossy_stale_and_review_fields_structured() {
@@ -730,6 +763,14 @@ fn typed_capabilities_are_queryable_from_tool_and_target() {
         evidence: PartQueryEvidence::from_fact(source(), "grid jig fixture claim"),
         status: CapabilityStatus::Conditional,
     };
+    let mut stock_claim = capability.clone();
+    stock_claim.outputs.clear();
+    stock_claim.status = CapabilityStatus::NeedsReview;
+    stock_claim.evidence = PartQueryEvidence::from_fact(
+        SourceRef::new("catalog", "stock-table").unwrap(),
+        "stock listed",
+    );
+    graph.add_capability(stock_claim.clone());
     graph.add_capability(capability.clone());
     graph.add_manufacturing_route(ManufacturingRoute {
         handle: "route:gridbeam-hole".into(),
@@ -745,24 +786,48 @@ fn typed_capabilities_are_queryable_from_tool_and_target() {
         status: CapabilityStatus::NeedsReview,
     });
     graph.insert_family(PartFamily::new(part("gridbeam:beam"), "Gridbeam"));
-
-    assert_eq!(graph.capabilities_for_tool("tool:drill-press").len(), 1);
+    graph.insert_family(PartFamily::new(part("gridbeam:angle"), "Grid angle"));
+    assert_eq!(graph.capabilities_for_tool("tool:drill-press").len(), 2);
     assert_eq!(graph.capabilities_for_target("gridbeam:hole").len(), 1);
     assert!(graph.has_capability_target("gridbeam:hole"));
     assert!(!graph.has_capability_target("gridbeam:missing"));
-    assert_eq!(
-        graph
-            .query_parts(&PartQuery {
-                constraints: vec![
-                    PartConstraint::HasCapabilityTarget("gridbeam:hole".into()),
-                    PartConstraint::FamilyNameContains("Grid".into()),
-                    PartConstraint::HasCapabilityTarget("gridbeam:blank".into()),
-                ],
-            })
-            .candidates
-            .len(),
-        1
-    );
+    let result = graph.query_parts(&PartQuery {
+        constraints: vec![
+            PartConstraint::HasCapabilityTarget("gridbeam:hole".into()),
+            PartConstraint::FamilyNameContains("Grid".into()),
+            PartConstraint::HasCapabilityTarget("gridbeam:blank".into()),
+        ],
+    });
+    assert_eq!(result.candidates.len(), 2);
+    let stock_note =
+        "gridbeam:blank declared by tool:drill-press using process:drill-grid-hole (NeedsReview)";
+    for (candidate, id) in result
+        .candidates
+        .iter()
+        .zip(["gridbeam:angle", "gridbeam:beam"])
+    {
+        assert_eq!(candidate.value, part(id));
+        assert_eq!(candidate.rank, 16);
+        assert_eq!(
+            candidate.evidence.status,
+            hyperparts::QueryMatchStatus::ExactMatch
+        );
+        assert!(
+            candidate
+                .evidence
+                .notes
+                .iter()
+                .any(|note| note == stock_note)
+        );
+        assert_eq!(
+            candidate.evidence.evidence.sources,
+            [source(), stock_claim.evidence.sources[0].clone()]
+        );
+        assert_eq!(
+            candidate.evidence.evidence.facts,
+            ["grid jig fixture claim", "stock listed"]
+        );
+    }
     assert!(
         graph
             .query_parts(&PartQuery {
@@ -775,7 +840,7 @@ fn typed_capabilities_are_queryable_from_tool_and_target() {
     );
     assert_eq!(graph.manufacturing_routes()[0].unknowns.len(), 1);
     assert_eq!(
-        graph.capabilities()[0].fixtures[0].status,
+        graph.capabilities()[1].fixtures[0].status,
         CapabilityStatus::Certified
     );
 }

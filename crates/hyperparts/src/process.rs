@@ -161,7 +161,10 @@ pub struct CalibrationState {
     pub status: CapabilityStatus,
 }
 
-/// Full capability claim for a tool/process pair.
+/// Source declaration that a tool can perform a process within the supplied envelope.
+/// [`crate::PartGraph::capabilities_for_target`] matches input and output handles
+/// regardless of review status. Inspect the conditions and requirements before using
+/// a matching record to plan an operation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Capability {
     /// Tool that performs the capability.
@@ -207,7 +210,9 @@ pub struct ManufacturingRoute {
     pub status: CapabilityStatus,
 }
 
-/// A process capability attached to a part variant or tool.
+/// A source's textual description of work associated with a variant or tool.
+/// Variant statements are accessible through [`crate::PartVariant::processes`].
+/// Target lookup uses the input and output handles of [`Capability`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessCapability {
     /// Process kind.

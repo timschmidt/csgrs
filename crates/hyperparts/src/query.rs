@@ -1,8 +1,9 @@
 //! Query carriers for source-attributed part discovery.
 //!
-//! Query results rank candidates with explicit evidence, match status, and
-//! unknowns. A query either returns source-backed facts or reports the missing
-//! or conflicting evidence that prevents certification.
+//! [`crate::PartGraph::query_parts`] ranks family IDs by matches to recorded metadata.
+//! Each candidate carries the evidence collected for its constraints. A missing or
+//! unsupported field may appear in the unknowns. The other query structs describe
+//! requests for consumers that implement the corresponding lookup.
 
 use crate::{PartId, PartQueryEvidence, TerminalId};
 
@@ -65,7 +66,8 @@ pub struct QueryResult<T> {
     pub candidates: Vec<QueryCandidate<T>>,
     /// Unknowns preventing a complete result.
     pub unknowns: Vec<QueryUnknown>,
-    /// Source conflicts encountered during evaluation.
+    /// Conflicts reported by the evaluator. [`crate::PartGraph::query_parts`] leaves this
+    /// empty because its presence and substring tests do not reconcile competing claims.
     pub conflicts: Vec<String>,
 }
 
@@ -82,11 +84,12 @@ pub enum PartConstraint {
         /// Case-sensitive substring to find in the family ID.
         String,
     ),
-    /// Candidate must expose at least one interface.
+    /// A variant must declare at least one interface. Terminal references are unchecked.
     HasInterface,
     /// A variant must supply a known nonblank shape handle. The query returns its source.
     HasGeometry,
-    /// The graph must contain a capability declaring this input or output handle.
+    /// The graph must contain a capability declaring this exact input or output handle.
+    /// The first matching declaration supplies evidence regardless of its review status.
     HasCapabilityTarget(
         /// Target input or output handle looked up across the graph.
         String,
@@ -101,7 +104,7 @@ pub enum PartConstraint {
 /// General part query.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PartQuery {
-    /// Constraints to apply.
+    /// Constraints in evaluation order. All must match for the family to be returned.
     pub constraints: Vec<PartConstraint>,
 }
 
