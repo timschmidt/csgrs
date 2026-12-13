@@ -1,3 +1,7 @@
+//! Compare rational and dyadic logarithms with directed MPFR at grid exponents
+//! from -64 to zero. Nonpositive sources must fail and sources crossing zero
+//! have a lower-unbounded image. Replay each admitted image, check its set
+//! operations, then exponentiate it and bound the defined source again.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -64,7 +68,15 @@ fuzz_target!(|data: [i16; 4]| {
         );
         // Log outputs remain valid inputs to the next monotone function.
         let back = restored.exp(precision, &mut budget()).unwrap();
-        assert!(!back.range.is_empty());
+        assert_eq!(back.domain, DomainCoverage::Complete);
+        let (lower, upper, e) = back.range.as_finite().unwrap().bounds().unwrap();
+        let lower = oracle::q(lower, e);
+        if lo <= 0 {
+            assert_eq!(lower, 0);
+        } else {
+            assert!(lower >= 0 && lower <= lo);
+        }
+        assert!(oracle::q(upper, e) >= hi);
     }
     let power = DyadicInterval::point(1.into(), exponent)
         .unwrap()

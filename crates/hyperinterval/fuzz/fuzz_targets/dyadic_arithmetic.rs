@@ -1,3 +1,7 @@
+//! Build two inhabited dyadic intervals from four signed 16-bit endpoints and
+//! three grid exponents in -8..=8. Widened integer extrema and directed division
+//! supply expected arithmetic, order and bisection results. All operations in
+//! a case share one 256-bit, ten-million-work-unit budget.
 #![no_main]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use libfuzzer_sys::fuzz_target;

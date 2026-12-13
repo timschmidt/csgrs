@@ -1,3 +1,7 @@
+//! Compare dyadic and rational exponentials against grid-rounded directed MPFR
+//! endpoints. Four signed words select ordered numerators in -8..=8, a dyadic
+//! scale or rational denominator, and a grid exponent in -72..=0. Each admitted
+//! range must survive JSON replay and remain enclosed on a grid 16 times coarser.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

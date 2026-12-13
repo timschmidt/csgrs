@@ -2,11 +2,13 @@
 use hyperreal::Rational;
 use rug::Rational as Mpq;
 
-/// Transfer the sign and canonical integer magnitudes through decimal strings.
-/// GMP then owns the exact ratio used for comparison and independent arithmetic.
+/// Transfer the stored magnitudes through decimal strings and apply the source
+/// sign. GMP reduces the resulting ratio, so observing a lazy coordinate here
+/// leaves its Hyperreal canonicalization cache available for a cold operation.
 pub fn mpq(value: &Rational) -> Mpq {
-    let numerator: rug::Integer = value.numerator().to_string().parse().unwrap();
-    let denominator: rug::Integer = value.denominator().to_string().parse().unwrap();
+    let (_, numerator, denominator) = value.ratio_parts();
+    let numerator: rug::Integer = numerator.to_string().parse().unwrap();
+    let denominator: rug::Integer = denominator.to_string().parse().unwrap();
     Mpq::from((
         if value.is_negative() {
             -numerator

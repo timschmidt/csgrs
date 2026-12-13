@@ -1,11 +1,24 @@
+//! Check Q2.30 JSON admission against the independent optional pair of i32
+//! numerators. On inputs of at least 16 bytes, the first four little-endian
+//! words also define two closed intervals for exact hull and intersection
+//! checks. Integer ranges share their endpoint ordering and sign sets.
 #![no_main]
 
 use hyperinterval::{FixedInterval, IntegerRange, IntervalError};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
+    /// The receiving type supplies the binary scale absent from the JSON pair.
     type Fixed = FixedInterval<i32, 30>;
-    if let Ok(value) = serde_json::from_slice::<Fixed>(data) {
+    let decoded = serde_json::from_slice::<Fixed>(data);
+    match serde_json::from_slice::<Option<[i32; 2]>>(data) {
+        Ok(None) => assert!(decoded.as_ref().unwrap().is_empty()),
+        Ok(Some([lo, hi])) if lo <= hi => {
+            assert_eq!(decoded.as_ref().unwrap().bounds(), Some((lo, hi)));
+        }
+        _ => assert!(decoded.is_err()),
+    }
+    if let Ok(value) = decoded {
         if let Some((lower, upper)) = value.bounds() {
             assert!(lower <= upper);
         }
@@ -28,6 +41,13 @@ fuzz_target!(|data: &[u8]| {
     let second = Fixed::new(c.min(d), c.max(d)).unwrap();
     let common = first.intersection(&second);
     let hull = first.hull(&second);
+    let lo = a.min(b).max(c.min(d));
+    let hi = a.max(b).min(c.max(d));
+    assert_eq!(common.bounds(), (lo <= hi).then_some((lo, hi)));
+    assert_eq!(
+        hull.bounds(),
+        Some((a.min(b).min(c.min(d)), a.max(b).max(c.max(d))))
+    );
     for point in [a, b, c, d, 0] {
         assert_eq!(
             common.contains_point(point),

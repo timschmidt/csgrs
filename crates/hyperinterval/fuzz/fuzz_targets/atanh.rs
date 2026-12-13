@@ -1,3 +1,7 @@
+//! Probe both open atanh poles with signed offsets around -1, zero and 1 on
+//! grids with up to 60 fractional bits. The oracle checks domain coverage,
+//! finite or unbounded range shape and outward finite endpoint bounds using
+//! directed 512-bit MPFR. Output grid exponents range from -64 to 5.
 #![no_main]
 
 #[path = "../../tests/support/dyadic_oracle.rs"]

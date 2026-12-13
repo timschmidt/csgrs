@@ -1,3 +1,7 @@
+//! Compare signed and unsigned 128-bit affine images with GMP endpoint extrema.
+//! Four words supply the endpoints, factor and translation. Reduced factors
+//! exercise representable images, and the signed singleton case allows the
+//! product to overflow intermediate storage before the offset cancels it.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

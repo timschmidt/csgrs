@@ -98,10 +98,6 @@ fn magnitude_shortcuts_and_unreduced_coordinates() {
     let huge = Rational::from_bigint_fraction(BigInt::from(wide), 3u8.into()).unwrap();
     let source = RationalInterval::new(-tiny.clone(), tiny).unwrap();
     let overflow = RationalInterval::point(huge);
-    let coordinate = rational_coordinate::coordinate(6., 3.);
-    let (.., raw_denominator) = coordinate.ratio_parts();
-    assert!(raw_denominator.bits() > 1);
-    let raw = RationalInterval::point(coordinate);
     /// Select the sign bit and enclosure width for the magnitude and cache witnesses.
     macro_rules! check {
         ($ty:ty, $sign:expr) => {
@@ -115,6 +111,9 @@ fn magnitude_shortcuts_and_unreduced_coordinates() {
                     <$ty>::from_rational(&overflow, &mut DyadicBudget::new(1, 1)),
                     Err(IntervalError::Overflow)
                 );
+                let coordinate = rational_coordinate::coordinate(6., 3.);
+                assert!(coordinate.ratio_parts().2.bits() > 1);
+                let raw = RationalInterval::point(coordinate);
                 let mut cold = budget();
                 assert_eq!(
                     <$ty>::from_rational(&raw, &mut cold).unwrap().bounds(),
@@ -143,6 +142,28 @@ mod mpfr_cache;
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/rational_oracle.rs"]
 mod rational_oracle;
+
+/// Reading a retained coordinate for an independent expectation must leave
+/// the first lazy canonicalization available to the operation under test.
+#[cfg(all(feature = "dispatch-trace", not(target_env = "msvc")))]
+#[test]
+fn gmp_oracle_leaves_source_canonicalization_cold() {
+    use hyperreal::dispatch_trace;
+
+    let value = rational_coordinate::coordinate(6., -3.);
+    assert!(value.ratio_parts().2.bits() > 1);
+    dispatch_trace::reset();
+    let expected = dispatch_trace::with_recording(|| rational_oracle::mpq(&value));
+    let observed = dispatch_trace::take_trace();
+    assert_eq!(expected, -3);
+    assert_eq!(observed.operation_count("rational", "canonicalization"), 0);
+    dispatch_trace::reset();
+    dispatch_trace::with_recording(|| assert_eq!(value.denominator(), &BigUint::from(1u8)));
+    assert_eq!(
+        dispatch_trace::take_trace().operation_count("rational", "canonicalization"),
+        1
+    );
+}
 
 /// Compare exact rational endpoint projections with directed MPFR at both IEEE widths.
 /// Probe both sides of exponent boundaries, general ratios and overflow of either endpoint.

@@ -9,6 +9,16 @@
 //! integer sets; `fixed` enables closed real intervals on an exact binary
 //! lattice. Neither feature depends on Hyperreal. Optional `serde` validates
 //! endpoint order and scale on import. There is no ambient rounding state.
+//!
+//! With `dyadic`, interval arithmetic uses integer mantissas, a binary
+//! exponent and an explicit size/work budget. With `rational`, finite bounds
+//! retain exact ratios. Extended and split carriers represent unbounded or
+//! disconnected images where the operation supports them. Functions with a
+//! restricted real domain can return a range together with its domain coverage.
+//! The `float-proposal` types retain candidate endpoints. For directed
+//! finite IEEE enclosures use `float-enclosure`, which checks target
+//! qualification at nonempty ingress. The `real-ball` feature retains an
+//! exact real center and rational radius for later enclosure requests.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

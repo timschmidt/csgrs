@@ -5,11 +5,18 @@ use hyperinterval::{FixedInterval, IntervalError};
 use std::hint::black_box;
 use std::time::Instant;
 
+/// Exact Q2.30 endpoint numerators, or status 1 for overflow and 2 for a
+/// zero-containing divisor. The timing loop requires successful fixtures.
 type Output = Result<(i32, i32), u8>;
+/// Two ordered pairs of raw signed Q2.30 endpoints, one pair per operand.
 type Input = [i32; 4];
 
+/// Construct both Hyperinterval operands on every call. Select addition,
+/// subtraction, multiplication or division with 0 through 3, or square the
+/// first interval otherwise. An invalid fixture or unexpected error panics.
 #[inline(never)]
 fn shared(operation: u8, input: Input) -> Output {
+    /// Fixed-point carrier with the firmware's 30 fractional bits.
     type I = FixedInterval<i32, 30>;
     let [a, b, c, d] = input;
     let x = I::new(a, b).unwrap();
@@ -30,6 +37,8 @@ fn shared(operation: u8, input: Input) -> Output {
         })
 }
 
+/// Run the matching operation through the supplied firmware API and translate
+/// its endpoint bits and range/division failures to the common output format.
 #[inline(never)]
 fn legacy(operation: u8, input: Input) -> Output {
     let [a, b, c, d] = input;
@@ -51,6 +60,9 @@ fn legacy(operation: u8, input: Input) -> Output {
         })
 }
 
+/// Time full passes over the supplied fixtures, including wrapper calls and
+/// the wrapping endpoint checksum. Return elapsed wall-clock nanoseconds and
+/// the checksum. A refused operation panics before a sample can be reported.
 fn measure(
     operation: u8,
     inputs: &[Input],
@@ -69,6 +81,9 @@ fn measure(
     (start.elapsed().as_nanos(), checksum)
 }
 
+/// Check both backends on four successful inputs for each operation and warm
+/// them before sampling. Alternate backend order, emitting 30 paired CSV
+/// samples per operation with 65,536 completed calls per backend per pair.
 fn main() {
     let inputs = [
         [1 << 27, 1 << 28, 1 << 29, 3 << 28],

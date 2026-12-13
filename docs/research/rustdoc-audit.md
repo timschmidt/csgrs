@@ -53942,6 +53942,71 @@ the registered digest. Checked the added section against its reviewed fixture
 and audit record before updating the register. All 12 scope tests and seven
 field-checker tests passed.
 
+## Hyperinterval oracle independence, fuzz targets and Q30 checks (12 December 2026)
+
+On `2ce5b3b45`, reading a lazy line-intersection coordinate through
+`crates/hyperinterval/tests/support/rational_oracle.rs` recorded a Hyperreal
+canonicalization before the operation being checked. For P4/P10 the observer
+now transfers the stored unsigned parts and sign to GMP, which reduces its
+own ratio. In `crates/hyperinterval/tests/rational_float_projection.rs` the
+negative coordinate gives exactly −3 with zero canonicalizations during
+observation and one at the first subsequent canonical denominator read.
+Each IEEE width also starts its cold/warm comparison with a fresh coordinate.
+Reviewed the four native MPFR module bindings in
+`crates/hyperinterval/tests/support/native_float_oracles.rs` against their
+platform gate and the binary32 and binary64 test expansions.
+
+Reviewed the full byte-input or typed-input body of each target below and
+its shared expectations. The libFuzzer macro supplies the initializer,
+input decoder and call into the target body. The typed decoder skips inputs
+shorter than its minimum size. Private HTML built for all seven targets.
+
+| Target | Acceptance evidence |
+| --- | --- |
+| `crates/hyperinterval/fuzz/fuzz_targets/constructors.rs` | Valid JSON must decode to its original Q2.30 numerators or empty. Wrong shapes, out-of-range numerators and reversed bounds must fail. Four input words also give exact intersection and hull endpoints. |
+| `crates/hyperinterval/fuzz/fuzz_targets/integer_affine.rs` | GMP computes endpoint images before narrowing. Signed cancellation and unsigned overflow have independent expectations. |
+| `crates/hyperinterval/fuzz/fuzz_targets/cartesian_shapes.rs` | Seven matrix shapes exercise invalid wire edits, empty products, index bounds, endpoint rounding, prefix overflow and replay into a transposed action. |
+| `crates/hyperinterval/fuzz/fuzz_targets/dyadic_arithmetic.rs` | Widened integer extrema and directed division check mixed grids. Bisection, midpoint/radius reconstruction, powers and set queries share the case budget. |
+| `crates/hyperinterval/fuzz/fuzz_targets/exponential.rs` | Directed MPFR bounds check both endpoint grids. Both source families must give complete coverage and their replayed ranges must fit the coarser grid enclosure. |
+| `crates/hyperinterval/fuzz/fuzz_targets/logarithm.rs` | Sources with a positive upper bound yield finite or lower-unbounded images. Exponentiating the replay must cover the defined source up to its original upper bound. The closed image for a source reaching zero has lower bound zero. |
+| `crates/hyperinterval/fuzz/fuzz_targets/atanh.rs` | Cases around both poles check empty-domain refusal, partial or complete coverage, ray direction and directed finite bounds. |
+
+Two isolated fault-injection runs simulated rejection of the valid JSON pair
+`[-3,11]` and substitution of the singleton one for the exponential of a
+replayed logarithm of [2,4]. Both passed the previous checks and failed the
+revised ones. Nine release fuzz binaries built from the repository sources,
+including conversions and rational powers, passed 193 fixed-input executions.
+
+Reviewed the feature gates and exports in `crates/hyperinterval/src/lib.rs`.
+Default and all-feature private library HTML built with warnings denied.
+The all-feature private JSON inventory found 27 re-exports without separate
+prose. Each resolved to a documented definition with a rendered root page.
+The other 111 entries without attached prose were derived trait functions.
+`crates/hyperinterval/tests/widths.rs` checks fixed full-span distance,
+IEEE ordering when rounded projections coincide, width replay and scaled
+dyadic order across exponent limits. `crates/hyperinterval/tests/integer_scale.rs`
+checks attained integer extrema, gaps inside their hull, typed overflow and
+subsequent addition. Across 11 native integration targets 80 tests passed.
+All 23 all-feature library doctests passed.
+
+Reviewed `crates/hyperinterval/conformance/fixed_cost.rs` and built its private
+HTML. `crates/hyperinterval/conformance/alumina_q30.rs` and
+`crates/hyperinterval/tests/fixed_additive.rs` match the sources reviewed at
+`6c602ca5b`. On Rust 1.88 the three Q30 differential tests passed against
+pre-delegation firmware `bdee397d0`. Independent rational extrema and Q2.30
+rounding reproduced the counts and checksums in all 300 paired-probe rows.
+Reviewed the exported case counter in
+`crates/hyperinterval/conformance/wasm-dyadic/src/lib.rs` and built its private
+HTML for freestanding Wasm and qualified WASI Preview 1. Two fresh instances
+of each release guest returned 56 after checking signed endpoint bits and
+typed overflow at both widths.
+
+The file inventory now locates all 174 tracked Hyperinterval Rust paths in
+this ledger. Repository-wide, 902 Rust paths still lack an exact reference.
+These counts track file locators. Item coverage and platform execution are
+scoped to the builds above. The focused Clippy checks, three format checks
+and 19 audit-tool tests passed.
+
 ## Next work
 
 Follow diagnostic formatting through higher-level geometric source records that
