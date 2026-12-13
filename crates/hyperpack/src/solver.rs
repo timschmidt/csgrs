@@ -251,7 +251,9 @@ fn earliest_layout(
             y,
             z,
         };
-        if !crate::replay::contains(bin, item, &placement).ok_or(BranchObstruction::Undecided)? {
+        if !crate::replay::contains(bin, &item.size, placement.coordinates())
+            .ok_or(BranchObstruction::Undecided)?
+        {
             return Err(BranchObstruction::OutsideBin);
         }
         placements.push(placement);
@@ -267,10 +269,10 @@ fn first_overlap(
     for right in 1..items.len() {
         for left in 0..right {
             if !crate::replay::disjoint(
-                &items[left],
-                &placements[left],
-                &items[right],
-                &placements[right],
+                &items[left].size,
+                placements[left].coordinates(),
+                &items[right].size,
+                placements[right].coordinates(),
             )
             .ok_or(BranchObstruction::Undecided)?
             {

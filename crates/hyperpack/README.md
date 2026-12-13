@@ -168,6 +168,11 @@ trace counts, objective, and replay.
 
 - Cuboid heuristics include first/best fit by volume, maximum side, or footprint
   area; extreme-point; maximal-space; guillotine best-volume; and LAFF.
+- `CuboidHeuristicReport3::rejected` lists every item left unplaced.
+  `undecided_fit_items` identifies omissions with an undecided fit at a
+  visited site. A later certified site can still place an item. The trace
+  counts undecided fits, item orderings, site scores and residual partitions
+  separately. Feasibility replay checks the emitted placements.
 - `auto_cuboid_portfolio_3d` evaluates a deterministic budgeted portfolio.
 - `local_search_order_3d`, `tabu_search_order_3d`,
   `multistart_order_3d`, `reinsert_unplaced_order_3d`, and `empty_bins_3d`

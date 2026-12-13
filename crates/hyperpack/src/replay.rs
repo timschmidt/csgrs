@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
-use crate::{Bin3, Item3, ItemId, PackResult, Placement3};
+use crate::{AxisBox3, Bin3, Item3, ItemId, PackResult, Placement3};
 
 /// Replay status for a proposed packing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,7 +84,7 @@ impl FeasibilityReplay3 {
             crate::model::placement_items(&item_map, placements.iter().map(|p| &p.item))?;
         for (placement, item) in placements.iter().zip(&placement_items) {
             containment_checks += 1;
-            match contains(bin, item, placement) {
+            match contains(bin, &item.size, placement.coordinates()) {
                 Some(true) => {}
                 Some(false) => {
                     facts.push(format!("{} outside bin", placement.item.as_str()));
@@ -112,10 +112,10 @@ impl FeasibilityReplay3 {
                 let right = &placements[right_index];
                 no_overlap_checks += 1;
                 match disjoint(
-                    placement_items[left_index],
-                    left,
-                    placement_items[right_index],
-                    right,
+                    &placement_items[left_index].size,
+                    left.coordinates(),
+                    &placement_items[right_index].size,
+                    right.coordinates(),
                 ) {
                     Some(true) => {}
                     Some(false) => {
@@ -220,31 +220,31 @@ pub fn verify_packing_3d(
 }
 
 /// Decide closed bin containment for one translated, fixed-orientation item.
-pub(crate) fn contains(bin: &Bin3, item: &Item3, placement: &Placement3) -> Option<bool> {
+pub(crate) fn contains(bin: &Bin3, size: &AxisBox3, [x, y, z]: [&Real; 3]) -> Option<bool> {
     crate::predicate::decide_all!(
-        nonnegative(&placement.x),
-        nonnegative(&placement.y),
-        nonnegative(&placement.z),
-        leq(&(placement.x.clone() + item.size.x.clone()), &bin.size.x),
-        leq(&(placement.y.clone() + item.size.y.clone()), &bin.size.y),
-        leq(&(placement.z.clone() + item.size.z.clone()), &bin.size.z),
+        nonnegative(x),
+        nonnegative(y),
+        nonnegative(z),
+        leq(&(x + &size.x), &bin.size.x),
+        leq(&(y + &size.y), &bin.size.y),
+        leq(&(z + &size.z), &bin.size.z),
     )
 }
 
 /// Decide interior disjointness along any axis, accepting shared faces.
 pub(crate) fn disjoint(
-    left_item: &Item3,
-    left: &Placement3,
-    right_item: &Item3,
-    right: &Placement3,
+    left: &AxisBox3,
+    [lx, ly, lz]: [&Real; 3],
+    right: &AxisBox3,
+    [rx, ry, rz]: [&Real; 3],
 ) -> Option<bool> {
     crate::predicate::decide_any!(
-        leq(&(left.x.clone() + left_item.size.x.clone()), &right.x),
-        leq(&(right.x.clone() + right_item.size.x.clone()), &left.x),
-        leq(&(left.y.clone() + left_item.size.y.clone()), &right.y),
-        leq(&(right.y.clone() + right_item.size.y.clone()), &left.y),
-        leq(&(left.z.clone() + left_item.size.z.clone()), &right.z),
-        leq(&(right.z.clone() + right_item.size.z.clone()), &left.z),
+        leq(&(lx + &left.x), rx),
+        leq(&(rx + &right.x), lx),
+        leq(&(ly + &left.y), ry),
+        leq(&(ry + &right.y), ly),
+        leq(&(lz + &left.z), rz),
+        leq(&(rz + &right.z), lz),
     )
 }
 

@@ -62,6 +62,13 @@ pub struct Placement3 {
     pub z: Real,
 }
 
+impl Placement3 {
+    /// Borrow the lower corner in x, y, z order for containment and pair replay.
+    pub(crate) fn coordinates(&self) -> [&Real; 3] {
+        [&self.x, &self.y, &self.z]
+    }
+}
+
 /// Heuristic family that proposed a packing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HeuristicFamily {

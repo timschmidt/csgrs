@@ -1,14 +1,18 @@
 //! Exact-aware 3D cuboid heuristic proposal reports.
 //!
-//! The 3D proposal baselines use deterministic corner points and free boxes
-//! derived from placed cuboids, including bottom-left/back/front, extreme-point,
-//! and maximal-space ideas. Candidate enumeration may be heuristic, but
-//! containment and no-overlap acceptance are exact. Free-box state is
-//! intentionally conservative and is not an optimality proof.
+//! Engines try translations of fixed-orientation cuboids at selected sites.
+//! A fit requires proof on every necessary axis and against every earlier box.
+//! The replay classifies the emitted subset. Inspect `rejected` for omissions
+//! and `undecided_fit_items` for skipped items with an unresolved candidate.
+//! The frontier covers only the engine's sites. Free boxes may omit residuals
+//! whose positive extents could not be certified.
+//!
+//! Dimensions must be strictly positive and inventory IDs unique. Replay
+//! propagates typed input errors. A score comparison can also remain undecided,
+//! in which case the engine keeps its incumbent. There is no total-work limit.
 
 use hyperreal::Real;
 
-use crate::heuristic2d::nonnegative;
 use crate::heuristic2d::positive;
 use crate::{
     AxisBox3, Bin3, FeasibilityStatus, Item3, ItemId, PackResult, PackingVerification3, Placement3,
@@ -18,9 +22,9 @@ use crate::{
 /// 3D cuboid heuristic family implemented by this module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CuboidHeuristic3 {
-    /// First feasible exact corner point after decreasing-volume item sorting.
+    /// First certified fit in face order after decreasing-volume item sorting.
     FirstFitDecreasingVolume,
-    /// Feasible exact corner point with least residual corner volume.
+    /// Prefer a certified decrease in residual corner volume among fitting face sites.
     BestFitDecreasingVolume,
     /// First feasible exact corner point after decreasing-max-side sorting.
     FirstFitDecreasingMaxSide,
@@ -71,7 +75,7 @@ pub struct PlacementCandidate3 {
     pub placement: Placement3,
     /// Exact item size used by this fixed-orientation candidate.
     pub size: AxisBox3,
-    /// Candidate-point index that generated the placement.
+    /// Zero-based index in the frontier or free-box list at the time of selection.
     pub point_index: usize,
 }
 
@@ -82,12 +86,47 @@ pub struct CuboidHeuristicTrace3 {
     pub considered_items: usize,
     /// Candidate placements emitted.
     pub emitted_candidates: usize,
-    /// Items rejected before replay because no candidate point fit.
+    /// Items for which the engine emitted no placement.
     pub rejected_items: usize,
-    /// Exact comparisons performed by the proposal stage.
+    /// Comparison charges at instrumented proposal sites. Fit checks charge whole axis
+    /// groups even on a short circuit. This counter excludes replay and scalar refinement.
     pub exact_comparisons: usize,
     /// Candidate points inspected by the proposal stage.
     pub candidate_points: usize,
+    /// Visited candidate sites whose complete fit was undecided under strict predicates.
+    pub undecided_candidate_fits: usize,
+    /// Residual free boxes omitted because strict positivity of all extents was undecided.
+    pub undecided_free_boxes: usize,
+    /// Item ordering comparisons that could not certify which key was larger.
+    pub undecided_orderings: usize,
+    /// Unresolved comparisons while ranking certified fits by residual or coordinates.
+    pub undecided_score_comparisons: usize,
+}
+
+impl CuboidHeuristicTrace3 {
+    /// Start accounting for this inventory before building the ordering keys.
+    fn new(considered_items: usize) -> Self {
+        Self {
+            considered_items,
+            emitted_candidates: 0,
+            rejected_items: 0,
+            exact_comparisons: 0,
+            candidate_points: 0,
+            undecided_candidate_fits: 0,
+            undecided_free_boxes: 0,
+            undecided_orderings: 0,
+            undecided_score_comparisons: 0,
+        }
+    }
+
+    /// Compare scores under strict policy and count each unresolved query.
+    fn compare_scores(&mut self, left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
+        let order = crate::predicate::compare(left, right);
+        if order.is_none() {
+            self.undecided_score_comparisons += 1;
+        }
+        order
+    }
 }
 
 /// Full 3D proposal plus exact replay report.
@@ -97,14 +136,17 @@ pub struct CuboidHeuristicReport3 {
     pub heuristic: CuboidHeuristic3,
     /// Candidate placements proposed before replay.
     pub candidates: Vec<PlacementCandidate3>,
-    /// Candidate points inspected or left as exact placement frontiers.
+    /// Final face frontier for corner engines, or the sequence of inspected origins
+    /// (including revisits) for free-box engines.
     pub points: Vec<CandidatePoint3>,
     /// Trace counters.
     pub trace: CuboidHeuristicTrace3,
     /// Exact replay of the emitted placements.
     pub replay: PackingVerification3,
-    /// Item ids rejected by the proposal stage.
+    /// Every item left unplaced, in proposal order.
     pub rejected: Vec<ItemId>,
+    /// Subset of rejected IDs with at least one undecided fit among the sites tried for that item.
+    pub undecided_fit_items: Vec<ItemId>,
     /// Exact free boxes retained by free-space based heuristics.
     pub free_boxes: Vec<FreeBox3>,
 }
@@ -112,7 +154,7 @@ pub struct CuboidHeuristicReport3 {
 /// Proposes a 3D cuboid layout with first-fit decreasing-volume corner points.
 ///
 /// Items are sorted by non-increasing exact volume when the sign comparison can
-/// be certified; uncertified ties retain source order. Each item takes the
+/// be certified. An undecided key comparison stops that insertion. Each item takes the
 /// first exact candidate point that passes proposal-time containment and
 /// no-overlap checks. The resulting layout is still accepted only through
 /// [`verify_packing_3d`].
@@ -127,9 +169,9 @@ pub fn cuboid_first_fit_decreasing_volume_3d(
 ///
 /// This scans the same exact candidate points as
 /// [`cuboid_first_fit_decreasing_volume_3d`], but chooses the feasible point
-/// with least exact residual corner volume
+/// by comparing residual corner volume
 /// `(bin_x - x - item_x) * (bin_y - y - item_y) * (bin_z - z - item_z)`, then
-/// uses lowest `z`, `y`, and `x` as deterministic tie-breakers.
+/// prefers lower `z`, `y`, and `x` on certified ties.
 pub fn cuboid_best_fit_decreasing_volume_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -140,8 +182,7 @@ pub fn cuboid_best_fit_decreasing_volume_3d(
 /// Proposes a 3D cuboid layout with first-fit decreasing-max-side corner points.
 ///
 /// The ordering key is the exact maximum of each cuboid's three side lengths.
-/// This antagonizes long rods and slabs before smaller pieces, while retaining
-/// exact replay as the acceptance boundary.
+/// Longer rods and slabs take priority when their keys can be ordered.
 pub fn cuboid_first_fit_decreasing_max_side_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -193,9 +234,8 @@ pub fn cuboid_best_fit_decreasing_footprint_area_3d(
 ///
 /// Candidate points are exact x/y/z face origins induced by already emitted
 /// cuboids. Following the deepest-bottom-left-fill heuristic family, this
-/// volume-ordered variant scans all feasible points and chooses lowest exact
-/// `y`, then lowest `z`, then lowest `x`. Exact replay remains the acceptance
-/// gate.
+/// volume-ordered variant scans the fitting sites and prefers lower `y`, then
+/// `z`, then `x` when those comparisons are certified.
 pub fn cuboid_extreme_point_decreasing_volume_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -206,7 +246,7 @@ pub fn cuboid_extreme_point_decreasing_volume_3d(
 /// Proposes a 3D layout with conservative exact free-box splitting.
 ///
 /// Keeps exact origin-bearing free boxes, places each decreasing-volume item at
-/// the origin of the best exact residual-volume box, and partitions that box into
+/// the origin of the selected residual-volume box, and partitions that box into
 /// right/front/top residual boxes. Those residual boxes are scheduling state;
 /// the returned placements are trusted only after [`verify_packing_3d`] replay.
 pub fn cuboid_maximal_space_decreasing_volume_3d(
@@ -219,10 +259,9 @@ pub fn cuboid_maximal_space_decreasing_volume_3d(
 /// Proposes a 3D layout with exact guillotine-style residual splits.
 ///
 /// Treats retained free boxes as a cut-feasible scheduling state. It places
-/// each decreasing-volume cuboid in the best exact residual-volume free box and
+/// each decreasing-volume cuboid in the selected residual-volume free box and
 /// emits the right/front/top residual boxes induced by sequential orthogonal
-/// cuts. The cut tree is proposal evidence only; exact 3D containment and
-/// no-overlap replay still decides acceptance.
+/// cuts. The report retains the remaining boxes. Feasibility comes from replay.
 pub fn cuboid_guillotine_best_volume_fit_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -235,8 +274,8 @@ pub fn cuboid_guillotine_best_volume_fit_3d(
 /// LAFF/largest-area-fit-first container packers prioritize broad base
 /// footprints before smaller pieces, then build from low layers. This
 /// implementation sorts by exact `x * y` footprint area, scans
-/// exact face-induced candidate points, chooses the certified lowest `z`, then
-/// `y`, then `x`, and accepts only through [`verify_packing_3d`].
+/// face-induced candidate points and prefers lower `z`, then `y`, then `x`
+/// on certified comparisons. [`verify_packing_3d`] checks emitted placements.
 pub fn cuboid_laff_largest_area_fit_first_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -244,27 +283,15 @@ pub fn cuboid_laff_largest_area_fit_first_3d(
     cuboid_ordered_corner_points_3d(bin, items, CuboidHeuristic3::LaffLargestAreaFitFirst)
 }
 
+/// Visit the origin and face sites in generation order. Emit only proved fits and replay the subset.
 fn cuboid_ordered_corner_points_3d(
     bin: &Bin3,
     items: &[Item3],
     heuristic: CuboidHeuristic3,
 ) -> PackResult<CuboidHeuristicReport3> {
-    let mut trace = CuboidHeuristicTrace3 {
-        considered_items: items.len(),
-        emitted_candidates: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_points: 0,
-    };
-    let mut ordered = items.iter().enumerate().collect::<Vec<_>>();
-    ordered.sort_by(|(left_index, left), (right_index, right)| {
-        trace.exact_comparisons += 1;
-        match compare_desc(&sort_key(left, heuristic), &sort_key(right, heuristic)) {
-            Some(ordering) => ordering.then_with(|| left_index.cmp(right_index)),
-            None => left_index.cmp(right_index),
-        }
-    });
-
+    let mut trace = CuboidHeuristicTrace3::new(items.len());
+    let ordered = ordered_items(items, heuristic, &mut trace);
+    let mut undecided_fit_items = Vec::new();
     let mut candidates = Vec::<PlacementCandidate3>::new();
     let mut rejected = Vec::new();
     let mut points = vec![CandidatePoint3 {
@@ -273,14 +300,20 @@ fn cuboid_ordered_corner_points_3d(
         z: Real::zero(),
     }];
 
-    for (_, item) in ordered {
+    for (item, _) in ordered {
+        let prior_undecided = trace.undecided_candidate_fits;
         let mut best = None::<CuboidChoice3>;
-        for (point_index, point) in candidate_points_from(&candidates).into_iter().enumerate() {
+        for (point_index, point) in points.iter().enumerate() {
             trace.candidate_points += 1;
-            if !candidate_fits(bin, item, &candidates, &point, &mut trace) {
-                continue;
+            match candidate_fits(bin, item, &candidates, point, &mut trace) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    trace.undecided_candidate_fits += 1;
+                    continue;
+                }
             }
-            let residual = residual_corner_volume(bin, item, &point);
+            let residual = residual_corner_volume(bin, item, point);
             let choice = CuboidChoice3 {
                 point_index,
                 point: point.clone(),
@@ -329,6 +362,9 @@ fn cuboid_ordered_corner_points_3d(
                 points = candidate_points_from(&candidates);
             }
             None => {
+                if trace.undecided_candidate_fits > prior_undecided {
+                    undecided_fit_items.push(item.id.clone());
+                }
                 rejected.push(item.id.clone());
                 trace.rejected_items += 1;
             }
@@ -354,31 +390,20 @@ fn cuboid_ordered_corner_points_3d(
         trace,
         replay,
         rejected,
+        undecided_fit_items,
         free_boxes: Vec::new(),
     })
 }
 
+/// Score each retained partition and split only the selected one before replaying all placements.
 fn cuboid_free_boxes_3d(
     bin: &Bin3,
     items: &[Item3],
     heuristic: CuboidHeuristic3,
 ) -> PackResult<CuboidHeuristicReport3> {
-    let mut trace = CuboidHeuristicTrace3 {
-        considered_items: items.len(),
-        emitted_candidates: 0,
-        rejected_items: 0,
-        exact_comparisons: 0,
-        candidate_points: 0,
-    };
-    let mut ordered = items.iter().enumerate().collect::<Vec<_>>();
-    ordered.sort_by(|(left_index, left), (right_index, right)| {
-        trace.exact_comparisons += 1;
-        match compare_desc(&left.size.volume(), &right.size.volume()) {
-            Some(ordering) => ordering.then_with(|| left_index.cmp(right_index)),
-            None => left_index.cmp(right_index),
-        }
-    });
-
+    let mut trace = CuboidHeuristicTrace3::new(items.len());
+    let ordered = ordered_items(items, heuristic, &mut trace);
+    let mut undecided_fit_items = Vec::new();
     let mut candidates = Vec::<PlacementCandidate3>::new();
     let mut rejected = Vec::new();
     let mut free_boxes = vec![FreeBox3 {
@@ -389,7 +414,8 @@ fn cuboid_free_boxes_3d(
     }];
     let mut points = Vec::<CandidatePoint3>::new();
 
-    for (_, item) in ordered {
+    for (item, _) in ordered {
+        let prior_undecided = trace.undecided_candidate_fits;
         let mut best = None::<FreeBoxChoice3>;
         for (free_box_index, free_box) in free_boxes.iter().enumerate() {
             trace.candidate_points += 1;
@@ -398,8 +424,13 @@ fn cuboid_free_boxes_3d(
                 y: free_box.y.clone(),
                 z: free_box.z.clone(),
             });
-            if !free_box_fits(free_box, item, &mut trace) {
-                continue;
+            match free_box_fits(free_box, item, &mut trace) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    trace.undecided_candidate_fits += 1;
+                    continue;
+                }
             }
             let residual = free_box.size.volume() - item.size.volume();
             let choice = FreeBoxChoice3 {
@@ -435,9 +466,12 @@ fn cuboid_free_boxes_3d(
                     point_index: choice.free_box_index,
                 });
                 trace.emitted_candidates += 1;
-                split_free_box_3d(&mut free_boxes, &used_space, item);
+                split_free_box_3d(&mut free_boxes, &used_space, item, &mut trace);
             }
             None => {
+                if trace.undecided_candidate_fits > prior_undecided {
+                    undecided_fit_items.push(item.id.clone());
+                }
                 rejected.push(item.id.clone());
                 trace.rejected_items += 1;
             }
@@ -463,10 +497,52 @@ fn cuboid_free_boxes_3d(
         trace,
         replay,
         rejected,
+        undecided_fit_items,
         free_boxes,
     })
 }
 
+/// Cache one key per item. Rational keys admit a stable total sort. With symbolic keys,
+/// insert across certified smaller neighbors only. An undecided pair forms a barrier
+/// to that insertion. The partial-order path can take quadratic comparisons.
+fn ordered_items<'a>(
+    items: &'a [Item3],
+    heuristic: CuboidHeuristic3,
+    trace: &mut CuboidHeuristicTrace3,
+) -> Vec<(&'a Item3, Real)> {
+    let mut ordered: Vec<_> = items
+        .iter()
+        .map(|item| (item, sort_key(item, heuristic)))
+        .collect();
+    if ordered
+        .iter()
+        .all(|(_, key)| key.exact_rational_ref().is_some())
+    {
+        ordered.sort_by(|(_, left), (_, right)| {
+            trace.exact_comparisons += 1;
+            compare_desc(left, right).expect("strict rational ordering is total")
+        });
+    } else {
+        for i in 1..ordered.len() {
+            let mut dest = i;
+            while dest > 0 {
+                trace.exact_comparisons += 1;
+                match compare_desc(&ordered[i].1, &ordered[dest - 1].1) {
+                    Some(std::cmp::Ordering::Less) => dest -= 1,
+                    None => {
+                        trace.undecided_orderings += 1;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            ordered[dest..=i].rotate_right(1);
+        }
+    }
+    ordered
+}
+
+/// Choose exact volume, largest extent or base area according to the scheduled family.
 fn sort_key(item: &Item3, heuristic: CuboidHeuristic3) -> Real {
     match heuristic {
         CuboidHeuristic3::FirstFitDecreasingVolume | CuboidHeuristic3::BestFitDecreasingVolume => {
@@ -487,28 +563,41 @@ fn sort_key(item: &Item3, heuristic: CuboidHeuristic3) -> Real {
     }
 }
 
+/// Use the ordered operand when certified. The identity (a + b + |a − b|)/2 retains the exact maximum on refusal.
 fn max_real(left: &Real, right: &Real) -> Real {
-    if leq(left, right).unwrap_or(false) {
-        right.clone()
-    } else {
-        left.clone()
+    match leq(left, right) {
+        Some(true) => right.clone(),
+        Some(false) => left.clone(),
+        None => {
+            ((left + right) + (left - right).abs())
+                * Real::new(hyperreal::Rational::fraction(1, 2).expect("nonzero denominator"))
+        }
     }
 }
 
+/// A fitting face site and its residual score during one item scan.
 #[derive(Clone, Debug, PartialEq)]
 struct CuboidChoice3 {
+    /// Index in the current face frontier.
     point_index: usize,
+    /// Lower corner proposed for the current item.
     point: CandidatePoint3,
+    /// Product of the three distances from the upper item corner to the bin walls.
     residual: Real,
 }
 
+/// A fitting partition and its score while choosing which box to split.
 #[derive(Clone, Debug, PartialEq)]
 struct FreeBoxChoice3 {
+    /// Index to remove from the live free-box list when committing this proposal.
     free_box_index: usize,
+    /// Origin of the selected residual partition.
     point: CandidatePoint3,
+    /// Available box volume minus the current item's volume.
     residual: Real,
 }
 
+/// Emit the origin, then the positive x, y and z face origins per placement, retaining duplicate sites.
 fn candidate_points_from(candidates: &[PlacementCandidate3]) -> Vec<CandidatePoint3> {
     let mut points = vec![CandidatePoint3 {
         x: Real::zero(),
@@ -535,81 +624,73 @@ fn candidate_points_from(candidates: &[PlacementCandidate3]) -> Vec<CandidatePoi
     points
 }
 
+/// Check closed containment and all earlier placements. Any proved conflict defeats an undecided axis or pair.
 fn candidate_fits(
     bin: &Bin3,
     item: &Item3,
     candidates: &[PlacementCandidate3],
     point: &CandidatePoint3,
     trace: &mut CuboidHeuristicTrace3,
-) -> bool {
-    trace.exact_comparisons += 6;
-    if !nonnegative(&point.x).unwrap_or(false)
-        || !nonnegative(&point.y).unwrap_or(false)
-        || !nonnegative(&point.z).unwrap_or(false)
-        || !leq(&(point.x.clone() + item.size.x.clone()), &bin.size.x).unwrap_or(false)
-        || !leq(&(point.y.clone() + item.size.y.clone()), &bin.size.y).unwrap_or(false)
-        || !leq(&(point.z.clone() + item.size.z.clone()), &bin.size.z).unwrap_or(false)
-    {
-        return false;
-    }
-
-    for candidate in candidates {
-        trace.exact_comparisons += 6;
-        if !boxes_disjoint(point, &item.size, candidate).unwrap_or(false) {
-            return false;
-        }
-    }
-    true
-}
-
-fn boxes_disjoint(
-    point: &CandidatePoint3,
-    size: &AxisBox3,
-    candidate: &PlacementCandidate3,
 ) -> Option<bool> {
-    crate::predicate::decide_any!(
-        leq(&(point.x.clone() + size.x.clone()), &candidate.placement.x),
-        leq(
-            &(candidate.placement.x.clone() + candidate.size.x.clone()),
-            &point.x,
-        ),
-        leq(&(point.y.clone() + size.y.clone()), &candidate.placement.y),
-        leq(
-            &(candidate.placement.y.clone() + candidate.size.y.clone()),
-            &point.y,
-        ),
-        leq(&(point.z.clone() + size.z.clone()), &candidate.placement.z),
-        leq(
-            &(candidate.placement.z.clone() + candidate.size.z.clone()),
-            &point.z,
-        ),
-    )
+    let origin = [&point.x, &point.y, &point.z];
+    trace.exact_comparisons += 6;
+    let mut fits = crate::replay::contains(bin, &item.size, origin);
+    for candidate in candidates {
+        if fits == Some(false) {
+            break;
+        }
+        trace.exact_comparisons += 6;
+        fits = crate::predicate::decide_all!(
+            fits,
+            crate::replay::disjoint(
+                &item.size,
+                origin,
+                &candidate.size,
+                candidate.placement.coordinates()
+            )
+        );
+    }
+    fits
 }
 
+/// Multiply the three wall clearances beyond the translated upper corner for best-fit ranking.
 fn residual_corner_volume(bin: &Bin3, item: &Item3, point: &CandidatePoint3) -> Real {
     (bin.size.x.clone() - (point.x.clone() + item.size.x.clone()))
         * (bin.size.y.clone() - (point.y.clone() + item.size.y.clone()))
         * (bin.size.z.clone() - (point.z.clone() + item.size.z.clone()))
 }
 
-fn free_box_fits(free_box: &FreeBox3, item: &Item3, trace: &mut CuboidHeuristicTrace3) -> bool {
+/// Compare all three extents, retaining an undecided fit unless an axis proves an overrun.
+fn free_box_fits(
+    free_box: &FreeBox3,
+    item: &Item3,
+    trace: &mut CuboidHeuristicTrace3,
+) -> Option<bool> {
     trace.exact_comparisons += 3;
-    leq(&item.size.x, &free_box.size.x).unwrap_or(false)
-        && leq(&item.size.y, &free_box.size.y).unwrap_or(false)
-        && leq(&item.size.z, &free_box.size.z).unwrap_or(false)
+    crate::predicate::decide_all!(
+        leq(&item.size.x, &free_box.size.x),
+        leq(&item.size.y, &free_box.size.y),
+        leq(&item.size.z, &free_box.size.z),
+    )
 }
 
+/// Prefer a proved smaller partition residual, then lower z, y and x on certified ties.
 fn free_box_choice_better(
     choice: &FreeBoxChoice3,
     current: &FreeBoxChoice3,
     trace: &mut CuboidHeuristicTrace3,
 ) -> bool {
     trace.exact_comparisons += 1;
-    if lt(&choice.residual, &current.residual).unwrap_or(false) {
+    if trace
+        .compare_scores(&choice.residual, &current.residual)
+        .is_some_and(std::cmp::Ordering::is_lt)
+    {
         return true;
     }
     trace.exact_comparisons += 1;
-    exact_eq(&choice.residual, &current.residual)
+    trace
+        .compare_scores(&choice.residual, &current.residual)
+        .is_some_and(std::cmp::Ordering::is_eq)
         && score_low_xyz(
             &choice.point.z,
             &current.point.z,
@@ -621,75 +702,72 @@ fn free_box_choice_better(
         )
 }
 
-fn split_free_box_3d(free_boxes: &mut Vec<FreeBox3>, used_space: &FreeBox3, item: &Item3) {
+/// Partition a used box into right, front and top slabs. Keep positive interiors and count unresolved slabs.
+fn split_free_box_3d(
+    free_boxes: &mut Vec<FreeBox3>,
+    used_space: &FreeBox3,
+    item: &Item3,
+    trace: &mut CuboidHeuristicTrace3,
+) {
     let remaining_x = used_space.size.x.clone() - item.size.x.clone();
     let remaining_y = used_space.size.y.clone() - item.size.y.clone();
     let remaining_z = used_space.size.z.clone() - item.size.z.clone();
 
-    push_positive_free_box(
-        free_boxes,
-        used_space.x.clone() + item.size.x.clone(),
-        used_space.y.clone(),
-        used_space.z.clone(),
-        remaining_x,
-        used_space.size.y.clone(),
-        used_space.size.z.clone(),
-    );
-    push_positive_free_box(
-        free_boxes,
-        used_space.x.clone(),
-        used_space.y.clone() + item.size.y.clone(),
-        used_space.z.clone(),
-        item.size.x.clone(),
-        remaining_y,
-        used_space.size.z.clone(),
-    );
-    push_positive_free_box(
-        free_boxes,
-        used_space.x.clone(),
-        used_space.y.clone(),
-        used_space.z.clone() + item.size.z.clone(),
-        item.size.x.clone(),
-        item.size.y.clone(),
-        remaining_z,
-    );
+    let mut retain = |residual: FreeBox3| match crate::predicate::decide_all!(
+        positive(&residual.size.x),
+        positive(&residual.size.y),
+        positive(&residual.size.z)
+    ) {
+        Some(true) => free_boxes.push(residual),
+        Some(false) => {}
+        None => trace.undecided_free_boxes += 1,
+    };
+    retain(FreeBox3 {
+        x: &used_space.x + &item.size.x,
+        y: used_space.y.clone(),
+        z: used_space.z.clone(),
+        size: AxisBox3 {
+            x: remaining_x,
+            y: used_space.size.y.clone(),
+            z: used_space.size.z.clone(),
+        },
+    });
+    retain(FreeBox3 {
+        x: used_space.x.clone(),
+        y: &used_space.y + &item.size.y,
+        z: used_space.z.clone(),
+        size: AxisBox3 {
+            x: item.size.x.clone(),
+            y: remaining_y,
+            z: used_space.size.z.clone(),
+        },
+    });
+    retain(FreeBox3 {
+        x: used_space.x.clone(),
+        y: used_space.y.clone(),
+        z: &used_space.z + &item.size.z,
+        size: AxisBox3 {
+            x: item.size.x.clone(),
+            y: item.size.y.clone(),
+            z: remaining_z,
+        },
+    });
 }
 
-fn push_positive_free_box(
-    free_boxes: &mut Vec<FreeBox3>,
-    x: Real,
-    y: Real,
-    z: Real,
-    size_x: Real,
-    size_y: Real,
-    size_z: Real,
-) {
-    if positive(&size_x).unwrap_or(false)
-        && positive(&size_y).unwrap_or(false)
-        && positive(&size_z).unwrap_or(false)
-    {
-        free_boxes.push(FreeBox3 {
-            x,
-            y,
-            z,
-            size: AxisBox3 {
-                x: size_x,
-                y: size_y,
-                z: size_z,
-            },
-        });
-    }
-}
-
+/// Compare residual corner volumes and use z, y, x on certified equality.
 fn cuboid_choice_better(
     choice: &CuboidChoice3,
     current: &CuboidChoice3,
     trace: &mut CuboidHeuristicTrace3,
 ) -> bool {
     trace.exact_comparisons += 1;
-    let lower_residual = lt(&choice.residual, &current.residual).unwrap_or(false);
+    let lower_residual = trace
+        .compare_scores(&choice.residual, &current.residual)
+        .is_some_and(std::cmp::Ordering::is_lt);
     trace.exact_comparisons += 1;
-    let same_residual = exact_eq(&choice.residual, &current.residual);
+    let same_residual = trace
+        .compare_scores(&choice.residual, &current.residual)
+        .is_some_and(std::cmp::Ordering::is_eq);
     if lower_residual {
         return true;
     }
@@ -705,6 +783,7 @@ fn cuboid_choice_better(
         )
 }
 
+/// Prefer lower y, then z, then x for the extreme-point rule.
 fn cuboid_deep_bottom_left_better(
     choice: &CuboidChoice3,
     current: &CuboidChoice3,
@@ -721,6 +800,7 @@ fn cuboid_deep_bottom_left_better(
     )
 }
 
+/// Prefer lower z, then y, then x for the layer rule.
 fn cuboid_low_layer_better(
     choice: &CuboidChoice3,
     current: &CuboidChoice3,
@@ -737,6 +817,7 @@ fn cuboid_low_layer_better(
     )
 }
 
+/// Compare lower coordinates lexicographically. Reaching a later axis requires equality on earlier axes.
 fn score_low_xyz(
     left_primary: &Real,
     right_primary: &Real,
@@ -747,33 +828,89 @@ fn score_low_xyz(
     trace: &mut CuboidHeuristicTrace3,
 ) -> bool {
     trace.exact_comparisons += 1;
-    if lt(left_primary, right_primary).unwrap_or(false) {
+    if trace
+        .compare_scores(left_primary, right_primary)
+        .is_some_and(std::cmp::Ordering::is_lt)
+    {
         return true;
     }
     trace.exact_comparisons += 1;
-    if !exact_eq(left_primary, right_primary) {
+    if !trace
+        .compare_scores(left_primary, right_primary)
+        .is_some_and(std::cmp::Ordering::is_eq)
+    {
         return false;
     }
     trace.exact_comparisons += 1;
-    if lt(left_secondary, right_secondary).unwrap_or(false) {
+    if trace
+        .compare_scores(left_secondary, right_secondary)
+        .is_some_and(std::cmp::Ordering::is_lt)
+    {
         return true;
     }
     trace.exact_comparisons += 1;
-    exact_eq(left_secondary, right_secondary) && lt(left_tertiary, right_tertiary).unwrap_or(false)
+    trace
+        .compare_scores(left_secondary, right_secondary)
+        .is_some_and(std::cmp::Ordering::is_eq)
+        && trace
+            .compare_scores(left_tertiary, right_tertiary)
+            .is_some_and(std::cmp::Ordering::is_lt)
 }
 
+/// Reverse a certified key comparison for decreasing order, preserving refusal.
 fn compare_desc(left: &Real, right: &Real) -> Option<std::cmp::Ordering> {
     crate::predicate::compare(left, right).map(std::cmp::Ordering::reverse)
 }
 
+/// Accept a closed bound on Less or Equal and propagate an unresolved strict comparison.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }
 
-fn lt(left: &Real, right: &Real) -> Option<bool> {
-    Some(crate::predicate::compare(left, right)?.is_lt())
-}
+/// Check exact max-side keys and three-valued residual partitioning independently of the site-selection loop.
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn exact_eq(left: &Real, right: &Real) -> bool {
-    crate::predicate::equal(left, right)
+    /// Equal mathematical values with different definitions need an exact maximum and an undecided residual.
+    #[test]
+    fn unproved_equal_extents_keep_the_maximum_definition_and_qualify_the_split() {
+        let zero = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        let one = Real::one();
+        let near_one = &one + zero;
+        let lower = Real::zero();
+        let upper = Real::from(2);
+        for (a, b) in [(&one, &near_one), (&near_one, &one)] {
+            assert!(leq(a, b).is_none());
+            let maximum = max_real(a, b);
+            assert!(maximum.exact_rational_ref().is_none());
+            assert_eq!(
+                crate::predicate::compare(&lower, &maximum),
+                Some(std::cmp::Ordering::Less)
+            );
+            assert_eq!(
+                crate::predicate::compare(&maximum, &upper),
+                Some(std::cmp::Ordering::Less)
+            );
+        }
+        let used = FreeBox3 {
+            x: lower.clone(),
+            y: lower.clone(),
+            z: lower,
+            size: AxisBox3::new(near_one, upper.clone(), one.clone()).unwrap(),
+        };
+        let item = Item3 {
+            id: ItemId::new("a").unwrap(),
+            size: AxisBox3::new(one.clone(), one.clone(), one.clone()).unwrap(),
+        };
+        let mut boxes = Vec::new();
+        let mut trace = CuboidHeuristicTrace3::new(1);
+        split_free_box_3d(&mut boxes, &used, &item, &mut trace);
+        assert_eq!(trace.undecided_free_boxes, 1);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].y, one);
+        assert_eq!(boxes[0].size, item.size);
+    }
 }

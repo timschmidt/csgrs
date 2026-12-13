@@ -685,3 +685,175 @@ fn certified_placement_order_uses_all_three_coordinates() {
         [4, 3, 2, 1, 0].map(|i| placements[i].clone())
     );
 }
+
+/// Every cuboid engine separates an undecided face from a width refusal and a later decisive height refusal.
+#[test]
+fn cuboid_proposals_report_undecided_fits_separately() {
+    let bin = Bin3 {
+        size: AxisBox3::new(Real::one() + unresolved_zero(), 1.into(), 1.into()).unwrap(),
+    };
+    let items = [("face", 1, 1), ("wide", 2, 1), ("tall", 1, 2)].map(|(name, x, z)| Item3 {
+        id: id(name),
+        size: AxisBox3::new(x.into(), 1.into(), z.into()).unwrap(),
+    });
+    let portfolio =
+        auto_cuboid_portfolio_3d(&bin, &items, CuboidPortfolioBudget3 { max_algorithms: 10 })
+            .unwrap();
+    assert_eq!(portfolio.reports.len(), 10);
+    for report in portfolio.reports {
+        assert!(report.candidates.is_empty());
+        assert_eq!(report.rejected.len(), 3);
+        assert_eq!(report.undecided_fit_items, [id("face")]);
+        assert_eq!(report.trace.undecided_candidate_fits, 1);
+        assert_eq!(report.trace.candidate_points, 3);
+        assert_eq!(report.trace.undecided_orderings, 0);
+        assert_eq!(report.trace.undecided_free_boxes, 0);
+        assert_eq!(report.replay.objective.unplaced_items, 3);
+        assert_eq!(
+            report.replay.feasibility.status,
+            FeasibilityStatus::Feasible
+        );
+    }
+    let p = Placement3 {
+        item: id("face"),
+        x: 0.into(),
+        y: 0.into(),
+        z: 0.into(),
+    };
+    assert_eq!(
+        verify_packing_3d(&bin, &items, &[p])
+            .unwrap()
+            .feasibility
+            .status,
+        FeasibilityStatus::Unknown
+    );
+}
+
+/// An unresolved earlier score retains the first fitting free box and the selected placement still replays.
+#[test]
+fn free_box_score_refusal_preserves_the_incumbent() {
+    let bin = Bin3 {
+        size: AxisBox3::new(Real::from(3) + unresolved_zero(), 4.into(), 1.into()).unwrap(),
+    };
+    let half = Real::new(hyperreal::Rational::fraction(1, 2).unwrap());
+    let items = [
+        Item3 {
+            id: id("large"),
+            size: AxisBox3::new(2.into(), 2.into(), 1.into()).unwrap(),
+        },
+        Item3 {
+            id: id("small"),
+            size: AxisBox3::new(half.clone(), half, 1.into()).unwrap(),
+        },
+    ];
+    for engine in [
+        cuboid_maximal_space_decreasing_volume_3d,
+        cuboid_guillotine_best_volume_fit_3d,
+    ] {
+        let report = engine(&bin, &items).unwrap();
+        assert_eq!(report.trace.undecided_score_comparisons, 2);
+        assert_eq!(report.trace.undecided_candidate_fits, 0);
+        assert!(report.undecided_fit_items.is_empty());
+        assert_eq!(report.candidates[1].placement.x, Real::from(2));
+        assert_eq!(report.candidates[1].placement.y, Real::zero());
+        assert_eq!(
+            report.replay.feasibility.status,
+            FeasibilityStatus::Feasible
+        );
+        assert_eq!(report.replay.objective.placed_items, 2);
+    }
+}
+
+/// A single opaque key tied in value with its neighbors stays in source order across all ordering families.
+#[test]
+fn cuboid_ordering_keeps_an_unresolved_equal_key_in_place() {
+    let bin = Bin3 {
+        size: AxisBox3::new(1.into(), 1.into(), 1.into()).unwrap(),
+    };
+    let widths = [
+        Real::from(2),
+        Real::from(2) + unresolved_zero(),
+        Real::from(2),
+    ];
+    let items = ["a", "b", "c"]
+        .into_iter()
+        .zip(widths)
+        .map(|(name, x)| Item3 {
+            id: id(name),
+            size: AxisBox3::new(x, 1.into(), 1.into()).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    for report in
+        auto_cuboid_portfolio_3d(&bin, &items, CuboidPortfolioBudget3 { max_algorithms: 10 })
+            .unwrap()
+            .reports
+    {
+        assert_eq!(report.trace.undecided_orderings, 2);
+        assert_eq!(report.rejected, [id("a"), id("b"), id("c")]);
+        assert!(report.undecided_fit_items.is_empty());
+    }
+}
+
+/// A later certified site can place an item after a refused fit. Only omitted IDs enter the rejection lists.
+#[test]
+fn cuboid_placement_can_follow_an_undecided_site() {
+    let bin = Bin3 {
+        size: AxisBox3::new(Real::from(2) + unresolved_zero(), 2.into(), 1.into()).unwrap(),
+    };
+    let items = ["a", "b"].map(|name| Item3 {
+        id: id(name),
+        size: cube(),
+    });
+    for report in
+        auto_cuboid_portfolio_3d(&bin, &items, CuboidPortfolioBudget3 { max_algorithms: 10 })
+            .unwrap()
+            .reports
+    {
+        assert_eq!(report.trace.undecided_candidate_fits, 1);
+        assert!(report.rejected.is_empty());
+        assert!(report.undecided_fit_items.is_empty());
+        assert_eq!(report.candidates[1].placement.x, Real::zero());
+        assert_eq!(report.candidates[1].placement.y, Real::one());
+        assert_eq!(
+            report.replay.feasibility.status,
+            FeasibilityStatus::Feasible
+        );
+        assert_eq!(report.replay.objective.used_volume, Real::from(2));
+    }
+}
+
+/// Distinct rational keys on each side of an undecidable comparison sort locally within that side.
+#[test]
+fn cuboid_symbolic_sort_does_not_cross_an_undecided_key() {
+    let tiny = hyperreal::Rational::new(2).powi((-4096).into()).unwrap();
+    let barrier = 16;
+    let items = (0..33)
+        .map(|i| {
+            let width = if i == barrier {
+                Real::from(2) + unresolved_zero()
+            } else {
+                Real::from(2) + Real::new(hyperreal::Rational::new(i) * tiny.clone())
+            };
+            Item3 {
+                id: id(&i.to_string()),
+                size: AxisBox3::new(width, 1.into(), 1.into()).unwrap(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let expected: Vec<_> = (0..barrier)
+        .rev()
+        .chain([barrier])
+        .chain((barrier + 1..33).rev())
+        .map(|i| id(&i.to_string()))
+        .collect();
+    let bin = Bin3 { size: cube() };
+    for engine in [
+        cuboid_first_fit_decreasing_volume_3d,
+        cuboid_maximal_space_decreasing_volume_3d,
+    ] {
+        let report = engine(&bin, &items).unwrap();
+        assert_eq!(report.rejected, expected);
+        assert!(report.trace.undecided_orderings > 0);
+        assert_eq!(report.trace.undecided_candidate_fits, 0);
+    }
+}

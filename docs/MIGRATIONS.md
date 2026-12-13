@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack cuboid proposal uncertainty (2026-12-13)
+
+When constructing `CuboidHeuristicReport3` literals, supply
+`undecided_fit_items` alongside `rejected`. The new list is the subset of
+omitted items for which a visited site had an undecided fit. The trace adds
+`undecided_candidate_fits`, `undecided_free_boxes`, `undecided_orderings`
+and `undecided_score_comparisons`. Each counts events during the proposal.
+Use the attached replay for feasibility of the emitted subset.
+
+Symbolic ordering keys move past a predecessor only on a certified
+descending comparison. Inputs with unresolved comparisons can therefore
+produce a different deterministic proposal. A proved conflict on a later
+axis or pair now settles a candidate whose earlier constraint was undecided.
+The `exact_comparisons` trace records charges at instrumented sites. These
+charges can change with the number of sites and constraints examined.
+
 ## Hyperpack binary snapshot writers (2026-12-13)
 
 Propagate or handle `PackResult<Vec<u8>>` from `snapshot_stock_1d_binary`,

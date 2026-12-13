@@ -56091,10 +56091,61 @@ the locked fuzz-manifest build, workspace and fuzz formatting, and the 19
 audit-script tests passed. All 115 registered review digests matched.
 Of 3,191 indexed Rust paths, 706 still lack an exact path in this ledger.
 
+## Hyperpack cuboid heuristic fits, ranking and replay (2026-12-13)
+
+Reviewed all of `crates/hyperpack/src/heuristic3d.rs`, from the ten public
+engines and report fields through both schedules, face generation, scoring,
+splitting and ordering. Traced containment and disjointness in
+`crates/hyperpack/src/replay.rs` and their calls from
+`crates/hyperpack/src/solver.rs`. The candidate and replay paths now use the
+same three-valued predicates over borrowed origins and extents.
+
+On `b6e85dd12`, let δ be the unreduced angle-addition residual for sin(e+1),
+whose exact value is zero. With a unit item and a bin of width 1+δ, the
+first-fit and maximal-space engines both put the item in the rejection list.
+Their traces recorded one visited site and zero placements. Replay correctly
+accepted the empty subset, but neither report identified the undecided fit.
+The revised report retains these IDs and counts undecided fit, ordering,
+score and residual-box decisions at their respective sites (P6, P19, P30).
+
+All ten engines distinguish that fixture from an overwide item and from
+one with the same undecided width and a proved height violation. Other
+fixtures place an item at a later certified site, replay the chosen
+coordinates and volume, and preserve the incumbent when free-box scores
+cannot be ordered. A conditional splitter fixture checks an unresolved
+residual, a zero residual and a retained positive slab. Rational keys admit a
+stable total sort. A 33-item regression uses distinct rational keys spaced by
+2⁻⁴⁰⁹⁶ around an opaque key and checks both ordered subsequences. When two
+side lengths cannot be ordered, the maximum retains the exact absolute-value
+construction. The partial insertion path can take quadratic comparisons.
+These schedules inspect a finite frontier and certify only emitted placements.
+
+The previous revision and the revised engines ran the same four-item
+rational portfolio, including one oversized item. Across all ten reports the
+4,548-byte transcripts agreed on serialized placements, selected indices and
+sizes, ordered frontier points, residual boxes, rejection and unplaced lists,
+subset feasibility, accounting and existing trace counters. SHA-256 was
+`72f4fa5e224e711fe84863447385c613f51bfe90fdfeb39c33ad256c0b515f24`.
+The touching-thirds replay and bound witness in
+`crates/hyperpack/tests/dispatch_trace.rs` now checks the reproduced
+199 dispatch events, 41 predicate events and 10 rational reductions as
+well as zero approximate and unknown-fact events.
+
+All 202 all-feature Hyperpack tests and the two benchmark executables passed.
+The default-feature admission target passed all 26 tests. The standalone fuzz
+manifest built, and one fixed input exercised its eight-by-eight scalar
+matrix. This was a harness smoke run. Private library and example HTML built
+with warnings denied, and the private Rustdoc inventory found prose on all
+81 authored named items emitted from the cuboid heuristic module. It counted
+25 derived members there. The model, replay and solver files together had
+prose on 130 emitted authored items. All-target Clippy, formatting and the 19
+audit-script tests passed. All 115 register digests matched. Of the 3,191
+indexed Rust files, 705 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Check candidate
-rejection and uncertainty accounting in the remaining heuristic and search modules.
+Check candidate rejection and uncertainty accounting in the sheet heuristics
+and in the separate order-evaluation and bin-emptying searches.
 
 
 Follow stitching and grid-bound uncertainty through serialized release

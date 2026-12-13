@@ -57,8 +57,9 @@ fn exact_replay_and_bounds_do_not_request_approximation() {
     assert!(bounds.incompatible_pairs.is_empty());
 
     let correlation = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();
-    assert!(correlation.dispatch_events > 0);
-    assert!(correlation.rational_reductions > 0);
+    assert_eq!(correlation.dispatch_events, 199);
+    assert_eq!(correlation.predicate_events, 41);
+    assert_eq!(correlation.rational_reductions, 10);
     assert_eq!(correlation.approximation_events, 0);
     assert_eq!(correlation.unknown_fact_events, 0);
 }
