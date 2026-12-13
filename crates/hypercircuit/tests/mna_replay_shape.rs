@@ -91,3 +91,35 @@ fn zero_unknowns_and_zero_equations_replay_the_empty_solution() {
     assert!(real.solve_exact().unwrap().candidate.is_empty());
     assert!(complex.solve_exact().unwrap().candidate.is_empty());
 }
+
+/// A denied solver budget blocks both real MNA entry points and preserves the
+/// original receipt. The same empty circuit remains solvable in a fresh scope.
+#[test]
+fn real_mna_preserves_work_denial_and_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let system = LinearMnaSystem::from_stamps(vec![], &[]).unwrap();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        for err in [
+            system.replay_candidate(&[]).unwrap_err(),
+            system.solve_exact().unwrap_err(),
+        ] {
+            assert_eq!(err, CircuitError::WorkDenied(receipt));
+            assert!(
+                std::error::Error::source(&err)
+                    .unwrap()
+                    .downcast_ref::<hypersolve::work_budget::BudgetExceeded>()
+                    == Some(&receipt)
+            );
+        }
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    with_budget(WorkBudget::ZERO, || {
+        assert!(system.solve_exact().unwrap().replay.accepted)
+    })
+    .result
+    .unwrap();
+}

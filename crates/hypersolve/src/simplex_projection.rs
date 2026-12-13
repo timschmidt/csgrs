@@ -32,9 +32,14 @@ impl Default for SimplexProjectionConfig {
     }
 }
 
-/// Invalid input to small-simplex projection.
+/// An input or resource failure that prevents simplex projection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SimplexProjectionError {
+    /// Active work denial during face enumeration or its dense Gram solve.
+    WorkDenied(
+        /// Original solver budget receipt.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// No vertices were supplied.
     EmptySimplex,
     /// Vertex coordinate dimensions differ or are zero.
@@ -112,12 +117,14 @@ pub fn project_origin_onto_simplex_with_config(
         });
     }
 
+    let poll = || crate::work_budget::check_work().map_err(SimplexProjectionError::WorkDenied);
     let mut best: Option<FaceCandidate> = None;
     let mut inspected_faces = 0;
     let mut singular_faces = 0;
     let mut unknown_faces = 0;
     let mut unknown_orderings = 0;
     for mask in 1_usize..(1_usize << vertices.len()) {
+        poll()?;
         inspected_faces += 1;
         let indices = (0..vertices.len())
             .filter(|index| mask & (1_usize << index) != 0)
@@ -125,7 +132,7 @@ pub fn project_origin_onto_simplex_with_config(
         let candidate = if indices.len() == 1 {
             Some(single_vertex_candidate(vertices, indices[0]))
         } else {
-            match solve_face(vertices, &indices, config.min_precision) {
+            match solve_face(vertices, &indices, config.min_precision)? {
                 FaceSolve::Candidate(candidate) => Some(candidate),
                 FaceSolve::Outside => None,
                 FaceSolve::Singular => {
@@ -157,6 +164,7 @@ pub fn project_origin_onto_simplex_with_config(
 
     // Singleton faces are always feasible, so a valid nonempty input has a best.
     let best = best.expect("a nonempty simplex always has a singleton face candidate");
+    poll()?;
     Ok(SimplexProjectionReport {
         status: if unknown_faces == 0 && unknown_orderings == 0 {
             SimplexProjectionStatus::Certified
@@ -215,7 +223,11 @@ fn single_vertex_candidate(vertices: &[Vec<Real>], index: usize) -> FaceCandidat
 }
 
 /// Solve the Gram system with a sum-to-one multiplier, then check each weight before constructing the point.
-fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> FaceSolve {
+fn solve_face(
+    vertices: &[Vec<Real>],
+    indices: &[usize],
+    min_precision: i32,
+) -> Result<FaceSolve, SimplexProjectionError> {
     let count = indices.len();
     let mut matrix = vec![vec![Real::zero(); count + 1]; count + 1];
     for row in 0..count {
@@ -234,13 +246,16 @@ fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> 
         PredicatePolicy::STRICT,
     ) {
         Ok(report) => report.solution,
-        Err(BareissError::Singular { .. }) => return FaceSolve::Singular,
+        Err(BareissError::WorkDenied(error)) => {
+            return Err(SimplexProjectionError::WorkDenied(error));
+        }
+        Err(BareissError::Singular { .. }) => return Ok(FaceSolve::Singular),
         Err(
             BareissError::UndecidedPivot { .. }
             | BareissError::UnsupportedDivision { .. }
             | BareissError::UnsupportedSolutionDivision { .. }
             | BareissError::UnknownResidual,
-        ) => return FaceSolve::Unknown,
+        ) => return Ok(FaceSolve::Unknown),
         Err(BareissError::DimensionMismatch) => {
             unreachable!("the constructed Gram system is square")
         }
@@ -248,9 +263,9 @@ fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> 
     let local_weights = &solution[..count];
     for weight in local_weights {
         match certified_sign(weight, min_precision) {
-            Some(RealSign::Negative) => return FaceSolve::Outside,
+            Some(RealSign::Negative) => return Ok(FaceSolve::Outside),
             Some(RealSign::Zero | RealSign::Positive) => {}
-            None => return FaceSolve::Unknown,
+            None => return Ok(FaceSolve::Unknown),
         }
     }
 
@@ -268,12 +283,12 @@ fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> 
             point[axis] += weight.clone() * vertices[source_index][axis].clone();
         }
     }
-    FaceSolve::Candidate(FaceCandidate {
+    Ok(FaceSolve::Candidate(FaceCandidate {
         squared_distance: squared_norm(&point),
         point,
         weights,
         active_vertices,
-    })
+    }))
 }
 
 /// Accumulate an exact scalar product for equal-dimension vectors supplied by the caller.

@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dense solver work denial and electrothermal resistance (2026-12-13)
+
+Callers matching `BareissError`, `DenseResidualReplayError`,
+`SimplexProjectionError`, or `CircuitError` exhaustively must handle
+`WorkDenied`. Its receipt identifies the active resource limit or cancellation.
+This applies even to an empty valid system in a denied scope. The empty
+determinant is still one in a fresh scope. GJK propagates a failed closest-point
+projection through `PhysicsError::SimplexProjection`.
+
+Electrothermal replay now returns `CircuitError::IndeterminateResistance` if
+the strict predicate cannot decide the sign of the reference or adjusted
+resistance. Handle this separately from a certified negative resistance.
+
 ## HyperBREP retained-point coincidence (2026-12-12)
 
 `GeometricPoint3::coincides_with` now returns the original invalid-input

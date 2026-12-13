@@ -230,7 +230,8 @@ impl LinearMnaSystem {
 
     /// Check one value and one complete equation per unknown, then classify every
     /// entry of `A*x − b` under the strict predicate policy. A decided nonzero
-    /// residual gives a rejected report. An undecided sign gives an error.
+    /// residual gives a rejected report. An undecided sign gives an error. A
+    /// denied solver scope returns [`CircuitError::WorkDenied`] with its receipt.
     pub fn replay_candidate(&self, candidate: &[Real]) -> CircuitResult<ResidualReplayReport> {
         if candidate.len() != self.unknowns.len() || self.matrix.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
@@ -244,6 +245,7 @@ impl LinearMnaSystem {
             PredicatePolicy::STRICT,
         )
         .map_err(|error| match error {
+            DenseResidualReplayError::WorkDenied(error) => CircuitError::WorkDenied(error),
             DenseResidualReplayError::DimensionMismatch => CircuitError::CandidateLengthMismatch,
             DenseResidualReplayError::UnknownResidual => CircuitError::UnknownResidual,
         })?;
@@ -262,9 +264,11 @@ impl LinearMnaSystem {
     pub fn solve_exact(&self) -> CircuitResult<LinearSolveReport> {
         let dimension = self.unknowns.len();
         validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
+        crate::predicate::check_solver_work()?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
         for column in 0..dimension {
+            crate::predicate::check_solver_work()?;
             let mut pivot = None;
             let mut unknown_pivot = false;
             for (row, candidate) in matrix.iter().enumerate().skip(column) {
@@ -277,6 +281,7 @@ impl LinearMnaSystem {
                     ZeroKnowledge::Zero => {}
                 }
             }
+            crate::predicate::check_solver_work()?;
             let Some(pivot) = pivot else {
                 return Err(if unknown_pivot {
                     CircuitError::IndeterminateLinearPivot

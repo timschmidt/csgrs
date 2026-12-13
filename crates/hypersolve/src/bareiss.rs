@@ -33,6 +33,11 @@ use crate::sparse_pattern::{
 /// Failure mode for exact Bareiss-style dense linear algebra.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareissError {
+    /// The active work scope refused further computation.
+    WorkDenied(
+        /// Original denial from the solver budget, including cancellation.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// The matrix was not square, or the right-hand side shape did not match.
     DimensionMismatch,
     /// The pivot or final determinant decision could establish neither an
@@ -412,13 +417,20 @@ pub(crate) fn pivot_free_determinant_with<V: Clone, A: DeterminantArithmetic<V>>
     unreachable!("a nonempty determinant construction executes at least one step")
 }
 
+/// Preserve the caller's work denial before a dense solve, fallback or finished report.
+#[inline]
+fn check_dense_work() -> Result<(), BareissError> {
+    crate::work_budget::check_work().map_err(BareissError::WorkDenied)
+}
+
 /// Scalar implementation of the pivot-free recurrence with exact Real expressions.
 struct RealDeterminantArithmetic;
 impl DeterminantArithmetic<Real> for RealDeterminantArithmetic {
-    /// Scalar expression construction requires no fallible coefficient conversion here.
-    type Error = std::convert::Infallible;
-    /// Share an exact scalar constant.
+    /// A work denial can interrupt construction of the recurrence matrix.
+    type Error = BareissError;
+    /// Poll before starting each recurrence cell, then share its initial scalar.
     fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
+        check_dense_work()?;
         Ok(value.clone())
     }
     /// Construct the sum of two scalar expressions.
@@ -445,15 +457,16 @@ impl DeterminantArithmetic<Real> for RealDeterminantArithmetic {
     }
 }
 /// Return a scalar determinant expression with empty pivot history and zero row swaps.
-fn pivot_free_determinant(matrix: &[Vec<Real>]) -> BareissDeterminantReport {
-    let determinant = pivot_free_determinant_with(matrix, &mut RealDeterminantArithmetic)
-        .unwrap_or_else(|never| match never {});
-    BareissDeterminantReport {
+fn pivot_free_determinant(matrix: &[Vec<Real>]) -> Result<BareissDeterminantReport, BareissError> {
+    check_dense_work()?;
+    let determinant = pivot_free_determinant_with(matrix, &mut RealDeterminantArithmetic)?;
+    check_dense_work()?;
+    Ok(BareissDeterminantReport {
         determinant,
         swaps: 0,
         pivots: Vec::new(),
         method: BareissDeterminantMethod::PivotFreeFaddeevLeverrier,
-    }
+    })
 }
 
 /// Construct the determinant of a square matrix, trying fraction-free elimination first.
@@ -468,6 +481,8 @@ fn pivot_free_determinant(matrix: &[Vec<Real>]) -> BareissDeterminantReport {
 /// For rational matrices of order at least three containing fractions, rows are
 /// reduced to primitive integers. Determinant and pivot values retain the source scale.
 /// A nonsquare matrix returns a shape error. The empty determinant is one.
+/// For a valid shape, an active work denial blocks even an empty or scalar
+/// determinant. Fraction-free rows and pivot-free cells poll for cancellation.
 pub fn determinant_bareiss(
     matrix: &[Vec<Real>],
     min_precision: i32,
@@ -476,6 +491,7 @@ pub fn determinant_bareiss(
         return Err(BareissError::DimensionMismatch);
     }
 
+    check_dense_work()?;
     let n = matrix.len();
     if n == 0 {
         return Ok(BareissDeterminantReport {
@@ -507,11 +523,12 @@ pub fn determinant_bareiss(
         let pivot_row = match select_pivot_row(&work, pivot, min_precision) {
             Ok(pivot_row) => pivot_row,
             Err(BareissError::UndecidedPivot { .. }) => {
-                return Ok(pivot_free_determinant(matrix));
+                return pivot_free_determinant(matrix);
             }
             Err(error) => return Err(error),
         };
         let Some(pivot_row) = pivot_row else {
+            check_dense_work()?;
             return Ok(BareissDeterminantReport {
                 determinant: Real::zero(),
                 swaps,
@@ -546,6 +563,7 @@ pub fn determinant_bareiss(
         });
 
         for row in work.iter_mut().take(n).skip(pivot + 1) {
+            check_dense_work()?;
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
                     &pivot_value,
@@ -554,7 +572,7 @@ pub fn determinant_bareiss(
                     &pivot_work_row[column],
                     &previous_pivot,
                 ) else {
-                    return Ok(pivot_free_determinant(matrix));
+                    return pivot_free_determinant(matrix);
                 };
                 row[column] = updated;
             }
@@ -574,6 +592,7 @@ pub fn determinant_bareiss(
         determinant = -determinant;
     }
 
+    check_dense_work()?;
     Ok(BareissDeterminantReport {
         determinant,
         swaps,
@@ -591,6 +610,7 @@ pub fn determinant_bareiss(
 /// [`crate::replay_dense_linear_residuals`] so the report carries both the
 /// construction evidence and the policy-qualified `A*x-b` replay. A zero
 /// established only by terminal approximation leaves singularity undecided.
+/// An active work denial returns [`BareissError::WorkDenied`] with its receipt.
 pub fn solve_dense_linear_system_bareiss(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -601,6 +621,7 @@ pub fn solve_dense_linear_system_bareiss(
         return Err(BareissError::DimensionMismatch);
     }
 
+    check_dense_work()?;
     let n = matrix.len();
     let mut work = matrix.to_vec();
     let mut rhs_work = rhs.to_vec();
@@ -644,6 +665,7 @@ pub fn solve_dense_linear_system_bareiss(
         });
 
         for row in (pivot + 1)..n {
+            check_dense_work()?;
             let eliminand = work[row][pivot].clone();
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
@@ -707,6 +729,7 @@ pub fn solve_dense_linear_system_bareiss(
 
     let mut solution = vec![Real::zero(); n];
     for row in (0..n).rev() {
+        check_dense_work()?;
         let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
             sum + work[row][column].clone() * solution[column].clone()
         });
@@ -727,6 +750,7 @@ pub fn solve_dense_linear_system_bareiss(
         weaker_certainty(determinant_certainty, residual_replay.certainty),
     );
 
+    check_dense_work()?;
     Ok(BareissSolveReport {
         solution,
         determinant,
@@ -745,7 +769,8 @@ pub fn solve_dense_linear_system_bareiss(
 /// Cramer fallback, sharing the matrix determinant and its inverse across
 /// the columns of a nonempty batch. Each replay retains its policy qualification. A zero
 /// established only by terminal approximation leaves singularity undecided,
-/// including for an empty batch, which still checks the matrix.
+/// including for an empty batch, which still checks the matrix. A denied work
+/// scope blocks all batches before a solution or residual report can be returned.
 pub fn solve_dense_linear_system_bareiss_multi_rhs(
     matrix: &[Vec<Real>],
     right_hand_sides: &[Vec<Real>],
@@ -758,6 +783,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         return Err(BareissError::DimensionMismatch);
     }
 
+    check_dense_work()?;
     let n = matrix.len();
     let mut work = matrix.to_vec();
     let mut rhs_work = right_hand_sides.to_vec();
@@ -806,6 +832,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         });
 
         for row in (pivot + 1)..n {
+            check_dense_work()?;
             let eliminand = work[row][pivot].clone();
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
@@ -873,6 +900,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
     for rhs in &rhs_work {
         let mut solution = vec![Real::zero(); n];
         for row in (0..n).rev() {
+            check_dense_work()?;
             let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
                 sum + work[row][column].clone() * solution[column].clone()
             });
@@ -904,6 +932,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         |certainty, replay| weaker_certainty(certainty, replay.certainty),
     );
 
+    check_dense_work()?;
     Ok(BareissMultiRhsSolveReport {
         solutions,
         determinant,
@@ -932,6 +961,7 @@ fn solve_dense_linear_system_bareiss_multi_rhs_cramer(
         .transpose()
         .map_err(|_| BareissError::UnsupportedSolutionDivision { column: 0 })?
     else {
+        check_dense_work()?;
         return Ok(BareissMultiRhsSolveReport {
             solutions: Vec::new(),
             determinant,
@@ -956,6 +986,7 @@ fn solve_dense_linear_system_bareiss_multi_rhs_cramer(
         residual_replays.push(replay);
     }
 
+    check_dense_work()?;
     Ok(BareissMultiRhsSolveReport {
         determinant,
         solutions,
@@ -990,6 +1021,7 @@ fn solve_dense_linear_system_bareiss_cramer(
             .map_err(map_dense_replay_error)?;
     let certainty = weaker_certainty(determinant_certainty, residual_replay.certainty);
 
+    check_dense_work()?;
     Ok(BareissSolveReport {
         solution,
         determinant,
@@ -1010,6 +1042,7 @@ fn solve_cramer_coordinates(
     let mut numerators = Vec::with_capacity(matrix.len());
     let mut solution = Vec::with_capacity(matrix.len());
     for column in 0..matrix.len() {
+        check_dense_work()?;
         for (row, value) in rhs.iter().enumerate() {
             replaced[row][column] = value.clone();
         }
@@ -1038,6 +1071,7 @@ pub fn solve_sparse_linear_system_bareiss(
         return Err(SparseBareissError::DimensionMismatch);
     }
 
+    check_dense_work().map_err(SparseBareissError::DenseSolve)?;
     let mut dense_matrix = vec![vec![Real::zero(); column_count]; row_count];
     for term in terms {
         if term.row >= row_count || term.column >= column_count {
@@ -1067,6 +1101,7 @@ pub fn solve_sparse_linear_system_bareiss(
     )
     .map_err(SparseBareissError::SparseReplay)?;
 
+    check_dense_work().map_err(SparseBareissError::DenseSolve)?;
     Ok(SparseBareissSolveReport {
         row_count,
         column_count,
@@ -1517,7 +1552,9 @@ fn sparse_certified_sign(
 
 /// Use bounded certified refinement for a dense pivot candidate. The column search supplies the final error index.
 fn certified_sign(value: &Real, min_precision: i32) -> Result<RealSign, BareissError> {
-    match value.certified_sign_until(min_precision) {
+    let sign = value.certified_sign_until(min_precision);
+    check_dense_work()?;
+    match sign {
         CertifiedRealSign::Known { sign, .. } => Ok(sign),
         CertifiedRealSign::Unknown { .. } => Err(BareissError::UndecidedPivot { pivot: 0 }),
     }
@@ -1529,10 +1566,14 @@ fn certified_sign_with_policy(
     min_precision: i32,
     policy: PredicatePolicy,
 ) -> Result<(RealSign, PredicateCertainty), BareissError> {
-    if let CertifiedRealSign::Known { sign, .. } = value.certified_sign_until(min_precision) {
+    let bounded = value.certified_sign_until(min_precision);
+    check_dense_work()?;
+    if let CertifiedRealSign::Known { sign, .. } = bounded {
         return Ok((sign, PredicateCertainty::Exact));
     }
-    match hyperlimit::classify_real_sign(value, policy) {
+    let decision = hyperlimit::classify_real_sign(value, policy);
+    check_dense_work()?;
+    match decision {
         PredicateOutcome::Decided {
             value, certainty, ..
         } => Ok((
@@ -1588,6 +1629,9 @@ fn sparse_quotient_after_division_failure(
 /// Translate shape and unresolved-residual failures into solve diagnostics.
 fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayError) -> BareissError {
     match error {
+        crate::residual_replay::DenseResidualReplayError::WorkDenied(error) => {
+            BareissError::WorkDenied(error)
+        }
         crate::residual_replay::DenseResidualReplayError::DimensionMismatch => {
             BareissError::DimensionMismatch
         }
@@ -1851,16 +1895,55 @@ mod tests {
         assert_eq!(report.determinant, fraction(17, 210));
     }
 
+    /// A refused coefficient observation survives entry into the pivot-free recurrence
+    /// and both Cramer fallbacks. Retrying the two-column system gives its exact solution.
+    #[test]
+    fn denied_fallbacks_preserve_coefficient_receipt() {
+        use crate::work_budget::{observe_coefficient_bits, with_coefficient_bit_limit};
+        let matrix = [vec![real(2), real(1)], vec![real(1), real(3)]];
+        let rhs = vec![real(4), real(7)];
+        let policy = PredicatePolicy::STRICT;
+        let denied = with_coefficient_bit_limit(3, || {
+            let error = BareissError::WorkDenied(observe_coefficient_bits(4).unwrap_err());
+            assert_eq!(pivot_free_determinant(&matrix).unwrap_err(), error);
+            assert_eq!(
+                solve_dense_linear_system_bareiss_cramer(&matrix, &rhs, -64, policy).unwrap_err(),
+                error
+            );
+            assert_eq!(
+                solve_dense_linear_system_bareiss_multi_rhs_cramer(
+                    &matrix,
+                    std::slice::from_ref(&rhs),
+                    -64,
+                    policy
+                )
+                .unwrap_err(),
+                error
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().requested(), 4);
+        let solved =
+            solve_dense_linear_system_bareiss_multi_rhs_cramer(&matrix, &[rhs], -64, policy)
+                .unwrap();
+        assert_eq!(solved.determinant.determinant, real(5));
+        assert_eq!(solved.solutions, [vec![real(1), real(2)]]);
+        assert!(solved.residual_replays[0].accepted);
+    }
+
     /// Check the characteristic-coefficient signs against fixed determinants of orders zero through three.
     #[test]
     fn pivot_free_determinant_matches_closed_forms_through_order_three() {
-        assert_eq!(pivot_free_determinant(&[]).determinant, real(1));
+        assert_eq!(pivot_free_determinant(&[]).unwrap().determinant, real(1));
         assert_eq!(
-            pivot_free_determinant(&[vec![real(7)]]).determinant,
+            pivot_free_determinant(&[vec![real(7)]])
+                .unwrap()
+                .determinant,
             real(7)
         );
         assert_eq!(
-            pivot_free_determinant(&[vec![real(2), real(3)], vec![real(5), real(7)]]).determinant,
+            pivot_free_determinant(&[vec![real(2), real(3)], vec![real(5), real(7)]])
+                .unwrap()
+                .determinant,
             real(-1)
         );
         assert_eq!(
@@ -1869,6 +1952,7 @@ mod tests {
                 vec![real(0), real(4), real(5)],
                 vec![real(1), real(0), real(6)],
             ])
+            .unwrap()
             .determinant,
             real(22)
         );

@@ -763,6 +763,7 @@ fn interpolation_span(
 /// Map dense solver failures to the interpolation operation, preserving pivot or division indices.
 fn interpolation_solve_error(error: BareissError) -> ExactCurveError {
     match error {
+        BareissError::WorkDenied(_) => blocked_interpolation(UncertaintyReason::BudgetExhausted),
         BareissError::DimensionMismatch => invalid_interpolation(),
         BareissError::UndecidedPivot { .. } => blocked_interpolation(UncertaintyReason::RealSign),
         BareissError::Singular { pivot } => ExactCurveError::invalid(

@@ -1,3 +1,5 @@
+//! Exact stamp assembly, real linear replay, and circuit-to-physics coupling fixtures.
+
 use hypercircuit::{
     AdapterKind, BranchId, Circuit, CircuitAdapterReport, CircuitError, CircuitId, CircuitInstance,
     CircuitInstanceId, CircuitParameter, ComponentId, DeviceModel, DeviceModelId, DeviceModelKind,
@@ -8,18 +10,22 @@ use hypercircuit::{
 };
 use proptest::prelude::*;
 
+/// Construct a node identifier from a nonempty fixture label.
 fn net(id: &str) -> NetId {
     NetId::new(id).unwrap()
 }
 
+/// Construct the branch-current identifier for a voltage source.
 fn branch(id: &str) -> BranchId {
     BranchId::new(id).unwrap()
 }
 
+/// Construct an owner identifier for a stamp or coupling report.
 fn component(id: &str) -> ComponentId {
     ComponentId::new(id).unwrap()
 }
 
+/// Check the imposed voltage of five and the balancing source current of minus ten.
 #[test]
 fn voltage_source_and_resistor_stamp_replays_exact_candidate() {
     let vout = net("vout");
@@ -53,6 +59,7 @@ fn voltage_source_and_resistor_stamp_replays_exact_candidate() {
     assert!(solved.replay.accepted);
 }
 
+/// A floating node supplies a zero row and cannot determine a voltage.
 #[test]
 fn exact_linear_solver_rejects_singular_systems_without_tolerance_guessing() {
     let system = LinearMnaSystem::from_stamps(vec![net("floating")], &[]).unwrap();
@@ -62,6 +69,7 @@ fn exact_linear_solver_rejects_singular_systems_without_tolerance_guessing() {
     );
 }
 
+/// A unit voltage across a unit shunt leaves one unit of unbalanced current.
 #[test]
 fn wrong_candidate_is_rejected_by_exact_residuals() {
     let node = net("n");
@@ -80,6 +88,7 @@ fn wrong_candidate_is_rejected_by_exact_residuals() {
     assert_eq!(replay.residuals, vec![Real::from(1)]);
 }
 
+/// Check the missing voltage diagnostic and retain an explicitly rejected adapter proposal.
 #[test]
 fn replay_validates_candidate_shape_and_adapter_status() {
     let system = LinearMnaSystem::from_stamps(vec![net("n")], &[]).unwrap();
@@ -98,6 +107,7 @@ fn replay_validates_candidate_shape_and_adapter_status() {
     assert_eq!(report.exact_replay_accepted, Some(false));
 }
 
+/// Preserve the trace and material namespaces in the coupling payload.
 #[test]
 fn electrothermal_fixture_keeps_trace_and_material_handles_explicit() {
     let fixture = ElectrothermalTraceFixture {
@@ -110,6 +120,7 @@ fn electrothermal_fixture_keeps_trace_and_material_handles_explicit() {
     assert!(fixture.material_handle.starts_with("hyperphysics:"));
 }
 
+/// Ground elimination leaves one node and its stamped shunt conductance.
 #[test]
 fn exact_circuit_carriers_lower_to_mna_without_float_policy() {
     let vout = net("vout");
@@ -165,6 +176,7 @@ fn exact_circuit_carriers_lower_to_mna_without_float_policy() {
     assert_eq!(system.matrix, vec![vec![Real::from(2)]]);
 }
 
+/// Place transconductance in the output row and control column with zero forcing.
 #[test]
 fn vccs_stamp_uses_exact_control_voltage_columns() {
     let out = net("out");
@@ -190,6 +202,7 @@ fn vccs_stamp_uses_exact_control_voltage_columns() {
     assert_eq!(system.rhs, vec![Real::zero(), Real::zero()]);
 }
 
+/// Check the diagonal shunt and the negative history current in the forcing vector.
 #[test]
 fn companion_stamp_combines_exact_conductance_and_history_source() {
     let node = net("n");
@@ -207,6 +220,7 @@ fn companion_stamp_combines_exact_conductance_and_history_source() {
     assert_eq!(system.rhs, vec![Real::from(-6)]);
 }
 
+/// Reject both a repeated node voltage and a branch current shared by two sources.
 #[test]
 fn duplicate_mna_unknowns_are_rejected_before_assembly() {
     let node = net("n");
@@ -237,6 +251,7 @@ fn duplicate_mna_unknowns_are_rejected_before_assembly() {
     );
 }
 
+/// Retain the external path and body references on the three coupling ports.
 #[test]
 fn coupling_ports_keep_circuit_and_physics_handles_explicit() {
     let electrical = PhysicalElectricalPort {
@@ -258,6 +273,7 @@ fn coupling_ports_keep_circuit_and_physics_handles_explicit() {
     assert!(actuator.physics_handle.starts_with("hyperphysics:"));
 }
 
+/// Check adjusted resistance 110, heat 990, and the component owning the residual.
 #[test]
 fn electrothermal_rc_replay_computes_exact_resistance_and_heat() {
     let report = ElectrothermalRcReport::replay(
@@ -277,6 +293,7 @@ fn electrothermal_rc_replay_computes_exact_resistance_and_heat() {
     assert_eq!(report.residual_block.components, vec![component("r1")]);
 }
 
+/// Reject a proved negative reference resistance before emitting a heat report.
 #[test]
 fn electrothermal_rc_rejects_negative_resistance_domains() {
     assert_eq!(
@@ -294,6 +311,7 @@ fn electrothermal_rc_rejects_negative_resistance_domains() {
     );
 }
 
+/// Keep diode proposal metadata and the exact replay policy on a proposed switch.
 #[test]
 fn nonlinear_reports_expose_domains_parameters_and_event_policy() {
     let diode = NonlinearDeviceReport::diode(
@@ -318,6 +336,7 @@ fn nonlinear_reports_expose_domains_parameters_and_event_policy() {
     assert_eq!(switch.switch_state, Some(SwitchState::Proposed));
 }
 
+/// Expose the supplied exact slope and its description in the device report.
 #[test]
 fn piecewise_linear_report_keeps_exact_segments() {
     let report = NonlinearDeviceReport::piecewise_linear(
@@ -336,6 +355,7 @@ fn piecewise_linear_report_keeps_exact_segments() {
 }
 
 proptest! {
+    /// Accept generated nonempty identifier strings and reject the empty string.
     #[test]
     fn empty_component_ids_are_rejected(id in "\\PC*") {
         if id.is_empty() {
@@ -345,6 +365,7 @@ proptest! {
         }
     }
 
+    /// Check the integer Joule law for either current direction and nonnegative resistance.
     #[test]
     fn generated_electrothermal_heat_is_i_squared_r(current in -100_i32..100, resistance in 0_i32..1000) {
         let report = ElectrothermalRcReport::replay(
@@ -361,6 +382,7 @@ proptest! {
         prop_assert_eq!(report.joule_heating, Real::from(current * current * resistance));
     }
 
+    /// Compare five interacting stamps to an independently assembled Kirchhoff system.
     #[test]
     fn generated_mna_stamps_match_kcl_reference(
         conductance in -20_i32..20,
@@ -433,4 +455,57 @@ proptest! {
         prop_assert_eq!(system.matrix, expected_matrix);
         prop_assert_eq!(system.rhs, expected_rhs);
     }
+}
+
+/// The angle-addition identity represents zero resistance. A blocked sign
+/// decision cannot prove a negative reference or adjusted resistance.
+#[test]
+fn unresolved_electrothermal_resistance_is_not_reported_as_negative() {
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    for (reference, coefficient) in [
+        (zero.clone(), Real::zero()),
+        (Real::one(), zero - Real::one()),
+    ] {
+        let result = ElectrothermalRcReport::replay(
+            component("r0"),
+            reference,
+            coefficient,
+            Real::one(),
+            Real::zero(),
+            Real::one(),
+            "heat",
+        );
+        assert_eq!(result.unwrap_err(), CircuitError::IndeterminateResistance);
+    }
+}
+
+/// A new scope admits zero adjusted resistance. A proved negative value and a
+/// prior work refusal each produce their own diagnostic on the same reference.
+#[test]
+fn electrothermal_adjusted_resistance_keeps_domain_and_work_errors_distinct() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let replay = |coefficient: i32| {
+        ElectrothermalRcReport::replay(
+            component("r"),
+            Real::one(),
+            Real::from(coefficient),
+            Real::one(),
+            Real::zero(),
+            Real::one(),
+            "heat",
+        )
+    };
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(replay(-1).unwrap_err(), CircuitError::WorkDenied(receipt));
+        assert_eq!(replay(-2).unwrap_err(), CircuitError::WorkDenied(receipt));
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(replay(-2).unwrap_err(), CircuitError::NegativeResistance);
+    let zero = replay(-1).unwrap();
+    assert_eq!(zero.adjusted_resistance, Real::zero());
+    assert_eq!(zero.joule_heating, Real::zero());
 }

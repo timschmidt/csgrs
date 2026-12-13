@@ -14,6 +14,11 @@ use hyperreal::{CertifiedRealSign, Real, RealSign};
 /// Error returned by dense residual replay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DenseResidualReplayError {
+    /// The active work scope denied completion of the replay.
+    WorkDenied(
+        /// First recorded denial, including its original kind and quantities.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// Matrix, right-hand side, or candidate dimensions do not match.
     DimensionMismatch,
     /// A residual sign could not be certified within the requested bound.
@@ -282,6 +287,8 @@ impl SparseResidualBatchReport {
 /// A nonzero sign rejects the candidate. A shape error or undecided sign ends the
 /// call without a report. The refinement bound limits the first sign probe only.
 /// The residual values remain exact if the selected policy consumes an approximation.
+/// For a valid shape, an active work denial or cancellation takes precedence over
+/// a residual report, including when there are no equations.
 pub fn replay_dense_linear_residuals(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -293,23 +300,25 @@ pub fn replay_dense_linear_residuals(
         return Err(DenseResidualReplayError::DimensionMismatch);
     }
 
-    let residuals = matrix
-        .iter()
-        .zip(rhs)
-        .map(|(row, rhs)| {
-            let mut sum = Real::zero();
-            for (coefficient, value) in row.iter().zip(candidate) {
-                sum += coefficient * value;
-            }
-            sum - rhs
-        })
-        .collect::<Vec<_>>();
+    let poll = || crate::work_budget::check_work().map_err(DenseResidualReplayError::WorkDenied);
+    poll()?;
+    let mut residuals = Vec::with_capacity(matrix.len());
+    for (row, rhs) in matrix.iter().zip(rhs) {
+        poll()?;
+        let mut sum = Real::zero();
+        for (coefficient, value) in row.iter().zip(candidate) {
+            sum += coefficient * value;
+        }
+        residuals.push(sum - rhs);
+    }
 
     let mut accepted = true;
     let mut certainty = PredicateCertainty::Exact;
     let mut rows = Vec::with_capacity(residuals.len());
     for (row_index, residual) in residuals.iter().enumerate() {
-        let (sign, row_certainty) = dense_residual_sign(residual, min_precision, policy)?;
+        let decision = dense_residual_sign(residual, min_precision, policy);
+        poll()?;
+        let (sign, row_certainty) = decision?;
         certainty = weaker_certainty(certainty, row_certainty);
         match sign {
             RealSign::Zero => {}
@@ -322,6 +331,7 @@ pub fn replay_dense_linear_residuals(
         });
     }
 
+    poll()?;
     Ok(DenseResidualReplayReport {
         residuals,
         rows,

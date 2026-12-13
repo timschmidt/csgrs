@@ -2,7 +2,7 @@
 
 use hyperreal::Real;
 
-/// External adapter family.
+/// Analysis for which an external solver proposes a circuit state.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdapterKind {
@@ -25,13 +25,15 @@ pub struct CircuitAdapterReport {
     pub solver: String,
     /// Tolerance policy reported by the adapter.
     pub tolerance_policy: String,
-    /// Whether exact residual replay accepted the proposal.
+    /// Recorded residual replay outcome. `Some(true)` records acceptance,
+    /// `Some(false)` rejection, and `None` means no outcome was supplied.
     pub exact_replay_accepted: Option<bool>,
     /// Human-readable notes.
     pub notes: Vec<String>,
 }
 
-/// First electrothermal trace fixture payload.
+/// Trace and material references paired with the exact electrical model inputs.
+/// The fixture stores the supplied handles without resolving either reference.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ElectrothermalTraceFixture {
     /// Trace/path handle owned by `hyperpath` or `hyperdrc`.

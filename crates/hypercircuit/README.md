@@ -139,11 +139,14 @@ the residual:
 
 <!-- quickstart:start -->
 ```rust
+//! Solve and replay a single shunt conductance with no source.
+
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitResult, ComponentId, LinearStamp, Net, NetId, Real,
     TransientPolicy,
 };
 
+/// Stamp the two-unit conductance to ground and check that its sole voltage is zero.
 fn main() -> CircuitResult<()> {
     let output = NetId::new("out")?;
     let circuit = Circuit::new(

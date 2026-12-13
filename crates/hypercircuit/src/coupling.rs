@@ -13,7 +13,7 @@
 //! residual payloads, not a full field solver. The README lists the underlying
 //! circuit, exact-computation, and field-coupling references.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, check_solver_work};
 use hyperreal::{Real, RealSign};
 use hypersolve::{Constraint, Expr, Problem};
 
@@ -68,7 +68,9 @@ impl CoupledResidualBlock {
     ///
     /// Circuit and physics crates keep domain ownership of ports and evidence;
     /// the generic residual rows are handed to `hypersolve` so candidate
-    /// acceptance semantics stay centralized.
+    /// acceptance semantics stay centralized. Each stored value becomes a constant
+    /// equality row. The row uses the evidence label at its index or a label derived
+    /// from the block handle when that index has no evidence.
     pub fn to_hypersolve_problem(&self) -> Problem {
         let mut problem = Problem::default();
         for (index, residual) in self.residuals.iter().enumerate() {
@@ -108,6 +110,11 @@ pub struct ElectrothermalRcReport {
 
 impl ElectrothermalRcReport {
     /// Computes exact `R(T)` and `P = I^2 R(T)` for an electrothermal RC fixture.
+    ///
+    /// Require nonnegative reference and adjusted resistance under the strict
+    /// policy. An unresolved sign returns [`CircuitError::IndeterminateResistance`].
+    /// Both reported quantities are constructed from these inputs. The block stores
+    /// one zero residual and two equation labels.
     pub fn replay(
         component: ComponentId,
         reference_resistance: Real,
@@ -117,11 +124,11 @@ impl ElectrothermalRcReport {
         current: Real,
         physics_handle: impl Into<String>,
     ) -> CircuitResult<Self> {
-        require_nonnegative(&reference_resistance, CircuitError::NegativeResistance)?;
+        require_nonnegative_resistance(&reference_resistance)?;
         let temperature_delta = temperature.clone() - reference_temperature.clone();
         let multiplier = Real::one() + (&thermal_coefficient * &temperature_delta);
         let adjusted_resistance = &reference_resistance * &multiplier;
-        require_nonnegative(&adjusted_resistance, CircuitError::NegativeResistance)?;
+        require_nonnegative_resistance(&adjusted_resistance)?;
         let joule_heating = (&current * &current) * adjusted_resistance.clone();
         let residuals = vec![Real::zero()];
         Ok(Self {
@@ -147,9 +154,15 @@ impl ElectrothermalRcReport {
     }
 }
 
-fn require_nonnegative(value: &Real, error: CircuitError) -> CircuitResult<()> {
-    match value.predicate_sign() {
+/// Admit zero and positive resistance, reporting a proved negative value, undecided sign,
+/// or prior work denial with its corresponding diagnostic.
+fn require_nonnegative_resistance(value: &Real) -> CircuitResult<()> {
+    check_solver_work()?;
+    let sign = value.predicate_sign();
+    check_solver_work()?;
+    match sign {
         Some(RealSign::Positive | RealSign::Zero) => Ok(()),
-        Some(RealSign::Negative) | None => Err(error),
+        Some(RealSign::Negative) => Err(CircuitError::NegativeResistance),
+        None => Err(CircuitError::IndeterminateResistance),
     }
 }

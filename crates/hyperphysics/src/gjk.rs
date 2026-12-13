@@ -130,6 +130,8 @@ pub fn gjk_query_3d<A: ExactSupportMap3, B: ExactSupportMap3>(
 /// plane through the closest point proves separation. Completed reports include
 /// barycentric witnesses on both sets. Unresolved predicates and iteration
 /// exhaustion return partial evidence. Support-map errors propagate to the caller.
+/// A refused simplex projection returns [`crate::PhysicsError::SimplexProjection`]
+/// with its solver diagnostic.
 pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
     first: &A,
     second: &B,
@@ -154,7 +156,7 @@ pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
                 ..Default::default()
             },
         )
-        .expect("GJK maintains a nonempty, three-dimensional, bounded simplex");
+        .map_err(crate::PhysicsError::SimplexProjection)?;
         if projection.status != SimplexProjectionStatus::Certified {
             return Ok(unknown_report(
                 GjkTermination3::SolverUnknown,
@@ -455,6 +457,37 @@ mod tests {
             assert_eq!(projection.inspected_faces, 3);
             assert_eq!(projection.unknown_orderings, usize::from(precision == -32));
         }
+    }
+
+    /// Cancellation after the first support queries reaches the public GJK result
+    /// as a projection error. The support point is valid in a fresh uncancelled query.
+    #[test]
+    fn cancelled_simplex_projection_preserves_gjk_error() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        /// Singleton support map which cancels its caller while returning the origin.
+        struct CancellingOrigin<'a>(
+            /// Token shared with the active solver scope.
+            &'a CancellationToken,
+        );
+        impl ExactSupportMap3 for CancellingOrigin<'_> {
+            /// Every direction supports the same point.
+            fn support_point_exact(&self, _: &Vector3) -> PhysicsResult<Vector3> {
+                self.0.cancel();
+                Ok(vector(0, 0, 0))
+            }
+        }
+        let token = CancellationToken::new();
+        let second = box3((2, 0, 0), (2, 0, 0));
+        let denied = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert!(matches!(gjk_query_3d(&CancellingOrigin(&token), &second),
+                Err(crate::PhysicsError::SimplexProjection(hypersolve::SimplexProjectionError::WorkDenied(receipt)))
+                if receipt.kind() == WorkKind::Cancellation));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = gjk_query_3d(&CancellingOrigin(&token), &second).unwrap();
+        assert_eq!(retry.distance, Some(r(2)));
     }
 
     /// The closest X faces are two units apart and each supplies a witness.

@@ -1,6 +1,11 @@
+//! Keep the published quick start and release metadata in sync with this crate.
+
+/// Published user guide, embedded verbatim at compile time.
 const README: &str = include_str!("../README.md");
+/// Runnable source used as the reference for the fenced example.
 const QUICKSTART: &str = include_str!("../examples/basic.rs");
 
+/// Check the marked Rust block against the example, ignoring outer whitespace.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
@@ -15,6 +20,7 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(body.trim(), QUICKSTART.trim());
 }
 
+/// Require the shipped version and user-guide headings, and keep two retired headings out.
 #[test]
 fn readme_release_metadata_matches_the_manifest() {
     assert!(README.contains(&format!("hypercircuit {}", env!("CARGO_PKG_VERSION"))));

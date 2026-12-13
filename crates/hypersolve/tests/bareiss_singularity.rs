@@ -222,3 +222,75 @@ fn triangular_replay_is_exact_under_both_policies() {
         assert_eq!(report.certainty, Certainty::Exact);
     }
 }
+
+/// Preserve the identical denial on valid determinant, single-column and batched
+/// queries. A fresh zero-work scope can solve the rational system on the same inputs.
+#[test]
+fn denied_dense_work_reaches_determinants_and_solutions() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let scalar = vec![vec![Real::from(2)]];
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::RootRefinement, 1).unwrap_err();
+        for matrix in [&[][..], scalar.as_slice()] {
+            assert_eq!(
+                hypersolve::determinant_bareiss(matrix, -64).unwrap_err(),
+                BareissError::WorkDenied(receipt)
+            );
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                check_error(matrix, policy, BareissError::WorkDenied(receipt));
+            }
+        }
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let retry = with_budget(WorkBudget::ZERO, || {
+        assert_eq!(
+            hypersolve::determinant_bareiss(&scalar, -64)
+                .unwrap()
+                .determinant,
+            Real::from(2)
+        );
+        let solved = solve_dense_linear_system_bareiss_multi_rhs(
+            &scalar,
+            &[vec![Real::from(6)], vec![Real::from(-8)]],
+            -64,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        assert_eq!(
+            solved.solutions,
+            [vec![Real::from(3)], vec![Real::from(-4)]]
+        );
+        assert!(solved.residual_replays.iter().all(|r| r.accepted));
+    });
+    retry.result.unwrap();
+}
+
+/// Pre-cancellation blocks empty residual replay and singleton projection before either
+/// publishes an otherwise valid result. The scope and both operations return the same receipt.
+#[test]
+fn denied_dense_work_reaches_replay_and_simplex() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, exhaustion, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let receipt = exhaustion().unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            assert_eq!(
+                hypersolve::replay_dense_linear_residuals(&[], &[], &[], -64, policy).unwrap_err(),
+                hypersolve::DenseResidualReplayError::WorkDenied(receipt)
+            );
+        }
+        assert_eq!(
+            hypersolve::project_origin_onto_simplex(&[vec![Real::one()]]).unwrap_err(),
+            hypersolve::SimplexProjectionError::WorkDenied(receipt)
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(
+        hypersolve::replay_dense_linear_residuals(&[], &[], &[], -64, PredicatePolicy::STRICT)
+            .unwrap()
+            .accepted
+    );
+}

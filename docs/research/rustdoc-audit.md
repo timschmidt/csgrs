@@ -55148,11 +55148,78 @@ files. Expansion separately registered the nine integration tests. Workspace
 formatting and focused Clippy passed. Of 3,180 tracked Rust sources, 810
 still lack an exact ledger reference. The semantic audit remains open.
 
+## Dense solve, residual replay and circuit fixtures (2026-12-13)
+
+On `660ba107d`, the empty determinant returned one inside a scope that had
+already refused root refinement. Strict residual replay accepted an empty
+system after cancellation. The same empty inputs have exact successful results
+in a fresh zero-work scope. At the circuit boundary an exact zero expressed
+by the sine addition identity produced a negative-resistance diagnostic.
+
+- Traced scalar fraction-free elimination, the pivot-free determinant, both
+  Cramer fallbacks and the sparse-to-dense wrapper in
+  `crates/hypersolve/src/bareiss.rs`. Valid calls observe the original denial
+  before returning a completed determinant or solution. The budget poll in
+  `crates/hypersolve/src/work_budget.rs` charges zero units. Checked dense
+  row construction and sign classification in
+  `crates/hypersolve/src/residual_replay.rs` and face enumeration in
+  `crates/hypersolve/src/simplex_projection.rs`. The public regression cases in
+  `crates/hypersolve/tests/bareiss_singularity.rs` cover both policies. The
+  private fallback test preserves a refused four-bit coefficient observation
+  and checks determinant five and solution (1, 2) on retry.
+- Traced the solver error into `crates/hypercurve/src/nurbs_interpolation.rs`
+  and through a GJK closest-point query in `crates/hyperphysics/src/gjk.rs`
+  and `crates/hyperphysics/src/error.rs`. A support map that cancels the
+  active budget exercises the public GJK failure. A fresh query on the
+  same singleton sets recovers the separation distance of two.
+- Reviewed `crates/hypercircuit/src/adapter.rs`,
+  `crates/hypercircuit/src/predicate.rs`, `crates/hypercircuit/src/error.rs`
+  and `crates/hypercircuit/src/coupling.rs`. The adapter records the supplied
+  replay outcome. Electrothermal admission checks the reference and adjusted
+  resistance separately. An undecided sign has its own diagnostic. The
+  constructed heat report contains one constant zero row and two equation
+  labels. Traced real solve and replay in `crates/hypercircuit/src/mna.rs` and
+  added receipt and retry assertions in `crates/hypercircuit/tests/mna_replay_shape.rs`.
+- Reviewed `crates/hypercircuit/tests/mna.rs`, including the generated
+  Kirchhoff matrix and signed-current heat oracle, and the recording scope
+  in `crates/hypercircuit/tests/dispatch_trace.rs`. Reviewed
+  `crates/hypercircuit/examples/basic.rs` and the source parity and release
+  checks in `crates/hypercircuit/tests/readme.rs`. Reviewed
+  `crates/hypercircuit/benches/mna.rs` and
+  `crates/hypercircuit/benches/event_agenda.rs`. The MNA workload now asserts
+  acceptance for the driven node at voltage 5 and branch current −36.
+  The event workload checks ingestion and delivery counts outside the timers.
+
+The three Hypersolve library filters passed (31 Bareiss, 15 residual replay,
+5 simplex projection). The three targeted integration binaries passed 8, 6
+and 5 tests respectively. All 7 GJK, 19 MNA, 4 MNA replay-shape, 2 README
+and 1 circuit dispatch-trace tests passed. All 9 public NURBS interpolation
+tests passed with `svg,dispatch-trace`. The basic circuit example and all
+five MNA workloads ran. The agenda ingested and delivered 100,000 timers.
+These executions check completion and assertions. No performance comparison
+was made. Workspace formatting and focused Clippy passed. The default-feature
+Cargo check still warns about the unconditional unicode-normalization manifest
+dependency used by interchange.
+
+Private HTML built for Hypersolve, Hyperphysics, Hypercurve and Hypercircuit.
+Default-feature Hypercircuit JSON attached documentation to all 77 named
+authored items in the four reviewed library modules. The 31 generated trait
+members lacked directly attached prose. With `interchange` enabled, 80 authored
+items had prose and 33 generated trait members lacked directly attached prose.
+For the non-library targets, Rustdoc
+invoked against Cargo's compiled dependencies reported 4 documented MNA test
+harness items, 2 MNA benchmark items, 2 basic example items, 3 agenda benchmark
+items and 3 README harness items. The expanded MNA harness registered all
+19 tests, including the three generated property tests. Of 3,180 tracked
+Rust sources, 801 still lack an exact ledger path. Configuration coverage
+and the line-by-line audit remain open.
+
 ## Next work
 
-Follow the dense Bareiss elimination and Cramer fallback through mid-solve
-cancellation and allocation failure. The interpolation boundary now rejects
-a denied result. Its entry and exit checks do not measure work inside the solver.
+Trace dense matrix copies, rational row normalization and scalar operations
+between cancellation polls. Dense allocation failure and peak memory still
+need an explicit contract. Trace the native sparse elimination, complex MNA,
+and simplex handling of a rejected Gram residual independently.
 
 Check preview cache isolation across endpoint reads and continue the specialized
 chord predicate review. Follow resource propagation during selected-circle

@@ -6,6 +6,11 @@ pub type PhysicsResult<T> = Result<T, PhysicsError>;
 /// Errors surfaced by exact-aware physics carriers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhysicsError {
+    /// The closest-point search could not complete the simplex projection in GJK.
+    SimplexProjection(
+        /// Projection failure, including the original solver work denial.
+        hypersolve::SimplexProjectionError,
+    ),
     /// A caller supplied an empty identifier for a material, body, or fixture.
     EmptyIdentifier,
     /// A triangle mesh had no triangles.

@@ -1,7 +1,11 @@
+//! Check scalar dispatch evidence emitted by strict circuit residual replay.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hypercircuit::{ComponentId, LinearMnaSystem, LinearStamp, NetId, Real};
 
+/// Replaying the zero voltage of a shunt must use a sign or zero query with
+/// no approximation or unknown-fact events in the recording.
 #[test]
 fn exact_mna_replay_does_not_request_approximation() {
     hyperreal::dispatch_trace::reset();

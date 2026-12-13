@@ -115,6 +115,9 @@
 //! dense tensor products. They report their existing "unavailable" outcome,
 //! never a zero or partial value. Other uninstrumented arithmetic, such as one
 //! large integer product or a scalar refinement, still runs to completion.
+//! Dense scalar Bareiss elimination and residual replay also poll between rows.
+//! Their typed work errors retain the first denial, including cancellation.
+//! The dense workspace and a single scalar operation have no byte or time cap here.
 //!
 //! [`with_coefficient_bit_limit`] bounds instrumented Bareiss and pseudo-quotient
 //! matrix entries. [`crate::DenseTensorPolynomial::multiply`] and
@@ -491,6 +494,12 @@ pub fn exhaustion() -> Option<BudgetExceeded> {
         return None;
     }
     FRAMES.with_borrow_mut(|frames| exhaustion_in(frames))
+}
+
+/// Poll cancellation and any recorded denial without consuming refinement or promotion units.
+#[inline]
+pub(crate) fn check_work() -> Result<(), BudgetExceeded> {
+    consume(WorkKind::Cancellation, 0)
 }
 
 /// Admit work before performing it, charging every active enclosing budget.

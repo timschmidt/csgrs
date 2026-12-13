@@ -1,3 +1,5 @@
+//! Measure bulk scheduling and delivery of exact-time circuit timer events.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -6,6 +8,7 @@ use hypercircuit::{
     CircuitEventRequest, CircuitEventTarget, CircuitId, Real,
 };
 
+/// Create an authored timer at the integer time named by its sample index.
 fn request(index: u64) -> CircuitEventRequest {
     CircuitEventRequest {
         time: Real::from(index),
@@ -21,6 +24,7 @@ fn request(index: u64) -> CircuitEventRequest {
     }
 }
 
+/// Time ingestion and delivery separately. Check the completed count before fingerprinting.
 fn main() {
     let event_count = 100_000_u64;
     let trace = (0..event_count).map(request).collect::<Vec<_>>();
@@ -34,6 +38,8 @@ fn main() {
     let started = Instant::now();
     while agenda.deliver_next().is_some() {}
     let delivery_elapsed = started.elapsed();
+    assert_eq!(ids.len() as u64, event_count);
+    assert_eq!(agenda.counters().delivered, event_count);
     println!(
         "event_agenda: events={}, ingest={:?}, delivery={:?}, fingerprint={}",
         ids.len(),

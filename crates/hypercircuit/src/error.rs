@@ -8,6 +8,11 @@ pub type CircuitResult<T> = Result<T, CircuitError>;
 /// Errors surfaced by circuit construction and replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitError {
+    /// The active solver budget refused a real MNA solve, residual replay, or resistance check.
+    WorkDenied(
+        /// Receipt describing cancellation or the exhausted resource and its limit.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
     /// A stable id was empty.
     EmptyIdentifier,
     /// A stamp referenced an unknown net.
@@ -20,6 +25,8 @@ pub enum CircuitError {
     UnknownResidual,
     /// A resistance value was certified negative.
     NegativeResistance,
+    /// Strict predicates could not establish the sign of an electrothermal resistance.
+    IndeterminateResistance,
     /// A requested circuit instance was not present in the circuit.
     MissingInstance,
     /// A requested net was not present in the declarative circuit.
@@ -35,8 +42,10 @@ pub enum CircuitError {
 }
 
 impl Display for CircuitError {
+    /// Describe the failed circuit operation or display the original resource receipt.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::WorkDenied(error) => return Display::fmt(error, formatter),
             Self::EmptyIdentifier => "circuit identifier is empty",
             Self::MissingNet => "circuit stamp references a missing net",
             Self::DuplicateUnknown => "MNA unknown is declared more than once",
@@ -44,6 +53,7 @@ impl Display for CircuitError {
                 "MNA candidate or equation dimensions disagree with the unknown count"
             }
             Self::UnknownResidual => "replay residual could not be certified",
+            Self::IndeterminateResistance => "electrothermal resistance sign is undecided",
             Self::NegativeResistance => "resistance is negative",
             Self::MissingInstance => "circuit instance is missing",
             Self::MissingConnectionNet => "connection net is missing",
@@ -55,4 +65,12 @@ impl Display for CircuitError {
     }
 }
 
-impl std::error::Error for CircuitError {}
+impl std::error::Error for CircuitError {
+    /// Expose the solver receipt for callers collecting resource diagnostics.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(error) => Some(error),
+            _ => None,
+        }
+    }
+}

@@ -1,3 +1,5 @@
+//! Time real MNA assembly and replay, circuit lowering, electrothermal construction and switch reports.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -6,6 +8,8 @@ use hypercircuit::{
     NetId, Real, TransientPolicy,
 };
 
+/// Run five fixed workloads. The driven node has voltage 5 and source current −36.
+/// The coupled resistor has R(T) = 110 and dissipates 990 at current 3.
 fn main() {
     let node = NetId::new("vout").unwrap();
     let stamps = vec![
@@ -40,9 +44,8 @@ fn main() {
         let replay = system
             .replay_candidate(&[Real::from(5), Real::from(-36)])
             .unwrap();
-        if replay.accepted {
-            accepted += 1;
-        }
+        assert!(replay.accepted);
+        accepted += 1;
     }
 
     let elapsed = started.elapsed();
@@ -77,8 +80,8 @@ fn main() {
     for _ in 0..multi_iterations {
         let system =
             LinearMnaSystem::from_stamps(multi_nodes.clone(), black_box(&multi_stamps)).unwrap();
-        multi_checksum ^= system.matrix.len();
-        multi_checksum ^= system.unknowns.len();
+        assert_eq!((system.matrix.len(), system.unknowns.len()), (16, 16));
+        multi_checksum += black_box(system.unknowns.len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -101,8 +104,8 @@ fn main() {
     let mut carrier_checksum = 0_usize;
     for _ in 0..iterations {
         let system = black_box(&circuit).linear_mna_system().unwrap();
-        carrier_checksum ^= system.unknowns.len();
-        carrier_checksum ^= system.matrix.len();
+        assert_eq!((system.matrix.len(), system.unknowns.len()), (2, 2));
+        carrier_checksum += black_box(system.unknowns.len());
     }
     let elapsed = started.elapsed();
     println!(
@@ -123,8 +126,9 @@ fn main() {
             "hyperphysics:thermal/r1",
         )
         .unwrap();
-        coupling_checksum ^= format!("{:?}", report.joule_heating).len();
-        coupling_checksum ^= report.residual_block.residuals.len();
+        assert_eq!(report.joule_heating, Real::from(990));
+        coupling_checksum += format!("{:?}", report.joule_heating).len();
+        coupling_checksum += report.residual_block.residuals.len();
     }
     let elapsed = started.elapsed();
     println!(
@@ -140,8 +144,8 @@ fn main() {
             hypercircuit::EventPolicy::ExactReplayRequired,
             hypercircuit::SwitchState::Proposed,
         );
-        nonlinear_checksum ^= format!("{:?}", report.kind).len();
-        nonlinear_checksum ^= report.event_policy.is_some() as usize;
+        nonlinear_checksum += format!("{:?}", report.kind).len();
+        nonlinear_checksum += report.event_policy.is_some() as usize;
     }
     let elapsed = started.elapsed();
     println!(

@@ -5,6 +5,13 @@ use core::cmp::Ordering;
 use hyperlimit::{PredicateOutcome, Sign, classify_real_sign, compare_reals};
 use hyperreal::{Real, RealSign};
 
+/// Preserve the active solver receipt across a circuit-owned sign decision or solve.
+pub(crate) fn check_solver_work() -> crate::CircuitResult<()> {
+    hypersolve::work_budget::consume(hypersolve::work_budget::WorkKind::Cancellation, 0)
+        .map_err(crate::CircuitError::WorkDenied)
+}
+
+/// Project strict scalar predicates to their decided sign or order for circuit domain checks.
 pub(crate) trait RealPredicateExt {
     /// Compare two values through Hyperlimit's centralized decision cascade.
     fn predicate_cmp(&self, other: &Self) -> Option<Ordering>;
@@ -53,11 +60,13 @@ pub(crate) trait RealPredicateExt {
 }
 
 impl RealPredicateExt for Real {
+    /// Keep the ordering only when the strict comparison decided it.
     #[inline]
     fn predicate_cmp(&self, other: &Self) -> Option<Ordering> {
         compare_reals(self, other, crate::PREDICATE_POLICY).value()
     }
 
+    /// Translate the three decided predicate signs and preserve uncertainty as absence.
     #[inline]
     fn predicate_sign(&self) -> Option<RealSign> {
         match classify_real_sign(self, crate::PREDICATE_POLICY) {
