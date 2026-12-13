@@ -1,3 +1,5 @@
+//! Catalog resolution, native lock replay and verification of content-addressed circuit and part libraries.
+
 #[cfg(feature = "interchange")]
 use hypercircuit::{
     AdapterKind, BoardOutline, Circuit, CircuitId, CircuitLibrary, CircuitLibraryArtifact,
@@ -17,14 +19,17 @@ use hyperpath::TraceLayer;
 use semver::Version;
 use std::fmt::Write as _;
 
+/// Build a nonempty package identity for an authored fixture.
 fn name(value: &str) -> CircuitPackageName {
     CircuitPackageName::new(value).unwrap()
 }
 
+/// Parse a version range with unrestricted source for a named package.
 fn requirement(package: &str, version: &str) -> PackageRequirement {
     PackageRequirement::parse(name(package), version, None).unwrap()
 }
 
+/// Encode a short fixture label as a padded 64-digit hexadecimal value for catalog comparisons.
 fn fixture_digest(label: &str) -> String {
     let mut digest = String::with_capacity(64);
     for byte in label.bytes() {
@@ -38,6 +43,7 @@ fn fixture_digest(label: &str) -> String {
     digest
 }
 
+/// Construct a registry release with a synthetic digest and the given dependency edges.
 fn release(
     package: &str,
     version: &str,
@@ -54,6 +60,7 @@ fn release(
     }
 }
 
+/// A footprint constraint forces the older sensor release. Changing the locked digest invalidates it.
 #[test]
 fn resolver_backtracks_to_highest_mutually_compatible_release_and_verifies_lock() {
     let catalog = CircuitPackageCatalog {
@@ -95,7 +102,28 @@ fn resolver_backtracks_to_highest_mutually_compatible_release_and_verifies_lock(
     );
 }
 
+/// Report the missing transitive package even when an unrelated root is first in the input.
+#[test]
+fn unsatisfied_dependency_identifies_the_failed_requirement() {
+    let catalog = CircuitPackageCatalog {
+        releases: vec![
+            release("independent", "1.0.0", "a", vec![]),
+            release("sensor", "1.0.0", "b", vec![requirement("pins", "^2")]),
+            release("pins", "1.0.0", "c", vec![]),
+        ],
+    };
+    let mut roots = [requirement("independent", "*"), requirement("sensor", "*")];
+    for _ in 0..2 {
+        assert_eq!(
+            catalog.resolve(&roots),
+            Err(PackageResolutionError::Unsatisfied(name("pins")))
+        );
+        roots.reverse();
+    }
+}
+
 #[cfg(feature = "interchange")]
+/// Preserve the selected source, exact version and canonical digest through the public lock reader.
 #[test]
 fn package_lock_json_round_trips_exact_coordinates_and_provenance() {
     let catalog = CircuitPackageCatalog {
@@ -108,9 +136,17 @@ fn package_lock_json_round_trips_exact_coordinates_and_provenance() {
     let restored = CircuitPackageLock::from_json(&json).unwrap();
     assert_eq!(restored, lock);
     catalog.verify_lock(&restored).unwrap();
+    let mut wire = serde_json::to_value(&lock).unwrap();
+    wire["packages"][0]["name"] = serde_json::json!("");
+    assert!(matches!(CircuitPackageLock::from_json(&wire.to_string()),
+        Err(PackageResolutionError::LockfileJson(message)) if message.contains("circuit identifier is empty")));
+    wire["packages"][0]["name"] = serde_json::json!(" Ω/pkg ");
+    let renamed = CircuitPackageLock::from_json(&wire.to_string()).unwrap();
+    assert_eq!(renamed.packages[0].name.as_str(), " Ω/pkg ");
 }
 
 #[cfg(feature = "interchange")]
+/// Publish a reusable resistor, verify the stored dependency graph, instantiate it twice, and detect changed bytes.
 #[test]
 fn portable_part_library_publishes_locks_loads_and_instantiates_without_duplication() {
     let mut source_design = Design::new(
@@ -162,16 +198,8 @@ fn portable_part_library_publishes_locks_loads_and_instantiates_without_duplicat
     assert_eq!(decoded, artifact);
     assert_eq!(decoded.digest().unwrap(), artifact.digest().unwrap());
 
-    let unique = format!(
-        "hypercircuit-package-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let root = std::env::temp_dir().join(unique);
-    let store = CircuitPackageStore::new(&root);
+    let root = tempfile::tempdir().unwrap();
+    let store = CircuitPackageStore::new(root.path());
     let published = store
         .publish(
             &artifact,
@@ -191,6 +219,33 @@ fn portable_part_library_publishes_locks_loads_and_instantiates_without_duplicat
             )
             .unwrap()
             .created
+    );
+
+    let mut dependent = artifact.clone();
+    dependent.package = name("application");
+    let mut dependency = requirement(artifact.package.as_str(), "=1.2.3");
+    dependency.source = Some(published.release.source.clone());
+    let dependent = dependent.with_dependencies(vec![dependency]).unwrap();
+    let published_dependent = store
+        .publish(&dependent, published.release.source.clone())
+        .unwrap();
+    let mut other = artifact.clone();
+    other.version = Version::new(9, 0, 0);
+    let other = store
+        .publish(&other, published.release.source.clone())
+        .unwrap();
+    verify_stored_requirements(
+        &published.release,
+        other.release,
+        published_dependent.release,
+        |catalog, lock| {
+            store.load_verified_lock(catalog, lock).map(|artifacts| {
+                artifacts
+                    .into_iter()
+                    .map(|artifact| artifact.package)
+                    .collect()
+            })
+        },
     );
 
     let catalog = CircuitPackageCatalog {
@@ -258,10 +313,10 @@ fn portable_part_library_publishes_locks_loads_and_instantiates_without_duplicat
         store.load(&lock.packages[0]),
         Err(PackageResolutionError::DigestMismatch(name("passives")))
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(feature = "interchange")]
+/// Round-trip the root circuit, publish it and verify dependencies from the stored circuit library.
 #[test]
 fn reusable_circuit_library_artifact_round_trips_through_resolution_and_store() {
     let root_circuit = Circuit::new(
@@ -284,16 +339,8 @@ fn reusable_circuit_library_artifact_round_trips_through_resolution_and_store() 
         artifact
     );
 
-    let unique = format!(
-        "hypercircuit-circuit-package-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
-    let root = std::env::temp_dir().join(unique);
-    let store = CircuitPackageStore::new(&root);
+    let root = tempfile::tempdir().unwrap();
+    let store = CircuitPackageStore::new(root.path());
     let published = store
         .publish_circuit_library(
             &artifact,
@@ -304,11 +351,187 @@ fn reusable_circuit_library_artifact_round_trips_through_resolution_and_store() 
         published.release.exports[0].kind,
         CircuitPackageExportKind::Circuit
     );
+    let mut dependent = artifact.clone();
+    dependent.package = name("application");
+    let mut dependency = requirement(artifact.package.as_str(), "=2.1.0");
+    dependency.source = Some(published.release.source.clone());
+    let dependent = dependent.with_dependencies(vec![dependency]).unwrap();
+    let published_dependent = store
+        .publish_circuit_library(&dependent, published.release.source.clone())
+        .unwrap();
+    let mut other = artifact.clone();
+    other.version = Version::new(9, 0, 0);
+    let other = store
+        .publish_circuit_library(&other, published.release.source.clone())
+        .unwrap();
+    verify_stored_requirements(
+        &published.release,
+        other.release,
+        published_dependent.release,
+        |catalog, lock| {
+            store
+                .load_verified_circuit_lock(catalog, lock)
+                .map(|artifacts| {
+                    artifacts
+                        .into_iter()
+                        .map(|artifact| artifact.package)
+                        .collect()
+                })
+        },
+    );
+
     let catalog = CircuitPackageCatalog {
         releases: vec![published.release],
     };
     let lock = catalog.resolve(&[requirement("control", "^2")]).unwrap();
     let loaded = store.load_verified_circuit_lock(&catalog, &lock).unwrap();
     assert_eq!(loaded, vec![artifact]);
-    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Verify canonical stored requirements even when the catalog omits a dependency.
+#[cfg(feature = "interchange")]
+fn verify_stored_requirements(
+    base: &CircuitPackageRelease,
+    other_version: CircuitPackageRelease,
+    mut dependent: CircuitPackageRelease,
+    load: impl Fn(
+        &CircuitPackageCatalog,
+        &CircuitPackageLock,
+    ) -> Result<Vec<CircuitPackageName>, PackageResolutionError>,
+) {
+    let root = requirement(dependent.name.as_str(), "*");
+    let catalog = CircuitPackageCatalog {
+        releases: vec![base.clone(), dependent.clone()],
+    };
+    let complete = catalog.resolve(std::slice::from_ref(&root)).unwrap();
+    assert_eq!(complete.packages.len(), 2);
+    assert_eq!(
+        load(&catalog, &complete).unwrap(),
+        [dependent.name.clone(), base.name.clone()]
+    );
+
+    let mismatch = PackageResolutionError::LockedDependencyMismatch {
+        package: dependent.name.clone(),
+        dependency: base.name.clone(),
+    };
+    dependent.dependencies.clear();
+    let mut incomplete_catalog = CircuitPackageCatalog {
+        releases: vec![dependent],
+    };
+    let incomplete = incomplete_catalog
+        .resolve(std::slice::from_ref(&root))
+        .unwrap();
+    assert_eq!(incomplete.packages.len(), 1);
+    incomplete_catalog.verify_lock(&incomplete).unwrap();
+    assert_eq!(
+        load(&incomplete_catalog, &incomplete),
+        Err(mismatch.clone())
+    );
+
+    let mut other_source = base.clone();
+    other_source.source = PackageSource::Registry("second-registry".into());
+    for alternate in [other_source, other_version] {
+        incomplete_catalog.releases.truncate(1);
+        incomplete_catalog.releases.push(alternate);
+        let wrong = incomplete_catalog
+            .resolve(&[root.clone(), requirement(base.name.as_str(), "*")])
+            .unwrap();
+        incomplete_catalog.verify_lock(&wrong).unwrap();
+        assert_eq!(load(&incomplete_catalog, &wrong), Err(mismatch.clone()));
+    }
+}
+
+/// The version-2 separator can occur in an opaque digest value only. A catalog
+/// constructed from public fields must apply the same admission rule.
+#[test]
+fn digest_algorithm_preserves_the_wire_boundary() {
+    assert_eq!(
+        PackageDigest::new("vendor:hash", "abc"),
+        Err(PackageResolutionError::InvalidDigest)
+    );
+    let mut malformed = release("core", "1.0.0", "core", vec![]);
+    malformed.digest.algorithm = "vendor:hash".into();
+    let catalog = CircuitPackageCatalog {
+        releases: vec![malformed],
+    };
+    assert_eq!(
+        catalog.resolve(&[requirement("core", "*")]),
+        Err(PackageResolutionError::InvalidDigest)
+    );
+    #[cfg(feature = "interchange")]
+    {
+        let valid = PackageDigest::new(" Vendor ", " hash:AbC ").unwrap();
+        let json = serde_json::to_string(&valid).unwrap();
+        assert_eq!(json, r#""vendor:hash:AbC""#);
+        assert_eq!(serde_json::from_str::<PackageDigest>(&json).unwrap(), valid);
+        assert!(serde_json::to_string(&catalog.releases[0].digest).is_err());
+    }
+}
+
+/// Check constraints introduced after a name was selected, including the last edge
+/// of a cycle. Backtrack to the lower compatible release and verify the resulting lock.
+#[test]
+fn closing_a_dependency_cycle_rechecks_the_selected_release() {
+    let mut catalog = CircuitPackageCatalog {
+        releases: vec![
+            release("a", "1.0.0", "a", vec![requirement("b", "*")]),
+            release("b", "2.0.0", "b2", vec![requirement("a", "^2")]),
+        ],
+    };
+    let roots = [requirement("a", "*")];
+    assert_eq!(
+        catalog.resolve(&roots),
+        Err(PackageResolutionError::Unsatisfied(name("a")))
+    );
+    catalog
+        .releases
+        .push(release("b", "1.0.0", "b1", vec![requirement("a", "^1")]));
+    let lock = catalog.resolve(&roots).unwrap();
+    assert_eq!(lock.packages.len(), 2);
+    assert_eq!(lock.packages[0].name, name("a"));
+    assert_eq!(lock.packages[1].name, name("b"));
+    assert_eq!(lock.packages[1].version, Version::new(1, 0, 0));
+    catalog.verify_lock(&lock).unwrap();
+}
+
+/// Reject raw fields that would silently change on JSON replay. Constructors and readers
+/// continue to accept padded and uppercase SHA-256 inputs and canonicalize them once.
+#[test]
+fn sha256_admission_preserves_digest_identity() {
+    let digits = "AB".repeat(32);
+    let expected = PackageDigest::new(" SHA256 ", &digits).unwrap();
+    assert_eq!(expected.algorithm, "sha256");
+    assert_eq!(expected.value, digits.to_ascii_lowercase());
+    for (algorithm, value) in [
+        ("SHA256", expected.value.as_str()),
+        ("sha256", digits.as_str()),
+        ("x", " "),
+        ("", "opaque"),
+        ("sha256", "bad"),
+        ("sha256", "z".repeat(64).as_str()),
+    ] {
+        let raw = PackageDigest {
+            algorithm: algorithm.into(),
+            value: value.into(),
+        };
+        let mut entry = release("core", "1.0.0", "a", vec![]);
+        entry.digest = raw.clone();
+        let catalog = CircuitPackageCatalog {
+            releases: vec![entry],
+        };
+        assert_eq!(
+            catalog.resolve(&[]),
+            Err(PackageResolutionError::InvalidDigest)
+        );
+        #[cfg(feature = "interchange")]
+        assert!(serde_json::to_value(raw).is_err());
+    }
+    #[cfg(feature = "interchange")]
+    {
+        let wire = serde_json::json!(format!(" SHA256 : {digits} "));
+        assert_eq!(
+            serde_json::from_value::<PackageDigest>(wire).unwrap(),
+            expected
+        );
+    }
 }

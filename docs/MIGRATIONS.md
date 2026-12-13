@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Package locks, stored requirements and digest spelling (2026-12-13)
+
+`CircuitPackageStore::load_verified_lock` and `load_verified_circuit_lock`
+now check dependencies decoded from each stored artifact against the same
+lock used for catalog verification. A missing dependency, incompatible version
+or different required source returns `LockedDependencyMismatch` with the
+declaring package and dependency names. Refresh catalog metadata from the
+published artifact and resolve the roots again when repairing such a lock.
+
+On an unsatisfiable graph, `PackageResolutionError::Unsatisfied` identifies
+a conflicting name from the first failed branch in deterministic search
+order. That name can be a transitive dependency. Its constraint may depend
+on the releases selected along that branch.
+
+Use `PackageDigest::new` to normalize digest fields assembled from text. A
+version-2 lock uses its first colon as the separator between algorithm and
+value. Construction now rejects an algorithm containing that separator.
+Colons in an opaque digest value round-trip. Catalog admission and Serde
+serialization reject noncanonical public field literals. The reader continues
+to normalize padding, ASCII algorithm case and hexadecimal SHA-256 case.
+
+## Project dielectric diagnostics (2026-12-13)
+
+For project manifest diagnostics, handle `ProjectManifestError::PcbMaterialScalar`
+when Hyperreal cannot read a dielectric value. It retains the material handle,
+field, original input text and scalar error. `UndecidedPcbMaterial` carries
+the strict classifier's refinement need and stage if it cannot establish the
+sign. A proved out-of-domain value still returns `InvalidPcbMaterial`.
+
 ## Zone stitching work limits and identity replay (2026-12-13)
 
 `PcbLayout::realize_stitching_vias` and `PcbLayout::resolved_vias` now return

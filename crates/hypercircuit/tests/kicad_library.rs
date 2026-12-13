@@ -1,3 +1,4 @@
+//! Exercise KiCad library import through reusable part validation and consumption by a checked design.
 #![cfg(feature = "interchange")]
 
 use std::path::Path;
@@ -9,6 +10,7 @@ use hypercircuit::{
 };
 use hyperlattice::Point2;
 
+/// Symbol inheritance fixture with two passive pins and an unsupported curve.
 const SYMBOL_LIBRARY: &str = r#"
 (kicad_symbol_lib
   (version 20241209)
@@ -49,6 +51,7 @@ const SYMBOL_LIBRARY: &str = r#"
 )
 "#;
 
+/// Footprint with a rotated SMD pad, a slotted drill, graphics and two transformed external models.
 const FOOTPRINT: &str = r#"
 (footprint "R_Test"
   (version 20241229)
@@ -92,6 +95,7 @@ const FOOTPRINT: &str = r#"
 )
 "#;
 
+/// Bind the imported resistor, symbol and footprint to distinct stable IDs for this fixture.
 fn options() -> KiCadPartLibraryImportOptions {
     KiCadPartLibraryImportOptions::new(
         "resistor-test",
@@ -102,6 +106,7 @@ fn options() -> KiCadPartLibraryImportOptions {
     )
 }
 
+/// Check retained geometry, omission records, model transforms and electrical lowering after placement.
 #[test]
 fn native_library_pair_imports_to_one_portable_part_and_checked_design() {
     let report =
@@ -203,6 +208,7 @@ fn native_library_pair_imports_to_one_portable_part_and_checked_design() {
     assert_eq!(checked.layout.land_patterns[0].models.len(), 2);
 }
 
+/// When the system libraries exist, validate the pin numbers and pad count of their 0603 resistor.
 #[test]
 fn installed_official_resistor_libraries_import_when_available() {
     let symbols = Path::new("/usr/share/kicad/symbols/Device.kicad_sym");
@@ -227,6 +233,7 @@ fn installed_official_resistor_libraries_import_when_available() {
     report.part.validate().unwrap();
 }
 
+/// When the system libraries exist, validate the five-unit quad NAND symbol and its fourteen-pin DIP.
 #[test]
 fn installed_official_multipart_logic_and_dip_libraries_import_when_available() {
     let symbols = Path::new("/usr/share/kicad/symbols/74xx.kicad_sym");

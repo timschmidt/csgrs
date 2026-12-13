@@ -405,7 +405,8 @@ command = ["cat", "design.json"]
     fs::remove_dir_all(directory).unwrap();
 }
 
-/// Check single-ended and differential targets with missing and supplied material data, then require a DRC error for each mismatch.
+/// Check single-ended and differential targets, DRC blockers for mismatches and the
+/// original scalar diagnostic for a malformed material value in the project manifest.
 #[test]
 fn project_cli_uses_manifest_material_evidence_for_controlled_impedance_release() {
     let directory = temporary_directory();
@@ -511,6 +512,23 @@ condition = "1 MHz nominal"
     let mismatch_check = invoke_in(&directory, &[Path::new("check")]);
     assert_eq!(mismatch_check.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&mismatch_check.stdout).contains("DrcErrors(1)"));
+
+    let manifest = directory.join("hypercircuit.toml");
+    let invalid = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("21/5", "1/0");
+    fs::write(manifest, invalid).unwrap();
+    let failed = invoke_in(&directory, &[Path::new("check")]);
+    assert_eq!(failed.status.code(), Some(1));
+    let diagnostic = String::from_utf8(failed.stderr).unwrap();
+    for evidence in [
+        "hyperphysics:FR4",
+        "relative-permittivity",
+        "1/0",
+        "DivideByZero",
+    ] {
+        assert!(diagnostic.contains(evidence), "{diagnostic}");
+    }
 
     fs::remove_dir_all(directory).unwrap();
 }

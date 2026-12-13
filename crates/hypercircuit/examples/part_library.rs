@@ -1,7 +1,5 @@
 //! Publish, lock, load, and instantiate a portable reusable part library.
 
-use std::path::PathBuf;
-
 use hypercircuit::{
     BoardOutline, CircuitPackageCatalog, CircuitPackageName, CircuitPackageStore, Design,
     DeviceModelKind, Footprint, PackageRequirement, PackageSource, PartDefinition, PartInstance,
@@ -12,12 +10,16 @@ use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 use semver::Version;
 
+/// Build and publish a two-pad resistor, resolve its lock and print the inventory
+/// after two placements. An optional directory retains the store for inspection.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let requested_root = std::env::args_os().nth(1).map(PathBuf::from);
-    let temporary = requested_root.is_none();
-    let root = requested_root.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("hypercircuit-part-library-{}", std::process::id()))
-    });
+    let (store, temporary) = match std::env::args_os().nth(1) {
+        Some(root) => (CircuitPackageStore::new(root), None),
+        None => {
+            let directory = tempfile::tempdir()?;
+            (CircuitPackageStore::new(directory.path()), Some(directory))
+        }
+    };
 
     let mut source = Design::new(
         "library-source",
@@ -57,7 +59,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Version::parse("1.0.0")?,
         vec![source.export_part(&definition)?],
     )?;
-    let store = CircuitPackageStore::new(&root);
     let published = store.publish(
         &artifact,
         PackageSource::Registry("registry.example".into()),
@@ -119,8 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         checked.layout.land_patterns.len(),
     );
 
-    if temporary {
-        std::fs::remove_dir_all(root)?;
+    if let Some(directory) = temporary {
+        directory.close()?;
     }
     Ok(())
 }

@@ -9,6 +9,8 @@ use hypercircuit::{
 };
 use semver::Version;
 
+/// Read a symbol by name and its standalone footprint, then write the validated
+/// single-export package as pretty JSON. Print the import counts and each omission.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let symbol_library = arguments.next().map(PathBuf::from).ok_or_else(usage)?;
@@ -56,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Identify the five required arguments when a name is non-Unicode or the argument count is wrong.
 fn usage() -> Error {
     Error::new(
         ErrorKind::InvalidInput,

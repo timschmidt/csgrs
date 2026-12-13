@@ -1,3 +1,4 @@
+//! Project TOML replay, provider selection and source-attributed dielectric inputs for release.
 #![cfg(feature = "interchange")]
 
 use hypercircuit::{
@@ -5,6 +6,7 @@ use hypercircuit::{
     ProjectManifestError, ProjectProviderKind,
 };
 
+/// Two design providers and one dielectric with an exact ratio, a finite decimal and source metadata.
 const MANIFEST: &str = r#"schema = "org.hypercircuit.project"
 version = 1
 
@@ -33,6 +35,7 @@ source-freshness = "2026-06"
 condition = "1 MHz nominal"
 "#;
 
+/// Select the default command and named Cargo target, then round-trip their manifest through TOML.
 #[test]
 fn project_manifest_round_trips_and_selects_command_and_cargo_providers() {
     let manifest = ProjectManifest::from_toml(MANIFEST).unwrap();
@@ -57,6 +60,7 @@ fn project_manifest_round_trips_and_selects_command_and_cargo_providers() {
 }
 
 #[cfg(feature = "drc")]
+/// Check the exact relative permittivity and the source and freshness of the dielectric loss tangent.
 #[test]
 fn project_materials_resolve_to_exact_hyperphysics_property_graphs() {
     use hypercircuit::{PCB_LOSS_TANGENT_PROPERTY, PCB_RELATIVE_PERMITTIVITY_PROPERTY};
@@ -78,6 +82,12 @@ fn project_materials_resolve_to_exact_hyperphysics_property_graphs() {
             (hypercircuit::Real::from(21) / hypercircuit::Real::from(5)).unwrap()
         ))
     );
+    assert_eq!(
+        loss_tangent.value,
+        Some(PropertyValue::exact_scalar(
+            (hypercircuit::Real::from(9) / hypercircuit::Real::from(500)).unwrap()
+        ))
+    );
     assert_eq!(loss_tangent.sources[0].authority, "laminate-manufacturer");
     assert_eq!(
         loss_tangent.sources[0].freshness.as_deref(),
@@ -85,6 +95,7 @@ fn project_materials_resolve_to_exact_hyperphysics_property_graphs() {
     );
 }
 
+/// Reject a missing default, conflicting provider fields, a repeated material handle and zero permittivity.
 #[test]
 fn project_manifest_rejects_unknown_defaults_and_mixed_provider_fields() {
     let unknown = MANIFEST.replace(
@@ -129,4 +140,36 @@ source-locator = "other"
         Err(ProjectManifestError::InvalidPcbMaterial { material, .. })
             if material == "hyperphysics:FR4"
     ));
+}
+
+/// Preserve the scalar parser's zero-denominator diagnosis through TOML admission.
+#[test]
+fn dielectric_fraction_preserves_its_original_scalar_failure() {
+    use std::error::Error;
+    let invalid = MANIFEST.replace("21/5", " 1/0 ");
+    let error = ProjectManifest::from_toml(&invalid).unwrap_err();
+    assert!(
+        matches!(&error, ProjectManifestError::PcbMaterialScalar { material, field: "relative-permittivity", input, .. } if material == "hyperphysics:FR4" && input == " 1/0 ")
+    );
+    assert_eq!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<hyperreal::Problem>()),
+        Some(&hyperreal::Problem::DivideByZero)
+    );
+}
+
+/// Loss tangent admits exact zero. Negative loss and nonpositive permittivity
+/// remain domain violations after their scalar text parsed successfully.
+#[test]
+fn dielectric_sign_domains_admit_only_lossless_zero() {
+    let lossless = MANIFEST.replace("0.018", "0e2");
+    ProjectManifest::from_toml(&lossless).unwrap();
+    for invalid in [
+        MANIFEST.replace("0.018", "-1/500"),
+        MANIFEST.replace("21/5", "-1/10"),
+    ] {
+        assert!(matches!(ProjectManifest::from_toml(&invalid),
+            Err(ProjectManifestError::InvalidPcbMaterial { material, .. }) if material == "hyperphysics:FR4"));
+    }
 }

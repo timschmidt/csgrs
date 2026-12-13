@@ -1,11 +1,11 @@
 //! Versioned project/provider manifests for reproducible CLI workflows.
 
-use crate::predicate::RealPredicateExt as _;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
-use hyperreal::{Real, RealSign};
+use hyperlimit::{Escalation, PredicateOutcome, RefinementNeed, Sign, classify_real_sign};
+use hyperreal::{Problem, Real};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "drc")]
@@ -70,9 +70,9 @@ pub struct ProjectDesignProvider {
 pub struct ProjectPcbMaterial {
     /// Stable handle referenced by one or more retained stackup layers.
     pub handle: String,
-    /// Exact decimal or rational dimensionless relative permittivity.
+    /// Positive dimensionless relative permittivity in exact scalar numeric syntax.
     pub relative_permittivity: String,
-    /// Exact decimal or rational dimensionless dielectric loss tangent.
+    /// Nonnegative dimensionless dielectric loss tangent in exact scalar numeric syntax.
     pub loss_tangent: String,
     /// Property-source authority, such as a manufacturer or qualified lab.
     pub source_authority: String,
@@ -105,24 +105,74 @@ pub struct ProjectManifest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProjectManifestError {
     /// TOML syntax or data-shape failure.
-    Toml(String),
+    Toml(
+        /// Parser or serializer diagnostic retained as text.
+        String,
+    ),
     /// The manifest belongs to another schema family or revision.
-    UnsupportedSchema { schema: String, version: u32 },
+    UnsupportedSchema {
+        /// Schema family read from the manifest.
+        schema: String,
+        /// Revision declared within that family.
+        version: u32,
+    },
     /// A required name or version is empty.
-    EmptyField(&'static str),
+    EmptyField(
+        /// Required metadata field containing no non-whitespace characters.
+        &'static str,
+    ),
     /// The selected design is absent from the provider map.
-    UnknownDesign(String),
+    UnknownDesign(
+        /// Default or explicitly requested provider key.
+        String,
+    ),
     /// One design name is empty.
     EmptyDesignName,
     /// A provider's fields disagree with its selected provider kind.
-    InvalidProvider { design: String, reason: String },
+    InvalidProvider {
+        /// Design whose execution fields conflict with its selected provider.
+        design: String,
+        /// Field requirement or conflict detected during validation.
+        reason: String,
+    },
     /// Two PCB material entries use one stable handle.
-    DuplicatePcbMaterial(String),
+    DuplicatePcbMaterial(
+        /// Handle shared by the two declarations.
+        String,
+    ),
     /// A PCB material declaration is incomplete or physically invalid.
-    InvalidPcbMaterial { material: String, reason: String },
+    InvalidPcbMaterial {
+        /// Handle in the offending material declaration.
+        material: String,
+        /// Missing metadata or violated property domain.
+        reason: String,
+    },
+    /// The exact scalar parser failed while reading a dielectric property.
+    PcbMaterialScalar {
+        /// Handle in the offending material declaration.
+        material: String,
+        /// Numeric field being read.
+        field: &'static str,
+        /// Authored field text before trimming.
+        input: String,
+        /// Original parse, arithmetic or resource failure.
+        source: Problem,
+    },
+    /// The strict sign predicate could not certify the requested property domain.
+    UndecidedPcbMaterial {
+        /// Handle in the offending material declaration.
+        material: String,
+        /// Numeric field whose sign remains unresolved.
+        field: &'static str,
+        /// Capability requested by the strict classifier.
+        needed: RefinementNeed,
+        /// Stage at which the classifier stopped.
+        stage: Escalation,
+    },
 }
 
 impl Display for ProjectManifestError {
+    /// Identify the design, field or material at the failed validation step.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Toml(error) => write!(formatter, "project TOML error: {error}"),
@@ -144,6 +194,28 @@ impl Display for ProjectManifestError {
                     "PCB material `{material}` is declared more than once"
                 )
             }
+            Self::PcbMaterialScalar {
+                material,
+                field,
+                input,
+                source,
+            } => {
+                write!(
+                    formatter,
+                    "PCB material `{material}` field `{field}` rejected {input:?}: {source}"
+                )
+            }
+            Self::UndecidedPcbMaterial {
+                material,
+                field,
+                needed,
+                stage,
+            } => {
+                write!(
+                    formatter,
+                    "PCB material `{material}` field `{field}` has an undecided sign ({needed:?}, {stage:?})"
+                )
+            }
             Self::InvalidPcbMaterial { material, reason } => {
                 write!(formatter, "PCB material `{material}` is invalid: {reason}")
             }
@@ -151,7 +223,15 @@ impl Display for ProjectManifestError {
     }
 }
 
-impl std::error::Error for ProjectManifestError {}
+impl std::error::Error for ProjectManifestError {
+    /// Expose the scalar error produced while reading an exact dielectric value.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::PcbMaterialScalar { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl ProjectManifest {
     /// Parses and validates a `hypercircuit.toml` document.
@@ -262,6 +342,7 @@ impl ProjectManifest {
 }
 
 impl ProjectPcbMaterial {
+    /// Check nonblank source metadata and certify the domains of both exact scalar fields.
     fn validate(&self) -> Result<(), ProjectManifestError> {
         for (field, value) in [
             ("handle", self.handle.as_str()),
@@ -285,21 +366,34 @@ impl ProjectPcbMaterial {
         Ok(())
     }
 
+    /// Parse the trimmed numeric text using Hyperreal, then require a certified positive
+    /// sign for permittivity or a certified nonnegative sign for loss tangent.
     fn parse_property(
         &self,
         field: &'static str,
-        source: &str,
+        input: &str,
         allow_zero: bool,
     ) -> Result<Real, ProjectManifestError> {
-        let value = Real::from_str(source.trim())
-            .map_err(|_| self.invalid(format!("`{field}` is not an exact scalar: {source:?}")))?;
-        let sign = value.predicate_sign();
-        let valid = if allow_zero {
-            matches!(sign, Some(RealSign::Positive | RealSign::Zero))
-        } else {
-            sign == Some(RealSign::Positive)
+        let value = Real::from_str(input.trim()).map_err(|source| {
+            ProjectManifestError::PcbMaterialScalar {
+                material: self.handle.clone(),
+                field,
+                input: input.to_owned(),
+                source,
+            }
+        })?;
+        let sign = match classify_real_sign(&value, crate::PREDICATE_POLICY) {
+            PredicateOutcome::Decided { value, .. } => value,
+            PredicateOutcome::Unknown { needed, stage } => {
+                return Err(ProjectManifestError::UndecidedPcbMaterial {
+                    material: self.handle.clone(),
+                    field,
+                    needed,
+                    stage,
+                });
+            }
         };
-        if !valid {
+        if sign == Sign::Negative || (!allow_zero && sign == Sign::Zero) {
             return Err(self.invalid(format!(
                 "`{field}` must be {}",
                 if allow_zero {
@@ -312,6 +406,7 @@ impl ProjectPcbMaterial {
         Ok(value)
     }
 
+    /// Attach a proven field violation to this material handle.
     fn invalid(&self, reason: String) -> ProjectManifestError {
         ProjectManifestError::InvalidPcbMaterial {
             material: self.handle.clone(),
@@ -321,6 +416,7 @@ impl ProjectPcbMaterial {
 }
 
 impl ProjectDesignProvider {
+    /// Require an executable for command providers or a package and binary for Cargo, and reject fields belonging to the other kind.
     fn validate(&self, design: &str) -> Result<(), ProjectManifestError> {
         let invalid = |reason: &str| ProjectManifestError::InvalidProvider {
             design: design.to_owned(),

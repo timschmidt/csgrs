@@ -2528,6 +2528,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "toml 1.1.6+spec-1.1.0",
  "unicode-normalization",
  "zip 2.4.2",

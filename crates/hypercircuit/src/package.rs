@@ -44,12 +44,16 @@ pub const CIRCUIT_LIBRARY_ARTIFACT_SCHEMA: &str = "hypercircuit.circuit-library"
 #[cfg(feature = "interchange")]
 pub const CIRCUIT_LIBRARY_ARTIFACT_VERSION: u32 = 1;
 
-/// Reproducible origin of one circuit-library package artifact.
+/// Caller-supplied source coordinate used for exact matching and lock provenance.
+/// The catalog treats registry, revision and path spellings as opaque strings.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PackageSource {
     /// Named package registry and immutable release coordinate.
-    Registry(String),
+    Registry(
+        /// Exact registry locator used when matching sources.
+        String,
+    ),
     /// Git repository pinned to an immutable revision supplied by the caller.
     Git {
         /// Repository URL or workspace handle.
@@ -58,20 +62,26 @@ pub enum PackageSource {
         revision: String,
     },
     /// Local/workspace source. Reproducibility still requires a content digest.
-    Path(String),
+    Path(
+        /// Caller-supplied workspace or filesystem locator.
+        String,
+    ),
 }
 
 /// Content digest retained independently from an artifact source locator.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PackageDigest {
-    /// Digest algorithm, such as `sha256` or `blake3`.
+    /// Nonempty, trimmed algorithm name in ASCII-lowercase form, excluding the wire separator `:`.
     pub algorithm: String,
-    /// Canonical digest text supplied or verified by the artifact loader.
+    /// Trimmed nonempty value. SHA-256 uses 64 lowercase hexadecimal digits.
     pub value: String,
 }
 
 impl PackageDigest {
-    /// Constructs nonempty provenance evidence.
+    /// Trim the two fields and lowercase the ASCII algorithm name. SHA-256
+    /// requires 64 hexadecimal digits and stores them in lowercase. Other
+    /// algorithms retain the trimmed nonempty value without checking its encoding.
+    /// A colon in an algorithm name cannot be represented in the lock schema.
     pub fn new(
         algorithm: impl Into<String>,
         value: impl Into<String>,
@@ -82,16 +92,34 @@ impl PackageDigest {
             value.make_ascii_lowercase();
         }
         let result = Self { algorithm, value };
-        if result.algorithm.trim().is_empty() || result.value.trim().is_empty() {
-            return Err(PackageResolutionError::InvalidDigest);
-        }
-        if result.algorithm == "sha256"
-            && (result.value.len() != 64
-                || !result.value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        result.validate()?;
+        Ok(result)
+    }
+
+    /// Check that both public fields have their canonical spelling before catalog
+    /// admission or serialization, including opaque algorithms with colons in their value.
+    fn validate(&self) -> Result<(), PackageResolutionError> {
+        if self.algorithm.is_empty()
+            || self.algorithm.trim() != self.algorithm
+            || self
+                .algorithm
+                .bytes()
+                .any(|byte| byte == b':' || byte.is_ascii_uppercase())
+            || self.value.is_empty()
+            || self.value.trim() != self.value
         {
             return Err(PackageResolutionError::InvalidDigest);
         }
-        Ok(result)
+        if self.algorithm == "sha256"
+            && (self.value.len() != 64
+                || !self
+                    .value
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+        {
+            return Err(PackageResolutionError::InvalidDigest);
+        }
+        Ok(())
     }
 
     /// Computes the canonical lowercase SHA-256 digest of exact bytes.
@@ -103,7 +131,9 @@ impl PackageDigest {
         }
     }
 
-    /// Returns the unambiguous `algorithm:value` display form.
+    /// Format the lowercase algorithm followed by a colon and the stored value.
+    /// Values from the constructor round-trip through the version-2 reader. This
+    /// display method assumes fields supplied by a struct literal are valid.
     pub fn canonical_text(&self) -> String {
         format!("{}:{}", self.algorithm.to_ascii_lowercase(), self.value)
     }
@@ -111,16 +141,19 @@ impl PackageDigest {
 
 #[cfg(feature = "interchange")]
 impl serde::Serialize for PackageDigest {
+    /// Write the version-2 string spelling shared by locks and release manifests.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
+        self.validate().map_err(serde::ser::Error::custom)?;
         serializer.serialize_str(&self.canonical_text())
     }
 }
 
 #[cfg(feature = "interchange")]
 impl<'de> serde::Deserialize<'de> for PackageDigest {
+    /// Split at the first separator and apply constructor validation and normalization.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -148,7 +181,10 @@ pub enum CircuitPackageExportKind {
     /// Reusable schematic symbol or symbol unit.
     SchematicSymbol,
     /// Source-specific extension whose meaning remains retained.
-    Custom(String),
+    Custom(
+        /// Retained external artifact-family name.
+        String,
+    ),
 }
 
 /// One named semantic export in a package artifact.
@@ -687,10 +723,14 @@ pub struct PublishedCircuitLibrary {
     pub created: bool,
 }
 
-/// Content-addressed filesystem cache for portable part-library artifacts.
+/// Content-addressed filesystem store for portable part and circuit libraries.
+/// Loads check the bytes, canonical encoding, name and version. Verified lock
+/// loads also check catalog metadata and the stored dependencies. These checks
+/// rely on the caller to supply trusted lock and catalog data.
 #[cfg(feature = "interchange")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CircuitPackageStore {
+    /// Base directory containing one hex-encoded component per package name.
     root: PathBuf,
 }
 
@@ -852,34 +892,29 @@ impl CircuitPackageStore {
         &self,
         lock: &CircuitPackageLock,
     ) -> Result<Vec<CircuitLibraryArtifact>, PackageResolutionError> {
-        if lock.schema != CIRCUIT_PACKAGE_LOCK_SCHEMA
-            || lock.schema_version != CIRCUIT_PACKAGE_LOCK_VERSION
-        {
-            return Err(PackageResolutionError::UnsupportedLockfileSchema);
-        }
-        let mut names = BTreeSet::new();
-        for package in &lock.packages {
-            if !names.insert(package.name.clone()) {
-                return Err(PackageResolutionError::DuplicateLockedPackage(
-                    package.name.clone(),
-                ));
-            }
-        }
+        lock.index()?;
         lock.packages
             .iter()
             .map(|package| self.load_circuit_library(package))
             .collect()
     }
 
-    /// Verifies resolver coordinates and dependencies before loading reusable
-    /// circuit artifacts.
+    /// Check catalog coordinates first, then verify each stored circuit artifact
+    /// and its declared version and source requirements against the same lock.
     pub fn load_verified_circuit_lock(
         &self,
         catalog: &CircuitPackageCatalog,
         lock: &CircuitPackageLock,
     ) -> Result<Vec<CircuitLibraryArtifact>, PackageResolutionError> {
-        catalog.verify_lock(lock)?;
-        self.load_circuit_lock(lock)
+        let locked = catalog.verified_packages(lock)?;
+        lock.packages
+            .iter()
+            .map(|package| {
+                let artifact = self.load_circuit_library(package)?;
+                verify_dependencies(&artifact.package, &artifact.dependencies, &locked)?;
+                Ok(artifact)
+            })
+            .collect()
     }
 
     /// Loads every package in deterministic lock order after schema checks.
@@ -887,35 +922,32 @@ impl CircuitPackageStore {
         &self,
         lock: &CircuitPackageLock,
     ) -> Result<Vec<PartLibraryArtifact>, PackageResolutionError> {
-        if lock.schema != CIRCUIT_PACKAGE_LOCK_SCHEMA
-            || lock.schema_version != CIRCUIT_PACKAGE_LOCK_VERSION
-        {
-            return Err(PackageResolutionError::UnsupportedLockfileSchema);
-        }
-        let mut names = BTreeSet::new();
-        for package in &lock.packages {
-            if !names.insert(package.name.clone()) {
-                return Err(PackageResolutionError::DuplicateLockedPackage(
-                    package.name.clone(),
-                ));
-            }
-        }
+        lock.index()?;
         lock.packages
             .iter()
             .map(|package| self.load(package))
             .collect()
     }
 
-    /// Verifies resolver coordinates and dependencies before loading artifacts.
+    /// Check catalog coordinates first, then verify each stored part artifact
+    /// and its declared version and source requirements against the same lock.
     pub fn load_verified_lock(
         &self,
         catalog: &CircuitPackageCatalog,
         lock: &CircuitPackageLock,
     ) -> Result<Vec<PartLibraryArtifact>, PackageResolutionError> {
-        catalog.verify_lock(lock)?;
-        self.load_lock(lock)
+        let locked = catalog.verified_packages(lock)?;
+        lock.packages
+            .iter()
+            .map(|package| {
+                let artifact = self.load(package)?;
+                verify_dependencies(&artifact.package, &artifact.dependencies, &locked)?;
+                Ok(artifact)
+            })
+            .collect()
     }
 
+    /// Select the package-name, version and SHA-256 path without accessing the filesystem.
     fn artifact_path(
         &self,
         package: &CircuitPackageName,
@@ -937,6 +969,7 @@ impl CircuitPackageStore {
 }
 
 #[cfg(feature = "interchange")]
+/// Encode each UTF-8 byte as two lowercase hex digits for a single path component.
 fn hex_component(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len() * 2);
     for byte in value.as_bytes() {
@@ -968,11 +1001,12 @@ pub struct CircuitPackageLock {
     pub schema: String,
     /// Schema version for explicit future migrations.
     pub schema_version: u32,
-    /// Selected packages sorted by stable package identity.
+    /// Selected packages in retained order. The resolver emits ascending package names.
     pub packages: Vec<LockedCircuitPackage>,
 }
 
 impl Default for CircuitPackageLock {
+    /// Produce the empty solution in the current lock schema.
     fn default() -> Self {
         Self {
             schema: CIRCUIT_PACKAGE_LOCK_SCHEMA.into(),
@@ -985,10 +1019,13 @@ impl Default for CircuitPackageLock {
 /// Resolution or lock-verification failure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PackageResolutionError {
-    /// Digest algorithm/value was empty.
+    /// The algorithm or value cannot be encoded canonically, or the SHA-256 value is malformed.
     InvalidDigest,
     /// A semver requirement could not be parsed.
-    InvalidVersionRequirement(String),
+    InvalidVersionRequirement(
+        /// Input requirement that semver could not parse.
+        String,
+    ),
     /// Catalog has two releases at the same name/version/source coordinate.
     DuplicateRelease {
         /// Duplicated package.
@@ -996,14 +1033,27 @@ pub enum PackageResolutionError {
         /// Duplicated exact version.
         version: Version,
     },
-    /// No mutually compatible release set exists for a package.
-    Unsatisfied(CircuitPackageName),
+    /// Search found no solution. The name is an unsatisfied constraint from
+    /// the first failed candidate branch in deterministic search order.
+    Unsatisfied(
+        /// Package whose constraints failed on the reported branch.
+        CircuitPackageName,
+    ),
     /// A lock has two coordinates for one package identity.
-    DuplicateLockedPackage(CircuitPackageName),
+    DuplicateLockedPackage(
+        /// Name repeated in the lock.
+        CircuitPackageName,
+    ),
     /// Locked coordinate is absent from the catalog.
-    MissingLockedRelease(CircuitPackageName),
+    MissingLockedRelease(
+        /// Name whose locked version and source are absent from the catalog.
+        CircuitPackageName,
+    ),
     /// Locked content evidence does not match the catalog release.
-    DigestMismatch(CircuitPackageName),
+    DigestMismatch(
+        /// Name whose catalog or computed digest differs from the lock.
+        CircuitPackageName,
+    ),
     /// A locked release's dependency is absent or outside its semver/source range.
     LockedDependencyMismatch {
         /// Package declaring the dependency.
@@ -1013,21 +1063,33 @@ pub enum PackageResolutionError {
     },
     /// JSON lockfile serialization or parsing failed.
     #[cfg(feature = "interchange")]
-    LockfileJson(String),
+    LockfileJson(
+        /// JSON codec diagnostic for a package lock.
+        String,
+    ),
     /// Lockfile schema identity or version is unsupported.
     UnsupportedLockfileSchema,
     /// Portable artifact JSON serialization or parsing failed.
     #[cfg(feature = "interchange")]
-    ArtifactJson(String),
+    ArtifactJson(
+        /// JSON codec diagnostic for a portable artifact.
+        String,
+    ),
     /// Portable artifact schema identity or version is unsupported.
     #[cfg(feature = "interchange")]
     UnsupportedArtifactSchema,
     /// Portable artifact semantic validation failed.
     #[cfg(feature = "interchange")]
-    InvalidArtifact(String),
+    InvalidArtifact(
+        /// Semantic or canonical encoding check that failed.
+        String,
+    ),
     /// Artifact I/O failed.
     #[cfg(feature = "interchange")]
-    ArtifactIo(String),
+    ArtifactIo(
+        /// Filesystem diagnostic retained as text.
+        String,
+    ),
     /// Store supports only canonical SHA-256 artifact coordinates.
     #[cfg(feature = "interchange")]
     UnsupportedArtifactDigest,
@@ -1040,9 +1102,10 @@ pub enum PackageResolutionError {
 }
 
 impl Display for PackageResolutionError {
+    /// Format the rejected coordinate, requirement or stored diagnostic for the caller.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidDigest => formatter.write_str("package digest is empty"),
+            Self::InvalidDigest => formatter.write_str("invalid package digest"),
             Self::InvalidVersionRequirement(requirement) => {
                 write!(formatter, "invalid version requirement {requirement}")
             }
@@ -1052,7 +1115,11 @@ impl Display for PackageResolutionError {
                 name.as_str()
             ),
             Self::Unsatisfied(name) => {
-                write!(formatter, "package {} cannot be resolved", name.as_str())
+                write!(
+                    formatter,
+                    "no compatible package assignment (unresolved requirement for {})",
+                    name.as_str()
+                )
             }
             Self::DuplicateLockedPackage(name) => {
                 write!(formatter, "package lock repeats {}", name.as_str())
@@ -1111,7 +1178,10 @@ impl std::error::Error for PackageResolutionError {}
 
 impl CircuitPackageCatalog {
     /// Resolves roots and transitive dependencies using deterministic
-    /// highest-compatible-version backtracking.
+    /// highest-compatible-version backtracking. The first unresolved name is
+    /// selected in name order. Exhausting all candidates reports a conflicting
+    /// name from the first failed branch. The search can require exponential
+    /// work and has no configurable node or stack-depth limit.
     pub fn resolve(
         &self,
         roots: &[PackageRequirement],
@@ -1128,7 +1198,7 @@ impl CircuitPackageCatalog {
                 .push(requirement.clone());
         }
         let selected = resolve_recursive(self, constraints, BTreeMap::new())
-            .ok_or_else(|| first_unsatisfied_name(self, roots))?;
+            .map_err(PackageResolutionError::Unsatisfied)?;
         Ok(CircuitPackageLock {
             schema: CIRCUIT_PACKAGE_LOCK_SCHEMA.into(),
             schema_version: CIRCUIT_PACKAGE_LOCK_VERSION,
@@ -1147,20 +1217,17 @@ impl CircuitPackageCatalog {
     /// Verifies every locked coordinate, digest, and transitive dependency
     /// against this catalog without performing artifact I/O.
     pub fn verify_lock(&self, lock: &CircuitPackageLock) -> Result<(), PackageResolutionError> {
+        self.verified_packages(lock).map(|_| ())
+    }
+
+    /// Index a verified lock for checking requirements recovered from the stored bytes.
+    fn verified_packages<'a>(
+        &self,
+        lock: &'a CircuitPackageLock,
+    ) -> Result<BTreeMap<&'a CircuitPackageName, &'a LockedCircuitPackage>, PackageResolutionError>
+    {
         self.validate()?;
-        if lock.schema != CIRCUIT_PACKAGE_LOCK_SCHEMA
-            || lock.schema_version != CIRCUIT_PACKAGE_LOCK_VERSION
-        {
-            return Err(PackageResolutionError::UnsupportedLockfileSchema);
-        }
-        let mut locked = BTreeMap::new();
-        for package in &lock.packages {
-            if locked.insert(package.name.clone(), package).is_some() {
-                return Err(PackageResolutionError::DuplicateLockedPackage(
-                    package.name.clone(),
-                ));
-            }
-        }
+        let locked = lock.index()?;
         for package in &lock.packages {
             let release = self
                 .releases
@@ -1176,24 +1243,16 @@ impl CircuitPackageCatalog {
             if release.digest != package.digest {
                 return Err(PackageResolutionError::DigestMismatch(package.name.clone()));
             }
-            for dependency in &release.dependencies {
-                let valid = locked
-                    .get(&dependency.name)
-                    .is_some_and(|candidate| locked_matches(candidate, dependency));
-                if !valid {
-                    return Err(PackageResolutionError::LockedDependencyMismatch {
-                        package: package.name.clone(),
-                        dependency: dependency.name.clone(),
-                    });
-                }
-            }
+            verify_dependencies(&package.name, &release.dependencies, &locked)?;
         }
-        Ok(())
+        Ok(locked)
     }
 
+    /// Admit canonical digests and unique name, exact version and source triples before resolution or verification.
     fn validate(&self) -> Result<(), PackageResolutionError> {
         let mut coordinates = BTreeSet::new();
         for release in &self.releases {
+            release.digest.validate()?;
             let coordinate = (
                 release.name.clone(),
                 release.version.clone(),
@@ -1211,7 +1270,27 @@ impl CircuitPackageCatalog {
 }
 
 impl CircuitPackageLock {
-    /// Serializes a versioned, deterministic JSON lockfile.
+    /// Check the schema and index the unique selected coordinate for each package name.
+    fn index(
+        &self,
+    ) -> Result<BTreeMap<&CircuitPackageName, &LockedCircuitPackage>, PackageResolutionError> {
+        if self.schema != CIRCUIT_PACKAGE_LOCK_SCHEMA
+            || self.schema_version != CIRCUIT_PACKAGE_LOCK_VERSION
+        {
+            return Err(PackageResolutionError::UnsupportedLockfileSchema);
+        }
+        let mut locked = BTreeMap::new();
+        for package in &self.packages {
+            if locked.insert(&package.name, package).is_some() {
+                return Err(PackageResolutionError::DuplicateLockedPackage(
+                    package.name.clone(),
+                ));
+            }
+        }
+        Ok(locked)
+    }
+
+    /// Write the current fields as pretty JSON in the retained package order.
     #[cfg(feature = "interchange")]
     pub fn to_json(&self) -> Result<String, PackageResolutionError> {
         serde_json::to_string_pretty(self)
@@ -1223,45 +1302,38 @@ impl CircuitPackageLock {
     pub fn from_json(input: &str) -> Result<Self, PackageResolutionError> {
         let lock: Self = serde_json::from_str(input)
             .map_err(|error| PackageResolutionError::LockfileJson(error.to_string()))?;
-        if lock.schema != CIRCUIT_PACKAGE_LOCK_SCHEMA
-            || lock.schema_version != CIRCUIT_PACKAGE_LOCK_VERSION
-        {
-            return Err(PackageResolutionError::UnsupportedLockfileSchema);
-        }
-        let mut names = BTreeSet::new();
-        for package in &lock.packages {
-            if !names.insert(package.name.clone()) {
-                return Err(PackageResolutionError::DuplicateLockedPackage(
-                    package.name.clone(),
-                ));
-            }
-        }
+        lock.index()?;
         Ok(lock)
     }
 }
 
+/// Try releases in descending version and ascending source order for the first
+/// undecided name. If all branches fail, retain the first branch's conflict.
 fn resolve_recursive(
     catalog: &CircuitPackageCatalog,
     constraints: BTreeMap<CircuitPackageName, Vec<PackageRequirement>>,
     selected: BTreeMap<CircuitPackageName, CircuitPackageRelease>,
-) -> Option<BTreeMap<CircuitPackageName, CircuitPackageRelease>> {
-    if selected.iter().any(|(name, release)| {
-        constraints
-            .get(name)
-            .is_some_and(|requirements| !requirements.iter().all(|r| release_matches(release, r)))
-    }) {
-        return None;
+) -> Result<BTreeMap<CircuitPackageName, CircuitPackageRelease>, CircuitPackageName> {
+    for (name, release) in &selected {
+        if !constraints[name]
+            .iter()
+            .all(|r| release_matches(release, r))
+        {
+            return Err(name.clone());
+        }
     }
-    let unresolved = constraints
+    let Some(unresolved) = constraints
         .keys()
-        .find(|name| !selected.contains_key(*name))?
-        .clone();
-    let requirements = &constraints[&unresolved];
+        .find(|name| !selected.contains_key(*name))
+    else {
+        return Ok(selected);
+    };
+    let requirements = &constraints[unresolved];
     let mut candidates = catalog
         .releases
         .iter()
         .filter(|release| {
-            release.name == unresolved
+            &release.name == unresolved
                 && requirements
                     .iter()
                     .all(|requirement| release_matches(release, requirement))
@@ -1274,6 +1346,7 @@ fn resolve_recursive(
             .cmp(&left.version)
             .then_with(|| left.source.cmp(&right.source))
     });
+    let mut first_conflict = None;
     for candidate in candidates {
         let mut next_constraints = constraints.clone();
         for dependency in &candidate.dependencies {
@@ -1284,26 +1357,17 @@ fn resolve_recursive(
         }
         let mut next_selected = selected.clone();
         next_selected.insert(unresolved.clone(), candidate);
-        if next_constraints
-            .keys()
-            .all(|name| next_selected.contains_key(name))
-        {
-            if next_selected.iter().all(|(name, release)| {
-                next_constraints[name]
-                    .iter()
-                    .all(|requirement| release_matches(release, requirement))
-            }) {
-                return Some(next_selected);
+        match resolve_recursive(catalog, next_constraints, next_selected) {
+            Ok(solution) => return Ok(solution),
+            Err(name) => {
+                first_conflict.get_or_insert(name);
             }
-            continue;
-        }
-        if let Some(solution) = resolve_recursive(catalog, next_constraints, next_selected) {
-            return Some(solution);
         }
     }
-    None
+    Err(first_conflict.unwrap_or_else(|| unresolved.clone()))
 }
 
+/// Test a catalog candidate against a name, semver range and optional exact source.
 fn release_matches(release: &CircuitPackageRelease, requirement: &PackageRequirement) -> bool {
     release.name == requirement.name
         && requirement.version.matches(&release.version)
@@ -1313,6 +1377,27 @@ fn release_matches(release: &CircuitPackageRelease, requirement: &PackageRequire
             .is_none_or(|source| source == &release.source)
 }
 
+/// Check each dependency declared by one catalog release or canonical stored artifact.
+fn verify_dependencies(
+    package: &CircuitPackageName,
+    requirements: &[PackageRequirement],
+    locked: &BTreeMap<&CircuitPackageName, &LockedCircuitPackage>,
+) -> Result<(), PackageResolutionError> {
+    for dependency in requirements {
+        if !locked
+            .get(&dependency.name)
+            .is_some_and(|candidate| locked_matches(candidate, dependency))
+        {
+            return Err(PackageResolutionError::LockedDependencyMismatch {
+                package: package.clone(),
+                dependency: dependency.name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Test a lock entry against the exact name, allowed versions and optional source.
 fn locked_matches(package: &LockedCircuitPackage, requirement: &PackageRequirement) -> bool {
     package.name == requirement.name
         && requirement.version.matches(&package.version)
@@ -1320,22 +1405,4 @@ fn locked_matches(package: &LockedCircuitPackage, requirement: &PackageRequireme
             .source
             .as_ref()
             .is_none_or(|source| source == &package.source)
-}
-
-fn first_unsatisfied_name(
-    catalog: &CircuitPackageCatalog,
-    roots: &[PackageRequirement],
-) -> PackageResolutionError {
-    let name = roots
-        .iter()
-        .find(|requirement| {
-            !catalog
-                .releases
-                .iter()
-                .any(|release| release_matches(release, requirement))
-        })
-        .or_else(|| roots.first())
-        .map(|requirement| requirement.name.clone())
-        .unwrap_or_else(|| CircuitPackageName::new("dependency-graph").expect("non-empty"));
-    PackageResolutionError::Unsatisfied(name)
 }

@@ -55665,6 +55665,81 @@ Rustdoc also built all three reviewed examples with warnings denied. The
 layout routing harness completed its parallel bus, two-layer crossing and
 any-angle fanout with 516, 597 and 36 expanded states respectively.
 
+## Package resolution, stored dependencies and lock replay (2026-12-13)
+
+Reviewed `crates/hypercircuit/src/package.rs` and
+`crates/hypercircuit/tests/package.rs` in full. The catalog resolves a finite
+set of named releases using semver ranges and optional exact source selection.
+It searches names in order, trying higher versions first and breaking ties by
+source. The resolver has no configured limit on recursion or total work.
+The catalog and lock compare caller-supplied source coordinates. The store
+also verifies SHA-256, canonical JSON bytes, package name and exact version.
+Catalog verification alone has no access to the stored artifact.
+
+On `ea4fe653e`, two public verified-loader regressions accepted a lock that
+omitted a dependency declared in the canonical bytes. One fixture publishes a
+portable resistor library, the other a reusable circuit. Both now exercise a
+complete two-package load and rejection of a missing package, a different
+source and an incompatible version. Catalog verification and stored artifact
+verification use the same dependency predicate. A third regression on that
+revision found the resolver blaming an independent root for a missing
+transitive version. The search now retains a conflicting package from a
+failed branch. A cycle fixture checks both a closing constraint that disagrees
+with a previous selection and successful backtracking to a lower release.
+These tests cover P6 and replay of dependency provenance.
+
+Traced `CircuitPackageName` to the existing identity macro and verified that
+the public lock reader rejects an empty name and retains whitespace and
+Unicode in valid names. The digest constructor admitted a colon inside the
+algorithm, producing text the reader would interpret as a different
+algorithm/value pair. The new constructor, catalog and writer regressions
+exercise the version-2 separator, canonical SHA-256, and opaque values with
+embedded colons. JSON readers continue to normalize supported input.
+
+Reviewed `crates/hypercircuit/tests/kicad_library.rs` and both executable
+clients `crates/hypercircuit/examples/kicad_library_import.rs` and
+`crates/hypercircuit/examples/part_library.rs` in full. The KiCad fixture
+retains exact pad, slot and external-model placement data and checks recorded
+omissions after flattening inherited symbols. The part example now owns a
+fresh temporary directory when the caller omits the store argument. A supplied
+store persists. The two store integration fixtures release their temporary
+directories during unwinding as well as after successful assertions.
+
+Reviewed `crates/hypercircuit/src/project_manifest.rs` and
+`crates/hypercircuit/tests/project_manifest.rs` in full. The provider lookup
+uses the retained design key. The manifest validates command and Cargo fields
+before the CLI executes the selected provider. A dielectric declaration
+requires nonblank provenance, positive permittivity and nonnegative loss.
+The original error for a zero denominator was lost at manifest validation.
+The public TOML regression now checks the original `Problem::DivideByZero`,
+the exact text including padding, the field name and the material handle.
+The strict sign match preserves an undecided outcome's need and stage. The
+numeric fixture exercises a lossless dielectric, prohibited negative values,
+and exact graph values of 21/5 and 9/500 with the declared source metadata.
+Coverage of undecided signs on numeric manifest text remains open.
+
+During package verification, 116 tests passed across the `drc,interchange`
+library and seven integration targets. The default-feature package suite
+passed five tests and the interchange package suite passed eight. All three
+KiCad library tests ran with the system libraries installed. The import
+example converted the installed 0603 resistor with 82 numeric imports and
+two retained pads. The reusable-part example produced identical inventories
+in temporary and persistent modes. The persistent file's SHA-256 matched its
+filename, and the temporary store parent was empty after the example exited.
+The tracked-file inventory found 744 of 3,185 Rust sources without an exact
+ledger path.
+
+After the manifest changes, 32 package, project manifest and release tests
+passed with `drc,interchange`, as did both process tests in
+`crates/hypercircuit/tests/cli.rs`. The CLI's invalid dielectric check
+returned status 1 and reported the original division error. Four standalone
+manifest tests passed with interchange alone. Workspace formatting, focused
+Clippy and private HTML builds passed, including both example targets.
+Combined-feature private Rustdoc JSON attributed 250 named items to the
+package module and 103 to project manifests. All 163 and 70 items respectively
+outside derived trait implementations had attached documentation. The
+remaining 87 and 33 members came from derives.
+
 ## Next work
 
 Follow stitching and grid-bound uncertainty through serialized release
@@ -55674,7 +55749,9 @@ status and counts. Trace scalar-distance failures and work within a single
 candidate's board, polygon and collision predicates. Check cancellation
 during an in-flight predicate and allocation of the resolved via inventory.
 Trace native interchange errors flattened to text in `SemanticInterchangeError::Json`
-and separately check replay of names outside the circuit identity macro.
+and in project TOML, package I/O and package JSON errors. Trace concurrent publication of the same
+digest, interrupted writes to a final artifact path, and repeated validation
+and materialization of canonical bytes in the package store.
 Check native clearance against the regularized material boundary when authored
 contours overlap. Compare tangency at inset boundaries across native and
 other curve families.
