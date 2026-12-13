@@ -176,6 +176,15 @@ jobs:
         run: cargo test --locked
       - name: Test Hypervoxel owner and adapters
         run: cargo test --locked -p hypervoxel --all-features
+      - name: Test signed VTM meshes and headless Bevy startup
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libasound2-dev libudev-dev
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p voxelis --features vtm --test model
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p vtm-viewer --no-default-features
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p voxelis-bevy --example lod
       - name: Test logical voxel counts on a 32-bit target
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs

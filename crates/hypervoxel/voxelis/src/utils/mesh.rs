@@ -5,7 +5,7 @@ use std::collections::HashMap;
 #[cfg(feature = "trace_greedy_timings")]
 use std::time::{Duration, Instant};
 
-use glam::{IVec3, UVec2, UVec3, Vec3};
+use glam::{I64Vec3, IVec3, UVec2, UVec3, Vec3};
 
 use crate::{
     BlockId, Lod, MaxDepth, TraversalDepth, VoxInterner, VoxelTrait,
@@ -1137,254 +1137,300 @@ pub fn generate_greedy_mesh_arrays_stride<
     lod: Lod,
     mesh_data: &mut MeshData,
 ) {
-    let mut offset = Vec3::new(0.0, 0.0, 0.0);
+    let dims = container.chunk_dimensions();
+    let stride = (64 / container.voxels_per_axis(lod)) as usize;
+    let origins = (0..dims.y).step_by(stride).flat_map(|y| {
+        (0..dims.z).step_by(stride).flat_map(move |z| {
+            (0..dims.x)
+                .step_by(stride)
+                .map(move |x| UVec3::new(x, y, z).as_i64vec3())
+        })
+    });
+    mesh_tiles(
+        container,
+        store,
+        lod,
+        mesh_data,
+        origins,
+        I64Vec3::ZERO..dims.as_i64vec3(),
+        |p| container.local_chunk(UVec3::try_from(p).ok()?),
+    );
+}
 
+/// Display meshing over the signed chunk map stored in a VTM model.
+#[cfg(feature = "vtm")]
+impl<T: VoxelTrait> crate::world::VoxModel<T> {
+    /// Append the display surface of all occupied chunks, including signed sites outside
+    /// the local frame. Adjacent tiles share occupancy across their faces. Positions are
+    /// binary32 world coordinates and can lose detail at large translations.
+    ///
+    /// Holds a read lock on the model's node store and orders occupied tiles by y, z, x.
+    /// Release write guards on the store before calling. Temporary tile-index storage
+    /// scales with the number of occupied tiles.
+    pub fn generate_greedy_mesh_arrays(&self, lod: Lod, output: &mut MeshData) {
+        use std::collections::BTreeSet;
+        let stride = IVec3::splat((64 / self.voxels_per_axis(lod)) as i32);
+        let mut tiles = BTreeSet::new();
+        for (pos, chunk) in &self.chunks {
+            if !chunk.is_empty() {
+                let origin = pos.div_euclid(stride) * stride;
+                tiles.insert((origin.y, origin.z, origin.x));
+            }
+        }
+        let origins = tiles
+            .into_iter()
+            .map(|(y, z, x)| IVec3::new(x, y, z).as_i64vec3());
+        let bounds = I64Vec3::splat(i64::from(i32::MIN))..I64Vec3::splat(i64::from(i32::MAX) + 1);
+        mesh_tiles(
+            self,
+            &self.interner.read(),
+            lod,
+            output,
+            origins,
+            bounds,
+            |p| self.chunks.get(&IVec3::try_from(p).ok()?),
+        );
+    }
+}
+
+/// Append each aligned 64-cell tile with occupancy from its six immediate neighbors.
+/// Chunk positions and exclusive bounds are widened before computing halo addresses.
+fn mesh_tiles<'a, T: VoxelTrait + 'a>(
+    container: &(impl VoxOpsConfig + VoxOpsChunkConfig),
+    store: &VoxInterner<T>,
+    lod: Lod,
+    mesh_data: &mut MeshData,
+    origins: impl Iterator<Item = I64Vec3>,
+    bounds: std::ops::Range<I64Vec3>,
+    chunk_at: impl Fn(I64Vec3) -> Option<&'a VoxChunk<T>>,
+) {
     let chunk_size = container.chunk_size();
     let voxels_per_axis = container.voxels_per_axis(lod);
     let max_depth = container.max_depth(lod);
     let voxel_size = container.voxel_size(lod);
-
     let mesh_max_depth = MaxDepth::new(6);
+    let stride = i64::from(64 / voxels_per_axis);
 
-    let stride = (64 / voxels_per_axis) as i32;
+    for origin in origins {
+        let [x, y, z] = origin.to_array();
+        let offset = origin.as_vec3() * chunk_size;
+        let mut builder = OccupancyDataBuilder::default();
 
-    let chunks_size = container.chunk_dimensions().as_ivec3();
+        #[cfg(feature = "trace_greedy_timings")]
+        let mut timings = GreedyTimings::default();
 
-    for y in (0..chunks_size.y).step_by(stride as usize) {
-        for z in (0..chunks_size.z).step_by(stride as usize) {
-            for x in (0..chunks_size.x).step_by(stride as usize) {
-                let chunk_pos = IVec3::new(x, y, z);
+        let mut got_something = false;
 
-                offset.x = chunk_pos.x as f32 * chunk_size;
-                offset.y = chunk_pos.y as f32 * chunk_size;
-                offset.z = chunk_pos.z as f32 * chunk_size;
+        let temp_y = y - 1;
+        if temp_y >= bounds.start.y {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(x + j, temp_y, z + i);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
 
-                let mut builder = OccupancyDataBuilder::default();
-
-                #[cfg(feature = "trace_greedy_timings")]
-                let mut timings = GreedyTimings::default();
-
-                let mut got_something = false;
-
-                let temp_y = y - 1;
-                if temp_y >= 0 {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new((x + j) as u32, temp_y as u32, (z + i) as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::XZNeg,
-                                UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
-                            );
-                        }
+                    if chunk.is_empty() {
+                        continue;
                     }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::XZNeg,
+                        UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
+                    );
                 }
-
-                let temp_y = y + stride;
-                if temp_y < chunks_size.y {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new((x + j) as u32, temp_y as u32, (z + i) as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::XZPos,
-                                UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
-                            );
-                        }
-                    }
-                }
-
-                let temp_x = x - 1;
-                if temp_x >= 0 {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new(temp_x as u32, (y + j) as u32, (z + i) as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::YZNeg,
-                                UVec2::new(i as u32 * voxels_per_axis, j as u32 * voxels_per_axis),
-                            );
-                        }
-                    }
-                }
-
-                let temp_x = x + stride;
-                if temp_x < chunks_size.x {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new(temp_x as u32, (y + j) as u32, (z + i) as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::YZPos,
-                                UVec2::new(i as u32 * voxels_per_axis, j as u32 * voxels_per_axis),
-                            );
-                        }
-                    }
-                }
-
-                let temp_z = z - 1;
-                if temp_z >= 0 {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new((x + j) as u32, (y + i) as u32, temp_z as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::XYNeg,
-                                UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
-                            );
-                        }
-                    }
-                }
-
-                let temp_z = z + stride;
-                if temp_z < chunks_size.z {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new((x + j) as u32, (y + i) as u32, temp_z as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            generate_external_occupancy_mask(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                ExternalPlane::XYPos,
-                                UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
-                            );
-                        }
-                    }
-                }
-
-                for k in 0..stride {
-                    for i in 0..stride {
-                        for j in 0..stride {
-                            let local_position =
-                                UVec3::new((x + j) as u32, (y + k) as u32, (z + i) as u32);
-                            let chunk = if let Some(chunk) = container.local_chunk(local_position) {
-                                chunk
-                            } else {
-                                continue;
-                            };
-
-                            if chunk.is_empty() {
-                                continue;
-                            }
-
-                            got_something = true;
-
-                            generate_occupancy_masks(
-                                store,
-                                &mut builder,
-                                &chunk.get_root_id(),
-                                max_depth,
-                                UVec3::new(
-                                    j as u32 * voxels_per_axis,
-                                    k as u32 * voxels_per_axis,
-                                    i as u32 * voxels_per_axis,
-                                ),
-                                #[cfg(feature = "trace_greedy_timings")]
-                                &mut timings,
-                            );
-                        }
-                    }
-                }
-
-                if !got_something {
-                    continue;
-                }
-
-                let occupancy_data = builder.build();
-
-                generate_greedy_mesh_arrays(
-                    &occupancy_data,
-                    mesh_data,
-                    mesh_max_depth,
-                    offset,
-                    voxel_size,
-                    #[cfg(feature = "trace_greedy_timings")]
-                    &mut timings,
-                );
             }
         }
+
+        let temp_y = y + stride;
+        if temp_y < bounds.end.y {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(x + j, temp_y, z + i);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::XZPos,
+                        UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
+                    );
+                }
+            }
+        }
+
+        let temp_x = x - 1;
+        if temp_x >= bounds.start.x {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(temp_x, y + j, z + i);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::YZNeg,
+                        UVec2::new(i as u32 * voxels_per_axis, j as u32 * voxels_per_axis),
+                    );
+                }
+            }
+        }
+
+        let temp_x = x + stride;
+        if temp_x < bounds.end.x {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(temp_x, y + j, z + i);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::YZPos,
+                        UVec2::new(i as u32 * voxels_per_axis, j as u32 * voxels_per_axis),
+                    );
+                }
+            }
+        }
+
+        let temp_z = z - 1;
+        if temp_z >= bounds.start.z {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(x + j, y + i, temp_z);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::XYNeg,
+                        UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
+                    );
+                }
+            }
+        }
+
+        let temp_z = z + stride;
+        if temp_z < bounds.end.z {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(x + j, y + i, temp_z);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    generate_external_occupancy_mask(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        ExternalPlane::XYPos,
+                        UVec2::new(j as u32 * voxels_per_axis, i as u32 * voxels_per_axis),
+                    );
+                }
+            }
+        }
+
+        for k in 0..stride {
+            for i in 0..stride {
+                for j in 0..stride {
+                    let position = I64Vec3::new(x + j, y + k, z + i);
+                    let chunk = if let Some(chunk) = chunk_at(position) {
+                        chunk
+                    } else {
+                        continue;
+                    };
+
+                    if chunk.is_empty() {
+                        continue;
+                    }
+
+                    got_something = true;
+
+                    generate_occupancy_masks(
+                        store,
+                        &mut builder,
+                        &chunk.get_root_id(),
+                        max_depth,
+                        UVec3::new(
+                            j as u32 * voxels_per_axis,
+                            k as u32 * voxels_per_axis,
+                            i as u32 * voxels_per_axis,
+                        ),
+                        #[cfg(feature = "trace_greedy_timings")]
+                        &mut timings,
+                    );
+                }
+            }
+        }
+
+        if !got_something {
+            continue;
+        }
+
+        let occupancy_data = builder.build();
+
+        generate_greedy_mesh_arrays(
+            &occupancy_data,
+            mesh_data,
+            mesh_max_depth,
+            offset,
+            voxel_size,
+            #[cfg(feature = "trace_greedy_timings")]
+            &mut timings,
+        );
     }
 }
 

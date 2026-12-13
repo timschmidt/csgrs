@@ -1,5 +1,7 @@
-use std::path::Path;
+//! Display a VTM model as a binary32 triangle mesh at the requested voxel resolution.
+
 use std::time::Instant;
+use std::{ffi::OsString, path::PathBuf};
 
 use bevy::color::palettes;
 use bevy::core_pipeline::Skybox;
@@ -18,27 +20,32 @@ use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_screen_diagnostics::{
     ScreenDiagnosticsPlugin, ScreenEntityDiagnosticsPlugin, ScreenFrameDiagnosticsPlugin,
 };
-use voxelis::{
-    Lod,
-    io::import::import_model_from_vtm,
-    utils::mesh::{MeshData, generate_greedy_mesh_arrays_stride},
-    world::VoxModel,
-};
+use voxelis::{Lod, io::import::import_model_from_vtm, utils::mesh::MeshData, world::VoxModel};
 
+/// Install the model preview at startup and poll for wireframe changes each frame.
 struct GamePlugin;
 
+/// Mark the single mesh generated from all occupied chunks of the imported model.
 #[derive(Component)]
 struct Chunk;
 
+/// Imported integer-material voxel model retained in the app after mesh generation.
 #[derive(Resource)]
-pub struct ModelResource(pub VoxModel<i32>);
+struct ModelResource(
+    /// Decoded chunks and their shared node interner.
+    VoxModel<i32>,
+);
 
+/// Resolution used for the startup mesh.
 #[derive(Resource)]
-pub struct ModelSettings {
-    pub lod: Lod,
+struct ModelSettings {
+    /// Levels to omit from each chunk, saturating at one cell per chunk.
+    lod: Lod,
 }
 
+/// Schedule the scene once and retain the keyboard and profiling systems for each frame.
 impl Plugin for GamePlugin {
+    /// Register startup, keyboard input and optional Tracy frame markers.
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup);
         app.add_systems(Update, toggle_wireframe);
@@ -47,15 +54,18 @@ impl Plugin for GamePlugin {
     }
 }
 
+/// Mark the end of a Bevy update in the active Tracy capture.
 #[cfg(feature = "tracy")]
 fn tracy_mark_frame() {
     tracy_client::frame_mark();
 }
 
+/// Mesh occupied cells under a shared interner read lock. Place the model mesh, ground,
+/// lighting and orbit camera in the scene and report the sizes of the uploaded arrays.
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut model: ResMut<ModelResource>,
+    model: Res<ModelResource>,
     model_settings: Res<ModelSettings>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -63,7 +73,7 @@ fn setup(
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("setup");
 
-    let model = &mut model.0;
+    let model = &model.0;
 
     commands.spawn((
         DirectionalLight {
@@ -126,12 +136,8 @@ fn setup(
 
     println!("Generating meshes...");
 
-    let interner = model.get_interner();
-    let interner = interner.read();
-
     let mut mesh_data = MeshData::default();
-
-    generate_greedy_mesh_arrays_stride(model, &interner, model_settings.lod, &mut mesh_data);
+    model.generate_greedy_mesh_arrays(model_settings.lod, &mut mesh_data);
 
     let total_vertices = mesh_data.vertices.len();
     let total_indices = mesh_data.indices.len();
@@ -186,6 +192,7 @@ fn setup(
     ));
 }
 
+/// Toggle global wireframe rendering on each Space key press.
 fn toggle_wireframe(
     mut wireframe_config: ResMut<WireframeConfig>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -195,38 +202,48 @@ fn toggle_wireframe(
     }
 }
 
-fn main() {
+/// Read the model path, optional chunk edge length in metres and optional unsigned LOD.
+fn arguments(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(PathBuf, f32, Lod), &'static str> {
+    let input = args
+        .next()
+        .ok_or("Usage: vtm-viewer <input.vtm> [chunk_size_in_m] [lod]")?;
+    let chunk_size = match args.next() {
+        Some(arg) => arg
+            .to_str()
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .ok_or("chunk size must be positive and finite")?,
+        None => 1.28,
+    };
+    let lod = match args.next() {
+        Some(arg) => arg
+            .to_str()
+            .and_then(|s| s.parse::<u8>().ok())
+            .ok_or("LOD must be an integer from 0 through 255")?,
+        None => 0,
+    };
+    Ok((input.into(), chunk_size, Lod::new(lod)))
+}
+
+/// Override the stored chunk size, decode signed 32-bit voxel materials, then run the
+/// interactive viewer. The 4 GiB budget covers interner nodes. VTM decoding may panic
+/// on file, checksum or payload errors before the window opens.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "tracy")]
     tracy_client::Client::start();
 
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("vtm-viewer");
 
-    if std::env::args().len() < 2 {
-        println!("Usage: vtm-viewer <vtm-file> <chunk size in m> <lod-level (0-7)>");
-        std::process::exit(1);
-    }
-
-    let input = std::env::args().nth(1).unwrap();
-    let input = Path::new(&input);
-
-    let chunk_world_size = if let Some(chunk_size) = std::env::args().nth(2) {
-        let chunk_size: f32 = chunk_size.parse().unwrap();
-        chunk_size
-    } else {
-        1.28
-    };
-
-    let lod = if let Some(lod) = std::env::args().nth(3) {
-        let lod: u8 = lod.parse().unwrap();
-        Lod::new(lod)
-    } else {
-        Lod::new(0)
-    };
+    let (input, chunk_world_size, lod) = arguments(std::env::args_os().skip(1))?;
+    let memory_budget = usize::try_from(4_u64 << 30)
+        .map_err(|_| "the 4 GiB interner budget exceeds the host address width")?;
     println!("Using LOD level {lod}");
 
     println!("Opening VTM model {}", input.display());
-    let model = import_model_from_vtm(&input, 1024 * 1024 * 1024 * 4, Some(chunk_world_size));
+    let model = import_model_from_vtm(&input, memory_budget, Some(chunk_world_size));
 
     #[cfg(feature = "memory_stats")]
     {
@@ -265,4 +282,119 @@ fn main() {
         .run();
 
     println!("Exiting...");
+    Ok(())
+}
+
+/// Startup argument contracts checked before asset or graphics initialization.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Defaults override the file's stored chunk size. Offsets above the tree depth remain
+    /// representable and the chunk traversal selects its coarsest resolution.
+    #[test]
+    fn preview_scale_and_lod() {
+        let parse = |args: &[&str]| arguments(args.iter().map(OsString::from));
+        assert_eq!(
+            parse(&["part.vtm"]).unwrap(),
+            ("part.vtm".into(), 1.28, Lod::new(0))
+        );
+        assert_eq!(
+            parse(&["part.vtm", "0.125", "255"]).unwrap(),
+            ("part.vtm".into(), 0.125, Lod::new(255))
+        );
+        assert!(parse(&[]).is_err());
+        for scale in ["0", "-0.0", "-1", "inf", "NaN", "1e80", "metres"] {
+            assert_eq!(
+                parse(&["part.vtm", scale]),
+                Err("chunk size must be positive and finite")
+            );
+        }
+        for lod in ["-1", "256", "1.5"] {
+            assert_eq!(
+                parse(&["part.vtm", "1", lod]),
+                Err("LOD must be an integer from 0 through 255")
+            );
+        }
+    }
+    /// Preserve the input path bytes independently of decimal option parsing.
+    #[cfg(unix)]
+    #[test]
+    fn native_paths_do_not_require_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+        let path = OsString::from_vec(b"part-\xff.vtm".to_vec());
+        let (input, _, _) = arguments([path.clone()].into_iter()).unwrap();
+        assert_eq!(input.as_os_str(), path);
+    }
+
+    /// Read the actual uploaded arrays for two touching filled chunks on opposite sides
+    /// of x=0. Each triangle must belong to an outer plane of their combined box.
+    #[test]
+    fn scene_mesh_includes_signed_chunks_and_culls_the_shared_face() {
+        use bevy::render::mesh::VertexAttributeValues;
+        use voxelis::{MaxDepth, spatial::VoxOpsBulkWrite};
+
+        let mut model = VoxModel::empty(MaxDepth::new(6), 2.0, 8192);
+        let store = model.get_interner();
+        for pos in [IVec3::NEG_X, IVec3::ZERO] {
+            model.get_or_create_chunk(pos).fill(&mut store.write(), 7);
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(ModelResource(model))
+            .insert_resource(ModelSettings { lod: Lod::new(0) })
+            .add_systems(Startup, setup);
+        app.update();
+        let world = app.world_mut();
+        let mut chunks = world.query_filtered::<&Mesh3d, With<Chunk>>();
+        let mesh = world
+            .resource::<Assets<Mesh>>()
+            .get(&chunks.single(world).unwrap().0)
+            .unwrap();
+        let Some(VertexAttributeValues::Float32x3(vertices)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions")
+        };
+        let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("missing normals")
+        };
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        let min = Vec3::new(-2.0, 0.0, 0.0);
+        let max = Vec3::splat(2.0);
+        let mut areas = [0.0; 6];
+        let (triangles, remainder) = indices.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for triangle in triangles {
+            let [a, b, c] = triangle.map(|index| Vec3::from(vertices[index]));
+            let cross = (b - a).cross(c - a);
+            let n = cross.normalize();
+            let sides = [
+                Vec3::NEG_X,
+                Vec3::X,
+                Vec3::NEG_Y,
+                Vec3::Y,
+                Vec3::NEG_Z,
+                Vec3::Z,
+            ];
+            let face = sides.iter().position(|side| *side == n).unwrap();
+            let axis = face / 2;
+            for &index in triangle {
+                let point = Vec3::from(vertices[index]);
+                assert_eq!(Vec3::from(normals[index]), n);
+                assert!(point.cmpge(min).all() && point.cmple(max).all());
+                assert_eq!(
+                    point[axis],
+                    if face % 2 == 0 { min[axis] } else { max[axis] }
+                );
+            }
+            areas[face] += cross.length() / 2.0;
+        }
+        assert_eq!(areas, [4.0, 4.0, 8.0, 8.0, 8.0, 8.0]);
+    }
 }

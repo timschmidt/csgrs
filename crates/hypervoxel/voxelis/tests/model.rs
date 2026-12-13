@@ -364,3 +364,109 @@ fn snapshot_rejects_duplicate_placements_before_append() {
     assert!(model.chunks.contains_key(&IVec3::new(0, 2, 0)));
     assert_eq!(model.chunks.len(), 2);
 }
+
+/// Two unit voxels share an asymmetric site on each possible tile interface. Replay
+/// the signed keys and verify the ten exposed unit faces, including their normals.
+#[test]
+fn neighboring_signed_tiles_replay_with_only_the_exterior_faces() {
+    use glam::Vec3;
+    use voxelis::{Lod, utils::mesh::MeshData};
+    for axis in 0..3 {
+        let mut model = VoxModel::empty(MaxDepth::new(6), 64.0, 65536);
+        let mut lower = IVec3::new(3, 7, 11);
+        lower[axis] = -1;
+        let mut upper = lower;
+        upper[axis] += 1;
+        let side = IVec3::splat(64);
+        let store = model.get_interner();
+        for cell in [lower, upper] {
+            model.get_or_create_chunk(cell.div_euclid(side)).set(
+                &mut store.write(),
+                cell.rem_euclid(side),
+                5_u8,
+            );
+        }
+        let mut payload = Vec::new();
+        model.serialize(&mut payload);
+        let mut replay = VoxModel::<u8>::empty(MaxDepth::new(6), 64.0, 65536);
+        replay.deserialize(&payload);
+        let mut mesh = MeshData::default();
+        replay.generate_greedy_mesh_arrays(Lod::new(0), &mut mesh);
+        let min = lower.as_vec3();
+        let max = upper.as_vec3() + Vec3::ONE;
+        let mut twice_area = [[0.0; 2]; 3];
+        assert_eq!(mesh.indices.len(), 60);
+        for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
+            let [p, q, r] = [a, b, c].map(|i| mesh.vertices[i as usize]);
+            let n = (q - p).cross(r - p);
+            let face = (0..3).find(|&i| n[i] != 0.0).unwrap();
+            let positive = usize::from(n[face] > 0.0);
+            for index in [a, b, c] {
+                let v = mesh.vertices[index as usize];
+                assert!(v.cmpge(min).all() && v.cmple(max).all());
+                assert_eq!(v[face], [min[face], max[face]][positive]);
+                assert_eq!(mesh.normals[index as usize], n);
+            }
+            twice_area[face][positive] += n.length();
+        }
+        let mut expected = [[4.0; 2]; 3];
+        expected[axis] = [2.0; 2];
+        assert_eq!(twice_area, expected);
+    }
+}
+
+/// Both integer extremes have exterior faces. Halo lookup must neither overflow nor
+/// wrap across the address space, including at the coarsest one-cell resolution.
+#[test]
+fn sparse_mesh_keeps_extreme_chunk_keys_distinct() {
+    use voxelis::{Lod, utils::mesh::MeshData};
+    let mut model = VoxModel::<u8>::empty(MaxDepth::new(6), 1.0, 8192);
+    let store = model.get_interner();
+    for x in [i32::MIN, i32::MAX] {
+        model
+            .get_or_create_chunk(IVec3::new(x, 0, 0))
+            .fill(&mut store.write(), 9);
+    }
+    for lod in [Lod::new(0), Lod::new(255)] {
+        let mut mesh = MeshData::default();
+        model.generate_greedy_mesh_arrays(lod, &mut mesh);
+        assert_eq!(mesh.indices.len(), 72);
+        assert_eq!(mesh.vertices.len(), 48);
+        for (vertices, x) in mesh
+            .vertices
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .zip([i32::MIN, i32::MAX])
+        {
+            assert!(vertices.iter().all(|v| v.x == x as f32));
+        }
+    }
+}
+
+/// On the nonnegative frame, sparse model traversal preserves the local mesher's
+/// ordered vertices, normals and indices, including when several chunks share a tile.
+#[test]
+fn sparse_and_local_mesh_buffers_agree_across_resolutions() {
+    use voxelis::{
+        Lod,
+        utils::mesh::{MeshData, generate_greedy_mesh_arrays_stride},
+    };
+    let mut model = VoxModel::<u8>::empty(MaxDepth::new(6), 2.0, 65536);
+    let store = model.get_interner();
+    for pos in [IVec3::Y, IVec3::Z, IVec3::ZERO, IVec3::X] {
+        let chunk = model.get_or_create_chunk(pos);
+        chunk.fill(&mut store.write(), 4);
+        chunk.set(&mut store.write(), IVec3::new(1, 3, 2), 0);
+    }
+    for lod in [Lod::new(0), Lod::new(1), Lod::new(255)] {
+        let mut local = MeshData::default();
+        generate_greedy_mesh_arrays_stride(&model, &store.read(), lod, &mut local);
+        let mut sparse = MeshData::default();
+        model.generate_greedy_mesh_arrays(lod, &mut sparse);
+        assert!(!local.indices.is_empty());
+        assert_eq!(local.vertices, sparse.vertices);
+        assert_eq!(local.normals, sparse.normals);
+        assert_eq!(local.indices, sparse.indices);
+    }
+}

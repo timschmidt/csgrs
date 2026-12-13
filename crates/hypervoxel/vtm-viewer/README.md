@@ -14,7 +14,17 @@ Run it from the workspace with:
 cargo run -p vtm-viewer --release -- model.vtm 1.28 0
 ```
 
-The default chunk size is `1.28` metres and the default LOD is `0`.
+The viewer overrides the file’s chunk edge length with a positive finite
+binary32 value, defaulting to `1.28` metres. LOD defaults to `0` (full
+resolution). Offsets through `255` are accepted and stop coarsening at one
+cell per chunk. Occupied chunks at negative and positive positions share
+the same world frame. Adjacent occupied cells hide their common face.
+The viewer draws the resulting surface with a single material.
+
+Startup requests 4 GiB for interner nodes. The importer buffers the file
+payload and decompressed bytes separately. Malformed VTM files can panic
+during decoding. At large coordinates, binary32 mesh vertices can coincide
+even when their voxel addresses differ.
 
 The viewer requires a graphics-capable desktop environment and its Bevy assets.
 It is a visualization adapter: the displayed primitive-float mesh is not exact

@@ -105,7 +105,6 @@ rust-version = "1.88"
 voxelis = { version = "25.5.0", path = "voxelis" }
 voxelis-math = { version = "25.5.0", path = "voxelis-math" }
 voxelis-voxelize = { version = "25.5.0", path = "voxelis-voxelize" }
-voxelis-bevy = { version = "25.5.0", path = "voxelis-bevy" }
 
 ahash = "0.8"
 bitflags = "2.9"
@@ -134,7 +133,6 @@ bevy = "0.16"
 bevy_egui = "0.35"
 bevy_panorbit_camera = { version = "0.27", features = ["bevy_egui"] }
 bevy_screen_diagnostics = "0.8"
-egui_extras = "0.32"
 egui_plot = "0.33"
 
 # Optimize dependencies in development builds while keeping workspace crates

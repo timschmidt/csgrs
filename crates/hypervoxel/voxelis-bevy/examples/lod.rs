@@ -1,3 +1,5 @@
+//! Inspect a voxel sphere at successively coarser octree depths in a Bevy scene.
+
 use bevy::{
     core_pipeline::{
         Skybox,
@@ -32,30 +34,33 @@ use voxelis::{
     world::VoxChunk,
 };
 
+/// Six subdivisions give the full-resolution sphere 64 cells per axis.
 const MAX_DEPTH: MaxDepth = MaxDepth::new(6);
+/// Edge length of the displayed chunk in world units.
 const CHUNK_SIZE: f32 = 1.28;
 
-#[derive(Resource, Default)]
-pub struct StatsWindowState {
-    pub visible: bool,
-    pub show_details: bool,
-}
-
+/// Voxel sphere and the Bevy asset shared by the scene and the resolution slider.
 #[derive(Resource)]
-pub struct World {
-    pub interner: VoxInterner<i32>,
-    pub chunk: VoxChunk<i32>,
-    pub mesh: Handle<Mesh>,
+struct World {
+    /// Shared octree nodes referenced by the chunk root.
+    interner: VoxInterner<i32>,
+    /// Positioned chunk containing the integer-material sphere.
+    chunk: VoxChunk<i32>,
+    /// Handle replaced at startup and reused when the resolution changes.
+    mesh: Handle<Mesh>,
 }
 
+/// Slider state, initially at full voxel resolution.
 #[derive(Resource, Default)]
-pub struct LodSettings {
-    pub level: usize,
+struct LodSettings {
+    /// Number of tree levels omitted by the mesh generator.
+    level: usize,
 }
 
+/// Create the voxel source and manage the Bevy asset that displays it.
 impl World {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
+    /// Fill a centred radius-32 sphere in one chunk, using a 256 MiB node-pool budget.
+    fn new() -> Self {
         let mut interner = VoxInterner::<i32>::with_memory_budget(1024 * 1024 * 256);
 
         let mut chunk = VoxChunk::with_position(CHUNK_SIZE, MAX_DEPTH, 0, 0, 0);
@@ -80,7 +85,8 @@ impl World {
         }
     }
 
-    pub fn generate_mesh_arrays(&self, mesh_data: &mut MeshData, lod: Lod) {
+    /// Append local greedy quads for the selected resolution and log the resulting counts.
+    fn generate_mesh_arrays(&self, mesh_data: &mut MeshData, lod: Lod) {
         let offset = Vec3::new(0.0, 0.0, 0.0);
         self.chunk
             .generate_greedy_mesh_arrays(&self.interner, mesh_data, offset, lod);
@@ -92,7 +98,8 @@ impl World {
         );
     }
 
-    pub fn generate_mesh(&mut self, meshes: &mut ResMut<Assets<Mesh>>, lod: Lod) {
+    /// Allocate the initial indexed triangle mesh and keep its handle for the scene.
+    fn generate_mesh(&mut self, meshes: &mut ResMut<Assets<Mesh>>, lod: Lod) {
         let mut mesh_data = MeshData::default();
 
         self.generate_mesh_arrays(&mut mesh_data, lod);
@@ -108,7 +115,8 @@ impl World {
         self.mesh = meshes.add(mesh);
     }
 
-    pub fn regenerate_mesh(&mut self, meshes: &mut ResMut<Assets<Mesh>>, lod: Lod) {
+    /// Replace the mesh at the existing handle so the entity observes the new resolution.
+    fn regenerate_mesh(&mut self, meshes: &mut ResMut<Assets<Mesh>>, lod: Lod) {
         let mut mesh_data = MeshData::default();
 
         self.generate_mesh_arrays(&mut mesh_data, lod);
@@ -121,10 +129,11 @@ impl World {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, mesh_data.vertices)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, mesh_data.normals);
 
-        meshes.insert(&mut self.mesh, mesh);
+        meshes.insert(&self.mesh, mesh);
     }
 }
 
+/// Rebuild the mesh only when the slider changes. Propagate a missing egui context.
 fn lod_ui(
     mut contexts: EguiContexts,
     mut lod_settings: ResMut<LodSettings>,
@@ -149,6 +158,7 @@ fn lod_ui(
     Ok(())
 }
 
+/// Spawn the orbit camera, lighting and full-resolution sphere at its 3D chunk origin.
 fn setup_world(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -208,7 +218,6 @@ fn setup_world(
     world.generate_mesh(&mut meshes, Lod::new(0));
 
     let world_position = world.chunk.world_position_3d();
-    let world_position = Vec3::new(world_position.x, 0.0, world_position.y);
 
     commands
         .spawn((
@@ -219,6 +228,7 @@ fn setup_world(
         .insert(Name::new("Chunk".to_string()));
 }
 
+/// Toggle the global wireframe overlay on each Space key press.
 fn toggle_wireframe(
     mut wireframe_config: ResMut<WireframeConfig>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -228,6 +238,7 @@ fn toggle_wireframe(
     }
 }
 
+/// Start the scene, resolution slider and frame diagnostics.
 fn main() {
     App::new()
         .add_plugins((
@@ -258,4 +269,59 @@ fn main() {
         .add_systems(Update, toggle_wireframe)
         .add_systems(EguiPrimaryContextPass, lod_ui)
         .run();
+}
+
+/// Headless checks of the entities and display mesh created by the startup system.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chunk away from the origin must retain its signed placement on all three axes.
+    #[test]
+    fn startup_places_the_render_mesh_at_the_chunk_origin() {
+        use bevy::{ecs::system::RunSystemOnce, render::mesh::VertexAttributeValues};
+        use voxelis::spatial::{VoxOpsBulkWrite, VoxOpsWrite};
+        let mut interner = VoxInterner::with_memory_budget(8192);
+        let mut chunk = VoxChunk::with_position(2.0, MaxDepth::new(1), -2, 3, 5);
+        chunk.fill(&mut interner, 1);
+        chunk.set(&mut interner, IVec3::ZERO, 0);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(World {
+                interner,
+                chunk,
+                mesh: Handle::default(),
+            })
+            .add_systems(Startup, setup_world);
+        app.update();
+        let world = app.world_mut();
+        let mut chunks = world.query::<(&Mesh3d, &Transform)>();
+        let (mesh, transform) = chunks.single(world).unwrap();
+        assert_eq!(mesh.0, world.resource::<World>().mesh);
+        assert_eq!(transform.translation, Vec3::new(-4.0, 6.0, 10.0));
+        let handle = mesh.0.clone();
+        let fine = world.resource::<Assets<Mesh>>().get(&handle).unwrap();
+        let Some(VertexAttributeValues::Float32x3(vertices)) =
+            fine.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing local positions")
+        };
+        assert!(vertices.contains(&[1.0; 3]));
+        assert!(vertices.iter().flatten().all(|v| (0.0..=2.0).contains(v)));
+        assert!(fine.indices().unwrap().len() > 36);
+
+        world
+            .run_system_once(
+                |mut scene: ResMut<World>, mut meshes: ResMut<Assets<Mesh>>| {
+                    scene.regenerate_mesh(&mut meshes, Lod::new(1));
+                },
+            )
+            .unwrap();
+        assert_eq!(world.resource::<World>().mesh, handle);
+        let coarse = world.resource::<Assets<Mesh>>().get(&handle).unwrap();
+        assert_eq!(coarse.indices().unwrap().len(), 36);
+    }
 }

@@ -6,30 +6,35 @@ use crate::{
     Batch, Lod, MaxDepth, VoxInterner, VoxelTrait, utils::mesh::MeshData, world::VoxChunk,
 };
 
-/// Trait for reading voxels.
+/// Read material from a finest-level voxel using the node store that owns its root.
 pub trait VoxOpsRead<T: VoxelTrait> {
-    /// Gets a voxel at the given position.
+    /// Return the material, or `None` for an empty cell. Trees and chunks panic outside
+    /// the local half-open cube of side `2^depth`. Chunk placement does not offset this address.
     fn get(&self, interner: &VoxInterner<T>, position: IVec3) -> Option<T>;
 }
 
-/// Trait for writing voxels.
+/// Apply or buffer a material edit at a finest-level local address.
 pub trait VoxOpsWrite<T: VoxelTrait> {
-    /// Sets a voxel at the given position.
+    /// Set one cell, clearing occupancy for the default value. A tree or chunk returns
+    /// whether its root changed. A batch returns true whenever it records the edit, even
+    /// when an identical edit was already pending. Out-of-bounds local addresses panic.
     fn set(&mut self, interner: &mut VoxInterner<T>, position: IVec3, voxel: T) -> bool;
 }
 
-/// Trait for bulk operations on voxels.
+/// Replace the material throughout a tree or the pending edits in a batch.
 pub trait VoxOpsBulkWrite<T: VoxelTrait> {
-    /// Fills a region with the given value.
+    /// Set a uniform root in a tree or chunk. In a batch, discard earlier edits and
+    /// select the uniform base to apply before subsequent individual writes.
     fn fill(&mut self, interner: &mut VoxInterner<T>, value: T);
 
-    /// Clears the voxels in the region.
+    /// Empty a tree or chunk. On a batch, discard pending edits and the uniform base.
+    /// Applying that reset batch leaves the target tree as it was.
     fn clear(&mut self, interner: &mut VoxInterner<T>);
 }
 
-/// Trait for batch operations on voxels.
+/// Create and apply edits in the local coordinate frame of a tree or chunk.
 pub trait VoxOpsBatch<T: VoxelTrait> {
-    /// Creates a new batch for voxel operations.
+    /// Create an empty batch at the same finest resolution as the target.
     fn create_batch(&self) -> Batch<T>;
 
     /// Apply the uniform fill, then the last edit at each addressed voxel.
@@ -37,9 +42,10 @@ pub trait VoxOpsBatch<T: VoxelTrait> {
     fn apply_batch(&mut self, interner: &mut VoxInterner<T>, batch: &Batch<T>) -> bool;
 }
 
-/// Trait for generating meshes from voxels.
+/// Append binary32 display geometry derived from occupied cells at the requested LOD.
 pub trait VoxOpsMesh<T: VoxelTrait> {
-    /// Generates a naive mesh from the voxels.
+    /// Append exposed cell quads at the supplied world offset. A positioned chunk
+    /// treats its neighbors as empty and materializes a dense grid for a branch root.
     fn generate_naive_mesh_arrays(
         &self,
         interner: &VoxInterner<T>,
@@ -48,7 +54,8 @@ pub trait VoxOpsMesh<T: VoxelTrait> {
         lod: Lod,
     );
 
-    /// Generates a greedy mesh from the voxels.
+    /// Append material-grouped exposed quads at the supplied world offset. The chunk
+    /// implementation uses packed occupancy and treats its neighbors as empty.
     fn generate_greedy_mesh_arrays(
         &self,
         interner: &VoxInterner<T>,
@@ -58,118 +65,119 @@ pub trait VoxOpsMesh<T: VoxelTrait> {
     );
 }
 
-/// Trait for configuration of voxel operations.
+/// Resolution of the sampled grid after coarsening a tree, chunk, batch or model.
 pub trait VoxOpsConfig {
-    /// Returns the maximum depth for the given level of detail.
+    /// Subtract the LOD offset from the finest depth, saturating at the root.
     fn max_depth(&self, lod: Lod) -> MaxDepth;
 
-    /// Returns the number of voxels per axis for the given level of detail.
+    /// Return two raised to the reduced depth, including one cell at depth zero.
     fn voxels_per_axis(&self, lod: Lod) -> u32;
 }
 
-/// Trait for state operations on voxels.
+/// Inspect the root representation without visiting descendant nodes.
 pub trait VoxOpsState {
-    /// Returns true if the voxel structure is empty.
+    /// Test whether the root is the empty sentinel.
     fn is_empty(&self) -> bool;
 
-    /// Return true if the voxel structure is a leaf node.
+    /// Test whether the root represents one occupied material throughout the cube.
     fn is_leaf(&self) -> bool;
 }
 
-/// Trait for dirty state management of voxels.
+/// Track whether derived data for the current root needs rebuilding.
 pub trait VoxOpsDirty {
-    /// Returns true if the voxel structure is dirty.
+    /// Read the pending-update flag without clearing it.
     fn is_dirty(&self) -> bool;
 
-    /// Marks the voxel structure as dirty.
+    /// Request regeneration without editing voxel contents.
     fn mark_dirty(&mut self);
 
-    /// Clears the dirty state of the voxel structure.
+    /// Acknowledge the update without rebuilding any data.
     fn clear_dirty(&mut self);
 }
 
-/// Combined trait for all voxel operations.
+/// Bundle local reads, single-cell writes, resolution, root occupancy and dirty tracking.
 pub trait VoxOps<T: VoxelTrait>:
     VoxOpsRead<T> + VoxOpsWrite<T> + VoxOpsConfig + VoxOpsState + VoxOpsDirty
 {
 }
 
-/// Trait for spatial operations in 2D.
+/// Planar placement in integer grid coordinates and binary32 world units.
 pub trait VoxOpsSpatial2D {
-    /// Returns the position in 2D.
-    /// For columns, the units are columns, for sectors, the units are sectors.
+    /// Return the signed grid address, measured in units of the implementing object.
     fn position_2d(&self) -> IVec2;
 
-    /// Returns the world position in 2D.
+    /// Return the origin in the two world axes.
     fn world_position_2d(&self) -> Vec2;
 
-    /// Returns the world position of the center in 2D.
+    /// Return the centre in the same world frame as the origin.
     fn world_center_position_2d(&self) -> Vec2;
 
-    /// Returns the world size in 2D.
+    /// Return the span along each world axis.
     fn world_size_2d(&self) -> Vec2;
 }
 
-/// Trait for spatial operations in 3D.
+/// Spatial placement of a chunk or other grid object in a binary32 world frame.
 pub trait VoxOpsSpatial3D {
-    /// Returns the position in 3D.
-    /// For chunks, the units are chunks.
+    /// Return the signed grid address. A chunk uses one integer step per chunk edge.
     fn position_3d(&self) -> IVec3;
 
-    /// Returns the world position in 3D.
+    /// Return the origin on all three world axes. A chunk scales its signed address
+    /// by its edge length after conversion to binary32.
     fn world_position_3d(&self) -> Vec3;
 
-    /// Returns the world position of the center in 3D.
+    /// Return the centre in world units, half a chunk edge from its origin on each axis.
     fn world_center_position_3d(&self) -> Vec3;
 
-    /// Returns the world size in 3D.
+    /// Return the world extents along x, y and z.
     fn world_size_3d(&self) -> Vec3;
 }
 
-/// Combined trait for spatial operations in both 2D and 3D.
+/// Require both planar and three-dimensional placement interfaces.
 pub trait VoxOpsSpatial: VoxOpsSpatial2D + VoxOpsSpatial3D {}
 
-/// Trait for converting positions between local and world coordinates.
+/// Map unsigned local grid addresses to and from signed world grid addresses.
 pub trait VoxOpsConvertPositions {
-    /// Converts a local position to a world position.
+    /// Map a local grid address into the implementer’s signed placement frame.
     fn local_to_world(&self, position: UVec3) -> IVec3;
 
-    /// Converts a world position to a local position.
+    /// Map an address in the implementer’s placement domain back to its unsigned grid.
     fn world_to_local(&self, position: IVec3) -> UVec3;
 }
 
-/// Trait for chunk configuration in voxel operations.
+/// Describe the local chunk frame and its binary32 display scale.
 pub trait VoxOpsChunkConfig {
-    /// Returns the chunk dimensions in chunks.
+    /// Return local axis lengths in chunks. A sparse model can have absent sites
+    /// inside these bounds and signed sites outside them.
     fn chunk_dimensions(&self) -> UVec3;
 
-    /// Returns the chunk size in world units.
+    /// Return the stored world-space length of one chunk edge.
     fn chunk_size(&self) -> f32;
 
-    /// Returns the voxel size in world units for the given level of detail.
+    /// Divide the chunk edge length by the number of cells per axis at this LOD.
     fn voxel_size(&self, lod: Lod) -> f32;
 }
 
-/// Trait for local chunk container operations.
+/// Look up stored chunks by unsigned local grid address. An empty stored chunk
+/// still exists.
 pub trait VoxOpsChunkLocalContainer<T: VoxelTrait> {
-    /// Returns true if the local chunk at the given position exists.
+    /// Test storage membership at this local address, independently of the voxel root.
     fn has_local_chunk(&self, position: UVec3) -> bool;
 
-    /// Returns a reference to the local chunk at the given position.
+    /// Borrow the stored chunk, or return `None` for an absent address.
     fn local_chunk(&self, position: UVec3) -> Option<&VoxChunk<T>>;
 
-    /// Returns a mutable reference to the local chunk at the given position.
+    /// Borrow an existing chunk for editing without inserting a missing one.
     fn local_chunk_mut(&mut self, position: UVec3) -> Option<&mut VoxChunk<T>>;
 }
 
-/// Trait for world chunk container operations.
+/// Look up stored chunks by signed world grid address.
 pub trait VoxOpsChunkWorldContainer<T: VoxelTrait> {
-    /// Returns true if the world chunk at the given position exists.
+    /// Test membership of the signed address in the chunk store.
     fn has_world_chunk(&self, position: IVec3) -> bool;
 
-    /// Returns a reference to the world chunk at the given position.
+    /// Borrow the chunk at that signed address, or return `None` if absent.
     fn world_chunk(&self, position: IVec3) -> Option<&VoxChunk<T>>;
 
-    /// Returns a mutable reference to the world chunk at the given position.
+    /// Borrow an existing signed site for editing without creating a chunk.
     fn world_chunk_mut(&mut self, position: IVec3) -> Option<&mut VoxChunk<T>>;
 }

@@ -1,3 +1,7 @@
+//! Fixed-depth voxel storage and operations on positioned chunks. A tree keeps a root
+//! in its owning interner. Chunk access traits distinguish integer grid addresses
+//! from binary32 world positions used in display meshing.
+
 mod aabb2d;
 mod voxops;
 mod voxtree;

@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed voxel chunks in the VTM viewer (12 December 2026)
+
+The viewer previously skipped occupied chunks outside its nonnegative local
+frame. The model now selects tiles from occupied signed keys and meshes
+neighbors across tile boundaries. An ordered set stores one origin per
+occupied tile. Local-frame callers can still stream their tile origins.
+Both paths use the same occupancy masks and face extraction.
+
+A Linux release probe used a four-by-two-by-three chunk frame at depth six,
+with asymmetric cleared cells and five requested resolutions. The baseline
+viewer mesher at `dc7751da8`, the current local traversal and the signed
+model produced identical 72,840 bytes of positions, normals and indices.
+The extreme-address fixture visits two occupied tiles even when their
+chunk coordinates span the full signed 32-bit range. Positions in the
+display mesh retain binary32 precision. Reconsider the temporary ordered
+set if dense models show a measured tile-scheduling cost.
+
 ### Hyperspatial shared receipt inspection (12 December 2026)
 
 Retain the depth-first ancestry iterator and indexed debug representation.
