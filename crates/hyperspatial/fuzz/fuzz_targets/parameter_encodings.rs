@@ -1,7 +1,11 @@
+//! Run the shared parameter replay workflow on the first six bytes of each sufficiently long fuzz input.
+
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+/// Exercise the same numerical and evidence assertions as the isolated native probe.
 #[path = "../../dev/parameter_encodings.rs"]
 mod parameter_encodings;
+/// Shared positive certificate examples selected by the first two input bytes.
 #[path = "../../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 fuzz_target!(|data: &[u8]| {

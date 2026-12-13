@@ -7,6 +7,7 @@ use hyperspatial::*;
 
 use crate::scalar_cases;
 
+/// Require strict proof of an absolute difference below 10⁻³⁰ for this numerical fixture.
 fn close(actual: &Real, expected: &Real) {
     let bound: Real = "0.000000000000000000000000000001".parse().unwrap();
     assert_eq!(
@@ -17,7 +18,11 @@ fn close(actual: &Real, expected: &Real) {
 }
 
 /// Six bytes select two scalar families, two axis shifts, height and axes/cache.
-/// Returns work checkpoints, evidence depth and the two input certificate names.
+/// Build an exterior point on the 45° normal and check its closest-point
+/// inverse, an independently evaluated forward map and local vector rotation.
+/// The numerical checks require certified absolute errors below 10⁻³⁰.
+/// Return checkpoints, final vector receipt depth and the two certificate labels.
+/// Propagate spatial errors. Failed fixture or comparison assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     assert_eq!(cases.len(), 22);

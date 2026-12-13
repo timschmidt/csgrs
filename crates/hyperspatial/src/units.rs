@@ -199,6 +199,8 @@ pub struct Longitude {
     angle: Angle,
     /// Records whether signed wrapping was applied when constructing this value.
     wrapped: bool,
+    /// Evidence inherited from an inverse or parameter selection, including on a selected pole meridian.
+    receipt: Option<Receipt>,
     /// Shared chart and coordinate relation produced by the transverse inverse.
     transverse: Option<Arc<TransverseRelation>>,
 }
@@ -214,8 +216,6 @@ struct TransverseRelation {
     eta: Real,
     /// Dimensionless transverse northing before scale and northing-origin adjustments.
     xi: Real,
-    /// Inverse evidence that qualifies reuse of the chart range and coordinates.
-    receipt: Receipt,
 }
 
 impl Longitude {
@@ -224,6 +224,7 @@ impl Longitude {
         Self {
             angle,
             wrapped: false,
+            receipt: None,
             transverse: None,
         }
     }
@@ -236,6 +237,7 @@ impl Longitude {
         Ok(Self {
             angle: Angle::radians(radians),
             wrapped: true,
+            receipt: None,
             transverse: None,
         })
     }
@@ -252,12 +254,12 @@ impl Longitude {
         Self {
             angle,
             wrapped: false,
+            receipt: Some(receipt),
             transverse: Some(Arc::new(TransverseRelation {
                 central_meridian,
                 latitude,
                 eta,
                 xi,
-                receipt,
             })),
         }
     }
@@ -266,7 +268,9 @@ impl Longitude {
     pub(crate) fn transverse_range(&self, central_meridian: &Real) -> bool {
         self.transverse.as_ref().is_some_and(|proof| {
             proof.central_meridian == *central_meridian
-                && proof.receipt.certainty() != crate::Certainty::Approximate
+                && self
+                    .receipt()
+                    .is_some_and(|receipt| receipt.certainty() != crate::Certainty::Approximate)
         })
     }
 
@@ -282,10 +286,18 @@ impl Longitude {
             .map(|proof| (&proof.eta, &proof.xi))
     }
 
-    /// Inherited inverse-construction evidence, when present. Cloning this
-    /// longitude preserves its qualification in subsequent geometry and parameters.
+    /// Attach the producing operation’s evidence without changing the angle, wrapping or chart relation.
+    /// When the meridian already has evidence, the supplied receipt must include it.
+    pub(crate) fn with_receipt(mut self, receipt: Receipt) -> Self {
+        self.receipt = Some(receipt);
+        self
+    }
+
+    /// Evidence for an inverse-derived longitude or a central meridian from UTM selection.
+    /// Direct angular ingress has no parent receipt. A clone carries the same
+    /// input qualifications and numerical certainty into another position or chart.
     pub fn receipt(&self) -> Option<&Receipt> {
-        self.transverse.as_ref().map(|proof| &proof.receipt)
+        self.receipt.as_ref()
     }
     /// Longitude angle with its chosen wrapping interpretation.
     pub fn angle(&self) -> &Angle {

@@ -215,7 +215,10 @@ impl UtmSelection {
     pub fn parameters(&self) -> Result<TransverseMercatorParameters> {
         let mut parameters =
             TransverseMercatorParameters::greenwich(TransverseLongitudePolicy::RejectOutsideChart);
-        parameters.central_meridian = self.zone.central_meridian();
+        parameters.central_meridian = self
+            .zone
+            .central_meridian()
+            .with_receipt(self.receipt.clone());
         parameters.scale = (Real::from(2499) / Real::from(2500))?;
         parameters.false_easting = Length::metres(Real::from(500_000));
         parameters.false_northing = Length::metres(Real::from(match self.hemisphere {

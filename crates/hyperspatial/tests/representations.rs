@@ -1,3 +1,6 @@
+//! Scalar representations, cache sharing and input qualification across coordinate transformations.
+
+/// Exact fixture constructors and strict scalar assertions.
 mod common;
 use common::*;
 use hyperreal::StructuralKind;
@@ -5,6 +8,7 @@ use hyperspatial::*;
 use std::sync::Arc;
 
 #[test]
+/// Use one example of each of eight structural kinds as height and certify its ECEF and local coordinates.
 fn every_public_scalar_family_survives_the_local_height_workflow() {
     let pi = Real::pi();
     let values = [
@@ -46,6 +50,7 @@ fn every_public_scalar_family_survives_the_local_height_workflow() {
 }
 
 #[test]
+/// Repeatedly transform one shared source on four threads, export binary64 views and recheck exact coordinates and certainty.
 fn shared_sources_remain_consistent_across_threads_and_cache_warming() {
     let mut ctx = context();
     let ellipsoid = Arc::new(Ellipsoid::wgs84(&mut ctx).unwrap());
@@ -77,6 +82,7 @@ fn shared_sources_remain_consistent_across_threads_and_cache_warming() {
 }
 
 #[test]
+/// Recover the original measurement qualification from the geodetic source of an exact ECEF result.
 fn explicit_input_qualification_is_not_promoted_by_exact_arithmetic() {
     let mut ctx = context();
     let ellipsoid = Arc::new(Ellipsoid::wgs84(&mut ctx).unwrap());

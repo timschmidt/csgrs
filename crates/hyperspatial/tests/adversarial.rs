@@ -1,3 +1,6 @@
+//! Acceptance of inherited evidence, cooperative limits and exact local-frame geometry.
+
+/// Exact fixture constructors and strict scalar assertions.
 mod common;
 use common::*;
 use hyperlattice::{Point3, Vector3};
@@ -8,18 +11,111 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-// An exact zero that no retained scalar relation proves. The scalar layer
-// now proves sin(a)^2 + cos(a)^2 = 1, so use the angle-addition identity.
-fn terminal_zero() -> Real {
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
+/// A strict consumer of the extracted longitude must inherit the inverse input,
+/// even with an independently authored latitude and ingress record.
+#[test]
+fn extracted_inverse_longitudes_retain_their_source() {
+    let mut ctx = context();
+    let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut ctx).unwrap());
+    let source = InputProvenance::new("survey", InputAccuracy::Qualified("observed".into()));
+    let parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    let spherical =
+        SphericalMercator::new(sphere.clone(), reference(), parameters.clone(), &mut ctx).unwrap();
+    let prolate = Arc::new(
+        Ellipsoid::from_axes(Length::metres(1.into()), Length::metres(2.into()), &mut ctx).unwrap(),
+    );
+    let ellipsoidal = EllipsoidalMercator::new(prolate, reference(), parameters, &mut ctx).unwrap();
+    let transverse = SphericalTransverseMercator::new(
+        Length::metres(1.into()),
+        reference(),
+        TransverseMercatorParameters::greenwich(TransverseLongitudePolicy::RejectOutsideChart),
+        &mut ctx,
+    )
+    .unwrap();
+    let xy = Point3::new(1.into(), 0.into(), 0.into());
+    let spherical_point = spherical
+        .position(xy.clone(), source.clone(), &mut ctx)
+        .unwrap();
+    let ellipsoidal_point = ellipsoidal
+        .position(xy.clone(), source.clone(), &mut ctx)
+        .unwrap();
+    let equator = EcefPosition::new(xy, reference(), source.clone(), &mut ctx).unwrap();
+    let pole = EcefPosition::new(
+        Point3::new(0.into(), 0.into(), 2.into()),
+        reference(),
+        source.clone(),
+        &mut ctx,
+    )
+    .unwrap();
+    let chart_pole = transverse
+        .position(
+            Point3::new(
+                0.into(),
+                Angle::degrees(90.into()).as_radians().clone(),
+                0.into(),
+            ),
+            source.clone(),
+            &mut ctx,
+        )
+        .unwrap();
+    let meridian = PoleMeridian::Use(Longitude::unrolled(Angle::radians(2.into())));
+    for (inverse, radians) in [
+        (spherical.unproject(&spherical_point, &mut ctx).unwrap(), 1),
+        (
+            ellipsoidal.unproject(&ellipsoidal_point, &mut ctx).unwrap(),
+            1,
+        ),
+        (
+            equator
+                .to_geodetic_closest(sphere.clone(), PoleMeridian::Reject, &mut ctx)
+                .unwrap(),
+            0,
+        ),
+        (
+            pole.to_geodetic_closest(sphere.clone(), meridian.clone(), &mut ctx)
+                .unwrap(),
+            2,
+        ),
+        (
+            transverse
+                .unproject(&chart_pole, meridian, &mut ctx)
+                .unwrap(),
+            2,
+        ),
+    ] {
+        let longitude = inverse.longitude().clone();
+        equal(longitude.angle().as_radians(), &Real::from(radians));
+        let fresh = GeodeticPosition::new(
+            Latitude::new(Angle::radians(0.into()), &mut ctx).unwrap(),
+            longitude,
+            Length::metres(0.into()),
+            sphere.clone(),
+            reference(),
+            input(),
+            &mut ctx,
+        )
+        .unwrap()
+        .to_ecef(&mut ctx)
+        .unwrap();
+        let mut pending = vec![fresh.receipt()];
+        let mut found = false;
+        while let Some(node) = pending.pop() {
+            found |= node.input() == Some(&source);
+            pending.extend(node.parents());
+        }
+        assert!(
+            found,
+            "lost the source of {}",
+            inverse.receipt().operation()
+        );
+    }
 }
 
 #[test]
+/// Distinguish an unresolved pole bound under strict policy from approximate admission and trace its original input through a local round trip.
 fn approximate_domain_evidence_is_sticky_through_strict_transformations() {
     let half_pi = (Real::pi() / Real::from(2)).unwrap();
-    let angle = Angle::radians(half_pi + terminal_zero());
+    let angle = Angle::radians(half_pi + unresolved_zero());
     let mut strict = context();
     assert!(matches!(
         Latitude::new(angle.clone(), &mut strict),
@@ -58,6 +154,7 @@ fn approximate_domain_evidence_is_sticky_through_strict_transformations() {
 }
 
 #[test]
+/// Cancel and retry forward conversion, then exhaust a two-checkpoint context while preserving the completed Cartesian point.
 fn cancellation_and_small_budgets_fail_without_poisoning_results() {
     let mut ctx = context();
     let ellipsoid = Arc::new(Ellipsoid::wgs84(&mut ctx).unwrap());
@@ -93,6 +190,7 @@ fn cancellation_and_small_budgets_fail_without_poisoning_results() {
 }
 
 #[test]
+/// Check error chaining for a negative square root and the distinct invalid-latitude diagnostic.
 fn public_errors_retain_scalar_causes_and_domain_diagnostics() {
     use std::error::Error as _;
     let scalar = Real::from(-1).sqrt().unwrap_err();
@@ -105,6 +203,7 @@ fn public_errors_retain_scalar_causes_and_domain_diagnostics() {
 }
 
 #[test]
+/// Check empty and complete batches and the separate length and checkpoint refusals.
 fn atomic_batches_cover_empty_length_limit_and_mid_batch_exhaustion() {
     let mut ctx = context();
     let ellipsoid = Arc::new(Ellipsoid::wgs84(&mut ctx).unwrap());
@@ -144,6 +243,7 @@ fn atomic_batches_cover_empty_length_limit_and_mid_batch_exhaustion() {
 }
 
 #[test]
+/// Round-trip an exact point until the depth cap refuses another operation, then reuse its original input.
 fn repeated_composition_preserves_values_and_bounds_evidence_depth() {
     let mut ctx = context();
     let ellipsoid = Arc::new(Ellipsoid::sphere(Length::metres(10.into()), &mut ctx).unwrap());
@@ -188,6 +288,7 @@ fn repeated_composition_preserves_values_and_bounds_evidence_depth() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]
+    /// On small spheroids and discrete angles, certify surface membership, orthonormal rows, zero origin displacement and retained operation names.
     fn generated_ellipsoid_surface_and_basis_invariants(a in 1i32..100, b in 1i32..100, latitude in -3i32..4, longitude in -4i32..5) {
         let mut ctx = context();
         let ellipsoid = Arc::new(Ellipsoid::from_axes(Length::metres(a.into()), Length::metres(b.into()), &mut ctx).unwrap());

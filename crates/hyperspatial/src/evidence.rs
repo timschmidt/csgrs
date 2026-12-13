@@ -99,8 +99,9 @@ struct Node {
 
 /// Immutable shared evidence graph; cloning a receipt does not copy its history.
 ///
-/// Certainty concerns arithmetic and consumed predicates. Inspect input leaves
-/// separately for model/measurement qualification. A later strict operation
+/// Certainty concerns arithmetic and consumed predicates. Inspect [`Receipt::input`]
+/// at every visited node for model or measurement qualification. Geodetic and
+/// projected ingress can have both an input record and parents. A later strict operation
 /// retains any earlier approximate decision in this graph.
 #[derive(Clone, Debug)]
 pub struct Receipt(

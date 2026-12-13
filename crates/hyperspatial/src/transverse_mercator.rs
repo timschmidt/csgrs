@@ -399,7 +399,7 @@ impl SphericalTransverseMercator {
             LatitudeRecipe::Tangent(tangent) => Latitude::from_tangent(tangent, receipt, context)?,
         };
         let longitude = if let Some(longitude) = &selected {
-            longitude.clone()
+            longitude.clone().with_receipt(latitude.receipt().clone())
         } else {
             let centre = self.parameters().central_meridian.angle().as_radians();
             Longitude::transverse_inverse(

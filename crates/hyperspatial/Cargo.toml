@@ -41,6 +41,7 @@ harness = false
 
 [[example]]
 name = "e1_probe"
+test = true
 required-features = ["dispatch-trace"]
 
 [[bench]]

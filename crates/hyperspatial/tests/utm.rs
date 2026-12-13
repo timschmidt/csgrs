@@ -1,9 +1,13 @@
+//! Angular UTM selection and transfer of its evidence to projection parameters.
+
+/// Exact fixture constructors and strict scalar assertions.
 mod common;
 use common::*;
 use hyperspatial::*;
 use std::sync::Arc;
 
 #[test]
+/// Check all 60 central meridians, both false northings, exact scale, false easting and shared source height.
 fn every_ordinary_zone_has_exact_parameters_and_retained_source() {
     let mut ctx = context();
     let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut ctx).unwrap());
@@ -38,6 +42,7 @@ fn every_ordinary_zone_has_exact_parameters_and_retained_source() {
 }
 
 #[test]
+/// Check exact boundaries, sub-binary64 perturbations, Norway and Svalbard overrides, and invalid inputs.
 fn exact_zone_edges_and_special_areas_obey_half_open_intervals() {
     let mut ctx = context();
     let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut ctx).unwrap());
@@ -142,6 +147,7 @@ fn exact_zone_edges_and_special_areas_obey_half_open_intervals() {
 }
 
 #[test]
+/// Reuse an approximately selected Norway boundary meridian in an independent strict chart and the complete parameter set in a transverse round trip.
 fn unresolved_selection_stays_unknown_and_approximate_parameter_evidence_is_sticky() {
     let mut strict = context();
     let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut strict).unwrap());
@@ -166,6 +172,16 @@ fn unresolved_selection_stays_unknown_and_approximate_parameter_evidence_is_stic
         parameters.receipt().unwrap().certainty(),
         Certainty::Approximate
     );
+    let mut independent_parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    independent_parameters.central_meridian = parameters.central_meridian.clone();
+    let reused = SphericalMercator::new(
+        sphere.clone(),
+        reference(),
+        independent_parameters,
+        &mut strict,
+    )
+    .unwrap();
+    assert_eq!(reused.receipt().certainty(), Certainty::Approximate);
     let projection = SphericalTransverseMercator::new(
         Length::metres(1.into()),
         reference(),
@@ -184,6 +200,7 @@ fn unresolved_selection_stays_unknown_and_approximate_parameter_evidence_is_stic
 }
 
 #[test]
+/// Exercise whole-batch acceptance, invalid coordinates, length/work/depth limits and retry after cancellation.
 fn batches_cancellation_and_resource_limits_publish_no_partial_selection() {
     let mut ctx = context();
     let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut ctx).unwrap());

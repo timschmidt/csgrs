@@ -139,7 +139,7 @@ impl EcefPosition {
         )?;
         Ok(GeodeticPosition {
             latitude,
-            longitude,
+            longitude: longitude.with_receipt(receipt.clone()),
             height: Length::metres(height),
             ellipsoid,
             reference: self.reference().clone(),

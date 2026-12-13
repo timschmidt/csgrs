@@ -4,6 +4,10 @@ use hyperlattice::Point3;
 use hyperspatial::*;
 use std::{hint::black_box, sync::Arc, time::Instant};
 
+/// Adopt the binary64 WGS84 fixture, force all three inverse display coordinates
+/// and compare them with map_3d before checking exact Cartesian source replay.
+/// Time five trials of 100 calls after one warm-up. The smoke path runs one
+/// timed call. The timed work includes a fresh strict context and assertions.
 fn main() -> Result<()> {
     let smoke = std::env::args().any(|argument| argument == "--test");
     let count = if smoke { 1 } else { 100 };

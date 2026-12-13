@@ -3,12 +3,17 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::sync::Arc;
 
+/// Search this bounded workflow’s receipt and its parents for the full source description and accuracy.
 fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
     receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
 }
 
 /// Parameter/meridian scalar families, near-boundary scale, time endpoint,
-/// chart regime and sign/local-axes/display flags. All inputs remain exact.
+/// chart regime and sign/local-axes/display flags. Replay the six scalars
+/// through JSON and check the three defining identities by exact normal form.
+/// ECEF and local-frame composition must retain the qualified observation.
+/// Return checkpoints, restored receipt depth and the two certificate labels.
+/// Spatial failures propagate. Invalid fixture replay or a failed assertion panics.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];

@@ -1,9 +1,13 @@
+//! Geodetic, Cartesian and local-frame tests with independent geometric expectations.
+
+/// Shared exact arithmetic assertions, reference frames and fixture constructors.
 mod common;
 use common::*;
 use hyperlattice::{Point3, Vector3};
 use hyperspatial::*;
 use std::sync::Arc;
 
+/// Check invalid axes and verify the exact defining constants of WGS84.
 #[test]
 fn ellipsoid_validation_and_defining_constants_are_exact() {
     let mut ctx = context();
@@ -28,6 +32,7 @@ fn ellipsoid_validation_and_defining_constants_are_exact() {
     );
 }
 
+/// Check independently known Cartesian coordinates at the equator and poles, including negative heights.
 #[test]
 fn equator_poles_and_negative_heights_have_independent_exact_answers() {
     let mut ctx = context();
@@ -68,6 +73,7 @@ fn equator_poles_and_negative_heights_have_independent_exact_answers() {
     }
 }
 
+/// Use the sign of the cross product to distinguish geodetic up from the geocentric radius.
 #[test]
 fn ellipsoid_normal_differs_from_radial_up() {
     let mut ctx = context();
@@ -97,6 +103,7 @@ fn ellipsoid_normal_differs_from_radial_up() {
     );
 }
 
+/// Check ENU and NED basis directions and distinguish translation of positions from rotation of vectors.
 #[test]
 fn enu_and_ned_have_expected_axes_and_point_vector_semantics() {
     let mut ctx = context();
@@ -157,6 +164,7 @@ fn enu_and_ned_have_expected_axes_and_point_vector_semantics() {
     }
 }
 
+/// Verify that the chosen meridian determines the horizontal axes of a polar local frame.
 #[test]
 fn pole_meridian_is_retained_and_controls_the_basis() {
     let mut ctx = context();
@@ -192,6 +200,7 @@ fn pole_meridian_is_retained_and_controls_the_basis() {
     );
 }
 
+/// Reject mismatched anchors, reference names and coordinate epochs during local conversion.
 #[test]
 fn distinct_anchors_frames_and_epochs_are_rejected() {
     let mut ctx = context();
@@ -229,6 +238,7 @@ fn distinct_anchors_frames_and_epochs_are_rejected() {
     ));
 }
 
+/// Compare independently represented epochs by value and retain the compatibility decision.
 #[test]
 fn coordinate_epochs_compare_as_values_and_the_decision_is_retained() {
     let mut ctx = context();
@@ -278,6 +288,7 @@ fn coordinate_epochs_compare_as_values_and_the_decision_is_retained() {
     }
 }
 
+/// Compare ECEF and topocentric coordinates against the rounding intervals of published GRS80 fixtures.
 #[test]
 fn published_proj_grs80_cartesian_and_topocentric_fixtures() {
     // Primary fixtures and their printed precision:

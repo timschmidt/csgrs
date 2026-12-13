@@ -53675,7 +53675,68 @@ contextual read. The current GMP source review is recorded above. A path
 locator alone supplies no whole-file or current semantic review credit.
 The inventory now lists 995 tracked Rust files without an explicit reference.
 
+## Hyperspatial longitude reuse and geodesy fixtures (12 December 2026)
+
+On `364dffb7d`, extracting a typed longitude from a Mercator inverse and using
+it to build a fresh geodetic position lost the original qualified survey input.
+Extracting one from an approximate closest-point ECEF inverse or from UTM
+selection parameters let a new strict Mercator chart report exact certainty.
+All three acceptance tests failed before the repair (P9, P19). The owning
+type now carries the producing receipt independently of its optional transverse
+chart relation. Spherical and ellipsoidal Mercator inverses, ECEF inverses,
+selected transverse pole meridians and UTM selection parameters attach their
+existing receipts. Reusing the transverse range still requires a matching
+chart and admissible certainty. The tests reuse the longitude with fresh
+inputs and assert its angle, source ancestry or inherited approximation as
+applicable. The arithmetic and predicate order are unchanged.
+
+Reviewed the authored test cases, helpers and module declarations in
+`crates/hyperspatial/tests/common/mod.rs`,
+`crates/hyperspatial/tests/adversarial.rs`,
+`crates/hyperspatial/tests/inverse.rs`,
+`crates/hyperspatial/tests/utm.rs`,
+`crates/hyperspatial/tests/geodesy.rs`,
+`crates/hyperspatial/tests/oracles.rs`,
+`crates/hyperspatial/tests/projection_oracles.rs`,
+`crates/hyperspatial/tests/representations.rs` and
+`crates/hyperspatial/tests/parameter_encodings_representations.rs`.
+The oracle grids now require the pinned map_3d high-orbit discrepancies and
+proj4rs transverse northing errors to be finite. The pinned grids passed the
+stronger assertions. They retain the original cases and numerical bounds.
+
+Reviewed the workflows in `crates/hyperspatial/dev/normal_offset.rs` and
+`crates/hyperspatial/dev/parameter_encodings.rs`, their byte input adapters in
+`crates/hyperspatial/fuzz/fuzz_targets/normal_offset.rs` and
+`crates/hyperspatial/fuzz/fuzz_targets/parameter_encodings.rs`, the inverse
+benchmark in `crates/hyperspatial/benches/inverse.rs` and the dispatcher in
+`crates/hyperspatial/examples/e1_probe.rs`. The probe accepted
+`+10000000000` and emitted a completed observation for a key that the corpus
+reader could not decode. Its registered test now checks the six-pair ASCII
+hexadecimal grammar, including mixed case, signs in different positions,
+separators, non-ASCII input and wrong widths. Executable replay rejected the
+original invalid key and completed both reviewed workflows with a valid key.
+
+On the native host, the focused optimized library and integration targets
+passed 72 tests in each of the default and all-feature configurations, with
+eight doctests each. The two representation targets passed four additional
+all-feature cases, and the two example harnesses passed five tests. The
+inverse benchmark completed its smoke run. Each reviewed fuzz target
+completed 32 seeded instrumented runs. Private HTML and hidden/private
+Rustdoc JSON built in both library configurations with warnings and link
+errors denied. In the six affected library sources, each JSON inventory
+attached prose to 174 of 219 named items. The other 45 were derived trait
+members. Source review and expanded test registration cover test bodies
+omitted from ordinary Rustdoc JSON. Across the eight reviewed integration
+targets the harness expansions registered 40 tests. The all-feature,
+all-target Hyperspatial Clippy check passed with warnings denied, as did
+workspace and standalone fuzz formatting and the 18 audit-tool tests.
+The scope inventory found 980 tracked Rust files without a ledger reference,
+down from 995. A path reference alone does not establish complete review.
+
 ## Next work
+
+Check the certainty reported by the Hyperspatial local-frame preparation and
+inverse-isometric benchmarks against the receipts consumed by their timed workflows.
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.

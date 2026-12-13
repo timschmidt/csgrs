@@ -1,10 +1,13 @@
+//! Analytic closest-normal fixtures for spheres, oblate and prolate spheroids.
+
+/// Exact fixture constructors and strict scalar assertions.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use std::sync::Arc;
 
-// Certified test enclosure, not the operation's equality/branch policy.
+/// Require a strict absolute error below 10⁻⁴⁰ on both sides of an independent reference.
 fn enclosed(actual: &Real, expected: &Real) {
     let bound = r("0.0000000000000000000000000000000000000001");
     for (left, right) in [
@@ -19,6 +22,7 @@ fn enclosed(actual: &Real, expected: &Real) {
     }
 }
 
+/// Rebuild the geodetic input to evaluate the forward equations without the closest-point identity shortcut.
 fn independent_forward(result: &GeodeticPosition, ctx: &mut Context) -> EcefPosition {
     // Explicit geodetic ingress forces evaluation of the forward equations;
     // it has no retained inverse-source identity to reuse.
@@ -36,15 +40,18 @@ fn independent_forward(result: &GeodeticPosition, ctx: &mut Context) -> EcefPosi
     .unwrap()
 }
 
+/// Validate two integer semiaxes in metres and share their surface across fixtures.
 fn surface(a: i32, b: i32, ctx: &mut Context) -> Arc<Ellipsoid> {
     Arc::new(Ellipsoid::from_axes(Length::metres(a.into()), Length::metres(b.into()), ctx).unwrap())
 }
 
+/// Import a metre-valued ECEF point with the shared static frame and exact-model input.
 fn cartesian(x: Real, y: Real, z: Real, ctx: &mut Context) -> EcefPosition {
     EcefPosition::new(Point3::new(x, y, z), reference(), input(), ctx).unwrap()
 }
 
 #[test]
+/// Check equator and both poles on three shapes, including the meridian convention consumed by the local basis.
 fn closest_inverse_has_exact_axes_and_explicit_pole_meridian() {
     let mut ctx = context();
     for (a, b) in [(5, 3), (3, 5), (4, 4)] {
@@ -102,6 +109,7 @@ fn closest_inverse_has_exact_axes_and_explicit_pole_meridian() {
 }
 
 #[test]
+/// Separate nonunique centres and medial interiors from the unique feet at the cusp endpoints.
 fn centre_and_medial_axis_ambiguities_are_distinct_from_unique_cusps() {
     let mut ctx = context();
     for (a, b) in [(5, 3), (3, 5), (4, 4)] {
@@ -157,6 +165,7 @@ fn centre_and_medial_axis_ambiguities_are_distinct_from_unique_cusps() {
 }
 
 #[test]
+/// Verify radial angles and negative height at (2,3,6) on a sphere of radius ten and evaluate the forward map independently.
 fn spherical_inverse_uses_the_radial_normal_at_negative_height() {
     let mut ctx = context();
     let sphere = surface(10, 10, &mut ctx);
@@ -187,6 +196,7 @@ fn spherical_inverse_uses_the_radial_normal_at_negative_height() {
 }
 
 #[test]
+/// Compare signed offsets from known ellipse feet against analytic normals and both hemispheres.
 fn analytical_normal_offsets_select_the_same_surface_foot_inside_and_outside() {
     // Ellipse feet (4,9/5) on (a,b)=(5,3), and (12/5,3) on (3,5).
     // Their outward unit normals are (4,5)/sqrt(41) and (20,9)/sqrt(481).
@@ -260,6 +270,7 @@ fn analytical_normal_offsets_select_the_same_surface_foot_inside_and_outside() {
 }
 
 #[test]
+/// Check paired oblate/prolate interior solutions and require a retained negative cubic discriminant.
 fn deep_unique_interior_uses_the_real_trigonometric_cubic_branch() {
     let mut ctx = context();
     let sqrt10 = Real::from(10).sqrt().unwrap();
@@ -295,6 +306,7 @@ fn deep_unique_interior_uses_the_real_trigonometric_cubic_branch() {
 }
 
 #[test]
+/// Place exact points 10⁻⁴⁰ inside and outside the oblate cusp and check their distinct outcomes.
 fn tiny_offsets_across_the_medial_boundary_are_never_merged() {
     let mut ctx = context();
     let ellipsoid = surface(5, 3, &mut ctx);
@@ -312,6 +324,7 @@ fn tiny_offsets_across_the_medial_boundary_are_never_merged() {
 }
 
 #[test]
+/// Check a super-binary64 equatorial offset and a large oblique displacement along a known normal.
 fn far_normal_offset_has_no_float_range_or_spherical_shortcut() {
     let mut ctx = context();
     let ellipsoid = surface(5, 3, &mut ctx);
@@ -341,6 +354,7 @@ fn far_normal_offset_has_no_float_range_or_spherical_shortcut() {
 }
 
 #[test]
+/// Exercise cancellation, resource refusal, retry and repeated certified Cartesian source replay.
 fn inverse_budget_cancellation_recovery_and_retained_source_compose() {
     use std::sync::atomic::Ordering;
     let mut ctx = context();
@@ -385,6 +399,7 @@ fn inverse_budget_cancellation_recovery_and_retained_source_compose() {
 }
 
 #[test]
+/// Force an unresolved shape comparison and trace its approximate decision through the longitude, latitude and evaluated forward result.
 fn approximate_inverse_branch_evidence_survives_latitude_and_forward_reuse() {
     let mut strict = context();
     let a = Real::one() + unresolved_zero();
@@ -405,6 +420,16 @@ fn approximate_inverse_branch_evidence_survives_latitude_and_forward_reuse() {
         result.latitude().receipt().certainty(),
         Certainty::Approximate
     );
+    let mut parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    parameters.central_meridian = result.longitude().clone();
+    let chart = SphericalMercator::new(
+        surface(1, 1, &mut strict),
+        reference(),
+        parameters,
+        &mut strict,
+    )
+    .unwrap();
+    assert_eq!(chart.receipt().certainty(), Certainty::Approximate);
     let forwarded = result.to_ecef(&mut strict).unwrap();
     assert_eq!(forwarded.receipt().certainty(), Certainty::Approximate);
     // Returning via the retained-source identity would have these exact fields.
@@ -413,6 +438,7 @@ fn approximate_inverse_branch_evidence_survives_latitude_and_forward_reuse() {
 }
 
 #[test]
+/// Require empty and singleton completion, centre ambiguity, and length or checkpoint refusal for whole batches.
 fn inverse_batches_publish_only_complete_results() {
     let mut ctx = context();
     let ellipsoid = surface(5, 3, &mut ctx);

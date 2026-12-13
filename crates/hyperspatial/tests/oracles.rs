@@ -1,10 +1,12 @@
 //! Pinned binary64 oracle comparisons at explicit development-only boundaries.
+/// Shared exact arithmetic assertions, reference frames and fixture constructors.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use std::sync::Arc;
 
+/// Identify the rounded map_3d inputs in the receipts of imported fixtures.
 fn qualification() -> InputProvenance {
     InputProvenance::new(
         "map_3d 0.1.7 represented binary64 fixture",
@@ -14,6 +16,7 @@ fn qualification() -> InputProvenance {
     )
 }
 
+/// Import three represented binary64 metre coordinates as a qualified ECEF point, propagating scalar errors.
 fn imported(x: f64, y: f64, z: f64, ctx: &mut Context) -> Result<EcefPosition> {
     EcefPosition::new(
         Point3::new(Real::try_from(x)?, Real::try_from(y)?, Real::try_from(z)?),
@@ -23,6 +26,7 @@ fn imported(x: f64, y: f64, z: f64, ctx: &mut Context) -> Result<EcefPosition> {
     )
 }
 
+/// Build a qualified geodetic fixture from finite binary64 radians and metres on the supplied ellipsoid.
 fn geodetic(
     lat: f64,
     lon: f64,
@@ -42,6 +46,7 @@ fn geodetic(
     .unwrap()
 }
 
+/// Require finite operands with absolute error at most the supplied bound.
 fn agrees(actual: f64, expected: f64, bound: f64) {
     assert!(actual.is_finite() && expected.is_finite());
     assert!(
@@ -51,6 +56,7 @@ fn agrees(actual: f64, expected: f64, bound: f64) {
     );
 }
 
+/// Exercise forward, inverse and local conversions on the represented WGS84 grid and certify the independently rebuilt ECEF residual.
 #[test]
 fn map3d_175_case_corpus_validates_native_workflows_and_records_oracle_limits() {
     // Primary API and algorithm reference:
@@ -102,6 +108,7 @@ fn map3d_175_case_corpus_validates_native_workflows_and_records_oracle_limits() 
                 if h == 1_000_000.0 && lat != 0.0 {
                     // Retain the known finite-correction oracle discrepancy.
                     // Native acceptance remains at the original strict bound.
+                    assert!(latitude.is_finite());
                     assert!((latitude - native_latitude).abs() > 5e-13);
                 } else {
                     agrees(native_latitude, latitude, 5e-13);
@@ -172,16 +179,19 @@ fn map3d_175_case_corpus_validates_native_workflows_and_records_oracle_limits() 
     }
 }
 
+/// Preserve the finite latitude discrepancy of the pinned inverse one million metres above WGS84.
 #[test]
 fn map3d_high_orbit_latitude_discrepancy_is_retained_as_an_oracle_regression() {
     let lat = 55.0_f64.to_radians();
     let (x, y, z) = map_3d::geodetic2ecef(lat, 0.0, 1_000_000.0, map_3d::Ellipsoid::WGS84);
     let (actual, _, _) = map_3d::ecef2geodetic(x, y, z, map_3d::Ellipsoid::WGS84);
+    assert!(actual.is_finite());
     assert!((actual - lat).abs() > 1e-9);
     // The full matrix above retains this same case with native 5e-13 radian
     // and certified 1e-25 metre forward-residual acceptance.
 }
 
+/// Reject nonfinite Cartesian components on every axis and distinguish the ambiguous native centre inverse.
 #[test]
 fn nonfinite_oracle_values_cannot_enter_native_coordinates() {
     let mut ctx = context();

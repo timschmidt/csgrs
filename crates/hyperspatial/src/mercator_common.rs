@@ -254,7 +254,7 @@ pub(crate) fn unproject<P: Mercator>(
     let receipt = latitude.receipt().clone();
     Ok(GeodeticPosition {
         latitude,
-        longitude: Longitude::unrolled(Angle::radians(longitude)),
+        longitude: Longitude::unrolled(Angle::radians(longitude)).with_receipt(receipt.clone()),
         height: Length::metres(source.coordinates.z.clone()),
         ellipsoid: definition.ellipsoid.clone(),
         reference: definition.reference.clone(),

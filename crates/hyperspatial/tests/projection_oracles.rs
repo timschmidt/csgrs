@@ -1,9 +1,13 @@
+//! Compare projection coordinates against pinned proj4rs grids with qualified binary64 input.
+
+/// Shared exact arithmetic assertions, reference frames and fixture constructors.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use proj4rs::{proj::Proj, transform::transform};
 
+/// Compare spherical Mercator coordinates and both inverses on the grid, including height and retained input evidence.
 #[test]
 fn pinned_proj4rs_spherical_mercator_agrees_on_a_qualified_grid() {
     let from = Proj::from_proj_string("+proj=longlat +a=6378137 +b=6378137").unwrap();
@@ -84,6 +88,7 @@ fn pinned_proj4rs_spherical_mercator_agrees_on_a_qualified_grid() {
     }
 }
 
+/// Check ellipsoidal Mercator forward errors, inverse angular bounds and provenance on the qualified grid.
 #[test]
 fn pinned_proj4rs_ellipsoidal_mercator_agrees_on_a_qualified_grid() {
     let from = Proj::from_proj_string("+proj=longlat +ellps=WGS84").unwrap();
@@ -165,6 +170,7 @@ fn pinned_proj4rs_ellipsoidal_mercator_agrees_on_a_qualified_grid() {
     }
 }
 
+/// Pin the two equatorial northing discrepancies and test both transverse inverses on independently validated coordinates.
 #[test]
 fn pinned_proj4rs_transverse_oracle_reports_its_equatorial_cancellation_failure() {
     let from = Proj::from_proj_string("+proj=longlat +a=6378137 +b=6378137").unwrap();
@@ -200,6 +206,10 @@ fn pinned_proj4rs_transverse_oracle_reports_its_equatorial_cancellation_failure(
             transform(&from, &to, &mut oracle).unwrap();
             let forward_error = (native.coordinates().y.to_f64_lossy().unwrap() - oracle.1).abs();
             assert!((native.coordinates().x.to_f64_lossy().unwrap() - oracle.0).abs() < 3e-7);
+            assert!(
+                forward_error.is_finite(),
+                "nonfinite transverse northing error"
+            );
             if forward_error >= 3e-7 {
                 // The independently known equator is exactly N=0. PROJ4RS's
                 // acos-based formula amplifies cancellation here. Preserve the

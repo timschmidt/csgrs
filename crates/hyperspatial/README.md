@@ -124,13 +124,14 @@ are singular. Inversion at a geographic pole requires `PoleMeridian::Use`.
 Finite eastings may be arbitrarily large: the inverse uses scaled exponential
 forms and retains a joint latitude/longitude relation for exact reprojection.
 Changing the latitude or central meridian invalidates reuse of that relation.
-Cloned longitudes retain qualification, exposed by `Longitude::receipt`, when
-used in new positions, projection parameters or explicit pole conventions.
+Longitudes from the ECEF and Mercator inverses carry their source qualification
+and numerical certainty in `Longitude::receipt`. Cloning the longitude into
+a new position, projection definition or pole convention preserves that history.
 
 `UtmSelection` classifies canonical angles in longitude [-180°,180°), latitude
 [-80°,84°), including Norway/Svalbard exceptions. It retains the original
-position and decisions; `parameters` retains this evidence in the conventional
-scale and false origins. Selection does not perform ellipsoidal UTM projection.
+position and decisions. Its parameter set and the central meridian taken from
+that set both carry the selection receipt. Selection does not perform ellipsoidal UTM projection.
 
 ```rust
 use hyperspatial::*;
