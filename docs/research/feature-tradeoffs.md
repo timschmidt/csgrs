@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperspatial shared receipt inspection (12 December 2026)
+
+Retain the depth-first ancestry iterator and indexed debug representation.
+They preserve independent observations and repeated parent roles. On
+`159316841`, ten rounds of using the same receipt in both parent positions
+expanded a graph of 13 nodes into 4,095 visits. An absent-source lookup now
+visits 13 nodes. Formatting the full graph emits 1,495 bytes, down from
+568,220. A single observation formats to 167 bytes, down from 171.
+
+The native optimized probe constructed the graph before measurement and
+materialized and dropped the full diagnostic string on each call. The
+repository allocation-window counter measured peak requested live bytes.
+Time is the mean of 100 separate warmed calls with counting disabled.
+
+| Fixture and operation | Previous ns/call | Current ns/call | Previous peak bytes | Current peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| One observation, absent input | 4 | 14 | 0 | 0 |
+| Shared history, absent input | 17,199 | 1,076 | 0 | 416 |
+| One observation, full debug string | 743 | 814 | 256 | 372 |
+| Shared history, full debug string | 1,869,581 | 8,059 | 1,048,576 | 2,464 |
+
+These fixtures contain no local scalar decisions. Revisit allocation and
+formatting cost for wide histories and large decision payloads at release.
+On this native build, production evidence source grew by 71 lines. The
+all-feature development replay executable grew by 11,744 file bytes,
+4,776 GNU size text bytes and 774 statically disassembled instructions.
+No shipped image or dynamic instruction count was measured. Construction
+and scalar dispatch are outside the traversal and formatting measurements.
+
+
 ### Hypersdf native box, cylinder and capsule gradients (12 December 2026)
 
 Retain the four point rules and the shared box projection, face residuals

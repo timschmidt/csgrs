@@ -1,8 +1,13 @@
+//! Representation and composition fixtures for real Jacobi functions.
+
+/// Shared equation, certainty and spatial composition checks.
 #[path = "../dev/jacobi.rs"]
 mod jacobi;
+/// Positive scalar representatives selected by the first two input bytes.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Exercise every first-family recipe in four parameter and period regimes and both flag settings.
 #[test]
 fn jacobi_crosses_all_families_regimes_and_warm_states() {
     for family in 0..22 {
@@ -15,6 +20,7 @@ fn jacobi_crosses_all_families_regimes_and_warm_states() {
     }
 }
 
+/// Compose the real Jacobi norm and dn into geodesy for every ordered recipe pair.
 #[test]
 fn all_scalar_pairs_produce_consumable_jacobi_values() {
     for first in 0..22 {

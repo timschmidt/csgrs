@@ -4,11 +4,12 @@ use hyperlattice::Complex;
 use hyperspatial::*;
 use std::sync::Arc;
 
-fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
-    receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
-}
-
-/// Two scalar families, near-cut scale/bank, argument regime and display warming.
+/// Check certified component enclosures for small, reciprocal, axial or near-cut
+/// arguments. Use the squared real component to set an ellipsoid axis and the
+/// imaginary component as height. Check the exact equatorial coordinate, local
+/// origin, return coordinate and inherited observation at every step.
+/// Return charged steps, receipt depth and both scalar labels. Scalar and
+/// spatial errors propagate. Failed fixture assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -99,7 +100,11 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     );
     for receipt in [ecef.receipt(), local.receipt(), restored.receipt()] {
         assert_ne!(receipt.certainty(), Certainty::Approximate);
-        assert!(has_input(receipt, &provenance));
+        assert!(
+            receipt
+                .ancestry()
+                .any(|node| node.input() == Some(&provenance))
+        );
     }
     Ok((
         context.steps_used(),

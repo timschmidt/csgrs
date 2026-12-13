@@ -484,14 +484,11 @@ fn inherited_approximate_epoch_and_input_qualification_survive_inverse_and_local
     let reprojection = projection.project(&inverse, &mut strict).unwrap();
     for receipt in [local.receipt(), reprojection.receipt()] {
         assert_eq!(receipt.certainty(), Certainty::Approximate);
-        let mut pending = vec![receipt];
-        let mut found = false;
-        while let Some(node) = pending.pop() {
-            found |= node.input().is_some_and(|p| {
+        let found = receipt.ancestry().any(|node| {
+            node.input().is_some_and(|p| {
                 p.source() == "qualified station" && p.accuracy() == &InputAccuracy::Unspecified
-            });
-            pending.extend(node.parents());
-        }
+            })
+        });
         assert!(found);
     }
 }

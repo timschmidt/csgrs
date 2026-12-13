@@ -4,11 +4,12 @@ use hyperlattice::Complex;
 use hyperspatial::*;
 use std::sync::Arc;
 
-fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
-    receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
-}
-
-/// Two scalar families, period count/parity, parameter regime and display warming.
+/// Recover the real argument from epsilon through inverse E and forward F.
+/// Enclose the complex epsilon components and use them to set an ellipsoid
+/// axis and height. Verify the ECEF coordinate, local origin, return coordinate
+/// and inherited input across the selected ENU or NED frame.
+/// Return charged steps, receipt depth and both scalar labels. Scalar and
+/// spatial errors propagate. Failed fixture assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -104,7 +105,11 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     );
     for receipt in [ecef.receipt(), local.receipt(), restored.receipt()] {
         assert_ne!(receipt.certainty(), Certainty::Approximate);
-        assert!(has_input(receipt, &provenance));
+        assert!(
+            receipt
+                .ancestry()
+                .any(|node| node.input() == Some(&provenance))
+        );
     }
     Ok((
         context.steps_used(),

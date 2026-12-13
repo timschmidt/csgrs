@@ -1,8 +1,13 @@
+//! Representation and composition fixtures for complex Jacobi functions.
+
+/// Shared equation, certainty and spatial composition checks.
 #[path = "../dev/complex_jacobi.rs"]
 mod complex_jacobi;
+/// Positive scalar representatives selected by the first two input bytes.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Exercise four parameter regimes with both original and negated, display-warmed arguments.
 #[test]
 fn complex_jacobi_crosses_all_families_regimes_and_warm_states() {
     for family in 0..22 {
@@ -16,6 +21,7 @@ fn complex_jacobi_crosses_all_families_regimes_and_warm_states() {
     }
 }
 
+/// Use every ordered scalar pair at a positive parameter and verify its complex norm in ECEF.
 #[test]
 fn all_scalar_pairs_produce_consumable_complex_jacobi_values() {
     for first in 0..22 {
@@ -26,6 +32,7 @@ fn all_scalar_pairs_produce_consumable_complex_jacobi_values() {
     }
 }
 
+/// Use every ordered scalar pair at a negative parameter and verify the same complex identities.
 #[test]
 fn all_scalar_pairs_produce_consumable_negative_parameter_values() {
     for first in 0..22 {
@@ -36,11 +43,13 @@ fn all_scalar_pairs_produce_consumable_negative_parameter_values() {
     }
 }
 
+/// Replay the product-of-constants and sine-of-pi recipe pair at a positive parameter.
 #[test]
 fn const_product_sinpi_pair_remains_consumable() {
     complex_jacobi::exercise([7, 19, 2, 2, 0, 0]).unwrap();
 }
 
+/// Keep the original slow sanitizer inputs and the case with unused period bytes cleared.
 #[test]
 fn sanitizer_timeout_and_slow_unit_remain_consumable() {
     for data in [
@@ -52,6 +61,7 @@ fn sanitizer_timeout_and_slow_unit_remain_consumable() {
     }
 }
 
+/// Replay the directed negative-parameter input and its reduced scalar selectors.
 #[test]
 fn directed_negative_quadratic_parameter_remains_consumable() {
     for data in [[0, 120, 113, 108, 1, 0], [0, 10, 0, 0, 1, 0]] {

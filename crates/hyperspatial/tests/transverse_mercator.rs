@@ -1,9 +1,13 @@
+//! Exercise the spherical transverse chart, its boundary decisions and the reuse of inverse evidence.
+
+/// Strict fixture constructors and comparison assertions.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use std::cmp::Ordering;
 
+/// Require a strict absolute residual below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -16,8 +20,9 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
+/// Check the Cartesian triple at normalized easting ln(2) and northing π/4, then rebuild both angles for a fresh projection.
 #[test]
-fn logarithmic_easting_and_quarter_turn_northing_have_independent_spherical_coordinates() {
+fn logarithmic_easting_and_pi_over_four_northing_have_independent_spherical_coordinates() {
     let mut ctx = context();
     let projection = SphericalTransverseMercator::new(
         Length::metres(5.into()),
@@ -72,6 +77,7 @@ fn logarithmic_easting_and_quarter_turn_northing_have_independent_spherical_coor
     close(&replay.coordinates().y, &raw.coordinates().y);
 }
 
+/// Prepare the Greenwich unit sphere chart that rejects longitudes outside its range.
 fn chart(ctx: &mut Context) -> SphericalTransverseMercator {
     SphericalTransverseMercator::new(
         Length::metres(1.into()),
@@ -82,6 +88,7 @@ fn chart(ctx: &mut Context) -> SphericalTransverseMercator {
     .unwrap()
 }
 
+/// Require explicit inverse meridians at the poles and distinguish singular equatorial edges from finite off-equator edge points.
 #[test]
 fn poles_have_explicit_meridians_and_equatorial_chart_edges_are_singular() {
     let mut ctx = context();
@@ -188,6 +195,7 @@ fn poles_have_explicit_meridians_and_equatorial_chart_edges_are_singular() {
     }
 }
 
+/// Check shifts, scale, longitude turns, angular domains and rejection of a nonspherical source.
 #[test]
 fn false_origins_longitude_policy_and_non_spherical_sources_are_explicit() {
     let mut ctx = context();
@@ -283,15 +291,16 @@ fn false_origins_longitude_policy_and_non_spherical_sources_are_explicit() {
     ));
 }
 
+/// Retain the joint inverse through changed scale and origin and check the signed ECEF limit for extreme eastings.
 #[test]
 fn huge_eastings_keep_the_joint_inverse_relation_across_clones_and_changed_origins() {
     let mut ctx = context();
     let projection = chart(&mut ctx);
-    for easting in [
-        r("1e320"),
-        r("-1e320"),
-        r("1e320") + Real::pi(),
-        r("-1e320") * Real::e(),
+    for (easting, sign) in [
+        (r("1e320"), 1),
+        (r("-1e320"), -1),
+        (r("1e320") + Real::pi(), 1),
+        (r("-1e320") * Real::e(), -1),
     ] {
         for xi in [
             Real::zero(),
@@ -309,11 +318,7 @@ fn huge_eastings_keep_the_joint_inverse_relation_across_clones_and_changed_origi
                 .unproject(&point, PoleMeridian::Reject, &mut ctx)
                 .unwrap();
             close(inverse.latitude().angle().as_radians(), &Real::zero());
-            let expected_lon = if easting < Real::zero() {
-                -(Real::pi() / Real::from(2)).unwrap()
-            } else {
-                (Real::pi() / Real::from(2)).unwrap()
-            };
+            let expected_lon = Real::from(sign) * (Real::pi() / Real::from(2)).unwrap();
             close(inverse.longitude().angle().as_radians(), &expected_lon);
             let cloned = GeodeticPosition::new(
                 inverse.latitude().clone(),
@@ -346,14 +351,12 @@ fn huge_eastings_keep_the_joint_inverse_relation_across_clones_and_changed_origi
             let ecef = cloned.to_ecef(&mut ctx).unwrap();
             close(&ecef.coordinates().x, &Real::zero());
             close(&ecef.coordinates().z, &Real::zero());
-            close(
-                &ecef.coordinates().y,
-                &Real::from(if easting < Real::zero() { 1 } else { -1 }),
-            );
+            close(&ecef.coordinates().y, &Real::from(-sign));
         }
     }
 }
 
+/// Reproject a source lying 10⁻¹⁵⁰ radians inside the pole boundary using its certified forward relation.
 #[test]
 fn retained_forward_proof_avoids_reproving_a_northing_arbitrarily_close_to_a_pole() {
     let mut ctx = context();
@@ -388,6 +391,7 @@ fn retained_forward_proof_avoids_reproving_a_northing_arbitrarily_close_to_a_pol
     equal(&replay.coordinates().y, &point.coordinates().y);
 }
 
+/// Check typed chart and reference failures, batch limits, cancellation recovery and repeated inverse/forward use.
 #[test]
 fn domain_mismatch_batches_cancellation_and_unknown_boundaries_remain_typed() {
     let mut ctx = context();
@@ -519,6 +523,7 @@ fn domain_mismatch_batches_cancellation_and_unknown_boundaries_remain_typed() {
     assert_ne!(point.receipt().certainty(), Certainty::Approximate);
 }
 
+/// Carry a qualified meridian through new positions, three chart definitions and both ECEF and transverse pole selection.
 #[test]
 fn longitude_qualification_survives_new_positions_projection_parameters_and_pole_conventions() {
     let mut strict = context();
@@ -622,18 +627,16 @@ fn longitude_qualification_survives_new_positions_projection_parameters_and_pole
         chart_pole.receipt(),
     ] {
         assert_eq!(receipt.certainty(), Certainty::Approximate);
-        let mut pending = vec![receipt];
-        let mut found = false;
-        while let Some(node) = pending.pop() {
-            found |= node.input().is_some_and(|p| {
+        let found = receipt.ancestry().any(|node| {
+            node.input().is_some_and(|p| {
                 p.source() == "qualified station" && p.accuracy() == &InputAccuracy::Unspecified
-            });
-            pending.extend(node.parents());
-        }
+            })
+        });
         assert!(found, "discarded longitude input qualification");
     }
 }
 
+/// Recompute the projection after changing latitude and reject a changed meridian that places the source outside the chart.
 #[test]
 fn changed_latitude_or_central_meridian_cannot_reuse_an_unrelated_inverse_relation() {
     let mut ctx = context();
@@ -686,6 +689,7 @@ fn changed_latitude_or_central_meridian_cannot_reuse_an_unrelated_inverse_relati
     ));
 }
 
+/// Check independent Cartesian equations near zero and both formula switches, and exact edge replay at tiny eastings.
 #[test]
 fn inverse_switch_and_tiny_eastings_preserve_fresh_cartesian_identities() {
     let mut ctx = context();
@@ -736,6 +740,7 @@ fn inverse_switch_and_tiny_eastings_preserve_fresh_cartesian_identities() {
     }
 }
 
+/// Keep an approximate strip-boundary decision qualified and require strict inversion to resolve the boundary independently.
 #[test]
 fn approximate_strip_equality_cannot_become_a_strict_endpoint_certificate() {
     let mut strict = context();
@@ -767,6 +772,7 @@ fn approximate_strip_equality_cannot_become_a_strict_endpoint_certificate() {
     );
 }
 
+/// At an undecidable comparison with ±1, use the overlapping inverse formulas and verify the Cartesian coordinates.
 #[test]
 fn unresolved_internal_switch_uses_an_overlapping_certified_formula_domain() {
     let mut ctx = context();

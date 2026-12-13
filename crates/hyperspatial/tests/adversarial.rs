@@ -97,12 +97,10 @@ fn extracted_inverse_longitudes_retain_their_source() {
         .unwrap()
         .to_ecef(&mut ctx)
         .unwrap();
-        let mut pending = vec![fresh.receipt()];
-        let mut found = false;
-        while let Some(node) = pending.pop() {
-            found |= node.input() == Some(&source);
-            pending.extend(node.parents());
-        }
+        let found = fresh
+            .receipt()
+            .ancestry()
+            .any(|node| node.input() == Some(&source));
         assert!(
             found,
             "lost the source of {}",
@@ -141,15 +139,14 @@ fn approximate_domain_evidence_is_sticky_through_strict_transformations() {
     let local = frame.to_local_position(&ecef, &mut strict).unwrap();
     let returned = frame.to_ecef_position(&local, &mut strict).unwrap();
     assert_eq!(returned.receipt().certainty(), Certainty::Approximate);
-    let mut ancestry = vec![returned.receipt()];
-    let mut found = false;
-    while let Some(receipt) = ancestry.pop() {
-        if let Some(input) = receipt.input() {
-            found |= input.source() == "uncertain observation"
-                && input.accuracy() == &InputAccuracy::Unspecified;
-        }
-        ancestry.extend(receipt.parents());
-    }
+    let found = returned
+        .receipt()
+        .ancestry()
+        .filter_map(Receipt::input)
+        .any(|input| {
+            input.source() == "uncertain observation"
+                && input.accuracy() == &InputAccuracy::Unspecified
+        });
     assert!(found);
 }
 
@@ -309,9 +306,7 @@ proptest! {
         equal(&local.coordinates().x, &Real::zero());
         equal(&local.coordinates().y, &Real::zero());
         equal(&local.coordinates().z, &Real::zero());
-        let mut operations = BTreeSet::new();
-        let mut receipts = vec![local.receipt()];
-        while let Some(receipt) = receipts.pop() { operations.insert(receipt.operation()); receipts.extend(receipt.parents()); }
+        let operations: BTreeSet<_> = local.receipt().ancestry().map(Receipt::operation).collect();
         prop_assert!(operations.contains("ellipsoid definition"));
         prop_assert!(operations.contains("latitude domain"));
     }

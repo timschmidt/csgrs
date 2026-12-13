@@ -53803,10 +53803,72 @@ checks and 18 audit-tool tests passed. The repository inventory now has 962
 tracked Rust files without a ledger reference, down from 980. A reference
 does not establish whole-file semantic or configuration coverage.
 
+## Hyperspatial shared receipt inspection and remaining Rust sources (12 December 2026)
+
+Reviewed `crates/hyperspatial/src/evidence.rs` and the public, private and
+test contracts for receipt identity, parent roles and independent input
+qualifications. On `159316841` a missing-input search on 13 nodes visited
+4,095 nodes and derived debug formatting repeated two observations 2,048
+times. The P5/P9/P19/P35 regressions require 13 distinct visits, both
+independently authored observations, first-parent depth-first order and both
+links to a repeated parent in the diagnostic. The immutable nodes retain all
+edges. Allocation identity is used solely to avoid revisiting the same record.
+A public local-frame doctest exercises a shared original observation through
+both the ECEF position and the anchor. The feature ledger records the
+materialized-output and memory tradeoffs.
+
+Reviewed the six mathematical workflows, their six representation targets and
+the six standalone fuzz adapters. The latter read the first six bytes of each
+sufficiently long input. The directed inverse/elliptic and Jacobi fixtures
+select scalar recipes, regimes and optional warming, check the stated
+enclosures or exact identities, and consume the results through geodesy.
+The tests retain the original slow and reduced complex Jacobi inputs. Receipt
+searches now inspect inputs on internal nodes and leaves once each.
+
+| Workflow | Representation tests | Fuzz target |
+| --- | --- | --- |
+| `crates/hyperspatial/dev/complex_atanh.rs` | `crates/hyperspatial/tests/complex_atanh_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/complex_atanh.rs` |
+| `crates/hyperspatial/dev/complex_jacobi.rs` | `crates/hyperspatial/tests/complex_jacobi_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/complex_jacobi.rs` |
+| `crates/hyperspatial/dev/elliptic.rs` | `crates/hyperspatial/tests/elliptic_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/elliptic.rs` |
+| `crates/hyperspatial/dev/inverse_legendre.rs` | `crates/hyperspatial/tests/inverse_legendre_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/inverse_legendre.rs` |
+| `crates/hyperspatial/dev/jacobi.rs` | `crates/hyperspatial/tests/jacobi_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/jacobi.rs` |
+| `crates/hyperspatial/dev/jacobi_epsilon.rs` | `crates/hyperspatial/tests/jacobi_epsilon_representations.rs` | `crates/hyperspatial/fuzz/fuzz_targets/jacobi_epsilon.rs` |
+
+Reviewed `crates/hyperspatial/tests/dispatch.rs`,
+`crates/hyperspatial/tests/ellipsoidal_mercator.rs` and
+`crates/hyperspatial/tests/transverse_mercator.rs` in full, including exact
+case expectations, independent reconstruction, typed refusals, cancellation
+and policy transitions where applicable. The transverse Cartesian fixture uses
+π/4 normalized northing. Its name now gives the angle directly. The extreme
+easting expectations use signs supplied with the four fixture inputs. Rechecked
+ancestry consumers in the previously reviewed Mercator, inverse, adversarial
+and parameter-encoding targets.
+
+Private library HTML and JSON built on the native host with default and all
+features. The evidence module had attached documentation on 40 of 51 named
+items in each configuration. The other 11 were compiler-derived trait members.
+Using the Cargo targets' compiler arguments, private HTML and hidden/private
+JSON built for 12 integration and seven fuzz targets. All 122 selected named
+source item occurrences had prose. Expanded source registered 66 integration
+tests across those targets and all seven fuzz entry points. The full crate has
+71 tracked Rust files with ledger references. Across the repository 941 tracked
+Rust files still lack a reference. A reference alone does not establish
+whole-repository or cross-platform coverage.
+
+The optimized all-feature Hyperspatial library, integration and example
+suite passed 108 tests. Default and all-feature builds each passed eight
+doctests. Rust 1.95.0 passed 31 focused tests and built the private library
+docs. Both dispatch tests passed with the expected cache settings in all
+four scalar storage configurations. Seven fixed-input fuzz executables
+replayed the short, exact-width and longer seeds. Seven native probe
+observations matched the baseline in every field except elapsed time,
+including the complete dispatch rows. Package and standalone fuzz Clippy,
+both format checks and the 18 audit-tool tests passed.
+
 ## Next work
 
-Review shared ancestry searches in the Hyperspatial elliptic and complex-function
-fixtures, including the work needed when several parents reach the same receipt.
+Follow diagnostic formatting through higher-level geometric source records that
+can retain both an operation result and its original source.
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.

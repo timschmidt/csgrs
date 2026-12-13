@@ -1,8 +1,13 @@
+//! Representation and composition fixtures for Carlson and Legendre elliptic integrals.
+
+/// Shared equation, certainty and spatial composition checks.
 #[path = "../dev/elliptic.rs"]
 mod elliptic;
+/// Positive scalar representatives selected by the first two input bytes.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Exercise the four Carlson and Legendre regimes with and without requesting a display approximation.
 #[test]
 fn every_scalar_family_crosses_four_elliptic_regimes_cold_and_warm() {
     for family in 0..22 {
@@ -15,6 +20,7 @@ fn every_scalar_family_crosses_four_elliptic_regimes_cold_and_warm() {
     }
 }
 
+/// Compose both integral families into equatorial geodesy for every ordered recipe pair.
 #[test]
 fn all_484_scalar_pairs_compose_elliptic_outputs_into_geodesy() {
     for first in 0..22 {

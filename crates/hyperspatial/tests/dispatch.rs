@@ -1,13 +1,17 @@
+//! Check geodetic and local operations on the scalar certificate inventory and its cache configurations.
+
+/// Strict fixture constructors and comparison assertions.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use std::sync::Arc;
 
-// Reuse the scalar owner's finite inventory; this package is still unpublished.
+/// Positive scalar recipes shared with Hyperreal representation tests.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Check the serialized scalar class name, allowing both unit and payload-bearing certificate tags.
 fn assert_tag(value: &Real, expected: &str) {
     let serialized: serde_json::Value = serde_json::from_str(&value.to_json()).unwrap();
     let actual = match &serialized["class"] {
@@ -18,6 +22,7 @@ fn assert_tag(value: &Real, expected: &str) {
     assert_eq!(actual, expected);
 }
 
+/// Require a strict absolute residual below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     let bound = r("0.000000000000000000000000000001");
     assert_eq!(
@@ -27,6 +32,7 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
+/// Use each original and JSON-reloaded recipe as height, check ECEF and NED round trips and inspect the configured primitive caches.
 #[test]
 fn all_22_certificate_recipes_cross_fresh_and_warmed_height_workflows() {
     let cases = scalar_cases::optimized_certificate_representatives();
@@ -98,6 +104,7 @@ fn all_22_certificate_recipes_cross_fresh_and_warmed_height_workflows() {
     }
 }
 
+/// Independently construct the 45° surface foot and its normal displacement for every ordered pair and recover latitude, height and local origin.
 #[test]
 fn all_484_ordered_certificate_pairs_define_native_normal_offset_inverses() {
     let cases = scalar_cases::optimized_certificate_representatives();

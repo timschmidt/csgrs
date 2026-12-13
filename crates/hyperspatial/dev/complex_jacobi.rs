@@ -4,6 +4,7 @@ use hyperlattice::Complex;
 use hyperspatial::*;
 use std::sync::Arc;
 
+/// Check that the real part reduces to the specified integer and the imaginary part reduces to zero.
 fn exact(value: &Complex, real: i32, data: [u8; 6], relation: &str) {
     assert_eq!(
         value.re.exact_rational_normal_form(),
@@ -17,11 +18,12 @@ fn exact(value: &Complex, real: i32, data: [u8; 6], relation: &str) {
     );
 }
 
-fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
-    receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
-}
-
-/// Two scalar families, period count/parity, parameter regime and display warming.
+/// Enclose the six components of sn, cn and dn and require three exact Jacobi
+/// identities. Use the unit norm to construct an equatorial ECEF point and
+/// verify its x coordinate and inherited input. The bytes select scalar
+/// families, parameter regime, period, sign and optional display warming.
+/// Return charged steps, receipt depth and both scalar labels. Scalar and
+/// spatial errors propagate. Failed fixture assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -97,7 +99,12 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
         "ECEF composition, case {data:?}"
     );
     assert_ne!(point.receipt().certainty(), Certainty::Approximate);
-    assert!(has_input(point.receipt(), &provenance));
+    assert!(
+        point
+            .receipt()
+            .ancestry()
+            .any(|node| node.input() == Some(&provenance))
+    );
     Ok((
         context.steps_used(),
         point.receipt().depth(),

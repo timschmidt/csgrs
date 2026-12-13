@@ -13,6 +13,9 @@ ellipsoidal Mercator projections, the spherical transverse chart, and UTM
 zone/hemisphere selection.
 Reference identity, coordinate epoch,
 source construction and predicate evidence survive supported compositions.
+`Receipt::ancestry()` visits each reachable evidence node once, including
+qualified inputs on intermediate nodes. `Receipt::parents()` exposes the
+ordered links from one operation to its immediate inputs.
 The package is unpublished; the development plan is still in progress.
 
 Native implementations will reuse `hyperreal`, `hyperlattice`, and `hyperlimit`.
@@ -43,6 +46,9 @@ let local = LocalFrame::new(&origin, LocalAxes::Enu, &mut context)?;
 let zero = local.to_local_position(&ecef, &mut context)?;
 assert_eq!(zero.coordinates().x, Real::zero());
 assert_eq!(zero.receipt().certainty(), Certainty::Exact);
+// The frame and the Cartesian point both lead back to the same observation.
+let observations = zero.receipt().ancestry().filter_map(Receipt::input);
+assert_eq!(observations.filter(|p| p.source() == "mathematical example").count(), 1);
 let inverse = ecef.to_geodetic_closest(
     origin.ellipsoid().clone(), PoleMeridian::Reject, &mut context,
 )?;

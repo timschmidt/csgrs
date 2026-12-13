@@ -1,8 +1,13 @@
+//! Representation and composition fixtures for inverse Legendre integrals.
+
+/// Shared equation, certainty and spatial composition checks.
 #[path = "../dev/inverse_legendre.rs"]
 mod inverse_legendre;
+/// Positive scalar representatives selected by the first two input bytes.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Select four parameter and period regimes for each first-family recipe in both flag settings.
 #[test]
 fn inverse_integrals_cross_all_families_regimes_and_warm_states() {
     for family in 0..22 {
@@ -16,6 +21,7 @@ fn inverse_integrals_cross_all_families_regimes_and_warm_states() {
     }
 }
 
+/// Build ellipsoid axes from both inverse amplitudes for every ordered recipe pair.
 #[test]
 fn all_scalar_pairs_produce_consumable_inverse_integrals() {
     for first in 0..22 {

@@ -1,9 +1,13 @@
+//! Exercise ellipsoidal Mercator geometry, chart domains and the evidence consumed by later operations.
+
+/// Strict fixture constructors and comparison assertions.
 mod common;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Require a strict absolute residual below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -16,6 +20,7 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
+/// Prepare a Greenwich chart with the fixture reference frame, supplied metre axes and longitude policy.
 fn projection(a: Real, b: Real, policy: LongitudePolicy, ctx: &mut Context) -> EllipsoidalMercator {
     let ellipsoid =
         Arc::new(Ellipsoid::from_axes(Length::metres(a), Length::metres(b), ctx).unwrap());
@@ -28,6 +33,7 @@ fn projection(a: Real, b: Real, policy: LongitudePolicy, ctx: &mut Context) -> E
     .unwrap()
 }
 
+/// Use independently derived northings for three shapes and both latitude signs, then check ECEF, ENU and fresh forward evaluation.
 #[test]
 fn independent_oblate_spherical_and_prolate_inverses_compose_with_ecef_and_local() {
     let mut ctx = context();
@@ -131,6 +137,7 @@ fn independent_oblate_spherical_and_prolate_inverses_compose_with_ecef_and_local
     }
 }
 
+/// Check each longitude policy at the half-open seam and after shifting the central meridian.
 #[test]
 fn seam_policies_and_exact_offsets_keep_their_distinct_meanings() {
     let mut ctx = context();
@@ -221,6 +228,7 @@ fn seam_policies_and_exact_offsets_keep_their_distinct_meanings() {
     );
 }
 
+/// Distinguish polar singularities, nonpositive scales and mismatched projection, reference and ellipsoid inputs.
 #[test]
 fn poles_scale_and_reference_mismatches_fail_without_fabricating_coordinates() {
     let mut ctx = context();
@@ -298,6 +306,7 @@ fn poles_scale_and_reference_mismatches_fail_without_fabricating_coordinates() {
     }
 }
 
+/// Track an approximate epoch decision and the original station through strict inverse, local and reprojection operations.
 #[test]
 fn inherited_approximate_epoch_and_input_qualification_survive_inverse_and_local_use() {
     let mut strict = context();
@@ -342,18 +351,16 @@ fn inherited_approximate_epoch_and_input_qualification_survive_inverse_and_local
     let reprojection = projection.project(&inverse, &mut strict).unwrap();
     for receipt in [local.receipt(), reprojection.receipt()] {
         assert_eq!(receipt.certainty(), Certainty::Approximate);
-        let mut pending = vec![receipt];
-        let mut found = false;
-        while let Some(node) = pending.pop() {
-            found |= node.input().is_some_and(|p| {
+        let found = receipt.ancestry().any(|node| {
+            node.input().is_some_and(|p| {
                 p.source() == "qualified station" && p.accuracy() == &InputAccuracy::Unspecified
-            });
-            pending.extend(node.parents());
-        }
+            })
+        });
         assert!(found);
     }
 }
 
+/// Check empty and mixed batches, the three orchestration limits, cancellation recovery and twelve coordinate-preserving round trips.
 #[test]
 fn batches_budgets_cancellation_and_repeated_composition_preserve_the_contract() {
     let mut ctx = context();
@@ -454,10 +461,12 @@ fn batches_budgets_cancellation_and_repeated_composition_preserve_the_contract()
     assert!(current.receipt().depth() > projected[0].receipt().depth());
 }
 
+/// Prepare the oblate Greenwich fixture with axes 1 and 0.6 metres.
 fn ellipsoid_projection(policy: LongitudePolicy, ctx: &mut Context) -> EllipsoidalMercator {
     projection(Real::one(), r("0.6"), policy, ctx)
 }
 
+/// Reuse the defining relation of very large and tiny northings after changing scale and origin, and verify the inherited observation.
 #[test]
 fn inverse_open_range_and_defining_relation_survive_huge_northings_and_cloned_latitudes() {
     let mut ctx = context();
@@ -518,14 +527,10 @@ fn inverse_open_range_and_defining_relation_survive_huge_northings_and_cloned_la
                 &(Real::from(7) + Real::from(3) * &psi),
             );
             assert_ne!(transformed.receipt().certainty(), Certainty::Approximate);
-            let mut pending = vec![transformed.receipt()];
-            let mut found = false;
-            while let Some(node) = pending.pop() {
-                found |= node
-                    .input()
-                    .is_some_and(|p| p.source() == "extreme northing");
-                pending.extend(node.parents());
-            }
+            let found = transformed.receipt().ancestry().any(|node| {
+                node.input()
+                    .is_some_and(|p| p.source() == "extreme northing")
+            });
             assert!(found);
             if b == Real::one() {
                 let spherical = SphericalMercator::new(
@@ -544,6 +549,7 @@ fn inverse_open_range_and_defining_relation_survive_huge_northings_and_cloned_la
     }
 }
 
+/// Rebuild positions on a new surface and check their independently derived spherical and prolate northings.
 #[test]
 fn retained_relation_is_only_reused_for_the_same_axis_ratio() {
     let mut ctx = context();
@@ -593,6 +599,7 @@ fn retained_relation_is_only_reused_for_the_same_axis_ratio() {
     );
 }
 
+/// Keep a strict undecided shape distinct from approximate preparation and preserve that qualification on reprojection.
 #[test]
 fn unprovable_shape_stays_unknown_and_approximate_preparation_stays_qualified() {
     let mut ctx = context();

@@ -3,11 +3,6 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::sync::Arc;
 
-/// Search this bounded workflow’s receipt and its parents for the full source description and accuracy.
-fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
-    receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
-}
-
 /// Parameter/meridian scalar families, near-boundary scale, time endpoint,
 /// chart regime and sign/local-axes/display flags. Replay the six scalars
 /// through JSON and check the three defining identities by exact normal form.
@@ -120,7 +115,11 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     );
     for receipt in [ecef.receipt(), local.receipt(), restored.receipt()] {
         assert_ne!(receipt.certainty(), Certainty::Approximate);
-        assert!(has_input(receipt, &provenance));
+        assert!(
+            receipt
+                .ancestry()
+                .any(|node| node.input() == Some(&provenance))
+        );
     }
     Ok((
         context.steps_used(),

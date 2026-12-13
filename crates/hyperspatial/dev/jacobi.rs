@@ -3,6 +3,7 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Require a strict proof of an absolute residual below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -15,11 +16,12 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
-fn has_input(receipt: &Receipt, expected: &InputProvenance) -> bool {
-    receipt.input() == Some(expected) || receipt.parents().iter().any(|p| has_input(p, expected))
-}
-
-/// Two scalar families, period count/parity, regime, sign and display warming.
+/// Check component enclosures, exact sn² + cn² and the amplitude and dn
+/// relations. Use dn and the unit norm to construct an equatorial ECEF point.
+/// Verify its x coordinate and retained observation. The bytes select scalar
+/// families, period, parameter regime, sign and optional display warming.
+/// Return charged steps, receipt depth and both scalar labels. Scalar and
+/// spatial errors propagate. Failed fixture assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -88,7 +90,12 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     let point = position.to_ecef(&mut context)?;
     close(&point.coordinates().x, &(a + Real::one()));
     assert_ne!(point.receipt().certainty(), Certainty::Approximate);
-    assert!(has_input(point.receipt(), &input));
+    assert!(
+        point
+            .receipt()
+            .ancestry()
+            .any(|node| node.input() == Some(&input))
+    );
     Ok((
         context.steps_used(),
         point.receipt().depth(),

@@ -1,8 +1,13 @@
+//! Representation and composition fixtures for principal complex atanh.
+
+/// Shared equation, certainty and spatial composition checks.
 #[path = "../dev/complex_atanh.rs"]
 mod complex_atanh;
+/// Positive scalar representatives selected by the first two input bytes.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Exercise every ordered pair of the 22 scalar recipes on small complex arguments.
 #[test]
 fn all_scalar_pairs_consume_atanh_components_in_geodesy() {
     for first in 0..22 {
@@ -13,6 +18,7 @@ fn all_scalar_pairs_consume_atanh_components_in_geodesy() {
     }
 }
 
+/// Exercise every ordered scalar pair on reciprocal complex arguments.
 #[test]
 fn all_reciprocal_pairs_consume_atanh_components() {
     for first in 0..22 {
@@ -23,6 +29,7 @@ fn all_reciprocal_pairs_consume_atanh_components() {
     }
 }
 
+/// Rotate the second recipe and exercise four argument regimes in both flag settings.
 #[test]
 fn atanh_crosses_all_families_regimes_and_warm_states() {
     for family in 0..22 {

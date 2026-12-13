@@ -292,15 +292,14 @@ fn deep_unique_interior_uses_the_real_trigonometric_cubic_branch() {
             &Real::from(nz).try_atan2(nr.into()).unwrap(),
         );
         enclosed(result.height().as_metres(), &height);
-        let mut receipts = vec![result.receipt()];
-        let mut negative_discriminant = false;
-        while let Some(receipt) = receipts.pop() {
-            negative_discriminant |= receipt.decisions().iter().any(|decision| {
+        let negative_discriminant = result
+            .receipt()
+            .ancestry()
+            .flat_map(Receipt::decisions)
+            .any(|decision| {
                 decision.claim() == "inverse cubic discriminant"
                     && decision.outcome().value() == Some(std::cmp::Ordering::Less)
             });
-            receipts.extend(receipt.parents());
-        }
         assert!(negative_discriminant);
     }
 }

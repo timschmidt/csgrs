@@ -3,6 +3,7 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Require a strict proof of an absolute residual below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -15,7 +16,13 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
-/// Families, scale sign, height, endpoint regime, and optional display warming.
+/// Check Carlson RF and RD homogeneity, symmetry and regime-specific identities,
+/// then first- and second-kind Legendre parity and period shifts. Use both
+/// pairs as ellipsoid axes, verify equatorial ECEF abscissas and return the
+/// greater receipt depth. The bytes select scalar inputs, scale, amplitude
+/// and optional display warming.
+/// Return charged steps, receipt depth and both scalar labels. Scalar and
+/// spatial errors propagate. Failed fixture assertions panic.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
