@@ -57976,6 +57976,30 @@ named items in the plane-contact module and all 57 emitted items in the two
 fixture builds. Their expanded harnesses registered six and fourteen tests.
 The ledger now mentions 2,706 of the 3,205 tracked Rust paths.
 
+## Stationary straight-sweep archive receiver (13 December 2026)
+
+Reviewed `crates/hyperbrep/tests/stationary_straight_sweeps.rs` and
+`crates/hyperbrep/tests/support/stationary_straight_sweeps.rs` in full,
+including the tessellation-only local checker and native-only child entry
+point. The P17/P19 witnesses cover monotone progress with isolated stationary
+parameters, rejected backtracking, changed pcurve interiors, a profile with a
+hole, width 2⁻⁸⁰, algebraic height and cuts followed by reunion. Tessellation
+checks edge incidence, Euler characteristic and oriented volume. The chordal
+fixture checks the authored parameter at one third.
+
+A scratch copy of the previous receiver invocation passed when its child
+filter matched zero tests. The shared replay helper now sends the archive on
+stdin, preserves external archive path input and requires confirmation from
+the child after native validation, cuboid comparison and a slab difference.
+The same unmatched-filter mutation fails with the missing fixture receipt.
+The normal native and WASI harnesses passed nine and eight all-feature tests
+respectively. Warning-denied standalone private Rustdoc covered all 19 emitted
+named items in the fixture build. The native expanded harness registered nine
+tests, including the fresh-process and tessellation cases. The native build
+without default features passed all eight applicable tests. The ledger now
+references 2,708 of 3,205 tracked Rust paths, with 497 unreferenced. Exact-path
+references include partial and historical reviews.
+
 ## Next work
 
 The degree-six selected ruling above still gives `UnrepresentablePoint` on a

@@ -1,16 +1,19 @@
 //! R21: exact straight images with isolated stationary path parameters.
 use hyperbrep::*;
 
+/// Form a fixture ratio from integers with a nonzero denominator.
 pub(super) fn q(a: i64, b: i64) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Return the counterclockwise corners of the unit profile in its xy chart.
 pub(super) fn square() -> Vec<Point2> {
     [(0, 0), (1, 0), (1, 1), (0, 1)]
         .map(|(x, y)| Point2::new(x.into(), y.into()))
         .to_vec()
 }
 
+/// Use the supplied Bernstein controls for the z coordinate of a unit-weight spatial path.
 fn vertical(levels: Vec<Real>) -> Curve3 {
     let weights = vec![Real::one(); levels.len()];
     Curve3::rational_bezier(
@@ -23,12 +26,14 @@ fn vertical(levels: Vec<Real>) -> Curve3 {
     .unwrap()
 }
 
+/// Sum exact areas over all faces recorded in the fixture model.
 fn surface_area(set: &BodySet) -> Real {
     set.model()
         .faces()
         .fold(Real::zero(), |sum, face| sum + face.area().unwrap())
 }
 
+/// Compare linear through quintic progress laws with an independent cuboid and check edge parameter transport.
 pub fn stationary_straight_images_construct_the_same_exact_prism() {
     for (index, levels) in [
         vec![0.into(), 1.into()],
@@ -182,10 +187,12 @@ pub fn stationary_straight_images_construct_the_same_exact_prism() {
     }
 }
 
+/// Return the vertical path with height 4(t−1/2)³+1/2 and zero speed at its midpoint.
 pub(super) fn shifted_cubic() -> Curve3 {
     vertical(vec![0.into(), 1.into(), 0.into(), 1.into()])
 }
 
+/// Cut the swept prism twice, reload the intermediate solids and recover the original sets by union.
 pub fn stationary_straight_images_continue_through_cuts_replay_and_reunion() {
     let swept =
         builder::sweep_curve(&square(), Vector3::x(), Vector3::y(), shifted_cubic()).unwrap();
@@ -245,6 +252,7 @@ pub fn stationary_straight_images_continue_through_cuts_replay_and_reunion() {
     );
 }
 
+/// Reject paths that reverse progress or leave the line through their ends.
 pub fn stationary_straight_images_reject_backtracking_and_lateral_stops() {
     for path in [
         vertical(vec![0.into(), 1.into(), q(1, 2)]),
@@ -274,6 +282,7 @@ pub fn stationary_straight_images_reject_backtracking_and_lateral_stops() {
     );
 }
 
+/// Raise the scalar Bernstein degree once while preserving the path polynomial and both endpoints.
 fn elevate(levels: &[Real]) -> Vec<Real> {
     let count = levels.len();
     let mut elevated = vec![levels[0].clone()];
@@ -289,6 +298,7 @@ fn elevate(levels: &[Real]) -> Vec<Real> {
     elevated
 }
 
+/// Classify an exact lattice of points against oblique sweeps under degree elevation, weighting and reversed traversal.
 pub fn stationary_straight_images_preserve_elevation_weights_oblique_frames_and_reversal() {
     let cubic = vec![0.into(), 1.into(), 0.into(), 1.into()];
     for (levels, weights) in [
@@ -376,6 +386,7 @@ pub fn stationary_straight_images_preserve_elevation_weights_oblique_frames_and_
     }
 }
 
+/// Check a holed section, a width of 2⁻⁸⁰ and a native replay with algebraic height.
 pub fn stationary_straight_images_keep_holes_and_tiny_material() {
     let outer = [(0, 0), (4, 0), (4, 4), (0, 4)]
         .map(|(x, y)| Point2::new(x.into(), y.into()))
@@ -482,6 +493,7 @@ pub fn stationary_straight_images_keep_holes_and_tiny_material() {
     );
 }
 
+/// Reject a replacement pcurve that keeps both endpoints but changes its interior image or traversal.
 pub fn stationary_plane_correspondence_rejects_changed_whole_image_and_backtracking() {
     let swept =
         builder::sweep_curve(&square(), Vector3::x(), Vector3::y(), shifted_cubic()).unwrap();
@@ -528,6 +540,7 @@ pub fn stationary_plane_correspondence_rejects_changed_whole_image_and_backtrack
     }
 }
 
+/// Check reflected prism geometry after reload and compare constructions made through the fixed-frame entry point.
 pub fn stationary_straight_images_continue_through_reflection_and_fixed_frame_entry() {
     let swept =
         builder::sweep_curve(&square(), Vector3::x(), Vector3::y(), shifted_cubic()).unwrap();
@@ -590,7 +603,9 @@ pub fn stationary_straight_images_continue_through_reflection_and_fixed_frame_en
 }
 
 #[cfg(feature = "tessellation")]
+/// Check closed triangle incidence, Euler characteristic, volume and authored chordal sampling on prism faces.
 pub fn stationary_straight_images_have_exact_planar_triangulations() {
+    /// Check vertex incidence, Euler characteristic and signed six-volume of the complete oriented triangle boundary.
     fn check(
         set: &BodySet,
         expected_six_volume: i64,
