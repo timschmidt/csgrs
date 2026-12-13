@@ -58540,6 +58540,39 @@ Verusdoc and matched the rendered prose for all 37 items against the source.
 The build retained the 874 previously recorded parentheses and empty-code-block
 warnings in the proof crate.
 
+## Hyperreal signed arctangent replay (2026-12-13)
+
+Reviewed `crates/hyperreal/src/computable/node/integral_atan_facts_tests.rs`
+and `crates/hyperreal/src/computable/node/integral_atan_range_tests.rs`.
+For nonzero integer n the node represents atan(1/n). The argument reader
+recovers its signed reciprocal and declines zero. Tests check exact trig
+squares, signs, complements, directed MPFR enclosures, cache reuse,
+entry cancellation and retry. The concurrency tests share the angle, so an
+unsampled reader can observe work completed by another thread.
+
+Reviewed and documented both integration targets.
+`crates/hyperreal/tests/serde_integral_atan_ranges.rs` bounds both signs of
+π/4 and checks scaled and translated enclosures. An undefined node remains a
+parse failure inside a zero product or at zero outer scale.
+`crates/hyperreal/tests/serde_integral_atan_facts.rs` now checks the sign
+as well as the square of each decoded principal sine or cosine in its exact
+square fixtures. The 24 legacy cases must include each signed denominator,
+operation and representation exactly once. In an isolated copy of the old
+suite, negating the native result before the square assertion and duplicating
+one historical fixture row both passed. Each mutation now fails its own test.
+The original fixture bytes are unchanged.
+
+Seven selected library tests and all four integration tests passed natively.
+Both range tests also passed on 32-bit WASI through a standalone consumer.
+The MPFR and threaded fixtures ran natively. Warning-denied Clippy passed
+for the two integration targets. Private JSON under the test configuration
+found attached docs on all 5 and 4 emitted declarations in the two unit
+modules and all 7 and 3 in the integration files. The compiler metadata for
+the library build included the Rug and Proptest test dependencies. Authored
+test functions were reviewed separately from the emitted declaration count.
+Workspace formatting and all 19 Rustdoc audit-script tests passed.
+The ledger references 2,779 of 3,207 tracked Rust paths, including partial reviews.
+
 ## Next work
 
 Trace interval-order diagnostics at package admission when both tokens parse

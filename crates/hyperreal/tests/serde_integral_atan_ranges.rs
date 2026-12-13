@@ -1,18 +1,24 @@
+//! Check signed unit-denominator arctangent enclosures and domain rejection
+//! across the native Computable and Real JSON and CBOR readers.
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real, RealSign};
 use serde_json::{Value, json};
 
+/// Wrap one approximation tag and its argument in the raw Computable wire shape.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Encode the raw value or collection as CBOR before the scalar reader validates it.
 fn bytes(value: &Value) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
     bytes
 }
 
+/// Bound ±π/4 using 3 < π < 22/7. Check cold and reused samples, scaled and
+/// translated enclosures, certified signs and stable serialization.
 #[test]
 fn imported_integral_atan_completes_and_preserves_following_arithmetic() {
     // atan(1)=pi/4 and 3<pi<22/7 independently give 3/4<atan(1)<11/14.
@@ -108,6 +114,8 @@ fn imported_integral_atan_completes_and_preserves_following_arithmetic() {
     }
 }
 
+/// Require both formats to reject n=0 even inside a zero product or a zero-scale
+/// Real. Direct Real readers expose ParseError and collection serde reports failure.
 #[test]
 fn integral_atan_import_preserves_typed_zero_denominator_failures() {
     let graph = node("IntegralAtan", json!(num::BigInt::from(0)));
