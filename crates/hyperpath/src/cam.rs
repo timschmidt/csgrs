@@ -10,7 +10,10 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals, point2_equal};
+use hyperlimit::{
+    Point2, PredicatePolicy, Sign, classify_real_sign, closed_intervals_intersect, compare_reals,
+    point2_equal, real_max, real_min,
+};
 use hyperreal::{Real, RealExactSetFacts};
 
 mod pocket_link;
@@ -28,8 +31,11 @@ pub use rest::{
 /// Exact axis-aligned rectangular pocket boundary.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectangularPocket {
+    /// Componentwise lower bounds, included on both axes.
     min: Point2,
+    /// Componentwise upper bounds. Either extent may be zero.
     max: Point2,
+    /// Structural scalar facts shared by the four retained coordinates.
     exact: RealExactSetFacts,
 }
 
@@ -53,7 +59,7 @@ pub struct PocketOffsetRing {
 /// Reason rectangular ring or bead generation stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RectangularScheduleStop {
-    /// The requested item limit was reached before geometric exhaustion.
+    /// The item count reached the caller’s cap. The next placement was not tested.
     LimitReached,
     /// The next ring or bead would exceed the rectangular region.
     GeometryExhausted,
@@ -73,20 +79,22 @@ pub struct PocketRingReport {
 /// Errors while constructing exact rectangular pockets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RectangularPocketError {
-    /// Pocket bounds were not exactly ordered.
+    /// The lower bound exceeds the upper bound on an axis.
     UnorderedBounds,
+    /// The comparison budget could not establish closed coordinate order.
+    PredicateUnresolved,
 }
 
 /// Errors while generating exact rectangular pocket rings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PocketRingError {
-    /// Tool radius was structurally negative.
+    /// Tool radius was proved negative.
     NegativeToolRadius,
-    /// Stepover was not certified strictly positive.
+    /// Stepover was proved zero or negative.
     NonPositiveStepover,
     /// No rings were requested.
     ZeroMaxRings,
-    /// The selected predicate policy could not certify the tool-radius sign.
+    /// The selected predicate policy could not certify the tool-radius or stepover sign.
     PredicateUnresolved,
 }
 
@@ -127,13 +135,13 @@ pub struct RectangularBeadReport {
 /// Errors while generating exact additive beads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RectangularBeadError {
-    /// Bead width was not certified strictly positive.
+    /// Bead width was proved zero or negative.
     NonPositiveBeadWidth,
-    /// Spacing was not certified strictly positive.
+    /// Spacing was proved zero or negative.
     NonPositiveSpacing,
     /// No beads were requested.
     ZeroMaxBeads,
-    /// The selected predicate policy could not certify generated segment bounds.
+    /// A required sign or coordinate comparison could not be certified.
     PredicateUnresolved,
 }
 
@@ -186,12 +194,15 @@ pub struct RectangularInfillGraph {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InfillGraphError {
     /// Bead generation failed.
-    Beads(RectangularBeadError),
+    Beads(
+        /// Failure returned by the bead scheduler before graph construction.
+        RectangularBeadError,
+    ),
     /// No bead centerlines were available to graph.
     EmptyBeads,
     /// A generated connector endpoint failed exact equality validation.
     InvalidConnectorEndpoint,
-    /// The selected predicate policy could not certify generated segment bounds.
+    /// A required sign or coordinate comparison could not be certified.
     PredicateUnresolved,
 }
 
@@ -232,10 +243,12 @@ pub struct RectangularSupportReport {
 /// Errors while constructing exact rectangular support footprints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportFootprintError {
-    /// XY margin was structurally negative.
+    /// XY margin was proved negative.
     NegativeMargin,
     /// Expanded support footprint bounds were not exactly ordered.
     InvalidFootprint,
+    /// The sign of the margin or the order of generated bounds could not be certified.
+    PredicateUnresolved,
 }
 
 /// Exact relation between two rectangular regions.
@@ -272,7 +285,7 @@ pub struct RectangularRegionIntersection {
 
 /// Exact rectangular subtraction planning record.
 ///
-/// `remainder` contains positive-area rectangles covering `subject - cutter`
+/// `remainder` contains interior-disjoint closed rectangles covering the regularized difference
 /// for axis-aligned rectangular inputs. The pieces are intentionally emitted as
 /// a planning carrier rather than simplified into an arbitrary polygon; later
 /// arrangement/linking stages can consume the pieces with their exact
@@ -300,18 +313,39 @@ pub enum RegionBooleanError {
     InvalidRegion,
 }
 
+impl From<RectangularPocketError> for RegionBooleanError {
+    /// Preserve the distinction between reversed coordinates and an unavailable order proof.
+    fn from(error: RectangularPocketError) -> Self {
+        match error {
+            RectangularPocketError::UnorderedBounds => Self::InvalidRegion,
+            RectangularPocketError::PredicateUnresolved => Self::UnknownComparison,
+        }
+    }
+}
+
 impl RectangularPocket {
-    /// Construct an exact rectangular pocket under an explicit predicate policy.
+    /// Admit closed, possibly degenerate bounds after certifying coordinate order on each axis.
     pub fn new(
         min: Point2,
         max: Point2,
         policy: PredicatePolicy,
     ) -> Result<Self, RectangularPocketError> {
-        if !ordered_closed(&min.x, &max.x, policy) || !ordered_closed(&min.y, &max.y, policy) {
-            return Err(RectangularPocketError::UnorderedBounds);
+        let policy = policy.certified_only();
+        for (low, high) in [(&min.x, &max.x), (&min.y, &max.y)] {
+            match compare_reals(low, high, policy).value() {
+                Some(Ordering::Greater) => return Err(RectangularPocketError::UnorderedBounds),
+                Some(_) => {}
+                None => return Err(RectangularPocketError::PredicateUnresolved),
+            }
         }
         let exact = Real::exact_set_facts([&min.x, &min.y, &max.x, &max.y]);
         Ok(Self { min, max, exact })
+    }
+
+    /// Certify that the closed rectangle contributes two-dimensional material.
+    fn has_positive_area(&self, policy: PredicatePolicy) -> Result<bool, RegionBooleanError> {
+        Ok(positive_extent(&self.min.x, &self.max.x, policy)?
+            && positive_extent(&self.min.y, &self.max.y, policy)?)
     }
 
     /// Return exact minimum corner.
@@ -343,7 +377,9 @@ impl RectangularPocket {
 /// Returns exact contour-parallel rings for a rectangular pocket.
 ///
 /// The first ring is inset by `tool_radius`; each next ring is inset by one
-/// additional `stepover`. The function stops before emitting a ring whose
+/// additional `stepover`. The radius must be nonnegative and the stepover
+/// strictly positive. Closed insets include a final point or segment when the
+/// tool fits exactly. The function stops before emitting a ring whose
 /// bounds cannot be certified as ordered. This is only the pocket/rest graph
 /// skeleton: no path linking, cutter engagement, corner cleanup, or rest
 /// material decision is accepted here.
@@ -354,6 +390,7 @@ pub fn rectangular_pocket_rings(
     max_rings: usize,
     policy: PredicatePolicy,
 ) -> Result<PocketRingReport, PocketRingError> {
+    let policy = policy.certified_only();
     if max_rings == 0 {
         return Err(PocketRingError::ZeroMaxRings);
     }
@@ -362,8 +399,10 @@ pub fn rectangular_pocket_rings(
         Some(Sign::Zero | Sign::Positive) => {}
         None => return Err(PocketRingError::PredicateUnresolved),
     }
-    if compare_reals(&stepover, &Real::zero(), policy).value() != Some(Ordering::Greater) {
-        return Err(PocketRingError::NonPositiveStepover);
+    match compare_reals(&stepover, &Real::zero(), policy).value() {
+        Some(Ordering::Greater) => {}
+        Some(_) => return Err(PocketRingError::NonPositiveStepover),
+        None => return Err(PocketRingError::PredicateUnresolved),
     }
 
     let mut rings = Vec::new();
@@ -372,17 +411,15 @@ pub fn rectangular_pocket_rings(
         if rings.len() == max_rings {
             break RectangularScheduleStop::LimitReached;
         }
-        let Some((min, max)) = inset_rect(pocket, &inset, policy) else {
-            break RectangularScheduleStop::Unknown;
+        let (min, max) = match inset_rect(pocket, &inset, policy) {
+            Ok(corners) => corners,
+            Err(stop) => break stop,
         };
-        if min.is_none() {
-            break RectangularScheduleStop::GeometryExhausted;
-        }
         rings.push(PocketOffsetRing {
             index: rings.len(),
             inset: inset.clone(),
-            min: min.unwrap(),
-            max: max.unwrap(),
+            min,
+            max,
         });
         inset += stepover.clone();
     };
@@ -400,7 +437,8 @@ pub fn rectangular_pocket_rings(
 /// analogue of the pocket-ring scheduler: it creates exact candidate
 /// centerlines for infill/skin planning while leaving region set algebra,
 /// supports, corner starts/stops, and process validation to downstream exact
-/// predicates.
+/// predicates. Width and spacing require certified positive signs. The report
+/// retains the certified prefix if the next pitch comparison is unresolved.
 pub fn rectangular_beads(
     region: &RectangularPocket,
     axis: BeadFillAxis,
@@ -409,14 +447,19 @@ pub fn rectangular_beads(
     max_beads: usize,
     policy: PredicatePolicy,
 ) -> Result<RectangularBeadReport, RectangularBeadError> {
+    let policy = policy.certified_only();
     if max_beads == 0 {
         return Err(RectangularBeadError::ZeroMaxBeads);
     }
-    if compare_reals(&bead_width, &Real::zero(), policy).value() != Some(Ordering::Greater) {
-        return Err(RectangularBeadError::NonPositiveBeadWidth);
+    match compare_reals(&bead_width, &Real::zero(), policy).value() {
+        Some(Ordering::Greater) => {}
+        Some(_) => return Err(RectangularBeadError::NonPositiveBeadWidth),
+        None => return Err(RectangularBeadError::PredicateUnresolved),
     }
-    if compare_reals(&spacing, &Real::zero(), policy).value() != Some(Ordering::Greater) {
-        return Err(RectangularBeadError::NonPositiveSpacing);
+    match compare_reals(&spacing, &Real::zero(), policy).value() {
+        Some(Ordering::Greater) => {}
+        Some(_) => return Err(RectangularBeadError::NonPositiveSpacing),
+        None => return Err(RectangularBeadError::PredicateUnresolved),
     }
     let half_width = (bead_width.clone() / Real::from(2))
         .map_err(|_| RectangularBeadError::NonPositiveBeadWidth)?;
@@ -473,7 +516,8 @@ pub fn rectangular_beads(
 /// between consecutive oriented bead centerlines. It validates every generated
 /// connector endpoint with `hyperlimit` equality rather than relying on object
 /// identity, preserving the Yap-style separation between construction and
-/// predicate certification.
+/// predicate certification. A nonempty prefix retains its scheduler stop reason.
+/// An unresolved first placement returns [`InfillGraphError::PredicateUnresolved`].
 pub fn rectangular_serpentine_infill_graph(
     region: RectangularPocket,
     axis: BeadFillAxis,
@@ -482,6 +526,7 @@ pub fn rectangular_serpentine_infill_graph(
     max_beads: usize,
     policy: PredicatePolicy,
 ) -> Result<RectangularInfillGraph, InfillGraphError> {
+    let policy = policy.certified_only();
     let report = rectangular_beads(
         &region,
         axis,
@@ -492,6 +537,9 @@ pub fn rectangular_serpentine_infill_graph(
     )
     .map_err(InfillGraphError::Beads)?;
     if report.beads.is_empty() {
+        if report.stop == RectangularScheduleStop::Unknown {
+            return Err(InfillGraphError::PredicateUnresolved);
+        }
         return Err(InfillGraphError::EmptyBeads);
     }
 
@@ -523,8 +571,12 @@ pub fn rectangular_serpentine_infill_graph(
             policy,
         )
         .map_err(|_| InfillGraphError::PredicateUnresolved)?;
-        if !points_equal(current.end(), connector.start(), policy)
-            || !points_equal(next.start(), connector.end(), policy)
+        if !point2_equal(current.end(), connector.start(), policy)
+            .value()
+            .ok_or(InfillGraphError::PredicateUnresolved)?
+            || !point2_equal(next.start(), connector.end(), policy)
+                .value()
+                .ok_or(InfillGraphError::PredicateUnresolved)?
         {
             return Err(InfillGraphError::InvalidConnectorEndpoint);
         }
@@ -553,15 +605,19 @@ pub fn rectangular_serpentine_infill_graph(
 /// X and Y. The function does not clip to the base: clipping is an arrangement
 /// or mesh-domain operation and should be represented explicitly later.
 /// Instead, this returns the exact expanded footprint plus a containment
-/// status.
+/// status. The margin requires a nonnegative sign proof. Any proved exterior
+/// side decides containment even if a separate side is unresolved.
 pub fn rectangular_support_footprint(
     overhang: RectangularPocket,
     base: RectangularPocket,
     xy_margin: Real,
     policy: PredicatePolicy,
 ) -> Result<RectangularSupportReport, SupportFootprintError> {
-    if compare_reals(&xy_margin, &Real::zero(), policy).value() == Some(Ordering::Less) {
-        return Err(SupportFootprintError::NegativeMargin);
+    let policy = policy.certified_only();
+    match compare_reals(&xy_margin, &Real::zero(), policy).value() {
+        Some(Ordering::Less) => return Err(SupportFootprintError::NegativeMargin),
+        Some(_) => {}
+        None => return Err(SupportFootprintError::PredicateUnresolved),
     }
 
     let footprint_min = Point2::new(
@@ -572,8 +628,14 @@ pub fn rectangular_support_footprint(
         overhang.max.x.clone() + xy_margin.clone(),
         overhang.max.y.clone() + xy_margin.clone(),
     );
-    let footprint = RectangularPocket::new(footprint_min, footprint_max, policy)
-        .map_err(|_| SupportFootprintError::InvalidFootprint)?;
+    let footprint = RectangularPocket::new(footprint_min, footprint_max, policy).map_err(
+        |error| match error {
+            RectangularPocketError::UnorderedBounds => SupportFootprintError::InvalidFootprint,
+            RectangularPocketError::PredicateUnresolved => {
+                SupportFootprintError::PredicateUnresolved
+            }
+        },
+    )?;
     let status = classify_rect_containment(&footprint, &base, policy);
 
     Ok(RectangularSupportReport {
@@ -585,19 +647,65 @@ pub fn rectangular_support_footprint(
     })
 }
 
-/// Compute the exact closed intersection of two rectangular regions.
+/// Compute the closed intersection, retaining point and edge witnesses.
+/// If corner selection is unresolved, a certified separating axis still
+/// establishes disjointness. Otherwise return the missing comparison as an error.
 pub fn intersect_rectangular_regions(
     first: RectangularPocket,
     second: RectangularPocket,
     policy: PredicatePolicy,
 ) -> Result<RectangularRegionIntersection, RegionBooleanError> {
+    let policy = policy.certified_only();
+    let has_separating_axis = || {
+        [
+            (&first.min.x, &first.max.x, &second.min.x, &second.max.x),
+            (&first.min.y, &first.max.y, &second.min.y, &second.max.y),
+        ]
+        .into_iter()
+        .any(|(first_min, first_max, second_min, second_max)| {
+            closed_intervals_intersect(first_min, first_max, second_min, second_max, policy).value()
+                == Some(false)
+        })
+    };
+    let (intersection, relation) = match intersection_bounds(&first, &second, policy) {
+        Err(RegionBooleanError::UnknownComparison) if has_separating_axis() => {
+            (None, RectangularRegionRelation::Disjoint)
+        }
+        result => result?,
+    };
+    Ok(RectangularRegionIntersection {
+        first,
+        second,
+        intersection,
+        relation,
+    })
+}
+
+/// Select the closed intersection corners and distinguish contact from positive area.
+fn intersection_bounds(
+    first: &RectangularPocket,
+    second: &RectangularPocket,
+    policy: PredicatePolicy,
+) -> Result<(Option<RectangularPocket>, RectangularRegionRelation), RegionBooleanError> {
     let min = Point2::new(
-        max_real(&first.min.x, &second.min.x, policy)?,
-        max_real(&first.min.y, &second.min.y, policy)?,
+        real_max(&first.min.x, &second.min.x, policy)
+            .value()
+            .cloned()
+            .ok_or(RegionBooleanError::UnknownComparison)?,
+        real_max(&first.min.y, &second.min.y, policy)
+            .value()
+            .cloned()
+            .ok_or(RegionBooleanError::UnknownComparison)?,
     );
     let max = Point2::new(
-        min_real(&first.max.x, &second.max.x, policy)?,
-        min_real(&first.max.y, &second.max.y, policy)?,
+        real_min(&first.max.x, &second.max.x, policy)
+            .value()
+            .cloned()
+            .ok_or(RegionBooleanError::UnknownComparison)?,
+        real_min(&first.max.y, &second.max.y, policy)
+            .value()
+            .cloned()
+            .ok_or(RegionBooleanError::UnknownComparison)?,
     );
     let x_order = compare_reals(&min.x, &max.x, policy)
         .value()
@@ -610,43 +718,39 @@ pub fn intersect_rectangular_regions(
             (None, RectangularRegionRelation::Disjoint)
         }
         (Ordering::Equal, _) | (_, Ordering::Equal) => {
-            let intersection = RectangularPocket::new(min, max, policy)
-                .map_err(|_| RegionBooleanError::InvalidRegion)?;
+            let intersection = RectangularPocket::new(min, max, policy)?;
             (Some(intersection), RectangularRegionRelation::Touching)
         }
         (Ordering::Less, Ordering::Less) => {
-            let intersection = RectangularPocket::new(min, max, policy)
-                .map_err(|_| RegionBooleanError::InvalidRegion)?;
+            let intersection = RectangularPocket::new(min, max, policy)?;
             (Some(intersection), RectangularRegionRelation::AreaOverlap)
         }
     };
 
-    Ok(RectangularRegionIntersection {
-        first,
-        second,
-        intersection,
-        relation,
-    })
+    Ok((intersection, relation))
 }
 
 /// Subtract one exact rectangular region from another.
 ///
 /// The positive-area remainder is split into at most four rectangles around the
 /// intersection: left, right, bottom, and top strips. Edge-only contact does
-/// not remove area, so the original subject is retained as the sole remainder.
+/// not remove area. A positive-area subject then remains whole, and a point
+/// or segment subject has an empty material cover.
 pub fn subtract_rectangular_region(
     subject: RectangularPocket,
     cutter: RectangularPocket,
     policy: PredicatePolicy,
 ) -> Result<RectangularRegionDifference, RegionBooleanError> {
+    let policy = policy.certified_only();
     let intersection_report =
         intersect_rectangular_regions(subject.clone(), cutter.clone(), policy)?;
     if intersection_report.relation != RectangularRegionRelation::AreaOverlap {
+        let remains = subject.has_positive_area(policy)?;
         return Ok(RectangularRegionDifference {
             subject: intersection_report.first,
             cutter: intersection_report.second,
             intersection: intersection_report.intersection,
-            remainder: vec![subject],
+            remainder: if remains { vec![subject] } else { Vec::new() },
             relation: intersection_report.relation,
         });
     }
@@ -690,11 +794,12 @@ pub fn subtract_rectangular_region(
     })
 }
 
+/// Construct both inset corners. A proved reversal on either axis exhausts the ring schedule.
 fn inset_rect(
     pocket: &RectangularPocket,
     inset: &Real,
     policy: PredicatePolicy,
-) -> Option<(Option<Point2>, Option<Point2>)> {
+) -> Result<(Point2, Point2), RectangularScheduleStop> {
     let min = Point2::new(
         pocket.min.x.clone() + inset.clone(),
         pocket.min.y.clone() + inset.clone(),
@@ -703,17 +808,18 @@ fn inset_rect(
         pocket.max.x.clone() - inset.clone(),
         pocket.max.y.clone() - inset.clone(),
     );
-    let x_order = compare_reals(&min.x, &max.x, policy).value()?;
-    let y_order = compare_reals(&min.y, &max.y, policy).value()?;
-    if matches!(x_order, Ordering::Less | Ordering::Equal)
-        && matches!(y_order, Ordering::Less | Ordering::Equal)
-    {
-        Some((Some(min), Some(max)))
-    } else {
-        Some((None, None))
+    let x = compare_reals(&min.x, &max.x, policy).value();
+    let y = compare_reals(&min.y, &max.y, policy).value();
+    match (x, y) {
+        (Some(Ordering::Greater), _) | (_, Some(Ordering::Greater)) => {
+            Err(RectangularScheduleStop::GeometryExhausted)
+        }
+        (Some(_), Some(_)) => Ok((min, max)),
+        _ => Err(RectangularScheduleStop::Unknown),
     }
 }
 
+/// Check the four closed side inequalities. Any proved violation establishes exterior material.
 fn classify_rect_containment(
     inner: &RectangularPocket,
     outer: &RectangularPocket,
@@ -725,20 +831,16 @@ fn classify_rect_containment(
         compare_reals(&inner.max.x, &outer.max.x, policy).value(),
         compare_reals(&inner.max.y, &outer.max.y, policy).value(),
     ];
-    if comparisons.iter().any(Option::is_none) {
-        return SupportFootprintStatus::Unknown;
-    }
-    if comparisons
-        .into_iter()
-        .flatten()
-        .all(|ordering| matches!(ordering, Ordering::Less | Ordering::Equal))
-    {
-        SupportFootprintStatus::ContainedInBase
-    } else {
+    if comparisons.contains(&Some(Ordering::Greater)) {
         SupportFootprintStatus::OutsideBase
+    } else if comparisons.contains(&None) {
+        SupportFootprintStatus::Unknown
+    } else {
+        SupportFootprintStatus::ContainedInBase
     }
 }
 
+/// Append a closed strip only when both extents are certified positive.
 fn push_positive_rect(
     output: &mut Vec<RectangularPocket>,
     min: Point2,
@@ -746,14 +848,12 @@ fn push_positive_rect(
     policy: PredicatePolicy,
 ) -> Result<(), RegionBooleanError> {
     if positive_extent(&min.x, &max.x, policy)? && positive_extent(&min.y, &max.y, policy)? {
-        output.push(
-            RectangularPocket::new(min, max, policy)
-                .map_err(|_| RegionBooleanError::InvalidRegion)?,
-        );
+        output.push(RectangularPocket::new(min, max, policy)?);
     }
     Ok(())
 }
 
+/// Decide whether this ordered coordinate interval contributes positive length.
 fn positive_extent(
     min: &Real,
     max: &Real,
@@ -763,43 +863,4 @@ fn positive_extent(
         .value()
         .ok_or(RegionBooleanError::UnknownComparison)?
         == Ordering::Less)
-}
-
-fn max_real(
-    first: &Real,
-    second: &Real,
-    policy: PredicatePolicy,
-) -> Result<Real, RegionBooleanError> {
-    match compare_reals(first, second, policy)
-        .value()
-        .ok_or(RegionBooleanError::UnknownComparison)?
-    {
-        Ordering::Less => Ok(second.clone()),
-        Ordering::Equal | Ordering::Greater => Ok(first.clone()),
-    }
-}
-
-fn min_real(
-    first: &Real,
-    second: &Real,
-    policy: PredicatePolicy,
-) -> Result<Real, RegionBooleanError> {
-    match compare_reals(first, second, policy)
-        .value()
-        .ok_or(RegionBooleanError::UnknownComparison)?
-    {
-        Ordering::Greater => Ok(second.clone()),
-        Ordering::Equal | Ordering::Less => Ok(first.clone()),
-    }
-}
-
-pub(crate) fn points_equal(first: &Point2, second: &Point2, policy: PredicatePolicy) -> bool {
-    point2_equal(first, second, policy).value() == Some(true)
-}
-
-fn ordered_closed(min: &Real, max: &Real, policy: PredicatePolicy) -> bool {
-    matches!(
-        compare_reals(min, max, policy).value(),
-        Some(Ordering::Less | Ordering::Equal)
-    )
 }

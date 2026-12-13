@@ -17,12 +17,12 @@ use std::cmp::Ordering;
 use hyperlimit::{Point2, PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
-use crate::cam::points_equal;
 use crate::cam::{
     PocketOffsetRing, PocketRingError, RectangularPocket, RectangularScheduleStop,
     rectangular_pocket_rings,
 };
 use crate::segment::LinePathSegment;
+use hyperlimit::point2_equal;
 
 /// Axis-aligned side of a retained rectangular pocket ring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,7 +99,10 @@ pub struct RectangularPocketLinkGraph {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PocketLinkGraphError {
     /// Ring generation failed.
-    Rings(PocketRingError),
+    Rings(
+        /// Domain or predicate failure from the ring schedule.
+        PocketRingError,
+    ),
     /// No ring was available to link.
     EmptyRings,
     /// A scheduled ring did not have positive area.
@@ -113,10 +116,12 @@ pub enum PocketLinkGraphError {
 /// Returns an exact retained link graph for a rectangular pocket.
 ///
 /// The function validates that every scheduled ring has positive extent and
-/// that each adjacent pair is exactly nested. It then emits four exact
+/// uses the certified positive stepover to schedule nested insets. It emits four exact
 /// side-segments per ring plus a deterministic lower-left dogleg between
 /// adjacent rings. The dogleg is represented as one or two axis-aligned
-/// `LinePathSegment`s; zero-length legs are skipped after exact comparison.
+/// `LinePathSegment`s. A collapsed scheduled ring gives [`PocketLinkGraphError::DegenerateRing`].
+/// If the first inset is unresolved, the graph returns [`PocketLinkGraphError::UnknownComparison`].
+/// A nonempty certified prefix retains its schedule stop reason.
 ///
 /// This is not a pocketing executor. It is the path-domain graph carrier that a
 /// later arrangement or hypermesh intake can certify, reject, or transform.
@@ -127,6 +132,7 @@ pub fn rectangular_pocket_link_graph(
     max_rings: usize,
     policy: PredicatePolicy,
 ) -> Result<RectangularPocketLinkGraph, PocketLinkGraphError> {
+    let policy = policy.certified_only();
     let report = rectangular_pocket_rings(
         &pocket,
         tool_radius.clone(),
@@ -136,6 +142,9 @@ pub fn rectangular_pocket_link_graph(
     )
     .map_err(PocketLinkGraphError::Rings)?;
     if report.rings.is_empty() {
+        if report.stop == RectangularScheduleStop::Unknown {
+            return Err(PocketLinkGraphError::UnknownComparison);
+        }
         return Err(PocketLinkGraphError::EmptyRings);
     }
 
@@ -164,6 +173,7 @@ pub fn rectangular_pocket_link_graph(
     })
 }
 
+/// Construct the four counterclockwise sides from the lower-left seam, retaining the source ring index.
 fn ring_boundary_segments(
     ring: &PocketOffsetRing,
     policy: PredicatePolicy,
@@ -200,6 +210,7 @@ fn ring_boundary_segments(
     ])
 }
 
+/// Join adjacent lower-left corners along X then Y and check the endpoints of the retained chain.
 fn lower_left_dogleg(
     outer: &PocketOffsetRing,
     inner: &PocketOffsetRing,
@@ -226,8 +237,12 @@ fn lower_left_dogleg(
         policy,
     )?;
     if !links.is_empty()
-        && (!points_equal(links.first().unwrap().segment.start(), &outer.min, policy)
-            || !points_equal(links.last().unwrap().segment.end(), &inner.min, policy))
+        && (!point2_equal(links.first().unwrap().segment.start(), &outer.min, policy)
+            .value()
+            .ok_or(PocketLinkGraphError::UnknownComparison)?
+            || !point2_equal(links.last().unwrap().segment.end(), &inner.min, policy)
+                .value()
+                .ok_or(PocketLinkGraphError::UnknownComparison)?)
     {
         return Err(PocketLinkGraphError::InvalidConnectorEndpoint);
     }
@@ -235,6 +250,7 @@ fn lower_left_dogleg(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Omit a certified point leg and append a certified axis segment with its original leg index.
 fn push_link_leg(
     links: &mut Vec<PocketLinkSegment>,
     from_ring: usize,
@@ -244,7 +260,10 @@ fn push_link_leg(
     end: Point2,
     policy: PredicatePolicy,
 ) -> Result<(), PocketLinkGraphError> {
-    if points_equal(&start, &end, policy) {
+    if point2_equal(&start, &end, policy)
+        .value()
+        .ok_or(PocketLinkGraphError::UnknownComparison)?
+    {
         return Ok(());
     }
     if !same_axis(&start, &end, policy)? {
@@ -252,7 +271,12 @@ fn push_link_leg(
     }
     let segment = LinePathSegment::new(start.clone(), end.clone(), policy)
         .map_err(|_| PocketLinkGraphError::UnknownComparison)?;
-    if !points_equal(segment.start(), &start, policy) || !points_equal(segment.end(), &end, policy)
+    if !point2_equal(segment.start(), &start, policy)
+        .value()
+        .ok_or(PocketLinkGraphError::UnknownComparison)?
+        || !point2_equal(segment.end(), &end, policy)
+            .value()
+            .ok_or(PocketLinkGraphError::UnknownComparison)?
     {
         return Err(PocketLinkGraphError::InvalidConnectorEndpoint);
     }
@@ -265,6 +289,7 @@ fn push_link_leg(
     Ok(())
 }
 
+/// Require strict order on both axes to admit four ring sides.
 fn validate_positive_ring(
     ring: &PocketOffsetRing,
     policy: PredicatePolicy,
@@ -277,6 +302,7 @@ fn validate_positive_ring(
     Ok(())
 }
 
+/// Compare endpoint coordinates to establish horizontal or vertical alignment.
 fn same_axis(
     start: &Point2,
     end: &Point2,
@@ -286,6 +312,7 @@ fn same_axis(
         || compare(&start.y, &end.y, policy)? == Ordering::Equal)
 }
 
+/// Map an unresolved ordering under the graph policy to its public diagnostic.
 fn compare(
     first: &Real,
     second: &Real,

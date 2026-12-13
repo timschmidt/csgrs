@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath rectangular stock and schedule decisions (2026-12-13)
+
+Closed rectangle construction accepts point and segment bounds. A proved
+reversal yields `RectangularPocketError::UnorderedBounds`. Handle the new
+`PredicateUnresolved` variant when coordinate order is unknown. Support
+footprints likewise distinguish an unresolved margin from a negative one.
+Both policies require certified comparisons for these exact carriers.
+
+Ring and bead schedulers distinguish unresolved input signs from proved
+domain violations. Check `stop` on a successful schedule or link graph
+for a certified prefix. When the first placement is unresolved, the pocket
+link builder returns `UnknownComparison` and the infill builder returns
+`PredicateUnresolved`.
+
+Rectangle intersection still retains closed edge and point contacts.
+Subtraction and rest machining now return an empty positive-area cover for
+point or segment stock. The rest graph retains the source stock, cutter order
+and area receipts, including stages whose active cover is empty.
+
 ## Hyperpath finite line/arc contacts and arrangement splits (2026-12-13)
 
 Update exhaustive matches on `LineExplicitArcIntersectionClass`. A single

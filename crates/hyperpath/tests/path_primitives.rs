@@ -363,7 +363,7 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
             Point2::new(right.clone(), r(1)),
         )
         .unwrap_err(),
-        RectangularPocketError::UnorderedBounds
+        RectangularPocketError::PredicateUnresolved
     );
     assert_eq!(
         strict_new!(PcbBoardOutline;

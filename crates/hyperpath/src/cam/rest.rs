@@ -81,7 +81,8 @@ pub struct RectangularRestMaterialGraph {
 }
 
 impl RectangularRestMaterialGraph {
-    /// Return true when every retained area replay row is exactly satisfied.
+    /// Read the stored stage and total certification summaries. Editing graph records
+    /// after construction does not recompute these receipts.
     pub fn all_area_certified(&self) -> bool {
         self.total_area_certification.all_satisfied()
             && self
@@ -113,17 +114,22 @@ pub enum RectangularRestMaterialError {
     /// At least one cutter must be supplied so a rest-material schedule exists.
     EmptyCutterSet,
     /// A rectangular subtraction predicate could not be certified.
-    RegionBoolean(RegionBooleanError),
+    RegionBoolean(
+        /// Rectangle order or region-construction failure for the active material.
+        RegionBooleanError,
+    ),
     /// A stage or total area replay row failed exact certification.
     AreaCertificationFailed,
 }
 
 /// Create an exact retained rest-material graph for rectangular stock.
 ///
-/// The function applies cutters in deterministic input order. Each cutter is
+/// Stock with zero area starts with an empty active cover. The source and all
+/// cutter stages are retained. The function applies cutters in deterministic input order. Each cutter is
 /// subtracted from every active positive-area rest piece; all positive-area
 /// remainders are retained for the next stage. Every stage and the final graph
-/// then receive exact area-conservation replay rows. This gives CAM and
+/// then receive exact area-conservation replay rows. Storage includes the before
+/// and after covers and the cut reports for every stage. This gives CAM and
 /// `hypermesh` callers a material-source graph without pretending that
 /// `hyperpath` has already performed general polygon booleans, cutter
 /// engagement validation, or linking.
@@ -138,7 +144,13 @@ pub fn rectangular_rest_material_graph(
     }
 
     let mut stages = Vec::with_capacity(cutters.len());
-    let mut active = vec![stock.clone()];
+    let mut active = Vec::new();
+    if stock
+        .has_positive_area(policy.certified_only())
+        .map_err(RectangularRestMaterialError::RegionBoolean)?
+    {
+        active.push(stock.clone());
+    }
     for (cutter_index, cutter) in cutters.iter().cloned().enumerate() {
         let before = active.clone();
         let mut cuts = Vec::with_capacity(before.len());
@@ -198,6 +210,7 @@ pub fn rectangular_rest_material_graph(
     })
 }
 
+/// Certify one constant residual for the before area minus removed and remaining area.
 fn certify_area_balance<'a>(
     name: impl Into<String>,
     before: impl IntoIterator<Item = &'a RectangularPocket>,
@@ -214,6 +227,7 @@ fn certify_area_balance<'a>(
     certify_candidate(&analysis, &context)
 }
 
+/// Accumulate solver area expressions, using an exact zero for an empty cover.
 fn sum_area_expr<'a>(regions: impl IntoIterator<Item = &'a RectangularPocket>) -> Expr {
     regions
         .into_iter()
@@ -223,10 +237,12 @@ fn sum_area_expr<'a>(regions: impl IntoIterator<Item = &'a RectangularPocket>) -
         })
 }
 
+/// Retain both corners in the rectangle used by the constant solver constraint.
 fn to_solver_region(region: &RectangularPocket) -> RectangularRegion {
     RectangularRegion::new(region.min().clone(), region.max().clone())
 }
 
+/// Multiply the two exact side lengths of this closed rectangle.
 fn area(region: &RectangularPocket) -> Real {
     region.width() * region.height()
 }

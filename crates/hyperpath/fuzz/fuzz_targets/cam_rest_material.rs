@@ -1,22 +1,28 @@
 #![no_main]
+//! Replay up to eight rectangular cuts on integer stock, including point and
+//! segment inputs. Check every stage against a disjoint cover of unit cells.
 
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{RectangularPocket, rectangular_rest_material_graph};
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed integer as an exact rational scalar.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Pair integer coordinates for a stock or cutter corner.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Decode a bounded coordinate in the inclusive range −16 through 47.
 fn coord(byte: u8) -> i64 {
     i64::from(byte % 64) - 16
 }
 
+/// Read four bytes as two opposite corners, including zero-extent rectangles.
 fn ordered_rect(bytes: &[u8]) -> Option<RectangularPocket> {
     if bytes.len() < 4 {
         return None;
@@ -25,19 +31,45 @@ fn ordered_rect(bytes: &[u8]) -> Option<RectangularPocket> {
     let y0 = coord(bytes[1]);
     let x1 = coord(bytes[2]);
     let y1 = coord(bytes[3]);
-    if x0 == x1 || y0 == y1 {
-        return None;
-    }
-    RectangularPocket::new(
-        p(x0.min(x1), y0.min(y1)),
-        p(x0.max(x1), y0.max(y1)),
-        PredicatePolicy::STRICT,
+    Some(
+        RectangularPocket::new(
+            p(x0.min(x1), y0.min(y1)),
+            p(x0.max(x1), y0.max(y1)),
+            PredicatePolicy::STRICT,
+        )
+        .expect("ordered integer corners"),
     )
-    .ok()
+}
+
+/// Index an exact integer boundary within the byte-generated 64-coordinate grid.
+fn grid_index(coordinate: &Real) -> usize {
+    let integer = coordinate
+        .exact_rational_ref()
+        .unwrap()
+        .to_big_integer()
+        .unwrap();
+    let value = i64::try_from(integer).unwrap();
+    assert!((-16..=47).contains(&value));
+    (value + 16) as usize
+}
+
+/// Mark covered open unit cells and require disjoint interiors for every returned piece.
+fn cover(pieces: &[RectangularPocket]) -> [u64; 64] {
+    let mut rows = [0_u64; 64];
+    for piece in pieces {
+        let left = grid_index(&piece.min().x);
+        let right = grid_index(&piece.max().x);
+        let columns = ((1_u64 << (right - left)) - 1) << left;
+        for row in &mut rows[grid_index(&piece.min().y)..grid_index(&piece.max().y)] {
+            assert_eq!(*row & columns, 0);
+            *row |= columns;
+        }
+    }
+    rows
 }
 
 fuzz_target!(|data: &[u8]| {
-    if data.len() < 12 {
+    if data.len() < 8 {
         return;
     }
 
@@ -55,6 +87,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
+    let mut expected = cover(std::slice::from_ref(&stock));
+    let cutter_cells: Vec<_> = cutters
+        .iter()
+        .map(|c| cover(std::slice::from_ref(c)))
+        .collect();
     let graph = rectangular_rest_material_graph(stock.clone(), cutters, PredicatePolicy::STRICT)
         .expect("integer rectangle rest graph should certify");
     assert!(graph.all_area_certified());
@@ -62,16 +99,20 @@ fuzz_target!(|data: &[u8]| {
         graph.removed_area() + graph.remaining_area(),
         stock.width() * stock.height()
     );
-    for stage in &graph.stages {
+    assert_eq!(graph.stages.len(), cutter_cells.len());
+    for (index, stage) in graph.stages.iter().enumerate() {
+        assert_eq!(stage.cutter_index, index);
+        assert_eq!(cover(&stage.before), expected);
         assert!(stage.area_certification.all_satisfied());
         assert_eq!(stage.cuts.len(), stage.before.len());
-        assert_eq!(
-            stage.after.len(),
-            graph.stages[stage.cutter_index].after.len()
-        );
+        for (row, cut) in expected.iter_mut().zip(cutter_cells[index]) {
+            *row &= !cut;
+        }
+        assert_eq!(cover(&stage.after), expected);
         for piece in &stage.after {
             assert_ne!(piece.min().x, piece.max().x);
             assert_ne!(piece.min().y, piece.max().y);
         }
     }
+    assert_eq!(cover(&graph.remaining), expected);
 });

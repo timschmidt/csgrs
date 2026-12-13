@@ -56795,6 +56795,46 @@ match. Of 3,203 tracked Rust files, 655 still lack an exact-path reference
 in this ledger. Path references and test results alone do not establish
 repository-wide semantic coverage.
 
+### Hyperpath closed rectangles, schedules and rest material (2026-12-13)
+
+Starting at `4bdc2b9ff`, reviewed the closed-bound domain and its
+regularized positive-area consumers under P8–P9, P12–P13 and P17–P20.
+
+| Reviewed file | Domain and evidence |
+| --- | --- |
+| `crates/hyperpath/src/cam.rs` | Pocket admission, closed line and point extents, ring and bead limits, serpentine traversal and endpoints, support margins and containment, inclusive intersections and regularized strip subtraction. |
+| `crates/hyperpath/src/cam/pocket_link.rs` | Counterclockwise sides, lower-left connectors, suppression of certified zero-length legs, uncertainty at first and subsequent insets, and the explicit refusal of a collapsed ring. |
+| `crates/hyperpath/src/cam/rest.rs` | Ordered cutter history, active stock covers, per-source differences, solver area expressions and the limits of stored certification summaries after public record edits. |
+| `crates/hyperpath/fuzz/fuzz_targets/cam_pocket_link.rs` | Unit-radius tool on integer stock with bounded positive pitch. Checked each oriented side and connector against integer inset arithmetic and the limit on requested rings. |
+| `crates/hyperpath/fuzz/fuzz_targets/cam_rest_material.rs` | Ordered byte coordinates, zero extents, up to eight cutters and a 64-row bitmap oracle. The oracle detects misplaced material and overlapping interiors even when total area balances. |
+| `crates/hyperpath/tests/cam_rectangles.rs` | Unresolved signs and gap witnesses, strict and approximate-terminal policies, certified schedule prefixes, sufficient exterior-side and separation witnesses, point and segment stock. |
+
+Seven baseline regressions reproduced an admitted reversed rectangle, an
+outward pocket ring, a shrinking support footprint, an invented edge
+contact across a gap, an oversized first bead, missed exterior containment
+and lower-dimensional stock counted as positive-area material. The hidden
+perturbation is exactly 2⁻²⁰⁴⁸. A separate fixture reproduced the loss of
+a proved Y separation when the lower X corners could not be ordered.
+Both graph builders now require certified geometric decisions and carry an unresolved schedule stop through a nonempty prefix.
+Regularized subtraction keeps the closed contact witness independently of
+the positive-area cover. Rest machining keeps a stage for each cutter even
+when there are no active subjects.
+
+Private all-feature library Rustdoc built as HTML and JSON with warnings
+denied. All 177 authored declarations and the error-conversion method in
+the three CAM modules have attached documentation. All 11 named re-exports
+resolve to documented targets. The 87 generated trait members have no
+separately attached prose. The two standalone fuzz targets account for
+11 of 11 documented named items in private JSON. Inspected their generated
+byte callbacks and the ten regression registrations in expanded source.
+
+All 540 Hyperpath native tests and doctests, the ten CAM regressions on
+32-bit WASI, the five performance-atlas example tests, all-target Clippy,
+HyperDRC and HyperCircuit layout library checks, workspace formatting and
+19 audit-script tests passed. Replayed 37 fixed byte sequences on each CAM
+fuzz executable. All 115 integration review digests match. Of 3,204 tracked
+Rust files, 650 still lack an exact-path reference here.
+
 ## Next work
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
