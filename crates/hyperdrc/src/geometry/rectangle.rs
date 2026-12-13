@@ -40,6 +40,10 @@ pub fn rect_polygon(center: [f64; 2], size: [f64; 2], angle_degrees: f64) -> Pol
     }
 }
 
+/// Build a material contour around the origin from the absolute native side
+/// lengths, then rotate it by the supplied angle in degrees and translate it.
+/// A structurally zero side yields the regularized empty set inside the
+/// construction scope. Propagate contour, transform and scope failures.
 pub(crate) fn rectangle_region(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -83,6 +87,9 @@ pub(crate) fn rectangle_region(
     })
 }
 
+/// Project the four signed-size corners using binary64 trigonometry.
+/// Close the report ring if its endpoints differ. Rounding may collapse its
+/// vertices, and any nonfinite corner yields an empty report ring.
 fn report_ring(center: [f64; 2], size: [f64; 2], angle_degrees: f64) -> LineString<f64> {
     let [x, y] = size.map(|side| side / 2.0);
     let theta = angle_degrees.to_radians();

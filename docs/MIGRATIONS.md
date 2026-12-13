@@ -58,6 +58,25 @@ Other exact consumers can require the same nesting behavior with
 `hypercurve::with_strict_topology`. Hypercurve's `evaluate_under` still
 observes nested policy changes when used outside a required strict scope.
 
+## Hyperlimit witnessed support bounds (2026-12-12)
+
+Use `WitnessedSupportDop3::build(points, axes, expansion, policy)`. Pass
+`None` for zero margin or `Some(report)` for explicit metadata. Replace
+`validate_against_points` with `replay(points, policy)`,
+`SupportDopExpansionReport::validate` with `replay(policy)`, and
+`refresh_for_changed_vertices` with `refresh(points, changed, policy)`.
+Match the enclosing `PredicateOutcome` for the certainty of a decision or
+the refinement need of an unresolved comparison. The inner `Result` carries
+the constructed value, refresh counters or a specific validation error.
+Keep the build or refresh receipt when a later step uses its witness choices.
+A stricter replay can independently establish the current bounds.
+
+The associated `from_points` and `from_points_with_expansion` constructors,
+the free witnessed constructor and the result-only validation and refresh
+methods are deprecated for one release.
+They retain their field diagnostics. Both refresh interfaces now restore the
+previous slabs on failure, even if an earlier axis was already rebuilt.
+
 ## Hyperlimit support-DOP box and plane replay (2026-12-12)
 
 Use `report.replay(None, policy)` to check the retained evidence. Pass

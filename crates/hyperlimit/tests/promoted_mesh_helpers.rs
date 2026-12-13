@@ -2,7 +2,7 @@
 //!
 //! Small integer/rational fixtures exercise witness indices, a changed-vertex
 //! refresh, source replay, projected constructions, and selected contact labels.
-//! The tests do not measure refresh work or assert child/aggregate certainty;
+//! The support fixture requires certified construction, refresh and replay;
 //! policy permission alone is not evidence of terminal approximation.
 
 use hyperlimit::{
@@ -13,6 +13,11 @@ use hyperlimit::{
     projected_vector3,
 };
 use hyperreal::{Rational, Real};
+
+/// Shared assertion for decisions discharged without terminal approximation.
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
 
 /// Approximation-permitted policy shared by the finite helper fixtures.
 const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
@@ -42,39 +47,42 @@ fn p2(x: i64, y: i64) -> Point2 {
 /// The three-point fixture asserts x/y witness indices, converted x witnesses,
 /// changed-vertex/axis counts, and the refreshed x maximum at six, with source
 /// validation before and after mutation. It does not assert all z ties, the
-/// number of scanned vertices, refresh complexity, or certainty receipts.
+/// number of scanned vertices or refresh complexity.
 #[test]
 fn witnessed_support_dop_builds_replays_and_refreshes() {
     let mut points = vec![p3(0, 0, 0), p3(4, 1, 0), p3(-2, 3, 0)];
     let axes = SupportDopAxis3::orthogonal_axes();
 
-    let mut dop = WitnessedSupportDop3::from_points(&points, &axes, APPROX).unwrap();
+    let mut dop = certified(WitnessedSupportDop3::build(&points, &axes, None, APPROX)).unwrap();
 
     assert_eq!(dop.vertex_count, points.len());
     assert_eq!(dop.slabs[0].min.vertex, 2);
     assert_eq!(dop.slabs[0].max.vertex, 1);
     assert_eq!(dop.slabs[1].min.vertex, 0);
     assert_eq!(dop.slabs[1].max.vertex, 2);
-    dop.validate_against_points(&points, APPROX).unwrap();
+    certified(dop.replay(&points, APPROX)).unwrap();
 
     let classifier = dop.to_support_dop3();
     assert_eq!(classifier.slabs()[0].min_witness, Some(2));
     assert_eq!(classifier.slabs()[0].max_witness, Some(1));
 
     points[1] = p3(6, 1, 0);
-    let report = dop
-        .refresh_for_changed_vertices(&points, &[1], APPROX)
-        .unwrap();
+    let report = certified(dop.refresh(&points, &[1], APPROX)).unwrap();
 
     assert_eq!(report.changed_vertices, 1);
     assert_eq!(report.axis_count, axes.len());
     assert_eq!(dop.slabs[0].max.vertex, 1);
     assert_eq!(dop.slabs[0].max.distance, r(6));
-    dop.validate_against_points(&points, APPROX).unwrap();
+    certified(dop.replay(&points, APPROX)).unwrap();
 
     assert_eq!(
-        WitnessedSupportDop3::from_points(&points, &[SupportDopAxis3::new([0, 0, 0])], APPROX,)
-            .unwrap_err(),
+        certified(WitnessedSupportDop3::build(
+            &points,
+            &[SupportDopAxis3::new([0, 0, 0])],
+            None,
+            APPROX
+        ))
+        .unwrap_err(),
         SupportDopValidationError::ZeroAxis
     );
 }

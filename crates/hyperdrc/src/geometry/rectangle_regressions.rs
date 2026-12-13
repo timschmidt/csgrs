@@ -1,13 +1,17 @@
+//! Check exact rectangle construction and its separate binary64 report under changes of scale, angle and budget.
+
 use super::{polygons_to_profile, rect_polygon};
 use crate::scalar::{scalar, try_compare};
 use crate::{PREDICATE_POLICY, Scalar};
 use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
 use std::cmp::Ordering::Equal;
 
+/// Require a certified comparison establishing equality of two exact measurements.
 fn same(left: &Scalar, right: &Scalar) {
     assert_eq!(try_compare(left, right), Ok(Equal));
 }
 
+/// Classify material around a large translated square whose report collapses along x.
 #[test]
 fn retained_large_rectangle_has_exact_corners_and_area() {
     // Original failing source from the dense-cluster campaign; keep its scale.
@@ -24,6 +28,7 @@ fn retained_large_rectangle_has_exact_corners_and_area() {
         ])
     );
     // The historical report ring still collapses; it cannot decide geometry.
+    assert!(!polygon.exterior().0.is_empty());
     assert!(polygon.exterior().0.iter().all(|point| point.x == 1e20));
     let region = polygons_to_profile(vec![polygon], None);
     for (offset, expected) in [
@@ -39,6 +44,7 @@ fn retained_large_rectangle_has_exact_corners_and_area() {
     }
 }
 
+/// Import the least positive binary64 width exactly before computing the squared area and half-widths.
 #[test]
 fn tiny_dimensions_do_not_underflow_before_import() {
     let width = f64::from_bits(1);
@@ -52,9 +58,11 @@ fn tiny_dimensions_do_not_underflow_before_import() {
     );
 }
 
+/// Keep native area and bounds when the right corners of the binary64 report overflow.
 #[test]
 fn finite_inputs_can_have_native_corners_beyond_float_range() {
     let polygon = rect_polygon([f64::MAX, 0.0], [f64::MAX, 2.0], 0.0);
+    assert!(polygon.exterior().0.is_empty());
     let center = Scalar::try_from(f64::MAX).unwrap();
     let half = crate::scalar::half(&center);
     assert_eq!(polygon.try_area().unwrap(), &center * Scalar::from(2));
@@ -64,6 +72,7 @@ fn finite_inputs_can_have_native_corners_beyond_float_range() {
     );
 }
 
+/// Check four equivalent quarter-turn rectangle extents, with probes on and just outside the left edge.
 #[test]
 fn quarter_turns_do_not_leave_float_trigonometric_slivers() {
     for angle in [90.0, -90.0, 270.0, 450.0] {
@@ -85,6 +94,7 @@ fn quarter_turns_do_not_leave_float_trigonometric_slivers() {
     }
 }
 
+/// Compare the four bounds of a 45-degree square to the exact square root of two and its area to four.
 #[test]
 fn exact_eighth_turn_retains_surd_corners_and_area() {
     let polygon = rect_polygon([0.0, 0.0], [2.0, 2.0], 45.0);
@@ -99,12 +109,14 @@ fn exact_eighth_turn_retains_surd_corners_and_area() {
     }
 }
 
+/// Retain area twelve after rotating the translated 2-by-6 rectangle through 30 degrees.
 #[test]
 fn non_dyadic_rotation_preserves_the_authored_area() {
     let polygon = rect_polygon([3.0, -4.0], [2.0, 6.0], 30.0);
     same(&polygon.try_area().unwrap(), &Scalar::from(12));
 }
 
+/// Zero and signed-zero sides produce empty native geometry, zero area and absent bounds.
 #[test]
 fn zero_rectangle_dimensions_are_certified_empty() {
     for size in [[0.0, 2.0], [2.0, -0.0], [0.0, 0.0]] {
@@ -115,6 +127,7 @@ fn zero_rectangle_dimensions_are_certified_empty() {
     }
 }
 
+/// Verify area and translated quarter-turn bounds with each combination of negative side signs.
 #[test]
 fn signed_dimensions_preserve_exact_regularized_rectangle() {
     for size in [[-4.0, 2.0], [4.0, -2.0], [-4.0, -2.0]] {
@@ -133,6 +146,7 @@ fn signed_dimensions_preserve_exact_regularized_rectangle() {
     }
 }
 
+/// Compare all four bounds and the area of an ordinary axis-aligned rectangle against integers.
 #[test]
 fn ordinary_axis_aligned_control_stays_exact() {
     let polygon = rect_polygon([1.0, -2.0], [4.0, 6.0], 0.0);
@@ -143,6 +157,7 @@ fn ordinary_axis_aligned_control_stays_exact() {
     );
 }
 
+/// Keep nonfinite center, size and angle inputs observable as failures on all three checked queries.
 #[test]
 fn non_finite_inputs_remain_typed_failures() {
     for (center, size, angle) in [
@@ -157,6 +172,7 @@ fn non_finite_inputs_remain_typed_failures() {
     }
 }
 
+/// Force the zero-budget scope to refuse root isolation and require the typed exhaustion reason.
 fn deny_refinement() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-36, 1368, -11034, 31728, -38280, 16620]
@@ -170,6 +186,7 @@ fn deny_refinement() {
         if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted));
 }
 
+/// Keep the failure on a rectangle built after exhaustion and verify a fresh construction outside the scope.
 #[test]
 fn denied_rectangle_construction_cannot_escape_and_can_retry() {
     let mut escaped = None;
@@ -188,6 +205,7 @@ fn denied_rectangle_construction_cannot_escape_and_can_retry() {
     );
 }
 
+/// Build the rational quarter-turn fixture within a fresh zero budget and check its work receipt and exact area.
 #[test]
 fn fresh_zero_budget_keeps_exact_rectangle_fast_paths() {
     let result =
@@ -199,6 +217,7 @@ fn fresh_zero_budget_keeps_exact_rectangle_fast_paths() {
     assert_eq!(polygon.try_area().unwrap(), Scalar::from(8));
 }
 
+/// Read the exact bounds and unit area twice while the floating-point ring collapses to one position.
 #[test]
 fn one_unit_rectangle_survives_a_collapsed_report_view() {
     let polygon = rect_polygon([1e20, -1e20], [1.0, 1.0], 0.0);
@@ -212,6 +231,7 @@ fn one_unit_rectangle_survives_a_collapsed_report_view() {
         assert_eq!(polygon.try_bounds().unwrap(), Some(expected.clone()));
         assert_eq!(polygon.try_area().unwrap(), Scalar::one());
     }
+    assert!(polygon.exterior().0.len() >= 2);
     assert!(
         polygon
             .exterior()
@@ -221,6 +241,7 @@ fn one_unit_rectangle_survives_a_collapsed_report_view() {
     );
 }
 
+/// Distinguish the sum of the input dyadics from x = 1 when classifying the right edge.
 #[test]
 fn finite_source_dyadics_are_not_rounded_after_corner_arithmetic() {
     let polygon = rect_polygon([0.95, 0.0], [0.1, 0.1], 0.0);
@@ -238,6 +259,7 @@ fn finite_source_dyadics_are_not_rounded_after_corner_arithmetic() {
     );
 }
 
+/// Classify the shared edge of adjacent large rectangles, require empty regularized intersection, and verify union area.
 #[test]
 fn retained_large_rectangles_share_the_exact_closed_edge() {
     let left = polygons_to_profile(
@@ -267,6 +289,7 @@ fn retained_large_rectangles_share_the_exact_closed_edge() {
     );
 }
 
+/// For four finite rotations including a large angle, require positive area, native bounds and correct center and distant probes.
 #[test]
 fn general_degree_rotation_keeps_native_center_membership() {
     for angle in [33.0, 393.0, -327.0, 1e20] {
@@ -289,6 +312,7 @@ fn general_degree_rotation_keeps_native_center_membership() {
     }
 }
 
+/// Enforce active exhaustion even for a zero side and recover the canonical empty region in a fresh scope.
 #[test]
 fn empty_rectangle_cannot_escape_an_exhausted_construction_scope() {
     let mut escaped = None;
@@ -307,6 +331,7 @@ fn empty_rectangle_cannot_escape_an_exhausted_construction_scope() {
     );
 }
 
+/// Warm the exact area and bounds, check exhaustion through a clone, then retry the same cached object.
 #[test]
 fn warm_rectangle_measurements_obey_exhaustion_and_retry() {
     let polygon = rect_polygon([1e20, 0.0], [1.0, 2.0], 90.0);
@@ -325,6 +350,7 @@ fn warm_rectangle_measurements_obey_exhaustion_and_retry() {
     assert_eq!(cloned.try_bounds().unwrap(), bounds);
 }
 
+/// Require zero-radius rounding and unselected chamfers to retain the exact underlying rectangle.
 #[test]
 fn rectangle_fallbacks_keep_the_native_source() {
     for polygon in [
@@ -341,6 +367,7 @@ fn rectangle_fallbacks_keep_the_native_source() {
     }
 }
 
+/// Require a certified rectangle and its exact area when called inside an approximate preview.
 #[test]
 fn enclosing_preview_does_not_supply_rectangle_decisions() {
     let preview = hypercurve::CurvePreviewOptions::try_approximate_512(1.0, 1.0)

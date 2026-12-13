@@ -54479,9 +54479,71 @@ Focused warning-denied Clippy, workspace formatting and the 19 audit-tool tests
 passed. The tracked-file inventory has 861 Rust paths without an exact ledger
 reference.
 
+## Witnessed support bounds and PCB bounds regressions (12 December 2026)
+
+At `bb8f4c637`, a strict refresh of two integer-axis slabs failed on a
+symbolic zero expansion margin after replacing both maximum witnesses.
+The result-only error called the margin negative, and the carrier differed
+from its pre-call copy. The new regression checks that failure, the original
+strict refusal through the new API, restoration of both slabs and a
+successful retry under `APPROXIMATE_512`. A separate regression rebuilds one axis before a
+later zero axis rejects the update.
+
+For P6, P8, P9 and P19, traced construction and refresh through candidate
+selection, expansion checks, indexed point copies and the final source
+scan in `crates/hyperlimit/src/predicates/dop.rs`. The canonical witnessed
+constructor, refresh and both replay methods now return the local predicate
+receipt. An unresolved provisional comparison can leave the candidate in
+place if the final source scan establishes its extremality. A terminal
+comparison consumed during selection still qualifies the operation, even
+when a subsequent strict replay certifies the final bounds. A required
+comparison that declines returns its original refinement need and stage.
+Both refresh interfaces restore every changed slab on error.
+
+Updated `crates/hyperlimit/tests/composite_policy.rs`,
+`crates/hyperlimit/tests/support_dop.rs` and
+`crates/hyperlimit/tests/promoted_mesh_helpers.rs`. The symbolic controls
+exercise provisional comparisons, required extremum comparisons, and
+qualified expansion acceptance and rejection. Rational controls require
+certified outcomes for malformed sources as well as valid ones. The
+compatibility checks retain the former result-only field diagnostics.
+The crate guide and migration record distinguish selection provenance from
+a later replay of current projections.
+
+Reviewed `crates/hyperdrc/src/checks/bounds_regressions.rs`,
+`crates/hyperdrc/src/region/bounds_regressions.rs`,
+`crates/hyperdrc/src/region/projection_regressions.rs`,
+`crates/hyperdrc/src/geometry/rectangle.rs` and
+`crates/hyperdrc/src/geometry/rectangle_regressions.rs`. The spatial index
+must retain possible candidates when native bounds are unknown. Required
+readiness measurements propagate the refusal. Optional report locations
+can be absent for an independently proved finding. The silkscreen fixture
+has a finite native center. Removing its marker previously passed the
+finite-coordinate assertion. The revised test rejects that
+mutation and checks the supplied center exactly. Rectangle tests also
+distinguish a retained collapsed report ring from an empty overflowed
+view. The nested-material projection checks the disk and annulus areas
+individually against π and 5π, alongside component identity and total area.
+
+On native Linux, Hyperlimit passed 414 all-feature tests including doctests,
+and the three affected integration targets passed 36 tests with default features
+disabled. HyperDRC passed all 56 bounds, projection and rectangle regressions.
+An external default-feature consumer built, refreshed and replayed the integer
+witness fixture using the unpacked Hyperlimit, Hyperlattice and Hyperreal
+archives. Cargo metadata confirmed the three path dependencies came from
+those archives. Warning-denied Clippy passed for both crates.
+
+Private HTML built in both Hyperlimit configurations, for its three integration
+targets, and for the HyperDRC library. Nightly private Rustdoc JSON showed
+attached prose on all 183 authored declarations in the DOP module and all four
+items in the rectangle module. The 52 derive-generated DOP trait methods have
+no independently attached prose. Expanded harnesses retained the documented
+bodies of the 36 Hyperlimit and 56 HyperDRC fixture tests. The inventory has
+856 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
-Trace certainty through witnessed DOP construction, expansion and refresh.
+Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source
 rational-form comparisons underneath the spatial tensor projection.
 

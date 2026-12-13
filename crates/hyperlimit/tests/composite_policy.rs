@@ -506,3 +506,208 @@ fn legacy_dop_validators_keep_their_field_diagnostics() {
         Ok(())
     );
 }
+
+/// A symbolic zero margin requires a terminal comparison. A failed refresh must
+/// leave the previously published witnesses available for validation and retry.
+#[test]
+#[expect(deprecated, reason = "exercise compatibility diagnostics and rollback")]
+fn witnessed_refresh_preserves_the_carrier_on_failure() {
+    use hyperlimit::{
+        SupportDopAxis3, SupportDopExpansionReport, SupportDopValidationError, WitnessedSupportDop3,
+    };
+    let initial = [
+        point(0, 0, 0.into()),
+        point(2, 2, 0.into()),
+        point(1, 1, 0.into()),
+    ];
+    let axes = [
+        SupportDopAxis3::new([1, 0, 0]),
+        SupportDopAxis3::new([0, 1, 0]),
+    ];
+    let mut carrier = WitnessedSupportDop3::from_points_with_expansion(
+        &initial,
+        &axes,
+        SupportDopExpansionReport::integer_grid_rounding(2, terminal_zero()),
+        PredicatePolicy::APPROXIMATE_512,
+    )
+    .unwrap();
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let zero_margin = WitnessedSupportDop3::from_points(&initial, &axes, strict).unwrap();
+    assert_eq!(
+        hyperlimit::witnessed_support_dop3_from_points(&initial, &axes, strict),
+        Ok(zero_margin)
+    );
+    assert_eq!(
+        carrier.expansion.validate(strict),
+        Err(SupportDopValidationError::NegativeExpansion)
+    );
+    assert_eq!(
+        carrier.validate_against_points(&initial, strict),
+        Err(SupportDopValidationError::NegativeExpansion)
+    );
+    assert_eq!(carrier.validate_against_points(&initial, approx), Ok(()));
+    let original = carrier.clone();
+    let mut changed = initial.clone();
+    changed[2] = point(3, 4, 0.into());
+    assert_eq!(
+        carrier.refresh_for_changed_vertices(&changed, &[2], PredicatePolicy::STRICT),
+        Err(SupportDopValidationError::NegativeExpansion)
+    );
+    assert_eq!(carrier, original);
+    assert!(matches!(
+        carrier.refresh(&changed, &[2], PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert_eq!(carrier, original);
+    assert!(
+        matches!(carrier.refresh(&changed, &[2], PredicatePolicy::APPROXIMATE_512),
+        PredicateOutcome::Decided { value: Ok(r), certainty: Certainty::Approximate, .. } if r.axes_extended == 2)
+    );
+    assert_eq!(carrier.slabs[0].max.distance, Real::from(3));
+    assert_eq!(carrier.slabs[1].max.distance, Real::from(4));
+}
+
+/// Require the original strict sign refusal or the approximate terminal receipt
+/// for both successful and contradictory expansion claims.
+#[test]
+fn expansion_replay_preserves_sign_qualification_on_rejection() {
+    use hyperlimit::{SupportDopExpansionReport, SupportDopValidationError};
+    let mut report = SupportDopExpansionReport::integer_grid_rounding(1, terminal_zero());
+    for expected in [
+        Ok(()),
+        Err(SupportDopValidationError::ExpansionKindMismatch),
+    ] {
+        assert_eq!(
+            report.replay(PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(
+                hyperlimit::RefinementNeed::RealRefinement,
+                hyperlimit::Escalation::Undecided
+            )
+        );
+        assert!(matches!(report.replay(PredicatePolicy::APPROXIMATE_512),
+            PredicateOutcome::Decided { value, certainty: Certainty::Approximate, .. } if value == expected));
+        report.expanded_slabs = 0;
+    }
+}
+
+/// Equal projections of a rational and symbolic zero exercise source extremality
+/// independently of the expansion margin. A qualified refresh can be retried
+/// after strict replay refuses that same comparison.
+#[test]
+fn witnessed_extrema_keep_selection_and_replay_receipts() {
+    use hyperlimit::{SupportDopAxis3, WitnessedSupportDop3};
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let axes = [SupportDopAxis3::new([0, 0, 1])];
+    let points = [point(0, 0, 0.into()), point(1, 0, terminal_zero())];
+    assert!(matches!(
+        WitnessedSupportDop3::build(&points, &axes, None, strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    let PredicateOutcome::Decided {
+        value: Ok(mut dop),
+        certainty: Certainty::Approximate,
+        ..
+    } = WitnessedSupportDop3::build(&points, &axes, None, approx)
+    else {
+        panic!("expected qualified extrema")
+    };
+    assert_eq!((dop.slabs[0].min.vertex, dop.slabs[0].max.vertex), (0, 0));
+    assert!(matches!(
+        dop.replay(&points, strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        dop.replay(&points, approx),
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    let before = dop.clone();
+    assert!(matches!(
+        dop.refresh(&points, &[0], strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert_eq!(dop, before);
+    assert!(
+        matches!(dop.refresh(&points, &[0], approx), PredicateOutcome::Decided { value: Ok(r), certainty: Certainty::Approximate, .. } if r.axes_rebuilt == 1)
+    );
+}
+
+/// An uncertain comparison between provisional candidates can become irrelevant
+/// to the finished interval. Keep the qualification of a terminal decision even
+/// when the final extrema can be checked strictly.
+#[test]
+fn witnessed_candidate_decisions_survive_a_certified_final_replay() {
+    use hyperlimit::{SupportDopAxis3, WitnessedSupportDop3};
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let axes = [SupportDopAxis3::new([0, 0, 1])];
+    let points = [
+        point(0, 0, 0.into()),
+        point(1, 0, terminal_zero()),
+        point(2, 0, (-5).into()),
+        point(3, 0, 5.into()),
+    ];
+    let PredicateOutcome::Decided {
+        value: Ok(dop),
+        certainty: Certainty::Approximate,
+        ..
+    } = WitnessedSupportDop3::build(&points, &axes, None, approx)
+    else {
+        panic!("lost the candidate comparison")
+    };
+    assert_eq!((dop.slabs[0].min.vertex, dop.slabs[0].max.vertex), (2, 3));
+    assert!(matches!(
+        dop.replay(&points, strict),
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        }
+    ));
+    // During a strict scan the interior comparison can decline. The proof
+    // against the two later extrema is sufficient to complete construction.
+    assert!(
+        matches!(WitnessedSupportDop3::build(&points, &axes, None, strict),
+        PredicateOutcome::Decided { value: Ok(strict_dop), certainty: Certainty::Exact | Certainty::Filtered, .. } if strict_dop == dop)
+    );
+
+    let initial = [
+        point(0, 0, 0.into()),
+        point(1, 0, 5.into()),
+        point(2, 0, 1.into()),
+        point(3, 0, 2.into()),
+    ];
+    let PredicateOutcome::Decided {
+        value: Ok(mut refreshing),
+        certainty: Certainty::Exact | Certainty::Filtered,
+        ..
+    } = WitnessedSupportDop3::build(&initial, &axes, None, strict)
+    else {
+        panic!("expected certified integer bounds")
+    };
+    let mut changed = initial;
+    changed[2] = point(2, 0, terminal_zero());
+    changed[3] = point(3, 0, (-5).into());
+    assert!(matches!(refreshing.refresh(&changed, &[2, 3], approx),
+        PredicateOutcome::Decided { value: Ok(r), certainty: Certainty::Approximate, .. } if r.axes_extended == 1));
+    assert_eq!(
+        (
+            refreshing.slabs[0].min.vertex,
+            refreshing.slabs[0].max.vertex
+        ),
+        (3, 1)
+    );
+    assert!(matches!(
+        refreshing.replay(&changed, strict),
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        }
+    ));
+}

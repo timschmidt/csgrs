@@ -4,9 +4,9 @@
 //! General carriers retain bounds and optional indices; witnessed carriers also
 //! retain point copies and caller-declared projection margins. Bounds are exact
 //! scalar expressions, while selection/classification certainty depends on policy.
-//! General constructor/query outcomes carry receipts, but carriers and report
-//! records do not retain them. Witnessed Result APIs and legacy validators discard
-//! consumed receipts and map some unknown comparisons to ordinary errors.
+//! Build, refresh, replay and query outcomes carry local receipts. Keep the outcome
+//! alongside its carrier or report when a later operation needs that provenance.
+//! Legacy result-only interfaces map unresolved checks to field errors.
 //!
 //! Box queries test per-axis interval overlap; nonseparation need not imply a
 //! common spatial point. Plane queries use carrier and closed-side halfspace
@@ -164,26 +164,45 @@ impl SupportDopExpansionReport {
         }
     }
 
-    /// Check margin sign and kind/count consistency using the supplied policy.
-    ///
-    /// An unresolved nonnegativity comparison returns NegativeExpansion. None-kind
-    /// requires zero margin and zero expanded count; other kinds require all axes
-    /// counted as expanded. Decided approximate comparisons are accepted and their
-    /// receipts discarded. Success does not validate an external loss bound.
+    /// Replay the margin sign and kind/count checks. A decided result carries the
+    /// weakest consumed certainty. An unresolved comparison retains its refinement
+    /// need and stage. Adequacy for external rounding loss requires separate evidence.
+    pub fn replay(
+        &self,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = self.check(policy, &mut replay);
+        replay.finish(result)
+    }
+
+    /// Check the expansion fields, discarding certainty and mapping a refusal to its field diagnostic.
+    #[deprecated(since = "0.5.0", note = "use replay for the predicate receipt")]
     pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopValidationError> {
-        if !matches!(
-            compare_real_with_policy(&self.expansion, &Real::from(0), policy),
-            Some(Ordering::Greater | Ordering::Equal)
-        ) {
+        self.check(policy, &mut ReportReplay::default())
+    }
+
+    /// Check nonnegativity before the kind-specific consistency rules.
+    fn check(
+        &self,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<(), SupportDopValidationError> {
+        let zero = Real::zero();
+        if replay.inspect(
+            compare_reals_with_policy(&self.expansion, &zero, policy),
+            SupportDopValidationError::NegativeExpansion,
+        )? == Ordering::Less
+        {
             return Err(SupportDopValidationError::NegativeExpansion);
         }
         match self.kind {
             SupportDopExpansionKind::None => {
                 if self.expanded_slabs != 0
-                    || !matches!(
-                        compare_real_with_policy(&self.expansion, &Real::from(0), policy),
-                        Some(Ordering::Equal)
-                    )
+                    || replay.inspect(
+                        compare_reals_with_policy(&self.expansion, &zero, policy),
+                        SupportDopValidationError::ExpansionKindMismatch,
+                    )? != Ordering::Equal
                 {
                     return Err(SupportDopValidationError::ExpansionKindMismatch);
                 }
@@ -262,10 +281,9 @@ impl WitnessedSupportSlab3 {
 
 /// Support bounds with indexed source-point copies and declared expansion metadata.
 ///
-/// Construction and validation consume policy decisions but return ordinary
-/// Results without certainty receipts. Exact scalar storage alone does not prove
-/// exact extremum selection under an approximate policy. Public mutation can
-/// invalidate witness relationships; validation requires the source points.
+/// Retain the outcome of construction or refresh for its selection certainty.
+/// Public fields allow edits. Replay against the source points to establish the
+/// current bounds and indexed witnesses under a supplied policy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WitnessedSupportDop3 {
     /// Number of points summarized by this object.
@@ -277,18 +295,74 @@ pub struct WitnessedSupportDop3 {
 }
 
 impl WitnessedSupportDop3 {
-    /// Build raw witnessed slabs, then validate them against all supplied source points.
+    /// Select minimum and maximum witnesses on each supplied nonzero integer axis,
+    /// then check the selected bounds against every source point. Both slices must
+    /// be nonempty. Equal projections leave the existing candidate in place.
     ///
-    /// Requires nonempty points/axes, nonzero integer directions, matching expansion
-    /// axis count, and consistent expansion metadata. Slabs are scanned and then
-    /// rechecked for extremality. Unresolved comparisons become validation errors;
-    /// decided comparisons discard certainty. The report's margin is stored, not
-    /// applied to raw bounds, and its adequacy for any adapter loss is not proved.
+    /// Pass `None` for zero expansion. A supplied report declares one common margin
+    /// in projection units. Bounds store the raw extrema. The outcome includes the
+    /// qualification of candidate selection, margin checks and full-source validation.
+    /// Keep it when later decisions depend on this construction.
+    ///
+    /// ```
+    /// use hyperlimit::{Certainty, Point3, PredicateOutcome, PredicatePolicy,
+    ///                  SupportDopAxis3, WitnessedSupportDop3};
+    ///
+    /// let points = [Point3::new(3.into(), 0.into(), 0.into()),
+    ///               Point3::new((-2).into(), 1.into(), 0.into())];
+    /// let axes = [SupportDopAxis3::new([1, 0, 0])];
+    /// let outcome = WitnessedSupportDop3::build(&points, &axes, None, PredicatePolicy::STRICT);
+    /// match outcome {
+    ///     PredicateOutcome::Decided {
+    ///         value: Ok(dop), certainty: Certainty::Exact | Certainty::Filtered, ..
+    ///     } => assert_eq!((dop.slabs[0].min.vertex, dop.slabs[0].max.vertex), (1, 0)),
+    ///     other => panic!("expected certified integer extrema, got {other:?}"),
+    /// }
+    /// ```
+    pub fn build(
+        points: &[Point3],
+        axes: &[SupportDopAxis3],
+        expansion: Option<SupportDopExpansionReport>,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<Self, SupportDopValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = Self::build_checked(
+            points,
+            axes,
+            expansion.unwrap_or_else(|| SupportDopExpansionReport::exact(axes.len())),
+            policy,
+            &mut replay,
+        );
+        replay.finish(result)
+    }
+
+    /// Build with explicit expansion metadata and discard the construction receipt.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use build with Some(expansion) for the predicate receipt"
+    )]
     pub fn from_points_with_expansion(
         points: &[Point3],
         axes: &[SupportDopAxis3],
         expansion: SupportDopExpansionReport,
         policy: PredicatePolicy,
+    ) -> Result<Self, SupportDopValidationError> {
+        Self::build_checked(
+            points,
+            axes,
+            expansion,
+            policy,
+            &mut ReportReplay::default(),
+        )
+    }
+
+    /// Check dimensions and margin metadata, select candidates, then replay all their evidence.
+    fn build_checked(
+        points: &[Point3],
+        axes: &[SupportDopAxis3],
+        expansion: SupportDopExpansionReport,
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
     ) -> Result<Self, SupportDopValidationError> {
         if points.is_empty() {
             return Err(SupportDopValidationError::EmptyPointSet);
@@ -299,34 +373,36 @@ impl WitnessedSupportDop3 {
         if expansion.axis_count != axes.len() {
             return Err(SupportDopValidationError::ExpansionAxisCountMismatch);
         }
-        expansion.validate(policy)?;
+        expansion.check(policy, replay)?;
         let slabs = axes
             .iter()
-            .map(|&axis| compute_witnessed_slab(points, axis, policy))
+            .map(|&axis| compute_witnessed_slab(points, axis, policy, replay))
             .collect::<Result<Vec<_>, _>>()?;
         let support = Self {
             vertex_count: points.len(),
             slabs,
             expansion,
         };
-        support.validate_against_points(points, policy)?;
+        support.check(points, policy, replay)?;
         Ok(support)
     }
 
-    /// Build witnessed slabs with zero-margin metadata via [`Self::from_points_with_expansion`].
-    ///
-    /// Inherits its validation and receipt limitations; the no-expansion tag is a
-    /// caller-relative source claim, not an independent fidelity certificate.
+    /// Build with zero expansion and discard the construction receipt.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use build with None for the predicate receipt"
+    )]
     pub fn from_points(
         points: &[Point3],
         axes: &[SupportDopAxis3],
         policy: PredicatePolicy,
     ) -> Result<Self, SupportDopValidationError> {
-        Self::from_points_with_expansion(
+        Self::build_checked(
             points,
             axes,
             SupportDopExpansionReport::exact(axes.len()),
             policy,
+            &mut ReportReplay::default(),
         )
     }
 
@@ -344,16 +420,37 @@ impl WitnessedSupportDop3 {
         )
     }
 
-    /// Recheck counts, expansion consistency, witness identity/projections, and all extrema.
-    ///
-    /// Uses point PartialEq for retained copies and policy comparisons for projection
-    /// relations. Unknown comparisons map to specific validation errors; approximate
-    /// decisions can pass without a returned receipt. Every point is examined for
-    /// each slab. Expansion adequacy relative to external source loss is not checked.
+    /// Check dimensions, expansion metadata, retained point copies, projected distances
+    /// and extremality against every source point. Each point copy must structurally
+    /// match the indexed source, even if a different expression denotes the same coordinates.
+    /// Both success and a specific mismatch carry the local predicate receipt. An
+    /// unresolved required comparison returns its original need and stage.
+    pub fn replay(
+        &self,
+        points: &[Point3],
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = self.check(points, policy, &mut replay);
+        replay.finish(result)
+    }
+
+    /// Check the source points, discarding certainty and mapping unresolved predicates to field errors.
+    #[deprecated(since = "0.5.0", note = "use replay for the predicate receipt")]
     pub fn validate_against_points(
         &self,
         points: &[Point3],
         policy: PredicatePolicy,
+    ) -> Result<(), SupportDopValidationError> {
+        self.check(points, policy, &mut ReportReplay::default())
+    }
+
+    /// Check structural dimensions and consume every projection needed to establish the extrema.
+    fn check(
+        &self,
+        points: &[Point3],
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
     ) -> Result<(), SupportDopValidationError> {
         if points.is_empty() {
             return Err(SupportDopValidationError::EmptyPointSet);
@@ -367,30 +464,80 @@ impl WitnessedSupportDop3 {
         if self.expansion.axis_count != self.slabs.len() {
             return Err(SupportDopValidationError::ExpansionAxisCountMismatch);
         }
-        self.expansion.validate(policy)?;
+        self.expansion.check(policy, replay)?;
         for slab in &self.slabs {
-            validate_witnessed_slab(slab, points, policy)?;
+            validate_witnessed_slab(slab, points, policy, replay)?;
         }
         Ok(())
     }
 
-    /// Update slabs for supplied changed indices, then validate against the full point set.
+    /// Refresh changed extrema and validate all axes against the full point set.
+    /// A changed witness triggers an axis rebuild. Other changed points may extend
+    /// a bound. Duplicate indices are counted as supplied. On success the counters
+    /// describe these updates and the outcome qualifies selection and validation.
     ///
-    /// A listed extremum witness triggers a full axis rebuild; other listed points
-    /// can extend bounds. Duplicate indices are counted and revisited. Unresolved
-    /// extension comparisons do not update an extremum, but the final full validation
-    /// can reject unresolved or missed bounds. Final validation still scans every
-    /// point for every slab, so work is not bounded only by the changed subset.
-    ///
-    /// Mutations are not transactional: an error can leave earlier slab updates in
-    /// place. Counts/indices are checked first; expansion consistency and retained
-    /// witness validity are rechecked after updates. Success returns counters without
-    /// certainty receipts or a proof that an expansion margin covers external loss.
+    /// On rejection or an unresolved required comparison, the carrier retains its
+    /// previous slabs. Rollback storage is proportional to the axes actually updated.
+    /// The full-source validation also runs for an empty change list. The receipt
+    /// describes this update. Keep earlier receipts for inherited source provenance.
+    pub fn refresh(
+        &mut self,
+        points: &[Point3],
+        changed_vertices: &[usize],
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<SupportDopRefreshReport, SupportDopValidationError>> {
+        let mut replay = ReportReplay::default();
+        let result = self.refresh_checked(points, changed_vertices, policy, &mut replay);
+        replay.finish(result)
+    }
+
+    /// Update transactionally and return counters without the predicate receipt.
+    #[deprecated(since = "0.5.0", note = "use refresh for the predicate receipt")]
     pub fn refresh_for_changed_vertices(
         &mut self,
         points: &[Point3],
         changed_vertices: &[usize],
         policy: PredicatePolicy,
+    ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
+        self.refresh_checked(
+            points,
+            changed_vertices,
+            policy,
+            &mut ReportReplay::default(),
+        )
+    }
+
+    /// Keep previous values for touched axes until full-source validation has succeeded.
+    fn refresh_checked(
+        &mut self,
+        points: &[Point3],
+        changed_vertices: &[usize],
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+    ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
+        let mut previous = Vec::new();
+        let result = self
+            .update_slabs(points, changed_vertices, policy, replay, &mut previous)
+            .and_then(|report| {
+                self.check(points, policy, replay)?;
+                Ok(report)
+            });
+        if result.is_err() {
+            for (index, slab) in previous {
+                self.slabs[index] = slab;
+            }
+        }
+        result
+    }
+
+    /// Rebuild invalidated axes and extend other extrema, saving each changed slab once.
+    fn update_slabs(
+        &mut self,
+        points: &[Point3],
+        changed_vertices: &[usize],
+        policy: PredicatePolicy,
+        replay: &mut ReportReplay,
+        previous: &mut Vec<(usize, WitnessedSupportSlab3)>,
     ) -> Result<SupportDopRefreshReport, SupportDopValidationError> {
         if self.vertex_count != points.len() {
             return Err(SupportDopValidationError::VertexCountMismatch);
@@ -413,44 +560,45 @@ impl WitnessedSupportDop3 {
             invalidated_witness_axes: 0,
         };
 
-        for slab in &mut self.slabs {
+        for (index, slab) in self.slabs.iter_mut().enumerate() {
             let witness_invalidated = changed_vertices
                 .iter()
                 .any(|&vertex| vertex == slab.min.vertex || vertex == slab.max.vertex);
             if witness_invalidated {
-                *slab = compute_witnessed_slab(points, slab.axis, policy)?;
+                let updated = compute_witnessed_slab(points, slab.axis, policy, replay)?;
+                previous.push((index, std::mem::replace(slab, updated)));
                 report.axes_rebuilt += 1;
                 report.invalidated_witness_axes += 1;
                 continue;
             }
 
-            let mut extended = false;
+            let mut original = None;
             for &vertex in changed_vertices {
                 let distance = support_distance_on_integer_axis(&points[vertex], slab.axis);
                 if matches!(
-                    compare_real_with_policy(&distance, &slab.min.distance, policy),
+                    candidate_order(&distance, &slab.min.distance, policy, replay),
                     Some(Ordering::Less)
                 ) {
+                    original.get_or_insert_with(|| slab.clone());
                     slab.min = support_witness(vertex, &points[vertex], distance.clone());
-                    extended = true;
                 }
                 if matches!(
-                    compare_real_with_policy(&distance, &slab.max.distance, policy),
+                    candidate_order(&distance, &slab.max.distance, policy, replay),
                     Some(Ordering::Greater)
                 ) {
+                    original.get_or_insert_with(|| slab.clone());
                     slab.max = support_witness(vertex, &points[vertex], distance);
-                    extended = true;
                 }
             }
 
-            if extended {
+            if let Some(slab) = original {
+                previous.push((index, slab));
                 report.axes_extended += 1;
             } else {
                 report.axes_unchanged += 1;
             }
         }
 
-        self.validate_against_points(points, policy)?;
         Ok(report)
     }
 }
@@ -478,9 +626,9 @@ pub struct SupportDopRefreshReport {
 
 /// Witnessed-DOP construction, refresh, or validation failure.
 ///
-/// Some variants also represent undecided comparisons, as documented below. This
-/// Result interface does not return the underlying predicate reason, stage, or
-/// certainty, and successful approximate decisions can lose their qualification.
+/// On the receipt-bearing interfaces, rejected inputs and inconsistent evidence
+/// are decided errors. Required unresolved comparisons are returned separately
+/// as `PredicateOutcome::Unknown`. Legacy methods map refusals to field errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopValidationError {
     /// No source points were supplied.
@@ -556,7 +704,7 @@ impl SupportSlab3 {
     }
 }
 
-/// Qualification of a DOP report replay. An unresolved child ends the check at
+/// Qualification of DOP selection and validation. An unresolved required child ends the check at
 /// the legacy diagnostic for that location. Receipt-bearing callers recover the
 /// original uncertainty instead of interpreting that diagnostic as a mismatch.
 #[derive(Default)]
@@ -576,8 +724,8 @@ impl ReportReplay {
         })
     }
 
-    /// Publish the receipt for either a valid report or a decided mismatch.
-    fn finish<E>(self, result: Result<(), E>) -> PredicateOutcome<Result<(), E>> {
+    /// Publish the accumulated receipt on success or mismatch, or forward the required refusal.
+    fn finish<T, E>(self, result: Result<T, E>) -> PredicateOutcome<Result<T, E>> {
         match self.unknown {
             Some(unknown) => unknown.into_outcome(),
             None => PredicateOutcome::decided(result, self.trace.certainty, self.trace.stage),
@@ -1567,12 +1715,22 @@ pub fn support_dop3_from_points_with_policy(
 /// Forward to [`WitnessedSupportDop3::from_points`] with integer axes and zero-margin metadata.
 ///
 /// The Result reports validation errors but carries no predicate certainty receipt.
+#[deprecated(
+    since = "0.5.0",
+    note = "use WitnessedSupportDop3::build with None for the predicate receipt"
+)]
 pub fn witnessed_support_dop3_from_points_with_policy(
     points: &[Point3],
     axes: &[SupportDopAxis3],
     policy: PredicatePolicy,
 ) -> Result<WitnessedSupportDop3, SupportDopValidationError> {
-    WitnessedSupportDop3::from_points(points, axes, policy)
+    WitnessedSupportDop3::build_checked(
+        points,
+        axes,
+        SupportDopExpansionReport::exact(axes.len()),
+        policy,
+        &mut ReportReplay::default(),
+    )
 }
 
 /// Scan nonempty points for candidate extrema on a nonzero integer axis.
@@ -1580,11 +1738,12 @@ pub fn witnessed_support_dop3_from_points_with_policy(
 /// Only decided strict improvements replace witnesses; equal or unknown comparisons
 /// leave the current candidate. Ties therefore retain the first point. This helper
 /// must be followed by full witnessed-slab validation before publishing success;
-/// it discards receipts and does not itself reject unresolved ordering.
+/// it records decided comparisons and leaves required ordering proofs to validation.
 fn compute_witnessed_slab(
     points: &[Point3],
     axis: SupportDopAxis3,
     policy: PredicatePolicy,
+    replay: &mut ReportReplay,
 ) -> Result<WitnessedSupportSlab3, SupportDopValidationError> {
     axis.validate()?;
     let first = points
@@ -1596,13 +1755,13 @@ fn compute_witnessed_slab(
     for (vertex, point) in points.iter().enumerate().skip(1) {
         let distance = support_distance_on_integer_axis(point, axis);
         if matches!(
-            compare_real_with_policy(&distance, &min.distance, policy),
+            candidate_order(&distance, &min.distance, policy, replay),
             Some(Ordering::Less)
         ) {
             min = support_witness(vertex, point, distance.clone());
         }
         if matches!(
-            compare_real_with_policy(&distance, &max.distance, policy),
+            candidate_order(&distance, &max.distance, policy, replay),
             Some(Ordering::Greater)
         ) {
             max = support_witness(vertex, point, distance);
@@ -1614,31 +1773,38 @@ fn compute_witnessed_slab(
 /// Validate the axis, both source witnesses, bound order, and every point's projection.
 ///
 /// Unknown order becomes UnknownSlabOrder; inverted bounds or an outlying point
-/// produce the corresponding extremum error. All comparison receipts are dropped.
+/// produce the corresponding extremum error. Required comparisons contribute to the replay receipt.
 fn validate_witnessed_slab(
     slab: &WitnessedSupportSlab3,
     points: &[Point3],
     policy: PredicatePolicy,
+    replay: &mut ReportReplay,
 ) -> Result<(), SupportDopValidationError> {
     slab.axis.validate()?;
-    validate_support_witness(&slab.min, slab.axis, points, policy)?;
-    validate_support_witness(&slab.max, slab.axis, points, policy)?;
-    match compare_real_with_policy(&slab.min.distance, &slab.max.distance, policy) {
-        Some(Ordering::Less | Ordering::Equal) => {}
-        Some(Ordering::Greater) => return Err(SupportDopValidationError::WitnessNotMinimal),
-        None => return Err(SupportDopValidationError::UnknownSlabOrder),
+    validate_support_witness(&slab.min, slab.axis, points, policy, replay)?;
+    validate_support_witness(&slab.max, slab.axis, points, policy, replay)?;
+    if replay.inspect(
+        compare_reals_with_policy(&slab.min.distance, &slab.max.distance, policy),
+        SupportDopValidationError::UnknownSlabOrder,
+    )? == Ordering::Greater
+    {
+        return Err(SupportDopValidationError::WitnessNotMinimal);
     }
     for point in points {
         let distance = support_distance_on_integer_axis(point, slab.axis);
-        match compare_real_with_policy(&distance, &slab.min.distance, policy) {
-            Some(Ordering::Less) => return Err(SupportDopValidationError::WitnessNotMinimal),
-            Some(Ordering::Equal | Ordering::Greater) => {}
-            None => return Err(SupportDopValidationError::UnknownSlabOrder),
+        if replay.inspect(
+            compare_reals_with_policy(&distance, &slab.min.distance, policy),
+            SupportDopValidationError::UnknownSlabOrder,
+        )? == Ordering::Less
+        {
+            return Err(SupportDopValidationError::WitnessNotMinimal);
         }
-        match compare_real_with_policy(&distance, &slab.max.distance, policy) {
-            Some(Ordering::Greater) => return Err(SupportDopValidationError::WitnessNotMaximal),
-            Some(Ordering::Less | Ordering::Equal) => {}
-            None => return Err(SupportDopValidationError::UnknownSlabOrder),
+        if replay.inspect(
+            compare_reals_with_policy(&distance, &slab.max.distance, policy),
+            SupportDopValidationError::UnknownSlabOrder,
+        )? == Ordering::Greater
+        {
+            return Err(SupportDopValidationError::WitnessNotMaximal);
         }
     }
     Ok(())
@@ -1647,12 +1813,13 @@ fn validate_witnessed_slab(
 /// Check an indexed point copy with PartialEq, then compare its recomputed projection.
 ///
 /// Unknown projection equality is WitnessDistanceMismatch just like decided
-/// inequality. No extremum check is made here and comparison receipts are dropped.
+/// inequality on the compatibility path. Replay distinguishes the original refusal.
 fn validate_support_witness(
     retained: &SupportWitness3,
     axis: SupportDopAxis3,
     points: &[Point3],
     policy: PredicatePolicy,
+    replay: &mut ReportReplay,
 ) -> Result<(), SupportDopValidationError> {
     let point = points
         .get(retained.vertex)
@@ -1661,10 +1828,11 @@ fn validate_support_witness(
         return Err(SupportDopValidationError::WitnessPointMismatch);
     }
     let replay_distance = support_distance_on_integer_axis(point, axis);
-    if !matches!(
-        compare_real_with_policy(&replay_distance, &retained.distance, policy),
-        Some(Ordering::Equal)
-    ) {
+    if replay.inspect(
+        compare_reals_with_policy(&replay_distance, &retained.distance, policy),
+        SupportDopValidationError::WitnessDistanceMismatch,
+    )? != Ordering::Equal
+    {
         return Err(SupportDopValidationError::WitnessDistanceMismatch);
     }
     Ok(())
@@ -1686,13 +1854,19 @@ fn support_distance_on_integer_axis(point: &Point3, axis: SupportDopAxis3) -> Re
         + point.z.clone() * Real::from(axis.direction[2])
 }
 
-/// Extract an optional policy ordering, discarding certainty, stage, and unresolved diagnostics.
-fn compare_real_with_policy(
+/// Record a decided candidate comparison. A refusal leaves the current candidate in
+/// place. Full-source validation must establish every published bound independently.
+fn candidate_order(
     left: &Real,
     right: &Real,
     policy: PredicatePolicy,
+    replay: &mut ReportReplay,
 ) -> Option<Ordering> {
-    compare_reals_with_policy(left, right, policy).value()
+    decided(
+        compare_reals_with_policy(left, right, policy),
+        &mut replay.trace,
+    )
+    .ok()
 }
 
 /// Check only `slab.min <= slab.max`, preserving the comparison outcome; axes and witnesses are unchecked.
@@ -2426,7 +2600,7 @@ mod tests {
             max: support_witness(0, &points[0], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(&inverted, &points, APPROX),
+            validate_witnessed_slab(&inverted, &points, APPROX, &mut ReportReplay::default()),
             Err(SupportDopValidationError::WitnessNotMinimal)
         );
 
@@ -2438,7 +2612,12 @@ mod tests {
             max: support_witness(1, &uncertain_points[1], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(&uncertain, &uncertain_points, PredicatePolicy::STRICT),
+            validate_witnessed_slab(
+                &uncertain,
+                &uncertain_points,
+                PredicatePolicy::STRICT,
+                &mut ReportReplay::default()
+            ),
             Err(SupportDopValidationError::UnknownSlabOrder)
         );
 
@@ -2450,7 +2629,12 @@ mod tests {
             max: support_witness(1, &points[1], 1.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(&uncertain_min_order, &points, PredicatePolicy::STRICT),
+            validate_witnessed_slab(
+                &uncertain_min_order,
+                &points,
+                PredicatePolicy::STRICT,
+                &mut ReportReplay::default()
+            ),
             Err(SupportDopValidationError::UnknownSlabOrder)
         );
 
@@ -2462,7 +2646,12 @@ mod tests {
             max: support_witness(1, &points[1], 0.into()),
         };
         assert_eq!(
-            validate_witnessed_slab(&uncertain_max_order, &points, PredicatePolicy::STRICT),
+            validate_witnessed_slab(
+                &uncertain_max_order,
+                &points,
+                PredicatePolicy::STRICT,
+                &mut ReportReplay::default()
+            ),
             Err(SupportDopValidationError::UnknownSlabOrder)
         );
     }

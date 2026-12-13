@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Witnessed support bounds now expose the predicate receipts of `build`,
+  `refresh` and source `replay`. Expansion metadata has its own `replay`.
+  Failed refreshes restore all changed slabs for retry.
+
 - Box and plane support-DOP reports now expose `replay` for local evidence
   or source comparison. It preserves uncertainty and qualifies both success
   and mismatch. The result-only validators are deprecated for one release.

@@ -12,7 +12,7 @@ use hyperlimit::{
     SupportDopAabb3ValidationError, SupportDopAxis3, SupportDopExpansionKind,
     SupportDopExpansionReport, SupportDopPlane3ValidationError, SupportDopPlaneRelation,
     SupportDopRelation, SupportDopValidationError, SupportSlab3, WitnessedSupportDop3,
-    support_dop3_from_points, witnessed_support_dop3_from_points,
+    support_dop3_from_points,
 };
 use hyperreal::{Rational, Real};
 
@@ -46,7 +46,7 @@ fn pi(x: i64, y: i64, z: i64) -> Point3 {
 /// Check extrema indices for x, y, and x+y projections of four source points.
 ///
 /// The x+y bounds must be zero and six. Source count and slab count are checked;
-/// no assertion inspects the construction's certainty receipt.
+/// the construction must carry a certified receipt.
 #[test]
 fn support_dop_build_records_exact_support_witnesses() {
     let axes = vec![pi(1, 0, 0), pi(0, 1, 0), pi(1, 1, 0)];
@@ -444,24 +444,24 @@ fn witnessed_axis_and_expansion_metadata_contracts_are_replayable() {
 
     let exact = SupportDopExpansionReport::exact(1);
     assert_eq!(exact.kind, SupportDopExpansionKind::None);
-    assert_eq!(exact.validate(POLICY), Ok(()));
+    assert_eq!(certified(exact.replay(POLICY)), Ok(()));
 
     let rounded = SupportDopExpansionReport::integer_grid_rounding(1, r(2));
     assert_eq!(rounded.kind, SupportDopExpansionKind::IntegerGridRounding);
     assert_eq!(rounded.expanded_slabs, 1);
-    assert_eq!(rounded.validate(POLICY), Ok(()));
+    assert_eq!(certified(rounded.replay(POLICY)), Ok(()));
 
     let lossy = SupportDopExpansionReport::lossy_adapter(1);
     assert_eq!(lossy.kind, SupportDopExpansionKind::LossyAdapter);
-    assert_eq!(lossy.validate(POLICY), Ok(()));
+    assert_eq!(certified(lossy.replay(POLICY)), Ok(()));
 
     let points = [pi(-2, 0, 0), pi(4, 0, 0), pi(1, 0, 0)];
-    let dop = WitnessedSupportDop3::from_points_with_expansion(
+    let dop = certified(WitnessedSupportDop3::build(
         &points,
         &[SupportDopAxis3::new([1, 0, 0])],
-        rounded.clone(),
+        Some(rounded.clone()),
         POLICY,
-    )
+    ))
     .unwrap();
     assert_eq!(dop.slabs[0].conservative_min_distance(&rounded), r(-4));
     assert_eq!(dop.slabs[0].conservative_max_distance(&rounded), r(6));
@@ -469,25 +469,25 @@ fn witnessed_axis_and_expansion_metadata_contracts_are_replayable() {
     assert_eq!(dop.slabs[0].to_support_slab3().max_witness, Some(1));
 
     assert_eq!(
-        SupportDopExpansionReport::integer_grid_rounding(1, r(-1)).validate(POLICY),
+        certified(SupportDopExpansionReport::integer_grid_rounding(1, r(-1)).replay(POLICY)),
         Err(SupportDopValidationError::NegativeExpansion)
     );
     let mut inconsistent = SupportDopExpansionReport::exact(1);
     inconsistent.expanded_slabs = 1;
     assert_eq!(
-        inconsistent.validate(POLICY),
+        certified(inconsistent.replay(POLICY)),
         Err(SupportDopValidationError::ExpansionKindMismatch)
     );
     let mut inconsistent = SupportDopExpansionReport::exact(1);
     inconsistent.expansion = r(1);
     assert_eq!(
-        inconsistent.validate(POLICY),
+        certified(inconsistent.replay(POLICY)),
         Err(SupportDopValidationError::ExpansionKindMismatch)
     );
     let mut inconsistent = SupportDopExpansionReport::lossy_adapter(1);
     inconsistent.expanded_slabs = 0;
     assert_eq!(
-        inconsistent.validate(POLICY),
+        certified(inconsistent.replay(POLICY)),
         Err(SupportDopValidationError::ExpansionKindMismatch)
     );
 }
@@ -503,83 +503,83 @@ fn witnessed_support_dop_rejects_every_forgeable_source_mismatch() {
     let axes = [SupportDopAxis3::new([1, 0, 0])];
 
     assert_eq!(
-        WitnessedSupportDop3::from_points(&[], &axes, POLICY),
+        certified(WitnessedSupportDop3::build(&[], &axes, None, POLICY)),
         Err(SupportDopValidationError::EmptyPointSet)
     );
     assert_eq!(
-        WitnessedSupportDop3::from_points(&points, &[], POLICY),
+        certified(WitnessedSupportDop3::build(&points, &[], None, POLICY)),
         Err(SupportDopValidationError::EmptyAxisSet)
     );
     assert_eq!(
-        WitnessedSupportDop3::from_points_with_expansion(
+        certified(WitnessedSupportDop3::build(
             &points,
             &axes,
-            SupportDopExpansionReport::exact(2),
-            POLICY,
-        ),
+            Some(SupportDopExpansionReport::exact(2)),
+            POLICY
+        )),
         Err(SupportDopValidationError::ExpansionAxisCountMismatch)
     );
 
-    let dop = witnessed_support_dop3_from_points(&points, &axes, POLICY).unwrap();
-    assert_eq!(dop.validate_against_points(&points, POLICY), Ok(()));
+    let dop = certified(WitnessedSupportDop3::build(&points, &axes, None, POLICY)).unwrap();
+    assert_eq!(certified(dop.replay(&points, POLICY)), Ok(()));
     assert_eq!(
-        dop.validate_against_points(&[], POLICY),
+        certified(dop.replay(&[], POLICY)),
         Err(SupportDopValidationError::EmptyPointSet)
     );
 
     let mut forged = dop.clone();
     forged.slabs.clear();
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::EmptyAxisSet)
     );
 
     let mut forged = dop.clone();
     forged.vertex_count += 1;
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::VertexCountMismatch)
     );
 
     let mut forged = dop.clone();
     forged.expansion.axis_count += 1;
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::ExpansionAxisCountMismatch)
     );
 
     let mut forged = dop.clone();
     forged.slabs[0].axis = SupportDopAxis3::new([0, 0, 0]);
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::ZeroAxis)
     );
 
     let mut forged = dop.clone();
     forged.slabs[0].min.vertex = points.len();
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::WitnessOutOfRange)
     );
 
     let mut forged = dop.clone();
     forged.slabs[0].min.point = pi(99, 0, 0);
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::WitnessPointMismatch)
     );
 
     let mut forged = dop.clone();
     forged.slabs[0].min.distance = r(1);
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::WitnessDistanceMismatch)
     );
 
     let mut forged = dop.clone();
     forged.slabs[0].min = forged.slabs[0].max.clone();
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::WitnessNotMinimal)
     );
 
@@ -588,7 +588,7 @@ fn witnessed_support_dop_rejects_every_forgeable_source_mismatch() {
     forged.slabs[0].max.point = points[2].clone();
     forged.slabs[0].max.distance = r(2);
     assert_eq!(
-        forged.validate_against_points(&points, POLICY),
+        certified(forged.replay(&points, POLICY)),
         Err(SupportDopValidationError::WitnessNotMaximal)
     );
 }
@@ -603,55 +603,47 @@ fn witnessed_support_dop_refresh_distinguishes_rebuild_extension_and_noop() {
     let initial = [pi(0, 0, 0), pi(4, 0, 0), pi(2, 0, 0)];
     let axes = [SupportDopAxis3::new([1, 0, 0])];
 
-    let mut dop = WitnessedSupportDop3::from_points(&initial, &axes, POLICY).unwrap();
+    let mut dop = certified(WitnessedSupportDop3::build(&initial, &axes, None, POLICY)).unwrap();
     let mut points = initial.clone();
     points[2] = pi(6, 0, 0);
-    let report = dop
-        .refresh_for_changed_vertices(&points, &[2], POLICY)
-        .unwrap();
+    let report = certified(dop.refresh(&points, &[2], POLICY)).unwrap();
     assert_eq!(report.axes_extended, 1);
     assert_eq!(report.axes_rebuilt, 0);
     assert_eq!(report.axes_unchanged, 0);
     assert_eq!(report.invalidated_witness_axes, 0);
     assert_eq!(dop.slabs[0].max.vertex, 2);
 
-    let mut dop = WitnessedSupportDop3::from_points(&initial, &axes, POLICY).unwrap();
+    let mut dop = certified(WitnessedSupportDop3::build(&initial, &axes, None, POLICY)).unwrap();
     let mut points = initial.clone();
     points[2] = pi(-1, 0, 0);
-    let report = dop
-        .refresh_for_changed_vertices(&points, &[2], POLICY)
-        .unwrap();
+    let report = certified(dop.refresh(&points, &[2], POLICY)).unwrap();
     assert_eq!(report.axes_extended, 1);
     assert_eq!(dop.slabs[0].min.vertex, 2);
 
-    let mut dop = WitnessedSupportDop3::from_points(&initial, &axes, POLICY).unwrap();
+    let mut dop = certified(WitnessedSupportDop3::build(&initial, &axes, None, POLICY)).unwrap();
     let mut points = initial.clone();
     points[2] = pi(3, 0, 0);
-    let report = dop
-        .refresh_for_changed_vertices(&points, &[2], POLICY)
-        .unwrap();
+    let report = certified(dop.refresh(&points, &[2], POLICY)).unwrap();
     assert_eq!(report.axes_unchanged, 1);
 
-    let mut dop = WitnessedSupportDop3::from_points(&initial, &axes, POLICY).unwrap();
+    let mut dop = certified(WitnessedSupportDop3::build(&initial, &axes, None, POLICY)).unwrap();
     let mut points = initial.clone();
     points[1] = pi(5, 0, 0);
-    let report = dop
-        .refresh_for_changed_vertices(&points, &[1], POLICY)
-        .unwrap();
+    let report = certified(dop.refresh(&points, &[1], POLICY)).unwrap();
     assert_eq!(report.axes_rebuilt, 1);
     assert_eq!(report.invalidated_witness_axes, 1);
 
     assert_eq!(
-        dop.refresh_for_changed_vertices(&points, &[points.len()], POLICY),
+        certified(dop.refresh(&points, &[points.len()], POLICY)),
         Err(SupportDopValidationError::ChangedVertexOutOfRange)
     );
     assert_eq!(
-        dop.refresh_for_changed_vertices(&points[..2], &[], POLICY),
+        certified(dop.refresh(&points[..2], &[], POLICY)),
         Err(SupportDopValidationError::VertexCountMismatch)
     );
     dop.expansion.axis_count += 1;
     assert_eq!(
-        dop.refresh_for_changed_vertices(&points, &[], POLICY),
+        certified(dop.refresh(&points, &[], POLICY)),
         Err(SupportDopValidationError::ExpansionAxisCountMismatch)
     );
 }
@@ -870,4 +862,33 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         certified(forged.replay(None, POLICY)),
         Err(SupportDopPlane3ValidationError::RelationMismatch)
     );
+}
+
+/// A later zero axis can reject a rebuild after an earlier witness has moved.
+/// Restore the first slab and allow the corrected edit to run on the same carrier.
+#[test]
+fn refresh_restores_earlier_rebuilds_when_a_later_axis_is_invalid() {
+    let inputs = [pi(0, 0, 0), pi(1, 1, 0)];
+    let axes = [
+        SupportDopAxis3::new([1, 0, 0]),
+        SupportDopAxis3::new([0, 1, 0]),
+    ];
+    let mut dop = certified(WitnessedSupportDop3::build(&inputs, &axes, None, POLICY)).unwrap();
+    dop.slabs[1].axis = SupportDopAxis3::new([0, 0, 0]);
+    let before = dop.clone();
+    let changed = [inputs[0].clone(), pi(2, 3, 0)];
+    assert_eq!(
+        certified(dop.refresh(&changed, &[1], POLICY)),
+        Err(SupportDopValidationError::ZeroAxis)
+    );
+    assert_eq!(dop, before);
+    dop.slabs[1].axis = axes[1];
+    assert_eq!(
+        certified(dop.refresh(&changed, &[1], POLICY))
+            .unwrap()
+            .axes_rebuilt,
+        2
+    );
+    assert_eq!(dop.slabs[0].max.distance, r(2));
+    assert_eq!(dop.slabs[1].max.distance, r(3));
 }

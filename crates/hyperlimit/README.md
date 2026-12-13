@@ -51,7 +51,7 @@ policy outside this crate.
 | `LineSide`, `PlaneSide`, location/relation enums | Typed classifications for geometric queries. |
 | Evidence and `*Facts` types | Reusable exact structure for repeated queries. |
 | Report and validation types | Replayable classifications with retained intermediate evidence. |
-| `SupportDop3`, `WitnessedSupportDop3` | Exact support-slab bounding volumes, optionally retaining source witnesses. |
+| `SupportDop3`, `WitnessedSupportDop3` | Directional support intervals with policy-qualified extrema and optional source witnesses. |
 | `error::PredicateError`, `error::Result<T>` | Construction and validation errors. |
 
 ## Quick start
@@ -201,14 +201,18 @@ so retained decisions can be checked against their source geometry.
 | Task | API |
 | --- | --- |
 | Build a support DOP | `SupportDop3::from_points`, `support_dop3_from_points` |
-| Retain witnesses | `WitnessedSupportDop3::from_points`, `witnessed_support_dop3_from_points` |
-| Inspect or update | `slabs`, `validate`, `validate_against_points`, `refresh_for_changed_vertices`, `to_support_dop3` |
+| Retain witnesses | `WitnessedSupportDop3::build` |
+| Inspect or update | `slabs`, `replay`, `refresh`, `to_support_dop3` |
 | Classify | `classify_point`, `classify_aabb3`, `classify_plane3` and report variants |
 | Work with slabs/axes | `SupportDopAxis3`, `SupportSlab3::new`, `project_point` |
 | Test convex feasibility | `classify_halfspace_feasibility3`, `HalfspaceFeasibilityReport`, `HalfspaceInfeasibilityCertificate` |
 
-Witness and report types make broad-phase decisions replayable without turning
-their cached data into an unchecked certificate.
+A witnessed build takes source points, integer axes, optional expansion metadata
+and a predicate policy. Build, refresh and replay return a predicate outcome.
+Inspect its certainty on success or mismatch, and its refinement need on an
+undecided check. A failed refresh retains the previous slabs. Replaying current
+witnesses checks their source projections and extrema. Carry the original
+outcome separately when later operations depend on how those witnesses were selected.
 
 ### Batch evaluation
 

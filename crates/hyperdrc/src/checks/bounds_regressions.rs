@@ -1,6 +1,9 @@
+//! Exercise conservative broad-phase selection with incomplete bounds and finite grid limits.
+
 use super::spatial::LayerPolygonSpatialIndex;
 use crate::geometry::{Coord, LineString, Polygon, rect_polygon};
 
+/// Pair the exact triangle with a report ring of edge midpoints that omits its corners.
 fn coarse_unknown_bounds() -> Polygon<f64> {
     let native = crate::bounds_regressions::uncertain_bounds_polygon();
     // Midpoints on the three native edges are legitimate coarse report samples;
@@ -16,12 +19,14 @@ fn coarse_unknown_bounds() -> Polygon<f64> {
         vec![],
     )
 }
+/// Keep a stored polygon eligible when its report samples miss the query and its native bounds are undecided.
 #[test]
 fn layer_index_retains_stored_polygons_with_unknown_native_bounds() {
     let index = LayerPolygonSpatialIndex::new(&[coarse_unknown_bounds()], 0.0);
     let candidate = rect_polygon([0.94, 0.02], [0.005, 0.005], 0.0);
     assert_eq!(index.candidates_near_polygon(&candidate, 0.0), vec![0]);
 }
+/// Querying with undecided native bounds must retain the indexed rectangle near the omitted corner.
 #[test]
 fn layer_index_retains_candidates_for_unknown_query_bounds() {
     let index =
@@ -31,6 +36,7 @@ fn layer_index_retains_candidates_for_unknown_query_bounds() {
         vec![0]
     );
 }
+/// Keep failed source geometry in the candidate list so the later required check can report its failure.
 #[test]
 fn layer_index_retains_failed_sources_for_required_diagnostics() {
     let failed = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0)
@@ -42,6 +48,7 @@ fn layer_index_retains_failed_sources_for_required_diagnostics() {
     );
 }
 
+/// Across ten rectangle scales and three radii, require every pair whose exact closed intervals overlap after inflation.
 #[test]
 fn native_grid_preserves_closed_contacts_across_scales_and_cell_boundaries() {
     let polygons = vec![
@@ -89,6 +96,7 @@ fn native_grid_preserves_closed_contacts_across_scales_and_cell_boundaries() {
     }
 }
 
+/// Keep oversized stored boxes and return every candidate for a nonfinite query radius.
 #[test]
 fn native_grid_retains_large_boxes_and_nonfinite_search_radii() {
     let polygons = vec![

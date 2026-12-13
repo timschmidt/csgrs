@@ -1,11 +1,15 @@
+//! Exercise exact component ownership and finite report projection across mutation, budgets and threads.
+
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::scalar::scalar;
 use crate::*;
 
+/// Build a metadata-free unit square with an authored polygon report.
 fn square() -> PcbRegion {
     polygons_to_profile(vec![rect_polygon([0.5, 0.5], [1.0, 1.0], 0.0)], None)
 }
 
+/// Request exact polynomial root isolation that consumes the enclosing zero refinement allowance.
 fn deny_refinement() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-36, 1368, -11034, 31728, -38280, 16620]
@@ -17,12 +21,14 @@ fn deny_refinement() {
     assert!(polynomial.isolate_unit_interval_roots().is_err());
 }
 
+/// Require component extraction to propagate the retained source-construction error.
 #[test]
 fn failed_source_construction_cannot_publish_components() {
     let failed = square().with_exact_construction_error("retained source fixture");
     assert!(failed.exact_component_regions().is_err());
 }
 
+/// After extraction refuses an exhausted scope, retry the same square and obtain its single component.
 #[test]
 fn denied_component_extraction_is_retryable() {
     let region = square();
@@ -40,6 +46,7 @@ fn denied_component_extraction_is_retryable() {
     );
 }
 
+/// Warm the square’s component cache, exhaust the scope, and require extraction to observe the denial.
 #[test]
 fn warm_component_cache_cannot_bypass_an_exhausted_scope() {
     let region = square();
@@ -57,6 +64,7 @@ fn warm_component_cache_cannot_bypass_an_exhausted_scope() {
     assert_eq!(during, Some(None));
 }
 
+/// Check the projected unit disk’s exact area and the identity of its shared native component.
 #[test]
 fn native_projection_retains_certified_component_identity() {
     let region = PcbRegion::new(
@@ -75,6 +83,7 @@ fn native_projection_retains_certified_component_identity() {
     ));
 }
 
+/// Project a circle centered beyond binary64 range and check the returned operation and diagnostic.
 #[test]
 fn ordinary_finite_projection_failure_does_not_unwind() {
     let region = PcbRegion::new(
@@ -91,6 +100,7 @@ fn ordinary_finite_projection_failure_does_not_unwind() {
     assert!(error.detail.contains("not finite"));
 }
 
+/// Build an origin-centered native disk of the specified radius with identifiable layer metadata.
 fn native_circle(radius: Scalar) -> PcbRegion {
     PcbRegion::new(
         geometry::circle_region(&[Scalar::zero(), Scalar::zero()], &radius).unwrap(),
@@ -100,6 +110,7 @@ fn native_circle(radius: Scalar) -> PcbRegion {
     )
 }
 
+/// Preserve both authored report rings and their sampling when their native union has one component.
 #[test]
 fn authored_report_evidence_keeps_duplicate_profiles_and_sample_counts() {
     let polygon = geometry::circle_polygon([0.0, 0.0], 1.0, 17);
@@ -119,6 +130,7 @@ fn authored_report_evidence_keeps_duplicate_profiles_and_sample_counts() {
     assert!(error.detail.contains("source failed"));
 }
 
+/// Exercise report-cache denial and retry for authored geometry and generated cold and warm disk reports.
 #[test]
 fn report_cache_denial_is_retryable_for_authored_cold_and_warm_generated_views() {
     for (region, warm) in [
@@ -145,6 +157,7 @@ fn report_cache_denial_is_retryable_for_authored_cold_and_warm_generated_views()
     }
 }
 
+/// Replace a disk with a larger disk, an unprojectable disk and an empty set, checking cache invalidation and clone identity.
 #[test]
 fn projection_failure_is_not_cached_and_mutation_invalidates_components_and_views() {
     let mut region = native_circle(Scalar::one());
@@ -176,6 +189,7 @@ fn projection_failure_is_not_cached_and_mutation_invalidates_components_and_view
     assert!(region.try_to_multipolygon().unwrap().0.is_empty());
 }
 
+/// Check each projected disk or annulus against its component, hole count and analytic area in the nested material model.
 #[test]
 fn generated_report_retains_hole_and_nested_material_identity() {
     let ring = native_circle(Scalar::from(3))
@@ -192,7 +206,17 @@ fn generated_report_retains_hole_and_nested_material_identity() {
             .sum::<usize>(),
         1
     );
+    assert_eq!(view.0.len(), components.len());
     for (polygon, component) in view.0.iter().zip(components) {
+        let expected_area = match polygon.interiors().len() {
+            0 => Scalar::pi(),
+            1 => Scalar::from(5) * Scalar::pi(),
+            holes => panic!("unexpected hole count {holes}"),
+        };
+        assert_eq!(
+            crate::scalar::compare(polygon.exact_area().unwrap(), &expected_area),
+            Some(std::cmp::Ordering::Equal)
+        );
         assert!(std::sync::Arc::ptr_eq(
             &polygon.shared_exact_region(),
             component
@@ -207,6 +231,7 @@ fn generated_report_retains_hole_and_nested_material_identity() {
     );
 }
 
+/// Require the quadratic-cap report to reference the original curved component after finite projection.
 #[test]
 fn generated_quadratic_report_retains_native_curve_authority() {
     use hypercurve::{
@@ -247,6 +272,7 @@ fn generated_quadratic_report_retains_native_curve_authority() {
     );
 }
 
+/// Run denied and preview queries on a shared disk from four threads and check each scope’s outcome.
 #[test]
 fn concurrent_preview_and_denied_queries_keep_independent_scope_receipts() {
     let region = native_circle(Scalar::one());
@@ -288,6 +314,7 @@ fn concurrent_preview_and_denied_queries_keep_independent_scope_receipts() {
     });
 }
 
+/// Carry an unprojectable source’s name and requested layer through the uncertainty finding and readiness status.
 #[test]
 fn projection_uncertainty_reaches_readiness_with_requested_check_and_source() {
     let region = PcbRegion::new(
