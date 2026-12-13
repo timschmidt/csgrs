@@ -58784,12 +58784,33 @@ differential-pair geometry fixture exceeded its two-second threshold.
 It also missed the threshold alone in debug and passed alone under the
 repository's release test profile (1.66 seconds including fixture setup).
 
-## Next work
+## HyperDRC differential-pair nearest spacing (2026-12-13)
 
-Check whether the nearest-side-spacing warning considers a same-layer feature
-outside the configured search radius when a feature inside the bounding-box
-query has a larger actual boundary gap. Verify both the distance and the
-reported feature locations against independently placed geometry.
+Reviewed the differential-pair spacing consumer, global minimum helper,
+source feature references and maximum-spacing fixture in
+`crates/hyperdrc/src/checks/constraints.rs` (partial file). The threshold
+query and the nearest-feature warning answer different questions. On
+`891e055a6` three same-layer rectangles of width 2 and height 1 demonstrated
+the error. For a maximum of 0.5, the expanded bounding box admitted the
+diagonal feature at (2.5, 1.5) whose gap was sqrt(1/2). The smaller gap
+of 0.625 belonged to the feature at (2.625, 0). The report named the former.
+
+The corrected warning searches using a measured gap as an upper bound and
+falls back to every same-layer pair when the threshold search produced no
+measurement. The existing native region index retains candidates when an
+enclosure is unavailable. The required native distances and comparisons
+decide the minimum. The regression checks both reported feature anchors and
+the exact expected diagnostic text. The existing all-distant fixture and
+two-second sparse workload retain their original assertions.
+
+All 31 constraint tests passed in debug and release, including the sparse
+workload that missed its deadline before this change. All eight HyperDRC
+integration targets passed again (108 tests). Workspace formatting, private
+all-feature Rustdoc with warnings denied, all-target all-feature Clippy with
+warnings denied and the 19 audit script tests passed. The inventory now
+references 2,791 of 3,207 Rust paths, including partial reviews.
+
+## Next work
 
 Trace comparisons whose surviving rational log weights are fractional, and
 cases in which widening the coefficient budget would expand a power that an

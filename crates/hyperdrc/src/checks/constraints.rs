@@ -24,6 +24,7 @@ use super::impedance::{
 };
 use super::net_class::resolve_net_classes;
 use super::net_scope::{matching_class_indexes_for_feature, net_class_region_diagnostics};
+use super::spatial::NativeRegionSpatialIndex;
 use crate::Scalar;
 use crate::constraint_policy::{
     DifferentialRole, FabricationCapabilityConfig, NetClassConfig, StackupConfig, StackupLayerKind,
@@ -2003,6 +2004,9 @@ fn net_differential_pair_constraints(
     })
 }
 
+/// Check minimum spacing on same-layer non-via pairs and warn when their
+/// global minimum exceeds the maximum. Conservative bounds schedule native
+/// distance queries. Required metric failures produce geometry diagnostics.
 fn differential_pair_spacing_violations(
     pair: &str,
     pair_use: &DifferentialPairUse<'_>,
@@ -2038,28 +2042,29 @@ fn differential_pair_spacing_violations(
             return Ok(Vec::new());
         }
 
-        let mut negative_by_layer =
-            BTreeMap::<&str, Vec<(&CopperFeature, Option<ScalarBounds2>)>>::new();
-        for feature in &negative_features {
-            negative_by_layer
-                .entry(feature.layer.as_str())
-                .or_default()
-                .push((feature, native_region_bounds_scalar(&feature.region)));
-        }
+        let negative_index = NativeRegionSpatialIndex::new(
+            negative_features.iter().map(|feature| &feature.region),
+            &query_spacing,
+        );
+        let negative_bounds = negative_features
+            .iter()
+            .map(|feature| native_region_bounds_scalar(&feature.region))
+            .collect::<Vec<_>>();
         let mut exact_pair_count = 0_usize;
-        let mut closest_pair: Option<DifferentialGap<'_>> = None;
+        let mut observed_upper_bound = None;
         let mut has_pair_within_max = max_spacing.is_none();
         let mut violations = Vec::new();
 
         for positive in &positive_features {
-            let Some(negative_candidates) = negative_by_layer.get(positive.layer.as_str()) else {
-                continue;
-            };
             let positive_bounds = native_region_bounds_scalar(&positive.region);
-            for (negative, negative_bounds) in negative_candidates {
+            for index in negative_index.candidates_near(&positive.region, &query_spacing) {
+                let negative = negative_features[index];
+                if positive.layer != negative.layer {
+                    continue;
+                }
                 if positive_bounds
                     .as_ref()
-                    .zip(negative_bounds.as_ref())
+                    .zip(negative_bounds[index].as_ref())
                     .is_some_and(|(left, right)| {
                         !exact_bounds_may_be_within(left, right, &query_spacing)
                     })
@@ -2076,22 +2081,8 @@ fn differential_pair_spacing_violations(
                     continue;
                 };
                 exact_pair_count += 1;
-                let observed = DifferentialGap {
-                    positive,
-                    negative,
-                    gap: gap.clone(),
-                };
-                if closest_pair.as_ref().is_none_or(|closest| {
-                    crate::checks::metric_cmp_for_check(
-                        &gap,
-                        &closest.gap,
-                        "net-constraint-readiness",
-                        &[&positive.layer],
-                        &mut violations,
-                    )
-                    .is_some_and(|order| order.is_lt())
-                }) {
-                    closest_pair = Some(observed.clone());
+                if !has_pair_within_max && observed_upper_bound.is_none() {
+                    observed_upper_bound = Some(gap.clone());
                 }
 
                 if let Some(min_spacing) = min_spacing.as_ref()
@@ -2136,25 +2127,25 @@ fn differential_pair_spacing_violations(
             }
         }
 
-        if !has_pair_within_max {
-            if closest_pair.is_none() {
-                closest_pair = nearest_same_layer_pair_gap(
-                    &positive_features,
-                    &negative_features,
-                    &mut violations,
-                );
-            }
-            if let (Some(max_spacing), Some(closest)) = (max_spacing.as_ref(), closest_pair)
-                && crate::checks::metric_cmp_for_check(
-                    &closest.gap,
-                    max_spacing,
-                    "net-constraint-readiness",
-                    &[&closest.positive.layer],
-                    &mut violations,
-                )
-                .is_some_and(|order| order.is_gt())
-            {
-                violations.push(Violation::new(
+        if !has_pair_within_max
+            && let Some(max_spacing) = max_spacing.as_ref()
+            && let Some(closest) = nearest_same_layer_pair_gap(
+                &positive_features,
+                &negative_features,
+                &negative_index,
+                observed_upper_bound.as_ref(),
+                &mut violations,
+            )
+            && crate::checks::metric_cmp_for_check(
+                &closest.gap,
+                max_spacing,
+                "net-constraint-readiness",
+                &[&closest.positive.layer],
+                &mut violations,
+            )
+            .is_some_and(|order| order.is_gt())
+        {
+            violations.push(Violation::new(
                     "net-constraint-readiness",
                     Severity::Warning,
                     vec![closest.positive.layer.clone()],
@@ -2170,7 +2161,6 @@ fn differential_pair_spacing_violations(
                         max_spacing = max_spacing.diagnostic_decimal(-256),
                     )),
                 ));
-            }
         }
 
         log::trace!(
@@ -2185,16 +2175,24 @@ fn differential_pair_spacing_violations(
     })
 }
 
-#[derive(Clone, Debug)]
+/// Same-layer boundary distance and the source features used to locate the finding.
 struct DifferentialGap<'a> {
+    /// Source on the configured positive side.
     positive: &'a CopperFeature,
+    /// Source on the configured negative side.
     negative: &'a CopperFeature,
+    /// Native boundary distance before diagnostic formatting.
     gap: Scalar,
 }
 
+/// Find the global minimum in feature order. A measured pair gap bounds the
+/// search radius from above. With no measured pair, examine every same-layer
+/// combination. A required distance or ordering failure declines the minimum.
 fn nearest_same_layer_pair_gap<'a>(
     positive_features: &[&'a CopperFeature],
     negative_features: &[&'a CopperFeature],
+    negative_index: &NativeRegionSpatialIndex,
+    observed_upper_bound: Option<&Scalar>,
     violations: &mut Vec<Violation>,
 ) -> Option<DifferentialGap<'a>> {
     crate::checks::geometry_result_for_check(
@@ -2202,9 +2200,13 @@ fn nearest_same_layer_pair_gap<'a>(
             positive_features
                 .iter()
                 .flat_map(|positive| {
-                    negative_features
-                        .iter()
-                        .map(move |negative| (*positive, *negative))
+                    let candidates = match observed_upper_bound {
+                        Some(radius) => negative_index.candidates_near(&positive.region, radius),
+                        None => (0..negative_features.len()).collect(),
+                    };
+                    candidates
+                        .into_iter()
+                        .map(move |index| (*positive, negative_features[index]))
                 })
                 .filter(|(positive, negative)| positive.layer == negative.layer)
                 .map(|(positive, negative)| {
@@ -3800,6 +3802,8 @@ mod tests {
         );
     }
 
+    /// Check both the all-distant fallback and a nearer feature outside the
+    /// configured search box when the box admits a diagonal candidate.
     #[test]
     fn net_constraint_differential_pair_max_spacing_reports_nearest_side_gap() {
         let classes = vec![
@@ -3836,6 +3840,33 @@ mod tests {
                 .filter(|message| message.contains("nearest side spacing"))
                 .count(),
             1
+        );
+
+        // Each rectangle is 2 by 1. The diagonal pair has a gap of
+        // sqrt(0.5² + 0.5²), while the axial pair has a smaller gap of 0.625.
+        let feature_at = |net, center| feature("F.Cu", net, CopperKind::Segment, center, 2.0, 1.0);
+        let board = board_with_features(vec![
+            feature_at("USB_D+", [0.0, 0.0]),
+            feature_at("USB_D-", [2.5, 1.5]),
+            feature_at("USB_D-", [2.625, 0.0]),
+        ]);
+        let findings = net_constraint_readiness(&classes, None, &[board], &[]);
+        let nearest = findings
+            .iter()
+            .filter(|finding| {
+                finding
+                    .message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("nearest side spacing"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(nearest.len(), 1);
+        assert_eq!(nearest[0].locations, [[0.0, 0.0], [2.625, 0.0]]);
+        assert_eq!(
+            nearest[0].message.as_deref(),
+            Some(
+                "differential pair usb nearest side spacing 0.625000 is above configured maximum 0.500000"
+            )
         );
     }
 

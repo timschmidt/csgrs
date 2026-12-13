@@ -11,6 +11,8 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Differential-pair maximum-spacing warnings identify the nearest same-layer
+  pair even when its gap exceeds the configured search radius.
 - JUnit reports zero skipped cases in its active-finding suite. The waived
   property retains the waiver count. Display strings replace characters
   excluded by XML 1.0 with U+FFFD.
