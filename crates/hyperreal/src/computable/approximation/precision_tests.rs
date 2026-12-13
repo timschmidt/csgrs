@@ -467,3 +467,183 @@ fn product_magnitude_queries_follow_the_evaluation_signal() {
         assert_eq!(value.approx(-8), actual);
     }
 }
+
+/// Direct addition must honour the active signal and may only discard a term
+/// after a completed probe. The iterative entry point must enclose the same sum.
+#[test]
+fn addition_magnitude_uses_the_active_signal() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let mut angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    angle.abort(Arc::new(AtomicBool::new(true)));
+    let sum = Approximation::Add(angle.clone(), angle);
+    // 2 * atan(1/2) * 256 lies between 237 and 238.
+    for sample in [sum.approximate(&None, -8), raw(sum).approx(-8)] {
+        assert!(sample == 237.into() || sample == 238.into(), "{sample}");
+    }
+}
+
+/// Two separated samples of four on the coarsest grid must add to eight,
+/// even though neither leading exponent fits narrow magnitude metadata.
+#[test]
+fn addition_magnitude_retains_wide_samples() {
+    for n in [-4, 4] {
+        let x = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MAX,
+        ));
+        assert_eq!(x.approx(i32::MAX), BigInt::from(n));
+        let sum = Approximation::Add(x.clone(), x);
+        assert_eq!(sum.approximate(&None, i32::MAX), BigInt::from(2 * n));
+        assert_eq!(raw(sum).approx(i32::MAX), BigInt::from(2 * n));
+    }
+}
+
+/// At p = MIN + 4 the optional magnitude probe itself lacks a guard bit.
+/// A guarded sum still fits and resolves two scaled principal angles.
+#[test]
+fn addition_magnitude_at_the_last_probe_grid() {
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let x = raw(Approximation::Offset(angle, i32::MIN + 8));
+    let sum = Approximation::Add(x.clone(), x);
+    // 32 * atan(1/2) lies between 14 and 15.
+    for sample in [
+        sum.approximate(&None, i32::MIN + 4),
+        raw(sum).approx(i32::MIN + 4),
+    ] {
+        assert!(sample == 14.into() || sample == 15.into(), "{sample}");
+    }
+}
+
+/// Resolve a divisor below the formatting search floor, including through
+/// an independently stopped child. Its reciprocal is about 34.51 output units.
+#[test]
+fn reciprocal_magnitude_below_the_default_search_floor() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let floor = i32::MIN / 3;
+    for stopped_child in [false, true] {
+        let angle = raw(Approximation::AtanRational(
+            Rational::fraction(1, 2).unwrap(),
+        ));
+        let mut x = raw(Approximation::Offset(angle, floor - 10));
+        if stopped_child {
+            x.abort(Arc::new(AtomicBool::new(true)));
+        }
+        let reciprocal = raw(Approximation::Inverse(x));
+        let p = -floor + 6;
+        let sample = reciprocal.approx(p);
+        // 16 / atan(1/2) lies strictly between 34 and 35.
+        assert!(sample == 34.into() || sample == 35.into(), "{sample}");
+        assert_eq!(reciprocal.approx(p), sample);
+    }
+}
+
+/// An opaque zero never separates, even at the finest usable divisor grid.
+/// A coarse reciprocal request must leave the parent cache empty on refusal.
+#[test]
+fn reciprocal_magnitude_failure_cannot_publish_zero() {
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let x = raw(Approximation::Add(
+        angle.clone(),
+        raw(Approximation::Negate(angle)),
+    ));
+    assert_ne!(x.certified_sign_and_msd().0, Some(Sign::NoSign));
+    // Exact cancellation justifies the zero sample. Seed it to avoid materializing
+    // the individual transcendental children at a billion-bit precision.
+    x.internal.store_cache_value(i32::MIN, BigInt::zero());
+    let reciprocal = raw(Approximation::Inverse(x));
+    assert!(std::panic::catch_unwind(|| reciprocal.approx(i32::MAX)).is_err());
+    assert!(reciprocal.internal.cache_snapshot().is_none());
+}
+
+/// A stopped reciprocal demand must not initiate a fresh divisor-magnitude
+/// sample through an unflagged child. A fresh request must still recover.
+#[test]
+fn reciprocal_magnitude_probe_respects_outer_cancellation() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let reciprocal = raw(Approximation::Inverse(angle.clone()));
+    let stop = Some(Arc::new(AtomicBool::new(true)));
+    let _ = reciprocal.approx_signal(&stop, -8);
+    assert!(angle.internal.cache_snapshot().is_none());
+    assert!(reciprocal.internal.cache_snapshot().is_none());
+    let sample = reciprocal.approx(-8);
+    assert!(sample == 552.into() || sample == 553.into(), "{sample}");
+}
+
+/// A warm, separated divisor on the coarsest grid can still determine a signed
+/// reciprocal at the finest grid. Exercise both sides of the final halfway case.
+#[test]
+fn reciprocal_magnitude_retains_coarse_divisor_samples() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    for (n, expected) in [(4, 1), (-4, -1), (8, 0), (-8, 0)] {
+        let mut x = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MAX,
+        ));
+        assert_eq!(x.approx(i32::MAX), BigInt::from(n));
+        x.abort(Arc::new(AtomicBool::new(true)));
+        let value = raw(Approximation::Inverse(x));
+        assert_eq!(value.approx(i32::MIN), BigInt::from(expected));
+    }
+}
+
+/// Bound both signs of a shifted arctangent reciprocal independently with MPFR.
+/// Exact binary rescaling cancels the source shift before constructing the oracle.
+/// Vary demand order to cover fresh and cached magnitude probes on each graph.
+#[test]
+fn reciprocal_magnitude_matches_directed_bounds_across_scales() {
+    use rug::{Float, float::Round};
+    crate::mpfr_test::cleanup_on_thread_exit();
+    for sign in [-1, 1] {
+        let bound = |direction, angle_direction| {
+            let mut value = Float::with_val(192, f64::from(sign) * 0.5);
+            value.atan_round(angle_direction);
+            value.recip_round(direction);
+            value
+        };
+        let lower = bound(Round::Down, Round::Up);
+        let upper = bound(Round::Up, Round::Down);
+        for shift in [i32::MIN / 3 - 10, -512, 0, 24, 192] {
+            for demands in [[16, -8, 0, -63], [-63, 0, -8, 16]] {
+                let angle = raw(Approximation::AtanRational(
+                    Rational::fraction(i64::from(sign), 2).unwrap(),
+                ));
+                let value = raw(Approximation::Inverse(raw(Approximation::Offset(
+                    angle, shift,
+                ))));
+                for k in demands {
+                    crate::mpfr_enclosure::assert_enclosed(
+                        value.approx(k - shift),
+                        lower.clone() >> k,
+                        upper.clone() >> k,
+                        "1/(2^shift * atan(±1/2))",
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A nonzero divisor may be too small to support one reciprocal demand but
+/// resolvable at another. A failed root must stay available for the coarser request.
+#[test]
+fn reciprocal_magnitude_refusal_allows_a_coarser_retry() {
+    let angle = raw(Approximation::AtanRational(
+        Rational::fraction(1, 2).unwrap(),
+    ));
+    let x = raw(Approximation::Offset(angle, -1024));
+    let reciprocal = raw(Approximation::Inverse(x));
+    assert!(std::panic::catch_unwind(|| reciprocal.approx(i32::MIN)).is_err());
+    assert!(reciprocal.internal.cache_snapshot().is_none());
+    let sample = reciprocal.approx(1020);
+    assert!(sample == 34.into() || sample == 35.into(), "{sample}");
+    assert_eq!(reciprocal.approx(1020), sample);
+}

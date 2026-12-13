@@ -90,9 +90,9 @@ fn all_certificate_families_keep_negative_tail_composition() {
 
 #[test]
 /// Refine atan(exp(-8)) in two coarse/fine request orders.
-/// Require strictly positive interval bounds below 1/1000 at -128 and -256;
-/// coarser requests only need to return an interval. Despite the name, this
-/// test does not explicitly assert that a coarse integer approximation is zero.
+/// At grids 0 and −4, symmetric nondegenerate endpoints witness a zero
+/// sample. At −128 and −256 both endpoints must lie strictly between zero
+/// and 1/1000. Exercise both refinement and subsequent cache coarsening.
 fn zero_approximation_does_not_replace_value_or_prevent_finer_refinement() {
     for precisions in [[0, -128, -4, -256], [-256, 0, -128, -4]] {
         let value = Real::from(-8).exp().unwrap().atan().unwrap();
@@ -101,6 +101,9 @@ fn zero_approximation_does_not_replace_value_or_prevent_finer_refinement() {
             if precision <= -128 {
                 assert!(lower > Rational::zero());
                 assert!(upper < Rational::fraction(1, 1000).unwrap());
+            } else {
+                assert!(upper > Rational::zero());
+                assert_eq!(lower, -upper);
             }
         }
     }

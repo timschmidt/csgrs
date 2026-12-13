@@ -9,9 +9,11 @@
 /// A certified zero divisor panics before publication. A stop observed after a zero divisor sample
 /// also returns zero as an abort placeholder, not a certified approximation.
 /// The caller must handle cancellation before publishing or caching a result.
-/// Magnitude queries use the child's attached signal; samples use `signal`.
+/// Magnitude probes and divisor samples both use the caller’s evaluation signal.
 ///
-/// Plan in wide signed arithmetic. A required child grid outside i32 panics.
+/// Plan in wide signed arithmetic. A required child grid finer than i32::MIN or
+/// failure to separate the divisor at the usable precision floor panics.
+/// A coarser demand uses the coarsest native divisor grid and its actual scale.
 /// The 16,384 scale guard panics only after
 /// a failed divisor sample is refined, so it is neither a general precision cap
 /// nor a total work or allocation bound. A nonzero first sample bypasses it.
@@ -21,21 +23,22 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // reciprocal's numerator and denominator approximations.
     let (sign, planned_msd) = c.certified_sign_and_msd();
     assert_ne!(sign, Some(Sign::NoSign), "reciprocal of a certified zero");
-    let msd = planned_msd.flatten().unwrap_or_else(|| c.iter_msd());
-    let msd = i64::from(msd);
-    let p = i64::from(p);
-    let inv_msd = 1 - msd;
-    let digits_needed = inv_msd - p + 3;
-    let mut prec_needed = msd - digits_needed;
-    let mut log_scale_factor = -p - prec_needed;
+    let Some(msd) = planned_msd
+        .flatten()
+        .map(i128::from)
+        .or_else(|| c.reciprocal_msd(signal, p))
+    else {
+        return Zero::zero();
+    };
+    let requested = 2 * msd + i128::from(p) - 4;
+    if -i128::from(p) < requested {
+        return Zero::zero();
+    }
+    let mut child_grid = Precision::try_from(requested.min(i128::from(Precision::MAX)))
+        .expect("reciprocal divisor precision outside i32");
+    let mut log_scale_factor = -i64::from(p) - i64::from(child_grid);
 
     let scaled_divisor = loop {
-        if log_scale_factor < 0 {
-            return Zero::zero();
-        }
-
-        let child_grid =
-            Precision::try_from(prec_needed).expect("reciprocal divisor precision outside i32");
         let scaled = c.approx_signal(signal, child_grid);
         if !scaled.is_zero() {
             break scaled;
@@ -45,10 +48,10 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
             return Zero::zero();
         }
 
-        // `iter_msd` is deliberately cheap and may overestimate a value whose
-        // leading bits come from cancellation, such as a nested sqrt/log
-        // reduction. Refine instead of dividing by a rounded-zero denominator.
-        prec_needed -= 8;
+        // A rounded divisor can still vanish on the planned grid.
+        child_grid = child_grid
+            .checked_sub(8)
+            .expect("reciprocal divisor precision outside i32");
         log_scale_factor += 8;
         if log_scale_factor > 16_384 {
             panic!("ArithmeticException");
@@ -76,8 +79,9 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// children at `p - 2`, sums their integers, and rounds with `scale`.
 ///
 /// Read both certified facts left to right, then query missing magnitudes left
-/// to right; retain that order for cache/proof reuse. Magnitude queries use each
-/// child's attached signal; samples receive `signal`. There is no local stop
+/// to right; retain that order for cache/proof reuse. All probes and samples
+/// use `signal`. At the finest cutoff, sample on that grid. An unseparated
+/// operand then has magnitude at most two cutoff units. There is no local stop
 /// poll or total work bound. When the optional cutoff is too fine, use the
 /// guarded sum directly. An unrepresentable mandatory child grid panics.
 fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) -> BigInt {
@@ -103,8 +107,15 @@ fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) 
     let Some(cutoff) = p.checked_sub(extra) else {
         return full_sum();
     };
-    let msd1 = planning_msd1.flatten().or_else(|| c1.msd(cutoff));
-    let msd2 = planning_msd2.flatten().or_else(|| c2.msd(cutoff));
+    let probe_grid = cutoff.max(Precision::MIN + 1);
+    let msd1 = planning_msd1
+        .flatten()
+        .map(i128::from)
+        .or_else(|| c1.wide_msd(signal, probe_grid));
+    let msd2 = planning_msd2
+        .flatten()
+        .map(i128::from)
+        .or_else(|| c2.wide_msd(signal, probe_grid));
 
     match (msd1, msd2) {
         (None, None) => return Zero::zero(),
@@ -117,14 +128,14 @@ fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) 
         (Some(left), Some(_right))
             if sign1 == sign2
                 && sign2.is_some_and(|sign| sign != Sign::NoSign)
-                && left < cutoff =>
+                && left < i128::from(cutoff) =>
         {
             return scale(c2.approx_signal(signal, cutoff), -extra);
         }
         (Some(_left), Some(right))
             if sign1 == sign2
                 && sign1.is_some_and(|sign| sign != Sign::NoSign)
-                && right < cutoff =>
+                && right < i128::from(cutoff) =>
         {
             return scale(c1.approx_signal(signal, cutoff), -extra);
         }

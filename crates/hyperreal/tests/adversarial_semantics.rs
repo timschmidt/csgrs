@@ -1,13 +1,18 @@
+//! Public scalar facts, domain errors, dyadic conversion and refinement order across shared caches.
+
 use hyperreal::{Problem, Rational, Real, RealSign, ZeroKnowledge};
 
+/// Construct a reduced signed fraction with a positive denominator.
 fn q(numerator: i64, denominator: u64) -> Rational {
     Rational::fraction(numerator, denominator).unwrap()
 }
 
+/// Lift an exact fraction into the public scalar carrier.
 fn r(numerator: i64, denominator: u64) -> Real {
     Real::new(q(numerator, denominator))
 }
 
+/// Read a fact snapshot eight more times, checking zero, sign, magnitude and rational availability for consistency.
 fn assert_stable_facts(value: &Real) {
     let facts = value.structural_facts();
 
@@ -28,6 +33,7 @@ fn assert_stable_facts(value: &Real) {
     }
 }
 
+/// Compare equality, structural facts, zero status, a bounded sign query and binary64 export for two equivalent forms.
 fn assert_same_semantics(left: &Real, right: &Real) {
     assert_eq!(left, right);
     assert_eq!(left.structural_facts(), right.structural_facts());
@@ -37,6 +43,7 @@ fn assert_same_semantics(left: &Real, right: &Real) {
 }
 
 #[test]
+/// Check ten rational and symbolic constructions before and after a float export and a finer sign query.
 fn scalar_fact_queries_are_stable_across_repeated_and_warmed_access() {
     let values = [
         Real::zero(),
@@ -60,6 +67,7 @@ fn scalar_fact_queries_are_stable_across_repeated_and_warmed_access() {
 }
 
 #[test]
+/// Compare five independently expressed equalities involving pi, exponentials, logarithms or radical products.
 fn equivalent_structural_forms_keep_same_public_semantics() {
     let pi_over_two = Real::pi() / Real::new(Rational::new(2));
     let half_pi = r(1, 2) * Real::pi();
@@ -78,6 +86,7 @@ fn equivalent_structural_forms_keep_same_public_semantics() {
 }
 
 #[test]
+/// Require typed errors at invalid real inputs, then check stable facts on five defined boundary or nearby values.
 fn domain_boundaries_do_not_poison_later_valid_queries() {
     assert_eq!(
         Real::new(Rational::new(-1)).sqrt(),
@@ -101,6 +110,7 @@ fn domain_boundaries_do_not_poison_later_valid_queries() {
 }
 
 #[test]
+/// Compare finite binary64 imports, including subnormal and signed zeros, with an independently decoded exact fraction.
 fn float_import_preserves_dyadic_exactness_and_zero_facts() {
     let cases = [
         0.0,
@@ -119,7 +129,16 @@ fn float_import_preserves_dyadic_exactness_and_zero_facts() {
     for value in cases {
         let imported = Real::try_from(value).unwrap();
         assert_stable_facts(&imported);
-        assert!(imported.exact_rational().is_some());
+        let expected = num::BigRational::from_float(value).unwrap();
+        let actual = imported.exact_rational().unwrap();
+        assert_eq!(
+            num::BigInt::from_biguint(actual.sign(), actual.numerator().clone()),
+            *expected.numer()
+        );
+        assert_eq!(
+            num::BigInt::from(actual.denominator().clone()),
+            *expected.denom()
+        );
         if value == 0.0 {
             assert_eq!(imported.zero_status(), ZeroKnowledge::Zero);
         } else {
@@ -129,6 +148,7 @@ fn float_import_preserves_dyadic_exactness_and_zero_facts() {
 }
 
 #[test]
+/// Interleave four sign requests on each of four cancellation residuals and require earlier established facts to persist.
 fn refinement_order_is_cache_coherent_for_cancellation_adversaries() {
     let values = [
         Real::pi() - r(355, 113),

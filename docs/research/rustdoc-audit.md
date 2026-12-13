@@ -56992,11 +56992,47 @@ suite caught all 191 arithmetic, bound, cache and structural mutations
 and the attempted assumption bypass. Thirteen proof obligation groups
 remain open.
 
+### Hyperreal reciprocal separation, sum cutoffs and replay (13 December 2026)
+
+On `1ded33b41`, the reciprocal of `2^(floor-10) * atan(1/2)`, with
+`floor = i32::MIN / 3`, sampled as zero at grid `-floor + 6`. Its exact
+scaled value is `16 / atan(1/2)`, strictly between 34 and 35. The raw
+reciprocal also published zero for an unseparated, exactly cancelling
+divisor at the coarsest grid. A stopped outer request initiated an
+unrequested fresh divisor sample through its unflagged child. Reproduced
+three distinct incorrect zero results in the direct Add dispatcher. The
+ordinary Computable addition path uses an explicit stack and two guard
+bits. The regression checks both entry points.
+
+| Source | Current review |
+| --- | --- |
+| `crates/hyperreal/src/computable/approximation/arithmetic_kernels.rs` | Checked the signed reciprocal quotient, grid limits, coarse-zero condition and rounded-divisor retry. For both operations preserve the active signal and separated wide magnitude. At the last usable sum cutoff a sample of magnitude at most one bounds the operand by two cutoff units, one eighth of an output unit. |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` | Traced publication, exact and sampled magnitude evidence, the public iterative sum and the formatting search. The reciprocal now derives its probe floor from the guarded divisor grid. Stopping and exhaustion cannot supply an exponent for a completed quotient. Per-probe work and memory remain unbounded. |
+| `crates/hyperreal/src/computable/approximation/precision_tests.rs` | Exercised both signs, the finest usable addition cutoff, wide cached divisors, a stopped root and separately stopped child, unknown zero, fine-grid refusal and reuse of the same reciprocal. Eighty directed MPFR enclosures compare scaled reciprocal samples across five exponents and two request orders. |
+| `crates/hyperreal/tests/serde_opaque_operand_domains.rs` and `crates/hyperreal/tests/serde_graph_domains.rs` | Reviewed checked Real admission and rejection-only Computable import. Followed rational and opaque partial functions through zero scales, wrappers and collections, typed parse and unresolved-domain outcomes, native replay, and further arithmetic. Verified that the public cube root of sqrt(2) − 2 replays successfully although a direct NthRoot with that negative operand is outside its stored kernel domain. Signed tiny-divisor graphs now return the expected reciprocal samples from both JSON and CBOR and survive subsequent negation. |
+| `crates/hyperreal/tests/adversarial_regressions.rs` and `crates/hyperreal/tests/adversarial_semantics.rs` | Reviewed reciprocal cancellation, exact special angles, nested radicals, forged root degrees, dyadic import and cache ordering. The public scalar import now checks exact binary64 numerator and denominator against an independent ratio. Two nearby negative residuals require a negative certificate and a successful finite negative float export. |
+| `crates/hyperreal/tests/negative_exp_tail.rs` | Reviewed huge negative exponentials, positivity across the 22 construction fixtures, smallness after composition, exact log collapse, replay and cancellation. Atan(exp(−8)) now checks a symmetric coarse enclosure and strictly positive fine bounds in both request orders. |
+| `crates/hyperreal/tests/atan_quarter_turns.rs` and `crates/hyperreal/tests/atan_eighth_turns.rs` | Checked rotation counts and signs against independent quadrant and radical formulas. The quarter-turns divide cosine by nonzero sine to check cotangent. The eighth-turns check exact rational zero differences, reconstructed arc parameters and declined quadratic projections after perturbation. Both replay tests run in the same process. |
+
+The all-feature runs passed 1,108 Hyperreal library tests, 58 tests in nine
+integration targets, 43 doctests and 259 Hyperlimit library tests. The
+33 selected optimized magnitude tests passed. With default features disabled,
+33 magnitude tests and 23 integration tests passed. A 32-bit WASI consumer
+replayed signed tiny divisors and additions four bits above the finest grid, then negated the
+reimported reciprocals. Both warnings-denied private documentation builds,
+all-target Hyperreal Clippy, workspace formatting and 19 inventory-script
+tests passed. The all-feature Rustdoc JSON contains attached prose for all
+41 named items emitted from the two production files. Checked all nine
+new unit tests and the seven reviewed integration harnesses in compiler
+expansion. All 115 reviewed integration digests match. Of 3,205 tracked
+Rust files, 599 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Check magnitude-search exhaustion at the raw reciprocal boundary when the
-divisor lacks either a zero or nonzero proof. Trace independently stopped
-child magnitude probes through addition and reciprocal evaluation.
+Trace the remaining scientific-formatting consumers of the default magnitude
+search through zero, an unresolved probe and a separated exponent outside
+the native range. Check checked formatting separately from the Rust format
+traits.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

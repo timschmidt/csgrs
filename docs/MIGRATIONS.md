@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal reciprocal magnitude search (2026-12-13)
+
+Recompute externally saved integer samples of a reciprocal if its divisor
+was too small for the previous default magnitude search, or if a divisor
+wrapper had a stop signal independent of the evaluation. The earlier
+sampler could publish zero for a large reciprocal or refuse a representable
+sample. Native expression graphs retain the divisor and can be replayed.
+
+The raw integer sampler now uses the active evaluation signal and stops
+with a panic if it cannot separate a divisor on the usable grids. A
+failed request leaves the parent available for retry. For checked domain
+admission use `Computable::inverse_until`, which distinguishes a proved
+zero divisor from an unresolved nonzero test.
+
 ## Hyperreal product samples at extreme binary grids (2026-12-13)
 
 Recompute stored product, square and three-term weighted-sum samples if

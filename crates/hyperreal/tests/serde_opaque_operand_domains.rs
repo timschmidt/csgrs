@@ -1,40 +1,48 @@
 #![cfg(feature = "serde")]
 
-//! Real import proves the real domain of every partial operation whose
-//! operand is not an exact rational, operands first. Computable decoding keeps
-//! its rejection-only checks, matching its unchecked native constructors.
+//! Checked Real replay validates operand domains and the ranges required by
+//! stored kernels, visiting children first. Raw Computable decoding can admit
+//! opaque operands whose domain it cannot refute.
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use serde_json::{Value, json};
 
+/// Serialize the exact signed fraction in the native rational format. Fixtures require a positive denominator.
 fn q(n: i64, d: u64) -> Value {
     serde_json::to_value(Rational::fraction(n, d).unwrap()).unwrap()
 }
 
+/// Wrap a supplied payload in a native recipe tag without invoking constructor simplifications.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Construct a Ratio graph from an exact fraction.
 fn leaf(n: i64, d: u64) -> Value {
     node("Ratio", q(n, d))
 }
 
+/// Keep both child graphs in their original order under an Add tag.
 fn add(a: Value, b: Value) -> Value {
     node("Add", json!([a, b]))
 }
 
+/// Retain both graph factors even when a zero factor could hide an invalid operand.
 fn multiply(a: Value, b: Value) -> Value {
     node("Multiply", json!([a, b]))
 }
 
+/// Wrap the raw child graph in a sign reversal.
 fn negate(a: Value) -> Value {
     node("Negate", a)
 }
 
+/// Emit the named pi constant as an opaque nonrational operand.
 fn pi() -> Value {
     node("Constant", json!("Pi"))
 }
 
+/// Retain a square-root recipe over the exact rational two.
 fn sqrt2() -> Value {
     node("Sqrt", leaf(2, 1))
 }
@@ -44,6 +52,7 @@ fn hidden_zero() -> Value {
     add(multiply(sqrt2(), sqrt2()), leaf(-2, 1))
 }
 
+/// Attach a cube-root degree or a quantile seed when the tested native tag requires extra fields.
 fn function(kind: &str, argument: Value) -> Value {
     match kind {
         "NthRoot" => node(kind, json!([argument, 3])),
@@ -52,16 +61,19 @@ fn function(kind: &str, argument: Value) -> Value {
     }
 }
 
+/// Encode a fixture or collection as native CBOR bytes, failing the test on a writer error.
 fn cbor(value: &impl serde::Serialize) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
     bytes
 }
 
+/// Place the graph under an Irrational class tag and the specified outer rational scale.
 fn wire(scale: i64, graph: &Value) -> Value {
     json!({"rational": q(scale, 1), "class": "Irrational", "computable": graph})
 }
 
+/// Read the same fixture as JSON text, CBOR bytes and a decoded CBOR value, preserving each typed outcome.
 fn import_outcomes(wire: &Value) -> [Result<Real, Problem>; 3] {
     let value = ciborium::Value::serialized(wire).unwrap();
     [
@@ -71,8 +83,9 @@ fn import_outcomes(wire: &Value) -> [Result<Real, Problem>; 3] {
     ]
 }
 
-/// Operations whose real domain excludes an opaque operand. Each operand is
-/// built from defined nodes, so only the outer operation is undefined.
+/// Defined operand graphs outside the domain or admitted range of the outer
+/// stored kernel. Direct NthRoot requires a nonnegative radicand even at odd
+/// degree. SincSmall and CoscSmall require a small argument.
 fn undefined_operations() -> Vec<(&'static str, Value)> {
     let below_minus_one = negate(pi());
     let above_one = pi();
@@ -100,6 +113,7 @@ fn undefined_operations() -> Vec<(&'static str, Value)> {
 }
 
 #[test]
+/// Exercise six graph shapes and three scales for each opaque invalid operand, including rejection inside collections.
 fn undefined_opaque_operands_fail_before_wrappers_can_publish_values() {
     let mut accepted = Vec::new();
     for (kind, operand) in undefined_operations() {
@@ -140,6 +154,7 @@ fn undefined_opaque_operands_fail_before_wrappers_can_publish_values() {
 }
 
 #[test]
+/// Check raw recipe import and require checked Real rejection at the stored tangent and cotangent poles.
 fn poles_of_stored_tangent_kernels_are_rejected() {
     // tan(pi/2) and cot(pi) have no real value. Both operands are total.
     for graph in [
@@ -154,6 +169,7 @@ fn poles_of_stored_tangent_kernels_are_rejected() {
 }
 
 #[test]
+/// Require an unknown-certificate outcome when checked replay cannot decide the domain of the reciprocal of sin(pi).
 fn undecided_operand_domains_are_unknown_certificates_not_values() {
     // sin(pi) is zero, but bounded refinement and the algebraic separation
     // bound cannot prove a transcendental zero. Its reciprocal is undefined;
@@ -165,6 +181,7 @@ fn undecided_operand_domains_are_unknown_certificates_not_values() {
 }
 
 #[test]
+/// Replay square roots of proven nonnegative inputs and preserve the native absolute-value recipe.
 fn proved_boundary_operands_are_admitted() {
     // sqrt(0) is defined. The hidden zero is proved exactly, not refined to a
     // tolerance, so the import keeps the supplied graph and its exact value.
@@ -175,7 +192,7 @@ fn proved_boundary_operands_are_admitted() {
         assert!(value.certified_sign_until(-64).sign() == Some(hyperreal::RealSign::Zero));
     }
     // Real::abs stores sqrt(x^2) when the sign of x is unresolved. That is
-    // defined for every defined x, including the undecidable zero sin(pi).
+    // defined for every defined x, including sin(pi) when the domain checker cannot prove it zero.
     let absolute = wire(1, &node("Sqrt", node("Square", node("PrescaledSin", pi()))));
     for outcome in import_outcomes(&absolute) {
         assert_eq!(serde_json::to_value(outcome.unwrap()).unwrap(), absolute);
@@ -187,7 +204,24 @@ fn proved_boundary_operands_are_admitted() {
     );
 }
 
+/// The public cube root handles sqrt(2) − 2 by odd symmetry, although the
+/// stored positive-root kernel rejects that same negative operand. Since
+/// −1 < sqrt(2) − 2 < 0, its real cube root lies in the same open interval.
 #[test]
+fn signed_cube_root_replays_with_an_admitted_radicand() {
+    let negative = Real::from(2).sqrt().unwrap() - Real::from(2);
+    let root = negative.root_n(3).unwrap();
+    let recipe = serde_json::to_value(&root).unwrap();
+    for result in import_outcomes(&recipe) {
+        let value = result.unwrap();
+        assert_eq!(serde_json::to_value(&value).unwrap(), recipe);
+        let [lower, upper] = value.certified_rational_interval(-32).unwrap();
+        assert!(lower > Rational::new(-1) && upper < Rational::zero());
+    }
+}
+
+#[test]
+/// Check 17 defined Real constructions for deterministic JSON and CBOR replay and overlapping certified intervals at grid −64.
 fn defined_native_values_with_opaque_operands_round_trip_unchanged() {
     let pi = Real::pi;
     let third = Rational::fraction(1, 3).unwrap();
@@ -222,6 +256,27 @@ fn defined_native_values_with_opaque_operands_round_trip_unchanged() {
             assert_eq!(restored.to_bytes(), bytes);
             let [restored_lo, restored_hi] = restored.certified_rational_interval(-64).unwrap();
             assert!(restored_lo <= hi && lo <= restored_hi, "{json}");
+        }
+    }
+}
+
+/// Import the exact reciprocal of a scaled principal arctangent with a divisor
+/// below the default formatting search floor. Check its signed sample again
+/// after negation following replay in each native format.
+#[test]
+fn tiny_opaque_divisor_replays_and_composes_on_a_coarse_grid() {
+    let floor = i32::MIN / 3;
+    let p = -floor + 6;
+    for sign in [-1, 1] {
+        let angle = node("AtanRational", q(sign, 2));
+        let graph = node("Inverse", node("Offset", json!([angle, floor - 10])));
+        for x in [
+            serde_json::from_value::<Computable>(graph.clone()).unwrap(),
+            ciborium::de::from_reader::<Computable, _>(cbor(&graph).as_slice()).unwrap(),
+        ] {
+            let sample = x.approx(p);
+            assert!(sample == (sign * 34).into() || sample == (sign * 35).into());
+            assert_eq!(x.negate().approx(p), -sample);
         }
     }
 }

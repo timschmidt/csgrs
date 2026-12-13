@@ -125,6 +125,8 @@ impl Computable {
     /// Precision is not a cumulative work or allocation budget. Derived exponents
     /// below the finest grid panic when scheduling an addition or binary offset.
     /// An offset beyond the coarsest grid rounds a child sample at that grid.
+    /// A reciprocal also panics if its divisor fails to separate on the usable
+    /// grids or requires a finer divisor sample. Its probes use this same signal.
     /// Other kernels have their own precision limits. Large valid shifts
     /// can also request large integers. The underlying graph must satisfy each
     /// kernel's mathematical domain requirements.
@@ -1007,6 +1009,45 @@ impl Computable {
         (sample.bits() > 1).then(|| super::approximation::msd_from_appr(precision, &sample))
     }
 
+    /// Find a divisor magnitude for a reciprocal sampled on grid `p`.
+    /// A divisor of estimated binade `m` is sampled on grid `2*m + p - 4`.
+    /// Solving for the finest usable binade gives `(MIN - p + 4)/2`. Probe four
+    /// bits below its floor when possible, reserving one native guard bit for
+    /// the actual sample. A zero or unit sample there cannot establish a
+    /// magnitude for the guarded quotient.
+    ///
+    /// When a coarse output allows an extremely small divisor, visit the scale
+    /// four bits finer than `-p` before descending further when that grid fits. Restart the
+    /// refinement stride there to avoid overshooting a nearby divisor by
+    /// millions of bits. A stop returns no magnitude. Exhausting the usable
+    /// grid panics before publishing a reciprocal. Work per probe is unbounded.
+    pub(super) fn reciprocal_msd(&self, signal: &Option<Signal>, p: Precision) -> Option<i128> {
+        let floor = ((i64::from(Precision::MIN) - i64::from(p)).div_euclid(2) - 2)
+            .max(i64::from(Precision::MIN) + 1) as Precision;
+        let pivot = (-i64::from(p) - 4).clamp(i64::from(floor), 0) as Precision;
+        let mut grid = 0;
+        loop {
+            if let Some(msd) = self.wide_msd(signal, grid) {
+                return Some(msd);
+            }
+            if should_stop(signal) {
+                return None;
+            }
+            assert!(
+                grid > floor,
+                "reciprocal divisor unresolved at the usable precision floor"
+            );
+            let (origin, limit) = if grid > pivot {
+                (0, pivot)
+            } else {
+                (pivot, floor)
+            };
+            grid = origin
+                .saturating_add(Self::next_refinement_precision(grid - origin))
+                .max(limit);
+        }
+    }
+
     /// Default stopping exponent and unresolved sentinel for magnitude search.
     /// It is neither a smallest nonzero magnitude nor a total resource limit; iter_msd
     /// uses the same value to represent an unresolved search.
@@ -1040,8 +1081,8 @@ impl Computable {
 
     /// Search using STOP_PRECISION and return that sentinel when no magnitude is obtained.
     /// The plain integer result does not distinguish a real exponent equal to the
-    /// sentinel from known zero or unresolved search. Arithmetic-kernel consumers
-    /// use it for precision planning, not as an independent nonzero certificate.
+    /// sentinel from known zero or unresolved search. The uppercase and lowercase
+    /// scientific formatters use this estimate to position the mantissa.
     pub(super) fn iter_msd(&self) -> Precision {
         self.iter_msd_stop(Self::STOP_PRECISION)
             .unwrap_or(Self::STOP_PRECISION)
