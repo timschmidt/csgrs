@@ -1,17 +1,17 @@
 //! Fixed scalar, determinant, and structural-metadata regression fixtures.
 //!
-//! Predicate queries here use APPROXIMATE_512, including the historically named
-//! `strict_predicates_decide_scalar_signs_and_ordering` test. Most assertions
-//! inspect values only; the batch comparison compares complete outcomes.
+//! Scalar sign and order controls require certified answers under both policies.
+//! The other fixtures use APPROXIMATE_512. Most inspect values only, while the
+//! batch comparison compares complete outcomes.
 //! Metadata and schedule hints are checked separately from actual dispatch,
 //! allocation, performance, or certainty claims.
 
 use hyperlimit::{
     DeterminantScheduleHint, ExactPredicateKernel, LineSide, Plane3, PlaneSide, Point2, Point3,
-    PredicateOutcome, RationalStorageClass, RealExactSetDenominatorKind,
-    RealExactSetDyadicExponentClass, RealExactSetSignPattern, Sign, SymbolicDependencyMask,
-    classify_point_line, classify_point_oriented_plane, classify_point_plane, classify_real_sign,
-    compare_reals, incircle2, orient2, orient2_batch, orient3,
+    RationalStorageClass, RealExactSetDenominatorKind, RealExactSetDyadicExponentClass,
+    RealExactSetSignPattern, Sign, SymbolicDependencyMask, classify_point_line,
+    classify_point_oriented_plane, classify_point_plane, classify_real_sign, compare_reals,
+    incircle2, orient2, orient2_batch, orient3,
 };
 
 /// Policy used by these fixtures; permits an approximate terminal without requiring it.
@@ -35,10 +35,9 @@ fn p3(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(real(x), real(y), real(z))
 }
 
-/// Extract a decided value or panic on uncertainty, discarding certainty and stage.
-fn decided<T: Copy>(outcome: PredicateOutcome<T>) -> T {
-    outcome.value().expect("adversarial case should decide")
-}
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
 
 /// Construct an exact fraction; panic when the denominator is zero.
 fn rational(numerator: i64, denominator: u64) -> Real {
@@ -66,28 +65,26 @@ fn unknown_zero() -> Real {
 
 /// Check rational signs/order and twice classify `pi - 103993/33102` as positive.
 ///
-/// Despite its historical name, this fixture selects APPROXIMATE_512. Repeating
-/// the same query does not assert cache hits, stage, or certainty.
+/// Require certified decisions for each policy with independently built operands.
 #[test]
-fn strict_predicates_decide_scalar_signs_and_ordering() {
-    assert_eq!(
-        classify_real_sign(&rational(-7, 3), APPROX).value(),
-        Some(Sign::Negative)
-    );
-    assert_eq!(
-        compare_reals(&rational(2, 3), &rational(5, 7), APPROX).value(),
-        Some(core::cmp::Ordering::Less)
-    );
-
-    let near_pi = Real::pi() - Real::new(hyperreal::Rational::fraction(103_993, 33_102).unwrap());
-    assert_eq!(
-        classify_real_sign(&near_pi, APPROX).value(),
-        Some(Sign::Positive)
-    );
-    assert_eq!(
-        classify_real_sign(&near_pi, APPROX).value(),
-        Some(Sign::Positive)
-    );
+fn scalar_signs_and_ordering_are_certified_under_both_policies() {
+    for policy in [hyperlimit::PredicatePolicy::STRICT, APPROX] {
+        let near_pi = Real::pi() - rational(103_993, 33_102);
+        assert_eq!(
+            certified(classify_real_sign(&rational(-7, 3), policy)),
+            Sign::Negative
+        );
+        assert_eq!(
+            certified(compare_reals(&rational(2, 3), &rational(5, 7), policy)),
+            core::cmp::Ordering::Less
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                certified(classify_real_sign(&near_pi, policy)),
+                Sign::Positive
+            );
+        }
+    }
 }
 
 /// Require `-2*atan(sqrt(2)-2) - pi/8 > 0` with a negative arctangent argument.
@@ -526,16 +523,19 @@ fn orient2d_handles_exact_degenerate_and_near_degenerate_cases() {
     let b = p2(1.0, 0.0);
 
     assert_eq!(
-        decided(orient2(&a, &b, &p2(0.0, 1.0), APPROX)),
+        certified(orient2(&a, &b, &p2(0.0, 1.0), APPROX)),
         Sign::Positive
     );
     assert_eq!(
-        decided(orient2(&a, &b, &p2(0.0, -1.0), APPROX)),
+        certified(orient2(&a, &b, &p2(0.0, -1.0), APPROX)),
         Sign::Negative
     );
-    assert_eq!(decided(orient2(&a, &b, &p2(0.5, 0.0), APPROX)), Sign::Zero);
     assert_eq!(
-        decided(orient2(
+        certified(orient2(&a, &b, &p2(0.5, 0.0), APPROX)),
+        Sign::Zero
+    );
+    assert_eq!(
+        certified(orient2(
             &a,
             &b,
             &Point2::new(real(0.5), real(f64::from_bits(1))),
@@ -555,15 +555,15 @@ fn orientation_sign_changes_under_coordinate_permutation() {
     let c = p2(11.0, 13.0);
 
     assert_eq!(
-        decided(orient2(&a, &b, &c, APPROX)),
-        decided(orient2(&b, &c, &a, APPROX))
+        certified(orient2(&a, &b, &c, APPROX)),
+        certified(orient2(&b, &c, &a, APPROX))
     );
     assert_eq!(
-        decided(orient2(&a, &b, &c, APPROX)).reversed(),
-        decided(orient2(&a, &c, &b, APPROX))
+        certified(orient2(&a, &b, &c, APPROX)).reversed(),
+        certified(orient2(&a, &c, &b, APPROX))
     );
     assert_eq!(
-        decided(classify_point_line(&a, &b, &c, APPROX)),
+        certified(classify_point_line(&a, &b, &c, APPROX)),
         LineSide::Left
     );
 }
@@ -604,20 +604,20 @@ fn orient3d_and_plane_classification_agree_on_sides_and_degeneracy() {
     let c = p3(0.0, 1.0, 0.0);
 
     assert_eq!(
-        decided(orient3(&a, &b, &c, &p3(0.0, 0.0, 1.0), APPROX)),
+        certified(orient3(&a, &b, &c, &p3(0.0, 0.0, 1.0), APPROX)),
         Sign::Negative
     );
     assert_eq!(
-        decided(orient3(&a, &b, &c, &p3(0.0, 0.0, -1.0), APPROX)),
+        certified(orient3(&a, &b, &c, &p3(0.0, 0.0, -1.0), APPROX)),
         Sign::Positive
     );
     assert_eq!(
-        decided(orient3(&a, &b, &c, &p3(0.25, 0.25, 0.0), APPROX)),
+        certified(orient3(&a, &b, &c, &p3(0.25, 0.25, 0.0), APPROX)),
         Sign::Zero
     );
 
     assert_eq!(
-        decided(classify_point_oriented_plane(
+        certified(classify_point_oriented_plane(
             &a,
             &b,
             &c,
@@ -627,7 +627,7 @@ fn orient3d_and_plane_classification_agree_on_sides_and_degeneracy() {
         PlaneSide::Below
     );
     assert_eq!(
-        decided(classify_point_plane(
+        certified(classify_point_plane(
             &p3(0.0, 0.0, 3.0),
             &Plane3::new(p3(0.0, 0.0, 1.0), real(-2.0)),
             APPROX
@@ -644,15 +644,15 @@ fn incircle_detects_inside_outside_and_on_circle_cases() {
     let c = p2(-1.0, 0.0);
 
     assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, 0.0), APPROX)),
+        certified(incircle2(&a, &b, &c, &p2(0.0, 0.0), APPROX)),
         Sign::Positive
     );
     assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, 2.0), APPROX)),
+        certified(incircle2(&a, &b, &c, &p2(0.0, 2.0), APPROX)),
         Sign::Negative
     );
     assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, -1.0), APPROX)),
+        certified(incircle2(&a, &b, &c, &p2(0.0, -1.0), APPROX)),
         Sign::Zero
     );
 }

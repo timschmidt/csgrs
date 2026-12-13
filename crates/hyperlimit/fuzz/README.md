@@ -5,7 +5,9 @@ Rayon-batch agreement, retained evidence/report replay, and metamorphic laws.
 Four planar and five spatial points use exact rational coordinates with i16
 numerators and denominators 1–16. Fixed boundary and separation fixtures extend
 those generated cases. Most calls use `APPROXIMATE_512`; planar orientation also
-checks `STRICT` agreement when the approximate-policy call decides. Many laws
+requires both policies to decide and agree. Repeated circle and sphere sites
+require a certified zero. Pinned and contradictory halfspaces must decide
+and their reports must replay. Other laws
 and report checks are conditional on a decided result, and most assertions
 compare values without certainty receipts.
 

@@ -2,25 +2,26 @@
 //!
 //! Proptest requests 256 cases per property. Coordinates are bounded integers,
 //! sometimes carried through exactly representable `f64`, rather than arbitrary
-//! floating inputs. All predicates use APPROXIMATE_512. Value extraction drops
-//! receipts; conditional assertions can admit undecided results, and equality
-//! of optional results can admit two unknowns. Only batch/scalar comparison
-//! checks complete outcomes. Each property states the guarantee it asserts.
+//! floating inputs. Each generated predicate must decide with a
+//! certified receipt under APPROXIMATE_512. The batch comparison additionally
+//! checks that scalar and batch calls return identical stages and certainty.
 
 use hyperlimit::{
     AabbSphereIntersection, CircleLineRelation, CircleSegmentRelation, ConvexPointLocation, Plane3,
-    PlaneSide, Point2, Point3, PredicateOutcome, Sign, SphereIntersection,
-    classify_aabb3_sphere_intersection, classify_circle_line2, classify_circle_segment2,
-    classify_homogeneous_point_plane, classify_point_convex_planes3,
-    classify_point_convex_polygon2, classify_point_line, classify_point_plane,
-    classify_ray_triangle3_intersection, classify_segment_triangle3_intersection,
-    classify_segment3_intersection, classify_sphere3_intersection,
-    compare_point_line3_distance_squared, compare_point_plane_distance_squared,
-    compare_point_segment2_distance_squared, compare_point_segment3_distance_squared,
-    compare_point_triangle3_distance_squared, incircle2, intersect_three_planes,
-    intersect_two_planes, orient2, orient2_batch, orient3,
+    PlaneSide, Point2, Point3, Sign, SphereIntersection, classify_aabb3_sphere_intersection,
+    classify_circle_line2, classify_circle_segment2, classify_homogeneous_point_plane,
+    classify_point_convex_planes3, classify_point_convex_polygon2, classify_point_line,
+    classify_point_plane, classify_ray_triangle3_intersection,
+    classify_segment_triangle3_intersection, classify_segment3_intersection,
+    classify_sphere3_intersection, compare_point_line3_distance_squared,
+    compare_point_plane_distance_squared, compare_point_segment2_distance_squared,
+    compare_point_segment3_distance_squared, compare_point_triangle3_distance_squared, incircle2,
+    intersect_three_planes, intersect_two_planes, orient2, orient2_batch, orient3,
 };
 use proptest::prelude::*;
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
 
 /// Policy used by these fixtures; permits an approximate terminal without requiring it.
 const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
@@ -81,45 +82,38 @@ fn point3() -> impl Strategy<Value = Point3> {
     (small_coord(), small_coord(), small_coord()).prop_map(|(x, y, z)| p3(x, y, z))
 }
 
-/// Extract the optional decided value, discarding stage, certainty, and uncertainty details.
-fn value<T: Copy>(outcome: PredicateOutcome<T>) -> Option<T> {
-    outcome.value()
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// Compare optional cyclic signs; require swap reversal only when both signs decide.
+    /// Require cyclic signs to agree and swapping vertices to reverse the sign.
     #[test]
     fn orient2d_is_cyclic_and_reverses_on_swap(a in point2(), b in point2(), c in point2()) {
-        let abc = value(orient2(&a, &b, &c, APPROX));
-        let bca = value(orient2(&b, &c, &a, APPROX));
-        let acb = value(orient2(&a, &c, &b, APPROX));
+        let abc = certified(orient2(&a, &b, &c, APPROX));
+        let bca = certified(orient2(&b, &c, &a, APPROX));
+        let acb = certified(orient2(&a, &c, &b, APPROX));
 
         prop_assert_eq!(abc, bca);
-        if let (Some(sign), Some(swapped)) = (abc, acb) {
-            prop_assert_eq!(sign.reversed(), swapped);
-        }
+        prop_assert_eq!(abc.reversed(), acb);
     }
 
-    /// Require the corresponding line-side value whenever direct orientation decides.
-    ///
-    /// An unknown direct orientation imposes no assertion on the line classifier.
+    /// Require the certified line side corresponding to the orientation sign.
     #[test]
     fn classify_point_line_matches_orient2d_sign(a in point2(), b in point2(), c in point2()) {
-        let orient = value(orient2(&a, &b, &c, APPROX));
-        let side = value(classify_point_line(&a, &b, &c, APPROX));
+        let orient = certified(orient2(&a, &b, &c, APPROX));
+        let side = certified(classify_point_line(&a, &b, &c, APPROX));
 
-        if let Some(sign) = orient {
-            prop_assert_eq!(side, Some(sign.into()));
-        }
+        prop_assert_eq!(side, orient.into());
     }
 
     /// Compare complete batch/scalar outcomes for generated lists of zero through 63 triples.
     #[test]
     fn orient2d_batch_matches_scalar_for_generated_cases(cases in prop::collection::vec((point2(), point2(), point2()), 0..64)) {
+        let batch = orient2_batch(&cases, APPROX);
+        for &outcome in &batch {
+            certified(outcome);
+        }
         prop_assert_eq!(
-            orient2_batch(&cases, APPROX),
+            batch,
             cases
                 .iter()
                 .map(|(a, b, c)| orient2(a, b, c, APPROX))
@@ -127,15 +121,13 @@ proptest! {
         );
     }
 
-    /// Require reversed signs after swapping two vertices when both orientations decide.
+    /// Require reversed signs after swapping two vertices.
     #[test]
     fn orient3d_reverses_when_two_vertices_swap(a in point3(), b in point3(), c in point3(), d in point3()) {
-        let abcd = value(orient3(&a, &b, &c, &d, APPROX));
-        let bacd = value(orient3(&b, &a, &c, &d, APPROX));
+        let abcd = certified(orient3(&a, &b, &c, &d, APPROX));
+        let bacd = certified(orient3(&b, &a, &c, &d, APPROX));
 
-        if let (Some(sign), Some(swapped)) = (abcd, bacd) {
-            prop_assert_eq!(sign.reversed(), swapped);
-        }
+        prop_assert_eq!(abcd.reversed(), bacd);
     }
 
     /// Require a decided z-plane side matching comparison of exact small integer coordinates.
@@ -151,25 +143,22 @@ proptest! {
             PlaneSide::On
         };
 
-        prop_assert_eq!(value(classify_point_plane(&point, &plane, APPROX)), Some(expected));
+        prop_assert_eq!(certified(classify_point_plane(&point, &plane, APPROX)), expected);
     }
 
-    /// Require Zero whenever orientation decides for integer points `a`, `a+d`, `a+t*d`.
+    /// Require a zero orientation for integer points `a`, `a+d`, `a+t*d`.
     ///
-    /// The direction may vanish and t may extrapolate beyond the segment; unknown
-    /// outcomes are allowed by the conditional assertion.
+    /// The direction may vanish and t may extrapolate beyond the segment.
     #[test]
     fn generated_collinear_points_classify_as_zero_on_oriented_line(x0 in -1000_i32..=1000, y0 in -1000_i32..=1000, dx in -100_i32..=100, dy in -100_i32..=100, t in -100_i32..=100) {
         let a = p2(x0 as f64, y0 as f64);
         let b = p2((x0 + dx) as f64, (y0 + dy) as f64);
         let c = p2((x0 + t * dx) as f64, (y0 + t * dy) as f64);
 
-        if let Some(sign) = value(orient2(&a, &b, &c, APPROX)) {
-            prop_assert_eq!(sign, Sign::Zero);
-        }
+        prop_assert_eq!(certified(orient2(&a, &b, &c, APPROX)), Sign::Zero);
     }
 
-    /// Require Zero whenever orientation decides for the xy basis and a generated point at z = 0.
+    /// Require a zero orientation for the xy basis and a generated point at z = 0.
     #[test]
     fn generated_coplanar_axis_points_classify_as_zero_on_plane(x in small_coord(), y in small_coord()) {
         let a = p3(0.0, 0.0, 0.0);
@@ -177,9 +166,7 @@ proptest! {
         let c = p3(0.0, 1.0, 0.0);
         let d = p3(x, y, 0.0);
 
-        if let Some(sign) = value(orient3(&a, &b, &c, &d, APPROX)) {
-            prop_assert_eq!(sign, Sign::Zero);
-        }
+        prop_assert_eq!(certified(orient3(&a, &b, &c, &d, APPROX)), Sign::Zero);
     }
 
     /// Check a coordinate-plane intersection's homogeneous weight, affine value, and incidence.
@@ -204,20 +191,14 @@ proptest! {
         prop_assert_eq!(&point.w, &Real::from(1));
         prop_assert_eq!(point.to_affine_point().unwrap(), p3(x as f64, y as f64, z as f64));
         for plane in [&x_plane, &y_plane, &z_plane] {
-            prop_assert_eq!(
-                classify_homogeneous_point_plane(&point, plane, APPROX).value(),
-                Some(true)
-            );
+            prop_assert!(certified(classify_homogeneous_point_plane(&point, plane, APPROX)));
         }
 
         let line = intersect_two_planes(&x_plane, &y_plane);
         prop_assert_eq!(line.intersect_plane(&z_plane), point);
     }
 
-    /// Compare optional segment relations after operand exchange and one endpoint reversal.
-    ///
-    /// Matching unknown values satisfy these equalities; no independent intersection
-    /// oracle or certainty assertion is supplied.
+    /// Require the same certified intersection relation after exchange or endpoint reversal.
     #[test]
     fn segment3_intersection_is_symmetric_for_generated_integer_segments(
         a in point3(),
@@ -225,23 +206,21 @@ proptest! {
         c in point3(),
         d in point3(),
     ) {
-        // Compare optional relation values under operand exchange and endpoint
-        // reversal. These equalities also accept matching unknown outcomes.
-        let relation = classify_segment3_intersection(&a, &b, &c, &d, APPROX).value();
+        let relation = certified(classify_segment3_intersection(&a, &b, &c, &d, APPROX));
         prop_assert_eq!(
             relation,
-            classify_segment3_intersection(&c, &d, &a, &b, APPROX).value()
+            certified(classify_segment3_intersection(&c, &d, &a, &b, APPROX))
         );
         prop_assert_eq!(
             relation,
-            classify_segment3_intersection(&b, &a, &c, &d, APPROX).value()
+            certified(classify_segment3_intersection(&b, &a, &c, &d, APPROX))
         );
     }
 
-    /// Compare optional distance orderings under cyclic and swapped triangle vertices.
+    /// Compare certified distance orderings under cyclic and swapped triangle vertices.
     ///
     /// Squared thresholds range inclusively from zero to one million; degenerate
-    /// triangles are not excluded and matching unknowns satisfy the equalities.
+    /// triangles remain in the input domain.
     #[test]
     fn point_triangle3_distance_is_permutation_invariant(
         point in point3(),
@@ -251,26 +230,26 @@ proptest! {
         threshold_squared in 0_i32..=1_000_000,
     ) {
         let threshold_squared = Real::from(threshold_squared);
-        let relation = compare_point_triangle3_distance_squared(
+        let relation = certified(compare_point_triangle3_distance_squared(
             &point, &a, &b, &c, &threshold_squared, APPROX,
-        ).value();
+        ));
         prop_assert_eq!(
             relation,
-            compare_point_triangle3_distance_squared(
+            certified(compare_point_triangle3_distance_squared(
                 &point, &b, &c, &a, &threshold_squared, APPROX,
-            ).value()
+            ))
         );
         prop_assert_eq!(
             relation,
-            compare_point_triangle3_distance_squared(
+            certified(compare_point_triangle3_distance_squared(
                 &point, &a, &c, &b, &threshold_squared, APPROX,
-            ).value()
+            ))
         );
     }
 
     /// Require a decided Equal comparison against zero at the first triangle vertex.
     ///
-    /// Generated triangles may be degenerate; the assertion does not inspect certainty.
+    /// Generated triangles include repeated and collinear vertices.
     #[test]
     fn point_triangle3_vertices_have_exactly_zero_distance(
         a in point3(),
@@ -278,17 +257,17 @@ proptest! {
         c in point3(),
     ) {
         prop_assert_eq!(
-            compare_point_triangle3_distance_squared(
+            certified(compare_point_triangle3_distance_squared(
                 &a, &a, &b, &c, &Real::from(0), APPROX,
-            ).value(),
-            Some(std::cmp::Ordering::Equal)
+            )),
+            std::cmp::Ordering::Equal
         );
     }
 
-    /// Compare optional distance orderings after endpoint reversal and integer translation.
+    /// Compare certified distance orderings after endpoint reversal and integer translation.
     ///
     /// Squared thresholds are in `[0, 1000000]`; translation components are in
-    /// `[-1000, 1000]`. Matching unknowns satisfy the invariance assertions.
+    /// `[-1000, 1000]`. Each ordering must be certified.
     #[test]
     fn point_segment2_distance_is_symmetric_and_translation_invariant(
         point in point2(),
@@ -299,24 +278,24 @@ proptest! {
         dy in -1000_i32..=1000,
     ) {
         let threshold_squared = Real::from(threshold_squared);
-        let relation = compare_point_segment2_distance_squared(
+        let relation = certified(compare_point_segment2_distance_squared(
             &point, &a, &b, &threshold_squared, APPROX,
-        ).value();
+        ));
         prop_assert_eq!(
             relation,
-            compare_point_segment2_distance_squared(
+            certified(compare_point_segment2_distance_squared(
                 &point, &b, &a, &threshold_squared, APPROX,
-            ).value()
+            ))
         );
         prop_assert_eq!(
             relation,
-            compare_point_segment2_distance_squared(
+            certified(compare_point_segment2_distance_squared(
                 &translate2i(&point, dx, dy),
                 &translate2i(&a, dx, dy),
                 &translate2i(&b, dx, dy),
                 &threshold_squared,
                 APPROX,
-            ).value()
+            ))
         );
     }
 
@@ -324,7 +303,7 @@ proptest! {
     ///
     /// Checks cover planar/spatial segments, a spatial line, and a horizontal plane,
     /// plus coincident zero-radius spheres and a point box against a zero-radius
-    /// sphere. Assertions inspect decided values, not Exact certainty receipts.
+    /// sphere. Each classification must be certified.
     #[test]
     fn zero_distance_feature_comparisons_remain_exact_on_incidence(
         a in point3(),
@@ -334,42 +313,41 @@ proptest! {
         let a2 = Point2::new(a.x.clone(), a.y.clone());
         let b2 = Point2::new(b.x.clone(), b.y.clone());
         prop_assert_eq!(
-            compare_point_segment2_distance_squared(&a2, &a2, &b2, &zero, APPROX).value(),
-            Some(std::cmp::Ordering::Equal)
+            certified(compare_point_segment2_distance_squared(&a2, &a2, &b2, &zero, APPROX)),
+            std::cmp::Ordering::Equal
         );
         prop_assert_eq!(
-            compare_point_line3_distance_squared(&a, &a, &b, &zero, APPROX).value(),
-            Some(std::cmp::Ordering::Equal)
+            certified(compare_point_line3_distance_squared(&a, &a, &b, &zero, APPROX)),
+            std::cmp::Ordering::Equal
         );
         prop_assert_eq!(
-            compare_point_segment3_distance_squared(&a, &a, &b, &zero, APPROX).value(),
-            Some(std::cmp::Ordering::Equal)
+            certified(compare_point_segment3_distance_squared(&a, &a, &b, &zero, APPROX)),
+            std::cmp::Ordering::Equal
         );
 
         let plane = Plane3::new(p3(0.0, 0.0, 1.0), -a.z.clone());
         prop_assert_eq!(
-            compare_point_plane_distance_squared(&a, &plane, &zero, APPROX).value(),
-            Some(std::cmp::Ordering::Equal)
+            certified(compare_point_plane_distance_squared(&a, &plane, &zero, APPROX)),
+            std::cmp::Ordering::Equal
         );
         prop_assert_eq!(
-            classify_sphere3_intersection(&a, &zero, &a, &zero, APPROX).value(),
-            Some(SphereIntersection::Touching)
+            certified(classify_sphere3_intersection(&a, &zero, &a, &zero, APPROX)),
+            SphereIntersection::Touching
         );
         prop_assert_eq!(
-            classify_aabb3_sphere_intersection(&a, &a, &a, &zero, APPROX).value(),
-            Some(AabbSphereIntersection::Touching)
+            certified(classify_aabb3_sphere_intersection(&a, &a, &a, &zero, APPROX)),
+            AabbSphereIntersection::Touching
         );
     }
 
-    /// Require intersection for vertical segments/rays through points in `[0, 20]^2`.
+    /// Classify vertical segments and rays against the triangle's three closed halfplanes.
     ///
-    /// All generated x/y pairs satisfy `x+y <= 40`, including edges and vertices of
-    /// the triangle. Thus this domain exercises hits only. The hit point's plane
-    /// distance must also compare equal to zero.
+    /// Integer probes in `[-5, 45]^2` include its interior, boundary and exterior.
+    /// Check zero plane distance at an intersection.
     #[test]
-    fn generated_vertical_segment_and_ray_hit_axis_triangle(
-        x in 0_i32..=20,
-        y in 0_i32..=20,
+    fn generated_vertical_segment_and_ray_match_closed_triangle_membership(
+        x in -5_i32..=45,
+        y in -5_i32..=45,
     ) {
         let a = p3(0.0, 0.0, 0.0);
         let b = p3(40.0, 0.0, 0.0);
@@ -378,28 +356,27 @@ proptest! {
         let below = p3(x as f64, y as f64, -5.0);
         let above = p3(x as f64, y as f64, 5.0);
         let direction = p3(0.0, 0.0, 1.0);
-        let expected_segment_intersects = x + y <= 40;
+        let intersects = x >= 0 && y >= 0 && x + y <= 40;
 
         prop_assert_eq!(
-            classify_segment_triangle3_intersection(&below, &above, &a, &b, &c, APPROX)
-                .value()
-                .map(|relation| relation.intersects()),
-            Some(expected_segment_intersects)
+            certified(classify_segment_triangle3_intersection(&below, &above, &a, &b, &c, APPROX))
+                .intersects(),
+            intersects
         );
         prop_assert_eq!(
-            classify_ray_triangle3_intersection(&below, &direction, &a, &b, &c, APPROX)
-                .value()
-                .map(|relation| relation.intersects()),
-            Some(expected_segment_intersects)
+            certified(classify_ray_triangle3_intersection(&below, &direction, &a, &b, &c, APPROX))
+                .intersects(),
+            intersects
         );
-        if expected_segment_intersects {
+        if intersects {
             prop_assert_eq!(
-                compare_point_plane_distance_squared(
+                certified(compare_point_plane_distance_squared(
                     &point,
                     &Plane3::new(p3(0.0, 0.0, 1.0), Real::from(0)),
                     &Real::from(0),
-                APPROX).value(),
-                Some(std::cmp::Ordering::Equal)
+                    APPROX,
+                )),
+                std::cmp::Ordering::Equal
             );
         }
     }
@@ -428,12 +405,12 @@ proptest! {
         };
 
         prop_assert_eq!(
-            classify_circle_line2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX).value(),
-            Some(line_relation)
+            certified(classify_circle_line2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX)),
+            line_relation
         );
         prop_assert_eq!(
-            classify_circle_segment2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX).value(),
-            Some(segment_relation)
+            certified(classify_circle_segment2(&center, &radius_squared, &p2(-10.0, y as f64), &p2(10.0, y as f64), APPROX)),
+            segment_relation
         );
     }
 
@@ -455,8 +432,8 @@ proptest! {
             ConvexPointLocation::Outside
         };
         prop_assert_eq!(
-            classify_point_convex_polygon2(&square, &p2(x as f64, y as f64), APPROX).value(),
-            Some(expected_2d)
+            certified(classify_point_convex_polygon2(&square, &p2(x as f64, y as f64), APPROX)),
+            expected_2d
         );
 
         let planes = vec![
@@ -477,14 +454,14 @@ proptest! {
             ConvexPointLocation::Outside
         };
         prop_assert_eq!(
-            classify_point_convex_planes3(&planes, &p3(x as f64, y as f64, z as f64), APPROX).value(),
-            Some(expected_3d)
+            certified(classify_point_convex_planes3(&planes, &p3(x as f64, y as f64, z as f64), APPROX)),
+            expected_3d
         );
     }
 
     /// Check decided incircle signs against `x*x+y*y` for integer queries in `[-4, 4]^2`.
     ///
-    /// Unknown outcomes are allowed; the expected sign uses radius squared one and
+    /// The expected sign uses radius squared one and
     /// the fixed counterclockwise circle-point order.
     #[test]
     fn incircle_unit_circle_axis_cases_track_radius_squared(x in -4_i32..=4, y in -4_i32..=4) {
@@ -501,16 +478,13 @@ proptest! {
             Sign::Zero
         };
 
-        if let Some(sign) = value(incircle2(&a, &b, &c, &d, APPROX)) {
-            prop_assert_eq!(sign, expected);
-        }
+        prop_assert_eq!(certified(incircle2(&a, &b, &c, &d, APPROX)), expected);
     }
 
-    /// Compare optional orientation signs after positive integer scaling; check reflected decisions.
+    /// Require the integer determinant sign before and after positive scaling and reflection.
     ///
     /// Coordinates range from -32 through 31 and scales from one through 15. Scaling
     /// multiplies the determinant by the scale squared; negating x reverses it.
-    /// The reflection assertion applies only when both outcomes decide.
     #[test]
     fn orient2d_scaling_and_reflection_follow_determinant_sign(
         ax in -32_i32..32, ay in -32_i32..32,
@@ -529,25 +503,25 @@ proptest! {
             scale2i(&b, scale),
             scale2i(&c, scale),
         );
-        prop_assert_eq!(
-            value(orient2(&a, &b, &c, APPROX)),
-            value(orient2(&scaled.0, &scaled.1, &scaled.2, APPROX))
-        );
-
+        let determinant = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        let expected = match determinant.cmp(&0) {
+            std::cmp::Ordering::Less => Sign::Negative,
+            std::cmp::Ordering::Equal => Sign::Zero,
+            std::cmp::Ordering::Greater => Sign::Positive,
+        };
+        prop_assert_eq!(certified(orient2(&a, &b, &c, APPROX)), expected);
+        prop_assert_eq!(certified(orient2(&scaled.0, &scaled.1, &scaled.2, APPROX)), expected);
         let reflected = (reflect_x(&a), reflect_x(&b), reflect_x(&c));
-        if let (Some(sign), Some(reflected_sign)) = (
-            value(orient2(&a, &b, &c, APPROX)),
-            value(orient2(&reflected.0, &reflected.1, &reflected.2, APPROX)),
-        ) {
-            prop_assert_eq!(sign.reversed(), reflected_sign);
-        }
+        prop_assert_eq!(
+            certified(orient2(&reflected.0, &reflected.1, &reflected.2, APPROX)),
+            expected.reversed()
+        );
     }
 
-    /// Compare optional incircle signs before/after an exact integer similarity.
+    /// Compare certified incircle signs before/after an exact integer similarity.
     ///
     /// Coordinates range from -8 through 7, translations from -16 through 15, and
-    /// positive scales from one through seven. Matching unknowns satisfy equality;
-    /// no nondegeneracy restriction or certainty assertion is imposed.
+    /// positive scales from one through seven, including repeated or collinear sites.
     #[test]
     fn incircle2d_translation_and_positive_scaling_preserve_sign(
         ax in -8_i32..8, ay in -8_i32..8,
@@ -569,13 +543,14 @@ proptest! {
         );
 
         prop_assert_eq!(
-            value(incircle2(&a, &b, &c, &d, APPROX)),
-            value(incircle2(
+            certified(incircle2(&a, &b, &c, &d, APPROX)),
+            certified(incircle2(
                 &moved_scaled.0,
                 &moved_scaled.1,
                 &moved_scaled.2,
                 &moved_scaled.3,
-            APPROX))
+                APPROX,
+            ))
         );
     }
 }

@@ -838,6 +838,21 @@ fn support_dop_plane_report_validation_rejects_each_retained_evidence_forge() {
         Err(SupportDopPlane3ValidationError::SourceReplayMismatch)
     );
 
+    let mut forged = report.clone();
+    forged.slab_count = usize::MAX;
+    assert_eq!(
+        forged.validate(POLICY),
+        Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch)
+    );
+
+    let mut forged = report.clone();
+    forged.below_feasibility = Some(HalfspaceFeasibilityReport::infeasible(None));
+    forged.relation = SupportDopPlaneRelation::Above;
+    assert_eq!(
+        forged.validate(POLICY),
+        Err(SupportDopPlane3ValidationError::BelowFeasibilityMismatch)
+    );
+
     let infeasible = SupportDop3::from_slabs(vec![
         SupportSlab3::new(pi(1, 0, 0), r(0), r(0)),
         SupportSlab3::new(pi(1, 0, 0), r(1), r(1)),

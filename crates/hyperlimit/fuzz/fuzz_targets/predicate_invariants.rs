@@ -2,8 +2,8 @@
 //!
 //! Inputs decode four planar and five spatial points with i16 numerators and
 //! denominators 1..=16. Most calls use APPROXIMATE_512; a separate planar
-//! orientation call checks STRICT agreement when the approximate-policy call
-//! decides. Exact rational construction does not itself assert certified receipts.
+//! orientation call requires a certified STRICT decision on every generated
+//! triple. Repeated circle and sphere sites require certified zero signs.
 //! Most comparisons consume values only. Several laws and report checks run only
 //! when a result decides, so matching uncertainty or a skipped branch is not a
 //! completion witness. Sequential/parallel orientation and point-line batches also
@@ -54,6 +54,9 @@ use hyperlimit::{
 };
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
+#[path = "../../tests/support/certified.rs"]
+mod receipt;
+use receipt::certified;
 
 /// Policy permitting the approximate terminal for most target calls, including rational fixtures.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
@@ -178,14 +181,17 @@ fn predicate_invariants(input: Input) {
     let bca = orient2d(&b, &c, &a, APPROX);
     let bac = orient2d(&b, &a, &c, APPROX);
 
-    if let (Some(abc), Some(bca), Some(bac)) = (abc.value(), bca.value(), bac.value()) {
-        assert_eq!(abc, bca, "cyclic orientation should preserve sign");
-        assert_eq!(
-            abc.reversed(),
-            bac,
-            "swapping two vertices should reverse sign"
-        );
-    }
+    let sign = certified(abc);
+    assert_eq!(
+        certified(bca),
+        sign,
+        "cyclic orientation should preserve sign"
+    );
+    assert_eq!(
+        certified(bac),
+        sign.reversed(),
+        "swapping two vertices should reverse sign"
+    );
 
     let batch_cases = [
         (a.clone(), b.clone(), c.clone()),
@@ -246,7 +252,7 @@ fn predicate_invariants(input: Input) {
 
     // Any input site lies exactly on its own circumcircle. Degenerate fixed
     // triples may make the circle predicate zero for broader reasons, but the
-    // boundary-site law must always hold when the predicate decides.
+    // boundary-site law must certify zero in every case.
     assert_decided_zero(incircle2d(&a, &b, &c, &a, APPROX));
     assert_decided_zero(incircle2d(&a, &b, &c, &b, APPROX));
     assert_decided_zero(incircle2d(&a, &b, &c, &c, APPROX));
@@ -319,11 +325,7 @@ fn predicate_invariants(input: Input) {
     );
 
     let strict = hyperlimit::orient2(&a, &b, &c, PredicatePolicy::STRICT);
-    if let Some(sign) = orient2d(&a, &b, &c, APPROX).value() {
-        // The explicit strict policy and convenience entry point must preserve
-        // the same exact-rational orientation decision.
-        assert_eq!(strict.value(), Some(sign));
-    }
+    assert_eq!(certified(strict), sign);
 
     let common_a = common_scale_point3(input.p.x_num, input.p.y_num, input.p.z_num);
     let common_b = common_scale_point3(input.q.x_num, input.q.y_num, input.q.z_num);
@@ -819,43 +821,28 @@ fn predicate_invariants(input: Input) {
         Plane3::new(Point3::new(0.into(), 0.into(), 1.into()), -&p.z),
         Plane3::new(Point3::new(0.into(), 0.into(), (-1).into()), p.z.clone()),
     ];
-    if let Some(feasibility) =
-        classify_halfspace_feasibility3(&fixed_point_halfspaces, APPROX).value()
-    {
-        assert!(
-            feasibility.is_feasible(),
-            "coordinate halfspaces that pin a generated point must be feasible"
-        );
-        assert_eq!(
-            feasibility
-                .validate_against_planes(&fixed_point_halfspaces, APPROX,)
-                .value(),
-            Some(true),
-            "halfspace feasibility witness must replay through point-plane predicates"
-        );
-    }
+    let feasibility = certified(classify_halfspace_feasibility3(
+        &fixed_point_halfspaces,
+        APPROX,
+    ));
+    assert!(feasibility.is_feasible());
+    assert_eq!(feasibility.witness.as_ref(), Some(&p));
+    assert!(certified(
+        feasibility.validate_against_planes(&fixed_point_halfspaces, APPROX)
+    ));
     let impossible_halfspaces = vec![
         Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), 1.into()),
         Plane3::new(Point3::new((-1).into(), 0.into(), 0.into()), 0.into()),
     ];
-    if let Some(report) = classify_halfspace_feasibility3(&impossible_halfspaces, APPROX).value() {
-        assert_eq!(
-            report.status,
-            hyperlimit::HalfspaceFeasibility::Infeasible,
-            "opposed exact halfspaces x <= -1 and x >= 0 must be infeasible"
-        );
-        assert!(
-            report.infeasibility_certificate.is_some(),
-            "opposed exact halfspaces should retain a Farkas certificate"
-        );
-        assert_eq!(
-            report
-                .validate_against_planes(&impossible_halfspaces, APPROX,)
-                .value(),
-            Some(true),
-            "halfspace infeasibility certificate must replay exactly"
-        );
-    }
+    let report = certified(classify_halfspace_feasibility3(
+        &impossible_halfspaces,
+        APPROX,
+    ));
+    assert_eq!(report.status, hyperlimit::HalfspaceFeasibility::Infeasible);
+    assert!(report.infeasibility_certificate.is_some());
+    assert!(certified(
+        report.validate_against_planes(&impossible_halfspaces, APPROX)
+    ));
 }
 
 /// Convert an i16 numerator and byte-modulo-16-plus-one denominator to an exact Real.
@@ -908,11 +895,9 @@ fn coordinate_plane(axis: usize, coordinate: &Real) -> Plane3 {
     Plane3::new(normal, -coordinate)
 }
 
-/// Require Zero if the outcome decides; accept Unknown without asserting completion or certainty.
+/// Repeated rational sites give a certified zero determinant, including degenerate bases.
 fn assert_decided_zero(outcome: PredicateOutcome<Sign>) {
-    if let Some(sign) = outcome.value() {
-        assert_eq!(sign, Sign::Zero);
-    }
+    assert_eq!(certified(outcome), Sign::Zero);
 }
 
 /// Map the guaranteed structural sign of a rational to the predicate sign enum.

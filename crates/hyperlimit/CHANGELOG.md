@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Halfspace replay checks active-plane incidence and reclassifies the source
+  constraints when an infeasible report lacks a certificate. Farkas replay
+  preserves the qualification of its multiplier, normal, and offset decisions.
+  DOP plane reports reject overflowing slab counts with a typed mismatch.
+
 - Spatial segment intersection now includes endpoint-equality decisions in
   the receipt when one segment collapses to a point. Previously an exact
   point-membership test could hide an approximate collapse decision.

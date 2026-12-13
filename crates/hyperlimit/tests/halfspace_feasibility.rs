@@ -3,8 +3,7 @@
 //! Fixtures use `n . x + d <= 0` with integer or rational coefficients. They
 //! assert selected witnesses, active indices, certificate fields, and replay
 //! booleans; the value-extraction helper discards certainty. Constructor tests
-//! also preserve the existing certificate-free validation behavior, which is
-//! not a proof of the supplied system's infeasibility.
+//! exercise replay with missing evidence and inconsistent status or active indices.
 
 use hyperlimit::{
     HalfspaceFeasibility, HalfspaceFeasibilityReport, HalfspaceInfeasibilityCertificate, Plane3,
@@ -195,12 +194,8 @@ fn halfspace_feasibility_reports_four_plane_farkas_certificate() {
     );
 }
 
-/// Check constructor labels and selected status/witness shape handling.
-///
-/// An Infeasible report without a certificate validates true against the feasible
-/// halfspace `x <= 0`, exposing structural acceptance rather than geometric proof.
-/// Two inconsistent status/witness combinations validate false; the fixture does
-/// not enumerate all mutable-field shapes.
+/// A witness must satisfy its active planes. A report without a contradiction
+/// certificate must replay the feasibility decision on the supplied system.
 #[test]
 fn halfspace_report_constructors_and_shape_validation_are_total() {
     let planes = [plane(1, 0, 0, 0)];
@@ -215,7 +210,42 @@ fn halfspace_report_constructors_and_shape_validation_are_total() {
     assert!(!infeasible.is_feasible());
     assert_eq!(
         infeasible.validate_against_planes(&planes, APPROX).value(),
+        Some(false)
+    );
+    let impossible = [plane(1, 0, 0, 1), plane(-1, 0, 0, 0)];
+    assert_eq!(
+        infeasible
+            .validate_against_planes(&impossible, APPROX)
+            .value(),
         Some(true)
+    );
+    for active in [[Some(1), None, None], [Some(0), Some(0), None]] {
+        let mut forged = feasible.clone();
+        forged.active_planes = active;
+        assert_eq!(
+            forged.validate_against_planes(&planes, APPROX).value(),
+            Some(false)
+        );
+    }
+    let mut interior = feasible.clone();
+    interior.witness = Some(pi(-1, 0, 0));
+    assert_eq!(
+        interior.validate_against_planes(&planes, APPROX).value(),
+        Some(false)
+    );
+    let mut mixed = feasible.clone();
+    mixed.infeasibility_certificate =
+        decided(classify_halfspace_feasibility3(&impossible, APPROX)).infeasibility_certificate;
+    assert!(mixed.infeasibility_certificate.is_some());
+    assert_eq!(
+        mixed.validate_against_planes(&planes, APPROX).value(),
+        Some(false)
+    );
+    let mut mixed = infeasible;
+    mixed.active_planes[0] = Some(0);
+    assert_eq!(
+        mixed.validate_against_planes(&impossible, APPROX).value(),
+        Some(false)
     );
 
     let malformed_feasible = HalfspaceFeasibilityReport {

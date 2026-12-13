@@ -13,9 +13,8 @@
 //! weighted offset give a Farkas contradiction. Exact Real expressions retain
 //! the data, but their decision qualification belongs to the public outcome.
 //! The classifier uses strict-first composite replay; direct report/certificate
-//! validation has different receipt and proof-presence behavior, documented on
-//! those methods. A certificate-free infeasible report is accepted structurally
-//! without proving the supplied system infeasible.
+//! validation retains the local decisions used in replay. A certificate-free
+//! infeasibility claim requires a new feasibility search on the supplied planes.
 //!
 //! This is finite subset enumeration, not a configured total-work or memory
 //! bound. Scalar uncertainty can stop the search before later candidates, and
@@ -23,23 +22,23 @@
 //! completion bound follows from the fixed ambient dimension.
 
 use crate::predicate::PredicatePolicy;
-use crate::predicates::decision::max_stage;
+use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
 use hyperreal::Real;
 
 use crate::classify::{HalfspaceFeasibility, PlaneSide};
 use crate::geometry::{HomogeneousPoint3, Plane3, Point3, intersect_three_planes};
 use crate::plane::classify_point_plane_without_filter_with_policy;
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
-use crate::predicates::order::reciprocal_real_with_policy;
+use crate::predicates::order::{compare_reals_with_policy, reciprocal_real_with_policy};
 use crate::real::{add_ref, mul_ref, sub_ref};
-use crate::resolve::{resolve_composite_policy, resolve_real_sign_direct};
+use crate::resolve::{map_outcome, resolve_composite_policy, resolve_real_sign_direct};
 
 /// Feasibility label with optional construction data, qualified by its outer outcome.
 ///
 /// Public fields do not retain certainty, source identity, or the rejected active
 /// sets used by search. Constructors arrange fields without proving their claims.
-/// Infeasible reports may lack a Farkas certificate; their validation then accepts
-/// only a field shape, not a geometric proof.
+/// Infeasible reports may lack a Farkas certificate; validation then repeats the feasibility
+/// search on the supplied system.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HalfspaceFeasibilityReport {
     /// Feasible or infeasible label, without its enclosing outcome receipt.
@@ -90,29 +89,46 @@ impl HalfspaceFeasibilityReport {
         matches!(self.status, HalfspaceFeasibility::Feasible)
     }
 
-    /// Check a feasible witness, an available certificate, or the certificate-free shape.
+    /// Validate the status and its retained geometry against these closed halfspaces.
     ///
-    /// Feasible with a witness replays all halfspace memberships and retains that
-    /// query's receipt; active indices and any attached infeasibility certificate are
-    /// ignored. Infeasible without a witness delegates to the certificate when present.
-    /// Without a certificate it returns true/Exact/Structural without inspecting the
-    /// planes, even for a feasible system. Other status/witness shapes return false.
-    /// Active-set provenance and source identity are not validated. Direct certificate
-    /// replay has the receipt limitations of
-    /// [`HalfspaceInfeasibilityCertificate::validate_against_planes`].
+    /// A feasible witness must satisfy every inequality and lie on every listed
+    /// active plane. Active indices must be distinct and in range. This checks
+    /// incidence, independently of how the witness was constructed. Infeasible
+    /// reports have no witness or witness indices. Replay their Farkas certificate
+    /// when present, otherwise repeat the feasibility search under the given policy.
+    /// A decided boolean retains the local replay qualification. An unresolved
+    /// comparison or search returns its original uncertainty.
     pub fn validate_against_planes(
         &self,
         planes: &[Plane3],
         policy: PredicatePolicy,
     ) -> PredicateOutcome<bool> {
         match (&self.status, &self.witness) {
-            (HalfspaceFeasibility::Feasible, Some(witness)) => {
-                point_satisfies_halfspaces(witness, planes, policy)
+            (HalfspaceFeasibility::Feasible, Some(witness))
+                if self.infeasibility_certificate.is_none() =>
+            {
+                for (slot, &entry) in self.active_planes.iter().enumerate() {
+                    if let Some(index) = entry
+                        && (index >= planes.len() || self.active_planes[..slot].contains(&entry))
+                    {
+                        return PredicateOutcome::decided(
+                            false,
+                            Certainty::Exact,
+                            Escalation::Structural,
+                        );
+                    }
+                }
+                point_satisfies_halfspaces(witness, planes, &self.active_planes, policy)
             }
-            (HalfspaceFeasibility::Infeasible, None) => match &self.infeasibility_certificate {
-                Some(certificate) => certificate.validate_against_planes(planes, policy),
-                None => PredicateOutcome::decided(true, Certainty::Exact, Escalation::Structural),
-            },
+            (HalfspaceFeasibility::Infeasible, None) if self.active_planes == [None; 3] => {
+                match &self.infeasibility_certificate {
+                    Some(certificate) => certificate.validate_against_planes(planes, policy),
+                    None => map_outcome(
+                        classify_halfspace_feasibility3_with_policy(planes, policy),
+                        |report| !report.is_feasible(),
+                    ),
+                }
+            }
             _ => PredicateOutcome::decided(false, Certainty::Exact, Escalation::Structural),
         }
     }
@@ -125,7 +141,7 @@ impl HalfspaceFeasibilityReport {
 /// when the inequalities are summed. Four slots retain such a dependency in 3D.
 /// Fields are mutable Real expressions, not self-validating proof objects; neither
 /// child receipts nor source identity are stored. See the validation method's
-/// policy and structural-equality limitations before treating replay as proof.
+/// replay contract for the qualification attached to a decided result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HalfspaceInfeasibilityCertificate {
     /// Up to four source-plane indices; absent slots should have zero multipliers.
@@ -135,44 +151,48 @@ pub struct HalfspaceInfeasibilityCertificate {
     /// Public mutation can violate their signs or the absent-slot condition.
     pub multipliers: [Real; 4],
     /// Stored weighted offset expression, intended to be positive. Validation
-    /// compares it structurally with a freshly accumulated expression.
+    /// checks equality with a freshly accumulated expression under the replay policy.
     pub offset_sum: Real,
 }
 
 impl HalfspaceInfeasibilityCertificate {
     /// Replay multiplier signs, weighted sums, and positive offset under `policy`.
     ///
-    /// Visit four slots in order. Reject negative multipliers, out-of-range indices,
-    /// nonzero multipliers in absent slots, and the absence of a positive multiplier.
-    /// Repeated indices are allowed. Recompute weighted sums, require structural Real
-    /// equality with the stored offset sum, then decide the normal is zero and offset
-    /// is positive. Structural inequality can reject mathematically equal expressions.
-    /// Unknown propagates its need/stage at the first unresolved decision.
-    ///
-    /// All decided results are labeled Exact/Exact while child sign certainty and
-    /// stages are discarded. This method has no strict-first composite wrapper;
-    /// under an approximate policy its Exact label is therefore not independently a
-    /// certificate of exact validation. It also cannot certify the qualification or
-    /// source identity of an earlier construction.
+    /// Check the four multiplier signs in slot order. Present indices must refer
+    /// to supplied planes, absent slots require zero, and at least one multiplier
+    /// must be positive. Repeated plane indices are allowed. Recompute both sums,
+    /// compare the stored offset to the recomputed value, then check the zero
+    /// normal and positive offset. The weakest consumed certainty and latest
+    /// stage qualify the boolean. The first unresolved decision stops replay.
     pub fn validate_against_planes(
         &self,
         planes: &[Plane3],
         policy: PredicatePolicy,
     ) -> PredicateOutcome<bool> {
+        let mut trace = DecisionTrace::default();
+        match self.check_dependency(planes, policy, &mut trace) {
+            Ok(valid) => PredicateOutcome::decided(valid, trace.certainty, trace.stage),
+            Err(unknown) => unknown.into_outcome(),
+        }
+    }
+
+    /// Evaluate the Farkas identities, recording each sign and equality decision
+    /// before its value influences admission or rejection.
+    fn check_dependency(
+        &self,
+        planes: &[Plane3],
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<bool, UnknownDecision> {
         let mut normal_sum = Point3::new(Real::from(0), Real::from(0), Real::from(0));
         let mut offset_sum = Real::from(0);
         let mut saw_positive_multiplier = false;
 
         for slot in 0..4 {
             let multiplier = &self.multipliers[slot];
-            let sign = match sign_of(multiplier, policy) {
-                PredicateOutcome::Decided { value, .. } => value,
-                PredicateOutcome::Unknown { needed, stage } => {
-                    return PredicateOutcome::unknown(needed, stage);
-                }
-            };
+            let sign = decided(sign_of(multiplier, policy), trace)?;
             if sign == Sign::Negative {
-                return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
+                return Ok(false);
             }
             saw_positive_multiplier |= sign == Sign::Positive;
 
@@ -183,45 +203,32 @@ impl HalfspaceInfeasibilityCertificate {
                     offset_sum = add(&offset_sum, &mul(multiplier, &plane.offset));
                 }
                 Some(_) => {
-                    return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
+                    return Ok(false);
                 }
                 None => {
                     if sign != Sign::Zero {
-                        return PredicateOutcome::decided(
-                            false,
-                            Certainty::Exact,
-                            Escalation::Exact,
-                        );
+                        return Ok(false);
                     }
                 }
             }
         }
 
         if !saw_positive_multiplier {
-            return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
+            return Ok(false);
         }
-        if offset_sum != self.offset_sum {
-            return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
+        if offset_sum != self.offset_sum
+            && !decided(
+                compare_reals_with_policy(&offset_sum, &self.offset_sum, policy),
+                trace,
+            )?
+            .is_eq()
+        {
+            return Ok(false);
         }
-        match point_zero(&normal_sum, policy) {
-            PredicateOutcome::Decided { value: true, .. } => {}
-            PredicateOutcome::Decided { value: false, .. } => {
-                return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
-            }
-            PredicateOutcome::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
+        if !decided(point_zero(&normal_sum, policy), trace)? {
+            return Ok(false);
         }
-        match sign_of(&offset_sum, policy) {
-            PredicateOutcome::Decided {
-                value: Sign::Positive,
-                ..
-            } => PredicateOutcome::decided(true, Certainty::Exact, Escalation::Exact),
-            PredicateOutcome::Decided { .. } => {
-                PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact)
-            }
-            PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-        }
+        Ok(decided(sign_of(&offset_sum, policy), trace)? == Sign::Positive)
     }
 }
 
@@ -773,14 +780,15 @@ enum CandidateConstruction {
 ///
 /// A decided violation returns None so search continues. Both acceptance and
 /// Unknown return Some, causing the caller to stop. The feasibility receipt is
-/// retained, but candidate-construction receipts and active-index validity are not.
+/// retained. The generating subset supplies distinct in-range indices. Each
+/// listed constraint must be incident to the candidate.
 fn accept_candidate(
     candidate: &Point3,
     active_planes: [Option<usize>; 3],
     planes: &[Plane3],
     policy: PredicatePolicy,
 ) -> Option<PredicateOutcome<HalfspaceFeasibilityReport>> {
-    match point_satisfies_halfspaces(candidate, planes, policy) {
+    match point_satisfies_halfspaces(candidate, planes, &active_planes, policy) {
         PredicateOutcome::Decided {
             value: true,
             certainty,
@@ -800,16 +808,17 @@ fn accept_candidate(
 /// Test `n . point + d <= 0` in source order using the unfiltered plane predicate.
 ///
 /// Join the weakest certainty and latest stage of decided memberships, returning
-/// false at the first Above. Unknown returns its own need/stage and stops before
-/// later constraints. Empty input returns true/Exact/Structural.
+/// false at the first violated inequality or active equality. Unknown stops the
+/// scan with the child need and stage. Empty input returns true/Exact/Structural.
 fn point_satisfies_halfspaces(
     point: &Point3,
     planes: &[Plane3],
+    active_planes: &[Option<usize>],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<bool> {
     let mut certainty = Certainty::Exact;
     let mut stage = Escalation::Structural;
-    for plane in planes {
+    for (index, plane) in planes.iter().enumerate() {
         match classify_point_plane_without_filter_with_policy(point, plane, policy) {
             PredicateOutcome::Decided {
                 value,
@@ -817,7 +826,9 @@ fn point_satisfies_halfspaces(
                 stage: value_stage,
             } => {
                 absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
-                if value == PlaneSide::Above {
+                if value == PlaneSide::Above
+                    || (value != PlaneSide::On && active_planes.contains(&Some(index)))
+                {
                     return PredicateOutcome::decided(false, certainty, stage);
                 }
             }
@@ -956,23 +967,18 @@ fn weighted_normal_sum(normals: &[&Point3; 4], multipliers: &[Real; 4]) -> Point
 
 /// Query x, y, z signs in order, stopping at the first nonzero or Unknown.
 ///
-/// Decided booleans are labeled Exact/Exact without joining child receipts. Under
-/// approximate policy a decided zero need not be a proof of mathematical zero.
+/// Join the receipts of all inspected coordinates. Approximate zero on any
+/// coordinate qualifies a successful zero-vector decision.
 fn point_zero(point: &Point3, policy: PredicatePolicy) -> PredicateOutcome<bool> {
+    let mut trace = DecisionTrace::default();
     for coordinate in [&point.x, &point.y, &point.z] {
-        match sign_of(coordinate, policy) {
-            PredicateOutcome::Decided {
-                value: Sign::Zero, ..
-            } => {}
-            PredicateOutcome::Decided { .. } => {
-                return PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact);
-            }
-            PredicateOutcome::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
+        match decided(sign_of(coordinate, policy), &mut trace) {
+            Ok(Sign::Zero) => {}
+            Ok(_) => return PredicateOutcome::decided(false, trace.certainty, trace.stage),
+            Err(unknown) => return unknown.into_outcome(),
         }
     }
-    PredicateOutcome::decided(true, Certainty::Exact, Escalation::Exact)
+    PredicateOutcome::decided(true, trace.certainty, trace.stage)
 }
 
 /// Construct `ax*by - ay*bx`, the signed determinant of two planar vectors.
@@ -1594,7 +1600,7 @@ mod tests {
     fn candidate_acceptance_zero_checks_and_trace_ranking_are_total() {
         let unresolved = Plane3::new(p3(0, 0, 0), terminal_zero());
         assert!(matches!(
-            point_satisfies_halfspaces(&p3(0, 0, 0), &[unresolved], PredicatePolicy::STRICT),
+            point_satisfies_halfspaces(&p3(0, 0, 0), &[unresolved], &[], PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(

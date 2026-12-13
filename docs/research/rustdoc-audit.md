@@ -54007,7 +54007,63 @@ These counts track file locators. Item coverage and platform execution are
 scoped to the builds above. The focused Clippy checks, three format checks
 and 19 audit-tool tests passed.
 
+## Hyperlimit halfspace replay and rational predicate tests (12 December 2026)
+
+On `84b653428`, three regression tests exposed failures in validation of mutable
+reports. A certificate-free infeasibility claim passed for the feasible system
+`x <= 0`. Direct Farkas replay upgraded a terminal approximation to exact.
+Doubling a forged slab count panicked in a debug build.
+
+Reviewed the affected validation and construction paths in
+`crates/hyperlimit/src/predicates/halfspace.rs` and the consuming plane report in
+`crates/hyperlimit/src/predicates/dop.rs` against P6, P8–P11 and P19. Replay
+now checks witness membership and listed active equalities, reclassifies the
+supplied system when a contradiction certificate is absent, and retains the
+certainty of multiplier signs, offset equality, weighted normal and offset
+positivity. A slab count whose double cannot fit in usize yields the same typed
+mismatch as an incorrect halfspace count.
+
+`crates/hyperlimit/tests/halfspace_feasibility.rs` pairs forged claims with
+a feasible inequality and a genuinely contradictory pair. It also checks
+contradictory fields, repeated or out-of-range indices and a witness strictly
+inside a plane claimed as active. `crates/hyperlimit/tests/composite_policy.rs`
+uses a symbolic zero in the weighted normal, stored offset and certificate-free
+system. It checks strict uncertainty and the approximate qualification on
+both acceptance and rejection. `crates/hyperlimit/tests/support_dop.rs`
+checks a forged query-side status and an overflowing count through the
+consumer's public validator.
+
+Reviewed `crates/hyperlimit/tests/adversarial_predicates.rs`,
+`crates/hyperlimit/tests/adversarial_props.rs`,
+`crates/hyperlimit/tests/support/certified.rs` and
+`crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs`. The shared
+assertion accepts exact and filtered decisions. All 19 generated bounded-integer
+properties now require decisions. The planar orientation property uses a separate
+integer determinant, and the vertical segment/ray property checks all three
+closed triangle inequalities across interior and exterior probes. The fuzz
+target requires certified orientation, repeated-site zeros and replay of its
+pinned and contradictory halfspace systems. Other conditional fuzz assertions
+retain their narrower scope.
+
+Native Hyperlimit passed 406 all-feature tests including doctests. The three
+report regression targets also passed all 35 tests with default features off.
+Private library HTML built in both configurations. The all-feature private JSON
+inventory for the two predicate source files found directly attached prose on
+236 of 295 named items. The other 59 entries were derived trait members.
+The standalone fuzz release binary ran 28 fixed inputs, including a short input
+that stops at decoding. Its private HTML rendered the shared assertion. The
+anonymous macro-generated fuzz entry was checked through the compiled binary.
+Focused Clippy, both format checks and all 19 audit-tool tests passed.
+
+All 68 tracked Hyperlimit Rust paths now have an exact locator in this ledger.
+Across the repository 899 Rust paths still lack one. Locators record where a
+file is mentioned. Semantic and configuration coverage remain scoped to the
+reviews and checks recorded for each file.
+
 ## Next work
+
+Trace the DOP validators that return a bare success or a mismatch when a child
+predicate supplies an approximate decision or remains undecided.
 
 Follow diagnostic formatting through higher-level geometric source records that
 can retain both an operation result and its original source.

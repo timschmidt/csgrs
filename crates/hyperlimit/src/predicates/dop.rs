@@ -820,11 +820,10 @@ impl SupportDopPlane3Report {
     /// Accepts the designated empty-halfspace Degenerate form without proving an
     /// invalid source slab. Nonempty systems require two halfspaces per recorded slab,
     /// then delegate carrier/side validation. Infeasible reports without certificates
-    /// can pass that delegate. No source DOP is checked; unknown/false validations map
+    /// require a fresh feasibility decision. No source DOP is checked; unknown/false validations map
     /// to mismatch errors and decided receipts are discarded.
     ///
-    /// The count check computes `slab_count * 2` with ordinary usize arithmetic;
-    /// a forged overflowing count can panic in overflow-checking builds.
+    /// An overflowing doubled slab count returns a halfspace-count mismatch.
     pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SupportDopPlane3ValidationError> {
         if self.slab_count == 0 {
             return if self.relation == SupportDopPlaneRelation::Degenerate
@@ -851,7 +850,7 @@ impl SupportDopPlane3Report {
             };
         }
 
-        if self.slab_halfspaces.len() != self.slab_count * 2 {
+        if self.slab_count.checked_mul(2) != Some(self.slab_halfspaces.len()) {
             return Err(SupportDopPlane3ValidationError::SlabHalfspaceCountMismatch);
         }
 

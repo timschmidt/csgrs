@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlimit halfspace report replay (2026-12-12)
+
+`HalfspaceFeasibilityReport::validate_against_planes` now searches the supplied
+system when an infeasible report has no Farkas certificate. Keep the certificate
+when available to avoid repeating active-set enumeration. Feasible reports must
+have a witness satisfying every inequality and every listed active equality.
+Use distinct in-range active indices and keep contradiction data on infeasible
+reports only.
+
+Inspect the returned `PredicateOutcome<bool>` when using a Farkas replay.
+An unresolved child decision yields `Unknown`, and a decision that consumes
+the approximate terminal carries `Certainty::Approximate`. Request `STRICT`
+when the caller needs a certified validation.
+
 ## Hypermesh geometric face index storage (2026-12-12)
 
 `TriangleMesh::has_unique_nondegenerate_triangles` and

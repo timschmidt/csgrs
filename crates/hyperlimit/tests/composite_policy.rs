@@ -312,3 +312,52 @@ fn collapsed_segment_keeps_its_qualified_equality_in_either_operand_order() {
         }
     }
 }
+
+/// A terminal zero in a Farkas weighted normal or stored offset comparison
+/// qualifies replay. A certificate-free claim must likewise propagate uncertainty.
+#[test]
+fn halfspace_replay_preserves_terminal_decisions() {
+    use hyperlimit::{HalfspaceFeasibilityReport, HalfspaceInfeasibilityCertificate};
+    let certificate = HalfspaceInfeasibilityCertificate {
+        active_planes: [Some(0), None, None, None],
+        multipliers: [1.into(), 0.into(), 0.into(), 0.into()],
+        offset_sum: 1.into(),
+    };
+    for (normal, offset_sum) in [
+        (terminal_zero(), Real::one()),
+        (Real::zero(), Real::one() + terminal_zero()),
+    ] {
+        let planes = [Plane3::new(point(0, 0, normal), Real::one())];
+        let report =
+            HalfspaceFeasibilityReport::infeasible(Some(HalfspaceInfeasibilityCertificate {
+                offset_sum,
+                ..certificate.clone()
+            }));
+        assert!(matches!(
+            report.validate_against_planes(&planes, PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert!(matches!(
+            report.validate_against_planes(&planes, PredicatePolicy::APPROXIMATE_512),
+            PredicateOutcome::Decided {
+                value: true,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+    }
+    let planes = [Plane3::new(point(0, 0, Real::zero()), terminal_zero())];
+    let claim = HalfspaceFeasibilityReport::infeasible(None);
+    assert!(matches!(
+        claim.validate_against_planes(&planes, PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        claim.validate_against_planes(&planes, PredicatePolicy::APPROXIMATE_512),
+        PredicateOutcome::Decided {
+            value: false,
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+}
