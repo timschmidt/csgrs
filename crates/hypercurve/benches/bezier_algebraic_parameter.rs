@@ -1,30 +1,59 @@
+//! Strict-predicate timings for polynomial conversion, root selection and parameter images.
+//!
+//! The cold cancellation lane rebuilds its expression around the same trigonometric
+//! scalar on each iteration. The reused lane clones a parameter already proved equal
+//! to zero. Root ordering and rational reconstruction reuse their selected isolators.
+
+#![warn(missing_docs, clippy::missing_docs_in_private_items)]
+
 #[path = "../tests/support/mod.rs"]
 mod support;
+use crate::support::{IntoCertified, decided};
 use std::cmp::Ordering;
 use std::hint::black_box;
 use std::time::Instant;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, CurveResult, Point2, PredicatePolicy,
+    BezierParameterPolynomial, Curve2, CurveParameter2, CurveResult, Point2, PredicatePolicy,
     QuadraticBezier2, RationalQuadraticBezier2, Real,
 };
 
+/// Embeds a fixture integer as an exact coefficient or parameter bound.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Forms an exact ratio for a fixture with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
-fn decided<T>(classification: Classification<T>) -> T {
-    match classification {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(reason) => panic!("benchmark setup became uncertain: {reason:?}"),
-    }
+/// Checks position and derivative magnitude at a selected parameter by querying their
+/// exact point images. This works for retained joint coordinates and ordinary reals.
+fn check_image(
+    curve: &Curve2,
+    selected: &CurveParameter2,
+    expected_point: Point2,
+    expected_velocity: Point2,
+) {
+    let matches = crate::support::under(&PredicatePolicy::STRICT, || {
+        let point = curve.point_at(selected)?;
+        let velocity = curve.derivative_at(selected)?.coordinate_image()?;
+        hypercurve::ExactCurveResult::Ok((
+            point.coincides_with(&expected_point.into())?,
+            velocity.coincides_with(&expected_velocity.into())?,
+        ))
+    })
+    .expect("both selected images must admit exact comparison")
+    .into_certified();
+    assert_eq!(matches, (true, true), "incorrect position or derivative");
 }
 
+/// Times strict root counts, ordering, isolation and reconstruction, then evaluates
+/// polynomial and rational quadratics at the selected root of 2t − 1. The image
+/// checksums count unavailable direct coordinate projections. Exact position and
+/// velocity checks run outside the timers.
 fn main() -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     // Repeated exact comparisons must reuse a proved opaque cancellation.
@@ -90,6 +119,7 @@ fn main() -> CurveResult<()> {
         converted_degree += black_box(polynomial.degree());
     }
     let elapsed = started.elapsed();
+    assert_eq!(converted_degree, 32 * conversion_iterations as usize);
     println!(
         "bezier_parameter_bernstein_32_to_power: {conversion_iterations} iterations in {elapsed:?} ({:?}/iter), degree_checksum={converted_degree}",
         elapsed / conversion_iterations
@@ -135,6 +165,7 @@ fn main() -> CurveResult<()> {
     }
 
     let elapsed = started.elapsed();
+    assert_eq!(total, 2 * iterations as usize);
     println!(
         "bezier_algebraic_parameter_sturm: {iterations} iterations in {elapsed:?} ({:?}/iter), total={total}",
         elapsed / iterations
@@ -180,6 +211,7 @@ fn main() -> CurveResult<()> {
             ) as usize;
         }
         let elapsed = started.elapsed();
+        assert_eq!(ordered, refinement_iterations as usize, "{label}");
         println!(
             "bezier_algebraic_parameter_{label}: {refinement_iterations} iterations in {elapsed:?} ({:?}/iter), ordered={ordered}",
             elapsed / refinement_iterations
@@ -225,6 +257,8 @@ fn main() -> CurveResult<()> {
         );
     }
     let elapsed = started.elapsed();
+    assert_eq!(quintic_trace.roots().len(), 5);
+    assert_eq!(isolated, 5 * isolation_iterations as usize);
     println!(
         "bezier_parameter_quintic_unit_isolation: {isolation_iterations} iterations in {elapsed:?} ({:?}/iter), isolated={isolated}, sturm_builds={}, interval_counts={}, bisections={}, rational_refinements={}, max_depth={}",
         elapsed / isolation_iterations,
@@ -270,6 +304,7 @@ fn main() -> CurveResult<()> {
         );
     }
     let elapsed = started.elapsed();
+    assert_eq!(boundary_isolated, boundary_iterations as usize);
     println!(
         "bezier_parameter_boundary_root_isolation: {boundary_iterations} iterations in {elapsed:?} ({:?}/iter), isolated={boundary_isolated}, interval_counts={}, bisections={}, max_depth={}",
         elapsed / boundary_iterations,
@@ -311,6 +346,14 @@ fn main() -> CurveResult<()> {
         );
     }
     let elapsed = started.elapsed();
+    assert_eq!(reconstructed, reconstruction_iterations as usize);
+    // (3t − 1)(1 + t²) has exactly one real root.
+    assert_eq!(
+        crate::support::under(&policy, || rational_parameter.represented_exact_point())
+            .expect("rational reconstruction must complete")
+            .into_certified(),
+        Some(q(1, 3))
+    );
     println!(
         "bezier_algebraic_parameter_exact_rational_reconstruction: {reconstruction_iterations} iterations in {elapsed:?} ({:?}/iter), reconstructed={reconstructed}",
         elapsed / reconstruction_iterations
@@ -358,6 +401,12 @@ fn main() -> CurveResult<()> {
         );
     }
     let elapsed = started.elapsed();
+    check_image(
+        &general,
+        &selected,
+        Point2::new(q(3, 2), q(3, 2)),
+        Point2::from_values(4, 0),
+    );
     println!(
         "bezier_algebraic_point_tangent_image: {iterations} iterations in {elapsed:?} ({:?}/iter), transformed={transformed}",
         elapsed / iterations
@@ -389,6 +438,14 @@ fn main() -> CurveResult<()> {
         );
     }
     let elapsed = started.elapsed();
+    // At 1/2 the homogeneous numerator is (13/2, 4), its derivative is (18, 0),
+    // and the weight and its derivative are both 2.
+    check_image(
+        &general_conic,
+        &selected,
+        Point2::new(q(13, 4), r(2)),
+        Point2::new(q(23, 4), r(-2)),
+    );
     println!(
         "rational_bezier_algebraic_point_tangent_image: {iterations} iterations in {elapsed:?} ({:?}/iter), transformed={rational_transformed}",
         elapsed / iterations

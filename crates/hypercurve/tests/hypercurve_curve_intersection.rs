@@ -2966,6 +2966,54 @@ fn native_line_arc_dispatch_preserves_operand_order_and_exact_parameters() {
     );
 }
 
+/// The east endpoint is isolated from the shared west-to-south quarter-circle.
+/// Both operand orders must account for it before publishing a complete result.
+#[test]
+fn same_circle_overlap_preserves_the_separate_endpoint() {
+    let major = CircularArc2::try_from_center(p(1, 0), p(0, -1), p(0, 0), false).unwrap();
+    let lower = CircularArc2::try_from_center(p(-1, 0), p(1, 0), p(0, 0), false).unwrap();
+    for (first, second) in [(&major, &lower), (&lower, &major)] {
+        assert!(matches!(
+            first.intersect_arc(second).unwrap(),
+            hypercurve::ArcArcIntersection::Uncertain {
+                reason: UncertaintyReason::Unsupported
+            }
+        ));
+        let first = Curve2::from(first.clone());
+        let second = Curve2::from(second.clone());
+        let result =
+            support::under(&PredicatePolicy::STRICT, || first.intersect_curve(&second)).unwrap();
+        assert_eq!(result.certainty, CurveCertainty::Certified);
+        let evidence = result.value;
+        assert!(evidence.is_complete());
+        let [overlap] = evidence.overlaps() else {
+            panic!("expected the west-to-south quarter-circle");
+        };
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
+        for (curve, index, range) in [
+            (&first, overlap.first_span_index(), overlap.first_range()),
+            (&second, overlap.second_span_index(), overlap.second_range()),
+        ] {
+            for (local, expected) in [(range.start(), p(-1, 0)), (range.end(), p(0, -1))] {
+                let parameter = curve.parameter_from_span(index, local).unwrap();
+                let point = curve.point_at(&parameter).unwrap();
+                assert!(point.coincides_with(&expected.into()).unwrap());
+            }
+        }
+        assert_eq!(evidence.contacts().len(), 3);
+        for expected in [p(-1, 0), p(0, -1), p(1, 0)] {
+            let expected = expected.into();
+            assert!(
+                evidence
+                    .contacts()
+                    .iter()
+                    .any(|contact| { contact.point().coincides_with(&expected).unwrap() })
+            );
+        }
+    }
+}
+
+/// Keeps the overlap ranges and orientation when a native subarc is reversed.
 #[test]
 fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {
     let first =

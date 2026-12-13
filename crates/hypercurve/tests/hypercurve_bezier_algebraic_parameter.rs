@@ -302,6 +302,19 @@ fn cubic_distance_stationary_quintic_isolates_all_five_candidates() {
             .iter()
             .all(|root| matches!(root, BezierParameter2::Algebraic(_)))
     );
+    // The quintic changes sign across each of these disjoint dyadic brackets.
+    // Five distinct crossings exhaust degree five, including the three near 0.7.
+    for (root, lower) in result.roots().iter().zip([2, 11, 42, 44, 46]) {
+        for (bound, expected) in [(lower, Ordering::Greater), (lower + 1, Ordering::Less)] {
+            assert_eq!(
+                crate::support::under_value(&policy(), || {
+                    root.cmp_by_refinement(&BezierParameter2::Exact(q(bound, 64)))
+                })
+                .unwrap(),
+                expected,
+            );
+        }
+    }
     assert_eq!(result.trace().sturm_sequence_builds(), 1);
     assert!(result.trace().interval_root_counts() > result.trace().sturm_sequence_builds());
 }
@@ -538,6 +551,31 @@ fn nonlinear_algebraic_parameter_reconstructs_exact_rational_root() {
     );
 }
 
+/// Carry an independently proved scalar through a cloned selection with irrational
+/// bracket endpoints, including after an earlier optional reconstruction attempt.
+#[test]
+fn nonrational_bounds_preserve_a_later_rational_root_witness() {
+    use crate::support::IntoCertified;
+
+    let bound = r(2).sqrt().unwrap();
+    let root = isolate(
+        polynomial(vec![r(-1), r(3), r(-1), r(3)]),
+        interval(-bound.clone(), bound),
+    );
+    let expected = q(1, 3);
+    if let Some(value) = root.represented_exact_point().unwrap() {
+        assert_eq!(value, expected);
+    }
+    let selected = BezierParameter2::Algebraic(root.clone());
+    let order = crate::support::under(&policy(), || {
+        selected.cmp_by_interval(&BezierParameter2::Exact(expected.clone()))
+    })
+    .unwrap()
+    .into_certified();
+    assert_eq!(order, Ordering::Equal);
+    assert_eq!(root.represented_exact_point().unwrap(), Some(expected));
+}
+
 /// Certify exactly one root of t²−2t+1/2 in the bracket from zero to 1/2.
 #[test]
 fn quadratic_singleton_isolator_is_validated_by_sturm_count() {
@@ -570,23 +608,31 @@ fn multi_root_bracket_is_rejected_as_not_an_isolator() {
     ));
 }
 
-/// Reject zero as an interior root of t on the unit bracket.
+/// Zero is selectable from a straddling bracket. It is invalid at either
+/// endpoint, even if it is the polynomial's only real root.
 #[test]
 fn endpoint_root_is_rejected_for_algebraic_isolators() {
     let polynomial = polynomial(vec![r(0), r(1)]);
-    let interval = interval(r(0), r(1));
-    let error = crate::support::under_classified_result(&policy(), || {
-        BezierAlgebraicParameter2::try_isolate(polynomial, interval)
-    })
-    .expect_err("endpoint roots need exact endpoint representation or narrower brackets");
-
-    assert!(matches!(
-        error,
-        ExactCurveError::Invalid {
-            cause: CurveError::InvalidBezierAlgebraicParameter,
-            ..
-        }
-    ));
+    for (lo, hi) in [(0, 1), (-1, 0), (0, 0)] {
+        let bracket = interval(r(lo), r(hi));
+        let error = crate::support::under_value(&policy(), || {
+            BezierAlgebraicParameter2::try_isolate(polynomial.clone(), bracket)
+        })
+        .expect_err("a root at a bracket endpoint cannot be an interior selection");
+        assert!(matches!(
+            error,
+            ExactCurveError::Invalid {
+                operation: hypercurve::CurveOperation2::Construction,
+                cause: CurveError::InvalidBezierAlgebraicParameter,
+                ..
+            }
+        ));
+    }
+    let selected = isolate(polynomial, interval(r(-1), r(1)));
+    assert_eq!(
+        crate::support::under_value(&policy(), || selected.represented_exact_point()).unwrap(),
+        Some(r(0))
+    );
 }
 
 /// Require a typed range error for descending isolation bounds.

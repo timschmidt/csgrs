@@ -56328,11 +56328,66 @@ fragments across two loops. Library private Rustdoc, focused Clippy, workspace
 formatting and 19 audit-script tests passed. Of 3,198 indexed Rust files, 699
 still lack an exact-path reference in this ledger.
 
+## Hypercurve parameter selection and circular contacts (13 December 2026)
+
+On `96bddb218`, private Rustdoc found zero of five named items documented in
+`crates/hypercurve/benches/bezier_algebraic_parameter.rs` and zero of 14 in
+`crates/hypercurve/benches/intersection.rs`. Reviewed both benchmark sources
+from fixture construction to the reported values. The cancellation expression
+uses one trigonometric atom in both lanes. The cold lane rebuilds the outer
+expression and the reused lane clones its already-proved parameter. The
+root-count lane constructs two selections. The ordering and reconstruction
+lanes repeatedly query one selection per fixture.
+
+Two one-iteration mutation probes reproduced false benchmark successes.
+Reversing the ordering operands printed zero correct orders for the positive
+root of 2t² − 1, whether selected by that polynomial or by its square. Changing the
+last conic weight from three to four preserved the midpoint projection count.
+Both probes now fail. The original conic has midpoint (13/4, 2) and derivative
+(23/4, −2) by the quotient rule. The polynomial fixture gives (3/2, 3/2)
+and (4, 0). The benchmark checks both components of each image under strict
+predicates after timing. It also checks degree, root counts, order and
+reconstruction of 1/3 (P19, P36).
+
+In `crates/hypercurve/src/bezier_parameter.rs`, the Sturm sequence rejects a
+root at either bracket endpoint. Selecting such a root requires bounds on
+both sides. Reviewed the root-count adapters, modular denominator bound,
+continued-fraction replay and strict scalar-witness cache. Tests in
+`crates/hypercurve/tests/hypercurve_bezier_algebraic_parameter.rs` exercise
+roots at either endpoint, a collapsed bracket, and a later equality witness shared
+through a clone with irrational bounds. Five disjoint dyadic sign changes now
+identify the five reported stationary-distance roots individually.
+
+The intersection review exposed an incomplete primitive result in
+`crates/hypercurve/src/intersect.rs`. On the unit circle, take the
+counterclockwise major arc from east to south and the counterclockwise
+semicircle from west to east. The common set contains the west-to-south
+quarter-circle and the isolated east endpoint. Both operand orders previously
+returned just the interval. The primitive now reports its existing
+`Unsupported` outcome when another common endpoint lies outside that interval
+(P6, P17). In `crates/hypercurve/tests/hypercurve_curve_intersection.rs`,
+the general curve report certifies all three contact locations, one overlap,
+and its orientation. Both local overlap ranges map back to the expected west
+and south endpoints in both operand orders.
+
+Private HTML and JSON builds covered all 19 named benchmark items. Both
+executables completed at their original iteration counts in the debug build.
+The 29 parameter, 61 intersection, 13 split, four dispatch-trace and eight
+filtered library tests passed with all features. Private library Rustdoc,
+focused Clippy with warnings denied, workspace formatting and the 19 audit
+script tests passed. All 115 integration-register digests matched. Of 3,198
+indexed Rust files, 696 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Audit the Hypercurve algebraic-parameter benchmark. Trace the fresh and reused
-scalar identities, selected root comparisons and the evidence each lane checks
-before reporting timing.
+Resolve full-circle seam handling in the primitive circular intersection
+result. Two identical counterclockwise unit circles starting at (1, 0)
+returned a single point in a direct probe. The general curve report contained
+four overlaps. Intersecting that full circle with the counterclockwise
+south-to-east quarter-circle returned two points with the full circle first
+and an interval with the quarter-circle first. Check shared and distinct seams,
+reversed traversal and proper arcs crossing or ending at a seam. Verify paired
+parameter ranges as well as the geometric image.
 
 Follow stitching and grid-bound uncertainty through serialized release
 evidence and the remaining placement and routing constraint consumers. The live

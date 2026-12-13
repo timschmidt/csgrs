@@ -428,10 +428,10 @@ impl BezierParameterPolynomial {
 
     /// Counts distinct roots in `interval` using a Sturm sequence.
     ///
-    /// The interval endpoints must not themselves be roots. Endpoint roots are
-    /// legitimate split parameters, but they should be represented with
-    /// [`BezierParameter2::Exact`] or isolated by a narrower interval. This
-    /// avoids half-open endpoint conventions leaking into arrangement code.
+    /// Either endpoint being a root yields [`CurveError::InvalidBezierAlgebraicParameter`].
+    /// Use [`BezierParameter2::Exact`] for a known endpoint split. To select that
+    /// root algebraically, supply a bracket that straddles it and excludes every
+    /// other root. Curve consumers check the selected parameter's source domain.
     pub fn root_count_in_interval(
         &self,
         interval: &BezierParameterInterval,
@@ -480,6 +480,9 @@ impl BezierParameterPolynomial {
         Ok(Classification::Decided(count == 0))
     }
 
+    /// Subtracts the end variation count from the start count using the supplied
+    /// sequence for this polynomial. Either endpoint being a root invalidates the
+    /// bracket. An undecided endpoint sign propagates its uncertainty.
     fn root_count_in_interval_with_sequence(
         &self,
         interval: &BezierParameterInterval,
@@ -1202,7 +1205,11 @@ impl BezierAlgebraicParameter2 {
             .map(|chart| (&chart.root, &chart.numerator, &chart.denominator))
     }
 
-    /// Validates a singleton algebraic Bezier parameter isolator.
+    /// Selects the unique distinct root of `polynomial` strictly between the two
+    /// bounds. A repeated root counts once. An endpoint root or a decided count
+    /// other than one yields [`CurveError::InvalidBezierAlgebraicParameter`].
+    /// A blocked root count propagates its reason. The result retains the defining
+    /// polynomial and interval for subsequent ordering and evaluation.
     pub fn try_isolate(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
@@ -1674,9 +1681,11 @@ impl BezierAlgebraicParameter2 {
     /// Returns the represented root when this isolator can materialize an exact scalar value.
     ///
     /// A linear polynomial may return its exact scalar-tower quotient. For
-    /// higher degrees, exact-rational coefficients are cleared to a primitive
-    /// integer polynomial. Small-prime reductions first reject polynomials
-    /// that cannot have any rational root. Otherwise the rational-root theorem
+    /// higher degrees, the rational reconstruction path requires coefficients
+    /// and both bracket endpoints in represented rational form. It clears the
+    /// coefficients to a primitive integer polynomial. A rootless reduction
+    /// modulo a suitable small prime rules out every rational root.
+    /// Otherwise the rational-root theorem
     /// bounds the reduced denominator by the leading coefficient, and the
     /// retained Sturm isolator is refined until rational reconstruction is
     /// unique under that bound. Continued-fraction candidates are accepted
@@ -1723,6 +1732,9 @@ impl BezierAlgebraicParameter2 {
         self.data.shared.represented_exact_point.get()
     }
 
+    /// Searches for a scalar witness under strict predicates after a cache miss.
+    /// Linear selections use division. Higher degrees use a rational denominator
+    /// bound and the retained Sturm sequence when available.
     fn compute_represented_exact_point(
         &self,
         policy: &CurveContext,
@@ -1745,6 +1757,9 @@ impl BezierAlgebraicParameter2 {
         self.cache_decided_represented_exact_point(result)
     }
 
+    /// Refines the selected bracket to width below 1/(2B²) for denominator bound B.
+    /// A rational midpoint root returns immediately. Each bisection that retains
+    /// an interval contributes to the optional reconstruction trace.
     fn represented_rational_root_with_sequence(
         &self,
         policy: &CurveContext,
@@ -1839,6 +1854,8 @@ impl BezierAlgebraicParameter2 {
         self.cache_decided_represented_exact_point(result)
     }
 
+    /// Shares a proved scalar or records a completed optional search on the selection.
+    /// Uncertainty leaves both caches open. A later certified scalar takes precedence.
     fn cache_decided_represented_exact_point(
         &self,
         result: Classification<Option<Real>>,
@@ -1860,6 +1877,8 @@ impl BezierAlgebraicParameter2 {
         Ok(result)
     }
 
+    /// Forms −constant/slope and checks the candidate against both interval bounds
+    /// and the defining equation. Undecided signs or ordering block this proof.
     fn represented_linear_root(
         &self,
         policy: &CurveContext,
@@ -2559,7 +2578,10 @@ impl BezierParameter2 {
         }
     }
 
-    /// Compares parameters when exact values or nonoverlapping isolating intervals prove the order.
+    /// Compares available scalar values, then retained bounds. Overlapping bounds
+    /// can still prove equality by replaying a candidate in its defining polynomial
+    /// or checking a common polynomial root. If distinct roots remain unordered,
+    /// this query returns an ordering blocker.
     ///
     /// Algebraic isolators certify that their endpoints are not roots, so two
     /// intervals that only share one endpoint still certify a strict order.
@@ -4308,6 +4330,10 @@ impl PartialEq<crate::ParamRange> for BezierParameterRange2 {
     }
 }
 
+/// Clears rational denominators and divides out integer content. The magnitude
+/// of the primitive leading coefficient bounds every reduced rational-root
+/// denominator. Absent rational coefficients, degenerate input or a rootless
+/// modular reduction yield no search bound.
 fn rational_root_denominator_bound(polynomial: &BezierParameterPolynomial) -> Option<BigUint> {
     let rationals = polynomial
         .coefficients()
@@ -4353,6 +4379,7 @@ fn rational_root_denominator_bound(polynomial: &BezierParameterPolynomial) -> Op
 /// therefore a complete exact rejection; surviving every small prime merely
 /// falls through to bounded rational reconstruction.
 fn could_have_rational_root_modulo_small_primes(coefficients: &[BigInt]) -> bool {
+    /// Trial prime fields for the rootless-reduction filter.
     const PRIMES: [u32; 11] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31];
     let leading = coefficients
         .last()
@@ -4381,6 +4408,8 @@ fn could_have_rational_root_modulo_small_primes(coefficients: &[BigInt]) -> bool
     true
 }
 
+/// Folds base-2³² limbs modulo a nonzero modulus and returns the least
+/// nonnegative residue, accounting for the sign of the original integer.
 fn bigint_modulo_u32(value: &BigInt, modulus: u32) -> u32 {
     debug_assert_ne!(modulus, 0);
     let modulus = u64::from(modulus);
@@ -4395,6 +4424,8 @@ fn bigint_modulo_u32(value: &BigInt, modulus: u32) -> u32 {
     }
 }
 
+/// Copies an already represented rational into the continued-fraction domain.
+/// A symbolic scalar with no borrowed rational representation yields `None`.
 fn real_as_big_rational(value: &Real) -> Option<BigRational> {
     let rational = value.exact_rational_ref()?;
     Some(BigRational::new(
@@ -4403,12 +4434,16 @@ fn real_as_big_rational(value: &Real) -> Option<BigRational> {
     ))
 }
 
+/// Embeds a signed ratio back into the scalar kernel for exact polynomial replay.
 fn real_from_big_rational(value: &BigRational) -> CurveResult<Real> {
     HyperRational::from_bigint_fraction(value.numer().clone(), value.denom().magnitude().clone())
         .map(Real::new)
         .map_err(Into::into)
 }
 
+/// Tests continued-fraction convergents of the rational approximation against
+/// the bracket and defining equation. Callers narrow the bracket using the
+/// denominator bound first. An undecided equation sign blocks verification.
 fn reconstruct_rational_root(
     polynomial: &BezierParameterPolynomial,
     interval: &BezierParameterInterval,
@@ -4460,6 +4495,8 @@ fn reconstruct_rational_root(
     Ok(Classification::Decided(None))
 }
 
+/// Builds the root-count sequence under the supplied predicate policy. A declined
+/// construction becomes a sign uncertainty at this boundary.
 fn sturm_sequence(
     coefficients: &[Real],
     policy: &CurveContext,
@@ -4472,6 +4509,8 @@ fn sturm_sequence(
     )
 }
 
+/// Requires a non-root endpoint before returning its Sturm variation count.
+/// A proved endpoint root invalidates this isolator.
 fn sign_variations_at(
     sequence: &UnivariateSturmSequence,
     parameter: &Real,
@@ -4488,6 +4527,8 @@ fn sign_variations_at(
     }
 }
 
+/// Classifies the endpoint as a root or a non-root carrying its sign variation
+/// count. A declined point classification propagates as sign uncertainty.
 fn sturm_point_evidence(
     sequence: &UnivariateSturmSequence,
     parameter: &Real,

@@ -1,3 +1,10 @@
+//! Primitive circle relations and contact queries on sparse strings and regions.
+//!
+//! Primitive timings assign weights to decided outcomes. Those totals observe
+//! the selected variant without checking its point coordinates or overlap ranges.
+
+#![warn(missing_docs, clippy::missing_docs_in_private_items)]
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -9,18 +16,22 @@ use hypercurve::{
     Real, Segment2,
 };
 
+/// Embeds a signed fixture integer as an exact scalar.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Places an endpoint or center on the integer coordinate grid.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Attaches an outgoing bulge to a grid vertex. The rectangle fixtures use zero.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(bulge))
 }
 
+/// Walks the boundary of a positive-width, positive-height rectangle counterclockwise.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin, 0),
@@ -31,14 +42,18 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Constructs a fixture sweep from equal-radius endpoints and a traversal direction.
 fn arc(start: Point2, end: Point2, center: Point2, clockwise: bool) -> CircularArc2 {
     CircularArc2::try_from_center(start, end, center, clockwise).unwrap()
 }
 
+/// Wraps a directed nonzero line as a native string segment.
 fn line_segment(start: Point2, end: Point2) -> Segment2 {
     Segment2::Line(LineSeg2::try_new(start, end).unwrap())
 }
 
+/// Intersects two bounded sweeps under strict predicates, assigning weights 0–2
+/// to discrete point counts and 3 to an overlap. An undecided relation fails the run.
 fn bench_arc_arc_case(
     name: &str,
     first: &CircularArc2,
@@ -72,6 +87,8 @@ fn bench_arc_arc_case(
     Ok(())
 }
 
+/// Classifies the x-axis against the radius-25 supporting circle and accumulates
+/// the number of hits implied by each decided relation.
 fn bench_line_circle_relation(iterations: u32) -> CurveResult<()> {
     let line = LineSeg2::try_new(p(-100, 0), p(100, 0))?;
     let circle = arc(p(25, 0), p(-25, 0), p(0, 0), false);
@@ -103,6 +120,8 @@ fn bench_line_circle_relation(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Classifies two radius-five circles with centers eight units apart. The workload
+/// concerns their full supports, independently of the arcs' endpoints.
 fn bench_circle_circle_relation(iterations: u32) -> CurveResult<()> {
     let first = arc(p(4, 3), p(4, -3), p(0, 0), true);
     let second = arc(p(4, -3), p(4, 3), p(8, 0), true);
@@ -133,6 +152,8 @@ fn bench_circle_circle_relation(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Requires a decided absence of self-contact on an open, x-monotone zigzag
+/// with three units of horizontal separation between consecutive vertices.
 fn bench_sparse_curve_self_contacts(segment_count: i32, iterations: u32) -> CurveResult<()> {
     let mut segments = Vec::with_capacity(segment_count as usize);
     let mut previous = p(0, 0);
@@ -172,6 +193,8 @@ fn bench_sparse_curve_self_contacts(segment_count: i32, iterations: u32) -> Curv
     Ok(())
 }
 
+/// Cuts the zigzag with a vertical segment at x = 241. The fixture must reach
+/// that abscissa and return exactly one segment-pair event per iteration.
 fn bench_sparse_curve_string_intersections(segment_count: i32, iterations: u32) -> CurveResult<()> {
     let mut segments = Vec::with_capacity(segment_count as usize);
     let mut previous = p(0, 0);
@@ -205,6 +228,8 @@ fn bench_sparse_curve_string_intersections(segment_count: i32, iterations: u32) 
     Ok(())
 }
 
+/// Intersects regularly spaced squares with a rectangle crossing the second
+/// square. Requires a complete report and sums its contacts and overlaps.
 fn bench_sparse_region_events(
     contour_count: i32,
     iterations: u32,
@@ -243,6 +268,8 @@ fn bench_sparse_region_events(
     Ok(())
 }
 
+/// Runs supporting-circle queries, three bounded arc configurations, a 160-edge
+/// zigzag and an intersection against a region of 120 disconnected squares.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     bench_line_circle_relation(100_000)?;
     bench_circle_circle_relation(100_000)?;

@@ -1296,8 +1296,10 @@ impl CircularArc2 {
     ///
     /// Distinct centers use the usual radical-axis construction; coincident
     /// centers split into same-radius overlap handling and disjoint concentric
-    /// circles. Keeping same-circle overlaps out of the ordinary point path is
-    /// essential for the degenerate-boundary cases discussed by the degenerate-intersection clipping model.
+    /// circles. On proper same-circle arcs, a common interval together with an
+    /// isolated contact exceeds the single-overlap result and returns
+    /// [`ArcArcIntersection::Uncertain`] with reason [`UncertaintyReason::Unsupported`].
+    /// [`crate::Curve2::intersect_curve`] retains separate overlaps and contacts.
     pub fn intersect_arc(&self, other: &Self) -> crate::ExactCurveResult<ArcArcIntersection> {
         self.intersect_arc_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1810,9 +1812,13 @@ fn intersect_concentric_arcs(
 }
 
 #[derive(Clone, Debug)]
+/// A distinct common endpoint with its directed sweep fraction on each input.
 struct SameCircleArcCandidate {
+    /// Exact point admitted by both sweeps.
     point: Point2,
+    /// Fraction along the first arc, used to order candidate intervals.
     a_param: Real,
+    /// Corresponding fraction along the second arc, including reversed traversal.
     b_param: Real,
 }
 
@@ -1828,11 +1834,7 @@ fn intersect_same_circle_arcs(
         return Ok(ArcArcIntersection::None);
     }
 
-    // Same-circle arc overlaps are degenerate intersections, not ordinary
-    // circle-circle points. For the minor/semicircle arc model, the common
-    // sweep is bounded by source arc
-    // endpoints, so endpoint candidates plus an interior sweep test certify
-    // whether the common set is empty, point-only, or one finite arc interval.
+    // Common endpoints delimit possible overlap intervals on the first sweep.
     let mut candidates = Vec::new();
     for point in [a.start(), a.end(), b.start(), b.end()] {
         if let Some(reason) = insert_same_circle_candidate(&mut candidates, a, b, point, policy)? {
@@ -2062,6 +2064,8 @@ fn sort_same_circle_candidates(
     None
 }
 
+/// Tests each interval between consecutive common endpoints. A single primitive
+/// overlap must account for every common endpoint as well as the shared interior.
 fn same_circle_overlap_interval(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -2115,6 +2119,13 @@ fn same_circle_overlap_interval(
         }
     }
 
+    // The retained interval joins two adjacent candidates in first-arc order.
+    // Any third distinct common endpoint lies outside that parameter interval.
+    if overlap.is_some() && candidates.len() > 2 {
+        return Ok(Some(ArcArcIntersection::Uncertain {
+            reason: UncertaintyReason::Unsupported,
+        }));
+    }
     Ok(overlap)
 }
 
