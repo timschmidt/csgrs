@@ -45,6 +45,7 @@ use hypersolve::work_budget::{BudgetOutcome, WorkBudget, with_budget};
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OperationContext {
+    /// Per-evaluation limits on admitted solver refinements and promotions.
     budget: WorkBudget,
 }
 
@@ -65,12 +66,15 @@ impl OperationContext {
     }
 
     /// Runs synchronous work under strict predicates and a shared solver budget.
+    /// Nested Hypercurve provisional and preview callbacks run their principal
+    /// queries with strict predicates and without display tolerances.
     ///
     /// The outer result reports resource exhaustion before the callback's
     /// return value can be consumed. Any domain error or uncertainty stays in
     /// that return value. Ignoring a nested exhausted result does not clear
     /// exhaustion of this scope. A smaller child allowance can fail without
-    /// exhausting its parent.
+    /// exhausting its parent. An enclosing solver cancellation token also
+    /// applies when publishing the callback result.
     ///
     /// The returned usage counts admitted work, including nested calls and
     /// excluding denied attempts. Warm certificates can reduce this count.
@@ -81,14 +85,5 @@ impl OperationContext {
     }
 }
 
-/// Suspends an enclosing curve approximation/preview policy for one BREP
-/// operation. Hypercurve restores the caller's scope on return or unwinding.
-///
-/// This controls predicate authority only; it preserves any active shared work
-/// budget. Cancellation and detailed proof receipts remain separate work.
-#[inline]
-pub(crate) fn strict<T>(evaluate: impl FnOnce() -> T) -> T {
-    hypercurve::evaluate_under(crate::STRICT_PREDICATES, evaluate)
-        .certified()
-        .expect("Hypercurve's STRICT scope always returns a certified value")
-}
+/// Require strict curve decisions throughout a BREP operation, preserving the active work budget.
+pub(crate) use hypercurve::with_strict_topology as strict;

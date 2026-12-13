@@ -54160,6 +54160,69 @@ passed. Verification covered these release consumers under the owner's
 full-check waiver. The repository inventory still has 897 tracked Rust files
 without an exact ledger reference.
 
+## Strict BREP callbacks, solver limits and cache publication (12 December 2026)
+
+Reviewed `crates/hyperbrep/src/context.rs`, `crates/hyperbrep/src/cache.rs`,
+`crates/hyperbrep/tests/work_budget.rs`, `crates/hyperbrep/tests/cache_refinement.rs`
+and `crates/hyperbrep/benches/work_budget.rs` in full. Traced the principal
+policy, terminal observation, preview guard and retained receipt in
+`crates/hypercurve/src/policy.rs`, its regression witnesses in
+`crates/hypercurve/src/policy/tests.rs` and its re-export in
+`crates/hypercurve/src/lib.rs`. The synchronous operation context owns strict
+curve authority. The solver owns the independent refinement and promotion
+allowances. A successful cache publication borrows the first retained value.
+A failed cold reader checks once for a published success before returning its
+own error. The barrier fixture forces that ordering. The bounds fixtures check
+retry after scalar refinement, shared revisions and a replayed boundaryless
+sheet with an unused surface in its arena.
+
+On `a5d6e0739`, strict evaluation could not order a line parameter above one
+by a positive difference of exponentials. Opening a provisional query in the
+BREP callback panicked at the assertion that its receipt was certified.
+Opening a preview inside that callback returned the exact endpoint `(1, 0)`
+and a certified receipt. The public BREP regression now requires the same
+line-evaluation ordering blocker on both paths, with zero charged solver work.
+Outside the strict scope the caller can again consume a terminal and sees
+that qualification in its receipt. A separate test restores the outer preview
+tolerances and terminal permission after nested strict scopes unwind.
+
+Hypercurve's receipt consumer also accepted a previously obtained approximate
+sign in a strict observation. A local regression produces the sign with a real
+predicate and checks rejection under strict policy, rejection during a strict
+pass on the provisional context, and qualified replay when permission returns.
+The strict scope applies to Hypercurve topology on the calling thread. It does
+not validate geometry supplied by the callback or certify external computations.
+The migration guide records where callers can run intentional display previews.
+
+The unmodified BREP budget test on the same revision expected denied rational
+cubic elimination to return an incomplete intersection. The operation already
+returned the typed pair blocker. The revised test requires both operand families,
+the intersection operation, the budget refusal and the outer promotion denial.
+On retry it matches both operand parameters at every contact to the three
+distinct roots of `(2t - 1)(7t² - 7t + 1)`. A separate cancellation case
+checks refusal at publication of an otherwise uncharged callback and then
+reuses the context outside the cancelled frame.
+
+All-feature private HTML built with warnings denied for HyperBREP and
+Hypercurve. Nightly private JSON contained attached documentation on all
+nine authored declarations in the two BREP modules, all eight declarations
+in the benchmark, and all 131 declarations and eight authored trait members
+in Hypercurve's policy module. The JSON also lists three BREP and 28 policy
+derive-generated trait members without separately attached prose. The
+expanded BREP budget harness retained all nine registrations and prose on
+all twelve authored functions. These counts apply to the listed source spans.
+
+On native Linux the all-feature BREP body-set, cache-refinement and budget
+targets passed 21 cases, plus the cache publication unit test and five
+doctests. The nine BREP budget tests also passed with default features.
+Hypercurve passed 23 policy tests, nine public work-budget tests and two
+similarity replay tests. The six downstream STEP torus exchange tests passed.
+Both benchmark loop orders checked 10,000 line midpoints and 500 complete
+five-root queries per path. These debug runs check the returned geometry
+and work counters. They establish no timing comparison. Focused Clippy,
+workspace formatting and the 19 audit-tool tests passed. The inventory
+still has 892 Rust files without an exact ledger reference.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.

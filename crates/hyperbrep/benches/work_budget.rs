@@ -1,13 +1,19 @@
+//! Compare direct and budget-scoped exact queries, including validation of each timed result.
+
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use hyperbrep::{Curve3, CurveParameterLocation, OperationContext, Point3, Real, WorkBudget};
 
+/// Number of midpoint evaluations on the fixed unit diagonal.
 const LINE_ITERATIONS: usize = 10_000;
+/// Number of complete five-preimage queries on the rational Bézier.
 const ROOT_ITERATIONS: usize = 500;
 
+/// Elapsed time for the loop and sum of the validated result counts.
 type Sample = (Duration, usize);
 
+/// Time all callback invocations, accumulating their counts so each result contributes to the sample.
 fn measure(iterations: usize, mut operation: impl FnMut() -> usize) -> Sample {
     let mut checksum = 0;
     let start = Instant::now();
@@ -17,6 +23,7 @@ fn measure(iterations: usize, mut operation: impl FnMut() -> usize) -> Sample {
     (start.elapsed(), checksum)
 }
 
+/// Run both loops in the requested order and always return the direct sample first.
 fn measure_pair(
     iterations: usize,
     scoped_first: bool,
@@ -32,10 +39,12 @@ fn measure_pair(
     }
 }
 
+/// Construct an exact benchmark coefficient from small integers with nonzero denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Validate exact coordinates, all five roots and scoped solver charges inside the timed loops.
 fn main() {
     let scoped_first = std::env::args().any(|arg| arg == "--scoped-first");
     let line = Curve3::line(

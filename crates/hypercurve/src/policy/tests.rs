@@ -13,6 +13,35 @@ use super::{
 };
 use crate::{Classification, Point2, UncertaintyReason};
 
+/// An already decided terminal has the same qualification when replayed in a
+/// later scope. Only a caller that presently permits it may consume its sign.
+#[test]
+fn predicate_receipt_replay_checks_the_consumers_policy() {
+    let provisional = CurveContext::APPROXIMATE_512;
+    let terminal = hypersolve::classify_real_sign_predicate(
+        &crate::test_support::terminally_unresolved_zero(),
+        provisional.predicate_policy(),
+    );
+    assert!(matches!(
+        terminal,
+        hypersolve::PredicateOutcome::Decided {
+            certainty: hypersolve::PredicateCertainty::Approximate,
+            ..
+        }
+    ));
+    let rejected = super::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
+        principal_context().consume_predicate(terminal)
+    });
+    assert_eq!(rejected.certified(), Some(None));
+    super::with_strict_topology(|| assert!(provisional.consume_predicate(terminal).is_none()));
+    let replay = super::provisional(|| principal_context().consume_predicate(terminal));
+    assert_eq!(replay.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(
+        replay.into_unverified(),
+        Some(hypersolve::PredicateSign::Zero)
+    );
+}
+
 #[test]
 /// Storage failure must stop both policies after one attempt and leave room for a successful retry.
 fn bounded_cache_does_not_retain_storage_failure_or_try_an_approximate_terminal() {

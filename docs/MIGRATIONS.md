@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP strict callbacks (2026-12-12)
+
+`OperationContext::evaluate` keeps Hypercurve principal queries strict for the
+whole synchronous callback. Previously, a nested provisional query could
+consume the terminal approximation and panic on return to HyperBREP. A
+nested preview could also accept an endpoint using its display tolerance.
+Both paths now return the curve query's ordinary strict result, including
+its blocker when the parameter cannot be ordered. The caller's policy and
+preview settings are restored on return and unwinding.
+
+Run intentional display previews outside the authoritative BREP callback.
+Other exact consumers can require the same nesting behavior with
+`hypercurve::with_strict_topology`. Hypercurve's `evaluate_under` still
+observes nested policy changes when used outside a required strict scope.
+
 ## Hyperlimit support-DOP box and plane replay (2026-12-12)
 
 Use `report.replay(None, policy)` to check the retained evidence. Pass

@@ -56,29 +56,42 @@ std::thread_local! {
     /// principal operations inside it use.
     static ACTIVE_PREVIEW_CONTEXT: Cell<Option<CurveContext>> = const { Cell::new(None) };
 
-    /// Whether principal operations on this thread run inside [`provisional`].
-    static PROVISIONAL_SCOPE: Cell<bool> = const { Cell::new(false) };
+    /// Policy for principal operations outside a preview, including any strict caller requirement.
+    static PRINCIPAL_POLICY: Cell<PrincipalPolicy> = const { Cell::new(PrincipalPolicy::Strict) };
+}
+
+/// Distinguish a default strict policy from one a topology consumer requires for its whole callback.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrincipalPolicy {
+    /// Principal operations start strict and a nested caller can select a different policy.
+    Strict,
+    /// Principal operations may consume the terminal approximation.
+    Provisional,
+    /// All nested principal operations use strict topology without preview tolerances.
+    StrictTopology,
 }
 
 /// Restore the enclosing principal-operation policy when the callback exits or unwinds.
-struct ProvisionalScope {
-    /// Previous permission for principal operations to use the provisional policy.
-    prior: bool,
+struct PrincipalScope {
+    /// Policy to reinstate when this callback ends.
+    prior: PrincipalPolicy,
 }
 
-impl ProvisionalScope {
-    /// Install the requested policy for the current thread and save its previous setting.
-    fn begin(active: bool) -> Self {
-        Self {
-            prior: PROVISIONAL_SCOPE.with(|scope| scope.replace(active)),
+impl PrincipalScope {
+    /// Honor a strict topology requirement inherited from any enclosing callback.
+    fn begin(requested: PrincipalPolicy) -> Self {
+        let prior = PRINCIPAL_POLICY.get();
+        if prior != PrincipalPolicy::StrictTopology {
+            PRINCIPAL_POLICY.set(requested);
         }
+        Self { prior }
     }
 }
 
-impl Drop for ProvisionalScope {
+impl Drop for PrincipalScope {
     /// Reinstate the principal policy saved on entry.
     fn drop(&mut self) {
-        PROVISIONAL_SCOPE.with(|active| active.set(self.prior));
+        PRINCIPAL_POLICY.set(self.prior);
     }
 }
 
@@ -150,8 +163,9 @@ impl<T> Provisional<T> {
 /// [`Provisional`] records whether any did. A retained object may use strict evidence
 /// across policies when its dependencies permit that replay. Inside an explicit preview
 /// this function keeps the preview settings. Use [`evaluate_under`] to suspend them.
+/// Inside [`with_strict_topology`] the callback keeps that scope's strict predicates.
 pub fn provisional<T>(evaluate: impl FnOnce() -> T) -> Provisional<T> {
-    let _scope = ProvisionalScope::begin(true);
+    let _scope = PrincipalScope::begin(PrincipalPolicy::Provisional);
     Provisional::observe(evaluate)
 }
 
@@ -166,14 +180,35 @@ pub fn provisional<T>(evaluate: impl FnOnce() -> T) -> Provisional<T> {
 /// An enclosing [`CurvePreviewOptions::evaluate`] scope is suspended: its
 /// display tolerances and preview policy cannot change this operation's
 /// topology decisions or retained evidence. The enclosing scope is restored
-/// on return or panic unwinding.
+/// on return or panic unwinding. An enclosing [`with_strict_topology`]
+/// requires strict decisions for either requested policy.
 pub fn evaluate_under<T>(
     policy: hyperlimit::PredicatePolicy,
     evaluate: impl FnOnce() -> T,
 ) -> Provisional<T> {
     let _preview = PreviewFrame::suspend();
-    let _scope = ProvisionalScope::begin(policy != hyperlimit::PredicatePolicy::STRICT);
+    let _scope = PrincipalScope::begin(if policy == hyperlimit::PredicatePolicy::STRICT {
+        PrincipalPolicy::Strict
+    } else {
+        PrincipalPolicy::Provisional
+    });
     Provisional::observe(evaluate)
+}
+
+/// Require strict Hypercurve topology throughout a synchronous callback on this thread.
+///
+/// Nested provisional, explicit-policy and preview callbacks still run. Their principal
+/// curve queries use strict predicates and have no preview tolerances. An unresolved
+/// query keeps its ordinary strict outcome. The caller's settings return on exit or
+/// unwinding. Previously constructed inputs keep their own provenance, and calculations
+/// outside Hypercurve remain the responsibility of the callback.
+pub fn with_strict_topology<T>(evaluate: impl FnOnce() -> T) -> T {
+    let _preview = PreviewFrame::suspend();
+    let _scope = PrincipalScope::begin(PrincipalPolicy::StrictTopology);
+    let _pass = StrictPredicatePass::begin();
+    Provisional::observe(evaluate)
+        .certified()
+        .expect("strict topology disables terminal decisions throughout the callback")
 }
 
 /// Evaluate under an explicit predicate policy and shared work budget.
@@ -280,7 +315,7 @@ pub fn evaluate_with_cancellable_budget<T>(
 /// `APPROXIMATE_512` inside [`provisional`]. Inside
 /// [`CurvePreviewOptions::evaluate`] it is the adapter's edge-preview context.
 pub(crate) fn principal_context() -> CurveContext {
-    let provisional = PROVISIONAL_SCOPE.with(Cell::get);
+    let provisional = PRINCIPAL_POLICY.get() == PrincipalPolicy::Provisional;
     match ACTIVE_PREVIEW_CONTEXT.with(Cell::get) {
         Some(_) if provisional => CurveContext::APPROXIMATE_512.with_edge_preview(),
         Some(preview) => preview,
@@ -541,7 +576,11 @@ impl CurvePreviewOptions {
     /// Principal operations called inside `evaluate` run under this adapter's
     /// edge-preview context. The returned value is preview evidence. It must
     /// not be retained as certified topology or exact construction provenance.
+    /// Inside [`with_strict_topology`] the callback runs with preview disabled.
     pub fn evaluate<T>(&self, evaluate: impl FnOnce() -> T) -> T {
+        if PRINCIPAL_POLICY.get() == PrincipalPolicy::StrictTopology {
+            return evaluate();
+        }
         let context = self.context.with_edge_preview();
         let _frame = PreviewFrame::begin(self.tolerance, context);
         // A preview supplies policy and tolerances to the callback. Share an
@@ -695,7 +734,9 @@ impl CurveContext {
     }
 
     #[track_caller]
-    /// Return a decided predicate value and record approximate consumption. Unknown yields no value.
+    /// Return a decision admitted by this consumer. Replaying a terminal
+    /// requires current permission and qualifies the receiving observation.
+    /// An unknown or inadmissible decision supplies no value.
     pub(crate) fn consume_predicate<T>(
         &self,
         outcome: hypersolve::PredicateOutcome<T>,
@@ -704,8 +745,10 @@ impl CurveContext {
             hypersolve::PredicateOutcome::Decided {
                 value, certainty, ..
             } => {
-                if certainty == hypersolve::PredicateCertainty::Approximate {
-                    self.observe_approximate_512();
+                if certainty == hypersolve::PredicateCertainty::Approximate
+                    && !self.consume_certainty(CurveCertainty::Approximate512Consumed)
+                {
+                    return None;
                 }
                 Some(value)
             }
@@ -1323,6 +1366,46 @@ impl hypersolve::ApproximationPolicy for CurveContext {
 /// Check the principal policy visible inside preview and provisional scopes.
 mod principal_context_tests {
     use super::*;
+
+    /// Explicit policy changes, nested strict calls and preview adapters must
+    /// preserve a strict requirement until unwinding restores the outer preview.
+    #[test]
+    fn strict_topology_survives_nested_requests_and_restores_preview_on_unwind() {
+        let preview = CurvePreviewOptions::try_approximate_512(2.0, 0.5).unwrap();
+        preview.evaluate(|| {
+            let before = principal_context();
+            assert!(before.permits_approximate_512() && before.is_edge_preview());
+            let unwind = std::panic::catch_unwind(|| {
+                with_strict_topology(|| {
+                    with_strict_topology(|| {
+                        let checked =
+                            evaluate_under(hyperlimit::PredicatePolicy::APPROXIMATE_512, || {
+                                preview.evaluate(|| {
+                                    assert_eq!(principal_context(), CurveContext::STRICT);
+                                    assert!(preview_tolerance().is_none());
+                                    assert!(
+                                        !CurveContext::APPROXIMATE_512.consume_certainty(
+                                            CurveCertainty::Approximate512Consumed
+                                        )
+                                    );
+                                })
+                            });
+                        assert!(checked.is_certified());
+                    });
+                    assert_eq!(principal_context(), CurveContext::STRICT);
+                    panic!("unwind the strict topology scope");
+                })
+            });
+            assert_eq!(
+                unwind.unwrap_err().downcast_ref::<&str>(),
+                Some(&"unwind the strict topology scope")
+            );
+            assert_eq!(principal_context(), before);
+            assert!(before.permits_approximate_512());
+            assert_eq!(preview_tolerance(), Some(preview.tolerance));
+        });
+        assert!(preview_tolerance().is_none());
+    }
 
     #[test]
     /// Nested provisional mode enables the terminal inside a preview and restores the outer policy afterward.

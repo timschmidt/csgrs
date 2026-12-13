@@ -283,6 +283,8 @@ pub use marching_squares::{MarchingSquaresError, MarchingSquaresGrid, marching_s
 pub use nurbs::NurbsCurve2;
 pub use offset::{OffsetCap, OffsetCornerStyle2};
 pub use point::Point2;
+/// Keep principal curve queries strict across nested callbacks in an authoritative consumer.
+pub use policy::with_strict_topology;
 pub use policy::{
     CurveCertainty, CurvePreviewOptions, Provisional, evaluate_under, evaluate_with_budget,
     evaluate_with_cancellable_budget, provisional,
