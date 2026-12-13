@@ -39,6 +39,6 @@ bench = false
 [[bin]]
 name = "topology_edit_roundtrip"
 path = "fuzz_targets/topology_edit_roundtrip.rs"
-test = false
+test = true
 doc = false
 bench = false

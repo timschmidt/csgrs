@@ -1,4 +1,6 @@
-//! Exact model edit surface operations.
+//! Cut faces with the spatial curve and operand chart retained by a surface
+//! intersection. Open cuts attach to the outer wire. Closed cuts use a seam
+//! and a midpoint, with separate periodic rules for whole spheres and caps.
 
 use crate::topology::*;
 
@@ -6,7 +8,7 @@ impl ArenaModel {
     /// Splits a face along one retained exact surface curve.
     ///
     /// The supplied pcurve is materialized without inverse fitting and retains
-    /// its exact affine correspondence to the spatial curve parameter. Curve
+    /// its affine or angular correspondence to the spatial curve parameter. Curve
     /// endpoints on a trimmed face attach to existing outer-boundary vertices
     /// or split the unique containing canonical edges. A closed latitude on a
     /// boundaryless whole sphere authors two complementary periodic caps. The
@@ -136,6 +138,9 @@ impl ArenaModel {
         })
     }
 
+    /// Split a boundaryless sphere with a supported closed trace. Divide the
+    /// trace at its parameter midpoint and assemble opposite two-use wires
+    /// on the complementary faces. The spherical trim validator admits them.
     pub(in crate::topology) fn split_whole_sphere_by_surface_curve(
         &self,
         face_id: FaceId,
@@ -348,6 +353,8 @@ impl ArenaModel {
         ))
     }
 
+    /// Check that all stored pcurves are line segments at one constant chart
+    /// latitude. This recognition uses the already validated spherical wire.
     pub(in crate::topology) fn is_spherical_latitude_wire(
         &self,
         wire: WireId,
@@ -379,6 +386,9 @@ impl ArenaModel {
         Ok(latitude.is_some())
     }
 
+    /// Cut an unperforated latitude cap at a second latitude strictly inside
+    /// its material side. The output has a smaller cap and a band bounded
+    /// by the two latitude wires.
     pub(in crate::topology) fn split_spherical_cap_by_surface_curve(
         &self,
         face_id: FaceId,
@@ -647,6 +657,9 @@ impl ArenaModel {
         ))
     }
 
+    /// Split a trimmed face by a single closed trace with represented domain
+    /// endpoints and a decided, nonzero signed chart area. Assign holes by
+    /// their location, then validate the complete nesting on both faces.
     pub(in crate::topology) fn split_face_by_closed_surface_curve(
         &self,
         face_id: FaceId,
@@ -876,13 +889,13 @@ impl ArenaModel {
             .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
         data.wires.push(Wire {
             edge_uses: exterior_uses.clone(),
-            simplicity_certificate: true,
+            simplicity_certificate: false,
         });
         let interior_outer_wire = WireId::from_index(data.wires.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
         data.wires.push(Wire {
             edge_uses: interior_uses.clone(),
-            simplicity_certificate: true,
+            simplicity_certificate: false,
         });
         exterior_inner.push(exterior_inner_wire);
         data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
@@ -909,9 +922,10 @@ impl ArenaModel {
             .faces
             .insert(source_position + 1, second_face);
         reset_model_caches(data);
-        let validated = staged
-            .revalidated()
-            .map_err(TopologyEditError::Validation)?;
+        // The first descendant has a new hole even though its outer wire
+        // kept the same edges. Both descendants need a fresh nesting proof.
+        let validated =
+            staged.revalidate_edited_wires(&[*outer, exterior_inner_wire, interior_outer_wire])?;
         Ok((
             validated,
             ArenaClosedSurfaceCurveFaceSplit {

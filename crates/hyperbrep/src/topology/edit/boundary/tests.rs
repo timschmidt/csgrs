@@ -455,3 +455,141 @@ fn boundary_endpoint_agreement_does_not_certify_a_forged_spatial_image() {
             .is_ok()
     );
 }
+
+/// A horizontal cut through a square hole must fail through every ordinary
+/// cut API, even when both endpoints already have boundary vertex IDs.
+#[test]
+fn straight_crosscut_cannot_pass_through_a_hole() {
+    let outer = path(&[(0, 0), (8, 0), (8, 3), (8, 8), (0, 8), (0, 3)]);
+    let hole = path(&[(2, 2), (2, 4), (4, 4), (4, 2)]);
+    let (model, face) =
+        crate::construction::planar_face(&outer, &[hole], p(0, 0, 0), Vector3::x(), Vector3::y())
+            .unwrap();
+    let before = model.to_json().unwrap();
+    let vertex = |x| {
+        model
+            .vertices()
+            .find(|(_, v)| v.point().try_coordinates() == Some(&p(x, 3, 0)))
+            .unwrap()
+            .0
+    };
+    let line = Curve3::line(p(0, 3, 0), p(8, 3, 0)).unwrap();
+    let retained = trace(&model, face, p(0, 3, 0), p(8, 3, 0));
+    let operand = SurfaceIntersectionOperand::First;
+    let chain = [
+        trace(&model, face, p(0, 3, 0), p(5, 3, 0)),
+        trace(&model, face, p(5, 3, 0), p(8, 3, 0)),
+    ];
+    for result in [
+        model.split_face(face, vertex(0), vertex(8)).map(|_| ()),
+        model.split_face_by_curve(face, &line).map(|_| ()),
+        model.split_face_by_curves(face, &[line]).map(|_| ()),
+        model
+            .split_face_by_surface_curve(face, &retained, operand)
+            .map(|_| ()),
+        model
+            .split_face_by_surface_curves(face, &[retained], operand)
+            .map(|_| ()),
+        model
+            .split_face_by_surface_curve_chain(face, &chain, operand)
+            .map(|_| ()),
+    ] {
+        assert!(
+            matches!(result, Err(TopologyEditError::Validation(ref report))
+            if report.errors().iter().any(|error| matches!(error, BuildError::IntersectingFaceWires { .. }))),
+            "{result:?}"
+        );
+    }
+    assert_eq!(model.to_json().unwrap(), before);
+    let valid = Curve3::line(p(0, 6, 0), p(8, 6, 0)).unwrap();
+    let (cut, details) = model.split_face_by_curve(face, &valid).unwrap();
+    let mut areas = [
+        cut.face_area(details.face.first_face).unwrap(),
+        cut.face_area(details.face.second_face).unwrap(),
+    ];
+    if areas[0] == Real::from(44) {
+        areas.swap(0, 1);
+    }
+    assert_eq!(areas, [Real::from(16), Real::from(44)]);
+    let archive = cut.to_json().unwrap();
+    let replay = crate::ImportedModel::from_json(&archive, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), archive);
+}
+
+/// The outer endpoints of a chord can lie on opposite arms of a U. Its
+/// interior crosses both sides of the gap and cannot bound a material face.
+#[test]
+fn straight_crosscut_cannot_cross_a_concave_outer_wire() {
+    let outer = path(&[
+        (0, 0),
+        (6, 0),
+        (6, 6),
+        (4, 6),
+        (4, 2),
+        (2, 2),
+        (2, 6),
+        (0, 6),
+    ]);
+    let (model, face) =
+        crate::construction::planar_face(&outer, &[], p(0, 0, 0), Vector3::x(), Vector3::y())
+            .unwrap();
+    for (a, b) in [(0, 6), (6, 0)] {
+        let cut = Curve3::line(p(a, 4, 0), p(b, 4, 0)).unwrap();
+        let result = model.split_face_by_curve(face, &cut).map(|_| ());
+        assert!(
+            matches!(result, Err(TopologyEditError::Validation(ref report))
+            if report.errors().iter().any(|error| matches!(error, BuildError::SelfIntersectingWire(_)))),
+            "{result:?}"
+        );
+    }
+}
+
+/// A loop may enclose the hole's representative vertex while crossing the
+/// rest of its boundary. Both single-curve and piecewise loops must reject it.
+#[test]
+fn enclosed_face_cannot_inherit_a_hole_crossing_its_outer_wire() {
+    let (model, face) = fixture();
+    let operand = SurfaceIntersectionOperand::First;
+    let surface = model.surface(model.face(face).unwrap().surface()).unwrap();
+    let circle = SurfaceIntersectionCurve::on_plane(
+        Curve3::circle_arc(
+            p(2, 3, 0),
+            -Vector3::x(),
+            -Vector3::y(),
+            (Real::from(3) / Real::from(2)).unwrap(),
+            Real::zero(),
+            Real::tau(),
+        )
+        .unwrap(),
+        surface,
+    )
+    .unwrap();
+    let corners = [(1, 1), (3, 1), (3, 5), (1, 5)];
+    let pieces = (0..4)
+        .map(|i| {
+            let (x, y) = corners[i];
+            let (u, v) = corners[(i + 1) % 4];
+            trace(&model, face, p(x, y, 0), p(u, v, 0))
+        })
+        .collect::<Vec<_>>();
+    for result in [
+        model
+            .split_face_by_surface_curve(face, &circle, operand)
+            .map(|_| ()),
+        model
+            .split_face_by_surface_curve_loop(face, &pieces, operand)
+            .map(|_| ()),
+        model
+            .split_face_by_surface_curves(face, &pieces, operand)
+            .map(|_| ()),
+    ] {
+        assert!(
+            matches!(result, Err(TopologyEditError::Validation(ref report))
+            if report.errors().iter().any(|error| matches!(error, BuildError::IntersectingFaceWires { .. }))),
+            "{result:?}"
+        );
+    }
+}

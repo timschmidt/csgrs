@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep face cut validation (2026-12-13)
+
+An open face cut must produce two valid outer wires, with every existing
+hole contained in exactly one descendant. A closed cut must also leave
+valid nesting on both sides of the new loop. A cut that crosses a hole or
+the outer wire can now return `TopologyEditError::Validation` even when
+its endpoint attachments succeed. Inspect the report for
+`SelfIntersectingWire` or `IntersectingFaceWires`. Earlier versions
+could publish a model that failed validation on reload. A rejected cut
+leaves the original model available for a different trace.
+
 ## Hyperbrep partition provenance (2026-12-13)
 
 A key from `ModelBuilder` now resolves through every handle to its published

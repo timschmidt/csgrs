@@ -57289,11 +57289,78 @@ directly attached prose were generated trait members. Function-local bridge
 and edge-use records were checked separately in source. Of 3,205 tracked Rust
 files, 553 lack an exact-path reference in this ledger, down from 561.
 
+## HyperBREP face-cut boundary validation (13 December 2026)
+
+The previous review led to a live-edit/replay discrepancy under P6, P17,
+P18 and P19. In an 8-by-8 planar sheet with the square [2,4] × [2,4]
+removed, the cut from (0,3) to (8,3) crossed the void. The single-line,
+line-partition, retained-curve and retained-partition routes each published
+two faces. Reimporting each exact archive rejected the crossing with
+`IntersectingFaceWires`. The cut had already marked both changed wires
+as certified, which skipped the builder’s simplicity, orientation and
+nesting checks. On a closed cut the retained face could also gain a hole
+without changing the slots in its outer wire.
+
+- `crates/hyperbrep/src/topology/edit/face.rs` performs vertex or edge
+  attachment, locates a unique occurrence in the outer wire, authors the
+  cutting edge or chain, distributes holes and updates shell order. Checked
+  both spatial searches, including the outer-only route's handling of
+  unresolved point matches, and documented their actual behavior.
+- `crates/hyperbrep/src/topology/edit/surface.rs` handles operand chart
+  materialization, open-curve attachment, seam and midpoint subdivision,
+  parameter transport on each half, periodic sphere/cap dispatch and general
+  trimmed closed-curve cuts. A closed cut can change nesting on a face whose
+  outer path was already certified.
+- `crates/hyperbrep/src/topology/edit/surface_loop.rs` orients connected
+  pieces in supplied order, checks their endpoints, materializes the
+  pcurves, creates shared edges and assigns holes. The winding fallback
+  searches odd dyadic grid points through level six. It uses exact crossing
+  signs for accepted interior proposals. The finite grid bounds proposals,
+  independently of the cost of a crossing predicate.
+- The common edit finalizer invalidates the affected wire proofs before
+  replaying the complete staged arena. It certifies the changed wires only
+  after successful validation. Open cuts validate both new boundaries.
+  Closed cuts also invalidate the retained outer wire’s nesting proof.
+  The bridge-cycle path uses the same finalizer after wire compaction.
+
+Permanent regressions cover both directions across a concave U, a cut
+across a square hole through six edit APIs, a circle crossing the hole and
+a rectangular loop crossing it. The valid retry divides the holed sheet
+into exact areas 16 and 44 and survives native validation on reload.
+
+Reviewed `crates/hyperbrep/fuzz/fuzz_targets/topology_edit_roundtrip.rs`,
+including its bridge and wire-remap checks, contained planar/tensor cuts,
+NURBS knot domains, selected operand charts and directed primitive splits.
+The primitive branch now computes cuboid or cylinder volume from the input
+dimensions and checks that value before and after reload. It also requires
+the re-encoded native archive to match byte for byte.
+
+The four bytes `[b'm', 1, 1, 0]` reproduced `DisconnectedCurvePath` in
+the two-hole fixture. It used the plane’s pcurve to partition the tensor
+face. Both bridge fixtures now reverse the intersection query when selecting
+the second operand, keeping the tensor’s pcurve in either order. A standalone
+Cargo test retains the failing input and exercises all eight combinations of
+hole count, operand position and trace direction. The native fuzz executable
+also replayed 15 fixed inputs, covering the primitive and retained edit paths.
+Clippy checked the standalone target and its test build with warnings denied.
+Private Rustdoc rendered all four authored helper and dispatch functions.
+
+On native Linux, all 384 HyperBREP library tests and 67 integration tests
+across seven targets passed with all features. Five HyperBREP doctests and
+11 downstream STEP admission and pcurve tests passed. The three new
+boundary-validation regressions also passed on 32-bit WASI. The owning
+library and test targets passed Clippy with warnings denied. Private
+all-feature Rustdoc built and four rendered pages were checked. All 20 named
+items in the three newly reviewed edit modules had attached prose in the
+private Rustdoc JSON inventory. The 19 audit-script tests passed. Of 3,205
+tracked Rust files, 549 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Continue the HyperBREP edit audit at wire simplicity and nesting after an
-ordinary cut. Check each edited wire against the material and hole boundaries,
-including a cut whose endpoints attach correctly but whose interior crosses a hole.
+Continue the HyperBREP audit at the wire validator and outer-boundary endpoint
+lookup. Check how unresolved intersections reach the two-piece simplicity and
+wire nesting diagnostics, and how refused point and parameter comparisons affect
+outer-wire attachment. Preserve the original witnesses for the live-edit/replay discrepancy above.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

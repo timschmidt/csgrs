@@ -1247,13 +1247,7 @@ impl ArenaModel {
         let second_wire = wire_remap[target_inner.index()]
             .expect("the selected second wire survives bridge-cycle compaction");
         reset_model_caches(data);
-        let mut staged = staged
-            .revalidated()
-            .map_err(TopologyEditError::Validation)?;
-        // The full validation above now justifies reuse by later operations.
-        let data = Arc::make_mut(&mut staged.data);
-        data.wires[first_wire.index()].simplicity_certificate = true;
-        data.wires[second_wire.index()].simplicity_certificate = true;
+        let staged = staged.revalidate_edited_wires(&[first_wire, second_wire])?;
 
         let split = Arc::new(ArenaBoundaryBridgeFaceSplit {
             edges: bridge_edges,

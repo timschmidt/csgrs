@@ -1,4 +1,6 @@
-//! Exact model edit face operations.
+//! Split a trimmed face between two outer-boundary attachments. The cut
+//! creates opposite uses of each new edge. Both resulting outer wires and
+//! their assigned holes undergo validation before the result is published.
 
 use crate::topology::*;
 
@@ -63,6 +65,8 @@ impl ArenaModel {
         })
     }
 
+    /// Reuse an outer vertex or subdivide its containing edge and every
+    /// incident use. Return the new split record only for the interior hit.
     pub(in crate::topology) fn attach_face_split_endpoint(
         &self,
         face_id: FaceId,
@@ -80,6 +84,9 @@ impl ArenaModel {
         }
     }
 
+    /// Search the outer and hole wires for a represented spatial point. A
+    /// unique vertex takes precedence over a unique interior edge preimage.
+    /// Retain the wire ID for the subsequent bridge construction.
     pub(in crate::topology) fn locate_face_boundary_split_endpoint(
         &self,
         face_id: FaceId,
@@ -190,6 +197,10 @@ impl ArenaModel {
         }
     }
 
+    /// Collect certified vertex matches on the outer wire, then certified
+    /// strictly interior edge parameters. This spatial route skips unresolved
+    /// vertex coincidences and unresolved inverse predicates. Its no-match
+    /// result can therefore include candidates it could not decide.
     pub(in crate::topology) fn locate_face_split_endpoint(
         &self,
         face_id: FaceId,
@@ -325,6 +336,8 @@ impl ArenaModel {
         crate::context::strict(|| self.split_face_with_geometry(face_id, start, end, None))
     }
 
+    /// Cut between two attached vertices with one supplied spatial curve,
+    /// pcurve and chart map, or construct the planar chord from the vertices.
     pub(in crate::topology) fn split_face_with_geometry(
         &self,
         face_id: FaceId,
@@ -603,12 +616,11 @@ impl ArenaModel {
         first_path.extend(reverse_uses.iter().rev().copied());
         second_path.extend(forward_uses.iter().copied());
         data.wires[outer.index()].edge_uses = first_path;
-        data.wires[outer.index()].simplicity_certificate = true;
         let second_wire = WireId::from_index(data.wires.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
         data.wires.push(Wire {
             edge_uses: second_path,
-            simplicity_certificate: true,
+            simplicity_certificate: false,
         });
 
         data.faces[face_id.index()] = Face {
@@ -692,9 +704,9 @@ impl ArenaModel {
             .faces
             .insert(source_position + 1, second_face);
         reset_model_caches(data);
-        let validated = staged
-            .revalidated()
-            .map_err(TopologyEditError::Validation)?;
+        // Attaching the endpoints establishes incidence. The cutting path can
+        // still cross an outer wire or a hole between those endpoints.
+        let validated = staged.revalidate_edited_wires(&[outer, second_wire])?;
         Ok((
             validated,
             ArenaFaceSplit {

@@ -87,6 +87,9 @@ curved identity-shared topology, and untrusted replay remain exact. A
 multi-hole cohort threads three material fragments across two inner wires and
 checks deterministic bridge-cycle authorship, wire compaction, exact volume,
 and replay.
+The standalone regression test exercises both operand positions and both trace
+directions on each holed cap, including the four-byte input that previously
+selected the cutting plane’s parameter curve for the tensor face.
 Certificate-backed volume and exact persistence must survive every complete
 edit/republication pipeline. The retained regression corpus includes the
 multi-trace cylinder case that previously exposed exponential serialization
@@ -94,6 +97,7 @@ of nested rational-projection expressions.
 
 ```sh
 cargo check --manifest-path fuzz/Cargo.toml --bins
+cargo test --manifest-path fuzz/Cargo.toml --bin topology_edit_roundtrip
 cargo +nightly fuzz run model_builder --fuzz-dir fuzz -- -max_total_time=30
 ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run \
   analytic_solid_roundtrip -- -runs=100

@@ -1,4 +1,6 @@
-//! Exact face splits along closed chains of retained surface curves.
+//! Face splits along ordered open chains and closed loops of retained
+//! surface-intersection pieces. Exact endpoint incidence determines the
+//! direction of each piece in the chain.
 
 use crate::topology::*;
 
@@ -230,13 +232,13 @@ impl ArenaModel {
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
             data.wires.push(Wire {
                 edge_uses: exterior_uses,
-                simplicity_certificate: true,
+                simplicity_certificate: false,
             });
             let second_wire = WireId::from_index(data.wires.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
             data.wires.push(Wire {
                 edge_uses: interior_uses,
-                simplicity_certificate: true,
+                simplicity_certificate: false,
             });
             exterior_inner.push(first_wire);
             data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
@@ -263,9 +265,7 @@ impl ArenaModel {
                 .faces
                 .insert(source_position + 1, second_face);
             reset_model_caches(data);
-            let validated = staged
-                .revalidated()
-                .map_err(TopologyEditError::Validation)?;
+            let validated = staged.revalidate_edited_wires(&[*outer, first_wire, second_wire])?;
             Ok((
                 validated,
                 ArenaSurfaceCurveLoopFaceSplit {
@@ -448,6 +448,8 @@ fn winding_orientation(
     loop_path: &CurvePath2,
     curves: &[Curve2],
 ) -> Result<std::cmp::Ordering, TopologyEditError> {
+    /// Last dyadic grid level for proposing an interior winding witness.
+    /// This bounds the search grid, independently of work inside a predicate.
     const MAX_LEVEL: u32 = 6;
     let order =
         |a: &Real, b: &Real| decided_model_order(compare_reals(a, b, crate::STRICT_PREDICATES));

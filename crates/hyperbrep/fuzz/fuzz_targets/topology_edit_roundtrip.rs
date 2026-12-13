@@ -1,11 +1,19 @@
-#![no_main]
+//! Exercise admitted edits and native replay on finite positive-size fixtures.
+//! Inputs shorter than four bytes are skipped. The leading byte selects a
+//! primitive split or a retained plane/tensor partition. Other bytes select
+//! dimensions, weights, operand charts, trace order and direction. Assertions
+//! check the particular fixture’s topology, measure or deterministic archive.
+
+#![cfg_attr(not(test), no_main)]
 
 use hyperbrep::{
-    Curve3, Direction, RawModel, Real, Surface, SurfaceIntersectionOperand,
-    SurfaceSurfaceIntersection, Vector3, builder,
+    Curve3, Direction, RawModel, Real, Surface, SurfaceIntersectionCurve,
+    SurfaceIntersectionOperand, SurfaceSurfaceIntersection, Vector3, builder,
 };
+#[cfg(not(test))]
 use libfuzzer_sys::fuzz_target;
 
+/// Resolve the start vertex in wire traversal order, including reversed uses.
 fn directed_start(edge_use: hyperbrep::EdgeUseRef<'_>) -> hyperbrep::VertexRef<'_> {
     let edge = edge_use.edge();
     match edge_use.direction() {
@@ -14,11 +22,36 @@ fn directed_start(edge_use: hyperbrep::EdgeUseRef<'_>) -> hyperbrep::VertexRef<'
     }
 }
 
+/// Select the sole volume operand in fixtures that build a nonempty solid.
 fn first_solid(model: &hyperbrep::Model) -> hyperbrep::SolidRef<'_> {
     model.solids().next().expect("nonempty fixture")
 }
 
-fuzz_target!(|bytes: &[u8]| {
+/// Intersect the tensor cap with the cutting plane, keeping the chart of the cap.
+fn tensor_plane_section(
+    tensor: &Surface,
+    plane: &Surface,
+    tensor_is_second: bool,
+) -> (SurfaceIntersectionCurve, SurfaceIntersectionOperand) {
+    let (first, second, operand) = if tensor_is_second {
+        (plane, tensor, SurfaceIntersectionOperand::Second)
+    } else {
+        (tensor, plane, SurfaceIntersectionOperand::First)
+    };
+    let SurfaceSurfaceIntersection::Curve(trace) = first
+        .intersect_surface(second)
+        .expect("affine tensor section is exact")
+    else {
+        panic!("affine tensor section retains one curve");
+    };
+    (*trace, operand)
+}
+
+#[cfg(not(test))]
+fuzz_target!(|bytes: &[u8]| exercise(bytes));
+
+/// Apply the selected edit and check its fixture-specific invariants after replay.
+fn exercise(bytes: &[u8]) {
     if bytes.len() < 4 {
         return;
     }
@@ -124,12 +157,7 @@ fuzz_target!(|bytes: &[u8]| {
             Vector3::z(),
         )
         .expect("boundary support plane is constructible");
-        let SurfaceSurfaceIntersection::Curve(trace) = tensor_surface
-            .intersect_surface(&support)
-            .expect("affine tensor section is exact")
-        else {
-            panic!("affine tensor section retains one curve");
-        };
+        let (trace, operand) = tensor_plane_section(&tensor_surface, &support, bytes[2] & 1 != 0);
         let mut traces = vec![
             trace
                 .subcurve(&Real::zero(), &quarter)
@@ -145,11 +173,6 @@ fuzz_target!(|bytes: &[u8]| {
                 .map(|trace| trace.reversed().expect("exact trace reversal"))
                 .collect();
         }
-        let operand = if bytes[2] & 1 == 0 {
-            SurfaceIntersectionOperand::First
-        } else {
-            SurfaceIntersectionOperand::Second
-        };
         let edited_change = tensor
             .faces()
             .nth(face.index())
@@ -247,12 +270,7 @@ fuzz_target!(|bytes: &[u8]| {
             Vector3::z(),
         )
         .expect("boundary support plane is constructible");
-        let SurfaceSurfaceIntersection::Curve(trace) = tensor_surface
-            .intersect_surface(&support)
-            .expect("affine tensor section is exact")
-        else {
-            panic!("affine tensor section retains one curve");
-        };
+        let (trace, operand) = tensor_plane_section(&tensor_surface, &support, bytes[2] & 1 != 0);
         let mut traces = vec![
             trace
                 .subcurve(&Real::zero(), &eighth)
@@ -271,11 +289,6 @@ fuzz_target!(|bytes: &[u8]| {
                 .map(|trace| trace.reversed().expect("exact trace reversal"))
                 .collect();
         }
-        let operand = if bytes[2] & 1 == 0 {
-            SurfaceIntersectionOperand::First
-        } else {
-            SurfaceIntersectionOperand::Second
-        };
         let source_wires = tensor.counts().wires;
         let edited_change = tensor
             .faces()
@@ -639,15 +652,48 @@ fuzz_target!(|bytes: &[u8]| {
             .into_model()
     };
 
-    let _ = first_solid(&edited)
-        .volume()
-        .expect("certificate survives edit");
+    // Subdivision changes the boundary incidence while preserving the full
+    // cylinder or cuboid. Derive its volume from the input dimensions.
+    let expected = if use_cylinder {
+        Real::pi() * positive(1) * positive(1) * positive(2)
+    } else {
+        positive(1) * positive(2) * positive(3)
+    };
+    let check_volume = |model: &hyperbrep::Model| {
+        assert_eq!(
+            hyperlimit::compare_reals(
+                &first_solid(model)
+                    .volume()
+                    .expect("edited solid has certified volume"),
+                &expected,
+                hyperbrep::STRICT_PREDICATES,
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal),
+        );
+    };
+    check_volume(&edited);
     let json = edited.to_json().expect("edited model serializes");
     let decoded = RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
         .expect("edited JSON decodes")
         .validate()
         .expect("edited JSON fully revalidates");
-    let _ = first_solid(&decoded)
-        .volume()
-        .expect("decoded certificate survives edit");
-});
+    check_volume(&decoded);
+    assert_eq!(decoded.to_json().expect("replayed edit serializes"), json);
+}
+
+#[cfg(test)]
+/// Fixed inputs for chart selection on the retained tensor bridge fixtures.
+mod tests {
+    /// Exercise one- and two-hole caps with both operand positions and trace directions.
+    #[test]
+    fn bridge_sections_use_the_tensor_operand_chart() {
+        for selector in [b'm', 0xa6] {
+            for direction in [1, 0] {
+                for operand in [1, 0] {
+                    super::exercise(&[selector, direction, operand, 0]);
+                }
+            }
+        }
+    }
+}
