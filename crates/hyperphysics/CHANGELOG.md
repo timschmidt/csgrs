@@ -10,6 +10,11 @@
 
 ### Breaking
 
+- Material resolution intersects comparable closed enclosures and checks exact
+  assertions against each band. Handle `InvalidInterval`, `IncompatibleScope`
+  and `Undecided { needed, stage }` in resolution reports. Interval construction
+  returns `UndecidedParameter` when strict comparison needs refinement.
+
 - Match `UnknownSignedVolume { min_precision }` for an unresolved volume sign
   and `ResidualEvaluation(error)` for an expression evaluation failure.
   The latter exposes the original Hypersolve error through the error chain.
@@ -37,9 +42,8 @@
   expressions over them must handle the new variants.
 - `MaterialPropertyGraph::resolve` compares exact assertions by certified value
   instead of structural equality. Numerically equal assertions written in
-  different forms now resolve to one value. Assertions whose agreement cannot
-  be certified report `PropertyResolutionStatus::Unknown` instead of
-  `Conflict`.
+  different forms now resolve to one value. Unresolved agreement retains the strict predicate receipt in
+  `PropertyResolutionStatus::Undecided`.
 
 ### Added
 

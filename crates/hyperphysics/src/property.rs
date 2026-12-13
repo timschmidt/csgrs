@@ -18,7 +18,7 @@ use hyperlattice::Vector3;
 use hyperreal::Real;
 
 use crate::error::scalar_result;
-use crate::parameter::require_positive;
+use crate::parameter::{decided_parameter, require_positive};
 use crate::{PhysicsError, PhysicsResult};
 
 /// Source/provenance reference for property data.
@@ -28,7 +28,7 @@ pub struct SourceSpec {
     pub authority: String,
     /// Locator within the authority.
     pub locator: String,
-    /// Freshness or version tag.
+    /// Optional revision label carried into reports. Resolution gives it no priority.
     pub freshness: Option<String>,
 }
 
@@ -46,7 +46,10 @@ pub enum MaterialState {
     /// Uncured or partially cured resin.
     Uncured,
     /// Custom source-specific state.
-    Custom(String),
+    Custom(
+        /// Source-defined identifier, compared verbatim.
+        String,
+    ),
 }
 
 /// Material property kind.
@@ -71,7 +74,10 @@ pub enum MaterialPropertyKind {
     /// Cure conversion.
     CureConversion,
     /// Custom source-specific property.
-    Custom(String),
+    Custom(
+        /// Source-defined identifier, compared verbatim.
+        String,
+    ),
 }
 
 /// Replacement status for an external proposal value.
@@ -89,12 +95,16 @@ pub enum ExternalReplacementStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PropertyValue {
     /// Exact scalar value.
-    ExactScalar(Box<Real>),
-    /// Exact interval enclosure.
+    ExactScalar(
+        /// Authoritative scalar in the assertion's declared unit.
+        Box<Real>,
+    ),
+    /// Closed enclosure in the declared unit. Resolution checks public bounds even
+    /// when this variant was constructed directly.
     Interval {
-        /// Lower bound.
+        /// Included lower endpoint.
         lower: Box<Real>,
-        /// Upper bound.
+        /// Included upper endpoint.
         upper: Box<Real>,
     },
     /// Source was inspected but did not provide a value.
@@ -108,14 +118,15 @@ pub enum PropertyValue {
     },
 }
 
-/// Property tensor carrier for anisotropic or matrix-valued data.
+/// Source-attributed matrix in row order. The scalar assertion graph accepts
+/// no tensor entries and performs no symmetry or basis checks on this carrier.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyTensor {
     /// Tensor rows in 3x3 order.
     pub rows: [Vector3; 3],
     /// Unit label.
     pub unit: String,
-    /// Source.
+    /// Provenance shared by all nine components.
     pub source: SourceSpec,
 }
 
@@ -124,13 +135,14 @@ pub struct PropertyTensor {
 pub struct MaterialAssertion {
     /// Property kind.
     pub kind: MaterialPropertyKind,
-    /// Value.
+    /// Numeric claim, absence of data, or qualified fallback for this source row.
     pub value: PropertyValue,
-    /// Unit label.
+    /// Unit of the numeric claim. Resolution compares trimmed labels without conversion.
     pub unit: String,
     /// Material state under which this assertion applies.
     pub state: MaterialState,
-    /// Optional condition, such as temperature or wavelength.
+    /// Optional condition, such as temperature or wavelength. Numeric assertions
+    /// are comparable only when this label, including its absence, agrees.
     pub condition: Option<String>,
     /// Source provenance.
     pub source: SourceSpec,
@@ -157,11 +169,22 @@ pub struct PhysicsCertificationReport {
 /// Resolution status for a property query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PropertyResolutionStatus {
-    /// All exact assertions agree.
+    /// Every numeric assertion admits the same asserted exact scalar.
     ExactKnown,
-    /// A valid interval was returned.
+    /// The intersection of the asserted closed intervals, possibly a singleton.
     Interval,
-    /// Source assertions conflict.
+    /// An authored enclosure has a certified lower bound above its upper bound.
+    InvalidInterval,
+    /// Numeric assertions have different unit labels, states, or conditions.
+    IncompatibleScope,
+    /// A required strict scalar comparison stopped without an ordering.
+    Undecided {
+        /// Refinement requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last predicate stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// Comparable numeric assertions have disjoint closed enclosures.
     Conflict,
     /// Only external proposal values are available.
     ExternalProposal,
@@ -178,7 +201,7 @@ pub struct ResolvedPropertyReport {
     pub status: PropertyResolutionStatus,
     /// Resolved value, if any.
     pub value: Option<PropertyValue>,
-    /// Sources considered.
+    /// Every matching source in insertion order, including proposals and unknowns.
     pub sources: Vec<SourceSpec>,
     /// Human-readable evidence and conflict notes.
     pub evidence: Vec<String>,
@@ -191,20 +214,21 @@ pub struct ElasticDerivationReport {
     pub kind: MaterialPropertyKind,
     /// Derived exact value.
     pub value: Real,
-    /// Source assertions used.
+    /// Sources considered by the two input queries, Young's modulus first.
     pub sources: Vec<SourceSpec>,
-    /// Assumption text.
+    /// Constitutive law assumed when combining the two exact input values.
     pub assumption: String,
 }
 
 /// Source-attributed material property graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MaterialPropertyGraph {
+    /// Source rows in insertion order, including unknowns and proposals.
     assertions: Vec<MaterialAssertion>,
 }
 
 impl SourceSpec {
-    /// Creates a source/provenance reference.
+    /// Record the supplied authority and locator verbatim, with no revision label.
     pub fn new(authority: impl Into<String>, locator: impl Into<String>) -> Self {
         Self {
             authority: authority.into(),
@@ -220,15 +244,20 @@ impl PropertyValue {
         Self::ExactScalar(Box::new(value))
     }
 
-    /// Creates a validated exact interval.
+    /// Accepts a closed interval, including a singleton. Reversed bounds are invalid.
+    /// Unresolved order retains the strict predicate's stage and refinement request.
     pub fn interval(lower: Real, upper: Real) -> PhysicsResult<Self> {
-        match crate::strict_real_cmp(&lower, &upper) {
-            Some(Ordering::Less | Ordering::Equal) => Ok(Self::Interval {
-                lower: Box::new(lower),
-                upper: Box::new(upper),
-            }),
-            Some(Ordering::Greater) | None => Err(PhysicsError::InvalidPropertyInterval),
+        if decided_parameter(
+            "property_interval_bounds",
+            hyperlimit::compare_reals(&lower, &upper, crate::STRICT_PREDICATE_POLICY),
+        )? == Ordering::Greater
+        {
+            return Err(PhysicsError::InvalidPropertyInterval);
         }
+        Ok(Self::Interval {
+            lower: Box::new(lower),
+            upper: Box::new(upper),
+        })
     }
 
     /// Creates an external proposal property value with visible replacement status.
@@ -241,127 +270,102 @@ impl PropertyValue {
 }
 
 impl MaterialPropertyGraph {
-    /// Adds a source-attributed assertion.
+    /// Append a source row for later resolution. Duplicate sources are retained.
     pub fn push(&mut self, assertion: MaterialAssertion) {
         self.assertions.push(assertion);
     }
 
-    /// Returns all assertions.
+    /// Borrow all rows in insertion order, including other property kinds.
     pub fn assertions(&self) -> &[MaterialAssertion] {
         &self.assertions
     }
 
-    /// Resolves a property without guessing missing values.
+    /// Intersects numeric assertions of this kind using strict comparisons. Their units
+    /// (ignoring surrounding whitespace), material states and conditions must match.
+    /// A scalar has to satisfy every enclosure. With only intervals, touching bounds
+    /// yield a singleton interval. Without numeric assertions, the first proposal wins.
+    /// All matching sources are reported in insertion order, including explicit unknowns.
+    /// The ordinary scan uses linear storage and comparison count. After an
+    /// unresolved ordering, finding an independent contradiction can take quadratic
+    /// comparisons. This query exposes no aggregate work or cancellation limit.
     pub fn resolve(&self, kind: &MaterialPropertyKind) -> ResolvedPropertyReport {
+        use PropertyResolutionStatus as Status;
         let mut sources = Vec::new();
-        let mut first_exact = None::<&Real>;
-        let mut exact_conflict = false;
-        let mut exact_agreement_unknown = false;
-        let mut first_interval = None::<&PropertyValue>;
-        let mut first_proposal = None::<&PropertyValue>;
-
-        for assertion in self
-            .assertions
-            .iter()
-            .filter(|assertion| &assertion.kind == kind)
-        {
-            sources.push(assertion.source.clone());
-            match &assertion.value {
-                PropertyValue::ExactScalar(value) => {
-                    if let Some(first) = first_exact {
-                        match crate::strict_real_cmp(first, value.as_ref()) {
-                            Some(Ordering::Equal) => {}
-                            Some(Ordering::Less | Ordering::Greater) => exact_conflict = true,
-                            None => exact_agreement_unknown = true,
-                        }
-                    } else {
-                        first_exact = Some(value.as_ref());
-                    }
-                }
-                PropertyValue::Interval { .. } => {
-                    first_interval.get_or_insert(&assertion.value);
-                }
+        let mut numeric = Vec::new();
+        let mut proposal = None;
+        for row in self.assertions.iter().filter(|row| &row.kind == kind) {
+            sources.push(row.source.clone());
+            match &row.value {
+                PropertyValue::ExactScalar(_) | PropertyValue::Interval { .. } => numeric.push(row),
                 PropertyValue::ExternalProposal { .. } => {
-                    first_proposal.get_or_insert(&assertion.value);
+                    proposal.get_or_insert(&row.value);
                 }
                 PropertyValue::Unknown => {}
             }
         }
-
-        if sources.is_empty() {
-            return ResolvedPropertyReport {
-                kind: kind.clone(),
-                status: PropertyResolutionStatus::Unknown,
-                value: None,
-                sources,
-                evidence: vec!["no assertions".into()],
-            };
-        }
-
-        if let Some(first) = first_exact {
-            return if exact_conflict {
-                ResolvedPropertyReport {
-                    kind: kind.clone(),
-                    status: PropertyResolutionStatus::Conflict,
-                    value: None,
-                    sources,
-                    evidence: vec!["certified conflicting exact assertions".into()],
-                }
-            } else if exact_agreement_unknown {
-                ResolvedPropertyReport {
-                    kind: kind.clone(),
-                    status: PropertyResolutionStatus::Unknown,
-                    value: None,
-                    sources,
-                    evidence: vec!["exact assertion agreement could not be certified".into()],
-                }
+        let (status, value, note) = if let Some(first) = numeric.first() {
+            if numeric.iter().any(|row| {
+                row.unit.trim() != first.unit.trim()
+                    || row.state != first.state
+                    || row.condition != first.condition
+            }) {
+                (
+                    Status::IncompatibleScope,
+                    None,
+                    "numeric assertions differ in unit, state or condition",
+                )
             } else {
-                ResolvedPropertyReport {
-                    kind: kind.clone(),
-                    status: PropertyResolutionStatus::ExactKnown,
-                    value: Some(PropertyValue::exact_scalar(first.clone())),
-                    sources,
-                    evidence: vec!["all exact assertions agree".into()],
+                match intersect_numeric(&numeric) {
+                    Ok(value @ PropertyValue::ExactScalar(_)) => (
+                        Status::ExactKnown,
+                        Some(value),
+                        "all numeric assertions admit the exact value",
+                    ),
+                    Ok(value) => (
+                        Status::Interval,
+                        Some(value),
+                        "intersection of closed property intervals",
+                    ),
+                    Err(Status::InvalidInterval) => {
+                        (Status::InvalidInterval, None, "reversed property interval")
+                    }
+                    Err(status @ Status::Undecided { .. }) if !has_disjoint_pair(&numeric) => (
+                        status,
+                        None,
+                        "property assertion agreement could not be certified",
+                    ),
+                    Err(_) => (
+                        Status::Conflict,
+                        None,
+                        "certified conflicting numeric assertions",
+                    ),
                 }
-            };
-        }
-
-        if let Some(PropertyValue::Interval { lower, upper }) = first_interval {
-            return ResolvedPropertyReport {
-                kind: kind.clone(),
-                status: PropertyResolutionStatus::Interval,
-                value: Some(PropertyValue::Interval {
-                    lower: lower.clone(),
-                    upper: upper.clone(),
-                }),
-                sources,
-                evidence: vec!["interval assertion selected".into()],
-            };
-        }
-
-        if let Some(PropertyValue::ExternalProposal { value, status }) = first_proposal {
-            return ResolvedPropertyReport {
-                kind: kind.clone(),
-                status: PropertyResolutionStatus::ExternalProposal,
-                value: Some(PropertyValue::ExternalProposal {
-                    value: value.clone(),
-                    status: *status,
-                }),
-                sources,
-                evidence: vec!["external proposal only".into()],
-            };
-        }
-
+            }
+        } else if let Some(value) = proposal {
+            (
+                Status::ExternalProposal,
+                Some(value.clone()),
+                "external proposal only",
+            )
+        } else if sources.is_empty() {
+            (Status::Unknown, None, "no assertions")
+        } else {
+            (Status::Unknown, None, "only explicit unknown assertions")
+        };
         ResolvedPropertyReport {
             kind: kind.clone(),
-            status: PropertyResolutionStatus::Unknown,
-            value: None,
+            status,
+            value,
             sources,
-            evidence: vec!["only explicit unknown assertions".into()],
+            evidence: vec![note.into()],
         }
     }
 
-    /// Derives isotropic shear modulus `G = E / (2(1 + nu))` from exact inputs.
+    /// Derives isotropic shear modulus `G = E / (2(1 + nu))` when both property
+    /// queries yield exact scalars. Other query outcomes produce `Ok(None)`.
+    /// Requires positive Young's modulus and denominator. Sign uncertainty and
+    /// division failures propagate. The caller supplies compatible conditions
+    /// across the two property kinds and a dimensionless Poisson ratio.
     pub fn derive_isotropic_shear_modulus(&self) -> PhysicsResult<Option<ElasticDerivationReport>> {
         let young = self.resolve(&MaterialPropertyKind::YoungModulus);
         let poisson = self.resolve(&MaterialPropertyKind::PoissonRatio);
@@ -392,5 +396,120 @@ impl MaterialPropertyGraph {
             sources: young.sources.into_iter().chain(poisson.sources).collect(),
             assumption: "isotropic linear elasticity: G = E / (2(1 + nu))".into(),
         }))
+    }
+}
+
+/// Project a strict comparison into the query's diagnostic vocabulary.
+fn property_order(a: &Real, b: &Real) -> Result<Ordering, PropertyResolutionStatus> {
+    match hyperlimit::compare_reals(a, b, crate::STRICT_PREDICATE_POLICY) {
+        hyperlimit::PredicateOutcome::Decided { value, .. } => Ok(value),
+        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+            Err(PropertyResolutionStatus::Undecided { needed, stage })
+        }
+    }
+}
+
+/// Select one endpoint of an intersection. After an unresolved comparison,
+/// a later, tighter bound can still dominate every input.
+fn tight_bound<'a>(
+    mut bounds: impl Iterator<Item = &'a Real> + Clone,
+    tighter: Ordering,
+) -> Result<&'a Real, PropertyResolutionStatus> {
+    let mut candidate = bounds.next().expect("intersection has numeric inputs");
+    let remaining = bounds.clone();
+    let initial = candidate;
+    let mut uncertain = false;
+    for bound in bounds {
+        match property_order(bound, candidate) {
+            Ok(order) if order == tighter => candidate = bound,
+            Ok(_) => {}
+            Err(_) => uncertain = true,
+        }
+    }
+    if uncertain {
+        for bound in std::iter::once(initial).chain(remaining) {
+            if property_order(bound, candidate)? == tighter {
+                candidate = bound;
+            }
+        }
+    }
+    Ok(candidate)
+}
+
+/// Intersect a nonempty collection of comparable numeric rows. A malformed
+/// individual interval takes precedence over disagreements between sources.
+fn intersect_numeric(
+    rows: &[&MaterialAssertion],
+) -> Result<PropertyValue, PropertyResolutionStatus> {
+    use PropertyResolutionStatus as Status;
+    let mut undecided = None;
+    let mut exact = None;
+    for row in rows {
+        match &row.value {
+            PropertyValue::Interval { lower, upper } => match property_order(lower, upper) {
+                Ok(Ordering::Greater) => return Err(Status::InvalidInterval),
+                Err(status) => {
+                    undecided.get_or_insert(status);
+                }
+                Ok(_) => {}
+            },
+            PropertyValue::ExactScalar(value) => {
+                exact.get_or_insert(value.as_ref());
+            }
+            _ => unreachable!("only numeric assertions enter the intersection"),
+        }
+    }
+    if let Some(status) = undecided {
+        return Err(status);
+    }
+    if let Some(value) = exact {
+        for row in rows {
+            match &row.value {
+                PropertyValue::ExactScalar(other)
+                    if !std::ptr::eq(value, other.as_ref())
+                        && property_order(value, other)? != Ordering::Equal =>
+                {
+                    return Err(Status::Conflict);
+                }
+                PropertyValue::Interval { lower, upper }
+                    if property_order(value, lower)? == Ordering::Less
+                        || property_order(value, upper)? == Ordering::Greater =>
+                {
+                    return Err(Status::Conflict);
+                }
+                _ => {}
+            }
+        }
+        return Ok(PropertyValue::exact_scalar(value.clone()));
+    }
+    let intervals = rows.iter().copied().map(numeric_bounds);
+    let lower = tight_bound(intervals.clone().map(|(lo, _)| lo), Ordering::Greater)?;
+    let upper = tight_bound(intervals.map(|(_, hi)| hi), Ordering::Less)?;
+    if property_order(lower, upper)? == Ordering::Greater {
+        return Err(Status::Conflict);
+    }
+    Ok(PropertyValue::Interval {
+        lower: Box::new(lower.clone()),
+        upper: Box::new(upper.clone()),
+    })
+}
+
+/// An unresolved ordering can hide an independent contradiction. Only this
+/// fallback compares every lower bound to every upper bound in the worst case.
+fn has_disjoint_pair(rows: &[&MaterialAssertion]) -> bool {
+    let bounds = rows.iter().copied().map(numeric_bounds);
+    bounds.clone().any(|(lo, _)| {
+        bounds
+            .clone()
+            .any(|(_, hi)| crate::strict_real_cmp(lo, hi) == Some(Ordering::Greater))
+    })
+}
+
+/// View an exact scalar as a singleton or borrow the two authored endpoints.
+fn numeric_bounds(row: &MaterialAssertion) -> (&Real, &Real) {
+    match &row.value {
+        PropertyValue::ExactScalar(value) => (value, value),
+        PropertyValue::Interval { lower, upper } => (lower, upper),
+        _ => unreachable!("only numeric assertions enter the intersection"),
     }
 }

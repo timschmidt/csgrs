@@ -113,7 +113,7 @@ pub enum PhysicsError {
     NegativeHeatGeneration,
     /// A photochemical comparison could not certify an ordering.
     UnknownPhotochemicalDecision,
-    /// A property interval had `lower > upper` or could not certify `lower <= upper`.
+    /// A property interval had certified `lower > upper`.
     InvalidPropertyInterval,
     /// An elastic constant was not certified inside its supported domain.
     InvalidElasticConstant,

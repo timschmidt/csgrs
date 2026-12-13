@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- PCB material handoff reports expose malformed intervals, incompatible assertion
+  scopes and undecided strict comparisons through `PcbMaterialPropertyIssue`.
+  A dielectric scalar excluded by a numeric source band blocks the handoff.
+
 - `NonlinearDeviceKind::MosfetPlaceholder` and
   `NonlinearDeviceReport::mosfet_placeholder` are replaced by
   `NonlinearDeviceKind::Mosfet` and the level-one square-law model

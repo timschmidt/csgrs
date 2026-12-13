@@ -119,6 +119,17 @@ pub enum PcbMaterialPropertyIssue {
     Unknown,
     /// The property was retained only as an interval.
     Interval,
+    /// An authored enclosure has a certified lower bound above its upper bound.
+    InvalidInterval,
+    /// Numeric assertions have different unit labels, states, or conditions.
+    IncompatibleScope,
+    /// A required strict scalar comparison stopped without an ordering.
+    Undecided {
+        /// Refinement requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last predicate stage reached.
+        stage: hyperlimit::Escalation,
+    },
     /// Source assertions conflict.
     Conflict,
     /// The only usable-looking value was an explicitly external proposal.
@@ -1742,6 +1753,15 @@ fn resolve_dimensionless_property(
     let resolution = graph.resolve(&kind);
     let issue = match resolution.status {
         PropertyResolutionStatus::ExactKnown => None,
+        PropertyResolutionStatus::InvalidInterval => {
+            Some(PcbMaterialPropertyIssue::InvalidInterval)
+        }
+        PropertyResolutionStatus::IncompatibleScope => {
+            Some(PcbMaterialPropertyIssue::IncompatibleScope)
+        }
+        PropertyResolutionStatus::Undecided { needed, stage } => {
+            Some(PcbMaterialPropertyIssue::Undecided { needed, stage })
+        }
         PropertyResolutionStatus::Interval => Some(PcbMaterialPropertyIssue::Interval),
         PropertyResolutionStatus::Conflict => Some(PcbMaterialPropertyIssue::Conflict),
         PropertyResolutionStatus::ExternalProposal => {
@@ -2082,6 +2102,36 @@ mod tests {
             violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
                 && violation.severity == Severity::Warning
         }));
+    }
+
+    /// A datasheet band excluding the nominal permittivity blocks the stackup handoff.
+    #[test]
+    fn disjoint_permittivity_assertions_withhold_stackup_evidence() {
+        let material = "hyperphysics:material/fr4";
+        let mut graph = material_graph(Real::from(4), exact_ratio(18, 1_000));
+        let mut band = graph.assertions()[0].clone();
+        band.value = PropertyValue::interval(Real::one(), Real::from(2)).unwrap();
+        graph.push(band);
+        let materials = PcbMaterialPropertyLibrary::default().with_material(material, graph);
+        let mut omissions = Vec::new();
+        let mut evidence = Vec::new();
+        let stackup = stackup_config(
+            &controlled_layout(Some(material)),
+            &materials,
+            &mut omissions,
+            &mut evidence,
+        );
+        assert!(stackup.material_dielectric_constant.is_none());
+        assert!(evidence.is_empty());
+        assert_eq!(
+            omissions,
+            vec![DrcHandoffOmission::UnresolvedDielectricProperty {
+                layer: "Core".into(),
+                material: material.into(),
+                property: PcbDielectricProperty::RelativePermittivity,
+                issue: PcbMaterialPropertyIssue::Conflict,
+            }]
+        );
     }
 
     #[test]

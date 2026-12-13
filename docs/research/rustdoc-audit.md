@@ -59093,11 +59093,52 @@ matching completed resource cases. The updated atlas description in
 path. The tracked scope inventory now references 2,821 of 3,211 Rust paths,
 including partial reviews.
 
+## Source-attributed material intervals (2026-12-13)
+
+On `fee4ccc74`, four new controls failed. An unresolved endpoint comparison
+reported an invalid interval. The graph returned the first of two overlapping
+bands, supplied a value for disjoint assertions and accepted a directly
+constructed interval with reversed bounds. These findings concern P6, P8
+and P11 at the Hyperphysics consumer of strict scalar comparisons.
+
+Reviewed `crates/hyperphysics/src/property.rs` from source identifiers and
+public value construction through numeric resolution and the isotropic
+derivation. Reviewed `crates/hyperphysics/tests/property.rs`, including its
+datasheet helpers and both generated integer properties. The interval
+admission control in `crates/hyperphysics/tests/parameter_domains.rs`
+compares the error with the native predicate's refinement request and stage.
+
+Numeric claims for one property must have matching units, state and condition.
+Two interval claims produce their closed intersection. A common endpoint
+remains an interval unless an exact scalar was asserted. An unresolved order
+can still admit a tighter, separately certified bound or a provably disjoint
+pair. All matching rows retain their provenance in insertion order. Checked
+the affected dielectric handoff in `crates/hypercircuit/src/drc.rs` with an
+exact nominal permittivity outside a second source's band. The stackup omits
+the scalar and its evidence and records the conflict against the layer.
+
+The all-feature private Rustdoc JSON for the property module carries prose on
+93 of 93 authored declarations. The 41 generated trait members (clone,
+equality, formatting, hashing and default construction) have no separately
+attached prose. The tracked inventory references 2,823 of 3,211 Rust paths,
+including partial reviews.
+
+All 129 Hyperphysics all-feature native tests passed. The two affected
+integration targets passed all 23 tests with default features and with all
+features on native and WASI Preview 1. The guest run matched the native test
+names. Six circuit DRC tests, five project-manifest tests and the controlled
+impedance release workflow test passed. All-target Hyperphysics and library
+Hypercircuit Clippy passed with all features and warnings denied. Workspace
+formatting and the 19 audit-script tests passed. Both crates built private
+HTML with all features and warnings denied. The expanded property test harness
+retained the authored descriptions on both generated property functions.
+
 ## Next work
 
-Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Audit source
-units and state selection in the property graph, interval construction and
-resolution of directly populated or conflicting intervals. Inspect the cure
+Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review cross-property state, condition and unit compatibility for the shear
+derivation and dielectric handoff. Trace missing versus inconclusive derivation
+inputs, qualification of contributing sources, and the sign and homogeneity
+receipts in the circuit consumer. Inspect the cure
 decision's retained margin and comparison receipt when layer ordering declines.
 
 Trace comparisons whose surviving rational log weights are fractional, and

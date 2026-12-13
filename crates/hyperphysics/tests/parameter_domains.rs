@@ -227,3 +227,23 @@ fn triangle_list_volume_retains_sign_precision() {
         PhysicsError::UnknownSignedVolume { min_precision }
     );
 }
+
+/// Unseparated but mathematically ordered endpoints retain the strict comparison receipt.
+#[test]
+fn interval_admission_preserves_unresolved_bound_order() {
+    let lo = Real::zero();
+    let hi = interior_near_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::compare_reals(&lo, &hi, hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected unresolved order");
+    };
+    assert_eq!(
+        hyperphysics::PropertyValue::interval(lo, hi).unwrap_err(),
+        PhysicsError::UndecidedParameter {
+            parameter: "property_interval_bounds",
+            needed,
+            stage
+        }
+    );
+}

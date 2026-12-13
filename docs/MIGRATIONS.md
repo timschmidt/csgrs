@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Material property interval resolution (2026-12-13)
+
+Handle `InvalidInterval`, `IncompatibleScope` and `Undecided { needed, stage }`
+in exhaustive matches on `PropertyResolutionStatus` and `PcbMaterialPropertyIssue`.
+A strict comparison that cannot separate two exact claims now carries its
+refinement request. Missing data still resolves as `Unknown`.
+
+Numeric rows of one kind must agree on unit (after trimming whitespace),
+state and condition. Resolution intersects all their closed enclosures.
+An exact scalar must lie inside every enclosure. A singleton produced solely
+by interval assertions retains its interval status. `PropertyValue::interval`
+returns `UndecidedParameter` for unresolved order and `InvalidPropertyInterval`
+for a proved inversion.
+
 ## Mass orientation and residual replay diagnostics (2026-12-13)
 
 Match `PhysicsError::UnknownSignedVolume { min_precision }` when a mass

@@ -1,3 +1,5 @@
+//! Check property resolution against exact source values, closed bounds and strict predicate receipts.
+
 use hyperphysics::{
     ElasticDerivationReport, ExternalReplacementStatus, MaterialAssertion, MaterialPropertyGraph,
     MaterialPropertyKind, MaterialState, PhysicsError, PropertyResolutionStatus, PropertyValue,
@@ -6,18 +8,22 @@ use hyperphysics::{
 use hyperreal::Rational;
 use proptest::prelude::*;
 
+/// Construct a fixture integer without a floating-point conversion.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a reduced exact ratio for the positive-denominator fixtures.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Identify one row of the synthetic material datasheet.
 fn source(locator: &str) -> SourceSpec {
     SourceSpec::new("test-datasheet", locator)
 }
 
+/// Create a solid-state assertion with no additional condition.
 fn assertion(
     kind: MaterialPropertyKind,
     value: PropertyValue,
@@ -34,6 +40,7 @@ fn assertion(
     }
 }
 
+/// Both sources remain visible when their density values agree.
 #[test]
 fn agreeing_exact_assertions_resolve_to_exact_known() {
     let mut graph = MaterialPropertyGraph::default();
@@ -57,6 +64,7 @@ fn agreeing_exact_assertions_resolve_to_exact_known() {
     assert_eq!(report.sources.len(), 2);
 }
 
+/// Distinct exact conductivities give a certified conflict with no scalar.
 #[test]
 fn conflicting_exact_assertions_are_not_silently_averaged() {
     let mut graph = MaterialPropertyGraph::default();
@@ -85,8 +93,9 @@ fn conflicting_exact_assertions_are_not_silently_averaged() {
     );
 }
 
+/// A logarithm identity beyond the strict comparison retains its refinement request.
 #[test]
-fn structurally_distinct_unresolved_assertions_remain_unknown() {
+fn structurally_distinct_unresolved_assertions_retain_the_predicate_receipt() {
     let mut graph = MaterialPropertyGraph::default();
     // ln(pi e) = ln(pi) + ln(e), but strict comparison cannot certify it:
     // hyperreal canonicalizes simpler identities such as pi + e = e + pi.
@@ -97,6 +106,13 @@ fn structurally_distinct_unresolved_assertions_remain_unknown() {
         "fixture must use distinct structures"
     );
 
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::compare_reals(
+        &logarithm,
+        &scaled_logarithm,
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("fixture must exhaust strict comparison");
+    };
     for (locator, value) in [
         ("logarithm", logarithm),
         ("scaled-logarithm", scaled_logarithm),
@@ -110,7 +126,10 @@ fn structurally_distinct_unresolved_assertions_remain_unknown() {
     }
 
     let report = graph.resolve(&MaterialPropertyKind::Custom("semantic-equality".into()));
-    assert_eq!(report.status, PropertyResolutionStatus::Unknown);
+    assert_eq!(
+        report.status,
+        PropertyResolutionStatus::Undecided { needed, stage }
+    );
     assert_eq!(report.value, None);
     assert!(
         report
@@ -118,8 +137,20 @@ fn structurally_distinct_unresolved_assertions_remain_unknown() {
             .iter()
             .any(|line| line.contains("could not be certified"))
     );
+
+    // The unresolved first pair must not hide a later, independently disjoint assertion.
+    graph.push(assertion(
+        report.kind.clone(),
+        PropertyValue::exact_scalar(r(0)),
+        "1",
+        "zero",
+    ));
+    let conflict = graph.resolve(&report.kind);
+    assert_eq!(conflict.status, PropertyResolutionStatus::Conflict);
+    assert_eq!(conflict.value, None);
 }
 
+/// A single closed band survives resolution and descending input fails admission.
 #[test]
 fn interval_values_are_validated_and_resolved_without_point_guessing() {
     let interval = PropertyValue::interval(r(3), r(5)).unwrap();
@@ -141,6 +172,7 @@ fn interval_values_are_validated_and_resolved_without_point_guessing() {
     );
 }
 
+/// The fallback report preserves the proposed ratio and its replacement status.
 #[test]
 fn external_proposals_keep_replacement_status_visible() {
     let mut graph = MaterialPropertyGraph::default();
@@ -163,6 +195,7 @@ fn external_proposals_keep_replacement_status_visible() {
     );
 }
 
+/// An inspected, empty datasheet cell supplies no value.
 #[test]
 fn unknown_assertions_do_not_create_defaults() {
     let mut graph = MaterialPropertyGraph::default();
@@ -179,6 +212,7 @@ fn unknown_assertions_do_not_create_defaults() {
     assert_eq!(report.value, None);
 }
 
+/// Verify the exact isotropic result and attribution for both input constants.
 #[test]
 fn isotropic_shear_modulus_derivation_carries_sources_and_assumption() {
     let mut graph = MaterialPropertyGraph::default();
@@ -203,6 +237,7 @@ fn isotropic_shear_modulus_derivation_carries_sources_and_assumption() {
     assert!(report.assumption.contains("isotropic"));
 }
 
+/// Check the positive modulus and nonsingular denominator requirements separately.
 #[test]
 fn invalid_elastic_constants_are_rejected() {
     let mut zero_young = MaterialPropertyGraph::default();
@@ -245,6 +280,7 @@ fn invalid_elastic_constants_are_rejected() {
 }
 
 proptest! {
+    /// Equal signed integer assertions share the exact value across the generated domain.
     #[test]
     fn generated_agreeing_exact_values_resolve(value in -10_000_i32..10_000_i32) {
         let mut graph = MaterialPropertyGraph::default();
@@ -267,6 +303,7 @@ proptest! {
         prop_assert_eq!(report.value, Some(PropertyValue::exact_scalar(r(value))));
     }
 
+    /// Every generated strictly positive bound inversion is invalid.
     #[test]
     fn generated_descending_intervals_are_rejected(lower in -10_000_i32..10_000_i32, gap in 1_i32..10_000_i32) {
         let upper = lower - gap;
@@ -275,5 +312,178 @@ proptest! {
             PropertyValue::interval(r(lower), r(upper)),
             Err(PhysicsError::InvalidPropertyInterval)
         );
+    }
+}
+
+/// Reconcile both closed enclosures independently of insertion order.
+#[test]
+fn overlapping_intervals_resolve_to_the_common_enclosure() {
+    for (a, b) in [((1, 5), (3, 7)), ((3, 7), (1, 5)), ((3, 8), (2, 3))] {
+        let mut graph = MaterialPropertyGraph::default();
+        for ((lo, hi), label) in [(a, "a"), (b, "b")] {
+            graph.push(assertion(
+                MaterialPropertyKind::Density,
+                PropertyValue::interval(r(lo), r(hi)).unwrap(),
+                "kg/m3",
+                label,
+            ));
+        }
+        let report = graph.resolve(&MaterialPropertyKind::Density);
+        assert_eq!(report.status, PropertyResolutionStatus::Interval);
+        assert_eq!(
+            report.value,
+            Some(PropertyValue::interval(r(a.0.max(b.0)), r(a.1.min(b.1))).unwrap())
+        );
+        assert_eq!(report.sources, vec![source("a"), source("b")]);
+    }
+}
+
+/// Disjoint bands and an exact value outside a band contradict the combined assertions.
+#[test]
+fn disjoint_material_assertions_cannot_publish_a_value() {
+    for other in [
+        PropertyValue::interval(r(0), r(1)).unwrap(),
+        PropertyValue::exact_scalar(r(1)),
+    ] {
+        for reverse in [false, true] {
+            let mut values = [other.clone(), PropertyValue::interval(r(2), r(3)).unwrap()];
+            if reverse {
+                values.reverse();
+            }
+            let mut graph = MaterialPropertyGraph::default();
+            for value in values {
+                graph.push(assertion(
+                    MaterialPropertyKind::Density,
+                    value,
+                    "u",
+                    "source",
+                ));
+            }
+            let report = graph.resolve(&MaterialPropertyKind::Density);
+            assert_eq!(report.status, PropertyResolutionStatus::Conflict);
+            assert!(report.value.is_none());
+        }
+    }
+}
+
+/// Direct public construction must undergo the same interval-order check as the constructor.
+#[test]
+fn a_reversed_public_interval_is_rejected_by_resolution() {
+    let mut graph = MaterialPropertyGraph::default();
+    graph.push(assertion(
+        MaterialPropertyKind::Density,
+        PropertyValue::Interval {
+            lower: Box::new(r(4)),
+            upper: Box::new(r(3)),
+        },
+        "u",
+        "edited",
+    ));
+    let report = graph.resolve(&MaterialPropertyKind::Density);
+    assert_eq!(report.status, PropertyResolutionStatus::InvalidInterval);
+    assert!(report.value.is_none());
+}
+
+/// Unit, material state and measurement condition independently delimit numeric consensus.
+#[test]
+fn incompatible_numeric_scopes_do_not_resolve() {
+    let row = assertion(
+        MaterialPropertyKind::Density,
+        PropertyValue::exact_scalar(r(4)),
+        "kg/m3",
+        "one",
+    );
+    for other in [
+        MaterialAssertion {
+            unit: "g/cm3".into(),
+            ..row.clone()
+        },
+        MaterialAssertion {
+            state: MaterialState::Liquid,
+            ..row.clone()
+        },
+        MaterialAssertion {
+            condition: Some("boiling".into()),
+            ..row.clone()
+        },
+    ] {
+        let mut graph = MaterialPropertyGraph::default();
+        graph.push(row.clone());
+        graph.push(other);
+        let report = graph.resolve(&row.kind);
+        assert_eq!(report.status, PropertyResolutionStatus::IncompatibleScope);
+        assert_eq!(report.value, None);
+    }
+}
+
+/// A common endpoint admits an asserted scalar in either source order.
+#[test]
+fn exact_endpoint_satisfies_a_closed_band() {
+    for reverse in [true, false] {
+        let mut rows = [
+            assertion(
+                MaterialPropertyKind::Density,
+                PropertyValue::exact_scalar(r(3)),
+                " u ",
+                "scalar",
+            ),
+            assertion(
+                MaterialPropertyKind::Density,
+                PropertyValue::interval(r(2), r(3)).unwrap(),
+                "u",
+                "band",
+            ),
+        ];
+        if reverse {
+            rows.reverse();
+        }
+        let mut graph = MaterialPropertyGraph::default();
+        for row in rows {
+            graph.push(row);
+        }
+        let report = graph.resolve(&MaterialPropertyKind::Density);
+        assert_eq!(report.status, PropertyResolutionStatus::ExactKnown);
+        assert_eq!(report.value, Some(PropertyValue::exact_scalar(r(3))));
+    }
+}
+
+/// Unseparated lower bounds can share a tighter bound or coexist with a proved contradiction.
+#[test]
+fn a_decisive_later_source_survives_an_unresolved_comparison() {
+    let a = (Real::pi() * Real::e()).ln().unwrap();
+    let b = Real::pi().ln().unwrap() + Real::e().ln().unwrap();
+    assert_eq!(
+        hyperlimit::compare_reals(&a, &b, hyperlimit::PredicatePolicy::STRICT).value(),
+        None
+    );
+    for (last, expected) in [
+        (
+            PropertyValue::interval(r(4), r(5)).unwrap(),
+            Some(PropertyValue::interval(r(4), r(5)).unwrap()),
+        ),
+        (
+            PropertyValue::exact_scalar(r(3)),
+            Some(PropertyValue::exact_scalar(r(3))),
+        ),
+        (PropertyValue::interval(r(0), r(1)).unwrap(), None),
+    ] {
+        let mut graph = MaterialPropertyGraph::default();
+        for value in [
+            PropertyValue::interval(a.clone(), r(6)).unwrap(),
+            PropertyValue::interval(b.clone(), r(6)).unwrap(),
+            last,
+        ] {
+            graph.push(assertion(
+                MaterialPropertyKind::Density,
+                value,
+                "u",
+                "bound",
+            ));
+        }
+        let report = graph.resolve(&MaterialPropertyKind::Density);
+        if expected.is_none() {
+            assert_eq!(report.status, PropertyResolutionStatus::Conflict);
+        }
+        assert_eq!(report.value, expected);
     }
 }
