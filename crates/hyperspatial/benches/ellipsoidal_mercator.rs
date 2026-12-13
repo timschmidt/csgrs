@@ -1,8 +1,16 @@
 //! Warm prepared round trips: native exact model versus a binary64 dev oracle.
+/// Preserve undefined binary64 residuals when reducing components and trials.
+#[path = "../dev/oracle_residual.rs"]
+mod oracle_residual;
+
 use hyperspatial::*;
+use oracle_residual::max_abs_error;
 use proj4rs::{proj::Proj, transform::transform};
 use std::{hint::black_box, sync::Arc, time::Instant};
 
+/// Time prepared native and proj4rs round trips after warm-up, checking the
+/// native forward display and both inverse angles. Count comparator results
+/// below the angular bound and report NaN if any residual is undefined.
 fn main() -> Result<()> {
     let smoke = std::env::args().any(|argument| argument == "--test");
     let native_count = if smoke { 1 } else { 20 };
@@ -37,6 +45,7 @@ fn main() -> Result<()> {
     let evaluate = || -> Result<()> {
         let mut context = Context::new(PredicatePolicy::STRICT, Limits::default());
         let forward = projection.project(&source, &mut context)?;
+        assert_ne!(forward.receipt().certainty(), Certainty::Approximate);
         let display = (
             forward.coordinates().x.to_f64_lossy().unwrap(),
             forward.coordinates().y.to_f64_lossy().unwrap(),
@@ -75,7 +84,7 @@ fn main() -> Result<()> {
         transform(&from, &to, &mut point).unwrap();
         let forward = point;
         transform(&to, &from, &mut point).unwrap();
-        let residual = (point.0 - input.0).abs().max((point.1 - input.1).abs());
+        let residual = max_abs_error(point.0 - input.0, point.1 - input.1);
         // This comparator fails the native angular criterion at this retained
         // input. Report the failure; it must not count as an accepted exact
         // completion or relax the native assertions.
@@ -102,7 +111,7 @@ fn main() -> Result<()> {
         for _ in 0..oracle_count {
             let (within_bound, residual) = oracle();
             accepted += usize::from(within_bound);
-            maximum_residual = maximum_residual.max(residual);
+            maximum_residual = max_abs_error(maximum_residual, residual);
         }
         println!(
             "proj4rs_0.2.1_ellipsoidal_roundtrip,{trial},{oracle_count},{},{accepted},binary64,{maximum_residual:e}",

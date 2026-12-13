@@ -1,3 +1,7 @@
+//! Interpret six bytes as ellipsoid axes, surface angles, height/local axes
+//! and repetition count. Verify the surface equation, inverse and independent
+//! forward residuals, orthonormal frame and repeated normal displacements.
+
 #![no_main]
 
 use std::{cmp::Ordering, sync::Arc};
@@ -7,6 +11,7 @@ use hyperlimit::{PredicateOutcome, compare_reals};
 use hyperspatial::*;
 use libfuzzer_sys::fuzz_target;
 
+/// Require a decided strict equality for exact geometric identities.
 fn equal(left: &Real, right: &Real) {
     assert!(matches!(
         compare_reals(left, right, PredicatePolicy::STRICT),
@@ -17,6 +22,7 @@ fn equal(left: &Real, right: &Real) {
     ));
 }
 
+/// Bound inverse and reconstructed coordinates by a strict absolute residual below 10⁻³⁰.
 fn close(left: &Real, right: &Real) {
     let bound: Real = "0.000000000000000000000000000001".parse().unwrap();
     assert!(matches!(

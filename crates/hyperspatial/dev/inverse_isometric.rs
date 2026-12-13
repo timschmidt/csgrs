@@ -4,6 +4,7 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Require a strict proof that the absolute residual is below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     let bound: Real = "1e-30".parse().unwrap();
     assert_eq!(
@@ -13,8 +14,12 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
-/// Bytes select tangent/axis families, height, meridian, axis scaling and warming.
-pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
+/// Select two positive scalar families, height, meridian, axis scaling, local
+/// axes and optional warming. Check the recovered latitude, Cartesian coordinates
+/// and local origin with strict residual bounds. Return charged steps, the local
+/// receipt and the two family labels. Spatial and scalar errors propagate.
+/// Failed fixture equations or an approximate receipt fail the harness.
+pub fn exercise(data: [u8; 6]) -> Result<(u64, Receipt, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
     let second = &cases[usize::from(data[1]) % cases.len()];
@@ -97,7 +102,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     assert_ne!(local.receipt().certainty(), Certainty::Approximate);
     Ok((
         context.steps_used(),
-        local.receipt().depth(),
+        local.receipt().clone(),
         first.certificate,
         second.certificate,
     ))

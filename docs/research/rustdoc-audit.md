@@ -53733,10 +53733,80 @@ workspace and standalone fuzz formatting and the 18 audit-tool tests.
 The scope inventory found 980 tracked Rust files without a ledger reference,
 down from 995. A path reference alone does not establish complete review.
 
+## Hyperspatial benchmark certainty and projection error reporting (12 December 2026)
+
+Reviewed the source preparation, forward paths, inverse inputs, independent
+fixtures, materialization and CSV acceptance columns in
+`crates/hyperspatial/benches/forward_local.rs`,
+`crates/hyperspatial/benches/inverse_isometric.rs`,
+`crates/hyperspatial/benches/mercator.rs`,
+`crates/hyperspatial/benches/ellipsoidal_mercator.rs` and
+`crates/hyperspatial/benches/transverse_mercator.rs`. On `9cea18d64`
+the preparation row printed exact certainty without checking either independent
+output, and the inverse-isometric row allowed a filtered receipt while labeling
+it exact. The measured fixtures actually produced exact receipts. Each timed
+preparation now checks both the source and the frame. Each counted isometric
+iteration checks the terminal local receipt. The standalone probe still emits
+the depth of that receipt. For workflows that explicitly reimport projected
+coordinates, the forward receipt is checked before the fresh input starts a
+separate chain (P9, P19).
+
+Both proj4rs benchmark comparators accepted a zero angular residual when the
+other component was NaN. The trial maximum could also hide an undefined
+iteration. Reproduced the failure on the original maximum expression with the
+fixture in `crates/hyperspatial/tests/projection_oracles.rs`.
+`crates/hyperspatial/dev/oracle_residual.rs` now preserves an undefined
+maximum at either reduction. The test checks NaN in both positions, retention
+across a later finite observation, negative finite errors and infinity.
+The fixed finite ellipsoidal and transverse inputs gave maximum residuals
+of 2.3314683517128287e-13 and 1.1102230246251565e-16 radians respectively.
+The former failed the existing strict 3e-14 comparator bound and the latter
+passed. These checks exercise benchmark evidence, independent of the native
+geometric implementation (P35).
+
+Reviewed the scalar selection, defining equations, local frame checks and
+success reports in `crates/hyperspatial/dev/inverse_isometric.rs`,
+`crates/hyperspatial/dev/mercator.rs`,
+`crates/hyperspatial/dev/ellipsoidal_mercator.rs` and
+`crates/hyperspatial/dev/transverse_mercator.rs`. Reviewed all test cases and
+module declarations in `crates/hyperspatial/tests/isometric_dispatch.rs`,
+`crates/hyperspatial/tests/projection_dispatch.rs`,
+`crates/hyperspatial/tests/ellipsoidal_dispatch.rs` and
+`crates/hyperspatial/tests/transverse_representations.rs`. The isometric
+fixture rotates the second family. The two Mercator matrices each run all
+484 ordered pairs. The transverse fixtures cover four chart regimes and a
+separate all-pairs inverse/UTM workflow. Optional display warming touches the
+selected scalar values and makes no guarantee about caches shared by the process.
+
+Reviewed the six-byte adapters and the forward/local fuzz assertions in
+`crates/hyperspatial/fuzz/fuzz_targets/forward_local.rs`,
+`crates/hyperspatial/fuzz/fuzz_targets/inverse_isometric.rs`,
+`crates/hyperspatial/fuzz/fuzz_targets/mercator.rs`,
+`crates/hyperspatial/fuzz/fuzz_targets/ellipsoidal_mercator.rs` and
+`crates/hyperspatial/fuzz/fuzz_targets/transverse_mercator.rs`.
+Fixed-input replay exercised short inputs and the six-byte prefix of a longer
+input in each executable. It supplies no coverage-guided campaign measurement.
+
+On the native host, nine integration tests passed in each of the default and
+all-feature builds. The all-feature probe test and four executable replays
+passed. Five benchmarks completed all 40 ordinary CSV rows and eight smoke
+rows with the expected acceptance counts. Private library HTML built in both
+configurations. Direct Cargo Rustdoc of the isometric bench omitted its
+same-package library dependency. Running Rustdoc with the compiler's actual
+target arguments produced private HTML and hidden/private JSON for five
+benchmarks, five integration targets and five fuzz targets. The selected
+Hyperspatial sources had prose on 66/66 named item occurrences across those
+builds, counting shared items once per importing target. Expansion verified
+nine test registrations and all five fuzz entry points. The all-target
+Hyperspatial Clippy check, focused standalone fuzz Clippy check, both format
+checks and 18 audit-tool tests passed. The repository inventory now has 962
+tracked Rust files without a ledger reference, down from 980. A reference
+does not establish whole-file semantic or configuration coverage.
+
 ## Next work
 
-Check the certainty reported by the Hyperspatial local-frame preparation and
-inverse-isometric benchmarks against the receipts consumed by their timed workflows.
+Review shared ancestry searches in the Hyperspatial elliptic and complex-function
+fixtures, including the work needed when several parents reach the same receipt.
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.

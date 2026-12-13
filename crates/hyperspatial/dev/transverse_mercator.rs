@@ -4,6 +4,7 @@ use hyperlattice::Point3;
 use hyperspatial::*;
 use std::cmp::Ordering;
 
+/// Require a strict proof that the absolute residual is below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -16,7 +17,12 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
-/// Six bytes select scalar families, height, signs/origin, chart regime and warming.
+/// Check forward or inverse chart fixtures at ordinary, extreme-easting and
+/// chart-edge coordinates. Rebuild the geodetic point, check its projection,
+/// ECEF and local coordinates, then select UTM zone 31 N on a separate point.
+/// The six bytes select two scalar families, height, sign/origin, chart regime
+/// and optional display warming. Return charged steps, local receipt depth
+/// and both family labels on success.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -74,6 +80,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
             &mut context,
         )?;
         let point = projection.project(&source, &mut context)?;
+        assert_ne!(point.receipt().certainty(), Certainty::Approximate);
         close(
             &point.coordinates().x,
             &(projection.parameters().false_easting.as_metres() + &scale_radius * &eta),
@@ -116,6 +123,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
         &mut context,
     )?;
     let returned = projection.project(&cloned, &mut context)?;
+    assert_ne!(returned.receipt().certainty(), Certainty::Approximate);
     close(&returned.coordinates().x, &coordinates.x);
     close(&returned.coordinates().y, &coordinates.y);
     close(&returned.coordinates().z, &height);

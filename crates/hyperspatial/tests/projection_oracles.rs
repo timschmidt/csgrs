@@ -2,6 +2,9 @@
 
 /// Shared exact arithmetic assertions, reference frames and fixture constructors.
 mod common;
+/// Error metric used for the two projection benchmark reports.
+#[path = "../dev/oracle_residual.rs"]
+mod oracle_residual;
 use common::*;
 use hyperlattice::Point3;
 use hyperspatial::*;
@@ -258,4 +261,18 @@ fn pinned_proj4rs_transverse_oracle_reports_its_equatorial_cancellation_failure(
         }
     }
     assert_eq!(rejected, [-80, 80]);
+}
+
+/// Undefined angular residuals must fail the benchmark bound and remain visible in the trial maximum.
+#[test]
+fn projection_benchmark_preserves_undefined_component_and_trial_errors() {
+    use oracle_residual::max_abs_error;
+
+    assert_eq!(max_abs_error(-2.0, 1.0), 2.0);
+    assert_eq!(max_abs_error(0.0, f64::NEG_INFINITY), f64::INFINITY);
+    for error in [max_abs_error(f64::NAN, 0.0), max_abs_error(0.0, f64::NAN)] {
+        assert!(error.is_nan());
+        assert!(max_abs_error(1.0, error).is_nan());
+        assert!(max_abs_error(error, 1.0).is_nan());
+    }
 }

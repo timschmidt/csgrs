@@ -1,10 +1,14 @@
+//! Check the shared ellipsoidal Mercator workflow selected by the first six bytes of each sufficiently long input.
+
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 
+/// Positive scalar representatives selected by the leading byte pair.
 #[path = "../../../hyperreal/tests/support/representations.rs"]
 mod scalar_cases;
 
+/// Projection, inverse and downstream composition assertions shared with the directed probe.
 #[path = "../../dev/ellipsoidal_mercator.rs"]
 mod ellipsoidal_mercator;
 

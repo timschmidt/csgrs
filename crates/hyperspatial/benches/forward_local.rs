@@ -2,6 +2,8 @@
 use hyperspatial::*;
 use std::{hint::black_box, sync::Arc, time::Instant};
 
+/// Construct both GRS80 positions and the ENU frame. Check each independent
+/// result's receipt before counting a preparation as exact.
 fn prepare() -> Result<(GeodeticPosition, LocalFrame)> {
     let mut context = Context::new(PredicatePolicy::STRICT, Limits::default());
     let ellipsoid = Arc::new(Ellipsoid::grs80(&mut context)?);
@@ -19,9 +21,13 @@ fn prepare() -> Result<(GeodeticPosition, LocalFrame)> {
     let origin = point("55", "5", "200", &mut context)?;
     let source = point("53.80939444", "2.12955", "73", &mut context)?;
     let frame = LocalFrame::new(&origin, LocalAxes::Enu, &mut context)?;
+    assert_eq!(source.receipt().certainty(), Certainty::Exact);
+    assert_eq!(frame.receipt().certainty(), Certainty::Exact);
     Ok((source, frame))
 }
 
+/// Transform through ECEF and ENU, check the published rounded local coordinates,
+/// materialize the return coordinates and verify the round-trip receipt.
 fn evaluate(source: &GeodeticPosition, frame: &LocalFrame) -> Result<()> {
     let mut context = Context::new(PredicatePolicy::STRICT, Limits::default());
     let ecef = source.to_ecef(&mut context)?;
@@ -50,6 +56,8 @@ fn evaluate(source: &GeodeticPosition, frame: &LocalFrame) -> Result<()> {
     Ok(())
 }
 
+/// Time independent preparations and warm forward/local/display iterations. The
+/// smoke invocation runs one of each, including the usual untimed warm-up.
 fn main() -> Result<()> {
     let smoke = std::env::args().any(|argument| argument == "--test");
     let trials = if smoke { 1 } else { 5 };

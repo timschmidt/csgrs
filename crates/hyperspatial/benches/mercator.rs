@@ -2,6 +2,9 @@
 use hyperspatial::*;
 use std::{hint::black_box, time::Instant};
 
+/// Project the exact 49° N, 2° E fixture, reimport its coordinates, invert
+/// and construct the local ENU origin. Include display and receipt checks in
+/// each timed iteration after one warm-up.
 fn main() -> Result<()> {
     let smoke = std::env::args().any(|argument| argument == "--test");
     let count = if smoke { 1 } else { 100 };
@@ -25,6 +28,7 @@ fn main() -> Result<()> {
     let evaluate = || -> Result<()> {
         let mut context = Context::new(PredicatePolicy::STRICT, Limits::default());
         let projected = projection.project(&source, &mut context)?;
+        assert_eq!(projected.receipt().certainty(), Certainty::Exact);
         // Require actual inverse arithmetic rather than the retained forward identity.
         let fresh =
             projection.position(projected.coordinates().clone(), input.clone(), &mut context)?;

@@ -5,6 +5,7 @@ use std::{cmp::Ordering, sync::Arc};
 
 use crate::scalar_cases;
 
+/// Require a strict proof that the absolute residual is below 10⁻³⁰.
 fn close(actual: &Real, expected: &Real) {
     let bound: Real = "0.000000000000000000000000000001".parse().unwrap();
     assert_eq!(
@@ -14,7 +15,11 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
-/// Six bytes select latitude/longitude recipes, scale, turns, policy and shape.
+/// Check forward coordinates against a tangent-parameter fixture, then invert
+/// fresh chart coordinates, reproject the recovered position and verify its
+/// local ENU origin. Six bytes select scalar families, height, scale, turns,
+/// longitude policy, ellipsoid shape and optional display warming. Return
+/// charged steps, local receipt depth and both family labels on success.
 pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str)> {
     let cases = scalar_cases::optimized_certificate_representatives();
     let first = &cases[usize::from(data[0]) % cases.len()];
@@ -82,6 +87,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
         &mut context,
     )?;
     let projected = projection.project(&source, &mut context)?;
+    assert_ne!(projected.receipt().certainty(), Certainty::Approximate);
     let canonical_delta = if policy == LongitudePolicy::Unrolled {
         delta
     } else {
@@ -133,6 +139,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
         &mut context,
     )?;
     let returned = projection.project(&source, &mut context)?;
+    assert_ne!(returned.receipt().certainty(), Certainty::Approximate);
     close(&returned.coordinates().x, &projected.coordinates().x);
     close(&returned.coordinates().y, &projected.coordinates().y);
     let ecef = inverse.to_ecef(&mut context)?;

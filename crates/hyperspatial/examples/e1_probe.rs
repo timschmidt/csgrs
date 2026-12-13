@@ -84,7 +84,8 @@ fn main() {
         "mercator" => mercator::exercise(data),
         "ellipsoidal_mercator" => ellipsoidal_mercator::exercise(data),
         "transverse_mercator" => transverse_mercator::exercise(data),
-        "inverse_isometric" => inverse_isometric::exercise(data),
+        "inverse_isometric" => inverse_isometric::exercise(data)
+            .map(|(steps, receipt, first, second)| (steps, receipt.depth(), first, second)),
         "elliptic" => elliptic::exercise(data),
         "inverse_legendre" => inverse_legendre::exercise(data),
         "jacobi" => jacobi::exercise(data),
