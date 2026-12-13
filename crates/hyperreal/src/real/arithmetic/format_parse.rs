@@ -149,8 +149,10 @@ impl fmt::Display for Real {
 /// construction succeeds, [`Real::exact_rational_ref`] exposes the exact parts.
 /// Only [`Problem::Exhausted`] with an e/E marker selects the fallback: parse the significand
 /// as Rational and the exponent as BigInt, then retain significand * 10^exponent
-/// through powi. This avoids mandatory expanded numerator/denominator storage;
-/// it does not guarantee cheap future evaluation or a total resource bound.
+/// through powi. Comparisons can cancel shared logarithm terms and order the
+/// remaining rational factors exactly. For example, `9e-2000001 < 1e-2000000`
+/// reduces to `9 < 10` at their common scale. The bounded recognizer can
+/// decline other pairs. Parsing a lazy power imposes no total evaluation budget.
 impl std::str::FromStr for Real {
     /// Preserve parse, domain and construction/resource failures from the owning scalar paths.
     type Err = Problem;

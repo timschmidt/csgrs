@@ -1766,59 +1766,67 @@ fn package_bundle(
     }
 }
 
-/// A strict refusal leaves both endpoints parsed, the pin unrated and the package under review.
+/// At a common decimal scale 9 < 10. A wider significand 9 + 10^-350
+/// is also below 10, but can exceed the structural proof's coefficient budget.
+/// Preserve the parsed endpoints and the predicate receipt on either route.
 #[test]
-fn pin_interval_with_unresolved_order_requires_review() {
-    let bundle = package_bundle(Some(1), Some(" 9e-2000001 "), Some("1e-2000000"));
-    let result = import_eda_authoring_bundle(bundle.clone());
-    let report = &result.import_report;
-    assert!(report.rejected_fields.is_empty());
-    assert_eq!(report.unknown_field_count, 0);
-    for bound in ["voltage_min", "voltage_max"] {
-        assert!(
-            report
-                .parsed_assertions
-                .iter()
-                .any(|i| i.field == format!("package/pins/vcc/{bound}"))
-        );
-    }
-    let variant = result
-        .graph
-        .family(&bundle.part)
-        .unwrap()
-        .variant(&bundle.variant)
-        .unwrap();
-    let pin = variant.terminal(&terminal("vcc")).unwrap();
-    // Both tokens denote positive rationals and 9 is less than 10 at their common scale.
-    // Accept a future strict proof while requiring a receipt for today's unresolved order.
-    match hyperlimit::compare_reals(
-        &"9e-2000001".parse().unwrap(),
-        &"1e-2000000".parse().unwrap(),
-        hyperlimit::PredicatePolicy::STRICT,
-    ) {
-        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
-            assert!(pin.voltage().is_none());
-            assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
-            assert!(!result.is_exact_ready());
-            assert_eq!(report.review_requirements.len(), 1);
-            let issue = &report.review_requirements[0];
-            assert_eq!(issue.field, "package/pins/vcc");
-            assert_eq!(
-                issue.kind,
-                ImportIssueKind::VoltageInterval {
-                    endpoints: Box::new([" 9e-2000001 ".into(), "1e-2000000".into()]),
-                    error: hyperparts::PartsError::UndecidedIntervalOrder { needed, stage },
-                }
-            );
-            assert_eq!(
-                result.graph.import_reports()[0].review_requirements,
-                report.review_requirements
+fn pin_interval_preserves_certified_order_or_review_evidence() {
+    let wide = format!(" 9{}1e-2000351 ", "0".repeat(349));
+    for (lower, must_decide) in [(" 9e-2000001 ", true), (wide.as_str(), false)] {
+        let bundle = package_bundle(Some(1), Some(lower), Some("1e-2000000"));
+        let result = import_eda_authoring_bundle(bundle.clone());
+        let report = &result.import_report;
+        assert!(report.rejected_fields.is_empty());
+        assert_eq!(report.unknown_field_count, 0);
+        for bound in ["voltage_min", "voltage_max"] {
+            assert!(
+                report
+                    .parsed_assertions
+                    .iter()
+                    .any(|i| i.field == format!("package/pins/vcc/{bound}"))
             );
         }
-        hyperlimit::PredicateOutcome::Decided { value, .. } => {
-            assert_eq!(value, std::cmp::Ordering::Less);
-            assert!(pin.voltage().is_some());
-            assert_eq!(result.status, EdaIntakeStatus::Accepted);
+        let variant = result
+            .graph
+            .family(&bundle.part)
+            .unwrap()
+            .variant(&bundle.variant)
+            .unwrap();
+        let pin = variant.terminal(&terminal("vcc")).unwrap();
+        match hyperlimit::compare_reals(
+            &lower.trim().parse().unwrap(),
+            &"1e-2000000".parse().unwrap(),
+            hyperlimit::PredicatePolicy::STRICT,
+        ) {
+            hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+                assert!(!must_decide);
+                assert!(pin.voltage().is_none());
+                assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+                assert!(!result.is_exact_ready());
+                assert_eq!(report.review_requirements.len(), 1);
+                let issue = &report.review_requirements[0];
+                assert_eq!(issue.field, "package/pins/vcc");
+                assert_eq!(
+                    issue.kind,
+                    ImportIssueKind::VoltageInterval {
+                        endpoints: Box::new([lower.into(), "1e-2000000".into()]),
+                        error: hyperparts::PartsError::UndecidedIntervalOrder { needed, stage },
+                    }
+                );
+                assert_eq!(
+                    result.graph.import_reports()[0].review_requirements,
+                    report.review_requirements
+                );
+            }
+            hyperlimit::PredicateOutcome::Decided {
+                value, certainty, ..
+            } => {
+                assert_eq!(value, std::cmp::Ordering::Less);
+                assert_eq!(certainty, hyperlimit::Certainty::Exact);
+                assert!(report.review_requirements.is_empty());
+                assert!(pin.voltage().is_some());
+                assert_eq!(result.status, EdaIntakeStatus::Accepted);
+            }
         }
     }
 

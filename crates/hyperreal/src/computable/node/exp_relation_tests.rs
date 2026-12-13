@@ -328,6 +328,38 @@ mod exp_relation_tests {
         }
     }
 
+    /// The conservative power estimate for 3^512 is 1024 bits. One more
+    /// factor exceeds that guard. A fractional weight, an invalid ln(0) or
+    /// a surviving opaque term must also leave this optional proof unresolved.
+    #[test]
+    fn rational_log_product_checks_power_width_and_domain() {
+        let ln3 = Computable::ln_constant(3).unwrap();
+        for (weight, expected) in [
+            (Rational::new(512), Some(Sign::Plus)),
+            (Rational::new(-512), Some(Sign::Minus)),
+            (Rational::new(513), None),
+            (Rational::fraction(1, 2).unwrap(), None),
+        ] {
+            let operand = raw(Approximation::PrescaledExp(raw(Approximation::Multiply(
+                Computable::rational(weight),
+                ln3.clone(),
+            ))));
+            let query = difference(operand, Computable::one());
+            assert_eq!(query.exact_positive_exp_difference_sign(), expected);
+            assert!(query.cached().is_none());
+        }
+        for atom in [
+            raw(Approximation::PrescaledLnRational(Rational::from(-1))),
+            raw(Approximation::PrescaledLn(Computable::integer((-2).into()))),
+            raw(Approximation::PrescaledSinRational(
+                Rational::fraction(1, 5).unwrap(),
+            )),
+        ] {
+            let query = difference(raw(Approximation::PrescaledExp(atom)), Computable::one());
+            assert_eq!(query.exact_positive_exp_difference_sign(), None);
+        }
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     /// Require proving a root/exponential identity to leave its JSON bytes unchanged and recover its sign after reload.

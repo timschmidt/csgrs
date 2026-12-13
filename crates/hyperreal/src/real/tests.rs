@@ -304,6 +304,30 @@ mod tests {
         assert!(extreme_negative_exponent.parse::<Real>().is_ok());
     }
 
+    /// Compare the coefficients 9, 10 and 11 at a common extreme decimal
+    /// scale, including equality under a different spelling and both signs.
+    #[test]
+    fn lazy_scientific_order_cancels_the_common_power() {
+        for (coefficient, expected) in [
+            (9, Ordering::Less),
+            (10, Ordering::Equal),
+            (11, Ordering::Greater),
+        ] {
+            for exponent in [-2_000_000, 2_000_000] {
+                let a: Real = format!("{coefficient}e{}", exponent - 1).parse().unwrap();
+                let b: Real = format!("1e{exponent}").parse().unwrap();
+                for (a, b, order) in [(&a, &b, expected), (&b, &a, expected.reverse())] {
+                    assert_eq!(a.certified_cmp_until(b, -64).ordering(), Some(order));
+                    assert_eq!(a.certified_eq_until(b, -64).as_bool(), Some(order.is_eq()));
+                    assert_eq!(
+                        (-a).certified_cmp_until(&-b, -64).ordering(),
+                        Some(order.reverse())
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn root_divide() {
         let twenty: Real = 20.into();

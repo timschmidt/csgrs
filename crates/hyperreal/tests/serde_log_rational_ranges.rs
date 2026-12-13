@@ -144,6 +144,25 @@ fn imported_rational_logs_preserve_enclosures_and_following_arithmetic() {
     }
 }
 
+/// Rebuild the two stored exponentials through separate readers and compare
+/// 9 and 10 at their common scale. A nonzero difference of these magnitudes
+/// is invisible at the requested absolute precision without an exact relation.
+#[test]
+fn scientific_order_survives_replay_and_subtraction() {
+    let a: Real = "9e-2000001".parse().unwrap();
+    let b: Real = "1e-2000000".parse().unwrap();
+    let a = Real::from_json(&a.to_json()).unwrap();
+    let b = Real::from_bytes(&b.to_bytes()).unwrap();
+    assert_eq!(
+        a.certified_cmp_until(&b, -64).ordering(),
+        Some(std::cmp::Ordering::Less)
+    );
+    assert_eq!(
+        (a - b).certified_sign_until(-64).sign(),
+        Some(RealSign::Negative)
+    );
+}
+
 /// Recover ln(1+x) after a binary shift nearly cancels the residual logarithm.
 /// For x = ±2⁻²⁰, integrating 1/t from 1 to 1+x gives strict bounds
 /// x/(1+x) < ln(1+x) < x. At precision -80 the enclosure fits between them.

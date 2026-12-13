@@ -1,7 +1,8 @@
 /// Proof accumulator for rational linear combinations of logarithms of recognized positive expressions.
 /// The represented logarithmic difference is a rational constant plus weighted
 /// opaque real terms, a distinguished ln(2) term, and logarithms of positive atoms.
-/// Only a remainder with no terms or logarithms supplies a sign certificate.
+/// After cancellation, a rational remainder supplies its sign directly. Native
+/// differences can also compare a bounded residual product of rational powers to one.
 ///
 /// The native mode assumes opaque arguments already denote valid reals; import
 /// mode admits only its restricted defined grammar. Neither mode changes graph
@@ -11,8 +12,9 @@
 /// Limits are 128 linear/logarithm visits, sixteen live combined atom slots and
 /// 1024 bits per checked numerator or denominator. They do not bound all nested
 /// structural comparisons, intermediate arithmetic, allocation or cancellation.
-/// Methods may partially mutate this accumulator before returning None; callers
-/// discard the entire failed attempt. A decline is not a proof of inequality.
+/// Residual ln(1+r) evaluation can also use the separately capped rational quotient
+/// recognizer, which can retain a proved sign on r. Methods may partially mutate
+/// this accumulator before returning None. Callers discard the entire failed attempt. A decline is not a proof of inequality.
 struct ExpRelationForm<'a> {
     /// Weighted exponent atoms: None denotes ln(2), Some borrows an immutable expression.
     /// Structural matches combine and exact zero coefficients disappear. No canonical
@@ -44,6 +46,9 @@ enum PositiveLogAtom {
 }
 
 impl<'a> ExpRelationForm<'a> {
+    /// Maximum numerator or denominator width retained by this relation.
+    const MAX_COEFFICIENT_BITS: u64 = 1024;
+
     /// Start an empty logarithmic form with 128 recursive-entry charges.
     /// The flag selects native presumed-real arguments or conservative import definedness checks.
     fn new(require_defined_arguments: bool) -> Self {
@@ -64,7 +69,7 @@ impl<'a> ExpRelationForm<'a> {
             .numerator()
             .bits()
             .max(coefficient.denominator().bits())
-            <= 1024
+            <= Self::MAX_COEFFICIENT_BITS
     }
 
     /// Read One or a directly stored integer/rational within the coefficient-size guard.
@@ -73,7 +78,9 @@ impl<'a> ExpRelationForm<'a> {
     fn leaf(node: &Computable) -> Option<Rational> {
         match &node.internal.approximation {
             Approximation::One => Some(Rational::one()),
-            Approximation::Int(n) if n.bits() <= 1024 => Some(Rational::from_bigint(n.clone())),
+            Approximation::Int(n) if n.bits() <= Self::MAX_COEFFICIENT_BITS => {
+                Some(Rational::from_bigint(n.clone()))
+            }
             Approximation::Ratio(q) if Self::bounded(q) => Some(q.clone()),
             _ => None,
         }
@@ -277,32 +284,104 @@ impl<'a> ExpRelationForm<'a> {
             _ => None,
         }
     }
+    /// Apply one integral logarithm weight to a positive rational product.
+    /// Bound each power before expansion and the accumulated product after multiplication.
+    /// Intermediate products can reach twice the 1024-bit coefficient allowance.
+    fn multiply_power(product: &mut Rational, base: Rational, weight: &Rational) -> Option<()> {
+        if base.sign() != Sign::Plus {
+            return None;
+        }
+        let power = weight.to_integer_i64()?;
+        let bits = base.numerator().bits().max(base.denominator().bits());
+        if bits.checked_mul(power.unsigned_abs())? > Self::MAX_COEFFICIENT_BITS {
+            return None;
+        }
+        *product *= base.powi_i64(power).ok()?;
+        Self::bounded(product).then_some(())
+    }
+
+    /// Decide the sign of a collected native logarithmic difference. A constant
+    /// remainder supplies its own sign. With zero constant, integral weights of
+    /// positive rational log arguments give ln(product), whose sign follows by
+    /// exact comparison with one. Opaque survivors and out-of-budget powers decline.
+    /// Rational residuals within ln(1+r) may require a separate bounded ring proof.
+    fn difference_sign(self) -> Option<Sign> {
+        if self.terms.is_empty() && self.logarithms.is_empty() {
+            return Some(self.constant.sign());
+        }
+        if !self.constant.is_zero() {
+            return None;
+        }
+        let mut product = Rational::one();
+        for (atom, weight) in self.terms {
+            let base = match atom.map(|x| &x.internal.approximation) {
+                None => Rational::new(2),
+                Some(Approximation::PrescaledLn(r)) => r.bounded_defined_rational()?.add_one(),
+                Some(Approximation::PrescaledLnRational(r)) if Self::bounded(r) => r.add_one(),
+                Some(Approximation::Constant(kind)) => Rational::from(kind.integer_log_argument()?),
+                _ => return None,
+            };
+            Self::multiply_power(&mut product, base, &weight)?;
+        }
+        for (atom, weight) in self.logarithms {
+            let PositiveLogAtom::Rational(base) = atom else {
+                return None;
+            };
+            Self::multiply_power(&mut product, base, &weight)?;
+        }
+        Some(match product.abs_cmp_one_structural() {
+            Ordering::Less => Sign::Minus,
+            Ordering::Equal => Sign::NoSign,
+            Ordering::Greater => Sign::Plus,
+        })
+    }
 }
 
+/// Compare signed products using their retained logarithmic relations.
 impl Computable {
-    /// Prove the sign of a syntactic difference between recognized positive expressions.
-    /// Accept Add(a, Negate(b)) or Add(Negate(b), a), checking the right negation first.
-    /// Strict monotonicity of log transfers the rational remainder sign only after all
-    /// atoms cancel. Native mode assumes any opaque exponent arguments denote reals.
-    /// None combines unrecognized syntax, unresolved atoms and fixed-guard failures;
-    /// it is not a sign or a typed resource outcome. This helper does not poll signals
-    /// or alter numerical caches; its caller may retain the returned sign or Unknown.
+    /// Extract the magnitude of a negative rational leaf multiplying a basis.
+    /// The caller must still prove the basis is a positive product. Reading a
+    /// bounded leaf requests no numeric approximation.
+    fn negative_product_scale(&self) -> Option<(Rational, &Self)> {
+        let Approximation::Multiply(a, b) = &self.internal.approximation else {
+            return None;
+        };
+        for (scale, basis) in [(a, b), (b, a)] {
+            if let Some(q) = ExpRelationForm::leaf(scale)
+                && q.sign() == Sign::Minus
+            {
+                return Some((-q, basis));
+            }
+        }
+        None
+    }
+
+    /// Prove the sign of a difference of recognized positive products. The
+    /// negative summand can carry a Negate wrapper or a negative rational
+    /// factor. Collect ln(positive) − ln(negative magnitude) before expanding
+    /// any residual rational powers. Strict monotonicity transfers its sign.
+    /// Native opaque exponent atoms assume defined real operands. Failure of
+    /// syntax, positivity or size guards leaves the comparison unresolved.
     fn exact_positive_exp_difference_sign(&self) -> Option<Sign> {
         let Approximation::Add(a, b) = &self.internal.approximation else {
             return None;
         };
-        let (a, b) = match (&a.internal.approximation, &b.internal.approximation) {
+        let mut form = ExpRelationForm::new(false);
+        let (positive, negative) = match (&a.internal.approximation, &b.internal.approximation) {
             (_, Approximation::Negate(b)) => (a, b),
             (Approximation::Negate(a), _) => (b, a),
-            _ => return None,
+            _ => {
+                let (scale, negative, positive) = b
+                    .negative_product_scale()
+                    .map(|(q, x)| (q, x, a))
+                    .or_else(|| a.negative_product_scale().map(|(q, x)| (q, x, b)))?;
+                form.log_rational(scale, Rational::new(-1))?;
+                (positive, negative)
+            }
         };
-        let mut form = ExpRelationForm::new(false);
-        form.logarithm(a, Rational::one())?;
-        form.logarithm(b, Rational::new(-1))?;
-        // Both values are positive and log is strictly increasing. Once all
-        // opaque terms cancel, sign(a - b) = sign(log(a) - log(b)); preserve
-        // a nonzero rational remainder rather than falling back to refinement.
-        (form.terms.is_empty() && form.logarithms.is_empty()).then(|| form.constant.sign())
+        form.logarithm(positive, Rational::one())?;
+        form.logarithm(negative, Rational::new(-1))?;
+        form.difference_sign()
     }
 
     /// Compare positive recipes while proving definedness within a restricted import grammar.

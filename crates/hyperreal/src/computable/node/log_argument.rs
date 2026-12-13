@@ -1,3 +1,20 @@
+/// Exact integer arguments of named natural logarithms.
+impl SharedConstant {
+    /// Recover n from the six shared ln(n) tags without evaluating a constant.
+    /// Other tags have no retained rational logarithm argument on this route.
+    fn integer_log_argument(self) -> Option<u32> {
+        Some(match self {
+            Self::Ln2 => 2,
+            Self::Ln3 => 3,
+            Self::Ln5 => 5,
+            Self::Ln6 => 6,
+            Self::Ln7 => 7,
+            Self::Ln10 => 10,
+            _ => return None,
+        })
+    }
+}
+
 impl Computable {
     /// Recover a positive exact expression for exp(self) from selected native logarithm recipes.
     /// Jacobi relation consumers use this to recover the complement from its logarithm
@@ -63,15 +80,7 @@ impl Computable {
                 Some(positive(Self::rational(residual.add_one()))?.shift_left(*shift))
             }
             Approximation::Constant(kind) => {
-                let value = match kind {
-                    SharedConstant::Ln2 => 2,
-                    SharedConstant::Ln3 => 3,
-                    SharedConstant::Ln5 => 5,
-                    SharedConstant::Ln6 => 6,
-                    SharedConstant::Ln7 => 7,
-                    SharedConstant::Ln10 => 10,
-                    _ => return None,
-                };
+                let value = kind.integer_log_argument()?;
                 Some(Self::rational(Rational::from(value)))
             }
             Approximation::Negate(child) => Some(child.retained_log_argument(remaining)?.inverse()),

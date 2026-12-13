@@ -58645,10 +58645,62 @@ declarations. They exclude test bodies reviewed in the authored sources.
 The ledger now references 2,782 of 3,207 tracked Rust paths, including
 partial reviews. All 19 Rustdoc audit-script tests passed.
 
+## Hyperreal ordering after logarithm cancellation (2026-12-13)
+
+At revision `4f6823228`, strict comparison of `9e-2000001` and `1e-2000000`
+returned Unknown. Both parse as exact values. Their common scale leaves
+coefficients 9 and 10. The publicly constructed difference retains binary
+offsets of −6643860 and −6643856 on exponentials with a shared logarithmic
+term. The new scalar regression failed on that revision at precision −64.
+
+Reviewed `crates/hyperreal/src/computable/node/exp_relation.rs` and the
+residual-log and shared-constant routes in
+`crates/hyperreal/src/computable/node/log_argument.rs`. After common terms
+cancel, the native sign proof can compare a product of rational powers with
+one. It checks positive log arguments, integral weights, the conservative
+1024-bit power estimate and the accumulated product width. A computable
+ln(1+r) residual can consume a separate bounded rational proof. A negative
+rational multiplier can supply the subtraction sign. The stricter serialized
+recipe validator retains its own domain checks. These recognition limits
+do not give a total allocation or time bound (P2, P3, P5, P9).
+
+Reviewed the parser contract in
+`crates/hyperreal/src/real/arithmetic/format_parse.rs` and the new public
+witness in `crates/hyperreal/src/real/tests.rs`. The tests require order,
+equality and reversal for coefficients 9, 10 and 11 at decimal exponents
+±2000000. In `crates/hyperreal/src/computable/node/exp_relation_tests.rs`,
+positive and negative multiplicities at the 1024-bit estimate succeed.
+The next positive multiplicity, a fractional weight, invalid logarithms
+and a surviving sine leave the optional proof unresolved.
+
+`crates/hyperreal/tests/serde_log_rational_ranges.rs` restores separate
+operands and verifies the order and the sign of a subsequent subtraction.
+`crates/hyperlimit/tests/lazy_scalar_certificates.rs` checks an exact
+structural receipt and both triangle orientations under STRICT and
+APPROXIMATE_512. In `crates/hyperparts/tests/part_graph.rs`, the original
+voltage interval now requires acceptance. A wider ordered pair with significand
+9 + 10^-350 at the same scale still requests review at −512. Its source tokens
+and typed receipt survive in the graph report.
+
+Native checks passed 1,127 Hyperreal library tests (three resource cases
+ignored), 43 doctests, four logarithm replay tests, 259 Hyperlimit library
+tests, two geometry replay tests and all 47 Hyperparts library, graph and
+dispatch tests. The four scalar replay cases, both geometry cases and all 47
+parts cases passed on 32-bit WASI. The signed scalar fixture also passed
+without default features. The bounded parameter benchmark accepted all 2,200
+repetitions across 220 rows. Private HTML built with warnings denied for
+Hyperreal with all features and without defaults, and for all-feature
+Hyperparts. Warning-denied Clippy passed for both crates' all-feature targets
+and the Hyperlimit integration target. Private test-configuration JSON found
+docs on all 27 exponential relation declarations, five in its test module,
+two in log argument recovery and one in the geometry integration file.
+Authored test bodies were reviewed separately.
+
 ## Next work
 
-Trace strict comparison of separately retained scientific powers whose
-coefficients can be compared at a common scale without expanding either power.
+Trace comparisons whose surviving rational log weights are fractional, and
+cases in which widening the coefficient budget would expand a power that an
+order bound alone could separate.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.
