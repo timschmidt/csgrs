@@ -64,7 +64,7 @@ pub struct TangentJoinReport {
     pub class: TangentJoinClass,
     /// Whether endpoint equality was certified.
     pub endpoints_equal: Option<bool>,
-    /// Tangent alignment if endpoint equality was certified.
+    /// Tangent alignment when endpoints were proved coincident, including an undecided alignment.
     pub alignment: Option<TangentAlignment>,
 }
 
@@ -137,9 +137,9 @@ impl TangentSpan {
     pub fn from_quadratic_bezier(curve: &QuadraticBezier) -> Self {
         Self {
             start: curve.start().clone(),
-            start_tangent: curve.derivative(parameter_zero()),
+            start_tangent: curve.derivative(BezierParameter::START),
             end: curve.end().clone(),
-            end_tangent: curve.derivative(parameter_one()),
+            end_tangent: curve.derivative(BezierParameter::END),
         }
     }
 
@@ -152,9 +152,9 @@ impl TangentSpan {
     pub fn from_cubic_bezier(curve: &CubicBezier) -> Self {
         Self {
             start: curve.start().clone(),
-            start_tangent: curve.derivative(parameter_zero()),
+            start_tangent: curve.derivative(BezierParameter::START),
             end: curve.end().clone(),
-            end_tangent: curve.derivative(parameter_one()),
+            end_tangent: curve.derivative(BezierParameter::END),
         }
     }
 
@@ -170,9 +170,9 @@ impl TangentSpan {
     ) -> Result<Self, RationalQuadraticBezierError> {
         Ok(Self {
             start: curve.start().clone(),
-            start_tangent: curve.derivative(parameter_zero())?,
+            start_tangent: curve.derivative(BezierParameter::START)?,
             end: curve.end().clone(),
-            end_tangent: curve.derivative(parameter_one())?,
+            end_tangent: curve.derivative(BezierParameter::END)?,
         })
     }
 }
@@ -192,7 +192,7 @@ pub struct G1ChainCertificationReport {
 }
 
 impl TangentChainReport {
-    /// Return whether every adjacent join is certified G1-continuous.
+    /// Return true for an empty join list or when every classified join is G1-continuous.
     pub fn all_g1_continuous(&self) -> bool {
         self.joins
             .iter()
@@ -208,7 +208,7 @@ impl TangentChainReport {
 }
 
 impl G1ChainCertificationReport {
-    /// Return whether every adjacent join was certified by exact replay.
+    /// Return true for an empty join list or when every replay has proved all its rows.
     pub fn all_certified(&self) -> bool {
         self.joins
             .iter()
@@ -269,6 +269,7 @@ pub fn classify_tangent_alignment(
     classify_certified_alignment(first, second, policy.certified_only())
 }
 
+/// Under a certified-only policy, test for zero vectors before testing parallelism and orientation.
 fn classify_certified_alignment(
     first: &Point2,
     second: &Point2,
@@ -481,6 +482,7 @@ pub fn g1_join_problem(
     }
 }
 
+/// Bind the candidate coordinates and record the cross equality, optionally followed by a strict dot inequality.
 fn build_tangent_alignment_problem_with_orientation(
     candidate: Point2,
     target: Point2,
@@ -548,18 +550,11 @@ pub fn tangent_norm_squared(vector: &Point2) -> Real {
     )
 }
 
+/// Decide zero from the squared norm, returning no answer for an unresolved or inconsistent sign.
 fn is_zero_vector(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
     match compare_reals(&tangent_norm_squared(vector), &Real::zero(), policy).value()? {
         Ordering::Equal => Some(true),
         Ordering::Greater => Some(false),
         Ordering::Less => None,
     }
-}
-
-fn parameter_zero() -> BezierParameter {
-    BezierParameter::new(0, 1).expect("zero is a valid closed Bezier parameter")
-}
-
-fn parameter_one() -> BezierParameter {
-    BezierParameter::new(1, 1).expect("one is a valid closed Bezier parameter")
 }

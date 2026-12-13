@@ -56645,6 +56645,53 @@ or `Default` methods. Checked expanded registration of the grid and
 transverse-height regressions. All 115 integration-register digests match.
 Of 3,199 tracked Rust files, 667 still lack an exact-path reference in this ledger.
 
+### Hyperpath curve domains, PH replay and solver residuals (2026-12-13)
+
+Reviewed the following authored files against `a73c9a5eb` and their callers.
+The affected P6/P8/P9 contract requires a certified sign for domain and
+degeneracy decisions whose result carries no approximation receipt.
+
+| File | Scope checked |
+| --- | --- |
+| `crates/hyperpath/src/bezier.rs` | Unit rational parameter storage and conversion, degree admission, Bernstein and de Casteljau evaluation, endpoint derivatives, speed, homogeneous division, control/chord facts and structural degeneracy. |
+| `crates/hyperpath/src/ph.rs` | Cubic endpoint form and quintic power basis, integrated displacement and speed, cached scalar inventory, partial lengths, and denominators 6 and 60 in inverse replay. |
+| `crates/hyperpath/src/ph_smoothing.rs` | The four nonzero-norm guards, endpoint coordinate rows, tangent cross and oriented dot rows, reports and forwarding from adjacent spans. |
+| `crates/hyperpath/src/tangent.rs` | Line, arc and Bézier endpoint derivatives, equality before alignment, direct and solver-backed chain reports, oriented and unoriented row construction. |
+| `crates/hyperpath/src/solve.rs` | Signed skew and length matching, clearance squared, feed/time equations, local offset sample rows, ordered rectangle extents, containment and area balance. |
+| `crates/hyperpath/tests/ph_certainty.rs` | Independently signed hidden-value fixtures, both PH degrees, zero and negative controls and zero-weight conic evaluation under both policies. |
+| `crates/hyperpath/examples/basic.rs` | Checked the directed left offset, original centerline, full sweep width, net/layer construction and returned errors. |
+| `crates/hyperpath/tests/readme.rs` | Literal quick-start extraction and comparison with the executable source, manifest version and required headings. |
+
+The baseline reported a collapsed span for a positive PH length and a
+degenerate tangent for a nonzero direction. It admitted a negative
+inverse-length target and a negative conic weight through the approximate
+zero terminal. The new fixtures distinguish a missing sign proof from both
+a proved zero and a proved negative. Downstream replay retains its own
+row outcomes.
+
+Public Bézier parameter fields also allowed unchecked literals and mutation
+after validation. Baseline compile-fail witnesses for literal construction
+and denominator mutation both compiled. The pair is now private, with
+read-only access to its original representation. Doctests cover both
+field writes, direct construction and a valid unreduced fraction. Reviewed
+the four mixed-arrangement endpoint derivative adapters that now consume
+the validated unit-chart constants.
+
+Hyperpath's all-feature test run passed 506 tests including doctests. The
+four sign regressions also passed on 32-bit WASI. Ran the basic example,
+checked all 22 Hyperpath fuzz binaries, and checked the HyperDRC and
+HyperCircuit layout library builds. Hyperpath all-target, all-feature Clippy,
+workspace formatting and the 19 audit-script tests passed.
+
+Private Rustdoc HTML and JSON built with warnings denied. In the five
+reviewed library modules 267 of 355 named items have attached documentation.
+The other 88 are generated implementations of `clone`, `eq`, `fmt` and
+`default`. The example and test crate JSON covered the emitted roots,
+constants and helper functions. Rustdoc omitted the test functions themselves;
+checked their source and expanded test registration separately. All 115
+integration review digests match. Of 3,200 tracked Rust files, 660 still
+lack an exact-path reference in this ledger.
+
 ## Next work
 
 Trace how the noncoplanar rational-pair projection handles simultaneous

@@ -13,16 +13,57 @@
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Rational, Real, RealExactSetFacts};
 
-/// Exact rational Bezier parameter in the closed interval `[0, 1]`.
+/// Exact rational Bézier parameter in the closed interval `[0, 1]`.
+///
+/// Construction preserves the supplied numerator and denominator. Derived equality
+/// compares the stored pair. Convert to [`Real`] to work with its rational value.
+///
+/// ```
+/// use hyperpath::BezierParameter;
+/// let half = BezierParameter::new(2, 4).unwrap();
+/// assert_eq!((half.numerator(), half.denominator()), (2, 4));
+/// assert_eq!(half.to_real(), BezierParameter::new(1, 2).unwrap().to_real());
+/// ```
+///
+/// Only validated pairs can reach evaluation, subdivision and inverse-length replay.
+///
+/// ```compile_fail,E0451
+/// use hyperpath::BezierParameter;
+/// let outside = BezierParameter { numerator: 2, denominator: 1 };
+/// ```
+///
+/// ```compile_fail,E0616
+/// use hyperpath::BezierParameter;
+/// let mut start = BezierParameter::new(0, 1).unwrap();
+/// start.denominator = 0;
+/// ```
+///
+/// ```compile_fail,E0616
+/// use hyperpath::BezierParameter;
+/// let mut end = BezierParameter::new(1, 1).unwrap();
+/// end.numerator = 2;
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BezierParameter {
     /// Numerator of the parameter.
-    pub numerator: i64,
+    numerator: i64,
     /// Positive denominator of the parameter.
-    pub denominator: u64,
+    denominator: u64,
 }
 
 impl BezierParameter {
+    /// Unit-chart origin used to evaluate outgoing endpoint derivatives.
+    pub(crate) const START: Self = Self {
+        numerator: 0,
+        denominator: 1,
+    };
+
+    /// Unit-chart terminus used to evaluate incoming endpoint derivatives.
+    pub(crate) const END: Self = Self {
+        numerator: 1,
+        denominator: 1,
+    };
+
     /// Construct a valid closed-interval rational parameter.
     pub const fn new(numerator: i64, denominator: u64) -> Result<Self, BezierParameterError> {
         if denominator == 0 {
@@ -40,7 +81,17 @@ impl BezierParameter {
         })
     }
 
-    /// Convert this parameter to an exact `Real`.
+    /// Return the numerator supplied at construction, before fraction reduction.
+    pub const fn numerator(self) -> i64 {
+        self.numerator
+    }
+
+    /// Return the positive denominator supplied at construction, before fraction reduction.
+    pub const fn denominator(self) -> u64 {
+        self.denominator
+    }
+
+    /// Convert the validated pair to its exact rational value.
     pub fn to_real(self) -> Real {
         Real::new(Rational::fraction(self.numerator, self.denominator).unwrap())
     }
@@ -62,16 +113,20 @@ pub struct QuadraticBezierFacts {
     pub control_exact: RealExactSetFacts,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// Whether all three control points are exactly equal.
+    /// True when structural equality recognizes all controls as the same point.
     pub known_degenerate: bool,
 }
 
 /// Exact quadratic Bezier path segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadraticBezier {
+    /// First Bernstein control and image at parameter zero.
     start: Point2,
+    /// Interior control that determines the endpoint tangent directions when its weight is nonzero.
     control: Point2,
+    /// Last Bernstein control and image at parameter one.
     end: Point2,
+    /// Construction-time scalar and chord facts for this control polygon.
     facts: QuadraticBezierFacts,
 }
 
@@ -94,10 +149,15 @@ pub struct RationalQuadraticBezierFacts {
 /// to one; the middle control point carries the exact weight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalQuadraticBezier {
+    /// First Bernstein control and image at parameter zero.
     start: Point2,
+    /// Interior control that determines the endpoint tangent directions when its weight is nonzero.
     control: Point2,
+    /// Last Bernstein control and image at parameter one.
     end: Point2,
+    /// Nonnegative homogeneous weight of the interior control.
     control_weight: Real,
+    /// Construction-time scalar and chord facts for this control polygon.
     facts: RationalQuadraticBezierFacts,
 }
 
@@ -108,7 +168,7 @@ pub struct CubicBezierFacts {
     pub control_exact: RealExactSetFacts,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// Whether all four control points are exactly equal.
+    /// True when structural equality recognizes all controls as the same point.
     pub known_degenerate: bool,
 }
 
@@ -121,10 +181,15 @@ pub struct CubicBezierFacts {
 /// tolerance-polylines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicBezier {
+    /// First Bernstein control and image at parameter zero.
     start: Point2,
+    /// Interior control adjacent to the start.
     control0: Point2,
+    /// Interior control adjacent to the end.
     control1: Point2,
+    /// Last Bernstein control and image at parameter one.
     end: Point2,
+    /// Construction-time scalar and chord facts for this control polygon.
     facts: CubicBezierFacts,
 }
 
@@ -137,7 +202,7 @@ pub struct HigherOrderBezierFacts {
     pub degree: usize,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// Whether all control points are exactly equal.
+    /// True when structural equality recognizes all controls as the same point.
     pub known_degenerate: bool,
 }
 
@@ -153,7 +218,9 @@ pub struct HigherOrderBezierFacts {
 /// should be added only with concrete path-planning fixtures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HigherOrderBezier {
+    /// Five or six Bernstein controls in traversal order, including both endpoints.
     control_points: Vec<Point2>,
+    /// Construction-time scalar and chord facts for this control polygon.
     facts: HigherOrderBezierFacts,
 }
 
@@ -167,7 +234,7 @@ pub enum HigherOrderBezierError {
 /// Errors while constructing or evaluating rational quadratic Beziers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RationalQuadraticBezierError {
-    /// Middle control-point weight was structurally negative.
+    /// The middle weight has a certified negative sign.
     NegativeWeight,
     /// Homogeneous denominator could not be divided through exactly.
     DenominatorFailure,
@@ -318,7 +385,7 @@ impl QuadraticBezier {
 
     /// Evaluate the Bezier at an exact rational parameter.
     ///
-    /// The de Casteljau formula is evaluated as
+    /// The quadratic Bernstein polynomial is evaluated as
     /// `(1-t)^2 p0 + 2(1-t)t p1 + t^2 p2`, retaining polynomial structure in
     /// `Real`. This is exact for rational `t` and exact control points.
     pub fn eval(&self, t: BezierParameter) -> Point2 {
@@ -479,7 +546,9 @@ impl HigherOrderBezier {
 }
 
 impl RationalQuadraticBezier {
-    /// Construct a rational quadratic Bezier with an explicit predicate policy.
+    /// Admit a certified nonnegative middle weight between two unit endpoint weights.
+    /// Zero omits the interior control from the numerator. An unresolved sign
+    /// under either policy returns [`RationalQuadraticBezierError::PredicateUnresolved`].
     pub fn new(
         start: Point2,
         control: Point2,
@@ -487,7 +556,7 @@ impl RationalQuadraticBezier {
         control_weight: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, RationalQuadraticBezierError> {
-        match classify_real_sign(&control_weight, policy).value() {
+        match classify_real_sign(&control_weight, policy.certified_only()).value() {
             Some(Sign::Negative) => return Err(RationalQuadraticBezierError::NegativeWeight),
             Some(Sign::Zero | Sign::Positive) => {}
             None => return Err(RationalQuadraticBezierError::PredicateUnresolved),
@@ -611,6 +680,7 @@ impl RationalQuadraticBezier {
     }
 }
 
+/// Collect six scalar representations, squared endpoint displacement and adjacent control equality.
 fn quadratic_bezier_facts(start: &Point2, control: &Point2, end: &Point2) -> QuadraticBezierFacts {
     let dx = end.x.clone() - start.x.clone();
     let dy = end.y.clone() - start.y.clone();
@@ -623,6 +693,7 @@ fn quadratic_bezier_facts(start: &Point2, control: &Point2, end: &Point2) -> Qua
     }
 }
 
+/// Collect eight scalar representations, squared endpoint displacement and adjacent control equality.
 fn cubic_bezier_facts(
     start: &Point2,
     control0: &Point2,
@@ -647,6 +718,7 @@ fn cubic_bezier_facts(
     }
 }
 
+/// Inspect the admitted control polygon for its degree, scalar storage, chord and adjacent equality.
 fn higher_order_bezier_facts(control_points: &[Point2]) -> HigherOrderBezierFacts {
     let start = &control_points[0];
     let end = &control_points[control_points.len() - 1];
@@ -664,6 +736,7 @@ fn higher_order_bezier_facts(control_points: &[Point2]) -> HigherOrderBezierFact
     }
 }
 
+/// Inspect the six control coordinates and middle weight, and compute the unweighted endpoint chord squared.
 fn rational_quadratic_bezier_facts(
     start: &Point2,
     control: &Point2,
@@ -686,6 +759,7 @@ fn rational_quadratic_bezier_facts(
     }
 }
 
+/// Interpolate adjacent controls in a scratch copy of a nonempty polygon until only its image remains.
 fn de_casteljau_point(control_points: &[Point2], t: Real) -> Point2 {
     let one_minus_t = Real::one() - t.clone();
     let mut points = control_points.to_vec();

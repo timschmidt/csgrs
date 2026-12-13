@@ -9,9 +9,10 @@
 //! `u(t)^2 + v(t)^2`. See Farouki and Sakkalis, "Pythagorean hodographs",
 //! *IBM Journal of Research and Development* 34.5 (1990).
 //!
-//! The curve and inverse-length parameter are retained as exact algebraic
-//! candidates, then `hypersolve`
-//! replays the denominator-free polynomial residual before accepting them.
+//! Both carriers cache the integrated endpoint and length on the unit interval.
+//! Inverse-length replay checks a supplied rational parameter against the target
+//! length using a denominator-free polynomial. Inspect the solver report for
+//! satisfaction, violation or an undecided residual.
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Real, RealExactSetFacts};
@@ -25,7 +26,7 @@ use crate::bezier::BezierParameter;
 /// Cached exact facts for a cubic PH span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicPhFacts {
-    /// Exact-set facts across start point and hodograph coordinates.
+    /// Exact-set facts for the start, two complex endpoint values, integrated end and length.
     pub exact: RealExactSetFacts,
     /// Exact endpoint obtained by integrating the retained hodograph.
     pub end: Point2,
@@ -36,7 +37,7 @@ pub struct CubicPhFacts {
 /// Cached exact facts for a quintic PH span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuinticPhFacts {
-    /// Exact-set facts across start point and quadratic hodograph coefficients.
+    /// Exact-set facts for the start, six real coefficients, integrated end and length.
     pub exact: RealExactSetFacts,
     /// Exact endpoint obtained by integrating the retained hodograph.
     pub end: Point2,
@@ -53,11 +54,17 @@ pub struct QuinticPhFacts {
 /// certification, not a sampled Bezier approximation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicPythagoreanHodograph {
+    /// Integration origin at parameter zero.
     start: Point2,
+    /// Real component of the linear complex generator at the start.
     u0: Real,
+    /// Imaginary component of the linear complex generator at the start.
     v0: Real,
+    /// Real component of the linear complex generator at the end.
     u1: Real,
+    /// Imaginary component of the linear complex generator at the end.
     v1: Real,
+    /// Endpoint, total length and scalar representation summary computed at construction.
     facts: CubicPhFacts,
 }
 
@@ -71,13 +78,21 @@ pub struct CubicPythagoreanHodograph {
 /// approximation for a useful smoothing class.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuinticPythagoreanHodograph {
+    /// Integration origin at parameter zero.
     start: Point2,
+    /// Real coefficient of the constant term.
     u0: Real,
+    /// Real coefficient of the linear term.
     u1: Real,
+    /// Real coefficient of the quadratic term.
     u2: Real,
+    /// Imaginary coefficient of the constant term.
     v0: Real,
+    /// Imaginary coefficient of the linear term.
     v1: Real,
+    /// Imaginary coefficient of the quadratic term.
     v2: Real,
+    /// Endpoint, total length and scalar representation summary computed at construction.
     facts: QuinticPhFacts,
 }
 
@@ -110,20 +125,23 @@ pub struct QuinticPhInverseLengthReport {
 /// Errors while constructing or replaying exact PH carriers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhCurveError {
-    /// The retained hodograph is structurally zero-length over the full span.
+    /// The retained hodograph is certified zero-length over the full span.
     DegenerateHodograph,
-    /// Endpoint or source tangent evidence is structurally zero.
+    /// Endpoint or source tangent evidence has certified zero squared norm.
     DegenerateTangent,
     /// Exact scalar division failed while integrating the hodograph.
     UnsupportedDivision,
-    /// Target length was structurally negative.
+    /// Target length has certified negative sign.
     NegativeLength,
     /// The selected predicate policy could not certify a required sign.
     PredicateUnresolved,
 }
 
 impl CubicPythagoreanHodograph {
-    /// Construct a cubic PH span with an explicit predicate policy.
+    /// Integrate the linear generator specified by its two endpoint values. A zero total
+    /// length gives [`PhCurveError::DegenerateHodograph`]. An undecided length
+    /// sign gives [`PhCurveError::PredicateUnresolved`] under either policy.
+    /// Isolated zeros of the speed are allowed.
     pub fn new(
         start: Point2,
         u0: Real,
@@ -133,7 +151,7 @@ impl CubicPythagoreanHodograph {
         policy: PredicatePolicy,
     ) -> Result<Self, PhCurveError> {
         let facts = cubic_ph_facts(&start, &u0, &v0, &u1, &v1)?;
-        match classify_real_sign(&facts.exact_length, policy).value() {
+        match classify_real_sign(&facts.exact_length, policy.certified_only()).value() {
             Some(Sign::Zero) => return Err(PhCurveError::DegenerateHodograph),
             Some(Sign::Positive) => {}
             Some(Sign::Negative) | None => return Err(PhCurveError::PredicateUnresolved),
@@ -196,7 +214,10 @@ impl CubicPythagoreanHodograph {
 }
 
 impl QuinticPythagoreanHodograph {
-    /// Construct a quintic PH span with an explicit predicate policy.
+    /// Integrate the quadratic generator specified by its power coefficients. A zero total
+    /// length gives [`PhCurveError::DegenerateHodograph`]. An undecided length
+    /// sign gives [`PhCurveError::PredicateUnresolved`] under either policy.
+    /// Isolated zeros of the speed are allowed.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         start: Point2,
@@ -209,7 +230,7 @@ impl QuinticPythagoreanHodograph {
         policy: PredicatePolicy,
     ) -> Result<Self, PhCurveError> {
         let facts = quintic_ph_facts(&start, &u0, &u1, &u2, &v0, &v1, &v2)?;
-        match classify_real_sign(&facts.exact_length, policy).value() {
+        match classify_real_sign(&facts.exact_length, policy.certified_only()).value() {
             Some(Sign::Zero) => return Err(PhCurveError::DegenerateHodograph),
             Some(Sign::Positive) => {}
             Some(Sign::Negative) | None => return Err(PhCurveError::PredicateUnresolved),
@@ -301,14 +322,17 @@ impl QuinticPythagoreanHodograph {
 /// `(A, B, C)` are the exact speed polynomial coefficients. This is a native
 /// PH inverse-length replay: a caller may propose `t`, but exact arithmetic
 /// decides whether that proposal matches the retained length.
-/// Certify a cubic PH inverse-length candidate under an explicit predicate policy.
+///
+/// A negative target or an unresolved target sign returns [`PhCurveError`].
+/// For an admitted target, inspect `certification` for the residual outcome.
+/// A target beyond the total length can yield a proved violation.
 pub fn certify_cubic_ph_inverse_length(
     curve: &CubicPythagoreanHodograph,
     target_length: Real,
     parameter: BezierParameter,
     policy: PredicatePolicy,
 ) -> Result<CubicPhInverseLengthReport, PhCurveError> {
-    match classify_real_sign(&target_length, policy).value() {
+    match classify_real_sign(&target_length, policy.certified_only()).value() {
         Some(Sign::Negative) => return Err(PhCurveError::NegativeLength),
         Some(Sign::Zero | Sign::Positive) => {}
         None => return Err(PhCurveError::PredicateUnresolved),
@@ -340,14 +364,17 @@ pub fn certify_cubic_ph_inverse_length(
 /// `60*s - 60*A0*t - 30*A1*t^2 - 20*A2*t^3 - 15*A3*t^4 - 12*A4*t^5 = 0`.
 /// This extends native PH inverse-length replay from cubic to quintic curves
 /// while keeping all decisions in exact polynomial arithmetic.
-/// Certify a quintic PH inverse-length candidate under an explicit predicate policy.
+///
+/// A negative target or an unresolved target sign returns [`PhCurveError`].
+/// For an admitted target, inspect `certification` for the residual outcome.
+/// A target beyond the total length can yield a proved violation.
 pub fn certify_quintic_ph_inverse_length(
     curve: &QuinticPythagoreanHodograph,
     target_length: Real,
     parameter: BezierParameter,
     policy: PredicatePolicy,
 ) -> Result<QuinticPhInverseLengthReport, PhCurveError> {
-    match classify_real_sign(&target_length, policy).value() {
+    match classify_real_sign(&target_length, policy.certified_only()).value() {
         Some(Sign::Negative) => return Err(PhCurveError::NegativeLength),
         Some(Sign::Zero | Sign::Positive) => {}
         None => return Err(PhCurveError::PredicateUnresolved),
@@ -379,6 +406,7 @@ pub fn certify_quintic_ph_inverse_length(
     })
 }
 
+/// Integrate the squared linear generator on the unit interval and record the source and result scalars.
 fn cubic_ph_facts(
     start: &Point2,
     u0: &Real,
@@ -415,6 +443,7 @@ fn cubic_ph_facts(
     })
 }
 
+/// Integrate the real and imaginary parts of the squared generator and its speed on the unit interval.
 #[allow(clippy::too_many_arguments)]
 fn quintic_ph_facts(
     start: &Point2,
@@ -466,10 +495,12 @@ fn quintic_ph_facts(
     })
 }
 
+/// Return three times the integral of a squared linear function specified by its endpoint values.
 fn quadratic_endpoint_integral(start: &Real, end: &Real) -> Real {
     start.clone() * start.clone() + start.clone() * end.clone() + end.clone() * end.clone()
 }
 
+/// Convolve the two power-basis quadratics with themselves and add like powers to obtain speed.
 fn quadratic_square_sum_coefficients(
     u0: &Real,
     u1: &Real,
@@ -490,6 +521,7 @@ fn quadratic_square_sum_coefficients(
     ]
 }
 
+/// Sum the five power-basis coefficients divided by their one-based indices, propagating division failure.
 fn integrate_quartic_unit(coefficients: &[Real; 5]) -> Result<Real, PhCurveError> {
     Ok(coefficients[0].clone()
         + (coefficients[1].clone() / Real::from(2))
@@ -502,6 +534,7 @@ fn integrate_quartic_unit(coefficients: &[Real; 5]) -> Result<Real, PhCurveError
             .map_err(|_| PhCurveError::UnsupportedDivision)?)
 }
 
+/// Square the complex generator value to obtain the unnormalized Cartesian velocity.
 fn ph_derivative(u: &Real, v: &Real) -> Point2 {
     Point2::new(
         u.clone() * u.clone() - v.clone() * v.clone(),

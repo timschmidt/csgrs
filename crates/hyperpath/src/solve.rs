@@ -29,7 +29,9 @@ impl PcbConstraintSet {
     }
 }
 
-/// Build a squared center-clearance inequality.
+/// Require squared center distance to be at least the square of the clearance.
+/// Supply a nonnegative clearance. Squaring erases its sign. Converting an
+/// edge-to-edge rule to a center distance is the caller's responsibility.
 pub fn center_clearance_squared_constraint(
     name: impl Into<String>,
     first: SolverPoint2,
@@ -46,7 +48,7 @@ pub fn center_clearance_squared_constraint(
     }
 }
 
-/// Build an exact differential-pair length-skew equality.
+/// Require the first length minus the second to equal the signed target skew.
 pub fn differential_pair_skew_equation(
     name: impl Into<String>,
     first_length: Expr,
@@ -56,7 +58,8 @@ pub fn differential_pair_skew_equation(
     Constraint::equality(name, first_length - second_length - Expr::real(target_skew))
 }
 
-/// Exact rectangular region carrier for solver replay.
+/// Axis-aligned corner pair used in scalar replay. The caller supplies
+/// componentwise ordered corners, including equality for a collapsed extent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectangularRegion {
     /// Exact minimum corner.
@@ -66,7 +69,7 @@ pub struct RectangularRegion {
 }
 
 impl RectangularRegion {
-    /// Construct a retained rectangular region from exact corners.
+    /// Store both corners in the supplied order without checking or sorting them.
     pub const fn new(min: Point2, max: Point2) -> Self {
         Self { min, max }
     }
@@ -96,7 +99,8 @@ impl ToolpathConstraintSet {
     }
 }
 
-/// Build an exact path-length matching residual.
+/// Bind the named extra-length variable in `current_length + extra_length = target_length`.
+/// Supply a separate inequality when added length must be nonnegative.
 pub fn length_match_equation(
     name: impl Into<String>,
     current_length: Real,
@@ -110,7 +114,8 @@ pub fn length_match_equation(
     )
 }
 
-/// Build a linear feed/time residual `path_length - feed_rate * time = 0`.
+/// Build the constant-feed equality `path_length - feed_rate * time = 0`.
+/// The caller supplies consistent units and validates traversal time and feed signs.
 pub fn constant_feed_time_equation(
     name: impl Into<String>,
     path_length: Real,
@@ -129,8 +134,8 @@ pub fn constant_feed_time_equation(
 /// +j` with equal quarter-duration phases. For total time `T`, path length
 /// `L`, and jerk magnitude `j`, exact integration gives `L = j*T^3/32`.
 /// Returning the denominator-free residual `j*T^3 - 32*L = 0` keeps the
-/// certification in Yap's exact predicate layer and avoids sampled controller
-/// traces.
+/// equation free of division by 32. The caller checks the
+/// motion domain and any acceleration or speed caps.
 pub fn symmetric_jerk_limited_feed_time_equation(
     name: impl Into<String>,
     path_length: Real,
@@ -145,7 +150,11 @@ pub fn symmetric_jerk_limited_feed_time_equation(
     )
 }
 
-/// Build exact residuals for replaying one local curve-offset sample.
+/// Replay a candidate displacement from the supplied source point. In order,
+/// require its squared norm to equal `distance_squared`, its tangent component
+/// to vanish, and its dot product with the side normal to be nonnegative.
+/// The caller establishes that the point and tangent belong to the intended
+/// span and supplies a nonzero tangent and matching oriented normal.
 pub fn bezier_offset_sample_constraints(
     name_prefix: impl AsRef<str>,
     candidate: SolverPoint2,
@@ -180,7 +189,7 @@ pub fn bezier_offset_sample_constraints(
     set
 }
 
-/// Build an exact rectangular area replay residual.
+/// Require the product of the two signed extents to equal the expected area.
 pub fn rectangular_region_area_equation(
     name: impl Into<String>,
     region: RectangularRegion,
@@ -189,7 +198,8 @@ pub fn rectangular_region_area_equation(
     Constraint::equality(name, region.area_expr() - Expr::real(expected_area))
 }
 
-/// Build exact containment residuals for one rectangle inside another.
+/// Require the inner minimum to lie above the outer minimum and its maximum
+/// below the outer maximum, componentwise, allowing boundary contact.
 pub fn rectangular_region_containment_constraints(
     name_prefix: impl AsRef<str>,
     inner: RectangularRegion,
@@ -216,7 +226,9 @@ pub fn rectangular_region_containment_constraints(
     set
 }
 
-/// Build an exact area-conservation residual for rectangular subtraction.
+/// Subtract the optional removed area and each retained piece area from the
+/// subject area and require zero. Callers establish containment, disjoint
+/// interiors and coverage separately before interpreting this as a partition.
 pub fn rectangular_difference_area_equation(
     name: impl Into<String>,
     subject: RectangularRegion,
@@ -233,11 +245,13 @@ pub fn rectangular_difference_area_equation(
     Constraint::equality(name, residual)
 }
 
+/// Form the signed extent product directly from the two stored corners.
 fn rectangle_area_expr(min: &Point2, max: &Point2) -> Expr {
     (Expr::real(max.x.clone()) - Expr::real(min.x.clone()))
         * (Expr::real(max.y.clone()) - Expr::real(min.y.clone()))
 }
 
+/// Retain one active, unit-weight row whose residual must be nonnegative.
 fn greater_or_equal(name: impl Into<String>, residual: Expr) -> Constraint {
     Constraint {
         name: name.into(),

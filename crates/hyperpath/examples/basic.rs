@@ -1,3 +1,5 @@
+//! Construct a PCB trace from an exact horizontal segment and check its left offset.
+
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     LinePathSegment, NetId, OffsetSide, PcbTrace, SweptLineSegment, TraceLayer,
@@ -5,6 +7,8 @@ use hyperpath::{
 };
 use hyperreal::Real;
 
+/// Offset the original centerline by two units, then sweep the original at full
+/// width one on layer zero. Propagate any segment, offset or width failure.
 fn main() -> Result<(), String> {
     let centerline = LinePathSegment::new(
         Point2::new(Real::from(0), Real::from(0)),

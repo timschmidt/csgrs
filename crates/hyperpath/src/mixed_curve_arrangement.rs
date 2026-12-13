@@ -1437,32 +1437,24 @@ fn boxes_touch_only_at_corner(
             && real_equal(&right.y_max, &point.y, policy)?))
 }
 
+/// Evaluate the restricted quadratic derivative at its start for the outgoing tangent.
 fn quadratic_start_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
-    fragment.curve.derivative(BezierParameter {
-        numerator: 0,
-        denominator: 1,
-    })
+    fragment.curve.derivative(BezierParameter::START)
 }
 
+/// Evaluate the restricted quadratic derivative at its end for the incoming tangent.
 fn quadratic_end_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
-    fragment.curve.derivative(BezierParameter {
-        numerator: 1,
-        denominator: 1,
-    })
+    fragment.curve.derivative(BezierParameter::END)
 }
 
+/// Evaluate the restricted cubic derivative at its start for the outgoing tangent.
 fn cubic_start_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
-    fragment.curve.derivative(BezierParameter {
-        numerator: 0,
-        denominator: 1,
-    })
+    fragment.curve.derivative(BezierParameter::START)
 }
 
+/// Evaluate the restricted cubic derivative at its end for the incoming tangent.
 fn cubic_end_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
-    fragment.curve.derivative(BezierParameter {
-        numerator: 1,
-        denominator: 1,
-    })
+    fragment.curve.derivative(BezierParameter::END)
 }
 
 fn homogeneous_endpoint_tangent(

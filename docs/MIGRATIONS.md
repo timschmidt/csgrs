@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath unit parameters and certified curve domains (2026-12-13)
+
+Construct a `BezierParameter` with `BezierParameter::new(numerator, denominator)`.
+Read the original integer pair with `numerator()` and `denominator()`. Replace
+field writes with construction of a new pair and handle `ZeroDenominator` or
+`OutOfRange`. The closed interval includes both endpoints. Before this change a
+field write or struct literal could bypass validation, leading to a panic on
+conversion or certified inverse-length replay outside the span.
+
+Under `APPROXIMATE_512`, PH construction, inverse-length target validation,
+PH smoothing tangent checks and rational quadratic weight validation now return
+`PredicateUnresolved` when the available evidence cannot certify the required
+sign. Handle this separately from proved degeneracy or a proved negative input.
+
 ## Unavailable spatial intersection pcurves (2026-12-13)
 
 A surface intersection can retain an exact spatial curve while one or both

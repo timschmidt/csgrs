@@ -1,13 +1,10 @@
 //! Exact certification for retained PH smoothing spans.
 //!
-//! PH smoothing is useful only if the proposed curve is accepted as topology
-//! and process evidence, not merely as a numeric curve fit. This module treats
-//! a smoothing span as a constructed candidate and
-//! replays exact endpoint and G1-branch constraints before callers may use its
-//! length in CAM or route-feed reports. The PH carrier itself follows Farouki
-//! and Sakkalis, "Pythagorean hodographs," *IBM Journal of Research and
-//! Development* 34.5 (1990): the curve derivative is the square of a complex
-//! polynomial hodograph, giving exact endpoint tangents and polynomial length.
+//! The caller proposes a quintic PH span between oriented endpoint tangents.
+//! Replay compares its integrated endpoints and unnormalized derivatives with
+//! those targets. Each derivative is the square of the retained complex
+//! generator, and endpoint orientation follows from collinearity and positive
+//! dot product once both tangent norms are known to be nonzero.
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::Real;
@@ -62,7 +59,11 @@ impl QuinticPhG1SmoothingReport {
 /// with the opposite tangent is a reversed join, not a valid G1 smoothing
 /// acceptance. Zero source or PH endpoint tangents reject before replay because
 /// they cannot prove an oriented G1 branch.
-/// Certify a quintic PH G1 smoothing candidate under an explicit predicate policy.
+///
+/// An undecided norm gives [`PhCurveError::PredicateUnresolved`] under either
+/// policy. After these guards, inspect the eight replay rows for endpoint or
+/// orientation violations and unresolved residuals. Interior regularity and
+/// collision clearance are outside this endpoint test.
 pub fn certify_quintic_ph_g1_smoothing(
     curve: &QuinticPythagoreanHodograph,
     start: Point2,
@@ -114,7 +115,7 @@ pub fn certify_quintic_ph_g1_smoothing(
 /// `outgoing.start` along `outgoing.start_tangent`. This keeps the smoothing
 /// candidate separate from route planning: a solver may propose the PH
 /// hodograph, but exact replay decides whether the candidate is admissible.
-/// Certify smoothing between two spans under an explicit predicate policy.
+/// Returns the same preflight errors and per-row evidence as the point-based replay.
 pub fn certify_quintic_ph_g1_smoothing_between(
     curve: &QuinticPythagoreanHodograph,
     incoming: &TangentSpan,
@@ -131,6 +132,7 @@ pub fn certify_quintic_ph_g1_smoothing_between(
     )
 }
 
+/// Bind the two candidate coordinates separately and compare each with its retained target.
 fn add_point_equality_rows(
     problem: &mut Problem,
     prefix: &str,
@@ -149,6 +151,7 @@ fn add_point_equality_rows(
     ));
 }
 
+/// Bind both vectors and test collinearity and nonnegative dot product after the nonzero checks.
 fn add_same_direction_rows(
     problem: &mut Problem,
     prefix: &str,
@@ -176,9 +179,10 @@ fn add_same_direction_rows(
     });
 }
 
+/// Require a certified positive squared norm before using a direction in the replay.
 fn require_nonzero_tangent(tangent: &Point2, policy: PredicatePolicy) -> Result<(), PhCurveError> {
     let norm = tangent.x.clone() * tangent.x.clone() + tangent.y.clone() * tangent.y.clone();
-    match classify_real_sign(&norm, policy).value() {
+    match classify_real_sign(&norm, policy.certified_only()).value() {
         Some(Sign::Zero) => Err(PhCurveError::DegenerateTangent),
         Some(Sign::Positive) => Ok(()),
         Some(Sign::Negative) | None => Err(PhCurveError::PredicateUnresolved),
