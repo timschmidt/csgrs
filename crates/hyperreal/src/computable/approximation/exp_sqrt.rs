@@ -57,13 +57,12 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return Zero::zero();
     }
 
-    let iterations_needed = -p / 2 + 2;
     //  Claim: each intermediate term is accurate
     //  to 2*2^calc_precision.
     //  Total rounding error in series computation is
     //  2*iterations_needed*2^calc_precision,
     //  exclusive of error in op.
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4; // for error in op, truncation.
+    let calc_precision = series_working_precision(p, 2, 4); // for error in op, truncation.
     let op_prec = p - 3;
 
     let op_appr = c.approx_signal(signal, op_prec);
@@ -73,7 +72,7 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Series truncation error < 1/16 ulp.
     // Final rounding error is <= 1/2 ulp.
     // Thus final error is < 1 ulp.
-    let scaled_1 = signed::ONE.deref() << -calc_precision;
+    let scaled_1 = signed::ONE.deref() << calc_precision.unsigned_abs();
 
     // The loop compares borrowed magnitudes. Calling `abs()` here allocates a
     // fresh BigInt every term and shows up in cold transcendental benches.
@@ -135,8 +134,7 @@ fn expm1(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
             .approx_signal(signal, p);
     }
 
-    let iterations_needed = -p / 2 + 2;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 2, 4);
     let op_prec = p - 3;
     let op_appr = c.approx_signal(signal, op_prec);
     let max_trunc_error = BigUint::one()

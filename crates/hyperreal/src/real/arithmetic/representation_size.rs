@@ -38,8 +38,9 @@ impl Real {
     /// form such as `sqrt(2)` or `sin(pi/16)` counts as one. Any other value
     /// counts the distinct nodes of its expression graph, visiting at most
     /// `node_limit` of them; [`RepresentationSize::complete`] reports whether
-    /// the limit stopped the traversal. The rational scale and every stored
-    /// rational parameter or leaf contribute to `max_rational_bits`.
+    /// the limit stopped the traversal. The rational scale contributes even
+    /// at limit zero. A partial walk includes payload widths from visited nodes
+    /// and depth only from subgraphs whose operands have all been visited.
     ///
     /// Named classes count as one even when node_limit is zero; that limit
     /// applies only to opaque graph traversal. Materialized named-certificate
@@ -120,6 +121,49 @@ mod representation_size_tests {
         assert!(!truncated.complete);
         assert_eq!(truncated.nodes, 5);
         assert!(truncated.depth <= size.depth);
+    }
+
+    /// The outer scale and a named parameter survive a zero graph budget. A chain
+    /// with a single leaf can use the entire prefix budget before finishing any depth.
+    #[test]
+    fn partial_depth_and_payloads_follow_the_visited_graph() {
+        let scaled = Real::new(Rational::fraction(127, 8).unwrap());
+        let rational = scaled.representation_size(0);
+        assert!(rational.complete);
+        assert_eq!(
+            (rational.nodes, rational.depth, rational.max_rational_bits),
+            (0, 0, 11)
+        );
+
+        let opaque = (scaled * Real::one().sin()).representation_size(0);
+        assert!(!opaque.complete);
+        assert_eq!(
+            (opaque.nodes, opaque.depth, opaque.max_rational_bits),
+            (0, 0, 11)
+        );
+
+        let named = Real::from(257).sqrt().unwrap().representation_size(0);
+        assert!(named.complete);
+        assert_eq!(
+            (named.nodes, named.depth, named.max_rational_bits),
+            (1, 1, 10)
+        );
+
+        let graph = Class::pi_power_computable(32768);
+        for limit in [0, 1, 15] {
+            let size = graph.representation_size(limit);
+            assert!(!size.complete);
+            assert_eq!(
+                (size.nodes, size.depth, size.max_rational_bits),
+                (limit, 0, 0)
+            );
+        }
+        let full = graph.representation_size(16);
+        assert!(full.complete);
+        assert_eq!(
+            (full.nodes, full.depth, full.max_rational_bits),
+            (16, 16, 0)
+        );
     }
 
     #[test]

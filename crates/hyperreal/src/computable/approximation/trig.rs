@@ -1,3 +1,10 @@
+/// Negative factorial ratio taking a sine or cosine term from order `n-2` to `n`.
+/// For an admitted index of at least two, both factors and their product fit in i64.
+fn trig_series_divisor(n: i32) -> i64 {
+    let order = i64::from(n);
+    -order * (order - 1)
+}
+
 /// Evaluate reduced-argument cosine by an even Taylor series, returning `2^p` units.
 ///
 /// The nominal local range is `abs(c) < 1`; this routine does not verify it.
@@ -8,15 +15,14 @@
 /// local range, not merely the global bound `abs(cos(c)) <= 1`.
 ///
 /// A stop returns one before the loop or a partial sum within it; the caller
-/// must reject interrupted publication. Precision, counters and the product
-/// `n*(n-1)` are unchecked signed arithmetic, with no total-work bound.
+/// must reject interrupted publication. The term divisor is exact for every
+/// representable index. Iteration and allocation have no total-work bound.
 fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Nominal local range: |c| < 1. This series performs no range reduction;
     // tangent scheduling may also supply |c| < 2, as documented above.
     if p >= 1 {
         return signed::ONE.deref().clone();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return signed::ONE.deref().clone();
@@ -27,7 +33,7 @@ fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     //  Total rounding error in series computation is
     //  2*iterations_needed*2^calc_precision,
     //  exclusive of error in op.
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4; // for error in op, truncation.
+    let calc_precision = series_working_precision(p, 4, 4); // for error in op, truncation.
     let op_prec = p - 2;
     let op_appr = c.approx_signal(signal, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -42,7 +48,7 @@ fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     let max_trunc_error = BigUint::one()
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
     let mut n = 0;
-    let mut current_term = signed::ONE.deref() << (-calc_precision);
+    let mut current_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut current_sum = current_term.clone();
 
     while current_term.magnitude() > &max_trunc_error {
@@ -53,7 +59,7 @@ fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 
         // t_n = -t_(n-2) * x^2 / (n * (n - 1)).
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -87,8 +93,8 @@ fn cos(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 ///
 /// Return `2^p` units. For nonnegative p the selected coarse integers are one
 /// and zero. A stop may return those placeholders or a partial sum; callers own
-/// publication. Precision and factorial-factor products are unchecked, and no
-/// work or memory budget is enforced here.
+/// publication. Each factorial divisor uses a widened product. The iteration
+/// count and memory use have no budget here.
 fn small_angle_quotient(
     signal: &Option<Signal>,
     c: &Computable,
@@ -111,8 +117,7 @@ fn small_angle_quotient(
         };
     }
 
-    let iterations_needed = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     let op_appr = c.approx_signal(signal, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -120,7 +125,7 @@ fn small_angle_quotient(
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
 
     let mut n = first_denominator;
-    let mut current_term = signed::ONE.deref() << (-calc_precision);
+    let mut current_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     if first_denominator == 2 {
         current_term >>= 1;
     }
@@ -132,7 +137,7 @@ fn small_angle_quotient(
         }
         n += 2;
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
         current_sum += &current_term;
     }
 
@@ -161,18 +166,17 @@ fn cosc_small(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// remains exact; its working sample is an integer, not a replacement model.
 /// The coarse return one requires this positive-cosine range. Range validation
 /// is not performed here. Return `2^p` units; stopped/partial output requires
-/// caller handling. Derived precisions and term-factor products are unchecked.
+/// caller handling. The term divisor uses widened arithmetic. Derived precisions must fit.
 fn cos_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     if p >= 1 {
         return signed::ONE.deref().clone();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return signed::ONE.deref().clone();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
+    let calc_precision = series_working_precision(p, 4, 5);
     let op_prec = p - 2;
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -180,7 +184,7 @@ fn cos_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     let max_trunc_error = BigUint::one()
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
     let mut n = 0;
-    let mut current_term = signed::ONE.deref() << (-calc_precision);
+    let mut current_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut current_sum = current_term.clone();
 
     while current_term.magnitude() > &max_trunc_error {
@@ -190,7 +194,7 @@ fn cos_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
         n += 2;
 
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -410,7 +414,7 @@ fn large_rational_quarter_pi_residual(
 /// as well as a small angle; this routine validates neither. Reuse the squared
 /// sample across separate odd/even series and return both results in `2^p` units.
 /// Coarse or entry-stop output is `(0,1)`; loop stops can leave partial sums.
-/// The caller handles aborts, unchecked precision/term factors and total work.
+/// The caller handles aborts, remaining precision limits and total work.
 fn sin_cos_scaled_argument(
     signal: &Option<Signal>,
     op_appr: BigInt,
@@ -420,13 +424,12 @@ fn sin_cos_scaled_argument(
     if p >= 1 {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
+    let calc_precision = series_working_precision(p, 4, 5);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
 
     let max_trunc_error = BigUint::one()
@@ -442,12 +445,12 @@ fn sin_cos_scaled_argument(
         }
         sin_n += 2;
         sin_term = scale(sin_term * &op_squared, op_prec);
-        sin_term /= -(sin_n * (sin_n - 1));
+        sin_term /= trig_series_divisor(sin_n);
         sin_sum += &sin_term;
     }
 
     let mut cos_n = 0;
-    let mut cos_term = signed::ONE.deref() << (-calc_precision);
+    let mut cos_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut cos_sum = cos_term.clone();
 
     while cos_term.magnitude() > &max_trunc_error {
@@ -456,7 +459,7 @@ fn sin_cos_scaled_argument(
         }
         cos_n += 2;
         cos_term = scale(cos_term * &op_squared, op_prec);
-        cos_term /= -(cos_n * (cos_n - 1));
+        cos_term /= trig_series_divisor(cos_n);
         cos_sum += &cos_term;
     }
 
@@ -603,7 +606,7 @@ fn tan_large_rational_quarter_pi(
 /// The caller must select a residual in the local small-angle range. This avoids
 /// a composite Computable argument while retaining the exact r/pi definition.
 /// Return `2^p` units; coarse/entry-stop output is one, and loop stops can return
-/// partial sums. Precision and term-factor arithmetic have no checked work bound.
+/// partial sums. Neither the precision nor the exact term divisor bounds total work.
 fn cos_large_rational_residual(
     signal: &Option<Signal>,
     r: &Rational,
@@ -615,13 +618,12 @@ fn cos_large_rational_residual(
     if p >= 1 {
         return signed::ONE.deref().clone();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return signed::ONE.deref().clone();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
+    let calc_precision = series_working_precision(p, 4, 5);
     let op_prec = p - 2;
     let op_appr = large_rational_half_pi_residual(signal, r, multiple, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -629,7 +631,7 @@ fn cos_large_rational_residual(
     let max_trunc_error = BigUint::one()
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
     let mut n = 0;
-    let mut current_term = signed::ONE.deref() << (-calc_precision);
+    let mut current_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut current_sum = current_term.clone();
 
     while current_term.magnitude() > &max_trunc_error {
@@ -638,7 +640,7 @@ fn cos_large_rational_residual(
         }
         n += 2;
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
         current_sum += &current_term;
     }
     scale(current_sum, calc_precision - p)
@@ -648,7 +650,7 @@ fn cos_large_rational_residual(
 /// Feed its guarded integer sample to the odd Taylor series without constructing
 /// a reduced expression graph. Return `2^p` units; coarse/entry-stop output is
 /// zero, and loop stops can return partial sums. Callers own residual admission,
-/// abort publication and the unchecked precision/term-factor resource obligations.
+/// abort publication and the remaining precision and resource limits.
 fn sin_large_rational_residual(
     signal: &Option<Signal>,
     r: &Rational,
@@ -660,13 +662,12 @@ fn sin_large_rational_residual(
     if p >= 1 {
         return Zero::zero();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return Zero::zero();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     let op_appr = large_rational_half_pi_residual(signal, r, multiple, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -683,7 +684,7 @@ fn sin_large_rational_residual(
         }
         n += 2;
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
         current_sum += &current_term;
     }
     scale(current_sum, calc_precision - p)
@@ -692,8 +693,8 @@ fn sin_large_rational_residual(
 /// Evaluate sine then cosine of one selected rational-minus-half-pi residual.
 /// Reuse its sample and square across the two series, returning both in `2^p`
 /// units. The caller supplies the small-residual guarantee. Coarse/entry-stop
-/// output is `(0,1)`; a loop stop is not a certified completed pair. Signed
-/// precision and term-factor arithmetic and total integer work are unbounded here.
+/// output is `(0,1)`. The caller checks for interruption before consuming either
+/// sum. Both recurrences use exact signed divisors for their represented indices.
 fn sin_cos_large_rational_residual(
     signal: &Option<Signal>,
     r: &Rational,
@@ -703,13 +704,12 @@ fn sin_cos_large_rational_residual(
     if p >= 1 {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     let op_appr = large_rational_half_pi_residual(signal, r, multiple, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -727,12 +727,12 @@ fn sin_cos_large_rational_residual(
         }
         sin_n += 2;
         sin_term = scale(sin_term * &op_squared, op_prec);
-        sin_term /= -(sin_n * (sin_n - 1));
+        sin_term /= trig_series_divisor(sin_n);
         sin_sum += &sin_term;
     }
 
     let mut cos_n = 0;
-    let mut cos_term = signed::ONE.deref() << (-calc_precision);
+    let mut cos_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut cos_sum = cos_term.clone();
 
     while cos_term.magnitude() > &max_trunc_error {
@@ -741,7 +741,7 @@ fn sin_cos_large_rational_residual(
         }
         cos_n += 2;
         cos_term = scale(cos_term * &op_squared, op_prec);
-        cos_term /= -(cos_n * (cos_n - 1));
+        cos_term /= trig_series_divisor(cos_n);
         cos_sum += &cos_term;
     }
 
@@ -794,13 +794,12 @@ fn cos_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
     if p >= 1 {
         return signed::ONE.deref().clone();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return signed::ONE.deref().clone();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     // Sample the pi/rational residual directly from cached pi. The residual
     // is generally irrational; the generic route would first build an Add tree.
@@ -811,7 +810,7 @@ fn cos_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
     let max_trunc_error = BigUint::one()
         << usize::try_from(p - 4 - calc_precision).expect("truncation shift is nonnegative");
     let mut n = 0;
-    let mut current_term = signed::ONE.deref() << (-calc_precision);
+    let mut current_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut current_sum = current_term.clone();
 
     while current_term.magnitude() > &max_trunc_error {
@@ -821,7 +820,7 @@ fn cos_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
         n += 2;
 
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -835,14 +834,13 @@ fn cos_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
 /// `p - 2`, accumulate odd terms and round once to the output scale. A coarse
 /// `p >= 1` zero is valid from the global sine bound, independently of local
 /// series applicability. Entry stops return zero and loop stops partial sums.
-/// The caller owns abort publication; precision/counter products are unchecked.
+/// The caller checks for interruption. The guarded grid must fit the precision type.
 fn sin(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Kernel precondition: |c| < 1. The caller keeps large arguments out of this
     // Taylor loop so huge sin/cos rows spend time in reduction, not series setup.
     if p >= 1 {
         return Zero::zero();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return Zero::zero();
@@ -853,7 +851,7 @@ fn sin(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     //  Total rounding error in series computation is
     //  2*iterations_needed*2^calc_precision,
     //  exclusive of error in op.
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4; // for error in op, truncation.
+    let calc_precision = series_working_precision(p, 4, 4); // for error in op, truncation.
     let op_prec = p - 2;
     let op_appr = c.approx_signal(signal, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -879,7 +877,7 @@ fn sin(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 
         // t_n = -t_(n-2) * x^2 / (n * (n - 1)).
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -898,13 +896,12 @@ fn sin_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     if p >= 1 {
         return Zero::zero();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return Zero::zero();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -922,7 +919,7 @@ fn sin_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
         n += 2;
 
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -951,19 +948,18 @@ fn sin_large_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> Bi
 /// Approximate `sin(pi/2 - r)` for caller-admitted exact `1 <= r < 3/2`.
 /// Sample the generally irrational difference directly before the odd series,
 /// returning `2^p` units. Coarse/entry-stop output is zero; loop stops can return
-/// partial sums. The interval is not rechecked, and signed precision/term-factor
+/// partial sums. The interval is not rechecked, and remaining signed precision
 /// arithmetic has no checked resource contract.
 fn sin_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     if p >= 1 {
         return Zero::zero();
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return Zero::zero();
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     // Sample the pi/rational residual directly from cached pi. The residual
     // is generally irrational; the generic route would first build an Add tree.
@@ -984,7 +980,7 @@ fn sin_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
         n += 2;
 
         current_term = scale(current_term * &op_squared, op_prec);
-        current_term /= -(n * (n - 1));
+        current_term /= trig_series_divisor(n);
 
         current_sum += &current_term;
     }
@@ -995,7 +991,7 @@ fn sin_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
 /// Require the medium rational range `1 <= r < 3/2`; reuse the residual sample
 /// and square across the two series. Return a pair in `2^p` units, or `(0,1)`
 /// for coarse/entry-stop requests. Loop stops leave partial pairs for the caller
-/// to reject. Precision/term-factor arithmetic and total work are unchecked.
+/// to reject. Additional precision arithmetic must fit. Total work is unbounded.
 fn sin_cos_half_pi_minus_rational(
     signal: &Option<Signal>,
     r: &Rational,
@@ -1007,13 +1003,12 @@ fn sin_cos_half_pi_minus_rational(
     if p >= 1 {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
-    let iterations_needed = -p / 2 + 4;
 
     if should_stop(signal) {
         return (Zero::zero(), signed::ONE.deref().clone());
     }
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
+    let calc_precision = series_working_precision(p, 4, 4);
     let op_prec = p - 2;
     let op_appr = half_pi_minus_rational(signal, r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
@@ -1031,12 +1026,12 @@ fn sin_cos_half_pi_minus_rational(
         }
         sin_n += 2;
         sin_term = scale(sin_term * &op_squared, op_prec);
-        sin_term /= -(sin_n * (sin_n - 1));
+        sin_term /= trig_series_divisor(sin_n);
         sin_sum += &sin_term;
     }
 
     let mut cos_n = 0;
-    let mut cos_term = signed::ONE.deref() << (-calc_precision);
+    let mut cos_term = signed::ONE.deref() << calc_precision.unsigned_abs();
     let mut cos_sum = cos_term.clone();
 
     while cos_term.magnitude() > &max_trunc_error {
@@ -1045,7 +1040,7 @@ fn sin_cos_half_pi_minus_rational(
         }
         cos_n += 2;
         cos_term = scale(cos_term * &op_squared, op_prec);
-        cos_term /= -(cos_n * (cos_n - 1));
+        cos_term /= trig_series_divisor(cos_n);
         cos_sum += &cos_term;
     }
 
@@ -1089,7 +1084,7 @@ fn cot_half_pi_minus_rational(signal: &Option<Signal>, r: &Rational, p: Precisio
 /// For nonpositive p, denominator refinement supplies extra component precision.
 /// The coarse `p >= 1` zero shortcut is not valid for every scheduled argument:
 /// a cold tan(3/2) request at p=1 demonstrates the existing error.
-/// Abort publication and unchecked precision/term-factor costs remain caller obligations.
+/// The caller handles interrupted publication and the cost of refinement.
 fn tan(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // The nominal reduced range is |c| < 1, but structural scheduling also
     // admits |c| < 2. The coarse-zero branch is not justified over that wider

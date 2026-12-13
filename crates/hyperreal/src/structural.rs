@@ -268,7 +268,8 @@ pub struct RepresentationSize {
     /// Distinct expression nodes. An exact rational has none; a recognized
     /// closed form such as `sqrt(2)` or `sin(pi/16)` is one node.
     pub nodes: usize,
-    /// Nodes on the longest path from the value to a leaf.
+    /// Nodes on the longest path from the value to a leaf for a complete walk.
+    /// A truncated walk reports the deepest completed subgraph, possibly zero.
     pub depth: usize,
     /// Maximum canonical numerator-plus-denominator bit length of counted rational payloads.
     /// Selected integer payloads count magnitude bits. Small tags, allocation overhead

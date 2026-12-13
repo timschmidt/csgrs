@@ -100,7 +100,7 @@ fn asinh_outside_series(
 ///
 /// The alternating odd series shares asin's coefficient magnitudes. It returns
 /// `2^p` units, or an entry-stop placeholder/loop partial sum for the caller to
-/// reject on abort. Precision and counter arithmetic is unchecked, and the
+/// reject on abort. The series and operand grids must fit the precision type. The
 /// iteration estimate and guard bits do not impose a total-work limit.
 fn asinh_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Dedicated tiny-argument asinh series. It avoids constructing the generic
@@ -110,14 +110,15 @@ fn asinh_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> Bi
     }
 
     let series_precision = p.min(0);
-    let iterations_needed: i32 = -series_precision / 2 + 4;
-    let calc_precision = series_precision - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(series_precision, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = c.approx_signal(signal, op_prec);
     // bits(|a|) <= -op_prec-1, including the sample's one-unit error,
     // proves |c| <= 1/2. An imported tag is not this range certificate.
     if op_appr.magnitude().bits()
-        > u64::try_from(-op_prec - 1).expect("asinh series scale is positive")
+        > u64::try_from(-i64::from(op_prec) - 1).expect("asinh series scale is positive")
     {
         if should_stop(signal) {
             return Zero::zero();
@@ -187,9 +188,10 @@ fn asinh_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
 
@@ -245,7 +247,7 @@ fn atanh_direct(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt
 ///
 /// Accumulate `c + c^3/3 + c^5/5 + ...` with guarded integer powers and divisions,
 /// then scale to `2^p` units. Loop stops leave partial output for the caller to
-/// reject. Precision/counter arithmetic is unchecked; iteration planning is
+/// reject. The series and operand grids are checked. Iteration planning is
 /// neither a total-work bound nor a cancellation-latency guarantee.
 fn atanh_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // Dedicated tiny-argument atanh series. Prove its domain before both the
@@ -260,14 +262,15 @@ fn atanh_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> Bi
         return atanh_direct(signal, c, p);
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = c.approx_signal(signal, op_prec);
     // The sample is already required by the series. bits(|a|) <= -op_prec-3
     // leaves one integer unit for its error and proves |c| <= 1/8.
     if op_appr.magnitude().bits()
-        > u64::try_from(-op_prec - 3).expect("tiny-series scale is positive")
+        > u64::try_from(-i64::from(op_prec) - 3).expect("tiny-series scale is positive")
     {
         if should_stop(signal) {
             return Zero::zero();
@@ -332,9 +335,10 @@ fn atanh_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
 

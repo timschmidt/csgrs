@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal series evaluation and extreme precision requests (2026-12-13)
+
+Recompute any stored sine or cosine samples produced by a Taylor recurrence
+that reached term order 46,342 or higher on a build with overflow checks
+disabled. The former signed 32-bit divisor could wrap and reverse the sign
+of a term. The shared trigonometric recurrences now form the divisor in
+64 bits. Exact source expressions retain their meaning.
+
+The low-level integer approximation API rejects an unrepresentable series
+working grid or tau-to-pi precision with a panic in optimized builds as
+well as debug builds. Requesting tau at `i32::MIN` requires a pi grid one
+bit finer. Previous optimized builds could publish a coarse sample in the
+finest tau cache slot. A failed request now leaves ordinary retries usable.
+
 ## Hyperpath rectangular stock and schedule decisions (2026-12-13)
 
 Closed rectangle construction accepts point and segment bounds. A proved

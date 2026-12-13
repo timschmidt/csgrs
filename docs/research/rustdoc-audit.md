@@ -56835,7 +56835,67 @@ HyperDRC and HyperCircuit layout library checks, workspace formatting and
 fuzz executable. All 115 integration review digests match. Of 3,204 tracked
 Rust files, 650 still lack an exact-path reference here.
 
+### Hyperreal series working precision, term divisors and size diagnostics (2026-12-13)
+
+At `9d46b4178`, checked P1–P6 against the exact integer grid, partial
+graph observations, and reuse of a failed precision request. The public
+numeric object is authoritative throughout refinement.
+
+| Reviewed source | Scope |
+| --- | --- |
+| `crates/hyperreal/src/computable/approximation.rs` | Kernel inclusion and test configurations, the 32 MPFR pi samples, and the preexisting-stop fixture. |
+| `crates/hyperreal/src/computable/approximation/dispatch.rs` | Raw recipe dispatch, operand order, named constant indices, cold tau evaluation and the private node constructor. |
+| `crates/hyperreal/src/computable/approximation/arithmetic_kernels.rs` | Reciprocal, sums, asymmetric products, weighted three-term sums, squares, rational truncation, binary scales and the series guard calculation. |
+| `crates/hyperreal/src/computable/approximation/exp_sqrt.rs` | Negative exp tail, small exp/expm1 accumulators, integer square-root seed, Newton refinement, degree-3–9 root enclosure and extreme-demand fallback. |
+| `crates/hyperreal/src/computable/approximation/logarithms.rs` | Generic and rational log1p range checks, odd-power series, and scaled ln(2) reconstruction. |
+| `crates/hyperreal/src/computable/approximation/inverse_hyperbolic.rs` | Direct and near-one acosh, signed asinh reductions, atanh log ratio, rational and sampled series admission, and cancellation boundaries. |
+| `crates/hyperreal/src/computable/approximation/precision_tests.rs` | Signed power boundaries, working-grid limits, failed-demand retry, widened Taylor divisors and fine rational grids. |
+| `crates/hyperreal/src/computable/node/scale.rs` | Floor shifts, nearest-integer shifts with ties toward positive infinity, and magnitude and allocation limits. |
+| `crates/hyperreal/src/computable/node/representation_size.rs` | Direct operands and counted payloads for each expression family, allocation-identity deduplication, postorder depth, and early termination. |
+| `crates/hyperreal/src/real/arithmetic/representation_size.rs` | Outer scale, named parameters, cached certificates, exact rational widths, opaque DAG traversal, and zero or exact-fit node budgets. |
+| `crates/hyperreal/src/real/approximation.rs` and `crates/hyperreal/src/real/facts.rs` | Private Rustdoc navigation to conversion, arithmetic and aggregate facts. Neither file defines a second evaluator. |
+| `crates/hyperreal/tests/precision_limits.rs` | Process-isolated coarse pi/tau requests and finest tau refusal followed by an ordinary retry with cold and warm pi caches. |
+
+The baseline used 30 guard bits for the signed magnitude 2²⁹−1, whose
+integer width is 29. Checked all 26 series planner call sites in the exp,
+log, trig and inverse kernels. The term estimate and its doubling now use
+wide integer arithmetic, and the final working grid must fit `Precision`.
+A separate optimized probe returned +2,147,432,674 for the trigonometric
+divisor at order 46,342. The exact signed product is −2,147,534,622.
+The regression compares both sides of that boundary and the maximum
+signed index to an independent 128-bit polynomial. It does not require
+running a series for 46,342 terms. The fine-grid fixture reproduced an
+overflow while sampling rational zero at minimum precision. The repaired
+path uses an unsigned shift magnitude and truncates signed rational
+samples toward zero.
+
+The optimized cold tau probe accepted an impossible pi precision. Its
+replacement checks refusal before cache publication and a successful
+retry in separate cold and warm processes. Representation-size fixtures
+also distinguish a fully visited graph from a bounded prefix whose
+completed depth is zero. The metric describes explicit operands and
+selected coefficient widths. Reproduced the separate destruction failure
+in a release consumer with a 2 MiB stack. The 80,000-term graph walk
+finished at depth 80,001 before destruction aborted. See
+[the Hyperreal work ledger](../../crates/hyperreal/FUTURE_WORK.md#dropping-a-deep-expression-graph-recurses).
+
+All 1,081 all-feature Hyperreal library tests, five affected integration
+targets and 43 doctests passed. Seven optimized precision unit tests and
+the optimized cold/warm tau regression passed. Hyperlimit passed 248 library
+tests, the performance atlas passed both scalar tests, and a 32-bit WASI
+consumer checked five elementary functions and a representation-size query.
+Private HTML built with default and all features. The all-feature private
+Rustdoc JSON contained documentation for all 46 emitted declarations owned
+by the eleven fully reviewed production modules. Compiler expansion confirmed
+all seven new test registrations. Affected all-target Clippy, workspace
+formatting and 19 audit-script tests passed. All 115 integration review
+digests match. Of 3,204 tracked Rust files, 638 still lack an exact-path
+reference here. A path reference alone does not establish review completeness.
+
 ## Next work
+
+Trace precision transport through the iterative evaluator's binary shifts
+and additions, and check raw reciprocal evaluation at the zero-domain boundary.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

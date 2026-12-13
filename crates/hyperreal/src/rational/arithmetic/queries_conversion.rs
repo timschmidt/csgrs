@@ -985,11 +985,17 @@ impl Rational {
     /// assert_eq!(seven_fifths.shifted_big_integer(3), eleven);
     /// ```
     pub fn shifted_big_integer(&self, shift: i32) -> BigInt {
-        let whole = if shift >= 0 {
-            (&self.numerator << shift as usize) / &self.denominator
-        } else {
-            &self.numerator / (&self.denominator << shift.unsigned_abs() as usize)
-        };
+        if shift >= 0 {
+            return self.left_shifted_big_integer(shift as u32);
+        }
+        let whole = &self.numerator / (&self.denominator << shift.unsigned_abs() as usize);
+        BigInt::from_biguint(self.sign, whole)
+    }
+
+    /// Truncate `self * 2^bits` toward zero. An unsigned count also represents
+    /// the fine grid at precision i32::MIN. Nonzero inputs can require a large temporary numerator.
+    pub(crate) fn left_shifted_big_integer(&self, bits: u32) -> BigInt {
+        let whole = (&self.numerator << bits as usize) / &self.denominator;
         BigInt::from_biguint(self.sign, whole)
     }
 

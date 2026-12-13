@@ -135,7 +135,8 @@ impl SharedConstant {
     /// Evaluate a shared constant's recipe; its process-wide cache is managed by the outer evaluator.
     ///
     /// The enum selects exact series or identities. Tau requests pi at `p - 1`;
-    /// that subtraction is unchecked. Calling the pi kernel here does not itself
+    /// an unrepresentable child grid panics before any sample can be published.
+    /// Calling the pi kernel here does not itself
     /// populate the separate pi slot. Cross-constant cache reuse happens before
     /// this routine in the outer cache lookup.
     ///
@@ -149,7 +150,11 @@ impl SharedConstant {
             Self::E => e(p),
             Self::Pi => pi(signal, p),
             Self::InvPi => inverse(signal, &Computable::pi(), p),
-            Self::Tau => pi(signal, p - 1),
+            Self::Tau => pi(
+                signal,
+                p.checked_sub(1)
+                    .expect("tau requires a finer pi grid than i32 can represent"),
+            ),
             Self::Ln2 => ln2(signal, p),
             Self::Ln3 => ln_constant(signal, Rational::new(3), p),
             Self::Ln5 => ln_constant(signal, Rational::new(5), p),

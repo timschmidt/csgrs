@@ -42,7 +42,7 @@ mod e_plan_tests;
 
 #[cfg(test)]
 #[path = "approximation/precision_tests.rs"]
-/// Checked sample-exponent boundary regressions, distinct from whole-kernel precision support.
+/// Boundary regressions for integer samples, working grids and high-index series divisors.
 mod precision_tests;
 
 #[cfg(test)]

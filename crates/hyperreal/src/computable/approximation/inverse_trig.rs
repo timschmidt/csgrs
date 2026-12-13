@@ -30,7 +30,6 @@ fn atan(signal: &Option<Signal>, i: &BigInt, p: Precision) -> BigInt {
             .approx_signal(signal, p);
     }
 
-    let iterations_needed: i32 = -p / 2 + 2; // conservative estimate > 0.
     // from Java implementation description:
 
     // Claim: each intermediate term is accurate
@@ -39,14 +38,14 @@ fn atan(signal: &Option<Signal>, i: &BigInt, p: Precision) -> BigInt {
     // 2*iterations_needed*base^calc_precision,
     // exclusive of error in op.
 
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 2;
+    let calc_precision = series_working_precision(p, 2, 2);
     // The denominator is exact. Guard precision accounts for integer division
     // in the retained powers and terms; the term threshold controls the tail.
     // The final scale operation rounds the accumulated integer once more.
 
     let max_trunc_error: BigUint = BigUint::one() << (p - 2 - calc_precision);
 
-    let scaled_1 = signed::ONE.deref() << (-calc_precision);
+    let scaled_1 = signed::ONE.deref() << calc_precision.unsigned_abs();
     let big_op_squared: BigInt = i * i;
     let inverse: BigInt = scaled_1 / i;
 
@@ -90,14 +89,15 @@ fn atan_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> Big
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = c.approx_signal(signal, op_prec);
     // A stored PrescaledAtan tag is not a range certificate. The working
     // sample has error at most one, so reserve that unit when proving |c| <= 1/2.
     if op_appr.magnitude().bits()
-        > u64::try_from(-op_prec - 1).expect("atan series scale is positive")
+        > u64::try_from(-i64::from(op_prec) - 1).expect("atan series scale is positive")
     {
         if should_stop(signal) {
             return Zero::zero();
@@ -166,9 +166,10 @@ fn atan_rational_small(signal: &Option<Signal>, r: &Rational, p: Precision) -> B
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
 
@@ -240,9 +241,10 @@ fn atan_sqrt_rational_small(
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let sqrt_extra = 8;
     let op_appr = shift(ratio(r, 2 * op_prec - sqrt_extra).sqrt(), -(sqrt_extra / 2));
     let op_squared = if sample_exact_square {
@@ -477,9 +479,10 @@ fn asin_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt 
         return if sign == Sign::Minus { -result } else { result };
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = ratio(r, op_prec);
     let op_squared = scale(&op_appr * &op_appr, op_prec);
 
@@ -527,15 +530,16 @@ fn asin_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> Big
         return Zero::zero();
     }
 
-    let iterations_needed: i32 = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 5;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 5);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = c.approx_signal(signal, op_prec);
     // Reuse the series' own operand sample as its domain proof. With
     // k = -op_prec-3, bits(|a|) <= k implies |a| <= 2^k-1; including the
     // one-unit sample error gives |c| <= 1/8. No preliminary sample is needed.
     if op_appr.magnitude().bits()
-        > u64::try_from(-op_prec - 3).expect("tiny-series scale is positive")
+        > u64::try_from(-i64::from(op_prec) - 3).expect("tiny-series scale is positive")
     {
         if should_stop(signal) {
             return Zero::zero();

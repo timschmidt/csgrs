@@ -321,7 +321,7 @@ fn square(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// These stages satisfy the approximation role rather than promising a single
 /// correctly rounded division of the original rational.
 ///
-/// Negating `i32::MIN` is unsupported by the current precision arithmetic.
+/// Fine-grid shifts use the unsigned precision magnitude, including at `i32::MIN`.
 /// Shifts and division have no cancellation signal or local allocation budget.
 fn ratio(r: &Rational, p: Precision) -> BigInt {
     // Exact rationals approximate by shifting the numerator/denominator ratio
@@ -329,7 +329,7 @@ fn ratio(r: &Rational, p: Precision) -> BigInt {
     if p >= 0 {
         scale(r.shifted_big_integer(0), -p)
     } else {
-        r.shifted_big_integer(-p)
+        r.left_shifted_big_integer(p.unsigned_abs())
     }
 }
 
@@ -344,20 +344,17 @@ fn offset(signal: &Option<Signal>, c: &Computable, n: i32, p: Precision) -> BigI
     c.approx_signal(signal, p - n)
 }
 
-/// Estimate the guard-bit count `ceil(log2(abs(n) + 1))` for series accumulation.
-///
-/// This uses binary64 logarithms only to plan guard precision; it does not
-/// replace an authoritative scalar value with a float. It is not an exact
-/// integer logarithm: rounding can add a guard bit, for example at `2^29 - 1`
-/// on the audited host. The formula alone supplies no all-platform certification
-/// of the floating-point bound.
-///
-/// Require `abs(n) + 1` to fit `i32`. Both `i32::MIN` and either sign of
-/// `i32::MAX` violate that requirement; checked arithmetic builds panic.
-fn bound_log2(n: i32) -> i32 {
-    let abs_n = n.abs();
-    let ln2 = 2.0_f64.ln();
-    let n_plus_1: f64 = (abs_n + 1).into();
-    let ans: f64 = (n_plus_1.ln() / ln2).ceil();
-    ans as i32
+/// Least nonnegative exponent k for which `2^k > |n|`, including zero and signed endpoints.
+fn bound_log2(n: i64) -> i32 {
+    (u64::BITS - n.unsigned_abs().leading_zeros()) as i32
+}
+
+/// Choose a working grid for a series with an estimated `trunc(-p/2) + extra_terms` terms.
+/// The accumulated rounding allowance uses twice that count and the kernel's additional
+/// guard bits. Widen before negation and doubling. An unrepresentable grid panics
+/// before it can wrap into a coarser precision in an optimized build.
+fn series_working_precision(p: Precision, extra_terms: i32, guard_bits: i32) -> Precision {
+    let terms = -i64::from(p) / 2 + i64::from(extra_terms);
+    let working = i64::from(p) - i64::from(bound_log2(2 * terms)) - i64::from(guard_bits);
+    Precision::try_from(working).expect("series working precision outside i32")
 }

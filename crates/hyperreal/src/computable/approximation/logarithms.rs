@@ -13,7 +13,7 @@
 /// Early cancellation returns zero; loop cancellation returns a partial scaled
 /// sum, not a certified result or typed outcome. Publication/cancellation handling
 /// belongs to the enclosing approximation machinery. Precision arithmetic is
-/// unchecked (including negation at i32::MIN), and neither precision nor the
+/// checked for the working and operand grids. Neither precision nor the
 /// term threshold bounds all nested work or memory.
 fn ln(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // This computes ln(1+x). ln_1p and stored expressions can reach it without
@@ -23,14 +23,15 @@ fn ln(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     }
 
     let series_precision = p.min(-1);
-    let iterations_needed = -series_precision / 2 + 4;
-    let calc_precision = series_precision - bound_log2(2 * iterations_needed) - 4;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(series_precision, 4, 4);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = c.approx_signal(signal, op_prec);
     // Reuse the series sample: bits(|a|) <= -op_prec-1 leaves one integer
     // unit for its error and proves |x| <= 1/2. No separate probe is needed.
     if op_appr.magnitude().bits()
-        > u64::try_from(-op_prec - 1).expect("ln1p series scale is positive")
+        > u64::try_from(-i64::from(op_prec) - 1).expect("ln1p series scale is positive")
     {
         if should_stop(signal) {
             return Zero::zero();
@@ -53,10 +54,10 @@ fn ln(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         return Zero::zero();
     }
     let scaled_x = scale(op_appr, op_prec - calc_precision);
-    let scaled_one = signed::ONE.deref() << -calc_precision;
+    let scaled_one = signed::ONE.deref() << calc_precision.unsigned_abs();
     let denominator = (&scaled_one << 1) + &scaled_x;
 
-    let numerator = &scaled_x << -calc_precision;
+    let numerator = &scaled_x << calc_precision.unsigned_abs();
     let y: BigInt = if numerator.sign() == Sign::Minus {
         let rounded: BigInt = ((-&numerator) + (&denominator >> 1)) / &denominator;
         -rounded
@@ -100,7 +101,7 @@ fn ln(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// all setup: a small residual can perform rational scaling before the first
 /// poll. A stopped call can return zero or a partial sum with no success receipt.
 /// The caller owns domain admission and result publication. Precision arithmetic
-/// can overflow, including -p at i32::MIN; there is no total-work bound.
+/// rejects unrepresentable working and operand grids. There is no total-work bound.
 fn ln_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
     // Stored rational residuals need the same range proof as generic ln1p.
     // Only zero or a proved |r| < 1/2 admits the series and its coarse-zero
@@ -121,15 +122,16 @@ fn ln_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
         return Zero::zero();
     }
 
-    let iterations_needed = -p / 2 + 4;
-    let calc_precision = p - bound_log2(2 * iterations_needed) - 4;
-    let op_prec = calc_precision - 3;
+    let calc_precision = series_working_precision(p, 4, 4);
+    let op_prec = calc_precision
+        .checked_sub(3)
+        .expect("series operand precision outside i32");
     let op_appr = ratio(r, op_prec);
     let scaled_x = scale(op_appr, op_prec - calc_precision);
-    let scaled_one = signed::ONE.deref() << -calc_precision;
+    let scaled_one = signed::ONE.deref() << calc_precision.unsigned_abs();
     let denominator = (&scaled_one << 1) + &scaled_x;
 
-    let numerator = &scaled_x << -calc_precision;
+    let numerator = &scaled_x << calc_precision.unsigned_abs();
     let y: BigInt = if numerator.sign() == Sign::Minus {
         let rounded: BigInt = ((-&numerator) + (&denominator >> 1)) / &denominator;
         -rounded

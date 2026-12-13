@@ -139,7 +139,11 @@ Hypermesh's own predicates saves 2-3 points and is not worth its API.
 `Arc<Node>` drops its operands recursively. Building
 `pi + sqrt(1) + … + sqrt(n)` works for any `n`, and so does
 `Real::representation_size`. Dropping the value aborts the process with a
-stack overflow at n = 20,000 on a 2 MiB test thread; n = 5,000 succeeds.
+stack overflow at n = 20,000 on the originally measured 2 MiB test thread;
+n = 5,000 succeeded there. In a release consumer at `9d46b4178` on
+2026-12-13, the same stack size handled 4,000 and 20,000 terms. At 80,000
+terms the graph walk completed with 284,373 nodes at depth 80,001, then
+destruction aborted the child process. The threshold depends on the build.
 That violates P6. Repeated Booleans deepen derived coordinates by about ten
 nodes per step, so the abort is far off in today's chains.
 
