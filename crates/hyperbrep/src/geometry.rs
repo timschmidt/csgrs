@@ -7503,7 +7503,9 @@ fn remap_unit_tensor_pcurve(
     })
 }
 
-fn linear_tensor_u_direction(
+/// Return a common nonzero translation between two equally weighted columns.
+/// A decided shape or ruling mismatch declines the specialization.
+pub(crate) fn linear_tensor_u_direction(
     control_points: &[Vec<Point3>],
     weights: &[Vec<Real>],
 ) -> GeometryResult<Option<Vector3>> {

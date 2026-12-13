@@ -267,6 +267,23 @@ pub(super) fn certify_projection(
     }
 }
 
+/// Intersect two UV branches for a consumer that needs isolated contacts.
+/// A partial span-pair report retains its decision reason. An overlap or a
+/// positive-dimensional parameter component needs a different result carrier.
+pub(super) fn isolated_crossings(
+    first: &Curve2,
+    second: &Curve2,
+) -> GeometryResult<hypercurve::CurveIntersectionResult2> {
+    let report = first.intersect_curve(second)?;
+    if let Some(error) = GeometryError::from_intersection_blockers(&report) {
+        return Err(error);
+    }
+    if !report.overlaps().is_empty() || !report.parameter_components().is_empty() {
+        return Err(GeometryError::UnsupportedIntersection);
+    }
+    Ok(report)
+}
+
 /// The complete real zero set of a bivariate polynomial on the unit square:
 /// selected branches and isolated points in the original UV chart.
 pub(super) struct UnitSquareZeros {
@@ -433,23 +450,7 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
         for second in first + 1..zeros.len() {
             for (a, curve_a) in zeros[first].curves.iter().enumerate() {
                 for (b, curve_b) in zeros[second].curves.iter().enumerate() {
-                    let crossing = curve_a.intersect_curve(curve_b)?;
-                    let mut reasons = crossing
-                        .blockers()
-                        .iter()
-                        .map(|pair| pair.kind().uncertainty_reason());
-                    if let Some(reason) = reasons
-                        .clone()
-                        .find(|reason| reason.is_resource_failure())
-                        .or_else(|| reasons.next())
-                    {
-                        return Err(GeometryError::PlanarClassificationUnresolved(reason));
-                    }
-                    if !crossing.overlaps().is_empty()
-                        || !crossing.parameter_components().is_empty()
-                    {
-                        return Err(GeometryError::UnsupportedIntersection);
-                    }
+                    let crossing = isolated_crossings(curve_a, curve_b)?;
                     for contact in crossing.contacts() {
                         cuts[first][a].push(Parameter::from_curve(&contact.first().parameter()?)?);
                         cuts[second][b]
@@ -585,6 +586,44 @@ mod axis_factor_tests {
         assert_eq!(
             certify_injective_tensor(coordinates, &poly(vec![vec![1.into()]])),
             Ok(())
+        );
+    }
+
+    /// A rational constant with a vanishing denominator cannot contribute an
+    /// isolated preimage. Preserve its pair blocker. Restricting away from the
+    /// pole gives a complete point-image component, still outside this consumer.
+    #[test]
+    fn isolated_tensor_crossings_distinguish_blockers_from_components() {
+        let curve = Curve2::from(
+            hypercurve::RationalBezier2::from_homogeneous_controls(
+                [-1, 0, 1]
+                    .map(|w| hypercurve::HomogeneousControl2::new(0.into(), 0.into(), w.into()))
+                    .to_vec(),
+            )
+            .unwrap(),
+        );
+        let line = Curve2::from(
+            hypercurve::LineSeg2::try_new(
+                CurvePoint2::from_values(-1, 0),
+                CurvePoint2::from_values(1, 0),
+            )
+            .unwrap(),
+        );
+        let report = curve.intersect_curve(&line).unwrap();
+        let [blocker] = report.blockers() else {
+            panic!("one unresolved pair")
+        };
+        assert_eq!(
+            isolated_crossings(&curve, &line).unwrap_err(),
+            GeometryError::PlanarClassificationUnresolved(blocker.kind().uncertainty_reason())
+        );
+        let trim = curve.subcurve(Real::zero().into(), q(1, 4).into()).unwrap();
+        let finite = trim.intersect_curve(&line).unwrap();
+        assert!(finite.is_complete());
+        assert_eq!(finite.parameter_components().len(), 1);
+        assert_eq!(
+            isolated_crossings(&trim, &line).unwrap_err(),
+            GeometryError::UnsupportedIntersection
         );
     }
 

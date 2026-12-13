@@ -11,14 +11,17 @@
 
 use super::curve_plane::assemble;
 use super::*;
-use hypercurve::{CurveIntersectionPairBlockerKind2, CurvePointLocations2};
+use hypercurve::CurvePointLocations2;
 use hypersolve::bivariate_arithmetic::{
     bivariate_add, bivariate_multiply, bivariate_parameter_derivative, bivariate_scale,
     bivariate_subtract,
 };
 use hypersolve::{BivariatePolynomial, CurveResultantParameter};
 
-/// Complete exact contacts of a finite line with a rational Bézier tensor.
+/// Isolate point contacts in the finite line domain. A zero pullback or a
+/// shared UV component can indicate an entire contact range and declines
+/// this point solver. A nonzero pullback Jacobian gives a simple contact
+/// and a vanishing one is reported as repeated. Work refusals propagate.
 pub(super) fn intersect_line_tensor(
     curve: &Curve3,
     start: &Point3,
@@ -38,9 +41,8 @@ pub(super) fn intersect_line_tensor(
         })
     };
     // Any two independent planes through the line define the same contact
-    // set. Oblique auxiliary directions avoid pullbacks that are lines of
-    // constant v, which the current polynomial topology reports as vertical
-    // components; only such topology blockers move on to the next pair.
+    // set. Try oblique directions first. A topology limitation can decline a
+    // chart, while an exhausted shared budget applies to every auxiliary.
     let auxiliaries = [
         Vector3::new([1.into(), 2.into(), 3.into()]),
         Vector3::new([3.into(), 1.into(), 2.into()]),
@@ -63,7 +65,12 @@ pub(super) fn intersect_line_tensor(
             // contain whole ranges, which this route does not yet assemble.
             return Err(GeometryError::UnsupportedIntersection);
         }
-        match (decompose(&g1), decompose(&g2)) {
+        let first_set = match implicit_tensor::unit_square_zeros(&g1) {
+            Err(error) if error.is_resource_failure() => return Err(error),
+            result => result,
+        };
+        match (first_set, implicit_tensor::unit_square_zeros(&g2)) {
+            (_, Err(error)) if error.is_resource_failure() => return Err(error),
             (Ok(first_set), Ok(second_set)) => {
                 decomposed = Some((g1, g2, first_set, second_set));
                 break;
@@ -125,24 +132,7 @@ pub(super) fn intersect_line_tensor(
     };
     for branch in &first_set.curves {
         for other in &second_set.curves {
-            let intersection = branch.intersect_curve(other)?;
-            if let Some(blocker) = intersection.blockers().first() {
-                return Err(match blocker.kind() {
-                    CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
-                        GeometryError::PlanarClassificationUnresolved(*reason)
-                    }
-                    CurveIntersectionPairBlockerKind2::IncompleteReplay
-                    | CurveIntersectionPairBlockerKind2::SharedComponent => {
-                        GeometryError::UnsupportedIntersection
-                    }
-                });
-            }
-            if !intersection.overlaps().is_empty()
-                || !intersection.parameter_components().is_empty()
-            {
-                // A shared UV component maps into the line: a coincident range.
-                return Err(GeometryError::UnsupportedIntersection);
-            }
+            let intersection = implicit_tensor::isolated_crossings(branch, other)?;
             for contact in intersection.contacts() {
                 push(contact.point())?;
             }
@@ -170,10 +160,7 @@ pub(super) fn intersect_line_tensor(
     assemble(curve, points, Vec::new())
 }
 
-fn decompose(equation: &BivariatePolynomial) -> GeometryResult<implicit_tensor::UnitSquareZeros> {
-    implicit_tensor::unit_square_zeros(equation)
-}
-
+/// Decide exact vanishing before accepting a frame normal or polynomial coefficient.
 fn is_zero(value: &Real) -> GeometryResult<bool> {
     Ok(decided_order(compare_reals(
         value,
@@ -182,6 +169,7 @@ fn is_zero(value: &Real) -> GeometryResult<bool> {
     ))? == Ordering::Equal)
 }
 
+/// Test every stored coefficient under strict predicates, stopping at the first nonzero.
 fn is_zero_polynomial(polynomial: &BivariatePolynomial) -> GeometryResult<bool> {
     for coefficient in polynomial.coefficients.iter().flatten() {
         if !is_zero(coefficient)? {

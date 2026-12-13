@@ -235,14 +235,7 @@ impl Surface {
         }
         for curve in &first_zeros.curves {
             for other in &second_zeros.curves {
-                let crossing = curve.intersect_curve(other)?;
-                if !crossing.blockers().is_empty()
-                    || !crossing.overlaps().is_empty()
-                    || !crossing.parameter_components().is_empty()
-                {
-                    // An injective projection has isolated preimages only.
-                    return Err(GeometryError::UnsupportedIntersection);
-                }
+                let crossing = implicit_tensor::isolated_crossings(curve, other)?;
                 preimages.extend(
                     crossing
                         .contacts()

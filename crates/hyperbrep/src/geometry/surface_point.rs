@@ -101,7 +101,10 @@ impl Surface {
     /// Test each constrained axis through an affine form of the same UV selection.
     /// Closed ranges include their endpoints and lower bounds include equality.
     /// A proved exclusion is a domain error. An undecided comparison propagates.
-    fn validate_selected_uv(&self, parameter: &hypercurve::CurvePoint2) -> GeometryResult<()> {
+    pub(super) fn validate_selected_uv(
+        &self,
+        parameter: &hypercurve::CurvePoint2,
+    ) -> GeometryResult<()> {
         for (domain, axis) in [(&self.data.domain.u, 0), (&self.data.domain.v, 1)] {
             if matches!(
                 domain,

@@ -5,6 +5,10 @@ use hypercurve::RationalMap2;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
 
+/// Section a positive-weight patch by an unbounded plane. Strict one-sided
+/// control heights prove emptiness. Otherwise isolate the full pullback zero
+/// set and certify a chart before publishing spatial points and curves.
+/// A curve can retain its tensor chart when its plane pcurve is unavailable.
 pub(super) fn intersect(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -73,19 +77,15 @@ pub(super) fn intersect(
     if set.curves.is_empty() && set.points.is_empty() {
         return Ok(SurfaceSurfaceIntersection::None);
     }
-    let rectangle = hypercurve::Aabb2::from_points(&[
+    let rectangle = resolve_planar_classification(hypercurve::Aabb2::from_points(&[
         CurvePoint2::new(Real::zero(), Real::zero()),
         CurvePoint2::new(Real::one(), Real::one()),
-    ]);
-    let rectangle = match rectangle {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(_) => return Err(GeometryError::UnsupportedIntersection),
-    };
+    ]))?;
     // UV topology alone does not rule out distinct parameter points with the
     // same spatial image. An injective plane projection certifies the whole
     // rectangle and gives planar images; otherwise an injective
     // coordinate-plane projection still certifies the tensor itself.
-    let plane_injective = map.certify_injective_on(&rectangle).is_ok();
+    let plane_injective = implicit_tensor::certify_projection(&map, &rectangle)?;
     if !plane_injective {
         let [x, y, z, weight] = surface_point::tensor_coefficients(surface);
         super::implicit_tensor::certify_injective_tensor([&x, &y, &z], &weight)?;
@@ -227,6 +227,9 @@ pub(super) fn intersect(
     })
 }
 
+/// Return the homogeneous plane-incidence polynomial and the tensor-to-plane
+/// projection with its original shared denominator. Lifting the projection is
+/// an identity on the selected zero set. A failed plane-frame solve propagates.
 pub(super) fn pullback(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -308,7 +311,11 @@ impl Surface {
         actual.parameterization_equals(&expected)
     }
 
-    /// Checks the entire retained polynomial branch, not a finite set of samples.
+    /// Verify that a planar spatial curve and its tensor pcurve agree over the
+    /// whole selected branch with the supplied affine parameter correspondence.
+    /// Native graph charts also prove containment in the closed unit square.
+    /// A point outside that chart returns a domain error. Unsupported maps
+    /// and unequal parameterizations can decline this certificate.
     pub(crate) fn certifies_polynomial_section_image(
         &self,
         curve: &Curve3,
@@ -372,7 +379,62 @@ impl Surface {
             source_scale: inverse.clone(),
             source_offset: -offset * inverse,
         };
-        image.parameterization_equals(&expected)
+        if !image.parameterization_equals(&expected)? {
+            return Ok(false);
+        }
+        // The only admitted transformed chart here is the whole-square axis
+        // exchange checked above. In the native chart the authored topology
+        // rectangle can extend outside the tensor even when both ends fit.
+        if branch.image_transform().is_some() {
+            return Ok(true);
+        }
+        self.validate_native_tensor_branch(pcurve, branch)?;
+        Ok(true)
+    }
+
+    /// Check an unmapped graph whose native parameter is its first UV coordinate.
+    /// A containing topology rectangle proves admission immediately. Otherwise
+    /// isolate the projection events of the graph equation on the unit square.
+    /// Between those events the selected branch cannot cross a horizontal bound.
+    /// Its endpoints check any partially traversed slabs and bound its first
+    /// coordinate. Check one certified interior fiber of every full slab.
+    fn validate_native_tensor_branch(
+        &self,
+        pcurve: &Curve2,
+        branch: &hypercurve::PolynomialCurveBranch2,
+    ) -> GeometryResult<()> {
+        use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
+        let topology = branch.topology();
+        let domain = topology.domain();
+        let fits_axis =
+            |axis: &SurfaceParameterDomain, interval: &[Real; 2]| -> GeometryResult<bool> {
+                Ok(surface_axis_contains(axis, &interval[0])?
+                    && surface_axis_contains(axis, &interval[1])?)
+            };
+        if fits_axis(&self.data.domain.u, &domain.first)?
+            && fits_axis(&self.data.domain.v, &domain.second)?
+        {
+            return Ok(());
+        }
+        self.validate_selected_uv(&pcurve.start())?;
+        self.validate_selected_uv(&pcurve.end())?;
+        let unit = BivariateCurveDomain {
+            first: [Real::zero(), Real::one()],
+            second: [Real::zero(), Real::one()],
+        };
+        let partition =
+            decompose_bivariate_curve(topology.graph_equation(), &unit, topology.config())
+                .map_err(GeometryError::PolynomialTopology)?;
+        let range = pcurve.parameter_domain();
+        for slab in partition.slabs() {
+            let sample = slab.sample().clone().into();
+            if range.start().compare(&sample)? == Ordering::Less
+                && range.end().compare(&sample)? == Ordering::Greater
+            {
+                self.validate_selected_uv(&pcurve.point_at(&sample)?)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -392,11 +454,135 @@ impl SurfaceIntersectionCurve {
 }
 
 #[cfg(test)]
+/// Whole-arc domain checks for native and transformed section charts.
 mod chart_domain_tests {
     use super::*;
     use hypercurve::PolynomialCurveSet2;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+    /// A selected branch in a taller topology box can leave the unit patch in
+    /// its interior. A contained branch from the same box must still certify.
+    #[test]
+    fn native_polynomial_section_checks_the_whole_selected_branch() {
+        let surface = Surface::rational_bezier(
+            [0, 1]
+                .map(|y| {
+                    [0, 1]
+                        .map(|x| Point3::new(x.into(), y.into(), 0.into()))
+                        .to_vec()
+                })
+                .to_vec(),
+            vec![vec![Real::one(); 2]; 2],
+        )
+        .unwrap();
+        let SurfaceGeometry::RationalBezier(patch) = &surface.data.geometry else {
+            unreachable!()
+        };
+        let plane = PlaneSurface {
+            origin: Point3::origin(),
+            u: Vector3::x(),
+            v: Vector3::y(),
+        };
+        let (_, map) = pullback(&plane, patch).unwrap();
+        let spatial_image = |uv: &Curve2| {
+            Curve3::from_planar_image(PlanarCurve3 {
+                source: uv.rational_image(&map).unwrap(),
+                origin: plane.origin.clone(),
+                u: plane.u.clone(),
+                v: plane.v.clone(),
+                source_scale: Real::one(),
+                source_offset: Real::zero(),
+            })
+            .unwrap()
+        };
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let quarter = (Real::one() / Real::from(4)).unwrap();
+        // The quadratics k u(1-u) peak at u=1/2. The quartic 12u(1-u)^3
+        // exceeds one at u=1/4 even though its midpoint height is only 3/4.
+        for (coefficients, inside, maximum_at) in [
+            (vec![4, -4], true, &half),
+            (vec![8, -8], false, &half),
+            (vec![12, -36, 36, -12], false, &quarter),
+        ] {
+            let mut rows = vec![vec![Real::zero(), Real::one()]];
+            rows.extend(coefficients.iter().map(|k: &i32| vec![Real::from(-k)]));
+            let topology = decompose_bivariate_curve(
+                &BivariatePolynomial::new(rows),
+                &BivariateCurveDomain {
+                    first: [0.into(), 1.into()],
+                    second: [(-1).into(), 3.into()],
+                },
+                Default::default(),
+            )
+            .unwrap();
+            let set = PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
+            let [uv] = set.curves() else {
+                panic!("one graph")
+            };
+            for endpoint in [uv.start(), uv.end()] {
+                surface.point_at(&endpoint).unwrap();
+            }
+            let maximum = uv.point_at(&maximum_at.clone().into()).unwrap();
+            if inside {
+                surface.point_at(&maximum).unwrap();
+            } else {
+                assert!(matches!(
+                    surface.point_at(&maximum),
+                    Err(GeometryError::SurfaceParameterOutsideDomain)
+                ));
+            }
+            // Exercise the modeling entry point, including the pcurve's
+            // correspondence with the edge in the plane and the tensor chart.
+            let spatial = spatial_image(uv);
+            let domain = spatial.domain().clone();
+            let mut builder = crate::ModelBuilder::new();
+            let a = builder
+                .vertex(spatial.point_at(domain.start()).unwrap())
+                .unwrap();
+            let b = builder
+                .vertex(spatial.point_at(domain.end()).unwrap())
+                .unwrap();
+            let source = builder.curve(spatial).unwrap();
+            let edge = builder.edge(&a, &b, &source, domain).unwrap();
+            let tensor = builder.surface(surface.clone()).unwrap();
+            let flat = builder.pcurve(Pcurve::new(uv.clone())).unwrap();
+            let result = builder.validate_edge_image(
+                &edge,
+                crate::Direction::Forward,
+                &flat,
+                crate::ParameterCorrespondence::identity(),
+                &tensor,
+            );
+            if inside {
+                result.unwrap();
+            } else {
+                assert_eq!(
+                    result,
+                    Err(crate::BuildError::Geometry(
+                        GeometryError::SurfaceParameterOutsideDomain
+                    ))
+                );
+            }
+            // On the final 1/16 of the parameter interval all three graphs
+            // lie in the patch, including when their traversal is reversed.
+            let lower = (Real::from(15) / Real::from(16)).unwrap();
+            let trim = uv.subcurve(lower.into(), Real::one().into()).unwrap();
+            for path in [trim.clone(), trim.reversed().unwrap()] {
+                assert!(
+                    surface
+                        .certifies_polynomial_section_image(
+                            &spatial_image(&path),
+                            &path,
+                            &Real::one(),
+                            &Real::zero()
+                        )
+                        .unwrap()
+                );
+            }
+        }
+    }
+
+    /// Translation moves the interior beyond the patch while both ends stay admissible.
     #[test]
     fn mapped_polynomial_section_cannot_skip_surface_domain() {
         let surface = Surface::rational_bezier(
@@ -498,9 +684,13 @@ pub(super) fn iso_line(uv: &Curve2) -> GeometryResult<Option<(SurfaceIsoAxis, Re
 /// Exact law for an iso-line: the varying tensor coordinate is
 /// `offset + scale * source_parameter` and the other is `constant`.
 pub(super) struct IsoLineChart {
+    /// Tensor parameter that varies along the source chart.
     pub(super) axis: SurfaceIsoAxis,
+    /// Fixed value of the other tensor coordinate.
     pub(super) constant: Real,
+    /// Signed factor mapping the source parameter to the varying coordinate.
     pub(super) scale: Real,
+    /// Translation applied after the source parameter is scaled.
     pub(super) offset: Real,
 }
 
@@ -621,9 +811,11 @@ pub(super) fn iso_line_with_range(
 }
 
 #[cfg(test)]
+/// Replay of a tensor/plane image with a mapped and trimmed source branch.
 mod replay_proof_tests {
     use super::*;
 
+    /// Build an exact bivariate polynomial from ascending rows of integer coefficients.
     fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
         BivariatePolynomial::new(
             rows.iter()
@@ -632,6 +824,7 @@ mod replay_proof_tests {
         )
     }
 
+    /// Reject a displaced plane, a changed chart and an image that agrees only at the endpoints.
     #[test]
     fn tensor_plane_agreement_checks_mapped_branches_and_complete_images() {
         use hypersolve::bivariate_topology::{

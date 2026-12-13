@@ -239,10 +239,13 @@ fn top_above_base_on_profile(
         let mut on_boundary = false;
         let mut touches = false;
         for boundary in boundary_curves.iter().copied() {
-            let Ok(relation) = trace.intersect_curve(boundary) else {
+            let Some(relation) = profile_evidence(trace.intersect_curve(boundary))? else {
                 return Ok(false);
             };
-            if !relation.is_complete() {
+            if let Some(error) = GeometryError::from_intersection_blockers(&relation) {
+                if error.is_resource_failure() {
+                    return Err(error.into());
+                }
                 return Ok(false);
             }
             if let [overlap] = relation.overlaps()
@@ -263,10 +266,10 @@ fn top_above_base_on_profile(
             return Ok(false);
         }
         // Any point of a section that never meets the boundary decides it.
-        let outside = |point: &hypercurve::CurvePoint2| {
-            region_location(profile, holes, point) == Some(ContourPointLocation::Outside)
+        let outside = |point: &hypercurve::CurvePoint2| -> crate::GeometryResult<bool> {
+            Ok(region_location(profile, holes, point)? == Some(ContourPointLocation::Outside))
         };
-        if !outside(&trace.start()) {
+        if !outside(&trace.start())? {
             let domain = trace.parameter_domain();
             let (Some(lower), Some(upper)) = (domain.start().scalar(), domain.end().scalar())
             else {
@@ -277,7 +280,7 @@ fn top_above_base_on_profile(
                 &trace
                     .point_at(&middle.into())
                     .map_err(GeometryError::from)?,
-            ) {
+            )? {
                 return Ok(false);
             }
         }
@@ -339,7 +342,7 @@ fn top_above_base_on_profile(
                     profile,
                     holes,
                     &CurvePoint2::new(a.clone(), b.clone()).into(),
-                ) == Some(ContourPointLocation::Inside);
+                )? == Some(ContourPointLocation::Inside);
                 if !inside {
                     continue;
                 }
@@ -374,28 +377,45 @@ fn covers_whole_domain(
         || (equal(&start, &upper)? && equal(&end, &lower)?))
 }
 
-/// The decided location of a point in the profile region minus its holes.
+/// A geometric or predicate blocker can decline a profile witness. Preserve the
+/// complete planar operation error when the input is invalid or a resource ran out.
+fn profile_evidence<T>(value: hypercurve::ExactCurveResult<T>) -> crate::GeometryResult<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if !blocker.reason().is_resource_failure() =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Classify against the exterior loop, then subtract its holes. A nonresource
+/// planar blocker declines this witness. Invalid paths and work or storage
+/// refusals keep the original operation error.
 fn region_location(
     profile: &CurvePath2,
     holes: &[CurvePath2],
     point: &hypercurve::CurvePoint2,
-) -> Option<ContourPointLocation> {
-    let classify = |path: &CurvePath2| match crate::error::classified(path.classify_point(point)) {
-        Ok(Classification::Decided(location)) => Some(location),
-        _ => None,
+) -> crate::GeometryResult<Option<ContourPointLocation>> {
+    let Some(mut location) = profile_evidence(profile.classify_point(point))? else {
+        return Ok(None);
     };
-    let mut location = classify(profile)?;
     for hole in holes {
         if location == ContourPointLocation::Outside {
             break;
         }
-        match classify(hole)? {
+        let Some(inner) = profile_evidence(hole.classify_point(point))? else {
+            return Ok(None);
+        };
+        match inner {
             ContourPointLocation::Inside => location = ContourPointLocation::Outside,
             ContourPointLocation::Boundary => location = ContourPointLocation::Boundary,
             ContourPointLocation::Outside => {}
         }
     }
-    Some(location)
+    Ok(Some(location))
 }
 
 #[cfg(test)]
@@ -415,6 +435,60 @@ mod tests {
             })
             .collect();
         CurvePath2::try_new(curves).unwrap()
+    }
+
+    /// Classifying a quadratic cap needs a root refinement. Preserve the exact
+    /// operation error and allow the same point to be classified after retry.
+    #[test]
+    fn profile_location_preserves_a_denied_root_refinement() {
+        let p = CurvePoint2::from_values;
+        let cap = CurvePath2::try_new(vec![
+            QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)).into(),
+            LineSeg2::try_new(p(4, 0), p(0, 0)).unwrap().into(),
+        ])
+        .unwrap();
+        let point = p(2, 1).into();
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = Some(region_location(&cap, &[], &point)));
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        assert!(
+            matches!(observed, Some(Err(GeometryError::PlanarCurve(
+            hypercurve::ExactCurveError::Blocked(blocker)
+        ))) if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted
+            && blocker.operation() == hypercurve::CurveOperation2::Classification),
+            "{observed:?}"
+        );
+        assert_eq!(
+            region_location(&cap, &[], &point),
+            Ok(Some(ContourPointLocation::Inside))
+        );
+    }
+
+    /// An open hole has no filled interior. Preserve the classifier’s
+    /// invalid-input error after the exterior loop admits the query.
+    #[test]
+    fn profile_location_preserves_an_open_hole_error() {
+        let outer = rectangle(0, 4, 0);
+        let open = CurvePath2::try_new(vec![
+            LineSeg2::try_new(
+                CurvePoint2::from_values(1, 0),
+                CurvePoint2::from_values(3, 1),
+            )
+            .unwrap()
+            .into(),
+        ])
+        .unwrap();
+        let point = CurvePoint2::new(2.into(), (Real::one() / Real::from(2)).unwrap()).into();
+        let error = open.classify_point(&point).unwrap_err();
+        assert!(matches!(
+            error,
+            hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::OpenCurvePath,
+                ..
+            }
+        ));
+        assert_eq!(region_location(&outer, &[open], &point), Err(error.into()));
     }
 
     /// The strictly positive patch z = 1 + x² + y² has mixed control heights.

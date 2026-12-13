@@ -57604,12 +57604,72 @@ had attached prose. The remaining item is the derived clone of the
 injectivity mode. There are 523 of 3,205 tracked Rust paths without an
 exact-path reference in this ledger.
 
+## Tensor intersections, profile location and whole-edge certificates (13 December 2026)
+
+On `34dc7b24f`, a coplanar line on a tensor patch hit a zero-work limit
+and the geometry operation reported an unsupported intersection. A closed quadratic cap
+returned no profile location when classifying its interior point required a
+denied refinement. Two edge-image witnesses also passed despite disagreeing
+with the authored surface in their interiors. This batch covers P5, P6,
+P17, P35 and P37 at the Hypercurve-to-HyperBREP and model-admission boundaries.
+
+- Reviewed `crates/hyperbrep/src/geometry/line_tensor.rs` and
+  `crates/hyperbrep/tests/line_tensor_contacts.rs`. Both auxiliary-plane
+  decompositions now preserve work refusals. Isolated crossings in the line,
+  height-graph and axis-factor solvers share the report interpretation in
+  `crates/hyperbrep/src/geometry/implicit_tensor.rs`. A projective pole
+  produces an incomplete pair report. The same curve restricted away from the
+  pole has a whole parameter component. The tests require different outcomes.
+  The line fixtures also verify both ordered contacts, their parameters and
+  multiplicities under reversal and native replay.
+- Profile boundary and point queries in
+  `crates/hyperbrep/src/topology/validation/tensor_graph.rs` now propagate
+  invalid geometry and exhausted work. An open hole preserves its native path
+  error. For the rational quadratic cap closed by its chord, the test checks
+  both the ordinary interior classification and the refusal under zero work.
+- Reviewed `crates/hyperbrep/src/geometry/plane_tensor.rs`. The general
+  plane projection consumes the denominator proof through the shared projection
+  validator. For an unmapped polynomial section, agreement with the lifted
+  plane curve also requires the selected graph to stay in the closed patch.
+  A containing topology rectangle suffices. For a larger box the validator
+  partitions the unit patch at exact graph projection events. The modeling
+  regression admits the tangent graph `v = 4u(1-u)` and rejects both
+  `8u(1-u)` and `12u(1-u)^3`. The last graph is inside at the midpoint and
+  both endpoints. Each graph's final sixteenth certifies in both directions.
+- Reviewed `crates/hyperbrep/src/topology/validation/tensor.rs`. The
+  rational graph recognizer previously rebuilt the second control column
+  from the first ruling before checking it. On a quadratic patch with all
+  weights one, moving just the second column's middle control to height two
+  took the surface to height one half on an edge claimed to have height zero.
+  Public edge validation accepted that claim. A common translation now needs
+  proof from the authored net. Other rulings use exact polynomial identity
+  on each common knot span of the selected graph. The degree bound follows
+  from linearity in the transverse coordinate and affine progression along
+  the profile. The regression changes positions and weights independently and
+  preserves valid edges on a first column whose opposite column is warped.
+
+Warning-denied private Rustdoc built for the all-feature library. All 31 named
+items emitted from the three newly reviewed library files have attached prose.
+The private line-contact fixture HTML and JSON covered ten emitted named
+items. Its expanded harness registered all five tests. The ledger now has
+exact-path references for 2,686 of the 3,205 tracked Rust paths, leaving 519
+without one.
+
+Eight HyperBREP integration targets passed 79 tests, including the
+fresh-process nonlinear recut. After the authored-column fix, the all-feature
+library passed 399 tests and all 24 tests passed in the plane-section,
+tensor-section and tensor-image-validation targets. The four I/O tests, five doctests,
+19 audit-script tests, and ten selected native-geometry tests on 32-bit WASI
+passed. Workspace formatting and warning-denied all-feature HyperBREP Clippy
+passed for the library and tests.
+
 ## Next work
 
-Trace the remaining planar-intersection blockers in tensor preimage and
-profile-boundary queries, including profile point-location errors. Follow
-sweep-angle and arc reconstruction failures through the graph integrator and
-the projected denominator proof in the general plane/tensor section.
+Follow sweep-angle and arc reconstruction failures through the graph integrator.
+Check ownership of UV-domain validation for affine lifts, rational graph
+rulings and bilinear inverse pcurves, including restrictions of branches that
+leave the patch outside the retained interval. Trace denied polynomial identity
+proofs through the section-image fallback.
 Check how axis-factor fallback transports the multiplicity
 of a repeated vertical component when using a scalar chord. Follow
 resource refusals across the individual fragment attempts in the general

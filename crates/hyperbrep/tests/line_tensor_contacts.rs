@@ -5,22 +5,27 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct an exact fixture ratio with a nonzero integer denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Take the positive square root used by the independent secant solutions.
 fn root(n: i64) -> Real {
     Real::from(n).sqrt().unwrap()
 }
 
+/// Assemble a query or expected point from exact spatial coordinates.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Construct an integer endpoint or control point.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Parameterize the finite segment from start to end over the closed unit interval.
 fn line(start: Point3, end: Point3) -> Curve3 {
     Curve3::line(start, end).unwrap()
 }
@@ -62,6 +67,7 @@ fn cylinder_patch() -> Surface {
     .unwrap()
 }
 
+/// Require isolated contacts and replay each retained parameter on the finite query line.
 fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     match surface.intersect_curve(curve).unwrap() {
         CurveSurfaceIntersection::Points(points) => {
@@ -79,6 +85,7 @@ fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     }
 }
 
+/// Check ordered parameters, spatial positions and contact multiplicities against the analytic solutions.
 fn assert_contacts(
     points: &[CurveSurfacePoint],
     expected: &[(Real, Point3, CurveSurfaceContactKind)],
@@ -123,7 +130,7 @@ fn vertical_line_pierces_the_paraboloid_once() {
 
 /// At height 1/4 the paraboloid section is x = ±1/2 (t = 3/8, 5/8 on
 /// x = -2 + 4t); at height 0 the line is tangent at the origin; at height 1/2
-/// the contacts are x = ±sqrt(2)/2, t = 1/2 ∓ sqrt(2)/8.
+/// the contacts are x = ±sqrt(2)/2, t = 1/2 ± sqrt(2)/8.
 #[test]
 fn horizontal_lines_give_secant_tangent_and_irrational_contacts() {
     let at = |z: Real| {
@@ -164,28 +171,31 @@ fn horizontal_lines_give_secant_tangent_and_irrational_contacts() {
 }
 
 /// The diagonal x = y = -1 + 2t at height 1 meets z = 2x^2 where
-/// x = ±sqrt(2)/2, at t = 1/2 ∓ sqrt(2)/4.
+/// x = ±sqrt(2)/2, at t = 1/2 ± sqrt(2)/4.
 #[test]
 fn oblique_line_contacts_are_selected_parameters_that_split_and_replay() {
     let curve = line(pi(-1, -1, 1), pi(1, 1, 1));
     let half = (root(2) / Real::from(2)).unwrap();
     let offset = (root(2) / Real::from(4)).unwrap();
     let points = contacts(&paraboloid(), &curve);
+    let expected = [
+        (
+            q(1, 2) - &offset,
+            p(-half.clone(), -half.clone(), 1.into()),
+            Simple,
+        ),
+        (q(1, 2) + &offset, p(half.clone(), half, 1.into()), Simple),
+    ];
+    assert_contacts(&points, &expected);
+    // Reversal maps t to 1 - t and exchanges the two spatial points.
+    let reversed = contacts(&paraboloid(), &curve.reversed().unwrap());
     assert_contacts(
-        &points,
+        &reversed,
         &[
-            (
-                q(1, 2) - &offset,
-                p(-half.clone(), -half.clone(), 1.into()),
-                Simple,
-            ),
-            (q(1, 2) + &offset, p(half.clone(), half, 1.into()), Simple),
+            (Real::one() - &expected[1].0, expected[1].1.clone(), Simple),
+            (Real::one() - &expected[0].0, expected[0].1.clone(), Simple),
         ],
     );
-    // Reversal maps t to 1 - t.
-    let reversed = contacts(&paraboloid(), &curve.reversed().unwrap());
-    assert_eq!(reversed.len(), 2);
-    assert!(reversed[0].point.coincides_with(&points[1].point).unwrap());
     let mut builder = ModelBuilder::new();
     let a = builder.vertex(pi(-1, -1, 1).into()).unwrap();
     let b = builder.vertex(pi(1, 1, 1).into()).unwrap();
@@ -213,9 +223,9 @@ fn oblique_line_contacts_are_selected_parameters_that_split_and_replay() {
         .unwrap();
     assert_eq!(cold.to_json().unwrap(), json);
     assert_eq!(cold.edges().count(), 2);
-    assert_eq!(
-        contacts(&paraboloid(), cold.curves().next().unwrap().geometry()).len(),
-        2
+    assert_contacts(
+        &contacts(&paraboloid(), cold.curves().next().unwrap().geometry()),
+        &expected,
     );
 }
 
@@ -227,6 +237,7 @@ fn line_meets_a_rational_cylinder_patch() {
     assert_contacts(&points, &[(q(1, 2), pi(0, 1, 1), Simple)]);
 }
 
+/// Distinguish an unsupported coincident range from solver exhaustion during chart selection.
 #[test]
 fn coplanar_tensors_and_budgets_remain_typed() {
     let flat = Surface::rational_bezier(
@@ -241,12 +252,28 @@ fn coplanar_tensors_and_budgets_remain_typed() {
     // component is a typed limitation (an unsupported relation, a topology
     // blocker, or Hypercurve's coincident-branch blocker), never isolated
     // contacts.
+    let coplanar = line(pi(-2, 0, 0), pi(2, 0, 0));
     assert!(matches!(
-        flat.intersect_curve(&line(pi(-2, 0, 0), pi(2, 0, 0))),
+        flat.intersect_curve(&coplanar),
         Err(GeometryError::UnsupportedIntersection
             | GeometryError::PolynomialTopology(_)
             | GeometryError::PlanarCurve(_))
     ));
+    // The oblique auxiliary planes need topology work before an axis plane
+    // can discover containment. Its range limitation must not hide that stop.
+    let mut observed = None;
+    let denied = OperationContext::strict(WorkBudget::ZERO)
+        .evaluate(|| observed = Some(flat.intersect_curve(&coplanar)));
+    assert_eq!(denied.result.unwrap_err().limit(), 0);
+    assert!(
+        matches!(
+            observed,
+            Some(Err(GeometryError::PolynomialTopology(
+                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
+            )))
+        ),
+        "{observed:?}"
+    );
     let curve = line(
         p(q(1, 2), 0.into(), (-1).into()),
         p(q(1, 2), 0.into(), 2.into()),

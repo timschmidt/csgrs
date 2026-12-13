@@ -156,6 +156,23 @@ pub enum GeometryError {
 }
 
 impl GeometryError {
+    /// Project a partial planar intersection report into the BREP error channel.
+    /// Preserve a resource refusal from any span pair before reporting the first
+    /// other blocker. A complete report has no pair error.
+    pub(crate) fn from_intersection_blockers(
+        report: &hypercurve::CurveIntersectionResult2,
+    ) -> Option<Self> {
+        let mut reasons = report
+            .blockers()
+            .iter()
+            .map(|pair| pair.kind().uncertainty_reason());
+        reasons
+            .clone()
+            .find(|reason| reason.is_resource_failure())
+            .or_else(|| reasons.next())
+            .map(Self::PlanarClassificationUnresolved)
+    }
+
     /// Whether a scalar, solver or planar construction reported exhausted work or
     /// unavailable storage. A caller trying alternate proofs must preserve that stop.
     pub(crate) fn is_resource_failure(&self) -> bool {

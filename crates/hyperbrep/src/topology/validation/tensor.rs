@@ -1,8 +1,10 @@
-//! Validated construction: validation tensor.
+//! Whole-edge image certificates for rational tensor patches and their native knot charts.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Verify a selected planar section, an affine chart lift, a bilinear composition,
+    /// or a rational graph along either ruling axis. Preserve geometric failures.
     pub(in crate::topology) fn validate_rational_tensor_graph_image(
         &self,
         curve: &Curve3,
@@ -108,7 +110,18 @@ impl ArenaModelBuilder {
                 &Real::zero(),
                 SurfaceIsoAxis::V,
             ) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    return validate_authored_rulings(
+                        curve,
+                        edge_use,
+                        pcurve,
+                        surface,
+                        SurfaceIsoAxis::V,
+                        &surface_points,
+                        &surface_weights,
+                        &[],
+                    );
+                }
                 Err(BuildError::EdgeUseSupportMismatch) => {}
                 Err(error) => return Err(error),
             }
@@ -137,9 +150,21 @@ impl ArenaModelBuilder {
             &Real::one(),
             &Real::zero(),
             SurfaceIsoAxis::U,
+        )?;
+        validate_authored_rulings(
+            curve,
+            edge_use,
+            pcurve,
+            surface,
+            SurfaceIsoAxis::U,
+            &transposed_points,
+            &transposed_weights,
+            &[],
         )
     }
 
+    /// Invert an affine bilinear chart on the directed edge trim and compare its
+    /// homogeneous pcurve with the supplied chart. The trim needs represented limits.
     pub(in crate::topology) fn validate_affine_bilinear_inverse_pcurve(
         &self,
         curve: &Curve3,
@@ -167,6 +192,8 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Certify an affine lift or a degree-one ruling with a matching spline profile.
+    /// Match the trimmed native knots and account for the other axis’s knot range.
     pub(in crate::topology) fn validate_nurbs_tensor_graph_image(
         &self,
         curve: &Curve3,
@@ -231,7 +258,18 @@ impl ArenaModelBuilder {
                     &coefficient_offset,
                     SurfaceIsoAxis::V,
                 ) {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        return validate_authored_rulings(
+                            curve,
+                            edge_use,
+                            pcurve,
+                            surface,
+                            SurfaceIsoAxis::V,
+                            &surface_points,
+                            &surface_weights,
+                            &v_knots,
+                        );
+                    }
                     Err(BuildError::EdgeUseSupportMismatch) => {}
                     Err(error) => return Err(error),
                 }
@@ -278,9 +316,21 @@ impl ArenaModelBuilder {
             &coefficient_scale,
             &coefficient_offset,
             SurfaceIsoAxis::U,
+        )?;
+        validate_authored_rulings(
+            curve,
+            edge_use,
+            pcurve,
+            surface,
+            SurfaceIsoAxis::U,
+            &transposed_points,
+            &transposed_weights,
+            &u_knots,
         )
     }
 
+    /// Lift the pcurve through a proved affine parameter plane and compare the
+    /// spatial parameterizations under the supplied affine edge correspondence.
     pub(in crate::topology) fn validate_affine_tensor_parameter_image(
         &self,
         curve: &Curve3,
@@ -314,6 +364,8 @@ impl ArenaModelBuilder {
         curve_parameterizations_equal(curve, &expected)
     }
 
+    /// Recover the two represented profile coordinates in edge order. A graph
+    /// trim needs a strictly increasing interval in the chosen profile axis.
     pub(in crate::topology) fn tensor_graph_profile_interval(
         &self,
         edge_use: &EdgeUse,
@@ -356,6 +408,8 @@ impl ArenaModelBuilder {
         Ok((start.clone(), end.clone()))
     }
 
+    /// Trim the first column to the graph interval and form a candidate translation
+    /// net. Acceptance also checks the other authored column on the retained graph.
     pub(in crate::topology) fn trim_rational_tensor_profile(
         &self,
         surface_points: &[Vec<Point3>],
@@ -387,6 +441,8 @@ impl ArenaModelBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Trim the first spline column in its native knot chart and build the candidate
+    /// translated rows. The graph validator checks these against the authored rulings.
     pub(in crate::topology) fn trim_nurbs_tensor_profile(
         &self,
         degree: usize,
@@ -423,6 +479,8 @@ impl ArenaModelBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Recover the scalar displacement in the candidate translation net and compare
+    /// its degree-elevated parameter graph with the directed spline pcurve.
     pub(in crate::topology) fn validate_nurbs_tensor_graph_controls(
         &self,
         degree: usize,
@@ -465,6 +523,8 @@ impl ArenaModelBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Check the spatial controls and the degree-elevated rational graph encoding the
+    /// displacement over the specified affine interval, up to projective gauge.
     pub(in crate::topology) fn validate_tensor_graph_controls(
         &self,
         curve_points: &[Point3],
@@ -509,6 +569,8 @@ impl ArenaModelBuilder {
         validate_rational_pcurve_controls(graph, &expected_points, &expected_weights)
     }
 
+    /// Recover each spatial control’s displacement along one nonzero ruling.
+    /// Require the translated control rows and one common spatial weight gauge.
     pub(in crate::topology) fn validate_tensor_graph_spatial_controls(
         &self,
         curve_points: &[Point3],
@@ -583,6 +645,9 @@ impl ArenaModelBuilder {
         Ok(coefficients)
     }
 
+    /// Check a nonconstant axis-aligned UV line against a native iso curve.
+    /// Both endpoints must lie on its domain. Compare the edge with the complete
+    /// iso curve or its directed subcurve using the tensor image equality rules.
     pub(in crate::topology) fn validate_tensor_surface_iso_image(
         &self,
         curve: &Curve3,
@@ -647,5 +712,238 @@ impl ArenaModelBuilder {
             return Err(BuildError::EdgeUseSupportMismatch);
         }
         Ok(())
+    }
+}
+
+/// The graph recognizer constructs its candidate from the first column and
+/// the first ruling. A common translation proves that candidate for all UV.
+/// Otherwise verify the actual surface on the recognized graph. Its profile
+/// coordinate is affine in the pcurve parameter. On a common knot span the
+/// surface is degree one across the rulings, so clearing denominators gives
+/// degree at most profile degree + pcurve degree + spatial degree in each
+/// coordinate. Equality at more distinct exact parameters proves that identity.
+#[allow(clippy::too_many_arguments)]
+fn validate_authored_rulings(
+    curve: &Curve3,
+    edge_use: &EdgeUse,
+    pcurve: &Pcurve,
+    surface: &Surface,
+    axis: SurfaceIsoAxis,
+    points: &[Vec<Point3>],
+    weights: &[Vec<Real>],
+    profile_knots: &[Real],
+) -> Result<(), BuildError> {
+    if crate::geometry::linear_tensor_u_direction(points, weights)?.is_some() {
+        return Ok(());
+    }
+    let (degree, spatial_knots) = match curve.exact_data() {
+        Curve3ExactData::RationalBezier { control_points, .. } => {
+            (control_points.len() - 1, Vec::new())
+        }
+        Curve3ExactData::Nurbs { degree, knots, .. } => (degree, knots),
+        _ => return Err(BuildError::EdgeUseSupportMismatch),
+    };
+    let (uv_degree, uv_knots): (_, &[Real]) = match pcurve.curve().geometry() {
+        Some(CurveGeometry2::RationalBezier(graph)) => (graph.degree(), &[]),
+        Some(CurveGeometry2::Nurbs(graph)) => (graph.degree(), graph.knots()),
+        _ => return Err(BuildError::EdgeUseSupportMismatch),
+    };
+    let (scale, offset) = edge_use
+        .parameter_correspondence
+        .affine_coefficients()
+        .ok_or(BuildError::EdgeUseSupportMismatch)?;
+    let start = pcurve.represented_start()?;
+    let end = pcurve.represented_end()?;
+    let mut cuts = Vec::new();
+    insert_sorted_real(&mut cuts, start)?;
+    insert_sorted_real(&mut cuts, end)?;
+    let [lo, hi] = cuts.as_slice() else {
+        return Err(BuildError::EdgeUseSupportMismatch);
+    };
+    let (lo, hi) = (lo.clone(), hi.clone());
+    let mut cut = |t: &Real| -> Result<(), BuildError> {
+        if decided_model_order(compare_reals(&lo, t, crate::STRICT_PREDICATES))?
+            == std::cmp::Ordering::Less
+            && decided_model_order(compare_reals(t, &hi, crate::STRICT_PREDICATES))?
+                == std::cmp::Ordering::Less
+        {
+            insert_sorted_real(&mut cuts, t)?;
+        }
+        Ok(())
+    };
+    for t in uv_knots {
+        cut(t)?;
+    }
+    for t in spatial_knots {
+        cut(&((&t - offset) / scale).map_err(GeometryError::Numeric)?)?;
+    }
+    if !profile_knots.is_empty() {
+        let (a, b) = pcurve.endpoints()?;
+        let (a, b) = match axis {
+            SurfaceIsoAxis::U => (a.x, b.x),
+            SurfaceIsoAxis::V => (a.y, b.y),
+        };
+        let inverse_slope = ((end - start) / (&b - &a)).map_err(GeometryError::Numeric)?;
+        for s in profile_knots {
+            cut(&(start + (s - &a) * &inverse_slope))?;
+        }
+    }
+    let count = 2 * degree as u128 + uv_degree as u128 + 1;
+    let denominator = Real::from(count + 1);
+    for span in cuts.windows(2) {
+        // Include both knot fibers, whose ownership can differ under reversal.
+        for i in 0..=count + 1 {
+            let t = &span[0]
+                + ((&span[1] - &span[0]) * Real::from(i) / &denominator)
+                    .map_err(GeometryError::Numeric)?;
+            let actual = surface.evaluate_real(&pcurve.evaluate_real(&t)?)?;
+            if !points_equal(&actual, &curve.evaluate_real(&(scale * &t + offset))?)? {
+                return Err(BuildError::EdgeUseSupportMismatch);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Authored ruling checks through the model builder’s edge-image entry point.
+mod tests {
+    use super::*;
+
+    /// The two endpoints agree after changing the second column. A Bézier
+    /// or two-span NURBS edge at half width detects its changed interior,
+    /// while the edge on the untouched first column still certifies.
+    #[test]
+    fn graph_image_checks_both_authored_columns() {
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let quarter = &half * &half;
+        for spline in [false, true] {
+            let ordinates = if spline {
+                vec![
+                    Real::zero(),
+                    quarter.clone(),
+                    Real::one() - &quarter,
+                    Real::one(),
+                ]
+            } else {
+                vec![Real::zero(), half.clone(), Real::one()]
+            };
+            let knots = vec![
+                0.into(),
+                0.into(),
+                0.into(),
+                half.clone(),
+                1.into(),
+                1.into(),
+                1.into(),
+            ];
+            let width_knots = vec![0.into(), 0.into(), 1.into(), 1.into()];
+            for axis in [SurfaceIsoAxis::V, SurfaceIsoAxis::U] {
+                for fraction in [Real::zero(), half.clone()] {
+                    let weights = vec![Real::one(); ordinates.len()];
+                    let coefficients = vec![fraction.clone(); ordinates.len()];
+                    let uv = if spline {
+                        materialize_nurbs_parameter_graph(2, &coefficients, &weights, &knots, axis)
+                            .unwrap()
+                    } else {
+                        let (controls, weights) = rational_tensor_graph_controls(
+                            &weights,
+                            &coefficients,
+                            &Real::zero(),
+                            &Real::one(),
+                            axis,
+                        )
+                        .unwrap();
+                        Curve2::from(RationalBezier2::try_new(controls, weights).unwrap())
+                    };
+                    let controls = ordinates
+                        .iter()
+                        .map(|y| Point3::new(fraction.clone(), y.clone(), Real::zero()))
+                        .collect();
+                    let curve = if spline {
+                        Curve3::nurbs(2, controls, weights, knots.clone()).unwrap()
+                    } else {
+                        Curve3::rational_bezier(controls, weights).unwrap()
+                    };
+                    for (height, weight) in [(0, 1), (2, 1), (0, 2)] {
+                        let mut points = Vec::new();
+                        let mut weights: Vec<Vec<Real>> = Vec::new();
+                        for (i, y) in ordinates.iter().enumerate() {
+                            points.push(vec![
+                                Point3::new(0.into(), y.clone(), 0.into()),
+                                Point3::new(
+                                    1.into(),
+                                    y.clone(),
+                                    if i == 1 { height } else { 0 }.into(),
+                                ),
+                            ]);
+                            weights.push(vec![1.into(), if i == 1 { weight } else { 1 }.into()]);
+                        }
+                        if axis == SurfaceIsoAxis::U {
+                            points = (0..2)
+                                .map(|i| points.iter().map(|row| row[i].clone()).collect())
+                                .collect();
+                            weights = (0..2)
+                                .map(|i| weights.iter().map(|row| row[i].clone()).collect())
+                                .collect();
+                        }
+                        let surface = match (spline, axis) {
+                            (false, _) => Surface::rational_bezier(points, weights),
+                            (true, SurfaceIsoAxis::V) => Surface::nurbs(
+                                1,
+                                2,
+                                points,
+                                weights,
+                                width_knots.clone(),
+                                knots.clone(),
+                            ),
+                            (true, SurfaceIsoAxis::U) => Surface::nurbs(
+                                2,
+                                1,
+                                points,
+                                weights,
+                                knots.clone(),
+                                width_knots.clone(),
+                            ),
+                        }
+                        .unwrap();
+                        let valid = real_values_equal(&fraction, &Real::zero()).unwrap()
+                            || (height == 0 && weight == 1);
+                        let middle = Parameter::from_real(half.clone());
+                        let actual = surface
+                            .point_at(&uv.point_at(&half.clone().into()).unwrap())
+                            .unwrap();
+                        assert_eq!(
+                            actual
+                                .coincides_with(&curve.point_at(&middle).unwrap())
+                                .unwrap(),
+                            valid
+                        );
+                        let mut model = crate::ModelBuilder::new();
+                        let domain = curve.domain().clone();
+                        let a = model
+                            .vertex(curve.point_at(domain.start()).unwrap())
+                            .unwrap();
+                        let b = model.vertex(curve.point_at(domain.end()).unwrap()).unwrap();
+                        let c = model.curve(curve.clone()).unwrap();
+                        let edge = model.edge(&a, &b, &c, domain).unwrap();
+                        let p = model.pcurve(Pcurve::new(uv.clone())).unwrap();
+                        let s = model.surface(surface).unwrap();
+                        let result = model.validate_edge_image(
+                            &edge,
+                            Direction::Forward,
+                            &p,
+                            ParameterCorrespondence::identity(),
+                            &s,
+                        );
+                        if valid {
+                            result.unwrap();
+                        } else {
+                            assert_eq!(result, Err(BuildError::EdgeUseSupportMismatch));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
