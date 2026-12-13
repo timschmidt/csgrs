@@ -212,19 +212,25 @@ impl CurveRegionProfile2<'_> {
     /// existing finite projection. This is a sampled modeling boundary, not an
     /// exact representation of the source curves or a topology/error certificate.
     /// Consumers must retain the sampling and coordinate-projection qualification.
+    /// A work refusal blocks sampling even when all joins already have native coordinates.
     pub fn sample_to_linear_contours(
         &self,
         options: &FiniteProjectionOptions,
     ) -> crate::ExactCurveResult<(Contour2, Vec<Contour2>)> {
         crate::policy::resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            self.replay_ownership(crate::CurveOperation2::Evaluation, policy)?;
+            let operation = crate::CurveOperation2::Evaluation;
+            crate::ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
+            self.replay_ownership(operation, policy)?;
             let material = sample_modeling_loop(self.material(), options, policy)?;
             let holes = self
                 .holes()
                 .iter()
                 .map(|boundary| sample_modeling_loop(boundary, options, policy))
                 .collect::<crate::ExactCurveResult<Vec<_>>>()?;
-            Ok((material, holes))
+            crate::ExactCurveError::decided(
+                operation,
+                crate::policy::decided_after_work((material, holes)),
+            )
         })
         .map(CurveOutcome::into_value)
     }
@@ -267,20 +273,16 @@ fn sample_modeling_loop(
         samples.push(points);
     }
     let native_endpoint = |index: usize, start| -> crate::ExactCurveResult<Option<Point2>> {
-        if let Some(line) = &lines[index] {
-            return Ok(Some(if start { line.start() } else { line.end() }.clone()));
-        }
-        let point =
+        let operation = CurveOperation2::Evaluation;
+        let endpoint =
             curve_fragment_endpoint_point(&fragments[index], start, policy).map_err(invalid)?;
-        let Classification::Decided(Some(point)) = point else {
+        let Some(point) =
+            ExactCurveError::decided(operation, crate::policy::optional_specialization(endpoint))?
+        else {
             return Ok(None);
         };
-        Ok(
-            match retained_native_line_point(&point, policy).map_err(invalid)? {
-                Classification::Decided(point) => Some(point),
-                Classification::Uncertain(_) => None,
-            },
-        )
+        let native = retained_native_line_point(&point, policy).map_err(invalid)?;
+        ExactCurveError::decided(operation, crate::policy::optional_predicate(native))
     };
     let finite_to_native = |[x, y]: [f64; 2]| -> crate::ExactCurveResult<Point2> {
         Ok(Point2::new(
@@ -429,6 +431,8 @@ pub fn try_finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<O
         .ok_or(CurveError::NonFiniteProjectionPoint)
 }
 
+/// Validate finite coordinates, collapse consecutive duplicate vertices and remove a
+/// repeated closing vertex.
 pub(crate) fn normalize_finite_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<Vec<[f64; 2]>> {
     let mut normalized = Vec::with_capacity(ring.len());
     for point in finite_unique_polyline_vertices(ring)? {
@@ -443,6 +447,8 @@ pub(crate) fn normalize_finite_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<V
     Ok(normalized)
 }
 
+/// Validate every coordinate and omit a terminal copy of the first vertex. Interior
+/// repetitions are preserved.
 fn finite_unique_polyline_vertices(points: &[[f64; 2]]) -> CurveResult<Vec<[f64; 2]>> {
     let mut unique = Vec::with_capacity(points.len());
     for (index, &[x, y]) in points.iter().enumerate() {
@@ -457,6 +463,7 @@ fn finite_unique_polyline_vertices(points: &[[f64; 2]]) -> CurveResult<Vec<[f64;
     Ok(unique)
 }
 
+/// Accumulate one oriented edge determinant, rejecting nonfinite intermediate sums.
 fn checked_shoelace_sum(sum: f64, start: [f64; 2], end: [f64; 2]) -> CurveResult<f64> {
     let term = start[0] * end[1] - end[0] * start[1];
     let next = sum + term;
@@ -1047,6 +1054,8 @@ fn finite_display_subcurve(
     }
 }
 
+/// Refine the two display representatives through 64 steps until their order is strictly
+/// increasing. Report an invalid range if this fails.
 fn finite_parameter_pair(
     start: &BezierParameter2,
     end: &BezierParameter2,
@@ -1069,6 +1078,8 @@ fn finite_parameter_pair(
     Err(CurveError::InvalidBezierRange)
 }
 
+/// Rebuild a displayed Bézier span with shared joins, preserving interior controls and
+/// endpoint weights. Rational reconstruction can fail.
 fn projected_subcurve_with_endpoints(
     curve: BezierSubcurve2,
     start: Point2,
@@ -1132,6 +1143,8 @@ impl Contour2 {
     }
 }
 
+/// Emit the first vertex and successive line endpoints or arc samples. For a previously
+/// validated closed traversal, reuse the first projection at the end.
 fn project_curve_string(
     curve: &CurveString2,
     options: &FiniteProjectionOptions,
@@ -1271,6 +1284,9 @@ struct FiniteParameterProjection2 {
     upper: Real,
 }
 
+/// Refine a parameter in its own source chart and retain bounds beside its display anchor.
+/// Selected fibers and recursive projective parameters provide their own interval
+/// projections.
 fn finite_region_parameter_projection(
     parameter: &CurveParameter2,
     refinement_steps: usize,
@@ -1344,18 +1360,50 @@ fn finite_region_parameter_projection(
     }
 }
 
+/// Select a midpoint for a finite endpoint box once both projected widths fit the
+/// sampling allowance. The rounding floor scales with each coordinate independently.
+fn finite_endpoint_box_midpoint(
+    minimum: [f64; 2],
+    maximum: [f64; 2],
+    chord_error: f64,
+) -> Option<[f64; 2]> {
+    let midpoint = [
+        minimum[0].midpoint(maximum[0]),
+        minimum[1].midpoint(maximum[1]),
+    ];
+    let fits = (0..2).all(|axis| {
+        let resolution = f64::EPSILON * midpoint[axis].abs().max(1.0) * 8.0;
+        maximum[axis] - minimum[axis] <= (chord_error * 0.125).max(resolution)
+    });
+    fits.then_some(midpoint)
+}
+
+/// Choose a binary64 display point from native coordinates or a refined endpoint box.
+/// Accept a projected box when each width fits the larger of one eighth of the
+/// chord error and eight machine epsilons scaled by that axis’s magnitude (at least one).
+/// A lazy endpoint can fall back to its fragment enclosure after an ordinary decline.
+/// Resource refusals stop refinement and leave the selection available for retry.
 fn finite_retained_point(
     point: &CurvePoint2,
     chord_error: f64,
     policy: &CurveContext,
 ) -> CurveResult<[f64; 2]> {
+    if let Classification::Uncertain(reason) = crate::policy::decided_after_work(()) {
+        return Err(CurveError::UncertainFiniteCurveProjection { reason });
+    }
     if let Some(point) = point.coordinates() {
         return finite_point(point);
     }
-    if let crate::CurvePointData2::Endpoint(endpoint) = &point.0
-        && let Ok(Classification::Decided(Some(resolved))) = endpoint.resolve(policy)
-    {
-        return finite_retained_point(&resolved, chord_error, policy);
+    if let crate::CurvePointData2::Endpoint(endpoint) = &point.0 {
+        match crate::policy::optional_specialization(endpoint.resolve(policy)?) {
+            Classification::Decided(Some(resolved)) => {
+                return finite_retained_point(&resolved, chord_error, policy);
+            }
+            Classification::Decided(None) => {}
+            Classification::Uncertain(reason) => {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            }
+        }
     }
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let bounds = match &point.0 {
@@ -1364,25 +1412,16 @@ fn finite_retained_point(
             }
             _ => algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy),
         };
-        let bounds = match bounds {
+        let bounds = match crate::policy::classification_after_work(bounds) {
             Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted) => {
-                return Err(CurveError::UncertainFiniteCurveProjection {
-                    reason: crate::UncertaintyReason::BudgetExhausted,
-                });
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
             }
             Classification::Uncertain(_) => continue,
         };
         let minimum = finite_point(bounds.min())?;
         let maximum = finite_point(bounds.max())?;
-        let projected = [
-            (minimum[0] + maximum[0]) * 0.5,
-            (minimum[1] + maximum[1]) * 0.5,
-        ];
-        let finite_resolution =
-            f64::EPSILON * projected[0].abs().max(projected[1].abs()).max(1.0) * 8.0;
-        let allowed = (chord_error * 0.125).max(finite_resolution);
-        if maximum[0] - minimum[0] <= allowed && maximum[1] - minimum[1] <= allowed {
+        if let Some(projected) = finite_endpoint_box_midpoint(minimum, maximum, chord_error) {
             return Ok(projected);
         }
     }
@@ -1443,6 +1482,8 @@ fn append_analytic_parallel_samples(
     )
 }
 
+/// Request the selected semicircle chart’s refined enclosure and representative. An
+/// undecided chart currently returns a topology error.
 fn finite_cusp_parameter_projection(
     parameter: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
     refinement_steps: usize,
@@ -1460,6 +1501,8 @@ fn finite_cusp_parameter_projection(
     }
 }
 
+/// Prefer retained traversal endpoints, refining separated parameter boxes for missing
+/// endpoints. Commit the sampled span only after its subdivision succeeds.
 fn append_algebraic_cusp_semicircle_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -1568,6 +1611,8 @@ fn append_algebraic_cusp_semicircle_samples(
     }))
 }
 
+/// Bisect a semicircle parameter interval until its finite sagitta fits three quarters of
+/// the chord tolerance. A branch that reaches depth 32 with excess sagitta fails.
 #[allow(clippy::too_many_arguments)]
 fn append_cusp_parameter_samples(
     points: &mut Vec<[f64; 2]>,
@@ -1901,6 +1946,8 @@ fn append_parallel_parameter_samples(
     )
 }
 
+/// Use the scalar directly or take the midpoint of the currently known isolating interval
+/// for display.
 fn finite_parameter_representative(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -1920,7 +1967,7 @@ fn finite_parameter_representative(
 }
 
 /// Returns an exact parameter directly or selects the midpoint of a refined isolator.
-/// The rounded affine control bounds limit the displayed spread heuristically.
+/// Test the rounded affine control bounds against the sampling allowance on each axis.
 /// The resulting midpoint represents the selected endpoint only for display.
 fn finite_sample_parameter_representative(
     parameter: &BezierParameter2,
@@ -1956,12 +2003,7 @@ fn finite_sample_parameter_representative(
                 maximum[axis] = maximum[axis].max(point[axis]);
             }
         }
-        let scale = minimum
-            .into_iter()
-            .chain(maximum)
-            .fold(1.0_f64, |scale, x| scale.max(x.abs()));
-        let allowed = (options.chord_error * 0.125).max(f64::EPSILON * scale * 8.0);
-        if (0..2).all(|axis| maximum[axis] - minimum[axis] <= allowed) {
+        if finite_endpoint_box_midpoint(minimum, maximum, options.chord_error).is_some() {
             return Ok(((interval.start() + interval.end()) / Real::from(2_u8))?);
         }
     }
@@ -2035,6 +2077,8 @@ fn append_bezier_subcurve_samples(
     append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1)
 }
 
+/// Apply odd–even horizontal ray crossing to consecutive projected ring edges. Callers
+/// supply the closing vertex.
 fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> bool {
     if ring.len() < 3 {
         return false;
@@ -2052,10 +2096,12 @@ fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> bool {
     inside
 }
 
+/// Convert both coordinates for display, propagating failure on either axis.
 fn finite_point(point: &Point2) -> CurveResult<[f64; 2]> {
     Ok([finite_real(point.x())?, finite_real(point.y())?])
 }
 
+/// Round an exact scalar to binary64 and reject an unavailable or nonfinite representative.
 fn finite_real(value: &Real) -> CurveResult<f64> {
     value
         .to_f64_lossy()
@@ -2063,6 +2109,9 @@ fn finite_real(value: &Real) -> CurveResult<f64> {
         .ok_or(CurveError::NonFiniteProjectionPoint)
 }
 
+/// Sample the directed sweep about the projected center. When choosing the number
+/// of chords, the maximum step angle is clamped to at least 0.002 radians. Nonfinite
+/// coordinates and radii at or below machine epsilon fail.
 fn append_arc_samples(
     points: &mut Vec<[f64; 2]>,
     arc: &CircularArc2,
@@ -2106,10 +2155,8 @@ fn append_arc_samples(
     Ok(points.len() - before)
 }
 
-// Every caller has a closed exact path, contour or region loop and has already
-// sampled its terminal endpoint. The endpoint is the same exact vertex as the
-// first, although independent retained expressions can project to different
-// finite values. Reuse its first projection; no proximity test proves closure.
+/// Close an already sampled, certified cycle by reusing its first projected vertex.
+/// Independent expressions for the shared exact endpoint can round differently.
 fn close_ring(points: &mut [[f64; 2]]) {
     if points.len() >= 2 {
         let first = points[0];
@@ -2117,6 +2164,7 @@ fn close_ring(points: &mut [[f64; 2]]) {
     }
 }
 
+/// Append a projected vertex unless it exactly equals the previous binary64 pair.
 fn push_if_new(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
     if points.last().is_none_or(|last| *last != point) {
         points.push(point);
@@ -2125,8 +2173,12 @@ fn push_if_new(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
 
 #[cfg(test)]
 mod tests {
+    //! Path and region fixtures for policy replay, provenance and finite sampling limits.
+
     use super::*;
 
+    /// Refine a selected polynomial query for display, retaining its enclosing interval and
+    /// its typed work refusal.
     #[test]
     fn selected_query_projection_keeps_enclosures_and_budget_failure() {
         use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -2212,6 +2264,7 @@ mod tests {
     use crate::QuadraticBezier2;
     use crate::{CubicBezier2, Curve2, LineSeg2};
 
+    /// Build an exact integer vertex for the path and region fixtures.
     fn point(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
@@ -2287,6 +2340,8 @@ mod tests {
         }
     }
 
+    /// Check normalization of the trigonometric square identity, then use an unresolved
+    /// angle-addition identity to exercise terminal equality.
     fn terminally_equal_x_pair() -> (Real, Real) {
         let start = Real::e().sin();
         let sine = Real::e().sin();
@@ -2303,6 +2358,7 @@ mod tests {
         (start, end)
     }
 
+    /// Join three line segments to a cubic arch to form a closed test path.
     fn cubic_cap() -> CurvePath2 {
         CurvePath2::try_new(vec![
             Curve2::from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()),
@@ -2351,6 +2407,8 @@ mod tests {
         );
     }
 
+    /// Sample a closed cubic cap and check that its source still exposes the cubic
+    /// geometry.
     #[test]
     fn projects_higher_order_path_without_demoting_source() {
         let path = cubic_cap();
@@ -2370,6 +2428,8 @@ mod tests {
         ));
     }
 
+    /// Compare strict refusal of a symbolic closure with explicitly qualified projection
+    /// under the terminal policy.
     #[test]
     fn path_projection_obeys_terminal_policy_and_reports_consumption() {
         let (start_x, end_x) = terminally_equal_x_pair();
@@ -2454,6 +2514,7 @@ mod tests {
         assert_eq!(paths[0].start(), paths[0].end());
     }
 
+    /// Compare both projected profiles of a cubic cap with one material loop and no holes.
     #[test]
     fn projects_higher_order_region_after_exact_role_assignment() {
         let region = CurveRegion2::try_from_boundary_paths_with_policy(
@@ -2486,6 +2547,8 @@ mod tests {
         assert!(profiles[0].holes().is_empty());
     }
 
+    /// Reconstruct a circle from two semicircles and require the projected spans to retain
+    /// circular conic evidence.
     #[test]
     fn materialized_curve_path_projection_preserves_conic_provenance() {
         let circle = CurvePath2::try_new(vec![
@@ -2523,6 +2586,7 @@ mod tests {
         }));
     }
 
+    /// A cubic joined to a line at non-dyadic coordinates retains both native joins in a sampled contour.
     #[test]
     fn modeling_samples_keep_native_cubic_endpoints() {
         let third = r!(1 / 3);
@@ -2565,6 +2629,7 @@ mod tests {
         );
     }
 
+    /// Replay of a terminally accepted cubic closure keeps its qualification and blocks strict reuse.
     #[test]
     fn modeling_samples_cannot_upgrade_qualified_endpoint_connectivity() {
         let (start_x, end_x) = terminally_equal_x_pair();
@@ -2605,5 +2670,141 @@ mod tests {
             sample(&CurveContext::STRICT),
             Err(crate::ExactCurveError::Blocked(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod projection_boundaries {
+    //! Regression witnesses for finite coordinate selection and denied profile sampling.
+
+    use super::*;
+    use crate::{CurveOperation2, ExactCurveError, FillRule, LineSeg2, UncertaintyReason};
+
+    /// A fully certified triangle has cheap line witnesses at every join.
+    /// Even a warm profile must stop after denied work, and a fresh scope
+    /// can sample the same exact vertices.
+    #[test]
+    fn modeling_projection_stops_after_work_denial() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let vertices = [(0, 0), (4, 0), (0, 3)].map(|(x, y)| Point2::from_values(x, y));
+        let path = CurvePath2::try_new(
+            (0..3)
+                .map(|i| {
+                    Curve2::from(
+                        LineSeg2::try_new(vertices[i].clone(), vertices[(i + 1) % 3].clone())
+                            .unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let region = CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap();
+        let profile = region.boundary_profiles().unwrap().remove(0);
+        let options = FiniteProjectionOptions::try_new(0.01).unwrap();
+        for _ in 0..2 {
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                let result = profile.sample_to_linear_contours(&options);
+                assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Evaluation && b.reason() == UncertaintyReason::BudgetExhausted));
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let (material, holes) = profile.sample_to_linear_contours(&options).unwrap();
+            assert!(holes.is_empty());
+            assert_eq!(material.segments().len(), 3);
+            for vertex in &vertices {
+                assert!(
+                    material
+                        .segments()
+                        .iter()
+                        .any(|segment| segment.start() == vertex)
+                );
+            }
+        }
+    }
+
+    /// A direct native coordinate must respect the same denied scope as a selected
+    /// endpoint. Reusing the point outside that scope returns its finite coordinates.
+    #[test]
+    fn denied_native_endpoint_projection_recovers() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let point = CurvePoint2::from(Point2::from_values(3, -5));
+        let sample = || finite_retained_point(&point, 0.01, &CurveContext::STRICT);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                sample(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(sample().unwrap(), [3.0, -5.0]);
+    }
+
+    /// A translation along x leaves the independently known ordinate t = 1/√2
+    /// unchanged on the vertical Bézier (x, t).
+    #[test]
+    fn retained_trim_refinement_is_independent_of_translation() {
+        let parameter = BezierParameter2::Algebraic(
+            crate::BezierAlgebraicParameter2::try_isolate(
+                crate::BezierParameterPolynomial::try_new_power_basis(vec![
+                    (-1).into(),
+                    0.into(),
+                    2.into(),
+                ])
+                .unwrap(),
+                crate::BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+            )
+            .unwrap(),
+        );
+        let options = FiniteProjectionOptions::try_new(0.001).unwrap();
+        for x in [0.0, 1.0e200] {
+            let x = Real::try_from(x).unwrap();
+            let span = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+                Point2::new(x.clone(), 0.into()),
+                Point2::new(x.clone(), r!(1 / 2)),
+                Point2::new(x, 1.into()),
+            ));
+            let t = finite_sample_parameter_representative(
+                &parameter,
+                &span,
+                &options,
+                &CurveContext::STRICT,
+            )
+            .unwrap()
+            .to_f64_lossy()
+            .unwrap();
+            assert!(
+                (t - std::f64::consts::FRAC_1_SQRT_2).abs() <= options.chord_error() / 8.0,
+                "t={t}"
+            );
+        }
+    }
+
+    /// Singleton abscissas at either binary64 extreme have finite midpoints.
+    /// The nonrational ordinate keeps the point on the selected-field bounds path.
+    #[test]
+    fn finite_retained_point_handles_extreme_abscissas() {
+        use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
+        for x in [-f64::MAX, 1e200, f64::MAX] {
+            let point = crate::CurvePointDefinition2::PolynomialFiber {
+                equation: BivariatePolynomial::new(vec![vec![(-2).into(), 0.into(), 1.into()]]),
+                parameter: BezierParameter2::Exact(Real::try_from(x).unwrap()).into(),
+                root: IsolatedRootInterval {
+                    lower: 1.into(),
+                    upper: 2.into(),
+                    exact_root: None,
+                    distinct_root_count: 1,
+                },
+            }
+            .into_point()
+            .unwrap();
+            assert!(point.coordinates().is_none());
+            let [px, py] = finite_retained_point(&point, 0.01, &CurveContext::STRICT).unwrap();
+            assert_eq!(px, x);
+            assert!((py - std::f64::consts::SQRT_2).abs() <= 0.01 / 8.0);
+        }
     }
 }

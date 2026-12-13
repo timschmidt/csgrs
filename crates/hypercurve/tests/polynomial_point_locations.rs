@@ -10,6 +10,7 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build a bivariate power basis with rows indexed by x degree and entries by y degree.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -18,6 +19,8 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Decompose the fixture on the closed box [-1, 1] × [-2, 2] and retain its selected
+/// branches.
 fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -32,10 +35,13 @@ fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
         .unwrap()
 }
 
+/// Construct an exact rational coordinate from fixture integers with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require one preimage on span zero, compare its source parameter exactly and evaluate it
+/// back to the query point.
 fn located(curve: &Curve2, point: &CurvePoint2, expected: &CurveParameter2) -> CurveParameter2 {
     let CurvePointLocations2::Locations(locations) = curve.point_locations(point).unwrap() else {
         panic!("an injective graph has a single preimage");
@@ -54,6 +60,7 @@ fn located(curve: &Curve2, point: &CurvePoint2, expected: &CurveParameter2) -> C
     parameter
 }
 
+/// Require an empty finite preimage for a point excluded by the equation, branch or trim.
 fn absent(curve: &Curve2, point: &CurvePoint2) {
     let CurvePointLocations2::Locations(locations) = curve.point_locations(point).unwrap() else {
         panic!("an off-curve point has no preimage");
@@ -61,6 +68,8 @@ fn absent(curve: &Curve2, point: &CurvePoint2) {
     assert!(locations.is_empty());
 }
 
+/// Recover x = 0 from a quintic fiber through traversal reversal and point-definition
+/// replay.
 #[test]
 fn polynomial_locations_consume_selected_fiber_output() {
     let set = curves(polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]));
@@ -75,6 +84,8 @@ fn polynomial_locations_consume_selected_fiber_output() {
     located(curve, &replay, &x);
 }
 
+/// Check exact parabola incidence, both included trim endpoints and points excluded by the
+/// chart or trim.
 #[test]
 fn polynomial_locations_check_native_points_and_closed_trims() {
     let set = curves(polynomial(&[&[0, 1], &[], &[-1]]));
@@ -98,6 +109,8 @@ fn polynomial_locations_check_native_points_and_closed_trims() {
     absent(&trim, &Point2::from_values(1, 1).into());
 }
 
+/// Locate a quadratic’s selected intersection point on its quintic counterpart before and
+/// after replay.
 #[test]
 fn polynomial_locations_consume_generated_rational_contact() {
     // C(t)=(t^2,-t), with t^5+t^2+5t-5=0 selecting the only contact.
@@ -121,6 +134,7 @@ fn polynomial_locations_consume_generated_rational_contact() {
     located(curve, &replay, &x);
 }
 
+/// Evaluate (t², −t) at the unique unit-interval root of t⁵ + t² + 5t − 5.
 fn generic_point() -> CurvePoint2 {
     let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-5, 5, 1, 0, 0, 1].into_iter().map(Real::from).collect(),
@@ -138,6 +152,8 @@ fn generic_point() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Distinguish opposite square-root branches, their shared origin and exact displacements
+/// of ±2⁻⁸⁰ from a parabola.
 #[test]
 fn polynomial_locations_distinguish_ordered_branches_and_nearby_points() {
     let set = curves(polynomial(&[&[0, 0, 1], &[-1]]));
@@ -162,6 +178,8 @@ fn polynomial_locations_distinguish_ordered_branches_and_nearby_points() {
     }
 }
 
+/// Reuse a selected abscissa as a closed trim, then locate a vertical cut on both resulting
+/// pieces.
 #[test]
 fn polynomial_locations_keep_selected_boundaries_for_later_operations() {
     let point = generic_point();
@@ -197,6 +215,8 @@ fn polynomial_locations_keep_selected_boundaries_for_later_operations() {
     }
 }
 
+/// Check that the point annihilates an independent equation by evaluating it with unit
+/// denominator.
 fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     assert_eq!(
         point
@@ -208,6 +228,8 @@ fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     );
 }
 
+/// Locate transformed points in the original chart after rotation and translation,
+/// reflection or scaling by √2.
 #[test]
 fn polynomial_locations_transport_rational_and_algebraic_similarities() {
     let point = generic_point();
@@ -288,6 +310,7 @@ fn polynomial_locations_transport_rational_and_algebraic_similarities() {
     }
 }
 
+/// Recover the origin on incident cusp and node branches in both traversal directions.
 #[test]
 fn polynomial_locations_preserve_singular_endpoint_incidence() {
     for equation in [
@@ -305,6 +328,8 @@ fn polynomial_locations_preserve_singular_endpoint_incidence() {
     }
 }
 
+/// Deny counted work, then recover the selected preimage on retry and retain certified
+/// policy replay.
 #[test]
 fn polynomial_locations_retry_after_counted_exhaustion() {
     let point = generic_point();
@@ -344,6 +369,8 @@ fn polynomial_locations_retry_after_counted_exhaustion() {
     }
 }
 
+/// Swap a selected quintic ordinate into the target chart and reject a vertically shifted
+/// graph.
 #[test]
 fn selected_ordinate_remains_an_abscissa_in_another_polynomial_chart() {
     // The root a of a^5+a=1/2 is not materialized. Swapping the coordinates
@@ -381,6 +408,8 @@ fn selected_ordinate_remains_an_abscissa_in_another_polynomial_chart() {
     }
 }
 
+/// Invert an independently constructed point on a mapped parabola, reject it outside a trim
+/// and recover a vertical image parameter from the second coordinate.
 #[test]
 fn nonlinear_images_locate_foreign_selected_points_in_the_original_chart() {
     let polynomial = |rows: Vec<Vec<i32>>| {

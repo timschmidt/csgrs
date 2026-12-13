@@ -54917,11 +54917,54 @@ Library and contour-fixture Clippy, workspace formatting, the 19 audit-script
 tests and the tracked-file scan passed. There are 822 Rust sources without
 an exact ledger reference.
 
+## Finite endpoint projection and polynomial point-location fixtures
+
+At `4bd9445d2`, sampling an admitted triangle after a denied root refinement
+returned a material contour. Projecting the selected point (−f64::MAX, √2) from
+its polynomial fiber also returned an infinite x coordinate. Hypercurve owns
+the modeling projection and finite display representatives. P20 governs the
+denial and retry, and P35 retains the fixtures.
+
+- `crates/hypercurve/src/finite_projection.rs` checks the shared work scope
+  before replaying a profile and before returning its contours. Native endpoint
+  lookup propagates work and storage refusals. The denied triangle fixture
+  retries the same profile and checks all three original vertices. A separate
+  fixture exercises direct coordinate projection after a refusal. The selected
+  fiber witness keeps √2 implicit and checks its projected ordinate independently
+  at large positive and negative abscissas. On a vertical Bézier translated
+  by 10²⁰⁰ along x, the old trim sampler returned a parameter of 0.5 for the
+  positive root of 2t² − 1. Both samplers now check projected widths separately
+  on each axis and use an overflow-safe midpoint.
+- Reviewed all of `crates/hypercurve/tests/polynomial_point_locations.rs`,
+  including its exact fixture builders and ten tests. The witnesses cover
+  source-parameter recovery and evaluation, closed trims, branch ordering,
+  shared singular endpoints, paired transforms, nonlinear inverse images,
+  replay of selected points and counted denial followed by a certified retry.
+  The vertical image fixture consumes the second coordinate to recover the
+  preimage. These tests exercise the native point-location interface.
+
+All 16 library tests matching `finite_projection` passed with default features
+and with `svg,dispatch-trace`. The three integration targets
+`modeling_sampling`, `polynomial_point_locations` and `qualified_region_queries`
+passed all 24 tests. The csgrs curve-only downstream sweep fixture
+`sampled_nonlinear_profiles_remain_qualified` passed. Workspace formatting,
+focused Hypercurve Clippy, and private HTML and JSON Rustdoc passed with
+warnings denied where applicable.
+
+Private library Rustdoc attached prose to 86 named items in the projection
+source. Its nine derived Clone, Debug and PartialEq methods had no attached
+prose. The point-location fixture’s private JSON emitted eight documented
+items. The expanded harness separately retained descriptions on all ten tests.
+The tracked-file inventory found 821 Rust sources without an exact ledger
+reference. Repository-wide semantic and configuration review continues.
+
 ## Next work
 
-Trace resource refusals when finite projection asks for optional retained
-native line endpoints. Check preview cache isolation across endpoint reads
-and continue the specialized chord predicate review.
+Check preview cache isolation across endpoint reads and continue the specialized
+chord predicate review. Follow resource propagation during selected-circle
+endpoint sampling, parameter-interval refinement, projected region ownership
+and finite path connectivity. Check the circular arc sampler’s angular step
+floor and radius threshold against its public chord-error description.
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
 Trace the original denominator and operation diagnostics in cross-source
