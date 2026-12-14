@@ -11,9 +11,7 @@
 use core::cmp::Ordering;
 
 use hyperlattice::{Point3, Vector3};
-use hyperlimit::{
-    Aabb3Intersection, Aabb3PointLocation, PlaneSegmentRelation, PlaneSide, PredicateOutcome,
-};
+use hyperlimit::{Aabb3Intersection, Aabb3PointLocation, PlaneSide, PredicateOutcome};
 use hyperreal::{Real, RealSign};
 
 use crate::parameter::decided_parameter;
@@ -234,17 +232,18 @@ impl Triangle3 {
         &self.vertices
     }
 
-    /// Classifies a point against this triangle using exact orientation tests.
+    /// Classify an exact point under strict policy. A single nonzero winding-normal
+    /// component certifies nondegeneracy. Coplanar reports require all three edge
+    /// signs. An unresolved required predicate identifies the operand and refinement need.
     pub fn classify_point(&self, point: &Vector3) -> PhysicsResult<TrianglePointReport3> {
         let [a, b, c] = self.vertices();
         let ab = b - a;
         let ac = c - a;
         let normal = ab.cross(&ac);
         let plane_signed_distance = (point - a).dot(&normal);
-        let normal_signs = [sign(&normal[0])?, sign(&normal[1])?, sign(&normal[2])?];
-        let (edge_signs, classification) = if normal_signs == [RealSign::Zero; 3] {
+        let (edge_signs, classification) = if vector_is_zero("triangle_normal", &normal)? {
             (None, TrianglePointClassification::DegenerateTriangle)
-        } else if sign(&plane_signed_distance)? != RealSign::Zero {
+        } else if sign("triangle_plane_numerator", &plane_signed_distance)? != RealSign::Zero {
             (None, TrianglePointClassification::OffPlane)
         } else {
             // These are the same oriented edge-halfspace predicates used by
@@ -252,9 +251,18 @@ impl Triangle3 {
             // lets the report derive its coarse classification without
             // immediately rebuilding the normal and all three expressions.
             let edge_signs = [
-                sign(&(b - a).cross(&(point - a)).dot(&normal))?,
-                sign(&(c - b).cross(&(point - b)).dot(&normal))?,
-                sign(&(a - c).cross(&(point - c)).dot(&normal))?,
+                sign(
+                    "triangle_edge_ab",
+                    &(b - a).cross(&(point - a)).dot(&normal),
+                )?,
+                sign(
+                    "triangle_edge_bc",
+                    &(c - b).cross(&(point - b)).dot(&normal),
+                )?,
+                sign(
+                    "triangle_edge_ca",
+                    &(a - c).cross(&(point - c)).dot(&normal),
+                )?,
             ];
             let classification = if edge_signs.contains(&RealSign::Negative) {
                 TrianglePointClassification::Outside
@@ -451,14 +459,16 @@ impl Plane3 {
 
     /// Compute the signed numerator and classify the point under the strict policy.
     /// An on-plane result requires separate evidence for a nonzero normal.
+    /// An unresolved side identifies the point numerator in `UndecidedParameter`.
     pub fn classify_point(&self, point: &Vector3) -> PhysicsResult<PlanePointReport3> {
         let signed_distance = (point - &self.point).dot(&self.normal);
         let predicate_plane = self.predicate_plane();
-        let classification = match decide(hyperlimit::classify_point_plane(
-            &point3_from_vector(point),
+        let classification = match plane_side(
+            "point_plane_numerator",
             &predicate_plane,
-            crate::STRICT_PREDICATE_POLICY,
-        ))? {
+            point,
+            &signed_distance,
+        )? {
             PlaneSide::Above => PlanePointClassification::Positive,
             PlaneSide::Below => PlanePointClassification::Negative,
             PlaneSide::On => {
@@ -508,17 +518,25 @@ impl Plane3 {
 
     /// Classify the two endpoints against the oriented plane under the strict policy.
     /// Coincident endpoints are valid. A coplanar result requires a nonzero normal.
+    /// The first unresolved side identifies its endpoint in `UndecidedParameter`.
     pub fn classify_segment(&self, segment: &Segment3) -> PhysicsResult<SegmentPlaneReport3> {
         let start_signed_distance = (&segment.start - &self.point).dot(&self.normal);
         let end_signed_distance = (&segment.end - &self.point).dot(&self.normal);
         let predicate_plane = self.predicate_plane();
-        let classification = match decide(hyperlimit::classify_plane_segment(
+        let start = plane_side(
+            "start_plane_numerator",
             &predicate_plane,
-            &point3_from_vector(&segment.start),
-            &point3_from_vector(&segment.end),
-            crate::STRICT_PREDICATE_POLICY,
-        ))? {
-            PlaneSegmentRelation::Coplanar => {
+            &segment.start,
+            &start_signed_distance,
+        )?;
+        let end = plane_side(
+            "end_plane_numerator",
+            &predicate_plane,
+            &segment.end,
+            &end_signed_distance,
+        )?;
+        let classification = match (start, end) {
+            (PlaneSide::On, PlaneSide::On) => {
                 require_nonzero_vector(
                     "plane_normal",
                     &self.normal,
@@ -526,16 +544,12 @@ impl Plane3 {
                 )?;
                 SegmentPlaneClassification::Coplanar
             }
-            PlaneSegmentRelation::Crossing => SegmentPlaneClassification::Crosses,
-            PlaneSegmentRelation::Above => SegmentPlaneClassification::PositiveSide,
-            PlaneSegmentRelation::Below => SegmentPlaneClassification::NegativeSide,
-            PlaneSegmentRelation::EndpointTouch => {
-                let start_sign = sign(&start_signed_distance)?;
-                if start_sign == RealSign::Zero {
-                    SegmentPlaneClassification::StartOnPlane
-                } else {
-                    SegmentPlaneClassification::EndOnPlane
-                }
+            (PlaneSide::On, _) => SegmentPlaneClassification::StartOnPlane,
+            (_, PlaneSide::On) => SegmentPlaneClassification::EndOnPlane,
+            (PlaneSide::Above, PlaneSide::Above) => SegmentPlaneClassification::PositiveSide,
+            (PlaneSide::Below, PlaneSide::Below) => SegmentPlaneClassification::NegativeSide,
+            (PlaneSide::Above, PlaneSide::Below) | (PlaneSide::Below, PlaneSide::Above) => {
+                SegmentPlaneClassification::Crosses
             }
         };
         Ok(SegmentPlaneReport3 {
@@ -617,6 +631,40 @@ pub(crate) fn classify_ray_plane(
     })
 }
 
+/// Use the kernel's coefficient-form plane predicate first. If it is unresolved,
+/// the report's equivalent translated dot product can still certify the side.
+fn plane_side(
+    parameter: &'static str,
+    plane: &hyperlimit::Plane3,
+    point: &Vector3,
+    numerator: &Real,
+) -> PhysicsResult<PlaneSide> {
+    if let Some(side) =
+        hyperlimit::classify_point_plane(&point3_from_vector(point), plane, STRICT_PREDICATE_POLICY)
+            .value()
+    {
+        return Ok(side);
+    }
+    Ok(match sign(parameter, numerator)? {
+        RealSign::Positive => PlaneSide::Above,
+        RealSign::Negative => PlaneSide::Below,
+        RealSign::Zero => PlaneSide::On,
+    })
+}
+
+/// Deciding equality requires three zeros. One certified nonzero coordinate suffices
+/// for inequality even when another coordinate needs more precision.
+fn vector_is_zero(parameter: &'static str, vector: &Vector3) -> PhysicsResult<bool> {
+    decided_parameter(
+        parameter,
+        hyperlimit::point3_equal(
+            &point3_from_vector(vector),
+            &Point3::origin(),
+            STRICT_PREDICATE_POLICY,
+        ),
+    )
+}
+
 /// A single certified nonzero coordinate suffices. Preserve the predicate's
 /// refinement request when equality to the zero vector remains undecided.
 fn require_nonzero_vector(
@@ -624,10 +672,7 @@ fn require_nonzero_vector(
     vector: &Vector3,
     invalid: PhysicsError,
 ) -> PhysicsResult<()> {
-    let zero = hyperlimit::Point3::new(Real::zero(), Real::zero(), Real::zero());
-    let equal =
-        hyperlimit::point3_equal(&point3_from_vector(vector), &zero, STRICT_PREDICATE_POLICY);
-    if decided_parameter(parameter, equal)? {
+    if vector_is_zero(parameter, vector)? {
         Err(invalid)
     } else {
         Ok(())
@@ -641,27 +686,35 @@ fn choose_support_axis(
     direction: &Real,
     zero_direction: &mut bool,
 ) -> PhysicsResult<Real> {
-    match sign(direction)? {
-        RealSign::Positive => {
+    match decide(hyperlimit::compare_reals(
+        direction,
+        &Real::zero(),
+        STRICT_PREDICATE_POLICY,
+    ))? {
+        Ordering::Greater => {
             *zero_direction = false;
             Ok(max.clone())
         }
-        RealSign::Negative => {
+        Ordering::Less => {
             *zero_direction = false;
             Ok(min.clone())
         }
-        RealSign::Zero => Ok(min.clone()),
+        Ordering::Equal => Ok(min.clone()),
     }
 }
 
-/// Compare a scalar to zero under the shape query's strict policy.
-fn sign(value: &Real) -> PhysicsResult<RealSign> {
-    match hyperlimit::compare_reals(value, &Real::zero(), crate::STRICT_PREDICATE_POLICY).value() {
-        Some(core::cmp::Ordering::Less) => Ok(RealSign::Negative),
-        Some(core::cmp::Ordering::Equal) => Ok(RealSign::Zero),
-        Some(core::cmp::Ordering::Greater) => Ok(RealSign::Positive),
-        None => Err(PhysicsError::UnknownShapeQuery),
-    }
+/// Compare a required report scalar to zero and retain its strict refusal with the operand name.
+fn sign(parameter: &'static str, value: &Real) -> PhysicsResult<RealSign> {
+    Ok(
+        match decided_parameter(
+            parameter,
+            hyperlimit::compare_reals(value, &Real::zero(), STRICT_PREDICATE_POLICY),
+        )? {
+            Ordering::Less => RealSign::Negative,
+            Ordering::Equal => RealSign::Zero,
+            Ordering::Greater => RealSign::Positive,
+        },
+    )
 }
 
 /// Admit ordered or equal bounds and propagate undecidable order.

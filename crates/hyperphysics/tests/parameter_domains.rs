@@ -247,3 +247,109 @@ fn interval_admission_preserves_unresolved_bound_order() {
         }
     );
 }
+
+/// The triangle's normal is (-h, 0, 1). Its last coordinate proves it nonzero
+/// even when strict refinement cannot separate the small positive height h from zero.
+#[test]
+fn triangle_partial_normal_has_a_nonzero_witness() {
+    use hyperphysics::{Triangle3, TrianglePointClassification, Vector3};
+    let a = Vector3::zero();
+    let b = Vector3::new([1.into(), 0.into(), interior_near_zero()]);
+    let c = Vector3::new([0.into(), 1.into(), 0.into()]);
+    for vertices in [[a.clone(), b.clone(), c.clone()], [a.clone(), c, b]] {
+        let triangle = Triangle3::new(vertices);
+        let at_corner = triangle.classify_point(&a).unwrap();
+        assert_eq!(
+            at_corner.classification,
+            TrianglePointClassification::Boundary
+        );
+        assert_eq!(
+            at_corner.edge_signs,
+            Some([
+                hyperreal::RealSign::Zero,
+                hyperreal::RealSign::Positive,
+                hyperreal::RealSign::Zero
+            ])
+        );
+        let above = triangle
+            .classify_point(&Vector3::new([0.into(), 0.into(), 1.into()]))
+            .unwrap();
+        assert_eq!(above.classification, TrianglePointClassification::OffPlane);
+        assert_eq!(above.edge_signs, None);
+    }
+}
+
+/// Label the endpoint whose side is unresolved, including when its partner is on
+/// the plane. Point and triangle queries must also retain the native strict receipt.
+#[test]
+fn plane_and_triangle_queries_retain_required_sign_receipts() {
+    use hyperphysics::{Plane3, Segment3, Triangle3, Vector3};
+    let h = interior_near_zero();
+    let o = Vector3::zero();
+    let x = Vector3::new([1.into(), 0.into(), 0.into()]);
+    let y = Vector3::new([0.into(), 1.into(), 0.into()]);
+    let tiny = Vector3::new([0.into(), 0.into(), h.clone()]);
+    let normal = Vector3::new([0.into(), 0.into(), 1.into()]);
+    let plane = Plane3::new(o.clone(), normal);
+    let triangle = Triangle3::new([o.clone(), x.clone(), y]);
+    let thin = Triangle3::new([o.clone(), x, tiny.clone()]);
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::compare_reals(&h, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected unresolved sign")
+    };
+    for (result, parameter) in [
+        (
+            plane.classify_point(&tiny).unwrap_err(),
+            "point_plane_numerator",
+        ),
+        (
+            plane
+                .classify_segment(&Segment3::new(tiny.clone(), o.clone()))
+                .unwrap_err(),
+            "start_plane_numerator",
+        ),
+        (
+            plane
+                .classify_segment(&Segment3::new(o.clone(), tiny.clone()))
+                .unwrap_err(),
+            "end_plane_numerator",
+        ),
+        (
+            triangle.classify_point(&tiny).unwrap_err(),
+            "triangle_plane_numerator",
+        ),
+        (
+            triangle
+                .classify_point(&Vector3::new([2.into(), h.clone(), 0.into()]))
+                .unwrap_err(),
+            "triangle_edge_ab",
+        ),
+        (
+            triangle
+                .classify_point(&Vector3::new([
+                    Real::from(1) - h.clone(),
+                    0.into(),
+                    0.into(),
+                ]))
+                .unwrap_err(),
+            "triangle_edge_bc",
+        ),
+        (
+            triangle
+                .classify_point(&Vector3::new([h, 2.into(), 0.into()]))
+                .unwrap_err(),
+            "triangle_edge_ca",
+        ),
+        (thin.classify_point(&o).unwrap_err(), "triangle_normal"),
+    ] {
+        assert_eq!(
+            result,
+            PhysicsError::UndecidedParameter {
+                parameter,
+                needed,
+                stage
+            }
+        );
+    }
+}

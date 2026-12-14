@@ -299,6 +299,8 @@ pub enum VoxelTriangleSolidClassification {
 
 /// Check for empty or degenerate input before deciding contact with the closed cell.
 /// A certified contact can decide the result even if another row is unresolved.
+/// If no row proves contact, preserve the first scalar-order error. A row
+/// with unresolved preflight alone yields an unknown cell classification.
 pub fn classify_cell_against_triangle_surface_mesh(
     address: VoxelAddress,
     frame: &GridFrame,
@@ -317,14 +319,25 @@ fn classify_surface_cell(
 ) -> HypervoxelResult<VoxelTriangleMeshClassification> {
     let bounds = address.bounds(frame)?;
     let mut saw_unknown = false;
+    let mut first_order_error = None;
     for triangle in &mesh.triangles {
-        match triangle_intersects_cell(triangle, &bounds)? {
-            TriangleCellIntersection::Intersects => {
+        match triangle_intersects_cell(triangle, &bounds) {
+            Ok(TriangleCellIntersection::Intersects) => {
                 return Ok(VoxelTriangleMeshClassification::Boundary);
             }
-            TriangleCellIntersection::Disjoint => {}
-            TriangleCellIntersection::Unknown => saw_unknown = true,
+            Ok(TriangleCellIntersection::Disjoint) => {}
+            Ok(TriangleCellIntersection::Unknown) => saw_unknown = true,
+            Err(
+                error @ (HypervoxelError::UnknownOrdering { .. }
+                | HypervoxelError::UnknownScalarOrdering { .. }),
+            ) => {
+                first_order_error.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
         }
+    }
+    if let Some(error) = first_order_error {
+        return Err(error);
     }
     Ok(if saw_unknown {
         VoxelTriangleMeshClassification::Unknown
@@ -659,7 +672,7 @@ fn validate_surface_source(source: &ExactTriangleSurfaceMesh) -> HypervoxelResul
 pub(crate) enum TriangleCellIntersection {
     /// An axis separates the closed sets.
     Disjoint,
-    /// Every tested nonzero axis has overlapping closed projections.
+    /// Closed projections overlap on every axis or a source vertex belongs to the cell.
     Intersects,
     /// A required triangle preflight predicate was undecided.
     Unknown,
@@ -804,25 +817,59 @@ pub(crate) fn triangle_intersects_cell(
         return Ok(TriangleCellIntersection::Unknown);
     }
 
-    let triangle_bounds = triangle_bounds(triangle)?;
-    let cell_min = point3(&bounds.min);
-    let cell_max = point3(&bounds.max);
-    if decide_aabb(classify_aabb3_intersection(
-        &point3(&triangle_bounds.min),
-        &point3(&triangle_bounds.max),
-        &cell_min,
-        &cell_max,
-        hyperlimit::PredicatePolicy::STRICT,
-    ))? == Aabb3Intersection::Disjoint
-    {
-        return Ok(TriangleCellIntersection::Disjoint);
-    }
+    let relation = triangle_bounds(triangle).and_then(|triangle_bounds| {
+        decide_aabb(classify_aabb3_intersection(
+            &point3(&triangle_bounds.min),
+            &point3(&triangle_bounds.max),
+            &point3(&bounds.min),
+            &point3(&bounds.max),
+            hyperlimit::PredicatePolicy::STRICT,
+        ))
+    });
+    triangle_cell_contact(triangle, bounds, relation)
+}
 
-    triangle_intersects_cell_after_aabb(triangle, bounds)
+/// Classify a preflighted triangle using its closed box relation and the remaining
+/// separating axes. If an order declines, any source vertex certified inside or
+/// on the cell independently proves contact. Otherwise retain the original error.
+pub(crate) fn triangle_cell_contact(
+    triangle: &ExactTriangle3,
+    bounds: &CellBounds,
+    relation: HypervoxelResult<Aabb3Intersection>,
+) -> HypervoxelResult<TriangleCellIntersection> {
+    let result = match relation {
+        Ok(Aabb3Intersection::Disjoint) => Ok(TriangleCellIntersection::Disjoint),
+        Ok(_) => triangle_intersects_cell_after_aabb(triangle, bounds),
+        Err(error) => Err(error),
+    };
+    match result {
+        Err(
+            error @ (HypervoxelError::UnknownOrdering { .. }
+            | HypervoxelError::UnknownScalarOrdering { .. }),
+        ) => {
+            let min = point3(&bounds.min);
+            let max = point3(&bounds.max);
+            if triangle.vertices.iter().any(|vertex| {
+                hyperlimit::classify_point_aabb3(
+                    &min,
+                    &max,
+                    &point3(vertex),
+                    hyperlimit::PredicatePolicy::STRICT,
+                )
+                .value()
+                .is_some_and(hyperlimit::Aabb3PointLocation::is_inside_or_boundary)
+            }) {
+                Ok(TriangleCellIntersection::Intersects)
+            } else {
+                Err(error)
+            }
+        }
+        other => other,
+    }
 }
 
 /// Test the triangle normal and nine edge/axis crosses after coordinate-axis overlap is known.
-pub(crate) fn triangle_intersects_cell_after_aabb(
+fn triangle_intersects_cell_after_aabb(
     triangle: &ExactTriangle3,
     bounds: &CellBounds,
 ) -> HypervoxelResult<TriangleCellIntersection> {

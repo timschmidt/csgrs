@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Spatial point/triangle classification can certify nondegeneracy from one
+  normal component and exterior from one negative edge. Retained orientation
+  queries retry incomplete normal evidence under the requested policy.
+
 - Witnessed support bounds now expose the predicate receipts of `build`,
   `refresh` and source `replay`. Expansion metadata has its own `replay`.
   Failed refreshes restore all changed slabs for retry.

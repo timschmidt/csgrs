@@ -268,3 +268,53 @@ fn ray_intersection_parameter_uses_supplied_vector_scales() {
         }
     }
 }
+
+/// At the authored plane point the translated numerator is exactly zero. Moving
+/// by one along x gives the signed x component of the unnormalized normal.
+#[test]
+fn translated_plane_reuses_endpoint_incidence_in_either_segment_order() {
+    let anchor = Vector3::new([Real::one().sin(), Real::e().cos(), Real::pi()]);
+    let normal = Vector3::new([r(3), Real::one().cos(), Real::e().sin()]);
+    let plane = Plane3::new(anchor.clone(), normal);
+    let above = &anchor + &v(1, 0, 0);
+    let point = plane.classify_point(&anchor).unwrap();
+    assert_eq!(point.classification, PlanePointClassification::OnPlane);
+    assert_eq!(point.signed_distance, Real::zero());
+    // The y and z terms cancel exactly. Keep the x displacement in its
+    // source representation so equality does not assume rational normalization.
+    let step = (&above[0] - &anchor[0]) * r(3);
+    assert_eq!(
+        hyperlimit::compare_reals(&step, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+            .value(),
+        Some(core::cmp::Ordering::Greater)
+    );
+    for (start, end, classification, numerators) in [
+        (
+            &anchor,
+            &above,
+            SegmentPlaneClassification::StartOnPlane,
+            [Real::zero(), step.clone()],
+        ),
+        (
+            &above,
+            &anchor,
+            SegmentPlaneClassification::EndOnPlane,
+            [step, Real::zero()],
+        ),
+        (
+            &anchor,
+            &anchor,
+            SegmentPlaneClassification::Coplanar,
+            [Real::zero(), Real::zero()],
+        ),
+    ] {
+        let report = plane
+            .classify_segment(&Segment3::new(start.clone(), end.clone()))
+            .unwrap();
+        assert_eq!(report.classification, classification);
+        assert_eq!(
+            [report.start_signed_distance, report.end_signed_distance],
+            numerators
+        );
+    }
+}

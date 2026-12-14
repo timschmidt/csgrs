@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+- Triangle reports can use a single nonzero normal coordinate. Unresolved
+  triangle signs and point or segment plane sides now identify the operand
+  and carry the strict refinement receipt in `UndecidedParameter`.
+
 - Opt-in `certified-flow` builds source-bound Newtonian force fields for fixed
   exact mass, retaining strict mass evidence and original force provenance.
   `ForceAccumulator3::dynamics` supplies constant-force models; physical step and

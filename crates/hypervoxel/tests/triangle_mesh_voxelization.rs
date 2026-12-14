@@ -430,12 +430,93 @@ fn empty_and_partly_degenerate_sources_do_not_publish_cell_classifications() {
     }
 }
 
+/// The addition formula makes this expression zero, while its strict scalar
+/// enclosure still spans both signs at the current refinement floor.
+fn unresolved_sine_identity() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
+/// The triangle contains the origin and has unit projected area determinant
+/// in xy. A small unresolved tilt must allow preflight and closed-cell contact.
+#[test]
+fn triangle_preflight_uses_a_nonzero_projected_area() {
+    let tilt = unresolved_sine_identity() + Real::new("1e-700".parse().unwrap());
+    let mesh = ExactTriangleSurfaceMesh::new(vec![tri([
+        [r(0), r(0), r(0)],
+        [r(1), r(0), tilt],
+        [r(0), r(1), r(0)],
+    ])]);
+    assert!(mesh.report().exact_triangle_source_ready);
+    let address = VoxelAddress::new(0, [0; 3]).unwrap();
+    assert_eq!(
+        classify_cell_against_triangle_surface_mesh(address, &frame(0), &mesh).unwrap(),
+        VoxelTriangleMeshClassification::Boundary
+    );
+}
+
+/// The lower box face has unresolved incidence with z=0. Its upper face lies
+/// inside the closed cell at z=1/2. Source order must not hide that contact.
+#[test]
+fn later_facet_certifies_contact_after_unresolved_cell_ordering() {
+    let mut rows = rectangular_box_triangles([0; 3], [1; 3]);
+    let bottom = -(unresolved_sine_identity() + Real::new("1e-700".parse().unwrap()));
+    for row in &mut rows {
+        for vertex in &mut row.vertices {
+            vertex[2] = if vertex[2] == Real::zero() {
+                bottom.clone()
+            } else {
+                rf(1, 2)
+            };
+        }
+    }
+    rows.rotate_left(8);
+    let address = VoxelAddress::new(0, [0; 3]).unwrap();
+    // These two bottom facets have no certified point on either side of z=0.
+    let bottom_only = ExactTriangleSurfaceMesh::new(rows[..2].to_vec());
+    assert!(matches!(
+        classify_cell_against_triangle_surface_mesh(address, &frame(0), &bottom_only),
+        Err(HypervoxelError::UnknownScalarOrdering {
+            field: "triangle-aabb"
+        })
+    ));
+    for (rows, skipped_unknown) in [
+        (rows.clone(), true),
+        (rows.into_iter().rev().collect(), false),
+    ] {
+        let surface = ExactTriangleSurfaceMesh::new(rows);
+        let solid =
+            ExactTriangleSolid::new(ExactTriangleSolidMesh::new(surface.clone(), true)).unwrap();
+        assert_eq!(
+            classify_cell_against_triangle_surface_mesh(address, &frame(0), &surface).unwrap(),
+            VoxelTriangleMeshClassification::Boundary
+        );
+        let report =
+            classify_cell_against_exact_triangle_solid(address, &frame(0), &solid).unwrap();
+        assert_eq!(
+            report.classification,
+            VoxelTriangleSolidClassification::Boundary
+        );
+        assert_eq!(report.boundary_unknown, skipped_unknown);
+        assert_eq!(report.is_fully_certified(), !skipped_unknown);
+        assert!(report.ray_attempts.is_empty());
+        let (_, counts) = voxelize_exact_triangle_surface_mesh(
+            frame(0),
+            &surface,
+            MaterialRegionId(1),
+            VoxelizationPolicy::conservative_cover(),
+        )
+        .unwrap();
+        assert_eq!(counts.boundary_cells, 1);
+        assert_eq!(counts.unknown_cells, 0);
+    }
+}
+
 /// Strict preflight must distinguish an unproved triangle from a proved degenerate row.
 #[test]
 fn unresolved_triangle_preflight_preserves_predicate_failure() {
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let zero = unresolved_sine_identity();
     let mut rows = rectangular_box_triangles([0; 3], [2; 3]);
     let triangle = tri([[r(0), r(0), r(0)], [r(1), r(0), r(0)], [r(0), zero, r(0)]]);
     assert!(triangle.report().unknown_predicate);

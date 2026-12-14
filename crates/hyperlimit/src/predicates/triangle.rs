@@ -23,7 +23,7 @@ use crate::predicates::segment_plane::{
     intersect_segment_with_plane_values_with_policy, point_plane_value,
 };
 use crate::real::{add_ref, mul_ref, sub_ref};
-use crate::resolve::{resolve_composite_policy, resolve_real_sign_direct};
+use crate::resolve::{map_outcome, resolve_composite_policy, resolve_real_sign_direct};
 use hyperreal::Real;
 
 /// Retained winding normal and component-sign outcome for one ordered spatial triangle.
@@ -35,7 +35,7 @@ use hyperreal::Real;
 #[derive(Clone, Debug)]
 pub struct Triangle3Orientation {
     /// Unnormalized winding-normal expressions for the original ordered triangle.
-    normal: Triangle3Normal,
+    normal: Point3,
     /// Stored component-sign outcome, including possible uncertainty or approximation.
     normal_signs: PredicateOutcome<[Sign; 3]>,
 }
@@ -312,11 +312,12 @@ pub fn triangle3_orientation(
 
 /// Classify a spatial point using orientation retained for the same ordered vertices.
 ///
-/// The source association is required but unchecked. Accepted decided signs and
-/// Unknown outcomes are reused; a cached Unknown therefore propagates without a
-/// fresh sign attempt. Disallowed certainty triggers new signs of the stored normal,
-/// not reconstruction from the current vertices. Remaining plane/edge checks follow
-/// the supplied policy and accumulate consumed receipts.
+/// The caller must supply the original ordered vertices. A certified sign tuple
+/// decides whether the winding normal is zero. For an incomplete or qualified
+/// tuple, coordinate equality can prove nondegeneracy from one component or
+/// retry a previous refusal under the active policy. Disallowed certainty
+/// triggers fresh signs of the stored normal. The plane and edge decisions
+/// retain the certainty of the evidence used.
 pub fn classify_point_triangle3_with_orientation(
     a: &Point3,
     b: &Point3,
@@ -332,11 +333,12 @@ pub fn classify_point_triangle3_with_orientation(
 
 /// Classify a spatial point by normal nondegeneracy, coplanarity, and edge halfspaces.
 ///
+/// One certified nonzero normal coordinate suffices for nondegeneracy.
 /// A zero winding normal yields Degenerate; a nonzero plane orientation yields
 /// OffPlane. Otherwise tests `normal . ((edge_end-edge_start) x (point-edge_start))`
-/// for AB, BC, CA. All three edge calls run before their outcomes are reduced, so
-/// an unresolved edge can prevent an Outside answer even after another is negative.
-/// Decisions retain consumed certainty/stage; encountered Unknown remains explicit.
+/// for AB, BC, CA. A negative edge suffices for Outside. The other locations
+/// require all three signs. The outcome retains the certainty and stage of its
+/// supporting plane, normal and edge decisions.
 pub fn classify_point_triangle3_with_policy(
     a: &Point3,
     b: &Point3,
@@ -873,38 +875,50 @@ pub fn classify_ray_triangle3_intersection_with_policy(
 /// Consume a matching winding normal, reject degeneracy/off-plane queries, then test edges.
 ///
 /// Trusts the normal/source association and supplied sign outcome. Evaluates all
-/// three edge calls before reducing AB, BC, CA outcomes; a later Unknown prevents
-/// an earlier negative edge from becoming Outside. Combines consumed receipts,
-/// then uses zero counts to distinguish interior, edge, and vertex.
+/// three edge calls in AB, BC, CA order. Exterior needs one negative witness.
+/// Interior, edge and vertex require all three signs and their combined receipt.
 fn classify_point_triangle3_impl(
     a: &Point3,
     b: &Point3,
     c: &Point3,
     point: &Point3,
     policy: PredicatePolicy,
-    normal: &Triangle3Normal,
+    normal: &Point3,
     normal_signs_outcome: PredicateOutcome<[Sign; 3]>,
 ) -> PredicateOutcome<Triangle3Location> {
-    let mut certainty = Certainty::Exact;
-    let mut stage = Escalation::Structural;
-
-    let normal_signs = match normal_signs_outcome {
+    let from_signs = map_outcome(normal_signs_outcome, |signs| signs == [Sign::Zero; 3]);
+    let degeneracy = match from_signs {
         PredicateOutcome::Decided {
-            value,
-            certainty: normal_certainty,
-            stage: normal_stage,
-        } => {
-            certainty = max_certainty(certainty, normal_certainty);
-            stage = max_stage(stage, normal_stage);
-            value
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        } => from_signs,
+        _ => {
+            // A missing or approximate component may be irrelevant to the conjunction.
+            let zero = crate::point3_equal(normal, &Point3::origin(), policy);
+            if zero.value().is_some() {
+                zero
+            } else {
+                from_signs
+            }
         }
+    };
+    let (mut certainty, mut stage) = match degeneracy {
+        PredicateOutcome::Decided {
+            value: true,
+            certainty,
+            stage,
+        } => {
+            return PredicateOutcome::decided(Triangle3Location::Degenerate, certainty, stage);
+        }
+        PredicateOutcome::Decided {
+            value: false,
+            certainty,
+            stage,
+        } => (certainty, stage),
         PredicateOutcome::Unknown { needed, stage } => {
             return PredicateOutcome::unknown(needed, stage);
         }
     };
-    if normal_signs == [Sign::Zero, Sign::Zero, Sign::Zero] {
-        return PredicateOutcome::decided(Triangle3Location::Degenerate, certainty, stage);
-    }
 
     let plane_sign = match triangle3_sign(
         orient3d_with_policy(a, b, c, point, policy),
@@ -918,24 +932,34 @@ fn classify_point_triangle3_impl(
         return PredicateOutcome::decided(Triangle3Location::OffPlane, certainty, stage);
     }
 
-    let edge_ab = edge_halfspace3_sign(normal, a, b, point, policy, &mut certainty, &mut stage);
-    let edge_bc = edge_halfspace3_sign(normal, b, c, point, policy, &mut certainty, &mut stage);
-    let edge_ca = edge_halfspace3_sign(normal, c, a, point, policy, &mut certainty, &mut stage);
-    let edge_signs = match (edge_ab, edge_bc, edge_ca) {
-        (Ok(ab), Ok(bc), Ok(ca)) => [ab, bc, ca],
-        (Err(unknown), _, _) | (_, Err(unknown), _) | (_, _, Err(unknown)) => {
-            return unknown.into_outcome();
-        }
-    };
-
-    if edge_signs.contains(&Sign::Negative) {
-        return PredicateOutcome::decided(Triangle3Location::Outside, certainty, stage);
-    }
-
-    let zero_count = edge_signs
+    let edges = [(a, b), (b, c), (c, a)]
+        .map(|(start, end)| edge_halfspace3_sign(normal, start, end, point, policy));
+    let exterior = edges
         .iter()
-        .filter(|&&sign| sign == Sign::Zero)
-        .count();
+        .filter_map(|edge| match *edge {
+            PredicateOutcome::Decided {
+                value: Sign::Negative,
+                certainty,
+                stage,
+            } => Some((certainty, stage)),
+            _ => None,
+        })
+        .min_by_key(|(certainty, _)| certainty_rank(*certainty));
+    if let Some((edge_certainty, edge_stage)) = exterior {
+        return PredicateOutcome::decided(
+            Triangle3Location::Outside,
+            max_certainty(certainty, edge_certainty),
+            max_stage(stage, edge_stage),
+        );
+    }
+    let mut zero_count = 0;
+    for edge in edges {
+        match triangle3_sign(edge, &mut certainty, &mut stage) {
+            Ok(Sign::Zero) => zero_count += 1,
+            Ok(_) => {}
+            Err(unknown) => return unknown.into_outcome(),
+        }
+    }
     let location = match zero_count {
         0 => Triangle3Location::Inside,
         1 => Triangle3Location::OnEdge,
@@ -1220,21 +1244,8 @@ fn triangle_orientation_with_policy_and_facts(
     }
 }
 
-/// Unnormalized exact component expressions of a spatial triangle's winding normal.
-///
-/// May be zero; construction alone does not decide degeneracy or retain vertex identity.
-#[derive(Clone, Debug)]
-struct Triangle3Normal {
-    /// X component of the unnormalized winding normal.
-    x: Real,
-    /// Y component of the unnormalized winding normal.
-    y: Real,
-    /// Z component of the unnormalized winding normal.
-    z: Real,
-}
-
 /// Construct `(b-a) x (c-a)` with difference-of-products kernels preserving cancellations.
-fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Triangle3Normal {
+fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Point3 {
     let abx = sub_ref(&b.x, &a.x);
     let aby = sub_ref(&b.y, &a.y);
     let abz = sub_ref(&b.z, &a.z);
@@ -1244,7 +1255,7 @@ fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Triangle3Normal {
 
     // Vertical/extruded faces can have equal projected edges. The scalar
     // primitive proves their cancelling products before expression expansion.
-    Triangle3Normal {
+    Point3 {
         x: Real::diff_of_products(&aby, &acz, &abz, &acy),
         y: Real::diff_of_products(&abz, &acx, &abx, &acz),
         z: Real::diff_of_products(&abx, &acy, &aby, &acx),
@@ -1256,9 +1267,8 @@ fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Triangle3Normal {
 /// Does not reject a zero normal: degenerate triangles produce a zero equation.
 fn triangle_support_plane(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
     let normal = triangle3_normal(a, b, c);
-    let normal_point = Point3::new(normal.x, normal.y, normal.z);
-    let offset = neg_real(&dot_point3(&normal_point, a));
-    Plane3::new(normal_point, offset)
+    let offset = neg_real(&dot_point3(&normal, a));
+    Plane3::new(normal, offset)
 }
 
 /// Construct a homogeneous line with direction `end-start` and moment `start x direction`.
@@ -1676,7 +1686,7 @@ fn sign_for_ray_triangle(value: &Real, policy: PredicatePolicy) -> PredicateOutc
 
 /// Resolve normal components in x/y/z order, returning their combined receipt or first Unknown.
 fn triangle3_normal_signs_outcome(
-    normal: &Triangle3Normal,
+    normal: &Point3,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<[Sign; 3]> {
     let mut certainty = Certainty::Exact;
@@ -1692,19 +1702,17 @@ fn triangle3_normal_signs_outcome(
     }
 }
 
-/// Resolve `normal . ((edge_end-edge_start) x (point-edge_start))` and merge its receipt.
+/// Resolve `normal . ((edge_end-edge_start) x (point-edge_start))` with its own receipt.
 ///
 /// The normal must correspond to the containing triangle; this helper checks no
 /// source association, coplanarity, or normal nondegeneracy.
 fn edge_halfspace3_sign(
-    normal: &Triangle3Normal,
+    normal: &Point3,
     start: &Point3,
     end: &Point3,
     point: &Point3,
     policy: PredicatePolicy,
-    certainty: &mut Certainty,
-    stage: &mut Escalation,
-) -> Result<Sign, Triangle3Unknown> {
+) -> PredicateOutcome<Sign> {
     let ex = sub_ref(&end.x, &start.x);
     let ey = sub_ref(&end.y, &start.y);
     let ez = sub_ref(&end.z, &start.z);
@@ -1722,11 +1730,7 @@ fn edge_halfspace3_sign(
     let nxy = add_ref(&nx, &ny);
     let dot = add_ref(&nxy, &nz);
 
-    triangle3_sign(
-        resolve_real_sign_direct(&dot, policy, RefinementNeed::RealRefinement),
-        certainty,
-        stage,
-    )
+    resolve_real_sign_direct(&dot, policy, RefinementNeed::RealRefinement)
 }
 
 /// Resolve three scalar signs sequentially, accumulating receipts until the first Unknown.
@@ -1966,6 +1970,118 @@ mod tests {
             crate::triangle3_winding_normal_sign(&a, &b, &c, &down, APPROX).value(),
             Some(Sign::Negative)
         );
+    }
+
+    /// Unresolved x cannot invalidate the unit z component of the winding normal.
+    /// Exercise both fresh and retained orientation, including strict replay after a
+    /// permissive build. The component-sign accessor still describes the complete tuple.
+    #[test]
+    fn partial_normal_preserves_point_classification() {
+        let a = p3(0.0, 0.0, 0.0);
+        let b = Point3::new(Real::one(), Real::zero(), terminal_zero());
+        let c = p3(0.0, 1.0, 0.0);
+        let above = p3(0.0, 0.0, 1.0);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let orientation = triangle3_orientation(&a, &b, &c, policy);
+            if policy == PredicatePolicy::STRICT {
+                assert!(matches!(
+                    orientation.normal_signs(),
+                    PredicateOutcome::Unknown { .. }
+                ));
+            }
+            for (point, expected) in [
+                (&a, Triangle3Location::OnVertex),
+                (&above, Triangle3Location::OffPlane),
+            ] {
+                for result in [
+                    classify_point_triangle3_with_policy(
+                        &a,
+                        &b,
+                        &c,
+                        point,
+                        PredicatePolicy::STRICT,
+                    ),
+                    classify_point_triangle3_with_orientation(
+                        &a,
+                        &b,
+                        &c,
+                        point,
+                        &orientation,
+                        PredicatePolicy::STRICT,
+                    ),
+                ] {
+                    assert_eq!(result.value(), Some(expected));
+                }
+            }
+        }
+    }
+
+    /// One negative edge proves exterior even if the preceding or following edge
+    /// needs refinement. A permissive caller can consume this same strict witness.
+    #[test]
+    fn negative_edge_independently_certifies_exterior() {
+        let a = p3(0.0, 0.0, 0.0);
+        let b = p3(1.0, 0.0, 0.0);
+        let c = p3(0.0, 1.0, 0.0);
+        for point in [
+            Point3::new(Real::from(2), terminal_zero(), Real::zero()),
+            Point3::new(terminal_zero(), Real::from(2), Real::zero()),
+        ] {
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                assert!(matches!(
+                    classify_point_triangle3_with_policy(&a, &b, &c, &point, policy),
+                    PredicateOutcome::Decided {
+                        value: Triangle3Location::Outside,
+                        certainty: Certainty::Exact | Certainty::Filtered,
+                        ..
+                    }
+                ));
+            }
+        }
+        // OffPlane versus Outside still depends on the plane decision.
+        let near_plane = Point3::new(Real::from(2), Real::one(), terminal_zero());
+        assert!(matches!(
+            classify_point_triangle3_with_policy(&a, &b, &c, &near_plane, PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert!(matches!(
+            classify_point_triangle3_with_policy(&a, &b, &c, &near_plane, APPROX),
+            PredicateOutcome::Decided {
+                value: Triangle3Location::Outside,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+    }
+
+    /// A strict full-tuple refusal may be retried under a policy authorizing a
+    /// terminal. A later strict replay must still require a proof of zero area.
+    #[test]
+    fn retained_triangle_retries_normal_degeneracy_across_policies() {
+        let a = p3(0.0, 0.0, 0.0);
+        let b = p3(1.0, 0.0, 0.0);
+        let c = Point3::new(Real::zero(), terminal_zero(), Real::zero());
+        let record = triangle3_orientation(&a, &b, &c, PredicatePolicy::STRICT);
+        let replay =
+            |policy| classify_point_triangle3_with_orientation(&a, &b, &c, &a, &record, policy);
+        assert!(matches!(
+            replay(PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        let direct = classify_point_triangle3_with_policy(&a, &b, &c, &a, APPROX);
+        assert!(matches!(
+            direct,
+            PredicateOutcome::Decided {
+                value: Triangle3Location::Degenerate,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+        assert_eq!(replay(APPROX), direct);
+        assert!(matches!(
+            replay(PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
     }
 
     /// Check retained normal signs are decided and an immediate spatial query is Inside.

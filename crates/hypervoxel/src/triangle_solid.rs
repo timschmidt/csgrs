@@ -28,8 +28,7 @@ use crate::ray_schedule::{
 };
 use crate::triangle_mesh::{
     ExactTriangleSolidMesh, TriangleCellIntersection, VoxelTriangleSolidClassification,
-    insert_unique_parameter, point3, ray_parity_directions, triangle_bounds,
-    triangle_intersects_cell_after_aabb,
+    insert_unique_parameter, point3, ray_parity_directions, triangle_bounds, triangle_cell_contact,
 };
 use crate::triangle_row_cache::{ComponentAxisRowCache, ComponentAxisRowKey};
 use crate::{
@@ -126,14 +125,16 @@ pub struct TriangleSolidCellReport {
     pub boundary_aabb_rejections: usize,
     /// Triangles reaching the exact triangle/cell narrow phase.
     pub boundary_triangle_tests: usize,
-    /// Whether any boundary predicate returned unknown.
+    /// Whether a visited facet lacked a decided contact relation. Another facet
+    /// can subsequently prove boundary contact for the cell.
     pub boundary_unknown: bool,
     /// Exact ray parity attempts used after boundary rejection.
     pub ray_attempts: Vec<RayParityAttemptReport>,
 }
 
 impl TriangleSolidCellReport {
-    /// Whether all predicates needed for this cell were proof-producing.
+    /// Check the stored classification and boundary history. A proved contact
+    /// can follow an earlier unresolved facet, in which case this returns false.
     pub fn is_fully_certified(&self) -> bool {
         self.classification != VoxelTriangleSolidClassification::Unknown && !self.boundary_unknown
     }
@@ -214,6 +215,7 @@ fn classify_cell_boundary_against_exact_triangle_solid(
     let mut boundary_aabb_rejections = 0_usize;
     let mut boundary_triangle_tests = 0_usize;
     let mut boundary_unknown = false;
+    let mut first_order_error = None;
 
     for triangle in &solid.triangles {
         let relation = classify_aabb3_intersection(
@@ -226,18 +228,19 @@ fn classify_cell_boundary_against_exact_triangle_solid(
         .value()
         .ok_or(HypervoxelError::UnknownScalarOrdering {
             field: "triangle-solid-aabb",
-        })?;
-        if relation == Aabb3Intersection::Disjoint {
+        });
+        if matches!(relation, Ok(Aabb3Intersection::Disjoint)) {
             boundary_aabb_rejections += 1;
             continue;
         }
 
         boundary_triangle_tests += 1;
-        match triangle_intersects_cell_after_aabb(
+        match triangle_cell_contact(
             &solid.mesh.surface().triangles()[triangle.source_index],
             bounds,
-        )? {
-            TriangleCellIntersection::Intersects => {
+            relation,
+        ) {
+            Ok(TriangleCellIntersection::Intersects) => {
                 return Ok(TriangleSolidCellReport {
                     classification: VoxelTriangleSolidClassification::Boundary,
                     boundary_aabb_rejections,
@@ -246,11 +249,22 @@ fn classify_cell_boundary_against_exact_triangle_solid(
                     ray_attempts: Vec::new(),
                 });
             }
-            TriangleCellIntersection::Disjoint => {}
-            TriangleCellIntersection::Unknown => boundary_unknown = true,
+            Ok(TriangleCellIntersection::Disjoint) => {}
+            Ok(TriangleCellIntersection::Unknown) => boundary_unknown = true,
+            Err(
+                error @ (HypervoxelError::UnknownOrdering { .. }
+                | HypervoxelError::UnknownScalarOrdering { .. }),
+            ) => {
+                boundary_unknown = true;
+                first_order_error.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
         }
     }
 
+    if let Some(error) = first_order_error {
+        return Err(error);
+    }
     if boundary_unknown {
         return Ok(TriangleSolidCellReport {
             classification: VoxelTriangleSolidClassification::Unknown,

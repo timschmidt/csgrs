@@ -62,6 +62,17 @@ and summary status describe the original replay. A strict inequality has
 zero normalized residual at equality. Use `hypersolve::certify_candidate`
 with the original problem and bindings to check feasibility.
 
+## Physical triangle and plane queries (2026-12-13)
+
+Point/plane, segment/plane and point/triangle queries now return
+`PhysicsError::UndecidedParameter` for an unresolved required sign.
+Applications matching `UnknownShapeQuery` on these paths should inspect
+`parameter`, `needed` and `stage`. Plane queries name the point, start or
+end numerator. Triangle queries identify the winding normal, the plane
+numerator or the directed edge AB, BC or CA. Coplanar triangle reports
+still require three edge signs. A single proved nonzero normal coordinate
+can establish nondegeneracy.
+
 ## Physical ray and plane queries (2026-12-13)
 
 Handle `PhysicsError::ZeroPlaneNormal` and `ZeroRayDirection` for degenerate
