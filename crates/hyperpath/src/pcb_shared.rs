@@ -83,16 +83,19 @@ pub(crate) fn classify_radial_containment(
     status
 }
 
-/// Compare squared centerline distance against contact and then the required spacing. Copper contact counts as a short.
+/// Compare four times the squared distance to the squared sum of sweep diameters.
+/// A polygonal pad contributes zero diameter when distance is measured to its
+/// filled boundary. Closed copper contact is a short. For separated copper,
+/// compare against the diameter sum plus twice the nonnegative spacing rule.
 pub(crate) fn classify_swept_distance(
     distance_squared: Real,
-    trace_width: &Real,
+    diameter_sum: &Real,
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
     let four_distance_squared = distance_squared * Real::from(4);
-    let overlap_limit_squared = trace_width.clone() * trace_width.clone();
-    let clearance_limit = trace_width.clone() + required_clearance.clone() * Real::from(2);
+    let overlap_limit_squared = diameter_sum.clone() * diameter_sum.clone();
+    let clearance_limit = diameter_sum.clone() + required_clearance.clone() * Real::from(2);
     let clearance_limit_squared = clearance_limit.clone() * clearance_limit;
     let status = match compare_reals(&four_distance_squared, &overlap_limit_squared, policy).value()
     {

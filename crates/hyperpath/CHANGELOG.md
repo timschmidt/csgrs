@@ -13,6 +13,11 @@ An orthogonal board rejects a trace that overlaps a complete board edge in
 either direction, including at zero requested clearance. Its containment test
 also rejects chords across a concave notch and crossings at subdivided edges.
 
+Specctra interchange preserves quoted parentheses in names and accepts the
+canonical empty route list. Arc import requires a certified width sign under
+either input policy. Straight-trace rule audits classify copper tangency as
+a short and use squared Euclidean separation for disjoint diagonal traces.
+
 ### Breaking
 
 - Constructors and importers take an explicit `hyperlimit::PredicatePolicy`:

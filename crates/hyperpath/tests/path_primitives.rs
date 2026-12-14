@@ -12170,7 +12170,7 @@ proptest! {
         let required = i64::from(first_width) + i64::from(second_width)
             + 2 * i64::from(clearance);
         let doubled_gap = 2 * i64::from(gap);
-        let expected_status = if gap == 0 {
+        let expected_status = if doubled_gap <= i64::from(first_width) + i64::from(second_width) {
             SpecctraRouteRuleTraceClearanceStatus::NoShortViolation
         } else if doubled_gap < required {
             SpecctraRouteRuleTraceClearanceStatus::ClearanceViolation

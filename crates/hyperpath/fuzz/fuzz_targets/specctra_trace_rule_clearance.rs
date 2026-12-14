@@ -1,3 +1,5 @@
+//! Compare reports for parallel traces with the doubled integer gap and combined widths.
+//! Seven bytes vary copper contact, required spacing, net identity and layer exemptions.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -65,7 +67,7 @@ fuzz_target!(|data: &[u8]| {
 
     let expected_status = if !same_layer || same_net {
         SpecctraRouteRuleTraceClearanceStatus::NotApplicable
-    } else if gap == 0 {
+    } else if 2 * gap <= first_width + second_width {
         SpecctraRouteRuleTraceClearanceStatus::NoShortViolation
     } else if 2 * gap < first_width + second_width + 2 * clearance {
         SpecctraRouteRuleTraceClearanceStatus::ClearanceViolation

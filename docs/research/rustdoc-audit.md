@@ -59447,6 +59447,83 @@ Private Hyperpath HTML, Clippy for the library and affected native test
 targets, and Clippy for both nested fuzz binaries passed with warnings denied.
 Workspace and fuzz-target formatting and all 19 audit-script tests passed.
 
+## Hyperpath Specctra labels, empty documents and trace clearance (2026-12-13)
+
+Reviewed `crates/hyperpath/src/specctra.rs` and
+`crates/hyperpath/src/specctra_syntax.rs` from the raw record fields and
+canonical writers through tokenization, envelope traversal, grid conversion
+and route construction. The grid records preserve source units and a
+denominator. Parsing checks integer ranges, required fields, rule dimensions
+and alias bindings. Geometric import separately checks the domains of the
+lowered objects. Text geometry import returns traces, vias and arcs. The
+record reader retains the accompanying names, rules and keepouts.
+
+On `7b0566aa4`, a quoted parenthesis could serve as a structural delimiter.
+The writer could emit nonempty net and layer names that its own reader
+rejected. All six writers emitted a route group for empty input, but the
+reader rejected this group. The lexer now represents a delimiter separately
+from borrowed and escape-decoded atom text. Envelope scanning tracks open
+metadata lists and the presence of an explicit route list. It accepts empty
+route lists, preserves record order within each family, and rejects metadata
+without a route list. It allocates a token sequence and retained output.
+The nesting counter bounds stack use for envelope traversal independently of
+input depth. Input size, output size and total work have no configured limit.
+
+The arc record importer previously accepted a negative width hidden below the
+terminal comparison precision. Both caller policies now require a certified
+nonnegative sign before direct or batch import publishes the width. The
+original arc carries its existing endpoint and sweep receipts into the route.
+
+Traced the pair report from
+`crates/hyperpath/src/specctra/rule_audit.rs` into
+`crates/hyperpath/src/pcb.rs` and the distance predicates in
+`crates/hyperpath/src/pcb_shared.rs`. For different nets on one layer,
+two traces of widths two and four with parallel centerlines three units apart
+were incorrectly certified clear at zero required spacing. Their closed
+copper sweeps touch. An exact axial gap now distinguishes contact from a
+positive spacing shortfall. After proving general straight centerlines
+disjoint, the checker can use the minimum of the four endpoint-to-segment
+squared distances. It preserves the centerline intersection receipt and only
+publishes an axial gap when one has been established. The rotated and end-cap
+fixtures have independent 3–4–5 distance expectations, including reversal,
+a point segment and swapped operands. An unresolved copper-contact decision
+remains unknown under both policies.
+
+Reviewed all four Specctra fuzz targets. The text target now checks exact
+replay of arbitrary nonempty UTF-8 labels. The trace-pair oracle and the
+parallel-grid property in `crates/hyperpath/tests/path_primitives.rs`
+independently test twice the centerline gap against the sum of the full
+widths before considering the required spacing.
+
+- `crates/hyperpath/fuzz/fuzz_targets/specctra_route_text.rs` checks mixed records, names, path expansion and the text import entry points.
+- `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rules.rs` checks rule scope, signed dimensions, zero denominators and valid grid replay.
+- `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rule_audit.rs` checks a selected minimum width on a common integer grid.
+- `crates/hyperpath/fuzz/fuzz_targets/specctra_trace_rule_clearance.rs` covers scoped exemptions, closed contact and positive spacing for parallel traces.
+
+The ten cases in `crates/hyperpath/tests/specctra_interchange.rs` exercise
+the public parser, writer, importer and rule reports. On the archived starting
+source nine failed and the unresolved-contact control passed. The updated
+suite preserves typed unknown outcomes and validates the corrected behavior.
+
+All four all-feature native integration suites passed (474 cases), as did
+the tokenizer unit test, the ten interchange cases with default features
+disabled, and the two downstream Hypercircuit layout tests exercising
+Hyperpath. The dispatch, PCB certainty and interchange suites also passed
+on WASI Preview 1 (30 cases). The four fuzz binaries each replayed 566 fixed
+inputs, for 2,264 executions. These runs cover the selected inputs without
+measuring fuzz coverage. All 17 selected Criterion cases ran in test mode.
+Expansion checks located the regression tests and the generated entry points
+in each of the four fuzz binaries.
+
+Scoped Clippy and private HTML and JSON Rustdoc builds passed with warnings
+denied. Across the two Specctra source files, Rustdoc JSON attached docs to
+all 246 declarations, the authored trait implementation member and all 11
+named re-exports. The field checker covered 100 fields. The compiler also
+emitted 61 derived trait members without individual docs. Workspace and
+nested fuzz formatting passed, as did all 19 audit-script tests. The ledger
+references 2,879 of 3,215 tracked Rust files, including partial reviews.
+Repository-wide semantic review remains open.
+
 ## Next work
 
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source

@@ -1,3 +1,5 @@
+//! Use six bytes to vary rule scope, signed dimensions and grid denominator.
+//! Check exact record replay for valid rules and rejection of invalid values.
 #![no_main]
 
 use hyperpath::{
@@ -6,6 +8,7 @@ use hyperpath::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode one signed-byte rule dimension before validating the grid record.
 fn signed(byte: u8) -> i64 {
     i64::from(i8::from_ne_bytes([byte]))
 }

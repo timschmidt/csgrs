@@ -18,7 +18,8 @@ use hyperlimit::{
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb_shared::{
-    classify_margins, pad_margin_report, segment_segment_distance_squared, update_minimum_distance,
+    classify_margins, classify_swept_distance, pad_margin_report, segment_segment_distance_squared,
+    update_minimum_distance,
 };
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
 use crate::swept::SweptLineSegment;
@@ -1240,7 +1241,13 @@ impl TraceClearanceReport {
     }
 }
 
-/// Check same-layer different-net trace clearance.
+/// Check the closed, round-ended copper sweeps of two straight traces.
+/// Same-net and different-layer pairs are exempt. For a nonnegative spacing
+/// requirement, copper contact (including tangency) is a no-short violation.
+/// A strictly positive copper gap equal to the required spacing passes.
+/// The axial specialization can return the exact centerline gap. Other
+/// disjoint segments use their minimum squared Euclidean distance. An
+/// unresolved required decision yields [`ClearanceStatus::Unknown`].
 pub fn check_trace_clearance(
     first: &PcbTrace,
     second: &PcbTrace,
@@ -1306,6 +1313,24 @@ pub fn check_trace_clearance(
             centerline,
             policy,
         ),
+        None if centerline == Some(SegmentIntersection::Disjoint) => {
+            let Some(distance) = segment_segment_distance_squared(
+                first.swept.centerline(),
+                second.swept.centerline(),
+                policy,
+            ) else {
+                return TraceClearanceReport {
+                    status: ClearanceStatus::Unknown,
+                    centerline_intersection: centerline,
+                    axis_gap: None,
+                };
+            };
+            let diameters = first.swept.width().clone() + second.swept.width().clone();
+            TraceClearanceReport {
+                centerline_intersection: centerline,
+                ..classify_swept_distance(distance, &diameters, required_clearance, policy)
+            }
+        }
         None => TraceClearanceReport {
             status: ClearanceStatus::Unknown,
             centerline_intersection: centerline,
@@ -1314,7 +1339,8 @@ pub fn check_trace_clearance(
     }
 }
 
-/// Compare twice the centerline separation with both full widths plus twice the required gap. Equality satisfies the spacing rule.
+/// Compare twice the axial centerline distance with the sum of copper widths.
+/// Only after proving a positive copper gap can equality certify the spacing rule.
 fn trace_clearance_from_axis_gap(
     first: &PcbTrace,
     second: &PcbTrace,
@@ -1324,12 +1350,17 @@ fn trace_clearance_from_axis_gap(
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
     let doubled_gap = gap.clone() * Real::from(2);
-    let required = first.swept.width().clone()
-        + second.swept.width().clone()
-        + required_clearance.clone() * Real::from(2);
-    let status = match compare_reals(&doubled_gap, &required, policy).value() {
-        Some(Ordering::Less) => ClearanceStatus::ClearanceViolation,
-        Some(Ordering::Equal | Ordering::Greater) => ClearanceStatus::CertifiedClear,
+    let diameters = first.swept.width().clone() + second.swept.width().clone();
+    let status = match compare_reals(&doubled_gap, &diameters, policy).value() {
+        Some(Ordering::Less | Ordering::Equal) => ClearanceStatus::NoShortViolation,
+        Some(Ordering::Greater) => {
+            let required = diameters + required_clearance.clone() * Real::from(2);
+            match compare_reals(&doubled_gap, &required, policy).value() {
+                Some(Ordering::Less) => ClearanceStatus::ClearanceViolation,
+                Some(Ordering::Equal | Ordering::Greater) => ClearanceStatus::CertifiedClear,
+                None => ClearanceStatus::Unknown,
+            }
+        }
         None => ClearanceStatus::Unknown,
     };
     TraceClearanceReport {

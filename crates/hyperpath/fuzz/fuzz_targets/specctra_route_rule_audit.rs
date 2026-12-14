@@ -1,3 +1,5 @@
+//! Compare width admission for one integer-grid trace with the integer width threshold.
+//! Seven bytes select the positive denominator, dimensions and global or net-layer scope.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

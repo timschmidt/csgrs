@@ -12,7 +12,6 @@
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Rational, Real};
-use std::borrow::Cow;
 use std::fmt::Write;
 
 use crate::arc::{ArcDirection, ExplicitCircularArc};
@@ -20,11 +19,12 @@ use crate::bezier::CubicBezier;
 use crate::pcb::{NetId, PcbTrace, PcbViaStack, TraceLayer, ViaDrillIntent};
 use crate::routing::{MeanderError, MeanderKeepout, MeanderObstacle, validate_meander_keepouts};
 use crate::segment::LinePathSegment;
-use crate::specctra_syntax::{is_bare_atom, tokenize, write_atom};
+use crate::specctra_syntax::{Token, tokenize, write_atom};
 use crate::swept::SweptLineSegment;
 
 mod rule_audit;
 
+/// Rule selection, width checks and pairwise straight-trace clearance reports.
 pub use rule_audit::{
     SpecctraRouteRuleAudit, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemAudit,
     SpecctraRouteRuleItemKind, SpecctraRouteRuleScopeClass, SpecctraRouteRuleTraceClearanceAudit,
@@ -45,7 +45,7 @@ pub use rule_audit::{
 pub struct SpecctraNetAlias {
     /// Exact numeric net identifier used by route geometry.
     pub net: NetId,
-    /// Source net name as one canonical non-whitespace atom.
+    /// Nonempty source name. The writer quotes whitespace and structural punctuation.
     pub name: String,
 }
 
@@ -60,7 +60,7 @@ pub struct SpecctraNetAlias {
 pub struct SpecctraLayerAlias {
     /// Exact numeric layer identifier used by route geometry.
     pub layer: TraceLayer,
-    /// Source layer name as one canonical non-whitespace atom.
+    /// Nonempty source name. Quoted names preserve spaces, parentheses and escapes.
     pub name: String,
 }
 
@@ -306,12 +306,17 @@ pub struct SpecctraRouteBezier {
     pub width: Real,
 }
 
-/// Exact route made of validated trace, via, arc, and Bezier records.
+/// Route geometry grouped by family. The record importers check their inputs.
+/// The vector constructors retain supplied geometry and trust caller-supplied curve widths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpecctraRoute {
+    /// Straight sweeps grouped in import or caller order.
     traces: Vec<PcbTrace>,
+    /// Retained through-layer connections in input order.
     vias: Vec<PcbViaStack>,
+    /// Circular routes and their retained geometric evidence.
     arcs: Vec<SpecctraRouteArc>,
+    /// Cubic routes supplied through the vector constructor.
     beziers: Vec<SpecctraRouteBezier>,
 }
 
@@ -336,7 +341,7 @@ impl SpecctraRoute {
         }
     }
 
-    /// Construct a route from already validated traces, vias, and retained arcs.
+    /// Take ownership of all three vectors. The caller supplies admitted arc widths.
     pub fn with_vias_and_arcs(
         traces: Vec<PcbTrace>,
         vias: Vec<PcbViaStack>,
@@ -350,7 +355,7 @@ impl SpecctraRoute {
         }
     }
 
-    /// Construct a route from validated traces, vias, arcs, and cubic Beziers.
+    /// Group supplied traces, vias, arcs and cubic Béziers, preserving per-family order and caller-supplied widths.
     pub fn with_curves(
         traces: Vec<PcbTrace>,
         vias: Vec<PcbViaStack>,
@@ -490,6 +495,7 @@ pub enum SpecctraParseError {
 }
 
 impl From<SpecctraImportError> for SpecctraParseError {
+    /// Preserve the import failure category when reporting an error from text lowering.
     fn from(error: SpecctraImportError) -> Self {
         match error {
             SpecctraImportError::InvalidGrid => Self::InvalidGrid,
@@ -537,7 +543,7 @@ pub fn specctra_grid_trace_record(
 /// as a discrete fabrication fact. The split follows Yap's exact
 /// object/predicate model: route import preserves source intent, while
 /// annular-ring, drill, layer-span, and clearance predicates certify the
-/// resulting exact objects.
+/// resulting exact objects. A zero denominator fails here. Via import checks the dimensions and layer span.
 pub fn specctra_grid_via_record(
     record: SpecctraGridViaRecord,
 ) -> Result<SpecctraViaRecord, SpecctraImportError> {
@@ -670,8 +676,7 @@ pub fn specctra_grid_keepout_record(
 /// Rule records deliberately remain retained source constraints. They are not
 /// applied to traces during parse/import because that would hide a design-rule
 /// decision inside syntax handling. Exact route checks can later select rules
-/// by net/layer scope and replay clearance/width predicates without losing the
-/// changing their exact values.
+/// by net/layer scope and replay clearance and width predicates on exact ratios.
 pub fn specctra_grid_route_rule_record(
     record: SpecctraGridRouteRuleRecord,
 ) -> Result<SpecctraRouteRuleRecord, SpecctraImportError> {
@@ -687,7 +692,8 @@ pub fn specctra_grid_route_rule_record(
     })
 }
 
-/// Lower an exact trace record under an explicit predicate policy.
+/// Order the endpoints and certify nonnegative width under the supplied policy.
+/// An unresolved guard yields [`SpecctraImportError::PredicateUnresolved`].
 pub fn import_specctra_trace_record(
     record: &SpecctraTraceRecord,
     policy: PredicatePolicy,
@@ -704,7 +710,9 @@ pub fn import_specctra_trace_record(
     Ok(PcbTrace::new(record.net, record.layer, swept, policy))
 }
 
-/// Lower an exact via record under an explicit predicate policy.
+/// Admit the inclusive layer interval and certify nonnegative land and drill
+/// diameters. A reversed interval, a negative dimension and an undecided
+/// sign have distinct import errors.
 pub fn import_specctra_via_record(
     record: &SpecctraViaRecord,
     policy: PredicatePolicy,
@@ -731,12 +739,14 @@ pub fn import_specctra_via_record(
     })
 }
 
-/// Lower an exact arc-wire record under an explicit predicate policy.
+/// Certify a nonnegative width and retain the arc with its existing endpoint
+/// and sweep receipts. A negative width and an unresolved sign have distinct
+/// errors under either policy.
 pub fn import_specctra_arc_wire_record(
     record: &SpecctraArcWireRecord,
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteArc, SpecctraImportError> {
-    match classify_real_sign(&record.width, policy).value() {
+    match classify_real_sign(&record.width, policy.certified_only()).value() {
         Some(Sign::Negative) => return Err(SpecctraImportError::NegativeWidth),
         Some(Sign::Zero | Sign::Positive) => {}
         None => return Err(SpecctraImportError::PredicateUnresolved),
@@ -760,7 +770,8 @@ pub fn export_specctra_trace_record(trace: &PcbTrace) -> SpecctraTraceRecord {
     }
 }
 
-/// Export a validated PCB via into an exact Specctra-style via record.
+/// Copy the exact land, drill, layer span and plating intent. A via without
+/// a drill diameter returns `None` because this record requires that dimension.
 pub fn export_specctra_via_record(via: &PcbViaStack) -> Option<SpecctraViaRecord> {
     Some(SpecctraViaRecord {
         net: via.net(),
@@ -773,11 +784,14 @@ pub fn export_specctra_via_record(via: &PcbViaStack) -> Option<SpecctraViaRecord
     })
 }
 
-/// Lower an exact Specctra keepout record into a retained route keepout.
+/// Clone the retained keepout geometry. To retain layer scope, keep the
+/// enclosing record. Geometry admission takes place in the grid converter.
 pub fn import_specctra_keepout_record(record: &SpecctraKeepoutRecord) -> MeanderKeepout {
     record.keepout.clone()
 }
 
+/// Validate the lifted polygon with the routing keepout checker and translate its shape errors
+/// for import.
 fn validate_imported_keepout(
     keepout: &MeanderKeepout,
     policy: PredicatePolicy,
@@ -867,7 +881,7 @@ pub struct SpecctraGridRouteRecords {
 }
 
 impl SpecctraGridRouteRecords {
-    /// Return whether the document contained no retained geometry or aliases.
+    /// Return whether every alias, geometry, keepout and rule collection is empty.
     pub fn is_empty(&self) -> bool {
         self.net_aliases.is_empty()
             && self.layer_aliases.is_empty()
@@ -878,6 +892,8 @@ impl SpecctraGridRouteRecords {
             && self.rules.is_empty()
     }
 
+    /// Merge a completed nested route list in source order. Recheck alias IDs and names against
+    /// earlier lists. The caller discards the document on a conflict.
     fn extend(&mut self, other: Self) -> Result<(), SpecctraParseError> {
         for alias in other.net_aliases {
             self.push_net_alias(alias)?;
@@ -893,6 +909,8 @@ impl SpecctraGridRouteRecords {
         Ok(())
     }
 
+    /// Append a net binding only when both its ID and its decoded name are unused in this
+    /// document.
     fn push_net_alias(&mut self, alias: SpecctraNetAlias) -> Result<(), SpecctraParseError> {
         if self
             .net_aliases
@@ -905,6 +923,8 @@ impl SpecctraGridRouteRecords {
         Ok(())
     }
 
+    /// Append a layer binding after checking its ID and name against the separate layer
+    /// namespace.
     fn push_layer_alias(&mut self, alias: SpecctraLayerAlias) -> Result<(), SpecctraParseError> {
         if self
             .layer_aliases
@@ -920,9 +940,9 @@ impl SpecctraGridRouteRecords {
 
 /// Serialize mixed fixed-grid wire/via records into one canonical route form.
 ///
-/// This is still a deliberately small DSN/SES subset, but the mixed serializer
-/// gives tests and autorouter fixtures a single canonical text boundary for
-/// typed trace and via records before exact import and predicate validation.
+/// Emit net and layer aliases, wires, vias, arcs, keepouts and rules in that order.
+/// Preserve order within each family. An empty collection emits `(routes)`.
+/// This writes the supplied integers and names without checking their validity.
 pub fn serialize_specctra_grid_route_records(records: &SpecctraGridRouteRecords) -> String {
     let mut output = String::from("(routes");
     for alias in &records.net_aliases {
@@ -957,15 +977,20 @@ pub fn serialize_specctra_grid_route_records(records: &SpecctraGridRouteRecords)
 /// DSN/SES route envelopes such as `(session "name" (routes ...))` are also
 /// accepted, and `(wire (net N) (path L W X0 Y0 X1 Y1 ... Xn Yn) (grid D))`
 /// lowers a retained polyline into one exact trace record per consecutive
-/// point pair. This keeps autorouter path output as source-grid integers
-/// rather than sampled or rounded path geometry.
+/// point pair. The entire document must parse successfully. The returned
+/// vector contains only the straight-wire records, in traversal order.
 pub fn parse_specctra_grid_trace_records(
     input: &str,
 ) -> Result<Vec<SpecctraGridTraceRecord>, SpecctraParseError> {
     Ok(parse_specctra_grid_route_records(input)?.traces)
 }
 
-/// Parse canonical fixed-grid wire and via records.
+/// Parse one route list or an envelope containing one or more route lists.
+/// An explicit empty route list is valid. An envelope without a route list
+/// fails. Names, including quoted punctuation, retain their decoded spelling.
+/// Tokenization borrows unescaped atoms and allocates decoded strings for
+/// escapes. Envelope traversal uses a nesting counter. There is no configured
+/// bound on input bytes, token storage, output records or total work.
 ///
 /// Supported route-level net aliases have the form `(net N NAME)`.
 /// Supported route-level layer aliases have the form `(layer N NAME)`.
@@ -980,11 +1005,9 @@ pub fn parse_specctra_grid_trace_records(
 /// Supported rule records have the form
 /// `(rule (net N) (layer L) (clearance C) (width W) (grid G))`; net and layer
 /// scopes are optional, but clearance and width are retained exactly.
-/// This remains intentionally narrower than full DSN/SES, but it gives
-/// autorouter fixtures an exact typed boundary for layer transitions and drill
-/// fabrication predicates, route-search keepouts, and route design rules
-/// instead of leaving
-/// geometry constraints as unvalidated text.
+/// Parsing checks integer ranges, grid denominators, alias uniqueness and rule
+/// dimensions. Geometric admission of wires, vias, arcs and keepouts happens
+/// during lowering. Trailing tokens or unsupported records in a route list fail.
 pub fn parse_specctra_grid_route_records(
     input: &str,
 ) -> Result<SpecctraGridRouteRecords, SpecctraParseError> {
@@ -997,7 +1020,10 @@ pub fn parse_specctra_grid_route_records(
     Ok(records)
 }
 
-/// Parse and lower the canonical fixed-grid route subset into validated traces.
+/// Parse the whole document, lift fixed-grid coordinates exactly and return
+/// traces, vias and circular arcs. Keepouts are validated during lowering.
+/// To retain aliases, keepouts or rules, use [`parse_specctra_grid_route_records`].
+/// Errors abort import before a partial route is returned.
 pub fn import_specctra_text_route(
     input: &str,
     policy: PredicatePolicy,
@@ -1027,12 +1053,14 @@ pub fn import_specctra_text_route(
         .map_err(Into::into)
 }
 
+/// Construct the exact signed grid ratio. Map a zero denominator to the interchange grid error.
 fn grid_real(value: i64, denominator: u64) -> Result<Real, SpecctraImportError> {
     Rational::fraction(value, denominator)
         .map(Real::new)
         .map_err(|_| SpecctraImportError::InvalidGrid)
 }
 
+/// Accept positive source-unit denominators, including one for integer coordinates.
 fn validate_grid(denominator: u64) -> Result<(), SpecctraImportError> {
     if denominator == 0 {
         Err(SpecctraImportError::InvalidGrid)
@@ -1041,18 +1069,21 @@ fn validate_grid(denominator: u64) -> Result<(), SpecctraImportError> {
     }
 }
 
+/// Emit a numeric net binding and canonically quote its name when needed.
 fn write_net_alias(output: &mut String, alias: &SpecctraNetAlias) {
     write!(output, " (net {} ", alias.net.0).expect("writing to a String cannot fail");
     write_atom(output, &alias.name);
     output.push(')');
 }
 
+/// Emit a numeric layer binding with the same escaping used for net names.
 fn write_layer_alias(output: &mut String, alias: &SpecctraLayerAlias) {
     write!(output, " (layer {} ", alias.layer.0).expect("writing to a String cannot fail");
     write_atom(output, &alias.name);
     output.push(')');
 }
 
+/// Append a straight wire with integer endpoints and full width in the source grid.
 fn write_wire_record(output: &mut String, record: &SpecctraGridTraceRecord) {
     write!(
         output,
@@ -1069,6 +1100,7 @@ fn write_wire_record(output: &mut String, record: &SpecctraGridTraceRecord) {
     .expect("writing to a String cannot fail");
 }
 
+/// Emit inclusive layer span, center, land and drill diameters, plating intent and grid.
 fn write_via_record(output: &mut String, record: &SpecctraGridViaRecord) {
     write!(
         output,
@@ -1086,6 +1118,7 @@ fn write_via_record(output: &mut String, record: &SpecctraGridViaRecord) {
     .expect("writing to a String cannot fail");
 }
 
+/// Append the center, endpoints, radius, direction and width needed to replay the circular wire.
 fn write_arc_wire_record(output: &mut String, record: &SpecctraGridArcWireRecord) {
     write!(
         output,
@@ -1106,6 +1139,7 @@ fn write_arc_wire_record(output: &mut String, record: &SpecctraGridArcWireRecord
     .expect("writing to a String cannot fail");
 }
 
+/// Map each traversal direction to its canonical lowercase record keyword.
 fn arc_direction_atom(direction: ArcDirection) -> &'static str {
     match direction {
         ArcDirection::Cw => "cw",
@@ -1113,6 +1147,8 @@ fn arc_direction_atom(direction: ArcDirection) -> &'static str {
     }
 }
 
+/// Write the optional layer and one rectangular, circular or ordered polygonal keepout with its
+/// grid.
 fn write_keepout_record(output: &mut String, record: &SpecctraGridKeepoutRecord) {
     output.push_str(" (keepout");
     if let Some(layer) = record.layer {
@@ -1141,6 +1177,7 @@ fn write_keepout_record(output: &mut String, record: &SpecctraGridKeepoutRecord)
         .expect("writing to a String cannot fail");
 }
 
+/// Emit the supplied scopes followed by the minimum clearance, minimum width and grid.
 fn write_rule_record(output: &mut String, record: &SpecctraGridRouteRuleRecord) {
     output.push_str(" (rule");
     if let Some(net) = record.net {
@@ -1157,6 +1194,7 @@ fn write_rule_record(output: &mut String, record: &SpecctraGridRouteRuleRecord) 
     .expect("writing to a String cannot fail");
 }
 
+/// Encode the three plating states using the spellings accepted by the via parser.
 fn drill_intent_atom(intent: ViaDrillIntent) -> &'static str {
     match intent {
         ViaDrillIntent::Unspecified => "unspecified",
@@ -1165,35 +1203,43 @@ fn drill_intent_atom(intent: ViaDrillIntent) -> &'static str {
     }
 }
 
+/// Cursor over one tokenized document. Delimiter identity is independent of decoded atom text.
 struct Parser<'tokens, 'input> {
-    tokens: &'tokens [Cow<'input, str>],
+    /// Token sequence referencing the original input or decoded string storage.
+    tokens: &'tokens [Token<'input>],
+    /// Index of the next unconsumed token.
     index: usize,
 }
 
 impl<'tokens, 'input> Parser<'tokens, 'input> {
-    fn new(tokens: &'tokens [Cow<'input, str>]) -> Self {
+    /// Begin at the opening delimiter, borrowing the token sequence for the entire parse.
+    fn new(tokens: &'tokens [Token<'input>]) -> Self {
         Self { tokens, index: 0 }
     }
 
+    /// Consume the root list with its closing delimiter. Other root names introduce metadata
+    /// envelopes.
     fn parse_document(&mut self) -> Result<SpecctraGridRouteRecords, SpecctraParseError> {
-        self.expect("(")?;
-        let root = self.next()?;
+        self.expect_token(&Token::Open)?;
+        let root = self.next_atom()?;
         let records = if root == "routes" {
             self.parse_routes_body()?
         } else {
             self.parse_envelope_body()?
         };
-        self.expect(")")?;
-        if records.is_empty() {
-            return Err(SpecctraParseError::InvalidSyntax);
-        }
+        self.expect_token(&Token::Close)?;
         Ok(records)
     }
 
+    /// Read supported route records until the closing delimiter and retain per-family source
+    /// order.
     fn parse_routes_body(&mut self) -> Result<SpecctraGridRouteRecords, SpecctraParseError> {
         let mut records = SpecctraGridRouteRecords::default();
-        while self.peek() == Some("(") {
-            match self.peek_record_kind()? {
+        while self.peek() == Some(&Token::Open) {
+            match self
+                .peek_field_name()
+                .ok_or(SpecctraParseError::InvalidSyntax)?
+            {
                 "net" => {
                     let alias = self.parse_net_alias()?;
                     records.push_net_alias(alias)?;
@@ -1213,91 +1259,83 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         Ok(records)
     }
 
+    /// Scan nested metadata lists until the outer close. Merge explicit route lists and
+    /// reject an envelope with none. Nesting depth counts open metadata lists.
     fn parse_envelope_body(&mut self) -> Result<SpecctraGridRouteRecords, SpecctraParseError> {
         let mut records = SpecctraGridRouteRecords::default();
-        while self.peek().is_some() && self.peek() != Some(")") {
-            if self.peek() == Some("(") {
-                if self.peek_record_kind()? == "routes" {
-                    self.expect("(")?;
-                    self.expect("routes")?;
-                    let nested = self.parse_routes_body()?;
-                    self.expect(")")?;
-                    records.extend(nested)?;
-                } else {
-                    let nested = self.parse_unknown_group_for_routes()?;
-                    records.extend(nested)?;
+        let mut depth = 0_usize;
+        let mut found_routes = false;
+        loop {
+            match self.peek() {
+                Some(Token::Open) => {
+                    self.index += 1;
+                    if self.peek().and_then(Token::atom) == Some("routes") {
+                        self.index += 1;
+                        let nested = self.parse_routes_body()?;
+                        self.expect_token(&Token::Close)?;
+                        records.extend(nested)?;
+                        found_routes = true;
+                    } else {
+                        depth += 1;
+                    }
                 }
-            } else {
-                self.next()?;
+                Some(Token::Close) if depth == 0 => {
+                    return if found_routes {
+                        Ok(records)
+                    } else {
+                        Err(SpecctraParseError::InvalidSyntax)
+                    };
+                }
+                Some(Token::Close) => {
+                    depth -= 1;
+                    self.index += 1;
+                }
+                Some(Token::Atom(_)) => self.index += 1,
+                None => return Err(SpecctraParseError::InvalidSyntax),
             }
         }
-        Ok(records)
     }
 
-    fn parse_unknown_group_for_routes(
-        &mut self,
-    ) -> Result<SpecctraGridRouteRecords, SpecctraParseError> {
-        self.expect("(")?;
-        self.next()?;
-        let mut records = SpecctraGridRouteRecords::default();
-        while self.peek().is_some() && self.peek() != Some(")") {
-            if self.peek() == Some("(") {
-                if self.peek_record_kind()? == "routes" {
-                    self.expect("(")?;
-                    self.expect("routes")?;
-                    let nested = self.parse_routes_body()?;
-                    self.expect(")")?;
-                    records.extend(nested)?;
-                } else {
-                    let nested = self.parse_unknown_group_for_routes()?;
-                    records.extend(nested)?;
-                }
-            } else {
-                self.next()?;
-            }
-        }
-        self.expect(")")?;
-        Ok(records)
+    /// Inspect the next token without advancing the document cursor.
+    fn peek(&self) -> Option<&'tokens Token<'input>> {
+        self.tokens.get(self.index)
     }
 
-    fn peek(&self) -> Option<&str> {
-        self.tokens.get(self.index).map(Cow::as_ref)
-    }
-
-    fn next(&mut self) -> Result<&'tokens str, SpecctraParseError> {
-        let token = self
-            .tokens
-            .get(self.index)
+    /// Consume one decoded atom. End of input or a list delimiter yields a syntax error.
+    fn next_atom(&mut self) -> Result<&'tokens str, SpecctraParseError> {
+        let atom = self
+            .peek()
+            .and_then(Token::atom)
             .ok_or(SpecctraParseError::InvalidSyntax)?;
         self.index += 1;
-        Ok(token.as_ref())
+        Ok(atom)
     }
 
-    fn expect(&mut self, expected: &str) -> Result<(), SpecctraParseError> {
-        if self.next()? == expected {
-            Ok(())
-        } else {
-            Err(SpecctraParseError::InvalidSyntax)
-        }
-    }
-
-    fn peek_record_kind(&self) -> Result<&str, SpecctraParseError> {
-        if self.peek() != Some("(") {
+    /// Consume one required structural delimiter. A quoted parenthesis remains an atom.
+    fn expect_token(&mut self, delimiter: &Token<'_>) -> Result<(), SpecctraParseError> {
+        if self.peek() != Some(delimiter) {
             return Err(SpecctraParseError::InvalidSyntax);
         }
-        self.tokens
-            .get(self.index + 1)
-            .map(Cow::as_ref)
-            .ok_or(SpecctraParseError::InvalidSyntax)
+        self.index += 1;
+        Ok(())
     }
 
+    /// Consume a field or record keyword and require its exact spelling.
+    fn expect_atom(&mut self, expected: &str) -> Result<(), SpecctraParseError> {
+        if self.next_atom()? != expected {
+            return Err(SpecctraParseError::InvalidSyntax);
+        }
+        Ok(())
+    }
+
+    /// Read a net ID and one nonempty decoded name. Insertion checks document-wide uniqueness.
     fn parse_net_alias(&mut self) -> Result<SpecctraNetAlias, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("net")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("net")?;
         let net = self.parse_u32()?;
-        let name = self.next()?.to_owned();
-        self.expect(")")?;
-        if !is_valid_alias_name(&name) {
+        let name = self.next_atom()?.to_owned();
+        self.expect_token(&Token::Close)?;
+        if name.is_empty() {
             return Err(SpecctraParseError::InvalidNetAlias);
         }
         Ok(SpecctraNetAlias {
@@ -1306,13 +1344,14 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         })
     }
 
+    /// Read a layer ID and one nonempty decoded name before checking layer bindings.
     fn parse_layer_alias(&mut self) -> Result<SpecctraLayerAlias, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("layer")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("layer")?;
         let layer = self.parse_u16()?;
-        let name = self.next()?.to_owned();
-        self.expect(")")?;
-        if !is_valid_alias_name(&name) {
+        let name = self.next_atom()?.to_owned();
+        self.expect_token(&Token::Close)?;
+        if name.is_empty() {
             return Err(SpecctraParseError::InvalidLayerAlias);
         }
         Ok(SpecctraLayerAlias {
@@ -1321,9 +1360,11 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         })
     }
 
+    /// Accept either explicit layer, endpoints and width or a path field. Require a net and
+    /// positive grid in both forms and reject repeated fields.
     fn parse_wire(&mut self) -> Result<Vec<SpecctraGridTraceRecord>, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("wire")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("wire")?;
         let mut net = None;
         let mut layer = None;
         let mut start = None;
@@ -1331,7 +1372,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         let mut width = None;
         let mut grid_denominator = None;
         let mut path = None;
-        while self.peek() == Some("(") {
+        while self.peek() == Some(&Token::Open) {
             match self
                 .peek_field_name()
                 .ok_or(SpecctraParseError::InvalidSyntax)?
@@ -1346,7 +1387,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
                 _ => return Err(SpecctraParseError::InvalidSyntax),
             }
         }
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         let net = net.ok_or(SpecctraParseError::InvalidSyntax)?;
         let grid_denominator = grid_denominator.ok_or(SpecctraParseError::InvalidSyntax)?;
         if grid_denominator == 0 {
@@ -1356,7 +1397,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
             if layer.is_some() || start.is_some() || end.is_some() || width.is_some() {
                 return Err(SpecctraParseError::InvalidSyntax);
             }
-            return path.into_records(NetId(net), grid_denominator);
+            return Ok(path.into_records(NetId(net), grid_denominator));
         }
         let (start_x, start_y) = start.ok_or(SpecctraParseError::InvalidSyntax)?;
         let (end_x, end_y) = end.ok_or(SpecctraParseError::InvalidSyntax)?;
@@ -1372,9 +1413,11 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         }])
     }
 
+    /// Read the fixed-order via fields, default absent plating intent to unspecified, and
+    /// require a positive grid.
     fn parse_via(&mut self) -> Result<SpecctraGridViaRecord, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("via")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("via")?;
         let net = self.parse_u32_field("net")?;
         let (start_layer, end_layer) = self.parse_u16_pair_field("layers")?;
         let (x, y) = self.parse_i64_pair_field("at")?;
@@ -1386,7 +1429,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
             ViaDrillIntent::Unspecified
         };
         let grid_denominator = self.parse_u64_field("grid")?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         if grid_denominator == 0 {
             return Err(SpecctraParseError::InvalidGrid);
         }
@@ -1403,9 +1446,11 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         })
     }
 
+    /// Read the ordered circular wire fields and sweep keyword. Defer radius, incidence and
+    /// width checks to geometry import.
     fn parse_arc_wire(&mut self) -> Result<SpecctraGridArcWireRecord, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("arc")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("arc")?;
         let net = self.parse_u32_field("net")?;
         let layer = self.parse_u16_field("layer")?;
         let (center_x, center_y) = self.parse_i64_pair_field("center")?;
@@ -1415,7 +1460,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         let direction = self.parse_arc_direction_field()?;
         let width = self.parse_i64_field("width")?;
         let grid_denominator = self.parse_u64_field("grid")?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         if grid_denominator == 0 {
             return Err(SpecctraParseError::InvalidGrid);
         }
@@ -1436,13 +1481,15 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         Ok(record)
     }
 
+    /// Require exactly one shape and positive grid. Preserve the optional layer for consumers of
+    /// the record.
     fn parse_keepout(&mut self) -> Result<SpecctraGridKeepoutRecord, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("keepout")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("keepout")?;
         let mut layer = None;
         let mut shape = None;
         let mut grid_denominator = None;
-        while self.peek() == Some("(") {
+        while self.peek() == Some(&Token::Open) {
             match self
                 .peek_field_name()
                 .ok_or(SpecctraParseError::InvalidSyntax)?
@@ -1455,7 +1502,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
                 _ => return Err(SpecctraParseError::InvalidSyntax),
             }
         }
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         let grid_denominator = grid_denominator.ok_or(SpecctraParseError::InvalidSyntax)?;
         if grid_denominator == 0 {
             return Err(SpecctraParseError::InvalidGrid);
@@ -1468,15 +1515,17 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         Ok(record)
     }
 
+    /// Read unique optional scopes and both required dimensions. Check the grid and nonnegative
+    /// rule values before retaining them.
     fn parse_rule(&mut self) -> Result<SpecctraGridRouteRuleRecord, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("rule")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("rule")?;
         let mut net = None;
         let mut layer = None;
         let mut clearance = None;
         let mut width = None;
         let mut grid_denominator = None;
-        while self.peek() == Some("(") {
+        while self.peek() == Some(&Token::Open) {
             match self
                 .peek_field_name()
                 .ok_or(SpecctraParseError::InvalidSyntax)?
@@ -1489,7 +1538,7 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
                 _ => return Err(SpecctraParseError::InvalidSyntax),
             }
         }
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         let grid_denominator = grid_denominator.ok_or(SpecctraParseError::InvalidSyntax)?;
         if grid_denominator == 0 {
             return Err(SpecctraParseError::InvalidGrid);
@@ -1505,54 +1554,59 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         Ok(record)
     }
 
+    /// Borrow the head atom of the next list without consuming either token.
     fn peek_field_name(&self) -> Option<&str> {
-        if self.peek() == Some("(") {
-            self.tokens.get(self.index + 1).map(Cow::as_ref)
+        if self.peek() == Some(&Token::Open) {
+            self.tokens.get(self.index + 1).and_then(Token::atom)
         } else {
             None
         }
     }
 
+    /// Decode unspecified, plated or nonplated and report an invalid intent for an unknown atom.
     fn parse_drill_intent_field(&mut self) -> Result<ViaDrillIntent, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("intent")?;
-        let intent = match self.next()? {
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("intent")?;
+        let intent = match self.next_atom()? {
             "unspecified" => ViaDrillIntent::Unspecified,
             "plated" => ViaDrillIntent::Plated,
             "nonplated" => ViaDrillIntent::NonPlated,
             _ => return Err(SpecctraParseError::InvalidDrillIntent),
         };
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(intent)
     }
 
+    /// Read clockwise or counterclockwise traversal and reject other direction atoms.
     fn parse_arc_direction_field(&mut self) -> Result<ArcDirection, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("direction")?;
-        let direction = match self.next()? {
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("direction")?;
+        let direction = match self.next_atom()? {
             "cw" => ArcDirection::Cw,
             "ccw" => ArcDirection::Ccw,
             _ => return Err(SpecctraParseError::InvalidArcGeometry),
         };
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(direction)
     }
 
+    /// Read layer, full width and at least two ordered grid points. Reject an incomplete
+    /// coordinate pair.
     fn parse_path_field(&mut self) -> Result<SpecctraPathWire, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("path")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("path")?;
         let layer = self.parse_u16()?;
         let width = self.parse_i64()?;
         let mut points = Vec::new();
-        while self.peek().is_some() && self.peek() != Some(")") {
+        while self.peek().is_some() && self.peek() != Some(&Token::Close) {
             let x = self.parse_i64()?;
-            if self.peek() == Some(")") {
+            if self.peek() == Some(&Token::Close) {
                 return Err(SpecctraParseError::InvalidSyntax);
             }
             let y = self.parse_i64()?;
             points.push((x, y));
         }
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         if points.len() < 2 {
             return Err(SpecctraParseError::InvalidSyntax);
         }
@@ -1563,14 +1617,15 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         })
     }
 
+    /// Read the two grid corners in authored order. Lowering later checks the rectangle bounds.
     fn parse_keepout_rect_field(&mut self) -> Result<SpecctraGridKeepoutShape, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("rect")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("rect")?;
         let min_x = self.parse_i64()?;
         let min_y = self.parse_i64()?;
         let max_x = self.parse_i64()?;
         let max_y = self.parse_i64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(SpecctraGridKeepoutShape::Rect {
             min_x,
             min_y,
@@ -1579,123 +1634,139 @@ impl<'tokens, 'input> Parser<'tokens, 'input> {
         })
     }
 
+    /// Read the grid center and signed radius for later keepout admission.
     fn parse_keepout_circle_field(
         &mut self,
     ) -> Result<SpecctraGridKeepoutShape, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("circle")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("circle")?;
         let x = self.parse_i64()?;
         let y = self.parse_i64()?;
         let radius = self.parse_i64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(SpecctraGridKeepoutShape::Circle { x, y, radius })
     }
 
+    /// Read at least four coordinate pairs in boundary order. Lowering checks orthogonality and
+    /// simplicity.
     fn parse_keepout_polygon_field(
         &mut self,
     ) -> Result<SpecctraGridKeepoutShape, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect("polygon")?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom("polygon")?;
         let mut vertices = Vec::new();
-        while self.peek().is_some() && self.peek() != Some(")") {
+        while self.peek().is_some() && self.peek() != Some(&Token::Close) {
             let x = self.parse_i64()?;
-            if self.peek() == Some(")") {
+            if self.peek() == Some(&Token::Close) {
                 return Err(SpecctraParseError::InvalidSyntax);
             }
             let y = self.parse_i64()?;
             vertices.push((x, y));
         }
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         if vertices.len() < 4 {
             return Err(SpecctraParseError::InvalidKeepoutPolygon);
         }
         Ok(SpecctraGridKeepoutShape::Polygon { vertices })
     }
 
+    /// Require the named list to contain exactly one signed grid integer.
     fn parse_i64_field(&mut self, name: &str) -> Result<i64, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect(name)?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom(name)?;
         let value = self.parse_i64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(value)
     }
 
+    /// Read the named unsigned field and reject values outside the net ID range.
     fn parse_u32_field(&mut self, name: &str) -> Result<u32, SpecctraParseError> {
         let value = self.parse_u64_field(name)?;
         u32::try_from(value).map_err(|_| SpecctraParseError::InvalidInteger)
     }
 
+    /// Consume one unsigned net ID with checked narrowing to 32 bits.
     fn parse_u32(&mut self) -> Result<u32, SpecctraParseError> {
         let value = self.parse_u64()?;
         u32::try_from(value).map_err(|_| SpecctraParseError::InvalidInteger)
     }
 
+    /// Read the named unsigned field and reject values outside the layer ID range.
     fn parse_u16_field(&mut self, name: &str) -> Result<u16, SpecctraParseError> {
         let value = self.parse_u64_field(name)?;
         u16::try_from(value).map_err(|_| SpecctraParseError::InvalidInteger)
     }
 
+    /// Consume one unsigned layer ID with checked narrowing to 16 bits.
     fn parse_u16(&mut self) -> Result<u16, SpecctraParseError> {
         let value = self.parse_u64()?;
         u16::try_from(value).map_err(|_| SpecctraParseError::InvalidInteger)
     }
 
+    /// Read the single unsigned integer inside the named field and require its closing
+    /// delimiter.
     fn parse_u64_field(&mut self, name: &str) -> Result<u64, SpecctraParseError> {
-        self.expect("(")?;
-        self.expect(name)?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom(name)?;
         let value = self.parse_u64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok(value)
     }
 
+    /// Read exactly two signed coordinates inside the named list.
     fn parse_i64_pair_field(&mut self, name: &str) -> Result<(i64, i64), SpecctraParseError> {
-        self.expect("(")?;
-        self.expect(name)?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom(name)?;
         let first = self.parse_i64()?;
         let second = self.parse_i64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok((first, second))
     }
 
+    /// Read two unsigned layer IDs, each representable in 16 bits. Via import checks their
+    /// order.
     fn parse_u16_pair_field(&mut self, name: &str) -> Result<(u16, u16), SpecctraParseError> {
-        self.expect("(")?;
-        self.expect(name)?;
+        self.expect_token(&Token::Open)?;
+        self.expect_atom(name)?;
         let first = self.parse_u64()?;
         let second = self.parse_u64()?;
-        self.expect(")")?;
+        self.expect_token(&Token::Close)?;
         Ok((
             u16::try_from(first).map_err(|_| SpecctraParseError::InvalidInteger)?,
             u16::try_from(second).map_err(|_| SpecctraParseError::InvalidInteger)?,
         ))
     }
 
+    /// Parse a signed decimal atom with the standard i64 range and integer error mapping.
     fn parse_i64(&mut self) -> Result<i64, SpecctraParseError> {
-        self.next()?
+        self.next_atom()?
             .parse()
             .map_err(|_| SpecctraParseError::InvalidInteger)
     }
 
+    /// Parse an unsigned decimal atom with the standard u64 range and integer error mapping.
     fn parse_u64(&mut self) -> Result<u64, SpecctraParseError> {
-        self.next()?
+        self.next_atom()?
             .parse()
             .map_err(|_| SpecctraParseError::InvalidInteger)
     }
 }
 
+/// Raw polyline with shared layer and width. The parser admits two or more coordinate pairs.
 struct SpecctraPathWire {
+    /// Layer shared by every emitted segment.
     layer: TraceLayer,
+    /// Full width in grid units.
     width: i64,
+    /// Ordered endpoints, shared across neighboring segments.
     points: Vec<(i64, i64)>,
 }
 
 impl SpecctraPathWire {
-    fn into_records(
-        self,
-        net: NetId,
-        grid_denominator: u64,
-    ) -> Result<Vec<SpecctraGridTraceRecord>, SpecctraParseError> {
-        Ok(self
-            .points
+    /// Emit one straight record per consecutive pair, preserving repeated points, shared width,
+    /// net and denominator.
+    fn into_records(self, net: NetId, grid_denominator: u64) -> Vec<SpecctraGridTraceRecord> {
+        self.points
             .windows(2)
             .map(|pair| SpecctraGridTraceRecord {
                 net,
@@ -1707,21 +1778,14 @@ impl SpecctraPathWire {
                 width: self.width,
                 grid_denominator,
             })
-            .collect())
+            .collect()
     }
 }
 
+/// Reject a repeated field in the current record. On error the parser discards that record.
 fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), SpecctraParseError> {
     if slot.replace(value).is_some() {
         return Err(SpecctraParseError::InvalidSyntax);
     }
     Ok(())
-}
-
-fn is_valid_alias_name(name: &str) -> bool {
-    !name.is_empty()
-        && (is_bare_atom(name)
-            || !name
-                .chars()
-                .any(|character| character == '(' || character == ')'))
 }

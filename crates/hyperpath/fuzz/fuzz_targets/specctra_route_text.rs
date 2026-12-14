@@ -1,3 +1,5 @@
+//! Exercise text intake on UTF-8 inputs and round-trip nonempty names verbatim.
+//! Sixteen bytes also generate a mixed document and a three-point path on one grid.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -16,6 +18,17 @@ fuzz_target!(|data: &[u8]| {
         let _ = parse_specctra_grid_route_records(text);
         let _ = parse_specctra_grid_trace_records(text);
         let _ = import_specctra_text_route(text, PredicatePolicy::STRICT);
+        if !text.is_empty() {
+            let names = SpecctraGridRouteRecords {
+                net_aliases: vec![SpecctraNetAlias {
+                    net: NetId(1),
+                    name: text.to_owned(),
+                }],
+                ..Default::default()
+            };
+            let encoded = serialize_specctra_grid_route_records(&names);
+            assert_eq!(parse_specctra_grid_route_records(&encoded).unwrap(), names);
+        }
     }
 
     if data.len() >= 16 {
