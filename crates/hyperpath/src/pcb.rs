@@ -1204,7 +1204,7 @@ pub enum ClearanceStatus {
 pub struct DrillBoardClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Proved minimum center margin on success, or the first failing edge margin on violation.
+    /// Proved minimum center margin on success, or the first proved failing edge margin on violation.
     pub axis_gap: Option<Real>,
     /// Whether the via had no drill diameter.
     pub missing_drill: bool,
@@ -1664,7 +1664,8 @@ pub fn check_trace_board_clearance(
 /// squared signed parallelogram area against
 /// `(trace_width + 2*clearance)^2 * edge_length_squared`, avoiding square roots
 /// while retaining exact geometry. Convexity makes endpoint checks sufficient
-/// for the whole straight segment.
+/// for the whole straight segment. An unresolved side or distance leaves the result
+/// unknown unless another comparison proves a violation.
 pub fn check_trace_convex_board_clearance(
     trace: &PcbTrace,
     board: &PcbConvexBoardOutline,
@@ -1674,6 +1675,7 @@ pub fn check_trace_convex_board_clearance(
     let policy = policy.certified_only();
     let required_doubled = trace.swept.width().clone() + required_clearance.clone() * Real::from(2);
     let required_squared = required_doubled.clone() * required_doubled;
+    let mut status = ClearanceStatus::CertifiedClear;
     for edge_index in 0..board.vertices.len() {
         let edge_start = &board.vertices[edge_index];
         let edge_end = &board.vertices[(edge_index + 1) % board.vertices.len()];
@@ -1692,7 +1694,7 @@ pub fn check_trace_convex_board_clearance(
                     };
                 }
                 Some(Ordering::Equal | Ordering::Greater) => {}
-                None => return unknown_clearance_report(),
+                None => status = ClearanceStatus::Unknown,
             }
             let lhs = signed.clone() * signed * Real::from(4);
             let rhs = required_squared.clone() * edge_length_squared.clone();
@@ -1705,12 +1707,12 @@ pub fn check_trace_convex_board_clearance(
                     };
                 }
                 Some(Ordering::Equal | Ordering::Greater) => {}
-                None => return unknown_clearance_report(),
+                None => status = ClearanceStatus::Unknown,
             }
         }
     }
     TraceClearanceReport {
-        status: ClearanceStatus::CertifiedClear,
+        status,
         centerline_intersection: None,
         axis_gap: None,
     }
@@ -1719,12 +1721,16 @@ pub fn check_trace_convex_board_clearance(
 /// Check exact clearance from an axis-aligned trace to an orthogonal board.
 ///
 /// The centerline endpoints must be inside or on the retained simple polygon,
-/// the centerline must not properly cross or overlap a board edge, and the
-/// squared distance to every exact board edge must be at least
-/// `(trace_width / 2 + clearance)^2`. This is a rectilinear-board specialization
-/// of the arrangement stage described by Yap: point-in-polygon and segment-edge
-/// predicates decide route validity exactly, while more general nonorthogonal
-/// arrangements remain outside this carrier.
+/// the centerline must avoid proper crossings and positive-length overlaps
+/// (including an entire edge in either direction), and the
+/// open trace interior must lie in material. An exact midpoint distinguishes an
+/// interior chord from an exterior one once open-segment contacts are excluded.
+/// The squared distance to every board edge must be at least
+/// `(trace_width / 2 + clearance)^2`. Supply a nonnegative clearance.
+/// Missing axial alignment returns [`ClearanceStatus::Unknown`]. An undecided
+/// check also leaves the status unknown unless another check proves a violation.
+/// A constant number of scans visits the retained contour. Scalar refinement
+/// costs depend on the coordinates and the predicate policy.
 pub fn check_trace_orthogonal_board_clearance(
     trace: &PcbTrace,
     board: &PcbOrthogonalBoardOutline,
@@ -1735,12 +1741,15 @@ pub fn check_trace_orthogonal_board_clearance(
     if trace.facts().axis_aligned.is_none() {
         return unknown_clearance_report();
     }
+    let mut status = ClearanceStatus::CertifiedClear;
+    let mut has_inside_endpoint = false;
     for point in [
         trace.swept.centerline().start(),
         trace.swept.centerline().end(),
     ] {
         match classify_point_in_orthogonal_polygon(point, board.vertices(), policy) {
-            Some(OrthogonalPointLocation::Inside | OrthogonalPointLocation::Boundary) => {}
+            Some(OrthogonalPointLocation::Inside) => has_inside_endpoint = true,
+            Some(OrthogonalPointLocation::Boundary) => {}
             Some(OrthogonalPointLocation::Outside) => {
                 return TraceClearanceReport {
                     status: ClearanceStatus::ClearanceViolation,
@@ -1748,21 +1757,21 @@ pub fn check_trace_orthogonal_board_clearance(
                     axis_gap: None,
                 };
             }
-            None => return unknown_clearance_report(),
+            None => status = ClearanceStatus::Unknown,
         }
     }
 
     let trace_segment = trace.swept.centerline();
     let required_doubled = trace.swept.width().clone() + required_clearance.clone() * Real::from(2);
     let required_squared = required_doubled.clone() * required_doubled;
-    let mut status = ClearanceStatus::CertifiedClear;
     for edge_index in 0..board.vertices.len() {
         let Ok(edge) = LinePathSegment::new(
             board.vertices[edge_index].clone(),
             board.vertices[(edge_index + 1) % board.vertices.len()].clone(),
             policy,
         ) else {
-            return unknown_clearance_report();
+            status = ClearanceStatus::Unknown;
+            continue;
         };
         match classify_segment_intersection_with_facts(
             trace_segment.start(),
@@ -1775,24 +1784,35 @@ pub fn check_trace_orthogonal_board_clearance(
         )
         .value()
         {
-            Some(SegmentIntersection::Proper | SegmentIntersection::CollinearOverlap) => {
+            Some(
+                SegmentIntersection::Proper
+                | SegmentIntersection::CollinearOverlap
+                | SegmentIntersection::Identical,
+            ) => {
                 return TraceClearanceReport {
                     status: ClearanceStatus::ClearanceViolation,
                     centerline_intersection: None,
                     axis_gap: None,
                 };
             }
-            Some(
-                SegmentIntersection::Disjoint
-                | SegmentIntersection::EndpointTouch
-                | SegmentIntersection::Identical,
-            ) => {}
-            None => return unknown_clearance_report(),
+            Some(SegmentIntersection::EndpointTouch) => {
+                match contact_at_trace_end(trace_segment, &edge, policy) {
+                    Some(true) => {}
+                    Some(false) => {
+                        status = ClearanceStatus::ClearanceViolation;
+                        break;
+                    }
+                    None => status = ClearanceStatus::Unknown,
+                }
+            }
+            Some(SegmentIntersection::Disjoint) => {}
+            None => status = ClearanceStatus::Unknown,
         }
         let Some(distance_squared) =
             axis_aligned_segment_segment_distance_squared(trace_segment, &edge, policy)
         else {
-            return unknown_clearance_report();
+            status = ClearanceStatus::Unknown;
+            continue;
         };
         let lhs = distance_squared * Real::from(4);
         match compare_reals(&lhs, &required_squared, policy).value() {
@@ -1801,6 +1821,20 @@ pub fn check_trace_orthogonal_board_clearance(
                 break;
             }
             Some(Ordering::Equal | Ordering::Greater) => {}
+            None => status = ClearanceStatus::Unknown,
+        }
+    }
+    if !has_inside_endpoint && status != ClearanceStatus::ClearanceViolation {
+        // With no open-segment boundary contacts, the open chord lies in one
+        // component of the boundary complement. Two boundary endpoints alone
+        // do not identify that component in a concave board.
+        let midpoint = Point2::new(
+            Real::average_pair(&trace_segment.start().x, &trace_segment.end().x),
+            Real::average_pair(&trace_segment.start().y, &trace_segment.end().y),
+        );
+        match classify_point_in_orthogonal_polygon(&midpoint, board.vertices(), policy) {
+            Some(OrthogonalPointLocation::Outside) => status = ClearanceStatus::ClearanceViolation,
+            Some(OrthogonalPointLocation::Inside | OrthogonalPointLocation::Boundary) => {}
             None => status = ClearanceStatus::Unknown,
         }
     }
@@ -2210,6 +2244,26 @@ fn classify_point_in_orthogonal_polygon(
     } else {
         OrthogonalPointLocation::Outside
     })
+}
+
+/// Locate a singleton contact already certified between a trace and a board edge.
+/// At a contact strictly inside an axial trace, the other edge incident to the
+/// board vertex either continues across the trace or overlaps it. Both violate
+/// the orthogonal board rule. A true result proves contact at a trace endpoint.
+fn contact_at_trace_end(
+    trace: &LinePathSegment,
+    edge: &LinePathSegment,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    let mut result = Some(false);
+    for endpoint in [trace.start(), trace.end()] {
+        match point_on_axis_aligned_segment(endpoint, edge.start(), edge.end(), policy) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => result = None,
+        }
+    }
+    result
 }
 
 /// Test incidence on a horizontal or vertical closed segment by equality on one axis and containment on the other.

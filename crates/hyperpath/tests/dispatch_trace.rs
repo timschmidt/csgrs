@@ -1,3 +1,4 @@
+//! Trace the exact axis-aligned PCB spacing filter with recording enabled.
 #![cfg(feature = "dispatch-trace")]
 
 use hyperlimit::{Point2, PredicatePolicy};
@@ -7,10 +8,12 @@ use hyperpath::{
 };
 use hyperreal::Real;
 
+/// Lift integer board coordinates without rounding.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Make a ten-unit horizontal trace of width two on the specified net at ordinate y.
 fn trace(net: u32, y: i32) -> PcbTrace {
     PcbTrace::new(
         NetId(net),
@@ -25,6 +28,7 @@ fn trace(net: u32, y: i32) -> PcbTrace {
     )
 }
 
+/// Require a certified three-unit copper gap with sign dispatch and no approximation or unknown facts.
 #[test]
 fn exact_clearance_fast_path_does_not_request_approximation() {
     hyperreal::dispatch_trace::reset();

@@ -8,16 +8,14 @@
 //! path-domain copper objects fit inside the retained board with exact
 //! clearance evidence.
 
-use std::cmp::Ordering;
-
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::{
     ClearanceStatus, PadBoardClearanceReport, PcbCircularPad, PcbTrace, TraceClearanceReport,
     TraceWidthClass,
 };
-use crate::pcb_shared::point_segment_distance_squared;
+use crate::pcb_shared::{classify_radial_containment, point_segment_distance_squared};
 use crate::segment::LinePathSegment;
 
 /// Cached facts for an exact obround PCB board outline.
@@ -25,7 +23,7 @@ use crate::segment::LinePathSegment;
 pub struct PcbObroundBoardOutlineFacts {
     /// Exact-set facts across spine endpoints and board diameter.
     pub exact: RealExactSetFacts,
-    /// Diameter sign class.
+    /// Certified zero or positive diameter, recorded at admission.
     pub diameter_class: TraceWidthClass,
     /// Whether the retained spine endpoints are structurally identical.
     pub degenerate_spine: Option<bool>,
@@ -56,7 +54,9 @@ pub struct PcbObroundBoardOutline {
 }
 
 impl PcbObroundBoardOutline {
-    /// Construct an obround board outline with an explicit predicate policy.
+    /// Retain a certified nonnegative diameter. Zero width gives the spine itself and
+    /// coincident endpoints give a disk. Negative and unresolved diameters return
+    /// distinct errors under either policy.
     pub fn new(
         spine: LinePathSegment,
         diameter: Real,
@@ -110,7 +110,9 @@ impl PcbObroundBoardOutline {
 /// exact endpoints against the retained spine. The squared-distance replay is
 /// `4*d^2 <= (board_diameter - trace_width - 2*clearance)^2`, with the
 /// allowable doubled radius sign checked before squaring so impossible
-/// clearances cannot pass through a positive square.
+/// clearances cannot pass through a positive square. Supply a nonnegative clearance.
+/// Either endpoint can establish a violation even if the other is unresolved.
+/// The report leaves the gap and centerline intersection unspecified.
 pub fn check_trace_obround_board_clearance(
     trace: &PcbTrace,
     board: &PcbObroundBoardOutline,
@@ -141,7 +143,8 @@ pub fn check_trace_obround_board_clearance(
 /// This is the non-circular curved-board counterpart of circular-board pad
 /// clearance. The retained circular pad contributes its exact diameter to the
 /// board erosion budget, and the pad center is checked against the eroded
-/// capsule without triangulating the board arcs.
+/// capsule without triangulating the board arcs. Supply a nonnegative clearance.
+/// Tangency satisfies the rule. The report carries the status without a radial gap.
 pub fn check_circular_pad_obround_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbObroundBoardOutline,
@@ -151,7 +154,7 @@ pub fn check_circular_pad_obround_board_clearance(
     let policy = policy.certified_only();
     let required_doubled = pad.diameter().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_points_inside_eroded_obround_board(
-        [pad.center(), pad.center()],
+        [pad.center()],
         board,
         &required_doubled,
         policy,
@@ -170,23 +173,11 @@ fn classify_points_inside_eroded_obround_board<'a>(
     policy: PredicatePolicy,
 ) -> ClearanceStatus {
     let allowable_doubled = board.diameter().clone() - required_doubled.clone();
-    match compare_reals(&allowable_doubled, &Real::zero(), policy).value() {
-        Some(Ordering::Less) => return ClearanceStatus::ClearanceViolation,
-        Some(Ordering::Equal | Ordering::Greater) => {}
-        None => return ClearanceStatus::Unknown,
-    }
-    let allowable_squared = allowable_doubled.clone() * allowable_doubled;
-    for point in points {
-        let Some(distance_squared) = point_segment_distance_squared(point, board.spine(), policy)
-        else {
-            return ClearanceStatus::Unknown;
-        };
-        let lhs = distance_squared * Real::from(4);
-        match compare_reals(&lhs, &allowable_squared, policy).value() {
-            Some(Ordering::Less | Ordering::Equal) => {}
-            Some(Ordering::Greater) => return ClearanceStatus::ClearanceViolation,
-            None => return ClearanceStatus::Unknown,
-        }
-    }
-    ClearanceStatus::CertifiedClear
+    classify_radial_containment(
+        allowable_doubled,
+        points
+            .into_iter()
+            .map(|point| point_segment_distance_squared(point, board.spine(), policy)),
+        policy,
+    )
 }

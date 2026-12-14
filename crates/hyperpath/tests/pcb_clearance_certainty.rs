@@ -445,3 +445,319 @@ fn diagonal_trace_uses_the_segment_for_rectangular_pad_spacing() {
         }
     }
 }
+
+/// Construct a zero-width trace so board containment depends only on its endpoints.
+fn board_test_trace(start: Point2, end: Point2, policy: PredicatePolicy) -> PcbTrace {
+    let segment = LinePathSegment::new(start, end, policy).unwrap();
+    PcbTrace::new(
+        NetId(1),
+        TraceLayer(0),
+        SweptLineSegment::new(segment, Real::zero(), policy).unwrap(),
+        policy,
+    )
+}
+
+/// Nearly equidistant endpoints can both satisfy or both violate the radial limit.
+/// At the intervening threshold the displacement is too small for certification.
+#[test]
+fn circle_clearance_survives_unresolved_endpoint_order() {
+    use hyperpath::{PcbCircularBoardOutline, check_trace_circular_board_clearance};
+    for policy in POLICIES {
+        let board = PcbCircularBoardOutline::new(point(0, 0), Real::from(3), policy).unwrap();
+        let near = Point2::new(Real::from(2) + hidden_positive(), Real::zero());
+        for (a, b) in [(point(-2, 0), near.clone()), (near, point(-2, 0))] {
+            let trace = board_test_trace(a, b, policy);
+            for (clearance, expected) in [
+                (0, ClearanceStatus::CertifiedClear),
+                (1, ClearanceStatus::Unknown),
+                (2, ClearanceStatus::ClearanceViolation),
+                (4, ClearanceStatus::ClearanceViolation),
+            ] {
+                let report = check_trace_circular_board_clearance(
+                    &trace,
+                    &board,
+                    &Real::from(clearance),
+                    policy,
+                );
+                assert_eq!(report.status, expected, "clearance {clearance}");
+                assert!(report.centerline_intersection.is_none() && report.axis_gap.is_none());
+            }
+        }
+    }
+}
+
+/// One trace endpoint is indistinguishable from a side contact. A second endpoint
+/// outside the capsule proves a violation in either traversal direction.
+#[test]
+fn capsule_clearance_retains_an_independent_endpoint_violation() {
+    use hyperpath::{PcbObroundBoardOutline, check_trace_obround_board_clearance};
+    for policy in POLICIES {
+        let board = PcbObroundBoardOutline::new(horizontal(0), Real::from(4), policy).unwrap();
+        let near = Point2::new(Real::one(), Real::from(2) + hidden_positive());
+        for (end, expected) in [
+            (point(2, 3), ClearanceStatus::ClearanceViolation),
+            (point(2, 0), ClearanceStatus::Unknown),
+        ] {
+            for (a, b) in [(near.clone(), end.clone()), (end, near.clone())] {
+                let trace = board_test_trace(a, b, policy);
+                let report =
+                    check_trace_obround_board_clearance(&trace, &board, &Real::zero(), policy);
+                assert_eq!(report.status, expected);
+                assert!(report.centerline_intersection.is_none() && report.axis_gap.is_none());
+            }
+        }
+    }
+}
+
+/// The pad's left margin is too close to one to decide. Its bottom edge is
+/// independently outside the board and supplies the signed violation witness.
+#[test]
+fn rectangular_clearance_retains_a_later_violating_margin() {
+    for policy in POLICIES {
+        let board = PcbBoardOutline::new(point(0, 0), point(10, 10), policy).unwrap();
+        for (y, expected, gap) in [
+            (
+                -2,
+                ClearanceStatus::ClearanceViolation,
+                Some(Real::from(-2)),
+            ),
+            (5, ClearanceStatus::Unknown, None),
+        ] {
+            let pad = PcbRectPad::new(
+                NetId(1),
+                TraceLayer(0),
+                Point2::new(Real::one() + hidden_positive(), Real::from(y)),
+                Real::zero(),
+                Real::zero(),
+                policy,
+            )
+            .unwrap();
+            let report = check_rect_pad_board_clearance(&pad, &board, &Real::one(), policy);
+            assert_eq!((report.status, report.copper_gap), (expected, gap));
+        }
+    }
+}
+
+/// A vertical trace starts within 2⁻²⁰⁴⁸ of the square's bottom edge. Test the
+/// convex and orthogonal boundary rules with a second endpoint on each side.
+#[test]
+fn polygon_board_clearance_tests_both_endpoints_after_an_uncertain_side() {
+    use hyperpath::check_trace_convex_board_clearance;
+    for policy in POLICIES {
+        let vertices = vec![point(0, 0), point(10, 0), point(10, 10), point(0, 10)];
+        let convex = PcbConvexBoardOutline::new(vertices.clone(), policy).unwrap();
+        let orthogonal = PcbOrthogonalBoardOutline::new(vertices, policy).unwrap();
+        let near = Point2::new(Real::one(), hidden_positive());
+        for (end, expected) in [
+            (point(1, -2), ClearanceStatus::ClearanceViolation),
+            (point(1, 5), ClearanceStatus::Unknown),
+        ] {
+            for (a, b) in [(near.clone(), end.clone()), (end, near.clone())] {
+                let trace = board_test_trace(a, b, policy);
+                let statuses = [
+                    check_trace_convex_board_clearance(&trace, &convex, &Real::zero(), policy)
+                        .status,
+                    check_trace_orthogonal_board_clearance(
+                        &trace,
+                        &orthogonal,
+                        &Real::zero(),
+                        policy,
+                    )
+                    .status,
+                ];
+                assert_eq!(statuses.each_ref(), [&expected; 2]);
+            }
+        }
+    }
+}
+
+/// Every positive-length overlap with an orthogonal board edge fails the boundary
+/// rule, including the entire edge in either direction. A single contact is allowed.
+#[test]
+fn orthogonal_board_full_edge_overlap_matches_partial_overlap() {
+    for policy in POLICIES {
+        let board = PcbOrthogonalBoardOutline::new(
+            vec![point(0, 0), point(10, 0), point(10, 10), point(0, 10)],
+            policy,
+        )
+        .unwrap();
+        for (start, end, expected) in [
+            (
+                point(0, 0),
+                point(10, 0),
+                ClearanceStatus::ClearanceViolation,
+            ),
+            (
+                point(0, 0),
+                point(7, 0),
+                ClearanceStatus::ClearanceViolation,
+            ),
+            (point(4, 0), point(4, 3), ClearanceStatus::CertifiedClear),
+        ] {
+            for (a, b) in [(start.clone(), end.clone()), (end, start)] {
+                let trace = board_test_trace(a, b, policy);
+                assert_eq!(
+                    check_trace_orthogonal_board_clearance(&trace, &board, &Real::zero(), policy,)
+                        .status,
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// A trace can join two boundary points across the exterior of a concave notch
+/// without a proper crossing or an overlapping edge. An interior chord can also
+/// touch the boundary at both ends.
+#[test]
+fn orthogonal_board_distinguishes_exterior_and_interior_chords() {
+    for policy in POLICIES {
+        let board = PcbOrthogonalBoardOutline::new(
+            vec![
+                point(0, 0),
+                point(10, 0),
+                point(10, 8),
+                point(7, 8),
+                point(7, 3),
+                point(3, 3),
+                point(3, 8),
+                point(0, 8),
+            ],
+            policy,
+        )
+        .unwrap();
+        for (start, end, expected) in [
+            (
+                point(3, 8),
+                point(7, 8),
+                ClearanceStatus::ClearanceViolation,
+            ),
+            (
+                point(3, 5),
+                point(7, 5),
+                ClearanceStatus::ClearanceViolation,
+            ),
+            (point(0, 5), point(3, 5), ClearanceStatus::CertifiedClear),
+        ] {
+            for (a, b) in [(start.clone(), end.clone()), (end, start)] {
+                let trace = board_test_trace(a, b, policy);
+                assert_eq!(
+                    check_trace_orthogonal_board_clearance(&trace, &board, &Real::zero(), policy)
+                        .status,
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// Subdividing two vertical walls at the crossing height turns proper pairwise
+/// crossings into endpoint touches on the walls. Both trace ends and the midpoint
+/// still lie in material, while the interval across the notch is exterior.
+#[test]
+fn orthogonal_board_subdivided_walls_preserve_transverse_crossings() {
+    for policy in POLICIES {
+        for rotate in [false, true] {
+            let p = |x: i64, y: i64| if rotate { point(-y, x) } else { point(x, y) };
+            let mut vertices = vec![
+                p(0, 0),
+                p(20, 0),
+                p(20, 8),
+                p(7, 8),
+                p(7, 5),
+                p(7, 3),
+                p(3, 3),
+                p(3, 5),
+                p(3, 8),
+                p(0, 8),
+            ];
+            for _ in 0..2 {
+                let board = PcbOrthogonalBoardOutline::new(vertices.clone(), policy).unwrap();
+                for (a, b) in [(p(1, 5), p(19, 5)), (p(19, 5), p(1, 5))] {
+                    let trace = board_test_trace(a, b, policy);
+                    assert_eq!(
+                        check_trace_orthogonal_board_clearance(
+                            &trace,
+                            &board,
+                            &Real::zero(),
+                            policy
+                        )
+                        .status,
+                        ClearanceStatus::ClearanceViolation
+                    );
+                }
+                vertices.reverse();
+            }
+        }
+    }
+}
+
+/// Compare horizontal and vertical chords against closed intervals of a U-shaped
+/// board. On a boundary line, positive overlap with an edge is forbidden. Every
+/// other chord must fit in a single interval of material at its fixed coordinate.
+#[test]
+fn orthogonal_board_chords_match_exact_material_intervals() {
+    let policy = PredicatePolicy::STRICT;
+    let board = PcbOrthogonalBoardOutline::new(
+        vec![
+            point(0, 0),
+            point(20, 0),
+            point(20, 8),
+            point(7, 8),
+            point(7, 5),
+            point(7, 3),
+            point(3, 3),
+            point(3, 5),
+            point(3, 8),
+            point(0, 8),
+        ],
+        policy,
+    )
+    .unwrap();
+    let positions = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 19, 20, 21];
+    for vertical in [false, true] {
+        for &fixed in &positions {
+            for (index, &lo) in positions.iter().enumerate() {
+                for &hi in &positions[index + 1..] {
+                    let allowed = if vertical {
+                        match fixed {
+                            1..=2 | 8..=19 => lo >= 0 && hi <= 8,
+                            3..=7 => lo >= 0 && hi <= 3,
+                            _ => false,
+                        }
+                    } else {
+                        match fixed {
+                            1..=2 => lo >= 0 && hi <= 20,
+                            3..=7 => (lo >= 0 && hi <= 3) || (lo >= 7 && hi <= 20),
+                            _ => false,
+                        }
+                    };
+                    let p = |t| {
+                        if vertical {
+                            point(fixed, t)
+                        } else {
+                            point(t, fixed)
+                        }
+                    };
+                    let trace = board_test_trace(p(lo), p(hi), policy);
+                    let expected = if allowed {
+                        ClearanceStatus::CertifiedClear
+                    } else {
+                        ClearanceStatus::ClearanceViolation
+                    };
+                    assert_eq!(
+                        check_trace_orthogonal_board_clearance(
+                            &trace,
+                            &board,
+                            &Real::zero(),
+                            policy
+                        )
+                        .status,
+                        expected,
+                        "vertical {vertical}, line {fixed}, interval [{lo}, {hi}]"
+                    );
+                }
+            }
+        }
+    }
+}

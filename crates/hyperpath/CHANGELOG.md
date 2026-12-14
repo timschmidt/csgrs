@@ -6,6 +6,13 @@ Affine axis projection now requires certified signs for its inputs and a
 certified comparison to select each limiting row. Planning and replay return
 `PredicateUnresolved` when only a terminal approximation is available.
 
+PCB board-clearance reports retain an independently proved violation when
+another endpoint or edge is undecided. Circular boards can certify both trace
+endpoints inside the eroded disk even when their distances cannot be ordered.
+An orthogonal board rejects a trace that overlaps a complete board edge in
+either direction, including at zero requested clearance. Its containment test
+also rejects chords across a concave notch and crossings at subdivided edges.
+
 ### Breaking
 
 - Constructors and importers take an explicit `hyperlimit::PredicatePolicy`:

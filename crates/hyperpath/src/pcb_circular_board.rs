@@ -12,16 +12,17 @@ use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_real
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::{
-    ClearanceStatus, PadBoardClearanceReport, PcbCircularPad, PcbTrace, TraceClearanceReport,
-    TraceWidthClass,
+    PadBoardClearanceReport, PcbCircularPad, PcbTrace, TraceClearanceReport, TraceWidthClass,
 };
+
+use crate::pcb_shared::classify_radial_containment;
 
 /// Cached facts for an exact circular PCB board outline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbCircularBoardOutlineFacts {
     /// Exact-set facts across center coordinates and radius.
     pub exact: RealExactSetFacts,
-    /// Radius sign class.
+    /// Certified zero or positive radius, recorded at admission.
     pub radius_class: TraceWidthClass,
 }
 
@@ -45,7 +46,8 @@ pub struct PcbCircularBoardOutline {
 }
 
 impl PcbCircularBoardOutline {
-    /// Construct a circular board outline with an explicit predicate policy.
+    /// Admit a point board at zero radius and a closed disk at positive radius.
+    /// Negative and unresolved radii return distinct errors under either policy.
     pub fn new(
         center: Point2,
         radius: Real,
@@ -92,7 +94,9 @@ impl PcbCircularBoardOutline {
 /// center distance against `radius - trace_width/2 - clearance`, represented as
 /// `4*d^2 <= (2*radius - trace_width - 2*clearance)^2`. The sign of the
 /// allowable doubled radius is checked before squaring so an impossible
-/// clearance budget cannot be accepted by a positive square.
+/// clearance budget cannot be accepted by a positive square. If neither endpoint can
+/// be proved farther, each is tested against the limit. One proved violation suffices.
+/// Supply a nonnegative clearance. The report leaves the gap and intersection unspecified.
 pub fn check_trace_circular_board_clearance(
     trace: &PcbTrace,
     board: &PcbCircularBoardOutline,
@@ -100,16 +104,19 @@ pub fn check_trace_circular_board_clearance(
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
     let policy = policy.certified_only();
-    let Some(max_distance_squared) = max_trace_endpoint_distance_squared(trace, board, policy)
-    else {
-        return unknown_trace_report();
+    let centerline = trace.swept().centerline();
+    let start = squared_distance(centerline.start(), board.center());
+    let end = squared_distance(centerline.end(), board.center());
+    let (first, second) = match compare_reals(&start, &end, policy).value() {
+        Some(Ordering::Less | Ordering::Equal) => (end, None),
+        Some(Ordering::Greater) => (start, None),
+        None => (start, Some(end)),
     };
     let required_doubled =
         trace.swept().width().clone() + required_clearance.clone() * Real::from(2);
-    let status = classify_inside_circular_board(
-        max_distance_squared,
-        board.radius(),
-        &required_doubled,
+    let status = classify_radial_containment(
+        board.radius().clone() * Real::from(2) - required_doubled,
+        std::iter::once(first).chain(second).map(Some),
         policy,
     );
     TraceClearanceReport {
@@ -125,7 +132,9 @@ pub fn check_trace_circular_board_clearance(
 /// the retained pad and retained board are both circles, and the decision is
 /// `center_distance + pad_diameter/2 + clearance <= board_radius`. The
 /// implementation compares squared exact distances after validating the
-/// retained allowable doubled radius sign.
+/// retained allowable doubled radius sign. Supply a nonnegative clearance. Equality
+/// is clear, an unresolved required comparison yields an unknown status, and the
+/// report leaves the radial copper gap unmaterialized.
 pub fn check_circular_pad_circular_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbCircularBoardOutline,
@@ -135,60 +144,14 @@ pub fn check_circular_pad_circular_board_clearance(
     let policy = policy.certified_only();
     let center_distance_squared = squared_distance(pad.center(), board.center());
     let required_doubled = pad.diameter().clone() + required_clearance.clone() * Real::from(2);
-    let status = classify_inside_circular_board(
-        center_distance_squared,
-        board.radius(),
-        &required_doubled,
+    let status = classify_radial_containment(
+        board.radius().clone() * Real::from(2) - required_doubled,
+        [Some(center_distance_squared)],
         policy,
     );
     PadBoardClearanceReport {
         status,
         copper_gap: None,
-    }
-}
-
-/// Select the farther squared distance from the board center to the two trace endpoints.
-fn max_trace_endpoint_distance_squared(
-    trace: &PcbTrace,
-    board: &PcbCircularBoardOutline,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    let start_distance = squared_distance(trace.swept().centerline().start(), board.center());
-    let end_distance = squared_distance(trace.swept().centerline().end(), board.center());
-    match compare_reals(&start_distance, &end_distance, policy).value()? {
-        Ordering::Less | Ordering::Equal => Some(end_distance),
-        Ordering::Greater => Some(start_distance),
-    }
-}
-
-/// Check the eroded radius sign before testing the squared radial limit, including tangency.
-fn classify_inside_circular_board(
-    distance_squared: Real,
-    board_radius: &Real,
-    required_doubled: &Real,
-    policy: PredicatePolicy,
-) -> ClearanceStatus {
-    let allowable_doubled = board_radius.clone() * Real::from(2) - required_doubled.clone();
-    match compare_reals(&allowable_doubled, &Real::zero(), policy).value() {
-        Some(Ordering::Less) => return ClearanceStatus::ClearanceViolation,
-        Some(Ordering::Equal | Ordering::Greater) => {}
-        None => return ClearanceStatus::Unknown,
-    }
-    let lhs = distance_squared * Real::from(4);
-    let rhs = allowable_doubled.clone() * allowable_doubled;
-    match compare_reals(&lhs, &rhs, policy).value() {
-        Some(Ordering::Less | Ordering::Equal) => ClearanceStatus::CertifiedClear,
-        Some(Ordering::Greater) => ClearanceStatus::ClearanceViolation,
-        None => ClearanceStatus::Unknown,
-    }
-}
-
-/// Report an undecided trace check without a distance or intersection witness.
-fn unknown_trace_report() -> TraceClearanceReport {
-    TraceClearanceReport {
-        status: ClearanceStatus::Unknown,
-        centerline_intersection: None,
-        axis_gap: None,
     }
 }
 

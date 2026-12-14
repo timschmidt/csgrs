@@ -59359,6 +59359,94 @@ The scope inventory now finds an exact ledger reference for all 301 tracked
 Hyperreal Rust paths and 2,859 of 3,213 Rust paths repository-wide. The count
 includes partial reviews. Per-item and configuration review remains open.
 
+## Hyperpath board containment and clearance evidence (2026-12-13)
+
+Reviewed `crates/hyperpath/src/pcb_circular_board.rs`,
+`crates/hyperpath/src/pcb_obround_board.rs` and
+`crates/hyperpath/src/pcb_shared.rs` in full. Checked the rectangular,
+convex and orthogonal board reports in `crates/hyperpath/src/pcb.rs`,
+including contour admission, segment contact classification and the units of
+the optional margin. These P8, P9 and P19 checks concern straight traces
+and the existing nonnegative PCB spacing domain.
+
+On `f5da70db4`, ordering two almost equidistant endpoints could prevent a
+disk from certifying that both endpoints were inside. A capsule stopped at an
+undecided endpoint even when the other was outside. A rectangular pad with an
+undecided left margin lost its proved negative bottom margin. Convex and
+orthogonal boards also lost independent endpoint violations. The public
+cases in `crates/hyperpath/tests/pcb_clearance_certainty.rs` use the known
+2⁻²⁰⁴⁸ residual and both predicate policies. Disk and capsule checks now share
+the signed erosion and squared-distance rule. Rectangular reports return the
+first proved violating margin in their existing traversal order. Unresolved
+conditions still prevent a clear result.
+
+Three orthogonal-board witnesses previously returned `CertifiedClear` at
+zero clearance. A trace covering an entire edge violated the same positive-length
+overlap rule as a partial overlap. A chord joining opposite walls of a notch
+had both endpoints on the contour and an exterior open interval. Subdividing
+a pair of walls could also change a proper crossing into two pairwise endpoint
+touches. The contour admits only nonzero axial edges. At a boundary contact
+strictly inside an axial trace, the contour either crosses the trace or shares
+a positive-length interval with it. The checker now distinguishes a contact
+at a trace endpoint from one inside the trace. After excluding open-segment
+contacts, the open chord lies in a single component of the boundary complement.
+If neither endpoint certifies the interior, the exact midpoint distinguishes
+material from exterior. The midpoint carries that inference only together
+with the contact checks. Tests retain interior chords, isolated endpoint
+contacts, both traversal directions, quarter-turns and reversed winding.
+
+Reviewed `crates/hyperpath/fuzz/fuzz_targets/pcb_circular_board.rs` and
+`crates/hyperpath/fuzz/fuzz_targets/pcb_obround_board.rs`, including input
+decoding, negative shape admission and the known roomy boards. Previously
+their arbitrary trace and pad queries checked only for a decided status.
+`crates/hyperpath/fuzz/fuzz_targets/support/pcb_board.rs` independently
+minimizes the integer squared-distance quadratic over the closed spine.
+It uses the projection numerator and clears the positive interior denominator.
+A collapsed spine gives the disk case. The signed-byte coordinates bound
+all intermediate products within i64. Reviewed the two fixture builders and
+sign, approximation and unknown-fact assertions in
+`crates/hyperpath/tests/dispatch_trace.rs`.
+
+The following unchanged files match the source blobs of the earlier PCB
+review at `0692ec650` exactly. Their repository-relative paths restore the
+scope inventory's links to that review.
+
+- `crates/hyperpath/src/swept.rs`
+- `crates/hyperpath/src/pcb_convex_pad.rs`
+- `crates/hyperpath/src/pcb_orthogonal_pad.rs`
+- `crates/hyperpath/src/pcb_obround_pad.rs`
+- `crates/hyperpath/src/pcb_oriented.rs`
+- `crates/hyperpath/src/specctra/rule_audit.rs`
+
+Ran the final clearance suite on the archived Hyperpath sources from
+`f5da70db4` with the current dependencies and test file. All eleven existing
+tests passed and all eight new tests failed. With the repairs, all nineteen
+passed with default features disabled, with all native features and on WASI
+Preview 1. The U-board interval oracle checks all 3,150 horizontal and
+vertical intervals in its finite grid. It includes the notch floor, lobes,
+exterior and subdivided walls. All 66 PCB path-primitive cases passed.
+The dispatch test and five via-fabrication cases passed on native and WASI.
+The two disk and capsule fuzz binaries replayed 518 and 519 fixed inputs
+respectively, including integer tangencies, collapsed spines, impossible
+allowances and random signed-byte coordinates. These were ordinary executable
+replays. No sanitizer or coverage-guided exploration claim follows from them.
+
+Private all-feature Rustdoc JSON contained prose for all 48 authored named
+declarations in the disk, capsule and shared helper modules. Their twelve
+derived trait members have no separate prose. Checked the changed convex and
+orthogonal methods and the contact helper in the same output. Expanded both
+test targets. All 25 top-level authored functions retained prose and all 20
+tests had libtest descriptors. Each expanded fuzz binary retained prose on its
+five authored functions. The upstream macro also generated a fuzzer
+initialization entry point, a byte-input callback and a private target-body wrapper.
+Only its initialization entry point carries separate prose. The scope inventory
+references 2,872 of 3,214 tracked Rust files, including partial reviews.
+
+Both all-feature Hypercircuit non-circular-pad autoroute tests passed.
+Private Hyperpath HTML, Clippy for the library and affected native test
+targets, and Clippy for both nested fuzz binaries passed with warnings denied.
+Workspace and fuzz-target formatting and all 19 audit-script tests passed.
+
 ## Next work
 
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source

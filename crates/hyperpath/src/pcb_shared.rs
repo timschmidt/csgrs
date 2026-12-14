@@ -11,7 +11,7 @@ use hyperreal::Real;
 use crate::pcb::{ClearanceStatus, PadBoardClearanceReport, TraceClearanceReport};
 use crate::segment::LinePathSegment;
 
-/// Check each rectangular edge in order. A violation carries the first failing margin.
+/// Check each rectangular edge in order. A violation carries the first proved failing margin, even after an undecided edge.
 /// A clear result carries the minimum only if its ordering was certified.
 /// The caller supplies the rule comparison in the units of its threshold.
 pub(crate) fn classify_margins(
@@ -20,6 +20,7 @@ pub(crate) fn classify_margins(
     compare_with_rule: impl Fn(&Real) -> Option<Ordering>,
 ) -> Option<(ClearanceStatus, Option<Real>)> {
     let mut minimum = Some(&margins[0]);
+    let mut all_clear = true;
     for margin in margins {
         if let Some(current) = minimum {
             minimum = match compare_reals(margin, current, policy).value() {
@@ -28,14 +29,15 @@ pub(crate) fn classify_margins(
                 None => None,
             };
         }
-        match compare_with_rule(margin)? {
-            Ordering::Less => {
+        match compare_with_rule(margin) {
+            Some(Ordering::Less) => {
                 return Some((ClearanceStatus::ClearanceViolation, Some(margin.clone())));
             }
-            Ordering::Equal | Ordering::Greater => {}
+            Some(Ordering::Equal | Ordering::Greater) => {}
+            None => all_clear = false,
         }
     }
-    Some((ClearanceStatus::CertifiedClear, minimum.cloned()))
+    all_clear.then(|| (ClearanceStatus::CertifiedClear, minimum.cloned()))
 }
 
 /// Compare each outer copper extent to its rectangular board edge under the same clearance rule.
@@ -50,6 +52,35 @@ pub(crate) fn pad_margin_report(
         Some((status, copper_gap)) => PadBoardClearanceReport { status, copper_gap },
         None => unknown_pad_board_report(),
     }
+}
+
+/// Test the closed radial limit for a disk or capsule using certified comparisons.
+/// A negative remaining diameter makes containment impossible. Otherwise every
+/// supplied squared distance must satisfy `4*d² <= remaining_diameter²`. A
+/// missing distance or unresolved comparison leaves the result unknown unless
+/// another distance proves a violation. Callers supply at least one center.
+pub(crate) fn classify_radial_containment(
+    remaining_diameter: Real,
+    distances_squared: impl IntoIterator<Item = Option<Real>>,
+    policy: PredicatePolicy,
+) -> ClearanceStatus {
+    match compare_reals(&remaining_diameter, &Real::zero(), policy).value() {
+        Some(Ordering::Less) => return ClearanceStatus::ClearanceViolation,
+        Some(Ordering::Equal | Ordering::Greater) => {}
+        None => return ClearanceStatus::Unknown,
+    }
+    let limit_squared = remaining_diameter.clone() * remaining_diameter;
+    let mut status = ClearanceStatus::CertifiedClear;
+    for distance in distances_squared {
+        let order = distance
+            .and_then(|d| compare_reals(&(d * Real::from(4)), &limit_squared, policy).value());
+        match order {
+            Some(Ordering::Greater) => return ClearanceStatus::ClearanceViolation,
+            Some(Ordering::Less | Ordering::Equal) => {}
+            None => status = ClearanceStatus::Unknown,
+        }
+    }
+    status
 }
 
 /// Compare squared centerline distance against contact and then the required spacing. Copper contact counts as a short.
@@ -101,7 +132,11 @@ pub(crate) fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
     ab_x * ac_y - ab_y * ac_x
 }
 
-/// Project onto the closed segment, using endpoint distances outside its parameter interval and the squared perpendicular distance inside.
+/// Project onto a closed segment. A zero-length segment gives the distance to its
+/// single endpoint. Beyond either end, use that endpoint's squared distance.
+/// In the interior, divide the squared cross product by the squared segment length.
+/// An undecided length or projection comparison, negative squared length, or failed
+/// scalar division returns `None`.
 pub(crate) fn point_segment_distance_squared(
     point: &Point2,
     segment: &LinePathSegment,
@@ -143,7 +178,9 @@ pub(crate) fn point_segment_distance_squared(
     (cross_squared / length_squared).ok()
 }
 
-/// Construct consecutive closed-walk segments, including the last-to-first edge. Unresolved endpoint order prevents construction.
+/// Join consecutive vertices and close the walk. Empty input yields an empty edge
+/// list. A singleton yields a point segment. Unresolved endpoint order returns
+/// `None` for the whole list. Polygon admission separately checks simplicity.
 pub(crate) fn polygon_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -212,7 +249,12 @@ pub(crate) fn update_minimum_distance(
     Some(())
 }
 
-/// Scan a nonempty vertex list for the four ordered bounds, returning no bounds if any required comparison is unresolved.
+/// Scan an admitted polygon for its x and y extrema. Any unresolved comparison returns
+/// `None`. Both pad constructors validate the vertex count before this call.
+///
+/// # Panics
+///
+/// An empty slice has no first vertex to initialize the bounds.
 pub(crate) fn vertex_extrema(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -238,7 +280,9 @@ pub(crate) fn vertex_extrema(
     Some((min_x, max_x, min_y, max_y))
 }
 
-/// Minimize the four endpoint-to-segment squared distances for segments already proved disjoint by the caller.
+/// Minimize four endpoint-to-segment squared distances. The caller must first
+/// establish disjointness so this minimum represents segment separation. An
+/// undecided projection or minimum comparison returns `None`.
 pub(crate) fn segment_segment_distance_squared(
     first: &LinePathSegment,
     second: &LinePathSegment,
