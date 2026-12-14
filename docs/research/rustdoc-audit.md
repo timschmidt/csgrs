@@ -59290,6 +59290,75 @@ in the reservation module. All-target HyperBREP Clippy, the HyperBREP-IO
 library Clippy check and private HyperBREP HTML passed with warnings denied.
 Workspace formatting and all 19 audit-script tests passed.
 
+## Hyperreal logarithm cancellation, inverse latitude and arithmetic fixtures (2026-12-13)
+
+Reviewed `crates/hyperreal/src/real/arithmetic/isometric_latitude.rs` and
+`crates/hyperreal/src/real/arithmetic/tests.rs` in full from `f0051d4fa`.
+The arithmetic fixture review covered the exact rational sign oracles, the
+binary64 normalization reference and its constants, the enclosure checks,
+the polynomial root witnesses and the feature-gated size and dispatch assertions.
+The 3D orientation underflow regression now also computes the positive
+determinant sign from the original twelve exact binary64 coordinates.
+
+Traced the axis-ratio domain check through
+`crates/hyperreal/src/real/arithmetic/elementary_functions.rs` and the
+retained inverse through scalar enclosure refinement and ellipsoidal
+Mercator. On the base revision, setting the stop flag on a rational axis of
+3/5 after constructing the inverse of 3/7 still yielded a latitude enclosure.
+The specialized logarithm had discarded the flag. The logarithm now transfers
+the operand's flag to its result after the existing domain and class dispatch.
+The arithmetic regression covers nine inputs across rational, radical, rational
+power, exponential and generic paths, including a separate handle to a shared
+constant. The public regression in
+`crates/hyperreal/tests/inverse_isometric_latitude.rs` compares the resumed
+latitude with independent MPFR bisection. A second regression checks exhaustion
+at the equator when the axis sign is unresolved and successful exact-zero
+retry after finer sign certification.
+
+The following source blobs match their recorded revision byte for byte. For
+the first fourteen files the revision contains the earlier whole-file review.
+For the last file the whole-file review was at `ef4f1b601`. Reviewed its
+subsequent change at `29bd9d158`, which checks the cyclotomic field-degree
+boundary and oversized turn orders that previously produced an exact zero.
+
+| Source | Matching revision |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/acos_complement_range_tests.rs` | `d4fdb6004` |
+| `crates/hyperreal/src/computable/node/asinh_range_tests.rs` | `d4fdb6004` |
+| `crates/hyperreal/src/computable/node/atan_range_tests.rs` | `d4fdb6004` |
+| `crates/hyperreal/src/computable/node/atanh_rational_range_tests.rs` | `d4fdb6004` |
+| `crates/hyperreal/src/computable/node/imported_domain_tests.rs` | `c0b743b16` |
+| `crates/hyperreal/src/computable/node/representation.rs` | `6dd7c602c` |
+| `crates/hyperreal/src/computable/node/ring_native_domain.rs` | `9755fa1c6` |
+| `crates/hyperreal/src/computable/node/ring_native_projection.rs` | `9755fa1c6` |
+| `crates/hyperreal/src/computable/node/ring_native_sign_tests.rs` | `9755fa1c6` |
+| `crates/hyperreal/src/computable/node/ring_native_reduction.rs` | `75dba5e1f` |
+| `crates/hyperreal/src/computable/node/ring_native_relations.rs` | `75dba5e1f` |
+| `crates/hyperreal/src/computable/node/ring_polynomial_tests.rs` | `852ea34c7` |
+| `crates/hyperreal/src/computable/node/trig_range_proof_tests.rs` | `6f9a86819` |
+| `crates/hyperreal/src/real/arithmetic/pi_laurent_compaction.rs` | `8db2f15ca` |
+| `crates/hyperreal/src/computable/node/cyclotomic_zero_tests.rs` | `29bd9d158` |
+
+Native all-feature runs passed 118 selected scalar library tests (including
+all 58 arithmetic fixture tests), 11 inverse-latitude integration tests and
+nine downstream Mercator and isometric-dispatch tests. The logarithm stop-flag
+unit test also passed with default features disabled. A standalone consumer
+in that configuration passed on native and WASI Preview 1. It
+checks cancellation and retry against the independent angle atan(3/4), and
+the equatorial axis-sign exhaustion and retry. Private all-feature Hyperreal
+HTML and Clippy for the library and test targets passed with warnings denied.
+Workspace formatting and all 19 audit-script tests passed.
+
+Macro expansion retained documentation on all 66 authored arithmetic fixture
+functions and eight local constants, and registered all 58 tests. The inverse
+latitude integration target retained documentation on all 15 authored functions
+and registered all 11 tests. Private Rustdoc JSON contains prose for the
+inverse method and its impl, the public logarithm and its positive-domain helper.
+
+The scope inventory now finds an exact ledger reference for all 301 tracked
+Hyperreal Rust paths and 2,859 of 3,213 Rust paths repository-wide. The count
+includes partial reviews. Per-item and configuration review remains open.
+
 ## Next work
 
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source

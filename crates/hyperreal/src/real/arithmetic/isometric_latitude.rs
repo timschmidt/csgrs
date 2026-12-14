@@ -1,3 +1,4 @@
+/// Invert the isometric coordinate while retaining its ellipsoidal defining equation.
 impl Real {
     /// Recover geodetic latitude from ellipsoidal isometric latitude.
     ///
@@ -10,9 +11,13 @@ impl Real {
     /// For eccentricity `e = sqrt(1-(b/a)^2)` the defining equation is
     /// `self = asinh(tan(phi)) - e*atanh(e*sin(phi))`. The prolate continuation
     /// uses `+c*atan(c*sin(phi))`, `c = sqrt((b/a)^2-1)`.
-    /// Nonpositive ratios and unresolved positivity return the same typed
-    /// problems as [`Self::ln`]. Existing scalar precision, memory and abort
-    /// limitations apply; this method adds no total-work or heap-byte budget.
+    /// Construction checks the ratio through [`Self::ln`] even at the equator.
+    /// A proved nonpositive ratio returns [`Problem::NotANumber`]. An unresolved
+    /// sign at the logarithm's precision limit returns [`Problem::Exhausted`].
+    /// A recognized zero isometric input then returns exact zero. Otherwise the node
+    /// retains the isometric input and log axis ratio. For subsequent refinement
+    /// it uses the input's stop flag if present, then the ratio's flag.
+    /// The solver has no total-work or heap-byte budget.
     pub fn inverse_isometric_latitude(self, axis_ratio: &Self) -> Result<Self, Problem> {
         // Validate before the identity shortcut. Storing ln(b/a) also makes
         // positivity intrinsic to the serialized defining equation.

@@ -1,3 +1,5 @@
+//! Check inverse latitude domains, independent angular references, precision reuse and native replay.
+
 use hyperreal::{Problem, Rational, Real};
 
 #[path = "support/mpfr.rs"]
@@ -83,6 +85,47 @@ fn axis_domain_is_checked_before_equator_identity() {
             .unwrap(),
         Real::zero()
     );
+}
+
+/// A positive axis ratio below the ordinary sign resolution still needs a
+/// positivity proof at the equator. A finer proof on the same value permits retry.
+#[test]
+fn equator_requires_a_decided_axis_and_reuses_a_finer_proof() {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    let axis = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    assert_eq!(
+        Real::zero().inverse_isometric_latitude(&axis),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(
+        axis.certified_sign_until(-8192).sign(),
+        Some(hyperreal::RealSign::Positive)
+    );
+    assert_eq!(
+        Real::zero()
+            .inverse_isometric_latitude(&axis)
+            .unwrap()
+            .exact_rational_ref(),
+        Some(&Rational::zero())
+    );
+}
+
+/// A rational axis can produce a symbolic logarithm. Both that logarithm
+/// and the inverse that stores it must observe a later stop and permit retry.
+#[test]
+fn axis_logarithm_carries_cancellation_into_latitude_refinement() {
+    let mut axis = fraction(3, 5);
+    let signal = Arc::new(AtomicBool::new(false));
+    axis.abort(signal.clone());
+    let log = axis.clone().ln().unwrap();
+    let psi = fraction(3, 7);
+    let latitude = psi.clone().inverse_isometric_latitude(&axis).unwrap();
+    signal.store(true, Ordering::Relaxed);
+    assert!(latitude.certified_rational_interval(-96).is_none());
+    assert!(log.certified_rational_interval(-96).is_none());
+    signal.store(false, Ordering::Relaxed);
+    enclosed_error(&latitude, &mpfr_inverse(&psi, &axis), 96);
+    enclosed_error(&log.exp().unwrap(), &axis, 96);
 }
 
 /// Convert the midpoint of a certified Real enclosure to a 768-bit MPFR test value.

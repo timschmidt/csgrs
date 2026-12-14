@@ -814,13 +814,26 @@ impl Real {
     /// [`Problem::Exhausted`] if the bounded sign query remains unresolved.
     /// Preserve recognized rational, root, rational-power and exponential
     /// identities; otherwise retain a computable logarithm. Domain checking
-    /// and construction may refine the operand, so constructing a result is
-    /// not a bound on later evaluation work or memory.
+    /// and construction may refine the operand. The resulting handle inherits
+    /// its stop flag, including when an identity selects a shared constant.
+    /// Subsequent evaluation has its own precision and memory costs.
     pub fn ln(self) -> Result<Real, Problem> {
         if self.operation_sign()? != Sign::Plus {
             crate::trace_dispatch!("real", "ln", "domain-not-positive");
             return Err(Problem::NotANumber);
         }
+        let signal = self.abort_signal().cloned();
+        let mut logarithm = self.ln_positive()?;
+        if let Some(signal) = signal {
+            logarithm.abort(signal);
+        }
+        Ok(logarithm)
+    }
+
+    /// Build the logarithm of a certified positive operand. Prefer its exact
+    /// class identities before folding it into a generic computable logarithm.
+    /// The caller transfers the operand's stop flag to the chosen representation.
+    fn ln_positive(self) -> Result<Real, Problem> {
         match &self.class {
             One => return Self::ln_rational(self.rational),
             Sqrt(radicand) => {

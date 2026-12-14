@@ -1,3 +1,4 @@
+/// Exact arithmetic, retained structure, certified filters and representation-size regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +57,8 @@ mod tests {
         }
     }
 
+    /// Scaling four square roots by signed powers of two translates their exact leading-bit
+    /// exponents.
     #[test]
     fn radical_magnitude_facts_follow_signed_binary_scales() {
         for (radicand, root_msd) in [(2, 0), (3, 0), (5, 1), (7, 1)] {
@@ -84,6 +87,8 @@ mod tests {
         }
     }
 
+    /// Classify the sign and magnitude of scaled sqrt(2) with unreduced common factors and 257-bit
+    /// shifts. The non-power-of-two scales in this fixture report an inexact exponent.
     #[test]
     fn radical_magnitude_facts_preserve_lazy_and_wide_scales() {
         let root = Real::from(2).sqrt().unwrap();
@@ -129,6 +134,7 @@ mod tests {
         }
     }
 
+    /// Exercise borrowed operators on the integers 2, 3 and 6, including checked division.
     #[test]
     fn operations_work_on_refs() {
         let a = Real::new(Rational::new(2));
@@ -141,6 +147,8 @@ mod tests {
         assert_eq!(&a + &b, Real::new(Rational::new(5)));
     }
 
+    /// Recognize opposite scales of a shared rational, named or opaque basis in either order,
+    /// including zero paired with itself.
     #[test]
     fn structural_negation_query_certifies_shared_exact_bases() {
         let rational = Real::new(Rational::fraction(7, 11).unwrap());
@@ -157,6 +165,8 @@ mod tests {
         assert!(!Real::pi().is_structural_negation_of(&Real::e()));
     }
 
+    /// Check rational means, shared π terms and cancellation of symmetric rational offsets about
+    /// symbolic centers.
     #[test]
     fn average_pair_preserves_exact_and_symbolic_fast_paths() {
         let left = Real::new(Rational::fraction(-7, 12).unwrap());
@@ -192,6 +202,51 @@ mod tests {
         }
     }
 
+    /// Toggle each input's flag after logarithm construction. Shared constants and other
+    /// handles stay usable, while stopped nonrational results decline both fresh and cached
+    /// enclosures. Rational results keep their exact point interval and the same flag.
+    #[test]
+    fn logarithm_identities_preserve_the_operand_stop_flag() {
+        use std::sync::atomic::Ordering;
+        let third = Real::from(Rational::fraction(1, 3).unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        for mut input in [
+            Real::one(),
+            Real::from(2),
+            Real::from(2).sqrt().unwrap(),
+            third.clone().exp2().unwrap(),
+            third.clone().exp10().unwrap(),
+            Real::e(),
+            Real::from(2) * Real::e(),
+            Real::from(3) * third.exp().unwrap(),
+            Real::pi(),
+        ] {
+            let independent = input.clone().ln().unwrap();
+            input.abort(stop.clone());
+            let value = input.ln().unwrap();
+            assert!(Arc::ptr_eq(value.abort_signal().unwrap(), &stop));
+            let reference = independent.certified_rational_interval(-128).unwrap();
+            let warm = value.certified_rational_interval(-128).unwrap();
+            assert!(warm[0] <= reference[1] && reference[0] <= warm[1]);
+            stop.store(true, Ordering::Relaxed);
+            if let Some(rational) = value.exact_rational_ref() {
+                assert_eq!(
+                    value.certified_rational_interval(-128),
+                    Some([rational.clone(), rational.clone()])
+                );
+            } else {
+                assert!(value.certified_rational_interval(-128).is_none());
+                assert!(value.cached_rational_interval(-128).is_none());
+            }
+            assert!(independent.certified_rational_interval(-128).is_some());
+            stop.store(false, Ordering::Relaxed);
+            let retry = value.certified_rational_interval(-192).unwrap();
+            assert!(retry[0] <= reference[1] && reference[0] <= retry[1]);
+        }
+    }
+
+    /// Compare in-place rational and scaled-π operations with their borrowed forms, including
+    /// multiplication by zero and self-cancellation.
     #[test]
     fn same_basis_assignments_match_borrowed_arithmetic() {
         let mut exact = Real::new(Rational::fraction(5, 7).unwrap());
@@ -226,8 +281,11 @@ mod tests {
         assert_eq!(symbolic, Real::zero());
     }
 
+    /// Bound the inline byte sizes of scalar handles, query records and symbolic class payloads on
+    /// the compiled target. Heap allocations are outside this measurement.
     #[test]
     fn layout_sizes() {
+        /// Maximum inline bytes allowed for one Real on this target.
         const MAX_REAL_SIZE: usize = 48;
 
         assert!(
@@ -312,6 +370,8 @@ mod tests {
         );
     }
 
+    /// Distinguish zero, a word-sized fraction and the multi-limb integers 2^128 and 2^5000 by
+    /// their storage categories.
     #[test]
     fn rational_storage_class_is_a_conservative_exact_cost_fact() {
         let multi_limb = Rational::new(2)
@@ -329,6 +389,8 @@ mod tests {
         assert_eq!(very_large.storage_class(), RationalStorageClass::VeryLarge);
     }
 
+    /// Check the sum, mean and sample standard deviation of 1, 3, 5 and the affine expression 1 +
+    /// 2·3.
     #[test]
     fn aggregate_helpers_keep_values_in_real_space() {
         let values = [Real::from(1_i32), Real::from(3_i32), Real::from(5_i32)];
@@ -344,10 +406,15 @@ mod tests {
         assert_eq!(stddev, Real::from(4_i32).sqrt().unwrap());
     }
 
+    /// Enclose a sum of square roots through all four ownership and iterator entry points. Integer
+    /// square roots independently bracket every term on a dyadic grid.
     #[test]
     fn long_symbolic_sums_enclose_an_independent_dyadic_reference() {
+        /// Choose a known-length iterator above the balanced summation threshold.
         const TERMS: usize = BALANCED_REAL_SUM_THRESHOLD + 1;
+        /// Fractional bits in the independently computed square-root bounds.
         const REFERENCE_BITS: usize = 384;
+        /// Binary precision requested for each candidate sum enclosure.
         const RESULT_PRECISION: i32 = -256;
 
         let values: Vec<_> = (2..TERMS + 2)
@@ -393,8 +460,11 @@ mod tests {
         }
     }
 
+    /// Compare all four sum entry points on alternating fractions with the independent rational
+    /// fold, requiring a recoverable rational result.
     #[test]
     fn long_homogeneous_sums_collapse_to_the_exact_rational() {
+        /// Number of alternating rational summands.
         const TERMS: usize = 1_024;
 
         let rationals: Vec<_> = (0..TERMS)
@@ -426,8 +496,11 @@ mod tests {
         }
     }
 
+    /// Sum repeated copies of sqrt(2) through all four entry points and require the same symbolic
+    /// basis and exact outer coefficient.
     #[test]
     fn long_homogeneous_symbolic_sums_preserve_one_scaled_basis() {
+        /// Multiplicity of the common radical basis.
         const TERMS: usize = 1_024;
 
         let basis = Real::from(2_u8)
@@ -448,6 +521,8 @@ mod tests {
         }
     }
 
+    /// Exercise fused sums and differences of products, a five-term rational dot product and the
+    /// typed refusal for unequal slice lengths.
     #[test]
     fn product_sum_helpers_preserve_exact_geometry_kernels() {
         assert_eq!(
@@ -493,6 +568,8 @@ mod tests {
         );
     }
 
+    /// Return the orientation of three rational fixture points from the exact determinant
+    /// of the two edge vectors. Collinearity gives zero.
     fn exact_affine_det2_sign(a: [&Real; 2], b: [&Real; 2], c: [&Real; 2]) -> RealSign {
         let [ax, ay] = a.map(|value| value.exact_rational().unwrap());
         let [bx, by] = b.map(|value| value.exact_rational().unwrap());
@@ -507,6 +584,9 @@ mod tests {
         }
     }
 
+    /// Compare the chosen projection axis with squared rational cross-product components.
+    /// The reference takes the first maximum. Exercise a collapsed triangle and
+    /// unrelated coordinate denominators.
     #[test]
     fn dominant_affine_cross_axis_word_path_is_exact() {
         let rational = |numerator, denominator| {
@@ -604,6 +684,8 @@ mod tests {
         }
     }
 
+    /// Evaluate ax + by + cz + d over exact rational fixture values, including points on
+    /// the plane.
     fn exact_linear_form3_sign(coefficients: [&Real; 4], point: [&Real; 3]) -> RealSign {
         let [a, b, c, d] = coefficients.map(|value| value.exact_rational().unwrap());
         let [x, y, z] = point.map(|value| value.exact_rational().unwrap());
@@ -617,6 +699,8 @@ mod tests {
         }
     }
 
+    /// Return the sign of the rational determinant with rows a−d, b−d and c−d. A coplanar
+    /// tetrahedron gives zero.
     fn exact_affine_det3_sign(
         a: [&Real; 3],
         b: [&Real; 3],
@@ -648,6 +732,8 @@ mod tests {
         }
     }
 
+    /// Translate the three rational circle points by the query point and lift each by its
+    /// squared length. The determinant gives the oriented incircle sign.
     fn exact_incircle2d_sign(
         a: [&Real; 2],
         b: [&Real; 2],
@@ -679,6 +765,8 @@ mod tests {
         }
     }
 
+    /// Translate the four rational sphere points by the query and append squared lengths.
+    /// Expand the resulting determinant in rational arithmetic to obtain the oriented sign.
     fn exact_insphere3d_sign(
         a: [&Real; 3],
         b: [&Real; 3],
@@ -727,6 +815,8 @@ mod tests {
         }
     }
 
+    /// Check both orientations of a dyadic triangle and require the filter to defer on
+    /// degeneracy, unsupported coordinates and overflowing products.
     #[test]
     fn certified_affine_det2_sign_only_returns_exact_signs() {
         let positive = [
@@ -797,6 +887,9 @@ mod tests {
         );
     }
 
+    /// Exercise an underflowed product beside a normal determinant and a determinant whose
+    /// entire scale is subnormal. Only the former has enough separation to certify
+    /// orientation.
     #[test]
     fn certified_affine_det2_sign_bounds_subnormal_products_absolutely() {
         let zero = Real::zero();
@@ -828,6 +921,8 @@ mod tests {
         );
     }
 
+    /// Prepare the dyadic plane with coefficients 2, −3, 5 and −7. Check both open half-
+    /// spaces and the filter's response to cancellation, non-dyadic data and overflow.
     #[test]
     fn linear_form3_filter_only_returns_exact_signs() {
         let coefficients = [
@@ -888,6 +983,8 @@ mod tests {
         );
     }
 
+    /// Exercise a rational homogeneous plane with coefficient 1/3. Compare signs on each
+    /// side of its boundary through retained queries and the affine lift.
     #[test]
     fn rational_linear_form4_filter_preserves_exact_signs() {
         let third = Rational::fraction(1, 3).unwrap();
@@ -1010,6 +1107,8 @@ mod tests {
         );
     }
 
+    /// Check the normalized coefficients of (3, −4, 12, 7) lane by lane after division by
+    /// eight so orientation and relative magnitudes are preserved.
     #[test]
     fn rational_linear_form4_filter_exposes_positive_scale_normalization() {
         let coefficients = [
@@ -1032,6 +1131,9 @@ mod tests {
         );
     }
 
+    /// Scale minimum-normal coefficient and query vectors independently to units and
+    /// certify their positive dot product. A query containing only a smallest subnormal and
+    /// zeros must defer.
     #[test]
     fn rational_linear_form4_relative_conversion_normalizes_minimum_normal() {
         let minimum = Real::try_from(f64::MIN_POSITIVE).unwrap();
@@ -1068,10 +1170,19 @@ mod tests {
         .is_none());
     }
 
+    /// Compare relative normalization with explicit power-of-two scaling across every
+    /// normal binary64 exponent. Exercise signed lanes, a wide exponent spread and
+    /// nonfinite inputs.
     #[test]
     fn rational_linear_form4_normalization_handles_every_normal_exponent() {
+        /// Scale the four lanes by the reciprocal leading power of two of their largest
+        /// magnitude. Preserve all-zero input and decline invalid scales or loss of a
+        /// nonzero normal lane.
         fn reference(mut values: [f64; 4]) -> Option<[f64; 4]> {
+            /// Select the eleven exponent bits of a binary64 magnitude to construct its
+            /// leading power of two.
             const EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
+            /// Smallest unsigned magnitude encoding accepted for a normalized nonzero lane.
             const MIN_NORMAL_MAGNITUDE_BITS: u64 = f64::MIN_POSITIVE.to_bits();
             let max_magnitude_bits = values
                 .iter()
@@ -1140,6 +1251,8 @@ mod tests {
         }
     }
 
+    /// Check a positive dot product, then require deferral on overflow, a subnormal product
+    /// and near cancellation at the bottom of the normal range.
     #[test]
     fn rational_linear_form4_filter_rejects_unsafe_f64_ranges() {
         assert_eq!(
@@ -1175,8 +1288,12 @@ mod tests {
         );
     }
 
+    /// Compare certified crossing coordinates with rational interpolation at opposite-sign
+    /// endpoints. Require enough completed crossings to detect a filter that always defers.
     #[test]
     fn rational_linear_form4_segment_intersection_enclosure_contains_exact_coordinates() {
+        /// Evaluate the signed affine plane functional at a rational endpoint for the
+        /// independent crossing calculation.
         fn support(coefficients: &[Rational; 4], point: &[Rational; 3]) -> Rational {
             Rational::signed_product_sum(
                 [true; 4],
@@ -1262,6 +1379,8 @@ mod tests {
         assert!(certified > 4_000, "only {certified} crossings certified");
     }
 
+    /// Pair a proper crossing with same-side and on-plane endpoints, an invalid projection
+    /// axis and an overflowing input. Each unsafe case must decline its enclosure.
     #[test]
     fn rational_linear_form4_segment_intersection_enclosure_declines_every_unsafe_boundary() {
         let coefficients = [Real::zero(), Real::one(), Real::zero(), Real::zero()];
@@ -1318,6 +1437,9 @@ mod tests {
         );
     }
 
+    /// Check projected line signs and paired endpoint queries for a rational slope,
+    /// including degenerate projections. Exercise the size bound and keep untrusted
+    /// primitive cache entries from supplying sign evidence.
     #[test]
     fn rational_line2_filter_preserves_exact_signs() {
         let retained_numerator = (BigUint::from(1_u8) << 96_usize) + BigUint::from(1_u8);
@@ -1534,6 +1656,8 @@ mod tests {
         );
     }
 
+    /// Check every certified planar orientation against the rational determinant and
+    /// require more than half of the sampled triples to receive an answer.
     #[test]
     fn certified_enclosure_line_filter_matches_exact_randomized_rationals() {
         let mut state = 0xbb67_ae85_84ca_a73b_u64;
@@ -1576,6 +1700,8 @@ mod tests {
         assert!(certified > 10_000, "filter certified only {certified} cases");
     }
 
+    /// Check signed plane evaluations using the one-shot dyadic filter and require deferral
+    /// when a coefficient falls outside its exact conversion domain.
     #[test]
     fn certified_linear_form3_filter_only_returns_exact_signs() {
         let coefficients = [
@@ -1624,6 +1750,8 @@ mod tests {
         );
     }
 
+    /// Compare certified signs of sampled dyadic affine forms with rational evaluation and
+    /// enforce a minimum number of certified queries.
     #[test]
     fn linear_form3_filter_matches_exact_randomized_values() {
         let mut state = 0xbb67_ae85_84ca_a73b_u64;
@@ -1656,6 +1784,8 @@ mod tests {
         assert!(certified > 10_000, "filter certified only {certified} cases");
     }
 
+    /// Compare prepared and one-shot orientations on both sides of a fixed line and on the
+    /// line itself. Check refusal for an unrepresentable direction.
     #[test]
     fn affine_det2_filter_matches_one_shot_filter() {
         let a = [Real::try_from(-1.0_f64).unwrap(), Real::try_from(-1.0_f64).unwrap()];
@@ -1696,8 +1826,12 @@ mod tests {
         );
     }
 
+    /// Compare paired segment queries with separate directed orientations for crossings and
+    /// parallel segments. Exercise a nonfinite direction alongside a usable query.
     #[test]
     fn affine_det2_pair_filter_matches_one_shot_directions() {
+        /// Borrow both coordinates of a fixture point for the direction predicates without
+        /// cloning their scalar representations.
         fn point(value: &[Real; 2]) -> [&Real; 2] {
             [&value[0], &value[1]]
         }
@@ -1784,6 +1918,9 @@ mod tests {
         );
     }
 
+    /// Check prepared and direct word-sized rational orientations with unrelated
+    /// denominators, zero at the endpoints and a symbolic coordinate outside the word
+    /// domain.
     #[test]
     fn affine_det2_exact_word_filter_handles_unrelated_denominators() {
         let a = [
@@ -1829,6 +1966,8 @@ mod tests {
         assert!(AffineDet2ExactWordQuery::from_reals([&Real::pi(), &Real::zero()]).is_none());
     }
 
+    /// Require a word-sized orientation and compare it with the exact rational determinant
+    /// for every generated small rational triangle.
     #[test]
     fn affine_det2_exact_word_filter_matches_randomized_rationals() {
         let mut state = 0x3c6e_f372_fe94_f82b_u64;
@@ -1857,6 +1996,8 @@ mod tests {
         }
     }
 
+    /// Compare accepted binary64 orientation signs with rational determinants and exercise
+    /// the raw dyadic filter on the same coordinates.
     #[test]
     fn certified_affine_det2_sign_matches_exact_randomized_determinants() {
         let mut state = 0x6a09_e667_f3bc_c909_u64;
@@ -1893,6 +2034,9 @@ mod tests {
         assert!(certified > 1_000, "filter certified only {certified} cases");
     }
 
+    /// Orient the unit simplex in both orders. Check deferral on repeated vertices,
+    /// unsupported inputs, overflow and a positive determinant whose primitive products
+    /// underflow.
     #[test]
     fn certified_affine_det3_sign_only_returns_exact_signs() {
         let a = [Real::zero(), Real::zero(), Real::zero()];
@@ -1977,6 +2121,15 @@ mod tests {
         ]
         .map(|value| Real::try_from(value).unwrap());
         assert_eq!(
+            exact_affine_det3_sign(
+                [&underflowing[0], &underflowing[1], &underflowing[2]],
+                [&underflowing[3], &underflowing[4], &underflowing[5]],
+                [&underflowing[6], &underflowing[7], &underflowing[8]],
+                [&underflowing[9], &underflowing[10], &underflowing[11]],
+            ),
+            RealSign::Positive,
+        );
+        assert_eq!(
             Real::certified_affine_det3_sign(
                 [&underflowing[0], &underflowing[1], &underflowing[2]],
                 [&underflowing[3], &underflowing[4], &underflowing[5]],
@@ -1987,6 +2140,8 @@ mod tests {
         );
     }
 
+    /// Prepare a fixed plane and compare tetrahedron signs with one-shot queries above,
+    /// below and on the plane.
     #[test]
     fn affine_det3_filter_matches_one_shot_filter() {
         let a = [Real::zero(), Real::zero(), Real::zero()];
@@ -2016,6 +2171,8 @@ mod tests {
         }
     }
 
+    /// Compare word-sized matrix determinants with rational simplex determinants at the
+    /// origin. A matrix containing π falls outside the word path.
     #[test]
     fn exact_rational_det3_word_sign_matches_randomized_rationals() {
         let mut state = 0x8b8b_8b8b_35e2_91f3_u64;
@@ -2057,6 +2214,8 @@ mod tests {
         );
     }
 
+    /// Require the direct and prepared word filters to reproduce exact rational
+    /// orientations for the full sample of small rational tetrahedra.
     #[test]
     fn affine_det3_exact_word_filter_matches_randomized_rationals() {
         let mut state = 0xa54f_f53a_5f1d_36f1_u64;
@@ -2091,6 +2250,8 @@ mod tests {
         }
     }
 
+    /// Check every certified tetrahedron orientation against rational evaluation and
+    /// require the filter to decide a minimum number of sampled inputs.
     #[test]
     fn certified_affine_det3_sign_matches_exact_randomized_determinants() {
         let mut state = 0x3c6e_f372_fe94_f82b_u64;
@@ -2123,6 +2284,8 @@ mod tests {
         assert!(certified > 500, "filter certified only {certified} cases");
     }
 
+    /// Use rational lifted determinants to check interior and exterior queries on an
+    /// oriented unit circle and exercise boundary and conversion refusals.
     #[test]
     fn certified_incircle2_sign_only_returns_exact_signs() {
         let a = [Real::one(), Real::zero()];
@@ -2190,6 +2353,8 @@ mod tests {
         );
     }
 
+    /// Prepare three unit-circle points and compare the retained filter with direct calls
+    /// on interior, exterior and boundary queries.
     #[test]
     fn incircle2_filter_matches_one_shot_filter() {
         let a = [Real::one(), Real::zero()];
@@ -2219,6 +2384,8 @@ mod tests {
         }
     }
 
+    /// Compare accepted circle-query signs with exact translated lifted determinants.
+    /// Require successful filtering on a minimum number of sampled quadruples.
     #[test]
     fn certified_incircle2_sign_matches_exact_randomized_determinants() {
         let mut state = 0xa54f_f53a_5f1d_36f1_u64;
@@ -2251,6 +2418,8 @@ mod tests {
         assert!(certified > 500, "filter certified only {certified} cases");
     }
 
+    /// Check the center and an exterior point against an exact lifted determinant. Exercise
+    /// refusal on a repeated sphere vertex, a non-dyadic coordinate and π.
     #[test]
     fn certified_insphere3_sign_only_returns_exact_signs() {
         let a = [Real::one(), Real::zero(), Real::zero()];
@@ -2306,6 +2475,8 @@ mod tests {
         );
     }
 
+    /// Prepare the unit sphere from four points and compare the filter with one-shot
+    /// queries at the center, outside the sphere and at a defining vertex.
     #[test]
     fn insphere3_filter_matches_one_shot_filter() {
         let a = [Real::one(), Real::zero(), Real::zero()];
@@ -2338,6 +2509,8 @@ mod tests {
         }
     }
 
+    /// Check every certified sphere-query sign against a rational lifted determinant and
+    /// require a minimum number of certified samples.
     #[test]
     fn certified_insphere3_sign_matches_exact_randomized_determinants() {
         let mut state = 0x510e_527f_ade6_82d1_u64;
@@ -2371,6 +2544,8 @@ mod tests {
         assert!(certified > 250, "filter certified only {certified} cases");
     }
 
+    /// Check empty and ascending-order polynomial evaluation, a rational-function quotient
+    /// and typed failure at a pole.
     #[test]
     fn polynomial_helpers_preserve_evaluation_forms() {
         let coeffs = [Real::from(1_i32), Real::from(2_i32), Real::from(3_i32)];
@@ -2389,6 +2564,8 @@ mod tests {
         );
     }
 
+    /// Evaluate scaled copies of a quadratic at its symbolic roots and on either side using
+    /// displacements of 2⁻⁶⁰⁰ to probe sign retention.
     #[test]
     fn polynomial_evaluation_retains_nested_quadratic_root_certificates() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -2424,6 +2601,8 @@ mod tests {
         }
     }
 
+    /// Recover quadratic roots from symmetric interval endpoints using four midpoint
+    /// expressions. Check exact zero and the signs of nearby evaluations.
     #[test]
     fn polynomial_evaluation_retains_reconstructed_quadratic_midpoints() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -2474,6 +2653,8 @@ mod tests {
         }
     }
 
+    /// Expand quadratic factorizations and evaluate them at a defining root. Preserve zero
+    /// certificates obtained by the reference evaluation and reject any nonzero sign.
     #[test]
     fn polynomial_evaluation_preserves_factored_root_cancellation() {
         let mut reference_certificates = 0;
@@ -2508,6 +2689,9 @@ mod tests {
         assert!(reference_certificates >= 13);
     }
 
+    /// Compare ascending-order evaluation with a GMP rational power sum across six
+    /// coefficient counts. Check immediate sign and exact reentry through addition and
+    /// subtraction.
     #[test]
     fn polynomial_evaluation_matches_independent_rational_power_sum() {
         let to_gmp = |value: &Rational| {
@@ -2548,6 +2732,9 @@ mod tests {
         }
     }
 
+    /// At x = p/q each paired factor qx − p vanishes. Check the scaled residual by an
+    /// independent GMP sum and verify canonical successor coordinates for reduced and
+    /// unreduced inputs.
     #[test]
     fn polynomial_evaluation_retains_rational_scale_and_cancelled_suffixes() {
         let to_gmp = |value: &Rational| {
@@ -2634,6 +2821,8 @@ mod tests {
         );
     }
 
+    /// Check a positive nonroot at a tiny symbolic argument with a large linear
+    /// coefficient. Its sign must be available at the requested 64-bit refinement limit.
     #[test]
     fn polynomial_evaluation_keeps_horner_for_ill_conditioned_nonroots() {
         let scale = Real::new(Rational::from_bigint(BigInt::from(1_u8) << 2_000_usize));
@@ -2642,6 +2831,8 @@ mod tests {
         assert_eq!(Real::eval_poly(&coefficients, &x).certified_sign_until(-64).sign(), Some(RealSign::Positive));
     }
 
+    /// Evaluate symbolic coefficients at zero and one, then exercise empty, constant and
+    /// trailing-zero coefficient slices at √2.
     #[test]
     fn polynomial_evaluation_preserves_endpoint_and_zero_leading_forms() {
         let coefficients = [
@@ -2662,6 +2853,8 @@ mod tests {
         );
     }
 
+    /// At √2, split 129 coefficients into rational even and odd power sums and certify
+    /// equality with the balanced result. Trace-enabled runs also check the dispatch count.
     #[test]
     fn long_polynomial_evaluation_matches_exact_even_odd_decomposition() {
         let coefficients = (0_i32..129)
@@ -2703,6 +2896,9 @@ mod tests {
         );
     }
 
+    /// Check integer and fractional parts on both sides of zero, nearest-integer ties and
+    /// π. Exercise Euclidean remainder with a positive modulus and typed failure for
+    /// invalid moduli.
     #[test]
     fn certified_integer_helpers_make_discontinuous_decisions() {
         let seven_thirds = Real::new(Rational::fraction(7, 3).unwrap());
@@ -2777,6 +2973,8 @@ mod tests {
         );
     }
 
+    /// Check planar and spatial Pythagorean lengths, zero coordinates and both signs of the
+    /// subtracted leg in hypot-minus.
     #[test]
     fn hypot_helpers_preserve_exact_lengths() {
         assert_eq!(
@@ -2817,6 +3015,8 @@ mod tests {
         );
     }
 
+    /// Check absolute values at zero and on negative rational and π inputs. Degree and
+    /// radian conversions must recover the exact half-turn and a 45-degree round trip.
     #[test]
     fn abs_and_angle_conversions_preserve_exact_real_structure() {
         assert_eq!(Real::from(-7_i32).abs(), Real::from(7_i32));
