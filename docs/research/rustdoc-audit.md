@@ -42109,6 +42109,85 @@ Verified 37 files (90,150 bytes) on local evidence branch
 The record digest is
 `221feaf0f879817c94d3772b196f7e37b7bb6b1f922c1ac6eba54916fef4f0e9`.
 
+## HyperDRC file applicability and coverage (15 December 2026)
+
+On `52b944864` a release-notes-only input reported 154 passes in the
+160-check default plan. A paste layer with no copper partner, two pairs
+without a common copper index, and an edge check on a board without
+Edge.Cuts also passed. Three new tests reproduced these cases. The first
+fix misclassified the outline sanity check's direct warning. A second
+fixture demonstrated that a valid front pair concealed a missing back
+pair. Retained both controls and an Excellon-only job.
+
+### Reviewed scope and decisions
+
+Reviewed `crates/hyperdrc/src/readiness.rs` and
+`crates/hyperdrc/src/app/coverage.rs` including status reasons, the
+ordered runner, provenance, test expansions and aggregation. Reviewed
+file dispatch, both board clearance helpers, Gerber role selection,
+pair and index validation, layer loading and the text output path in
+`crates/hyperdrc/src/app.rs`. The rest of that file remains partial.
+Updated `crates/hyperdrc/src/cli.rs`, `crates/hyperdrc/README.md` and
+`crates/hyperdrc/CHANGELOG.md`. Traced native blocking-count consumers in
+`crates/hypercircuit/src/drc.rs` and `crates/hypercircuit/src/workflow.rs`.
+The shared execution algorithm, record schema and native adapter are unchanged.
+
+- P6, P9, P19 and P30. The file adapter now records which dispatches
+  received targets independently of finding count. An empty loop yields
+  no pass. A check that inspects a board may find zero relevant features.
+  Direct diagnostics count toward the selection. The runner retains
+  geometry uncertainty even if the adapter reports completion.
+- An absent target can be inapplicable. Partial inferred pairs, missing
+  partners in paste-to-mask joins, unavailable via evidence for selected
+  paste and missing required outlines can make coverage uncertain.
+  Explicit pairs define their own scope. Invalid pairs still fail.
+  One Excellon drill allows aspect review. A second makes spacing
+  applicable. Without an outline the drill clearance remains uncertain.
+- P35 and P37. The notes-only run now has 157 inapplicable records, two
+  failed content checks and one completed governance audit. The text
+  summary reports gaps. JSON includes each reason. Process exit still
+  follows run errors and active findings, so automation requiring
+  conclusive coverage must inspect records separately. An explained skip
+  is inconclusive and nonblocking under the existing shared policy.
+- Applicability describes supplied targets. It does not establish parsing
+  completeness, correct role inference, feature-level eligibility or
+  certification of a manufacturing process. The shared runner relies on
+  an append-only callback. An error can leave earlier findings in the
+  sink. A successful callback that shortens it can panic during slicing.
+
+### Evidence
+
+All 163 selections and 184 calls into checks remained in source order.
+Compared argument lists after normalizing whitespace, trailing commas
+and the output sink. P36 comparisons across seven CLI fixtures used
+four alternating process pairs each. Within-build JSON was byte stable.
+Only prior pass statuses and associated reasons changed across builds.
+Finding geometry, ordering, counts and diagnostics matched. Verified
+six invalid pairs fail before publication. The Linux development CLI
+grew from 114,869,640 to 114,917,728 bytes. Launch timings and peak RSS
+are shared-host development samples. No release performance conclusion
+or dynamic trace equivalence is inferred.
+
+Passed 258 focused library tests, 92 integration tests, two README
+tests and three doctests. Checked the basic example, CLI help, Cargo
+package file list, all-target Clippy, public and private library docs
+with warnings denied and workspace formatting. The session waiver
+applies to full workflows. The earlier release timing failure remains open.
+
+The first private inventory found the three disposition reason fields
+undocumented. Documented them and reran the checks. Including hidden items
+and excluding derived trait members, the ordinary and unit inventories
+showed 47/47 and 48/48 for readiness, 17/17 for the coverage module in
+both configurations, and 49/400 and 50/427 in the application file.
+Library totals were 2,490/4,204 and 2,566/4,660. Checked eight rendered
+passages and 19 deleted-comment controls per build, including each reason
+field. Attached prose counts include placeholders elsewhere.
+
+Verified 30 files (85,003 bytes) on local evidence branch
+`rustdoc-hyperdrc-coverage-20261215` at `a4d697d81abdd7d424b5874de70bf08e9d73ecfe`.
+The record digest is
+`a7bf5ee81b661ea27a2486f76166452f492b1ae122fd4dc49696d5d5433d2c57`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42122,8 +42201,10 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews. Follow
-the library inventory in the CLI record and trace file checks with no
-applicable inputs, including empty pair lists. Review duplicate
+the file applicability inventory. Check unmatched KiCad layer filters,
+the all-layer fallback for missing Gerber roles, ambiguous mask selection
+with a unique silk-to-copper fallback and the geometry predicates in
+copper width readiness. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

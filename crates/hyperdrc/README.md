@@ -199,9 +199,17 @@ hyperdrc \
   --summary-file summary.json
 ```
 
-The binary exits with status 1 for malformed input, impossible evidence
-construction, or active findings. `--allow-findings` retains the report but
-suppresses the active-findings status for exploratory automation.
+The binary exits with status 1 for run errors or active findings. Invalid
+command-line arguments can fail earlier with status 2. `--allow-findings`
+suppresses the active-findings exit status for exploratory automation.
+
+For CI, use `--format json` and inspect `coverage.checks` alongside findings.
+A check with no applicable target reports `not_applicable`. An unresolved
+pairing or missing required outline can leave a check `uncertain` even when
+another layer or board was checked. Coverage alone does not change the exit
+code. For example, if two front copper files prevent automatic paste pairing,
+inspect the layer order and use `--paste-pair PASTE:COPPER` to select the
+intended zero-based indices. An explicit list defines the scope for that role.
 
 Use `--check` to select check families, `--config` and rule flags to resolve
 policy, `--waiver` and baseline options to govern known findings, and

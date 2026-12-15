@@ -11,6 +11,13 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- File checks distinguish absent targets from completed checks without
+  findings. Incomplete pairings and missing required board outlines can
+  produce uncertain coverage. Text reports include coverage gaps and JSON
+  retains per-check explanations. Waiver governance now records the outcome
+  of the post-match audit.
+- JSON rule thresholds retain their numeric spelling through exact parsing,
+  including decimal differences below binary64 resolution.
 - Conversion now fingerprints input before running the tool and rejects
   incomplete inventories. Only KiCad DRC accepts status 5 alongside zero.
   Each converter log keeps a bounded prefix of each output stream. Unix

@@ -3,7 +3,9 @@
 //! Parsing checks option syntax and scalar spelling. Loading the files,
 //! inferring layer roles, checking indices and resolving rules happen at run
 //! time. A successful parse alone says nothing about manufacturability.
-//! A check can lack applicable input and still produce no findings. Inspect the report's inputs, diagnostics and coverage together.
+//! Inspect inputs, diagnostics and coverage together. Missing targets can
+//! yield inapplicable checks. An incomplete layer pairing can leave coverage
+//! uncertain even if another side was checked successfully.
 
 use std::path::PathBuf;
 use std::str::FromStr;

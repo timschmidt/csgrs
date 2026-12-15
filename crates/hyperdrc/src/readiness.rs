@@ -1,8 +1,10 @@
 //! Shared readiness-check planning and explicit execution coverage.
 //!
 //! Both native library adapters and file-oriented command-line workflows use
-//! this runner. A selected check can never disappear silently: it either runs
-//! or records why it was not applicable, uncertain, or deliberately skipped.
+//! this runner. On success the ordered coverage contains a record for every
+//! selection, including repetitions. The adapter determines applicability.
+//! Check findings separately from coverage. An executed check with findings
+//! can have complete coverage, while an uncertain check can have no findings.
 
 use serde::Serialize;
 
@@ -24,12 +26,21 @@ pub fn default_checks() -> &'static [Check] {
 pub enum CheckRunDisposition {
     /// The check had sufficient inputs and completed.
     Executed,
-    /// The checked design does not contain the feature governed by this check.
-    NotApplicable(String),
+    /// The adapter found no applicable target in the supplied inputs.
+    NotApplicable(
+        /// Explain which target was absent. The selection still counts as complete.
+        String,
+    ),
     /// Relevant intent exists, but the available inputs cannot certify it.
-    Uncertain(String),
+    Uncertain(
+        /// Describe the missing evidence or unresolved decision that blocks certification.
+        String,
+    ),
     /// Policy deliberately disabled an otherwise applicable check.
-    Skipped(String),
+    Skipped(
+        /// Identify the policy decision. A blank explanation blocks certification.
+        String,
+    ),
 }
 
 /// Deterministic policy, input, and tool metadata copied into each check record.
@@ -47,6 +58,7 @@ pub struct ReadinessContext {
 }
 
 impl Default for ReadinessContext {
+    /// Identify this crate version and leave policy and input identity unspecified.
     fn default() -> Self {
         Self {
             policy_digest: None,
@@ -65,7 +77,7 @@ pub enum CheckExecutionStatus {
     Passed,
     /// The check executed and emitted one or more findings.
     Failed,
-    /// The design did not contain the governed feature.
+    /// The adapter reported no applicable target in the selected inputs.
     NotApplicable,
     /// The adapter lacked evidence required to certify the check.
     Uncertain,
@@ -96,7 +108,9 @@ pub struct CheckExecutionRecord {
     /// Optional wall-clock duration; omitted from deterministic release runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_microseconds: Option<u64>,
-    /// Required explanation for any non-executed disposition.
+    /// Adapter explanation or the first geometry refusal message.
+    /// Executed checks normally omit this. An empty explanation can survive
+    /// construction and blocks certification for a policy skip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -111,7 +125,8 @@ pub struct CheckCoverage {
 }
 
 impl CheckCoverage {
-    /// True when every selected check either executed or was not applicable.
+    /// True if every record passed, failed or was inapplicable. An empty
+    /// plan satisfies this condition. Findings still require separate review.
     pub fn is_complete(&self) -> bool {
         self.checks.iter().all(|record| {
             matches!(
@@ -123,7 +138,7 @@ impl CheckCoverage {
         })
     }
 
-    /// Number of checks that could not produce conclusive coverage.
+    /// Count uncertain and skipped records, including explained policy skips.
     pub fn inconclusive_count(&self) -> usize {
         self.checks
             .iter()
@@ -139,7 +154,8 @@ impl CheckCoverage {
     /// Number of outcomes that must block certification.
     ///
     /// Uncertainty is always blocking. A skipped check is blocking only when
-    /// the adapter failed to explain the policy decision.
+    /// the adapter failed to explain the policy decision. Failed checks
+    /// affect findings separately and do not contribute to this count.
     pub fn blocking_count(&self) -> usize {
         self.checks
             .iter()
@@ -158,7 +174,9 @@ impl CheckCoverage {
 /// Deterministic plan over registered checks.
 #[derive(Clone, Debug)]
 pub struct ReadinessRunner {
+    /// Ordered requests, retaining repeated check names.
     checks: Vec<Check>,
+    /// Provenance copied into each coverage record at execution time.
     context: ReadinessContext,
 }
 
@@ -171,7 +189,8 @@ impl ReadinessRunner {
         }
     }
 
-    /// Attaches canonical policy, input, and tool provenance to every record.
+    /// Replace the context after sorting and deduplicating the supplied
+    /// input digests. The adapter owns digest computation and validation.
     pub fn with_context(mut self, mut context: ReadinessContext) -> Self {
         context.normalized_input_digests.sort();
         context.normalized_input_digests.dedup();
@@ -181,9 +200,18 @@ impl ReadinessRunner {
 
     /// Executes every planned check against one shared finding sink.
     ///
-    /// The adapter owns check-specific inputs. The runner owns coverage
-    /// accounting, so command-line and native paths cannot silently omit a
-    /// selected check.
+    /// The callback must append findings without modifying earlier entries.
+    /// For an executed check the new finding count determines pass or failure.
+    /// A new `geometry-uncertainty` finding overrides any callback disposition.
+    /// Its first message supplies the reason, with a fallback if absent.
+    ///
+    /// An adapter error stops the plan, returns the error without coverage and
+    /// leaves all findings already appended in the sink. No rollback occurs.
+    ///
+    /// # Panics
+    ///
+    /// Returning success with a shorter sink violates the append-only contract
+    /// and panics when the runner inspects the new entries.
     pub fn run<E>(
         &self,
         violations: &mut Vec<Violation>,
@@ -244,9 +272,11 @@ impl ReadinessRunner {
 }
 
 #[cfg(test)]
+/// Check ordering, provenance and non-execution accounting without file I/O.
 mod tests {
     use super::*;
 
+    /// Attribute uncertainty to its originating selection and let the next check run.
     #[test]
     fn geometry_findings_preserve_uncertainty_without_poisoning_later_checks() {
         let runner =
@@ -287,6 +317,7 @@ mod tests {
         assert_eq!(violations[0].layers, ["F.Cu"]);
     }
 
+    /// An explained absent target counts as complete alongside a clean executed check.
     #[test]
     fn runner_records_every_selected_check_and_non_execution_reason() {
         let runner =
@@ -314,5 +345,36 @@ mod tests {
             coverage.checks[1].reason.as_deref(),
             Some("design declares no testpoint intent")
         );
+    }
+
+    /// Preserve repeated checks and distinguish uncertainty from explained policy omissions.
+    #[test]
+    fn blocking_coverage_is_independent_of_active_findings() {
+        let context = ReadinessContext {
+            policy_digest: Some("rules".into()),
+            normalized_input_digests: vec!["b".into(), "a".into(), "b".into()],
+            ..ReadinessContext::default()
+        };
+        let runner = ReadinessRunner::new([Check::CopperOverlap; 3]).with_context(context);
+        let mut outcomes = [
+            CheckRunDisposition::Uncertain("missing paired input".into()),
+            CheckRunDisposition::Skipped("optional review".into()),
+            CheckRunDisposition::Skipped("  ".into()),
+        ]
+        .into_iter();
+        let mut findings = Vec::new();
+        let coverage = runner
+            .run(&mut findings, |_, _| Ok::<_, ()>(outcomes.next().unwrap()))
+            .unwrap();
+        assert!(findings.is_empty());
+        assert!(!coverage.is_complete());
+        assert_eq!(coverage.inconclusive_count(), 3);
+        assert_eq!(coverage.blocking_count(), 2);
+        for record in &coverage.checks {
+            assert_eq!(record.policy_digest.as_deref(), Some("rules"));
+            assert_eq!(record.normalized_input_digests, ["a", "b"]);
+            assert_eq!(record.check, "copper-overlap");
+            assert_eq!(record.finding_count, 0);
+        }
     }
 }
