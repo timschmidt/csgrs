@@ -3,6 +3,11 @@
 //! Internal measurements, coordinates, rule values, and computed quantities
 //! use [`Scalar`]. Primitive floats are reserved for named input/output
 //! adapters that must interoperate with finite external formats.
+//!
+//! The Boolean helpers test for positive proof under STRICT. If the
+//! comparison is unresolved, both a relation and its opposite return false.
+//! Use `try_compare` for required orderings so the caller can surface
+//! uncertainty. These optional queries alone provide no work budget.
 
 #[cfg(test)]
 use hyperreal::Rational;
@@ -15,7 +20,7 @@ use hyperlimit::{PredicatePolicy, Sign};
 /// HyperDRC's sole internal scalar type.
 pub type Scalar = Real;
 
-/// Compare two internal scalars through the workspace predicate policy.
+/// Return the STRICT ordering if decided, discarding the reason on refusal.
 pub(crate) fn compare(left: &Scalar, right: &Scalar) -> Option<Ordering> {
     compare_with_policy(left, right, crate::PREDICATE_POLICY)
 }
@@ -47,7 +52,8 @@ pub(crate) fn try_divide(
     })
 }
 
-/// Compare two internal scalars through an explicit predicate policy.
+/// Keep a decided ordering under the supplied policy and map unknown to `None`.
+/// This drops the receipt, including any qualification allowed by the policy.
 pub(crate) fn compare_with_policy(
     left: &Scalar,
     right: &Scalar,
@@ -56,12 +62,12 @@ pub(crate) fn compare_with_policy(
     hyperlimit::compare_reals(left, right, policy).value()
 }
 
-/// Classify an internal scalar sign through the workspace predicate policy.
+/// Return the STRICT sign if decided, discarding the reason on refusal.
 pub(crate) fn sign(value: &Scalar) -> Option<Sign> {
     sign_with_policy(value, crate::PREDICATE_POLICY)
 }
 
-/// Classify an internal scalar sign through an explicit predicate policy.
+/// Extract the decided sign or `None`, losing the policy receipt and refusal reason.
 pub(crate) fn sign_with_policy(value: &Scalar, policy: PredicatePolicy) -> Option<Sign> {
     hyperlimit::classify_real_sign(value, policy).value()
 }
@@ -102,16 +108,25 @@ pub(crate) fn ge(left: &Scalar, right: &Scalar) -> bool {
     )
 }
 
-/// Parse a source decimal directly into the exact scalar domain.
-///
-/// Hyperreal's text parser retains the source value rather than first rounding
-/// it to an IEEE-754 dyadic. Callers should use this at textual I/O boundaries
-/// and carry the returned [`Scalar`] through all internal work.
-pub(crate) fn parse_source_scalar(token: &str) -> Option<Scalar> {
-    token.trim().parse().ok()
+/// Trim surrounding whitespace and parse the exact source spelling, retaining
+/// syntax, zero-denominator and construction errors for input diagnostics.
+pub(crate) fn parse_source_value(token: &str) -> Result<Scalar, hyperreal::Problem> {
+    token.trim().parse()
 }
 
-/// Construct an exact scalar from a trusted decimal literal.
+/// Accept the same scalar syntax at boundaries that only distinguish success
+/// from rejection. A successful parse never rounds through a binary float.
+pub(crate) fn parse_source_scalar(token: &str) -> Option<Scalar> {
+    parse_source_value(token).ok()
+}
+
+/// Construct an exact scalar from a trusted integer, decimal, fraction or
+/// scientific literal with optional surrounding whitespace.
+///
+/// # Panics
+///
+/// Panics on invalid input or scalar construction failure. For untrusted
+/// text use `token.trim().parse::<Scalar>()` to retain the error.
 pub fn scalar(token: &str) -> Scalar {
     parse_source_scalar(token).expect("trusted HyperDRC scalar literal must be a rational")
 }
@@ -126,29 +141,28 @@ pub(crate) fn half(value: &Scalar) -> Scalar {
         .expect("division by the exact nonzero scalar two cannot fail")
 }
 
-/// Deserialize an optional JSON number directly into the exact scalar domain.
+/// Map JSON null to absence and parse a numeric token directly as a [`Scalar`].
 ///
-/// `serde_json::Number` preserves the source decimal spelling. Converting its
-/// display form through Hyperreal's exact text parser avoids the intermediate
-/// IEEE-754 rounding that `deserialize_f64` would introduce at the
-/// configuration edge.
+/// Read the original spelling before a generic JSON number can round it.
+/// A prebuilt JSON value can supply only its retained digits. Strings,
+/// containers and booleans fail scalar parsing. Malformed JSON fails in
+/// the deserializer. The raw token is owned to support reader input.
 pub(crate) fn deserialize_optional<'de, D>(deserializer: D) -> Result<Option<Scalar>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let number = Option::<serde_json::Number>::deserialize(deserializer)?;
-    number
-        .map(|number| {
-            parse_source_scalar(&number.to_string())
-                .ok_or_else(|| serde::de::Error::custom("expected an exact finite JSON number"))
-        })
+    let token = Option::<Box<serde_json::value::RawValue>>::deserialize(deserializer)?;
+    token
+        .map(|raw| parse_source_value(raw.get()).map_err(serde::de::Error::custom))
         .transpose()
 }
 
 #[cfg(test)]
+/// Exercise exact scalar input through text, JSON and resolved rule thresholds.
 mod tests {
     use super::*;
 
+    /// Check one tenth against an independently constructed fraction.
     #[test]
     fn decimal_input_is_retained_exactly() {
         let parsed = parse_source_scalar("0.1").expect("decimal should parse");
@@ -157,16 +171,85 @@ mod tests {
         assert_eq!(parsed, expected);
     }
 
+    /// Reject nonfinite spellings at the source boundary.
     #[test]
     fn primitive_float_spellings_are_not_internal_scalars() {
         assert!(parse_source_scalar("NaN").is_none());
         assert!(parse_source_scalar("inf").is_none());
     }
 
+    /// Protect adjacent decimal thresholds, wide integers and exponents outside binary64.
+    #[test]
+    fn json_rule_tokens_survive_loading_and_override_resolution() {
+        use crate::config::{RuleConfig, RuleOverrides, effective_rules};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "clearance":0.10000000000000001,
+                "keepout":0.1,
+                "min_area":1e-400,
+                "max_layer_area":18446744073709551617,
+                "min_width":null,
+                "assembly":{"component_edge_clearance":0.20000000000000001},
+                "stackup":{"finished_thickness":1.60000000000000001}
+            }"#,
+        )
+        .unwrap();
+        let config = RuleConfig::load(&path).unwrap();
+        let rules = effective_rules(&config, RuleOverrides::default());
+        assert_eq!(
+            rules.clearance,
+            scalar("10000000000000001/100000000000000000")
+        );
+        assert!(
+            try_compare(&rules.clearance, &rules.keepout)
+                .unwrap()
+                .is_gt()
+        );
+        assert_eq!(rules.min_area * scalar("1e400"), Scalar::from(1));
+        assert_eq!(
+            config.max_layer_area.unwrap(),
+            Scalar::from(u64::MAX) + Scalar::from(2)
+        );
+        assert_eq!(
+            rules.assembly.component_edge_clearance,
+            scalar("20000000000000001/100000000000000000")
+        );
+        assert_eq!(
+            config.stackup.unwrap().finished_thickness,
+            Some(scalar("160000000000000001/100000000000000000"))
+        );
+        assert_eq!(config.min_width, None);
+    }
+
+    /// Accept unquoted JSON numbers only, preserving the distinction between null and zero.
+    #[test]
+    fn json_rule_syntax_remains_numeric() {
+        use crate::config::RuleConfig;
+
+        for token in [
+            r#""0.1""#, r#""1/3""#, "true", "{}", "[]", "1/3", "1e", "NaN",
+        ] {
+            let text = format!(r#"{{"clearance":{token}}}"#);
+            assert!(serde_json::from_str::<RuleConfig>(&text).is_err(), "{text}");
+        }
+        for token in ["-0", "0.0", "0E+9"] {
+            let text = format!(r#"{{"clearance":{token}}}"#);
+            let rules: RuleConfig = serde_json::from_reader(text.as_bytes()).unwrap();
+            assert_eq!(rules.clearance, Some(Scalar::from(0)));
+        }
+    }
+
+    /// Exercise decimal and negative-exponent tokens on an optional field.
     #[test]
     fn json_number_deserialization_preserves_decimal_value() {
         #[derive(Deserialize)]
+        /// Minimal rule field using the same adapter as full configurations.
         struct Input {
+            /// Optional exact threshold decoded from a JSON number.
             #[serde(default, deserialize_with = "deserialize_optional")]
             value: Option<Scalar>,
         }
@@ -178,6 +261,7 @@ mod tests {
         assert_eq!(input.value, Some(scalar("0.0000778437")));
     }
 
+    /// Require exact powers of ten for both signs of the exponent.
     #[test]
     fn scientific_input_is_retained_as_an_exact_power_of_ten() {
         assert_eq!(parse_source_scalar("1e-9"), Some(scalar("0.000000001")));

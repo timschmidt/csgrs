@@ -1,3 +1,10 @@
+//! Parse command-line inputs and select a readiness plan for [`crate::run`].
+//!
+//! Parsing checks option syntax and scalar spelling. Loading the files,
+//! inferring layer roles, checking indices and resolving rules happen at run
+//! time. A successful parse alone says nothing about manufacturability.
+//! A check can lack applicable input and still produce no findings. Inspect the report's inputs, diagnostics and coverage together.
+
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -5,17 +12,26 @@ use clap::{Parser, ValueEnum};
 
 use crate::Scalar;
 
-/// Exact decimal supplied at the command-line boundary.
+/// Exact rule value supplied as an integer, decimal, fraction or scientific literal.
+///
+/// Parsing trims surrounding whitespace and accepts the syntax of [`Scalar`].
+/// For example, `0.1` and `1/10` denote the same value. Derived equality
+/// compares the original text, including whitespace. Large exponents can
+/// remain lazy and parsing supplies no total work or memory bound.
 ///
 /// Clap requires parsed argument values to be thread-safe, while
 /// `hyperreal::Real` intentionally contains local refinement caches. Keep the
-/// validated source spelling at this I/O edge and construct the internal
-/// scalar only when rule resolution begins.
+/// validated spelling at this I/O edge and rebuild the scalar for rule resolution.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScalarArg(String);
+pub struct ScalarArg(
+    /// Original spelling retained for a second parse on the evaluating thread.
+    String,
+);
 
 impl ScalarArg {
-    /// Promote this validated command-line token into the internal scalar domain.
+    /// Parse the validated spelling again without passing through floating point.
+    ///
+    /// The private field can only be initialized by the same scalar parser.
     pub fn to_scalar(&self) -> Scalar {
         crate::scalar::parse_source_scalar(&self.0)
             .expect("ScalarArg is validated when parsed by clap")
@@ -23,348 +39,363 @@ impl ScalarArg {
 }
 
 impl FromStr for ScalarArg {
+    /// Diagnostic including the rejected spelling and Hyperreal failure category.
     type Err = String;
 
+    /// Validate syntax and arithmetic construction before retaining the token.
+    /// Signs and magnitudes are independent of any rule-specific restrictions.
     fn from_str(token: &str) -> Result<Self, Self::Err> {
-        crate::scalar::parse_source_scalar(token)
+        crate::scalar::parse_source_value(token)
             .map(|_| Self(token.to_string()))
-            .ok_or_else(|| format!("expected an exact finite decimal, got {token:?}"))
+            .map_err(|problem| {
+                format!(
+                    "expected an integer, decimal, fraction or scientific literal, got {token:?} ({problem})"
+                )
+            })
     }
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-/// Public enumeration for `Check`.
+/// Select a readiness check by its kebab-case command-line name.
+///
+/// Many checks infer roles from names, pads or layer metadata. A proximity
+/// test can support layout review without establishing electrical behavior,
+/// process qualification or safety compliance. File-based runs mark checks
+/// requiring retained native authoring intent as inapplicable.
+/// See [`DEFAULT_CHECKS`] for the fallback plan.
 pub enum Check {
-    /// Variant `MaskIslandKeepout`.
+    /// Offset each mask island and flag intersections with neighboring mask geometry.
     MaskIslandKeepout,
-    /// Variant `CopperOverlap`.
+    /// Find shared copper area in layer pairs, using IPC-D-356 evidence when available.
     CopperOverlap,
-    /// Variant `BoardEdgeClearance`.
+    /// Flag copper outside the board outline inset by the clearance distance.
     BoardEdgeClearance,
-    /// Variant `BoardOutlineCutoutClearance`.
+    /// Check clearance around nested outline contours treated as cutouts.
     BoardOutlineCutoutClearance,
-    /// Variant `BoardOutlineSanity`.
+    /// Look for missing KiCad outlines or profiles without closed area.
     BoardOutlineSanity,
-    /// Variant `BoardOutlineFragments`.
+    /// Flag board profiles with multiple disconnected regions.
     BoardOutlineFragments,
-    /// Variant `BoardOutlineSelfIntersectionReadiness`.
+    /// Check for crossings between edges of an outline contour.
     BoardOutlineSelfIntersectionReadiness,
-    /// Variant `BoardOutlineNotchReadiness`.
+    /// Identify sharp inside corners for routing review.
     BoardOutlineNotchReadiness,
-    /// Variant `BoardOutlineDuplicateReadiness`.
+    /// Look for repeated contours in the board profile.
     BoardOutlineDuplicateReadiness,
-    /// Variant `BoardOutlineNestingReadiness`.
+    /// Flag contours inside other contours for cutout review.
     BoardOutlineNestingReadiness,
-    /// Variant `PasteOverhang`.
+    /// Find paste outside the copper expanded by the allowed tolerance.
     PasteOverhang,
-    /// Variant `PasteApertureCoverage`.
+    /// Find copper left uncovered by paste apertures.
     PasteApertureCoverage,
-    /// Variant `PasteApertureRatio`.
+    /// Compare the union area of qualifying apertures with each copper island's area.
     PasteApertureRatio,
-    /// Variant `ThermalPadPasteWindowpaneReadiness`.
+    /// Flag large copper islands with one high-coverage aperture for paste reduction.
     ThermalPadPasteWindowpaneReadiness,
-    /// Variant `StencilAreaRatioReadiness`.
+    /// Compare aperture area with stencil wall area to screen for poor release.
     StencilAreaRatioReadiness,
-    /// Variant `PasteApertureAspectRatioReadiness`.
+    /// Flag elongated paste apertures by their bounding dimensions.
     PasteApertureAspectRatioReadiness,
-    /// Variant `TombstonePasteImbalanceReadiness`.
+    /// Compare paste ratios on neighboring small islands for tombstone risk.
     TombstonePasteImbalanceReadiness,
-    /// Variant `PasteViaExposureReadiness`.
+    /// Find paste over via openings that may wick solder.
     PasteViaExposureReadiness,
-    /// Variant `MinimumPasteAperture`.
+    /// Check the shorter bounding dimension of each paste aperture.
     MinimumPasteAperture,
-    /// Variant `PasteApertureSpacing`.
+    /// Look for aperture gaps below the minimum width.
     PasteApertureSpacing,
-    /// Variant `PasteMaskAlignment`.
+    /// Find paste outside mask openings paired through the same copper layer.
     PasteMaskAlignment,
-    /// Variant `ExposedCopper`.
+    /// Report copper intersecting solder mask openings.
     ExposedCopper,
-    /// Variant `SolderMaskOpeningCoverage`.
+    /// Find copper left uncovered by the specified openings.
     SolderMaskOpeningCoverage,
-    /// Variant `SolderMaskOpeningRatioReadiness`.
+    /// Compare the union area of qualifying mask openings with each copper island's area.
     SolderMaskOpeningRatioReadiness,
-    /// Variant `SolderMaskAnnularRingReadiness`.
+    /// Check that mask openings cover copper expanded by the required relief.
     SolderMaskAnnularRingReadiness,
-    /// Variant `SolderMaskExpansion`.
+    /// Flag mask openings beyond the permitted copper expansion.
     SolderMaskExpansion,
-    /// Variant `SolderMaskOverlapClearance`.
+    /// Identify covered copper too close to a mask opening.
     SolderMaskOverlapClearance,
-    /// Variant `SolderMaskBoardEdgeClearance`.
+    /// Find openings outside the inset board profile.
     SolderMaskBoardEdgeClearance,
-    /// Variant `SilkscreenOverlap`.
+    /// Find legend ink overlapping paired blocker geometry.
     SilkscreenOverlap,
-    /// Variant `SilkscreenClearance`.
+    /// Check the gap between legend ink and paired blockers.
     SilkscreenClearance,
-    /// Variant `SilkscreenBoardEdgeClearance`.
+    /// Flag legend ink outside the inset board profile.
     SilkscreenBoardEdgeClearance,
-    /// Variant `SilkscreenMinWidth`.
+    /// Identify legend features lost during a minimum-width morphological opening.
     SilkscreenMinWidth,
-    /// Variant `SilkscreenTextHeightReadiness`.
+    /// Estimate marking height from each island's longer bounding dimension.
     SilkscreenTextHeightReadiness,
-    /// Variant `MinCopperNeck`.
+    /// Use morphological opening to detect narrow copper connections.
     MinCopperNeck,
-    /// Variant `AcidTrap`.
+    /// Flag copper polygon corners below the configured angle in degrees.
     AcidTrap,
-    /// Variant `AcidTrapTraceJunction`.
+    /// Look for acute junctions between same-net traces.
     AcidTrapTraceJunction,
-    /// Variant `LayerSanity`.
+    /// Screen layers for invalid geometry, area, tiny or narrow features and duplicates.
     LayerSanity,
-    /// Variant `CopperBalance`.
+    /// Compare the largest and smallest selected copper areas.
     CopperBalance,
-    /// Variant `LocalCopperDensityReadiness`.
+    /// Compare copper density across layers in local windows.
     LocalCopperDensityReadiness,
-    /// Variant `MechanicalLayerGeometry`.
+    /// Report geometry on mechanical or user layers for review.
     MechanicalLayerGeometry,
-    /// Variant `SolderMaskSliver`.
+    /// Check mask features against the minimum web width.
     SolderMaskSliver,
-    /// Variant `MinimumMaskOpening`.
+    /// Check the shorter bounding dimension of each mask opening.
     MinimumMaskOpening,
-    /// Variant `SolderMaskOpeningSpacing`.
+    /// Look for insufficient mask bridges between openings.
     SolderMaskOpeningSpacing,
-    /// Variant `AnnularRing`.
+    /// Check nominal copper ring width around plated holes.
     AnnularRing,
-    /// Variant `AnnularRingTolerance`.
+    /// Flag rings that pass nominally but fail after registration tolerance.
     AnnularRingTolerance,
-    /// Variant `PlatingIntent`.
+    /// Compare drill plating with nearby copper and net evidence.
     PlatingIntent,
-    /// Variant `RoutedSlotReadiness`.
+    /// Compare non-plated drill diameters with the minimum cutter width.
     RoutedSlotReadiness,
-    /// Variant `CastellationIntent`.
+    /// Flag plated holes crossing the outline for edge-plating review.
     CastellationIntent,
-    /// Variant `CastellationHoleReadiness`.
+    /// Check the diameter of plated holes crossing the outline.
     CastellationHoleReadiness,
-    /// Variant `ViaInPadReadiness`.
+    /// Find via copper overlapping same-net pads for fill or tenting review.
     ViaInPadReadiness,
-    /// Variant `DrillCopperClearance`.
+    /// Legacy spelling of drill-to-copper-clearance.
     DrillCopperClearance,
-    /// Variant `DrillToCopperClearance`.
+    /// Check drill keepouts for intersections with copper.
     DrillToCopperClearance,
-    /// Variant `BoardOutlineDrillClearance`.
+    /// Check drill edges against the board outline clearance.
     BoardOutlineDrillClearance,
-    /// Variant `DrillSpacing`.
+    /// Compare edge gaps between drills with the required clearance.
     DrillSpacing,
-    /// Variant `DrillAspectRatio`.
+    /// Compare board thickness to drill diameter and flag nonpositive diameters.
     DrillAspectRatio,
-    /// Variant `DrillTableConsistency`.
+    /// Compare drill evidence across KiCad, Excellon and IPC-D-356 inputs.
     DrillTableConsistency,
-    /// Variant `CopperWidthReadiness`.
+    /// Compare the shorter bounding dimension of KiCad copper with the minimum.
     CopperWidthReadiness,
-    /// Variant `CopperNetIntent`.
+    /// Find KiCad copper still lacking a net after annotation.
     CopperNetIntent,
-    /// Variant `TeardropReadiness`.
+    /// Flag narrow same-net trace entries into pads or vias for reinforcement review.
     TeardropReadiness,
-    /// Variant `ThermalReliefReadiness`.
+    /// Find same-net connections to zones for thermal relief review.
     ThermalReliefReadiness,
-    /// Variant `PlaneClearanceReadiness`.
+    /// Look for non-plated holes intersecting copper zones.
     PlaneClearanceReadiness,
-    /// Variant `BoardEdgeExposure`.
+    /// Identify KiCad copper extending outside the board.
     BoardEdgeExposure,
-    /// Variant `HighSpeedEdgeReadiness`.
+    /// Check likely high-speed nets near the board edge.
     HighSpeedEdgeReadiness,
-    /// Variant `EdgeCopperPullbackReadiness`.
+    /// Flag copper in the edge clearance band without inferred edge intent.
     EdgeCopperPullbackReadiness,
-    /// Variant `HighVoltageEdgeReadiness`.
+    /// Flag likely high-voltage nets near the board edge.
     HighVoltageEdgeReadiness,
-    /// Variant `ControlledImpedanceReadiness`.
+    /// Find likely high-speed nets spanning layers without a same-net via.
     ControlledImpedanceReadiness,
-    /// Variant `DifferentialPairReadiness`.
+    /// Look for missing pair sides or inconsistent routing layers.
     DifferentialPairReadiness,
-    /// Variant `DifferentialPairSpacingReadiness`.
+    /// Flag inferred pair sides whose nearest spacing is too large.
     DifferentialPairSpacingReadiness,
-    /// Variant `DifferentialPairWidthReadiness`.
+    /// Screen estimated differential trace widths against the minimum.
     DifferentialPairWidthReadiness,
-    /// Variant `DifferentialPairNeckdownReadiness`.
+    /// Look for long narrow segments on inferred pairs.
     DifferentialPairNeckdownReadiness,
-    /// Variant `DifferentialPairSkewReadiness`.
+    /// Compare estimated routed lengths of the two pair sides.
     DifferentialPairSkewReadiness,
-    /// Variant `DifferentialPairToPairSpacingReadiness`.
+    /// Check spacing between distinct inferred pairs on a layer.
     DifferentialPairToPairSpacingReadiness,
-    /// Variant `DifferentialPairViaProximityReadiness`.
+    /// Look for a nearby opposite-side via at each pair transition.
     DifferentialPairViaProximityReadiness,
-    /// Variant `DifferentialPairViaReturnReadiness`.
+    /// Look for ground stitching vias near pair transitions.
     DifferentialPairViaReturnReadiness,
-    /// Variant `DifferentialPairViaSymmetryReadiness`.
+    /// Compare via counts and layer sets on the two sides.
     DifferentialPairViaSymmetryReadiness,
-    /// Variant `DifferentialPairReturnReadiness`.
+    /// Look for same-layer ground copper near each pair side.
     DifferentialPairReturnReadiness,
-    /// Variant `ReferencePlaneReadiness`.
+    /// Flag likely high-speed routing without a ground zone on selected layers.
     ReferencePlaneReadiness,
-    /// Variant `ReferencePlaneVoidReadiness`.
+    /// Find high-speed copper lacking projected ground-zone coverage.
     ReferencePlaneVoidReadiness,
-    /// Variant `SplitPlaneCrossingReadiness`.
+    /// Flag high-speed segments crossing separated ground-zone islands.
     SplitPlaneCrossingReadiness,
-    /// Variant `ReturnPathProximityReadiness`.
+    /// Look for nearby same-layer ground along likely high-speed routes.
     ReturnPathProximityReadiness,
-    /// Variant `OrphanedZoneReadiness`.
+    /// Find zones without a nearby same-net pad, via or trace.
     OrphanedZoneReadiness,
-    /// Variant `SameNetIslandReadiness`.
+    /// Look for disconnected groups of same-net copper on a layer.
     SameNetIslandReadiness,
-    /// Variant `SameNetDrillBreakReadiness`.
+    /// Flag non-plated holes or slots intersecting routed copper.
     SameNetDrillBreakReadiness,
-    /// Variant `DifferentNetShortReadiness`.
+    /// Find overlapping copper on different nets on the same layer.
     DifferentNetShortReadiness,
-    /// Variant `ReturnPathReadiness`.
+    /// Look for ground stitching vias near high-speed transitions.
     ReturnPathReadiness,
-    /// Variant `HighCurrentReadiness`.
+    /// Flag likely high-current nets spanning layers with few vias.
     HighCurrentReadiness,
-    /// Variant `PowerViaArrayReadiness`.
+    /// Identify isolated vias within a high-current net's via array.
     PowerViaArrayReadiness,
-    /// Variant `PowerViaReturnReadiness`.
+    /// Look for same-layer ground copper near high-current vias.
     PowerViaReturnReadiness,
-    /// Variant `ThermalViaReadiness`.
+    /// Check the number of same-net vias serving a power or thermal zone.
     ThermalViaReadiness,
-    /// Variant `ThermalViaDistributionReadiness`.
+    /// Check the spread of same-net vias serving a power or thermal zone.
     ThermalViaDistributionReadiness,
-    /// Variant `PowerPlaneReadiness`.
+    /// Look for a same-net zone on likely high-current routes.
     PowerPlaneReadiness,
-    /// Variant `HighCurrentNeckReadiness`.
+    /// Check high-current copper against the preferred power width.
     HighCurrentNeckReadiness,
-    /// Variant `PowerPadEntryReadiness`.
+    /// Screen narrow power pad entries for nearby pours or via support.
     PowerPadEntryReadiness,
-    /// Variant `VoltageClearanceReadiness`.
+    /// Check separation of likely high-voltage copper from other nets.
     VoltageClearanceReadiness,
-    /// Variant `ProtectiveEarthSpacingReadiness`.
+    /// Check likely high-voltage nets against earth or chassis copper.
     ProtectiveEarthSpacingReadiness,
-    /// Variant `SurgeProtectionKeepoutReadiness`.
+    /// Find unrelated copper near likely surge or fuse protection nets.
     SurgeProtectionKeepoutReadiness,
-    /// Variant `SensitiveNetSpacingReadiness`.
+    /// Check spacing between inferred sensitive and noisy nets.
     SensitiveNetSpacingReadiness,
-    /// Variant `SensitiveReturnReadiness`.
+    /// Look for ground copper near sensitive nets on the same layer.
     SensitiveReturnReadiness,
-    /// Variant `MixedSignalPartitionReadiness`.
+    /// Flag sensitive copper near digital routes without nearby ground guarding.
     MixedSignalPartitionReadiness,
-    /// Variant `RfKeepoutReadiness`.
+    /// Check RF and antenna nets against neighboring non-ground nets.
     RfKeepoutReadiness,
-    /// Variant `AntennaCopperKeepoutReadiness`.
+    /// Flag other copper within an inferred antenna keepout.
     AntennaCopperKeepoutReadiness,
-    /// Variant `RfViaFenceReadiness`.
+    /// Look for same-layer ground vias near RF or antenna copper.
     RfViaFenceReadiness,
-    /// Variant `ChassisStitchingReadiness`.
+    /// Look for ground stitching vias near chassis or shield nets.
     ChassisStitchingReadiness,
-    /// Variant `EdgeStitchingReadiness`.
+    /// Check edge-adjacent high-speed and RF routes for ground stitching.
     EdgeStitchingReadiness,
-    /// Variant `GoldFingerReadiness`.
+    /// Flag vias on likely card-edge contact nets.
     GoldFingerReadiness,
-    /// Variant `GoldFingerEdgeReadiness`.
+    /// Find likely card-edge contacts too far from the outline.
     GoldFingerEdgeReadiness,
-    /// Variant `GoldFingerSpacingReadiness`.
+    /// Check gaps between likely card-edge contacts on different nets.
     GoldFingerSpacingReadiness,
-    /// Variant `GoldFingerDrillKeepoutReadiness`.
+    /// Look for drill keepouts intersecting likely card-edge contacts.
     GoldFingerDrillKeepoutReadiness,
-    /// Variant `ComponentEdgeClearanceReadiness`.
+    /// Use component pads to screen assembly clearance at the board edge.
     ComponentEdgeClearanceReadiness,
-    /// Variant `ComponentHoleClearanceReadiness`.
+    /// Check component pads against non-plated hole keepouts.
     ComponentHoleClearanceReadiness,
-    /// Variant `ComponentSpacingReadiness`.
+    /// Use large same-side pads to screen component spacing.
     ComponentSpacingReadiness,
-    /// Variant `ConnectorReworkClearanceReadiness`.
+    /// Check rework space around likely connector pads.
     ConnectorReworkClearanceReadiness,
-    /// Variant `PadPairAsymmetryReadiness`.
+    /// Compare copper area in likely two-terminal pad pairs.
     PadPairAsymmetryReadiness,
-    /// Variant `ConnectorReturnPathReadiness`.
+    /// Look for ground near connector signals at the board edge.
     ConnectorReturnPathReadiness,
-    /// Variant `DecouplingProximityReadiness`.
+    /// Check power pads and vias for nearby ground as a decoupling proxy.
     DecouplingProximityReadiness,
-    /// Variant `EsdProtectionReadiness`.
+    /// Look for nearby protection copper at likely exposed connector signals.
     EsdProtectionReadiness,
-    /// Variant `EsdReturnPathReadiness`.
+    /// Look for return copper near likely ESD clamps.
     EsdReturnPathReadiness,
-    /// Variant `SwitchNodeKeepoutReadiness`.
+    /// Check neighboring copper around likely switching nodes.
     SwitchNodeKeepoutReadiness,
-    /// Variant `InductorCopperKeepoutReadiness`.
+    /// Flag copper from other nets near inductor or switching nets.
     InductorCopperKeepoutReadiness,
-    /// Variant `TestpointCoverageReadiness`.
+    /// Look for IPC-D-356 records for critical KiCad nets.
     TestpointCoverageReadiness,
-    /// Variant `TestpointAccessibilityReadiness`.
+    /// Screen IPC-D-356 targets for probe diameter and access.
     TestpointAccessibilityReadiness,
-    /// Variant `TestpointCopperClearanceReadiness`.
+    /// Check probe keepouts against unrelated KiCad copper.
     TestpointCopperClearanceReadiness,
-    /// Variant `ToolingHoleReadiness`.
+    /// Review count and edge clearance of likely non-plated tooling holes.
     ToolingHoleReadiness,
-    /// Variant `MouseBiteReadiness`.
+    /// Check suspected breakaway drills for size and neighboring holes.
     MouseBiteReadiness,
-    /// Variant `FiducialReadiness`.
+    /// Review inferred alignment marks by layer and edge clearance.
     FiducialReadiness,
-    /// Variant `LocalFiducialReadiness`.
+    /// Look for local alignment marks near dense pad clusters.
     LocalFiducialReadiness,
-    /// Variant `FiducialKeepoutReadiness`.
+    /// Check same-layer clearance around likely alignment marks.
     FiducialKeepoutReadiness,
-    /// Variant `DensePadEscapeReadiness`.
+    /// Look for nearby escape vias at dense pad clusters.
     DensePadEscapeReadiness,
-    /// Variant `DensePadViaSpacingReadiness`.
+    /// Check via spacing around dense pads for escape routing.
     DensePadViaSpacingReadiness,
-    /// Variant `DensePadMaskBridgeReadiness`.
+    /// Compare gaps in dense pad clusters with the required mask web.
     DensePadMaskBridgeReadiness,
-    /// Variant `SelectiveWaveSolderKeepoutReadiness`.
+    /// Check nearby pads around likely wave or selective solder holes.
     SelectiveWaveSolderKeepoutReadiness,
-    /// Variant `PressFitKeepoutReadiness`.
+    /// Review insertion clearance around likely press-fit connector holes.
     PressFitKeepoutReadiness,
-    /// Variant `ConformalCoatingKeepoutReadiness`.
+    /// Check nearby pads around likely coating exclusions.
     ConformalCoatingKeepoutReadiness,
-    /// Variant `ThermalPadViaReadiness`.
+    /// Look for same-net vias in large thermal pads.
     ThermalPadViaReadiness,
-    /// Variant `ThermalCopperAreaReadiness`.
+    /// Look for same-net zones near heat sources or power copper.
     ThermalCopperAreaReadiness,
-    /// Variant `HotComponentSpacingReadiness`.
+    /// Check likely hot features against neighboring non-ground copper.
     HotComponentSpacingReadiness,
-    /// Variant `ThermalMechanicalKeepoutReadiness`.
+    /// Screen hot copper against mechanical hole keepouts.
     ThermalMechanicalKeepoutReadiness,
-    /// Variant `MountingHoleGroundingReadiness`.
+    /// Look for earth or ground copper near non-plated mounting holes.
     MountingHoleGroundingReadiness,
-    /// Variant `MountingHoleCopperKeepoutReadiness`.
+    /// Find non-ground copper inside likely mounting hardware keepouts.
     MountingHoleCopperKeepoutReadiness,
-    /// Variant `MountingHoleEdgeClearanceReadiness`.
+    /// Check screw and washer keepouts against the board outline.
     MountingHoleEdgeClearanceReadiness,
-    /// Variant `MountingHolePlatingIntentReadiness`.
+    /// Check large plated holes for ground or chassis bonding intent.
     MountingHolePlatingIntentReadiness,
-    /// Variant `MountingHoleDistributionReadiness`.
+    /// Flag a single mounting hole or a group with limited spread.
     MountingHoleDistributionReadiness,
-    /// Variant `MountingHoleSpacingReadiness`.
+    /// Check edge gaps between likely mounting holes.
     MountingHoleSpacingReadiness,
-    /// Variant `PanelFeatureOutlineReadiness`.
+    /// Check panel and rout graphics for proximity to a board outline.
     PanelFeatureOutlineReadiness,
-    /// Variant `EdgePlatingIntentReadiness`.
+    /// Flag copper reaching the outline for edge-plating review.
     EdgePlatingIntentReadiness,
-    /// Variant `CastellationPitchReadiness`.
+    /// Check edge gaps between plated holes at the board edge.
     CastellationPitchReadiness,
-    /// Variant `NetSpacing`.
+    /// Legacy spelling of different-net-spacing.
     NetSpacing,
-    /// Variant `DifferentNetSpacing`.
+    /// Check same-layer clearance between KiCad features on different nets.
     DifferentNetSpacing,
-    /// Variant `RegistrationTolerance`.
+    /// Legacy spelling of layer-registration-tolerance.
     RegistrationTolerance,
-    /// Variant `LayerRegistrationTolerance`.
+    /// Screen cross-layer copper proximity under registration tolerance.
     LayerRegistrationTolerance,
-    /// Variant `PanelizationClearance`.
+    /// Check copper clearance from panel graphics and drill keepouts.
     PanelizationClearance,
-    /// Variant `Ipc356Coverage`.
+    /// Match IPC-D-356 records to nearby KiCad copper.
     Ipc356Coverage,
-    /// Variant `Ipc356DrillDiameter`.
+    /// Compare IPC-D-356 drill diameters with nearby drill evidence.
     Ipc356DrillDiameter,
-    /// Variant `ExcellonReadiness`.
+    /// Review Excellon diagnostics and unit consistency across files.
     ExcellonReadiness,
-    /// Variant `FileManifestReadiness`.
+    /// Review package roles, metadata, completeness and freshness.
     FileManifestReadiness,
-    /// Variant `ProductionArtifactReadiness`.
+    /// Cross-check production tables, release notes and drawings.
     ProductionArtifactReadiness,
-    /// Variant `StackupReadiness`.
+    /// Compare the declared stackup with configured and parsed copper layers.
     StackupReadiness,
-    /// Variant `NetConstraintReadiness`.
+    /// Review net-class assignments, widths, layer use and via constraints.
     NetConstraintReadiness,
-    /// Native authoring keepout intent against retained copper.
+    /// Check native authoring keepouts. File inputs lack this intent.
     AuthoredKeepoutReadiness,
-    /// Native routed-slot intent against cutter capability.
+    /// Review native routed slots. File inputs lack this intent.
     AuthoredRoutedSlotReadiness,
-    /// Native component envelope coverage and collision readiness.
+    /// Review native component envelopes and collisions. File inputs lack this intent.
     AuthoredComponentReadiness,
-    /// Native functional-role placement and endpoint readiness.
+    /// Review native functional roles and endpoints. File inputs lack this intent.
     AuthoredFunctionalRoleReadiness,
-    /// Variant `WaiverGovernance`.
+    /// Audit waiver scope and metadata once after matching to prevent self-suppression.
     WaiverGovernance,
 }
 
 impl Check {
-    /// Stable kebab-case identifier shared by reports, policies, and manifests.
+    /// Return the selected command-line name used for coverage and plan identity.
+    /// Legacy spellings retain distinct names even when dispatch is shared.
+    /// Individual findings can have more specific identifiers.
     pub fn slug(self) -> String {
         self.to_possible_value()
             .expect("every HyperDRC check has a clap value")
@@ -373,6 +404,10 @@ impl Check {
     }
 }
 
+/// Ordered plan used by [`crate::run`] when no checks were supplied and
+/// returned by [`crate::default_checks`] for native callers. Includes the
+/// current spellings of the drill clearance, net spacing and registration
+/// checks once each. Explicit selections replace this plan.
 pub const DEFAULT_CHECKS: &[Check] = &[
     Check::MaskIslandKeepout,
     Check::CopperOverlap,
@@ -537,23 +572,23 @@ pub const DEFAULT_CHECKS: &[Check] = &[
 ];
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-/// Public enumeration for `OutputFormat`.
+/// Choose the report printed to standard output. Additional files are independent.
 pub enum OutputFormat {
-    /// Variant `Text`.
+    /// Print a human-readable summary and finding details.
     Text,
-    /// Variant `Json`.
+    /// Serialize the report, including ordered check coverage and waived findings.
     Json,
-    /// Variant `Jsonl`.
+    /// Build newline-delimited run, input, diagnostic and finding records in memory.
     Jsonl,
-    /// Variant `Geojson`.
+    /// Map active finding geometry to a GeoJSON feature collection.
     Geojson,
-    /// Variant `Sarif`.
+    /// Emit SARIF 2.1.0 with board coordinates in result properties.
     Sarif,
-    /// Variant `GithubAnnotations`.
+    /// Emit one GitHub workflow command per active finding.
     GithubAnnotations,
-    /// Variant `Html`.
+    /// Render the report as a standalone HTML document.
     Html,
-    /// Variant `Junit`.
+    /// Emit JUnit XML with one failing case per active finding, including warnings.
     Junit,
 }
 
@@ -593,7 +628,15 @@ impl SourceEda {
 
 #[derive(Clone, Parser, Debug)]
 #[command(author, version, about)]
-/// Board and package inputs, conversion options, readiness rules and report destinations.
+/// Check board and package inputs and choose where to send findings.
+///
+/// Supply at least one design or manufacturing input. A waiver file alone is
+/// insufficient. Layer indices start at zero in the combined list of direct
+/// Gerbers, directories, extracted archives and converter outputs, in that order.
+/// Explicit layer selections override inference for the corresponding role.
+/// Scalar rules accept an integer, decimal, fraction or scientific literal.
+/// Command-line thresholds override the JSON configuration and built-in defaults.
+/// Requested files may already exist on disk if a later output fails.
 pub struct Cli {
     /// JSON rule configuration file.
     #[arg(long = "config")]
@@ -724,394 +767,382 @@ pub struct Cli {
 
     /// KiCad .kicad_pcb file. Repeat to check multiple boards.
     #[arg(long = "kicad-pcb")]
-    /// Field `kicad_pcbs`.
     pub kicad_pcbs: Vec<PathBuf>,
 
     /// Excellon drill file. Repeat for plated, non-plated, or panel drill files.
     #[arg(long = "excellon")]
-    /// Field `excellon_files`.
     pub excellon_files: Vec<PathBuf>,
 
     /// IPC-D-356 netlist file. Repeat to merge multiple electrical test netlists.
     #[arg(long = "ipc356")]
-    /// Field `ipc356_files`.
     pub ipc356_files: Vec<PathBuf>,
 
     /// Bill of materials file.
     #[arg(long = "bom")]
-    /// Field `bom_files`.
     pub bom_files: Vec<PathBuf>,
 
     /// Workbook sheet name to extract from BOM spreadsheets. Repeat to merge same-header sheets.
     #[arg(long = "bom-sheet")]
-    /// Field `bom_sheet_names`.
     pub bom_sheet_names: Vec<String>,
 
     /// Placement / centroid file.
     #[arg(long = "centroid")]
-    /// Field `centroid_files`.
     pub centroid_files: Vec<PathBuf>,
 
     /// Workbook sheet name to extract from centroid spreadsheets. Repeat to merge same-header sheets.
     #[arg(long = "centroid-sheet")]
-    /// Field `centroid_sheet_names`.
     pub centroid_sheet_names: Vec<String>,
 
     /// Netlist source for pre-production validation and manifest completeness.
     #[arg(long = "netlist")]
-    /// Field `netlist_files`.
     pub netlist_files: Vec<PathBuf>,
 
     /// Workbook sheet name to extract from netlist spreadsheets. Repeat to merge same-header sheets.
     #[arg(long = "netlist-sheet")]
-    /// Field `netlist_sheet_names`.
     pub netlist_sheet_names: Vec<String>,
 
     /// Mechanical fabricator drawing file.
     #[arg(long = "fab-drawing")]
-    /// Field `fab_drawing_files`.
     pub fab_drawing_files: Vec<PathBuf>,
 
     /// Assembly drawing, instruction, or fixture file.
     #[arg(long = "assembly-drawing")]
-    /// Field `assembly_drawing_files`.
     pub assembly_drawing_files: Vec<PathBuf>,
 
     /// Readme or release-notes file describing the package.
     #[arg(long = "readme")]
-    /// Field `readme_files`.
     pub readme_files: Vec<PathBuf>,
 
     /// Route, V-score, or tooling drawing for panelization review.
     #[arg(long = "rout-drawing")]
-    /// Field `rout_drawing_files`.
     pub rout_drawing_files: Vec<PathBuf>,
 
     /// JSON waiver file. Repeat to combine waiver sets.
     #[arg(long = "waiver")]
-    /// Field `waiver_files`.
     pub waiver_files: Vec<PathBuf>,
 
-    /// Check(s) to run. Repeat the flag to run a sequence.
+    /// Repeat to run checks in order. Omit to use the default plan.
     #[arg(short = 'c', long = "check", value_enum)]
-    /// Field `checks`.
     pub checks: Vec<Check>,
 
     /// Keepout distance for mask island isolation checks, in Gerber units.
     #[arg(long)]
-    /// Field `keepout`.
     pub keepout: Option<ScalarArg>,
 
-    /// Board outline layer index for board-edge clearance checks.
+    /// Outline index. Keep it distinct from copper, mask and silkscreen selections.
     #[arg(long)]
-    /// Field `board_outline`.
     pub board_outline: Option<usize>,
 
-    /// Copper layer index. Repeat to restrict copper-related checks.
+    /// Repeat to select Gerber copper layers by index.
     #[arg(long = "copper-layer")]
-    /// Field `copper_layers`.
     pub copper_layers: Vec<usize>,
 
     /// KiCad copper layer name. Repeat to restrict KiCad copper checks, for example F.Cu.
     #[arg(long = "kicad-copper-layer")]
-    /// Field `kicad_copper_layers`.
     pub kicad_copper_layers: Vec<String>,
 
     /// Layer pairs for copper overlap checks, written as zero-based indexes like 0:1.
-    /// If omitted, all unique file pairs are checked.
+    /// Omit for all unordered layer pairs. Explicit pairs must have distinct indices and cannot
+    /// repeat in the same order.
     #[arg(long = "pair")]
-    /// Field `pairs`.
     pub pairs: Vec<String>,
 
-    /// Paste-to-copper layer pairs for paste overhang checks, written as PASTE:COPPER.
+    /// Use PASTE:COPPER indices for paste checks. Omit to infer same-side pairs.
     #[arg(long = "paste-pair")]
-    /// Field `paste_pairs`.
     pub paste_pairs: Vec<String>,
 
-    /// Copper-to-mask-opening layer pairs for exposed copper checks, written as COPPER:MASK.
+    /// Use COPPER:MASK indices for mask openings. Omit to infer same-side pairs.
     #[arg(long = "mask-pair")]
-    /// Field `mask_pairs`.
     pub mask_pairs: Vec<String>,
 
     /// Solder mask layer index. Repeat to run mask sliver checks on Gerber layers.
     #[arg(long = "mask-layer")]
-    /// Field `mask_layers`.
     pub mask_layers: Vec<usize>,
 
-    /// Silkscreen-to-blocker layer pairs for silkscreen overlap checks, written as SILK:BLOCKER.
+    /// Use SILK:BLOCKER indices. Inference prefers same-side mask, then copper.
     #[arg(long = "silk-pair")]
-    /// Field `silk_pairs`.
     pub silk_pairs: Vec<String>,
 
     /// Silkscreen layer index. Repeat to run silkscreen width checks on Gerber layers.
     #[arg(long = "silk-layer")]
-    /// Field `silk_layers`.
     pub silk_layers: Vec<usize>,
 
-    /// Clearance distance for board-edge checks, in Gerber units.
+    /// Clearance for edge, legend and mask checks in the geometry's units.
     #[arg(long)]
-    /// Field `clearance`.
     pub clearance: Option<ScalarArg>,
 
     /// Allowed paste overhang beyond copper, in Gerber units.
     #[arg(long)]
-    /// Field `paste_tolerance`.
     pub paste_tolerance: Option<ScalarArg>,
 
     /// Minimum paste-to-copper area ratio for each paired copper island.
     #[arg(long)]
-    /// Field `min_paste_area_ratio`.
     pub min_paste_area_ratio: Option<ScalarArg>,
 
     /// Maximum paste-to-copper area ratio for each paired copper island.
     #[arg(long)]
-    /// Field `max_paste_area_ratio`.
     pub max_paste_area_ratio: Option<ScalarArg>,
 
     /// Stencil foil thickness used by stencil area-ratio readiness checks.
     #[arg(long)]
-    /// Field `stencil_thickness`.
     pub stencil_thickness: Option<ScalarArg>,
 
     /// Minimum acceptable stencil aperture area ratio.
     #[arg(long)]
-    /// Field `min_stencil_area_ratio`.
     pub min_stencil_area_ratio: Option<ScalarArg>,
 
-    /// Minimum copper width used by the neck-width morphology check.
+    /// Minimum width for copper necks, paste size and spacing, legend and routing checks.
     #[arg(long)]
-    /// Field `min_width`.
     pub min_width: Option<ScalarArg>,
 
-    /// Minimum solder mask web width used by the sliver morphology check.
+    /// Minimum mask width for slivers, opening dimensions and spacing.
     #[arg(long)]
-    /// Field `min_mask_width`.
     pub min_mask_width: Option<ScalarArg>,
 
     /// Minimum solder-mask opening-to-copper area ratio for paired mask openings.
     #[arg(long = "min-solder-mask-opening-area-ratio")]
-    /// Field `min_solder_mask_opening_area_ratio`.
     pub min_solder_mask_opening_area_ratio: Option<ScalarArg>,
 
     /// Maximum solder-mask opening-to-copper area ratio for paired mask openings.
     #[arg(long = "max-solder-mask-opening-area-ratio")]
-    /// Field `max_solder_mask_opening_area_ratio`.
     pub max_solder_mask_opening_area_ratio: Option<ScalarArg>,
 
     /// Minimum solder mask relief beyond copper for mask annular-ring readiness.
     #[arg(long = "min-solder-mask-annular-ring")]
-    /// Field `min_solder_mask_annular_ring`.
     pub min_solder_mask_annular_ring: Option<ScalarArg>,
 
     /// Minimum apparent silkscreen text or marking height.
     #[arg(long = "min-silkscreen-text-height")]
-    /// Field `min_silkscreen_text_height`.
     pub min_silkscreen_text_height: Option<ScalarArg>,
 
-    /// Maximum interior angle to report as an acid-trap candidate.
+    /// Angle threshold in degrees for acute corners and trace junctions.
     #[arg(long)]
-    /// Field `acid_trap_angle`.
     pub acid_trap_angle: Option<ScalarArg>,
 
     /// Warn when the largest selected copper layer area exceeds the smallest by this ratio.
     #[arg(long)]
-    /// Field `max_copper_imbalance_ratio`.
     pub max_copper_imbalance_ratio: Option<ScalarArg>,
 
     /// Minimum acceptable annular ring around plated drills, in KiCad units.
     #[arg(long)]
-    /// Field `annular_ring`.
     pub annular_ring: Option<ScalarArg>,
 
     /// Drill-to-copper clearance, in KiCad or Excellon units.
     #[arg(long)]
-    /// Field `drill_clearance`.
     pub drill_clearance: Option<ScalarArg>,
 
     /// Finished board thickness used by drill aspect-ratio readiness checks.
     #[arg(long)]
-    /// Field `board_thickness`.
     pub board_thickness: Option<ScalarArg>,
 
     /// Maximum allowed board-thickness-to-drill-diameter ratio.
     #[arg(long)]
-    /// Field `max_drill_aspect_ratio`.
     pub max_drill_aspect_ratio: Option<ScalarArg>,
 
     /// Different-net copper spacing for KiCad net-aware checks.
     #[arg(long)]
-    /// Field `net_clearance`.
     pub net_clearance: Option<ScalarArg>,
 
     /// Layer registration tolerance for cross-layer KiCad copper proximity checks.
     #[arg(long)]
-    /// Field `registration_tolerance`.
     pub registration_tolerance: Option<ScalarArg>,
 
     /// Clearance from copper to panel features, NPTH drills, or Excellon panel drills.
     #[arg(long)]
-    /// Field `panel_clearance`.
     pub panel_clearance: Option<ScalarArg>,
 
     /// Coordinate tolerance for matching IPC-D-356 records to parsed board geometry.
     #[arg(long)]
-    /// Field `ipc356_tolerance`.
     pub ipc356_tolerance: Option<ScalarArg>,
 
     /// Print detected KiCad copper layers to stderr before running checks.
     #[arg(long)]
-    /// Field `list_kicad_layers`.
     pub list_kicad_layers: bool,
 
-    /// Ignore violation shapes whose area is at or below this threshold.
+    /// Area cutoff for checks that filter small regions or overlaps, in squared input units.
     #[arg(long)]
-    /// Field `min_area`.
     pub min_area: Option<ScalarArg>,
 
     /// Warn when a parsed layer's total polygon area exceeds this value.
     #[arg(long)]
-    /// Field `max_layer_area`.
     pub max_layer_area: Option<ScalarArg>,
 
     /// Maximum allowed age for generated-date filename tags before manifest freshness warnings.
     #[arg(long = "generated-date-stale-days")]
-    /// Field `generated_date_stale_days`.
     pub generated_date_stale_days: Option<usize>,
 
-    /// Output format.
+    /// Choose the report on standard output.
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    /// Field `format`.
     pub format: OutputFormat,
 
     /// Write a compact JSON CI summary to this path.
     #[arg(long = "summary-file")]
-    /// Field `summary_file`.
     pub summary_file: Option<PathBuf>,
 
     /// Write a SQLite report database to this path.
     #[arg(long = "sqlite-report")]
-    /// Field `sqlite_report`.
     pub sqlite_report: Option<PathBuf>,
 
     /// Write an Arrow IPC report file to this path.
     #[arg(long = "arrow-report")]
-    /// Field `arrow_report`.
     pub arrow_report: Option<PathBuf>,
 
     /// Write a Parquet report file to this path.
     #[arg(long = "parquet-report")]
-    /// Field `parquet_report`.
     pub parquet_report: Option<PathBuf>,
 
-    /// Return exit code 0 even when active findings remain.
+    /// Allow a completed CLI run to exit successfully with active findings. Errors still fail.
     #[arg(long = "allow-findings")]
-    /// Field `allow_findings`.
     pub allow_findings: bool,
 
     /// Declared total copper layer count from order metadata.
     #[arg(long = "declared-copper-layer-count")]
-    /// Field `declared_copper_layer_count`.
     pub declared_copper_layer_count: Option<usize>,
 
     /// Write an SVG overlay of active violations to this path.
     #[arg(long = "svg-overlay")]
-    /// Field `svg_overlay`.
     pub svg_overlay: Option<PathBuf>,
 
     /// Write a Gerber review overlay of active violations to this path.
     #[arg(long = "gerber-overlay")]
-    /// Field `gerber_overlay`.
     pub gerber_overlay: Option<PathBuf>,
 
     /// Write a Gerber keepout review layer for active violations to this path.
     #[arg(long = "gerber-keepout-overlay")]
-    /// Field `gerber_keepout_overlay`.
     pub gerber_keepout_overlay: Option<PathBuf>,
 
     /// Write an Excellon-style drill marker overlay of active violations to this path.
     #[arg(long = "excellon-overlay")]
-    /// Field `excellon_overlay`.
     pub excellon_overlay: Option<PathBuf>,
 
     /// Write a DXF review overlay of active violations to this path.
     #[arg(long = "dxf-overlay")]
-    /// Field `dxf_overlay`.
     pub dxf_overlay: Option<PathBuf>,
 
     /// Write a PDF review overlay of active violations to this path.
     #[arg(long = "pdf-overlay")]
-    /// Field `pdf_overlay`.
     pub pdf_overlay: Option<PathBuf>,
 
     /// Write a generated KiCad custom-rule deck to this path.
     #[arg(long = "kicad-dru-output")]
-    /// Field `kicad_dru_output`.
     pub kicad_dru_output: Option<PathBuf>,
 
     /// Existing KiCad custom-rule deck to merge with --kicad-dru-merge-output.
     #[arg(long = "kicad-dru-merge-input")]
-    /// Field `kicad_dru_merge_input`.
     pub kicad_dru_merge_input: Option<PathBuf>,
 
-    /// Write a copy of a KiCad custom-rule deck with HyperDRC rules merged.
+    /// Write the merged KiCad rules. Requires --kicad-dru-merge-input.
     #[arg(long = "kicad-dru-merge-output")]
-    /// Field `kicad_dru_merge_output`.
     pub kicad_dru_merge_output: Option<PathBuf>,
 
     /// Write a standalone KiCad review-marker board to this path.
     #[arg(long = "kicad-marker-output")]
-    /// Field `kicad_marker_output`.
     pub kicad_marker_output: Option<PathBuf>,
 
-    /// Write a copy of the first input KiCad board with review markers inserted.
+    /// Insert review markers in a copy of the first board. Requires --kicad-pcb.
     #[arg(long = "kicad-marker-merge-output")]
-    /// Field `kicad_marker_merge_output`.
     pub kicad_marker_merge_output: Option<PathBuf>,
 
     /// Write an annotated IPC-D-356 electrical-test review companion to this path.
     #[arg(long = "ipc356-review-output")]
-    /// Field `ipc356_review_output`.
     pub ipc356_review_output: Option<PathBuf>,
 
     /// Write a GenCAD-style DFT/test-fixture review companion to this path.
     #[arg(long = "gencad-review-output")]
-    /// Field `gencad_review_output`.
     pub gencad_review_output: Option<PathBuf>,
 
     /// Write an IPC-2581-style XML manufacturing review companion to this path.
     #[arg(long = "ipc2581-review-output")]
-    /// Field `ipc2581_review_output`.
     pub ipc2581_review_output: Option<PathBuf>,
 
     /// Write proposed waiver stubs for active findings to this JSON path.
     #[arg(long = "waiver-stubs")]
-    /// Field `waiver_stubs`.
     pub waiver_stubs: Option<PathBuf>,
 
     /// Write an active-finding baseline to this JSON path.
     #[arg(long = "baseline-file")]
-    /// Field `baseline_file`.
     pub baseline_file: Option<PathBuf>,
 
-    /// Existing active-finding baseline used to classify new, resolved, and unchanged findings.
+    /// Read the previous baseline only when --baseline-diff-file is requested.
     #[arg(long = "baseline-reference")]
-    /// Field `baseline_reference`.
     pub baseline_reference: Option<PathBuf>,
 
-    /// Write baseline comparison results to this JSON path.
+    /// Write new, resolved and unchanged findings as JSON. Requires --baseline-reference.
     #[arg(long = "baseline-diff-file")]
-    /// Field `baseline_diff_file`.
     pub baseline_diff_file: Option<PathBuf>,
 }
 
 #[cfg(test)]
+/// Exercise generated argument parsing, help and check identities before file I/O.
 mod tests {
     use std::path::PathBuf;
 
-    use clap::Parser;
+    use clap::{CommandFactory, Parser, ValueEnum};
 
-    use super::{Check, Cli, ConversionBackend, OutputFormat, SourceEda};
+    use super::{
+        Check, Cli, ConversionBackend, DEFAULT_CHECKS, OutputFormat, ScalarArg, SourceEda,
+    };
 
+    /// Catch placeholder Rustdoc in the actual long help, including the value lists.
+    #[test]
+    fn help_explains_options_and_check_values() {
+        let help = Cli::command().render_long_help().to_string();
+        for placeholder in ["Field `", "Variant `"] {
+            assert!(!help.contains(placeholder), "found {placeholder} in --help");
+        }
+        for check in Check::value_variants() {
+            let value = check.to_possible_value().unwrap();
+            assert!(value.get_help().is_some(), "{}", check.slug());
+        }
+        assert!(help.contains("native authoring"));
+        assert!(help.contains("fraction"));
+    }
+
+    /// All selectable names round-trip, but the default plan runs each legacy pair once.
+    #[test]
+    fn check_names_and_default_plan_agree() {
+        let legacy = [
+            Check::DrillCopperClearance,
+            Check::NetSpacing,
+            Check::RegistrationTolerance,
+        ];
+        for &check in Check::value_variants() {
+            let slug = check.slug();
+            let cli = Cli::try_parse_from(["hyperdrc", "--check", &slug]).unwrap();
+            assert_eq!(cli.checks, [check]);
+            assert_eq!(
+                DEFAULT_CHECKS.iter().filter(|&&item| item == check).count(),
+                usize::from(!legacy.contains(&check)),
+                "{slug}"
+            );
+        }
+    }
+
+    /// Retain non-dyadic thresholds and tell callers why invalid source tokens failed.
+    #[test]
+    fn rule_values_accept_exact_fractions_and_explain_rejections() {
+        let cli = Cli::try_parse_from(["hyperdrc", "--clearance", " 1/3 "]).unwrap();
+        assert_eq!(
+            cli.clearance.unwrap().to_scalar() * crate::Scalar::from(3),
+            crate::Scalar::from(1)
+        );
+        let decimal = "1e-1".parse::<ScalarArg>().unwrap();
+        assert_eq!(
+            decimal.to_scalar() * crate::Scalar::from(10),
+            crate::Scalar::from(1)
+        );
+        for (token, cause) in [("1/0", "DivideByZero"), ("NaN", "BadInteger")] {
+            let error = Cli::try_parse_from(["hyperdrc", "--clearance", token])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(token) && error.contains(cause) && error.contains("fraction"),
+                "{error}"
+            );
+        }
+    }
+
+    /// Preserve the requested check order alongside positional files and reporting flags.
     #[test]
     fn parses_multiple_checks_and_inputs() {
         let cli = Cli::parse_from([
@@ -1730,6 +1761,7 @@ mod tests {
         assert_eq!(cli.kicad_cli_pdf_args, vec!["--black-and-white"]);
     }
 
+    /// Keep production sources, sheet selectors, order metadata and baseline paths distinct.
     #[test]
     fn parses_manufacturing_readiness_sources() {
         let cli = Cli::parse_from([
@@ -1796,6 +1828,7 @@ mod tests {
         assert_eq!(cli.declared_copper_layer_count, Some(4));
     }
 
+    /// Route mask ratios, mask relief and marking height into separate scalar overrides.
     #[test]
     fn parses_new_mask_and_legend_readiness_knobs() {
         let cli = Cli::parse_from([
@@ -1851,6 +1884,7 @@ mod tests {
         );
     }
 
+    /// Select the SARIF adapter from its command-line spelling.
     #[test]
     fn parses_sarif_output_format() {
         let cli = Cli::parse_from(["hyperdrc", "--format", "sarif", "top.gbr"]);
@@ -1858,6 +1892,7 @@ mod tests {
         assert_eq!(cli.format, OutputFormat::Sarif);
     }
 
+    /// Resolve record, annotation, HTML and JUnit names to distinct report adapters.
     #[test]
     fn parses_streaming_and_ci_output_formats() {
         let jsonl = Cli::parse_from(["hyperdrc", "--format", "jsonl", "top.gbr"]);
@@ -1871,6 +1906,7 @@ mod tests {
         assert_eq!(junit.format, OutputFormat::Junit);
     }
 
+    /// Reject misspelled checks before opening the board.
     #[test]
     fn rejects_unknown_check_name() {
         let result = Cli::try_parse_from(["hyperdrc", "--check", "not-a-check", "top.gbr"]);
@@ -1878,6 +1914,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Preserve historical check identities for callers with existing plans.
     #[test]
     fn parses_legacy_check_names_for_plan_named_checks() {
         let cli = Cli::parse_from([

@@ -29,7 +29,10 @@ macro_rules! pick {
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `RuleConfig`.
+/// Optional rules and manufacturing policies loaded before command-line overrides.
+///
+/// Use [`RuleConfig::load`] or deserialize JSON text directly to retain exact
+/// numeric thresholds. A pre-parsed JSON tree can already have lost digits.
 pub struct RuleConfig {
     /// Field `keepout`.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
@@ -192,7 +195,9 @@ pub struct EffectiveRules {
 }
 
 impl RuleConfig {
-    /// Run or compute `load`.
+    /// Read a UTF-8 JSON object, preserving numeric rule tokens for exact parsing.
+    /// Missing fields use the configuration defaults. Unknown fields are ignored.
+    /// I/O and deserialization errors include the path. This reads the whole file.
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;

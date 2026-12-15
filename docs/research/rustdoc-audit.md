@@ -42028,6 +42028,87 @@ Verified 19 files (39,963 bytes) on local evidence branch
 The record digest is
 `88a10faf5786bc4eb82aefa21011bfdefd7f0c76f8ae5e612a623c35bdb3b19e`.
 
+## HyperDRC CLI, exact rule input and deferred coverage (15 December 2026)
+
+Reviewed the authored declarations and tests in
+`crates/hyperdrc/src/cli.rs` and `crates/hyperdrc/src/scalar.rs` on
+`4086d617e` and the retained sources. Traced option use through layer
+loading, inference, validation, check dispatch, rule resolution and report
+writers. Reviewed the public entry points in `crates/hyperdrc/src/app.rs`
+and reexports in `crates/hyperdrc/src/lib.rs`. Both CLI and application
+modules now appear in public Rustdoc. The application review is partial.
+In `crates/hyperdrc/src/config.rs` reviewed the input type, loader and
+threshold precedence. Checked the scalar adapter in
+`crates/hyperdrc/src/assembly_policy.rs` and
+`crates/hyperdrc/src/constraint_policy.rs`. These policy and configuration
+reviews remain partial.
+
+### Reproductions and decisions
+
+- P6, P19, P30 and P35. JSON rule loading rounded
+  `0.10000000000000001` to one tenth. A one-unit KiCad rectangle
+  incorrectly passed a JSON width minimum of `1.00000000000000001`.
+  The same command-line value failed the check as required. Enabled
+  `serde_json` raw tokens in `crates/hyperdrc/Cargo.toml` and passed
+  numeric spellings to the shared exact parser. Kept null distinct from
+  zero, rejected nonnumeric tokens and tested wide integers, underflow,
+  nested thresholds and CLI override precedence. Both input paths now
+  report the narrow pad. An override of one passes. Reader input owns
+  one raw token per parse. Loading still reads the entire file. A
+  preconstructed JSON value cannot recover discarded digits.
+- P6 and P37. The CLI accepted `1/3` but diagnosed `1/0` as an invalid
+  decimal. Preserve the public string error type and include the scalar
+  failure category and supported forms. Parsing retains the original
+  spelling for a second parse during rule resolution. The generic CLI
+  diagnostic still cannot be downcast to the scalar error.
+- P9, P19 and P35. The file runner reported waiver governance as passed
+  with zero findings alongside five active governance warnings. Complete
+  each ordered record from the single post-match audit. Verify a waiver
+  targeting its own missing-owner warning, a repeated check around an
+  inapplicable native check, and an empty waiver set. The JSON comparison
+  changed only governance status and finding count for the original case.
+  The shared readiness algorithm and schema are unchanged.
+- P37. Generated help contained 76 field and 167 variant placeholders.
+  Checked the revised descriptions of all 100 arguments, 163 checks,
+  eight report formats, two backends and four dialect choices. Verified
+  round trips, the 141-entry selection fixture and the 160-check default
+  plan excluding three legacy names. Check descriptions identify inferred
+  roles and readiness proxies. A file check can run an empty input loop
+  and appear as passed. Review applicability separately. The optional
+  STRICT scalar helpers can return false for both opposite relations when
+  ordering is unavailable. Follow consumers requiring a decision, including
+  the final threshold comparisons in copper width readiness.
+
+### Evidence and limits
+
+Passed 108 selected library tests, 92 integration tests across five targets,
+two README tests, three doctests, the basic example, CLI help, all-target
+Clippy, both library documentation builds with warnings denied and
+workspace formatting. The session waiver applies to full workflow checks.
+The earlier release KiCad timing failure remains open.
+
+Inspected expanded Clap value, command and argument implementations.
+Checked field identities and types on both parse and update paths, 12 CLI
+and six scalar test expansions, both new application tests and 11 rendered
+passages. Fourteen removed comments per build were detected. Private
+and hidden Rustdoc JSON excluding derived trait members recorded 291/291
+and 292/292 CLI entries, 19/19 and 20/20 scalar entries, 9/400 and 9/427
+application entries, and 2,427/4,187 and 2,501/4,643 library-wide entries
+in ordinary and unit configurations respectively. Reviewed the local
+deserialization fixture separately. The inventory omits test functions
+and local items and counts placeholders elsewhere as attached prose.
+
+P36. Six alternating process pairs per control gave byte-identical JSON
+for equal, above-threshold, fractional and default-plan inputs. The Linux
+development executable grew from 114,739,184 to 114,869,640 bytes.
+The retained launch times and peak RSS samples cover development builds
+on a shared host. No shipped size or speed conclusion follows.
+
+Verified 37 files (90,150 bytes) on local evidence branch
+`rustdoc-hyperdrc-cli-20261215` at `c92bc0cb88c8dbcb863a85f66816c4299c059429`.
+The record digest is
+`221feaf0f879817c94d3772b196f7e37b7bb6b1f922c1ac6eba54916fef4f0e9`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42040,8 +42121,9 @@ Continue Hypercircuit with stale handles after direct edits, including
 removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
-Complete the hidden HyperDRC application and CLI reviews. Follow
-the library inventory in the archive workspace record. Review duplicate
+Continue the HyperDRC application, configuration and policy reviews. Follow
+the library inventory in the CLI record and trace file checks with no
+applicable inputs, including empty pair lists. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

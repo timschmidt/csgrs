@@ -190,9 +190,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "efbfaea0347ad2c889e657c3a76ee24eb1a890d2acfaa66d0866da70b50af3a8",
-      "review_base_revision": "dc4d57bab",
-      "reviewed_sha256": "c611a9cb3f3ed4f98a554a5ccd1cdc1da8d657d8888dc2959b71e3ba441044b1",
-      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The regular test suite registers the atlas example. Its temporary KiCad inputs use the locked tempfile development dependency."
+      "review_base_revision": "4086d617e",
+      "reviewed_sha256": "76e8431283906a6fcaf29702ecb3b60087d1b3936231ed9a0973e982fbe19d8d",
+      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The regular test suite registers the atlas example. Its temporary KiCad inputs use the locked tempfile development dependency. The locked normal dependency graph enables serde_json raw_value to retain the spelling of numeric rule thresholds. Checked top-level, assembly and stackup values through the configuration loader."
     },
     {
       "path": "crates/hyperdrc/examples/perf_atlas.rs",

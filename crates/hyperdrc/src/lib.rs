@@ -41,16 +41,11 @@
 //! have parsed geometry or board data. Use [`run`] when you want command-line
 //! compatible loading, waiver handling, reporting, and side artifact generation.
 //!
-//! # docs.rs Notes
-//!
-//! The public modules favor stable data models and check functions. The
-//! command-line parser remains exported as [`Cli`] so applications can reuse the
-//! same interface, but the CLI implementation modules are hidden from generated
-//! documentation where they are not useful as library surface.
+//! See [`cli`] for check selection, exact command-line thresholds, conversion
+//! backends and output formats. [`Cli`] can also be parsed by an embedding program.
 
 #![deny(missing_docs)]
 
-#[doc(hidden)]
 pub mod app;
 pub mod arrow_report;
 pub mod assembly_policy;
@@ -58,7 +53,6 @@ pub mod authoring_intent;
 pub mod baseline;
 pub mod capability;
 pub mod checks;
-#[doc(hidden)]
 pub mod cli;
 pub mod config;
 pub mod constraint_policy;

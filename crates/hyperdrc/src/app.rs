@@ -1,3 +1,8 @@
+//! Execute the file-based readiness plan, apply waivers and write reports.
+//!
+//! Use [`run`] when embedding the application and [`run_cli`] when the
+//! process should adopt CLI signal handling and exit behavior.
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -14,7 +19,7 @@ use crate::gerber_metadata::{
     GerberUnits, parse_gerber_metadata_report,
 };
 use crate::io::{self, SourceRecord};
-use crate::readiness::{CheckCoverage, CheckRunDisposition, ReadinessRunner};
+use crate::readiness::{CheckCoverage, CheckExecutionStatus, CheckRunDisposition, ReadinessRunner};
 use crate::report::{Diagnostic, Report, Severity, Violation, report_summary, report_to_geojson};
 use crate::{LayerMetadata, PcbRegion};
 use crate::{
@@ -65,24 +70,26 @@ struct PackageInputs {
 
 /// Result of a completed HyperDRC run.
 ///
-/// The reusable library entry point returns this value instead of terminating
-/// the process. Command-line callers should use [`run_cli`], which preserves the
-/// traditional non-zero exit status when active findings remain.
+/// Returned even when findings remain. Inspect [`Report::coverage`] as well
+/// as the active and waived findings before drawing a release conclusion.
 #[derive(Debug)]
-/// Public data model for `RunOutcome`.
 pub struct RunOutcome {
-    /// Fully rendered report model for downstream tooling.
+    /// Files, diagnostics, check coverage and findings after waiver matching.
     pub report: Report,
-    /// Wall-clock duration of the run.
+    /// Elapsed time from startup through emission of the selected report.
     pub elapsed: Duration,
 }
 
 /// Run HyperDRC using parsed command-line options and return the report model.
 ///
-/// This function may write requested side artifacts and emit the selected report
-/// format to standard output because those behaviors are part of [`Cli`]. It
-/// does not call `std::process::exit`, making it suitable for integration tests
-/// and embedding.
+/// Loads inputs and rules, schedules checks, matches waivers and completes
+/// any waiver audit. Prints progress to standard error and the selected
+/// report to standard output. Active findings are returned in [`RunOutcome`].
+/// This entry point leaves signal handling and process exit to the caller.
+///
+/// Input, conversion, validation and output errors can terminate the run.
+/// Artifact writes are sequential and earlier files can survive a later
+/// error. The standard print macros can panic on stream errors.
 pub fn run(cli: Cli) -> Result<RunOutcome> {
     let run_started = Instant::now();
     eprintln!("hyperdrc: starting run");
@@ -329,7 +336,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 cli.checks.clone()
             })
         })?;
-        let (violations, coverage) = run_checks(
+        let (violations, mut coverage) = run_checks(
             &checks,
             &config,
             &rules,
@@ -348,7 +355,24 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             let (active_violations, waived) = waiver::apply_waivers(violations, &waivers);
             let mut violations = active_violations;
             if waiver_governance_selected(&checks) {
-                violations.extend(waiver::governance_violations(&waivers));
+                // Evaluate once after matching so a waiver cannot suppress its own
+                // warnings. Repeated selections share that audit in the ordered plan.
+                let findings = waiver::governance_violations(&waivers);
+                for (check, record) in checks.iter().zip(&mut coverage.checks) {
+                    if *check == Check::WaiverGovernance {
+                        record.finding_count = findings.len();
+                        record.status = if findings.is_empty() {
+                            CheckExecutionStatus::Passed
+                        } else {
+                            CheckExecutionStatus::Failed
+                        };
+                    }
+                }
+                eprintln!(
+                    "hyperdrc: finished check waiver-governance ({} finding(s))",
+                    findings.len()
+                );
+                violations.extend(findings);
             }
             Ok((violations, waived))
         })?;
@@ -634,10 +658,10 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
 
 /// Run HyperDRC as a command-line program.
 ///
-/// This wrapper is intentionally thin: it delegates all work to [`run`] and then
-/// converts active findings into the process exit status expected by CI unless
-/// the caller explicitly requested report-only behavior with
-/// [`Cli::allow_findings`].
+/// Install process-wide Unix termination handlers, then call [`run`].
+/// Return installation or run errors to the caller. After a completed
+/// report, exit the process with status 1 if active findings remain and
+/// [`Cli::allow_findings`] is false. Otherwise return successfully.
 pub fn run_cli(cli: Cli) -> Result<()> {
     crate::process_lifecycle::install_cli_termination_handler()
         .context("failed to install CLI termination handler")?;
@@ -649,6 +673,7 @@ pub fn run_cli(cli: Cli) -> Result<()> {
     Ok(())
 }
 
+/// Only active findings affect this post-report CLI exit decision.
 fn should_fail_on_findings(allow_findings: bool, violation_count: usize) -> bool {
     !allow_findings && violation_count > 0
 }
@@ -690,6 +715,8 @@ fn progress_check_item(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Dispatch the ordered file plan, recording geometry uncertainty and native-only omissions.
+/// The caller must finalize waiver governance after matching the returned findings.
 fn run_checks(
     selected_checks: &[Check],
     config: &config::RuleConfig,
@@ -2747,13 +2774,8 @@ fn run_checks(
                     // retained native authoring carriers. Coverage below
                     // records these checks as explicitly not applicable.
                 }
-                Check::WaiverGovernance => {
-                    // Waiver metadata must be audited after normal findings are
-                    // waived, otherwise a waiver file could suppress warnings
-                    // about itself. The selectable check is recorded here for
-                    // progress output; findings are appended in `run`.
-                    log::trace!("waiver-governance readiness deferred until after waiver matching");
-                }
+                // Reserve a coverage record. `run` completes it after waiver matching.
+                Check::WaiverGovernance => {}
             }
             Ok(())
         })();
@@ -2761,6 +2783,9 @@ fn run_checks(
         let elapsed = check_started.elapsed();
         let added_count = violations.len().saturating_sub(before_count);
         match check_result {
+            Ok(()) if check == Check::WaiverGovernance => {
+                eprintln!("hyperdrc: deferring check {check_name} until after waiver matching");
+            }
             Ok(()) => {
                 eprintln!(
                     "hyperdrc: finished check {check_name} ({added_count} finding(s), {:.3}s)",
@@ -2798,6 +2823,7 @@ fn run_checks(
     Ok((violations, coverage))
 }
 
+/// A repeated governance request still audits the waiver set just once.
 fn waiver_governance_selected(checks: &[Check]) -> bool {
     checks.contains(&Check::WaiverGovernance)
 }
@@ -8464,6 +8490,93 @@ pub(crate) mod tests {
         }
     }
 
+    /// A unit-wide pad fails a just-larger JSON minimum and passes an exact CLI override.
+    #[test]
+    fn json_rule_preserves_pad_width_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = dir.path().join("pad.kicad_pcb");
+        let config = dir.path().join("rules.json");
+        fs::write(
+            &board,
+            r#"(kicad_pcb (net 1 signal) (footprint "Fixture" (layer "F.Cu") (at 0 0)
+                (pad "1" smd rect (at 0 0) (size 1 2) (layers "F.Cu") (net 1 signal))))"#,
+        )
+        .unwrap();
+        fs::write(&config, r#"{"min_width":1.00000000000000001}"#).unwrap();
+        let mut cli = Cli::parse_from([
+            "hyperdrc",
+            "--kicad-pcb",
+            board.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+            "--check",
+            "copper-width-readiness",
+        ]);
+        let report = run(cli.clone()).unwrap().report;
+        assert_eq!(report.violations.len(), 1);
+        assert_eq!(report.violations[0].check, "copper-width-readiness");
+        assert_eq!(
+            report.coverage.checks[0].status,
+            crate::CheckExecutionStatus::Failed
+        );
+
+        cli.min_width = Some("1".parse().unwrap());
+        let report = run(cli).unwrap().report;
+        assert!(report.violations.is_empty());
+        assert_eq!(
+            report.coverage.checks[0].status,
+            crate::CheckExecutionStatus::Passed
+        );
+    }
+
+    /// Match before auditing, retain self-targeted warnings once and account for each request.
+    #[test]
+    fn waiver_governance_coverage_tracks_deferred_findings() {
+        use crate::CheckExecutionStatus::{Failed, NotApplicable, Passed};
+
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        fs::write(&notes, "Review").unwrap();
+        let waiver = dir.path().join("waivers.json");
+        let cli = Cli::parse_from([
+            "hyperdrc",
+            "--readme",
+            notes.to_str().unwrap(),
+            "--waiver",
+            waiver.to_str().unwrap(),
+            "-c",
+            "waiver-governance",
+            "-c",
+            "authored-keepout-readiness",
+            "-c",
+            "waiver-governance",
+        ]);
+        for (entries, expected, count) in [
+            (r#"[{"check":"waiver-governance-owner"}]"#, Failed, 5),
+            ("[]", Passed, 0),
+        ] {
+            fs::write(&waiver, format!(r#"{{"waivers":{entries}}}"#)).unwrap();
+            let report = run(cli.clone()).unwrap().report;
+            assert_eq!(report.waived_count, 0);
+            assert_eq!(report.violation_count, count);
+            assert_eq!(report.violations.len(), count);
+            assert_eq!(
+                report
+                    .coverage
+                    .checks
+                    .iter()
+                    .map(|record| (record.check.as_str(), record.status, record.finding_count))
+                    .collect::<Vec<_>>(),
+                [
+                    ("waiver-governance", expected, count),
+                    ("authored-keepout-readiness", NotApplicable, 0),
+                    ("waiver-governance", expected, count),
+                ]
+            );
+        }
+    }
+
+    /// Require an explicit plan entry to trigger the post-match audit.
     #[test]
     fn waiver_governance_selection_tracks_explicit_check() {
         assert!(waiver_governance_selected(&[Check::WaiverGovernance]));
