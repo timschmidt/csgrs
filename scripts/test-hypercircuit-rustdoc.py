@@ -21,12 +21,21 @@ def check(inventory, root):
         raise ValueError("expected a Hypercircuit inventory")
     source = Path(crate["span"]["filename"])
     files = {str(source.with_name(name)) for name in (
-        "lib.rs", "erc.rs", "identity.rs", "intent.rs", "package.rs", "sexp.rs", "schematic_auto.rs",
+        "lib.rs", "erc.rs", "identity.rs", "intent.rs", "package.rs", "sexp.rs", "schematic.rs", "schematic_auto.rs",
     )}
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
     required.update({
+        "SchematicBlockPlacement", "SchematicBlockSize", "SchematicBookSvgReport", "SchematicCanvasSettings",
+        "SchematicConnectionStyle", "SchematicEndpoint", "SchematicGraphic", "SchematicGraphicFill",
+        "SchematicLabel", "SchematicLayout", "SchematicPaperOrientation", "SchematicPinPlacement",
+        "SchematicPinSide", "SchematicPoint", "SchematicPortPlacement", "SchematicPresentation",
+        "SchematicPresentationIssue", "SchematicSheet", "SchematicSheetLink", "SchematicSheetPort",
+        "SchematicSheetSvgReport", "SchematicSvgError", "SchematicSvgOptions", "SchematicSvgProjection",
+        "SchematicSvgReport", "SchematicSymbol", "SchematicSymbolDefinition", "SchematicSymbolUnit",
+        "SchematicValidationIssue", "SchematicValidationReport", "SchematicWire", "SchematicWireMetadata",
+        "SchematicWireStyle",
         "SchematicAutoLayoutPolicy", "SchematicAutoLayoutError",
         "SchematicAutoLayoutReport", "SchematicAutoPlacementEvidence",
     })

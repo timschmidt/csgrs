@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit schematic validation and SVG review (2026-12-15)
+
+A drawing can show an unwired optional pin. To draw a wire to it, bind
+the instance pin to that wire's net first. For `UnboundWirePin`, check
+the wire, symbol and logical pin in the diagnostic. Update the circuit
+or remove the incorrect wire before reloading a native drawing. The
+document schema is unchanged.
+
+Handle `UndecidedSymbolGeometry` and `UndecidedDimension` separately
+from invalid input. Both preserve the requested refinement and stage.
+A missing graphic index identifies a body dimension.
+
+Regenerate review images from the native source. SVG now writes fixed
+decimal tokens rounded directly from the source and selects one arc
+through the specified interior point. Expect different bytes, bounds
+and arc radius receipts. Use the source for geometric decisions.
+In exhaustive matches on `SchematicSvgError`, handle these additions.
+
+- `Projection` retains the Hyperreal error. Inspect its source before
+  changing precision. Fractional precision must be 1 through 1,000,000.
+- `UndecidedArc` identifies a strict decision required for the sweep.
+- `DegenerateProjection` reports a lost dimension, collapsed viewport
+  or unrepresentable arc orientation. Finer precision can help with
+  rounding loss. Bounds and label offsets still require binary64.
+
 ## Hypercircuit layout module mounting (2026-12-15)
 
 Recompose boards from the circuit library and `LayoutAssembly` before

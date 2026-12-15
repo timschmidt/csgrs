@@ -41376,6 +41376,85 @@ Verified 40 files (208,192 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `d0dd28ed027022afffe7322c7f610df6ed1bcef6fef3dbac54c8e23d664c4573`.
 
+## Hypercircuit schematic validation and SVG projection (2026-12-15)
+
+Reviewed `crates/hypercircuit/src/schematic.rs` and
+`crates/hypercircuit/tests/schematic.rs` throughout against
+`76de0d20c` and the retained edits. Traced the affected comparisons
+in `src/predicate.rs`, source lookup in `src/authoring.rs` and the
+validation boundaries in `src/kicad_schematic.rs`, `src/interchange.rs`,
+`src/package.rs` and `src/lceda.rs`. Those consumers have narrower
+review scope here. The owner is the drawing layer. P6, P19, P29, P30
+and P35–P37 apply to logical pin bindings, strict drawing predicates
+and the finite display of exact points, dimensions and circular arcs.
+
+The original 15 schematic and KiCad tests passed. Six added cases
+failed on the same revision. A wire could name an unbound optional
+pin, an excessive precision request panicked and two finite extrema
+produced an infinite viewBox width. The renderer recorded
+`9007199254740994.00` for `9007199254740993.125` at two places and
+formatted the SVG separately. It always split an arc into two minor
+commands and accepted an interior point lost at the requested precision.
+A separate sine-addition identity reproduced the conflation of an
+undecided predicate with invalid spacing.
+
+The circuit remains authoritative for a pin's net. Leaving the optional
+pin unwired remains valid. Check both coordinate orders for segment
+separation so one decided difference suffices. Preserve the strict
+refinement need and stage for unresolved dimensions and geometry.
+The regression suite checks rejection through SVG, KiCad and native
+document admission, positive stroke collapse and finer-precision retry.
+
+Read the SVG token from the page's own receipt. Hyperreal performs
+fixed decimal rounding with ties to even and a −4096 refinement floor.
+For a three-point arc, the angle at the interior point subtends the
+complementary arc. An acute angle selects a major traversal and a
+right angle a semicircle. The source cross product selects direction
+in the Y-down frame. One endpoint command uses the radius computed
+from the chord product and triangle area. Tests include a split where
+the first part alone exceeds half a turn. Reject lost orientation
+in the display frame. Bounds and decorative offsets still use binary64.
+The SVG supplies no topology or glyph enclosure guarantee. The nominal
+body rectangle contributes to bounds even when the unit has no graphics.
+Review separate KiCad projection and coordinate conventions independently.
+
+Passed 77 focused tests without default features and 301 with all
+features. Both configurations passed the selected Clippy targets with
+warnings denied, private library docs with warnings denied and one
+doctest each. Ran the hierarchical schematic example, Cargo format check,
+and the KiCad integration tests with `kicad-cli` 9.0.2 installed.
+The no-default build exposed the now layout-only inequality helper.
+Checked its callers and gated it with that feature before rerunning.
+Development checks also caught an inverted test of the inscribed angle
+during implementation and confirmed Hyperreal reports `Exhausted`
+for the oversized precision request.
+
+Both private inventories cover all 416 schematic items, four schematic
+and six KiCad schematic test declarations. The expansion checks found
+prose on 13 and 10 tests respectively. Checked the rendered layout,
+diagnostics, membership, arc and projector documentation. The paired
+check rejected seven single-item omissions. It passed 314 and 773
+documented root exports. The no-default library has 3,441/3,591
+authored items documented and the all-feature library has 9,795/10,361.
+The remaining 566 all-feature gaps are in authoring (248), KiCad
+schematic (150), materialization (117) and fabrication (51).
+
+Four valid native drawings serialized identically across revisions
+and rendered after decoding. Independently parsed five SVG pages and
+checked the wire vertices, decimal token, arc command and boundary IDs.
+All-feature dispatch counts for flat, large decimal, major arc and
+linked pages changed from 154 / 155 / 186 / 166 to 154 / 155 / 273 / 166.
+The arc now requires source arithmetic. Streaming point lists from the
+receipts preserved those counts. See the [tradeoff ledger](feature-tradeoffs.md)
+for allocation and development size measurements. These probes do not
+establish a performance envelope. Full CI was waived for this session.
+The unrelated release HyperDRC timing failure remains open.
+
+Verified 35 files (134,530 bytes) on local evidence branch
+`rustdoc-drawing-20261215` at `681c2c0c6b174e6c206339518460c88582b0f3d8`.
+The digest in `docs/evidence-archive.tsv` is
+`8348937acb0dff85d9ed2ef802693dc5177756814de48c4b17c3b71a96191a45`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

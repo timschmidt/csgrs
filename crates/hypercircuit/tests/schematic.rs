@@ -315,3 +315,247 @@ fn rotated_text_composes_all_signed_turns() {
         assert!(svg.contains(&format!("transform=\"rotate({angle} ")));
     }
 }
+
+/// An optional pin can be drawn unconnected. Attaching a wire requires
+/// a circuit binding even when the model does not require the pin.
+#[test]
+fn drawn_wire_requires_a_bound_pin() {
+    let (mut circuit, mut layout, _) = fixture();
+    circuit.device_models[0].pins[0].optional = true;
+    circuit.instances[0].pins.clear();
+    assert!(circuit.validate().is_valid());
+    assert_eq!(
+        layout.validate(&circuit).issues,
+        [SchematicValidationIssue::UnboundWirePin {
+            wire: layout.wires[0].id.clone(),
+            symbol: layout.symbols[0].id.clone(),
+            pin: PinRef::new("1").unwrap()
+        }]
+    );
+    #[cfg(feature = "interchange")]
+    assert!(hypercircuit::SemanticDocument::new(circuit.clone(), Some(layout.clone())).is_err());
+    assert_eq!(
+        layout.to_svg(&circuit, Default::default()),
+        Err(hypercircuit::SchematicSvgError::InvalidLayout)
+    );
+    assert!(matches!(
+        layout.export_kicad_schematic(&circuit, Default::default()),
+        Err(hypercircuit::KiCadSchematicExportError::InvalidDesign)
+    ));
+    layout.wires.clear();
+    assert!(layout.validate(&circuit).is_valid());
+}
+
+/// Decimal ties round once on the exact input. Retain digits beyond
+/// binary64 precision in the text coordinate and its matching receipt.
+#[test]
+fn svg_uses_the_audited_decimal_tokens() {
+    let (circuit, mut layout, _) = fixture();
+    layout.labels[0].position = SchematicPoint::new(
+        "9007199254740993.125".parse().unwrap(),
+        "-1.015".parse().unwrap(),
+    );
+    let report = layout
+        .to_svg(
+            &circuit,
+            SchematicSvgOptions {
+                decimal_places: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (axis, expected) in [("x", "9007199254740993.12"), ("y", "-1.02")] {
+        let field = format!("label.signal-label.{axis}");
+        assert_eq!(
+            report
+                .projections
+                .iter()
+                .find(|p| p.field == field)
+                .unwrap()
+                .emitted,
+            expected
+        );
+    }
+    assert!(
+        report
+            .svg
+            .contains(r#"<text x="9007199254740993.12" y="-1.02""#)
+    );
+}
+
+/// On the radius-five circle, the point at the left selects the long
+/// path between the right and bottom extrema in the Y-down frame.
+#[test]
+fn svg_keeps_the_major_arc_through_the_selected_point() {
+    let (circuit, mut layout, _) = fixture();
+    for (start, mid, end, flags) in [
+        (point(5, 0), point(-5, 0), point(0, 5), "1 0"),
+        (point(5, 0), point(-3, 4), point(0, 5), "1 0"),
+        (point(0, 5), point(-5, 0), point(5, 0), "1 1"),
+        (point(5, 0), point(3, 4), point(0, 5), "0 1"),
+        (point(5, 0), point(0, -5), point(-5, 0), "0 0"),
+    ] {
+        layout.symbol_definitions[0].units[0].graphics = vec![SchematicGraphic::Arc {
+            start,
+            mid,
+            end,
+            stroke_width: Real::one(),
+        }];
+        let report = layout.to_svg(&circuit, Default::default()).unwrap();
+        assert_eq!(report.svg.matches(" A ").count(), 1);
+        assert!(
+            report
+                .svg
+                .contains(&format!(" A 5.000000 5.000000 0 {flags} "))
+        );
+    }
+}
+
+/// An exact noncollinear triple can collapse to one chord at the
+/// requested precision. Never publish a path containing an invalid radius.
+#[test]
+fn svg_refuses_an_arc_flattened_by_decimal_projection() {
+    let (circuit, mut layout, _) = fixture();
+    layout.symbol_definitions[0].units[0].graphics = vec![SchematicGraphic::Arc {
+        start: point(-1, 0),
+        mid: SchematicPoint::new(Real::zero(), "0.0000001".parse().unwrap()),
+        end: point(1, 0),
+        stroke_width: Real::one(),
+    }];
+    assert!(layout.validate(&circuit).is_valid());
+    assert_eq!(
+        layout.to_svg(&circuit, Default::default()),
+        Err(hypercircuit::SchematicSvgError::DegenerateProjection(
+            "symbol.U1:A.graphics[0]".into()
+        ))
+    );
+    assert!(
+        layout
+            .to_svg(
+                &circuit,
+                SchematicSvgOptions {
+                    decimal_places: 7,
+                    ..Default::default()
+                }
+            )
+            .is_ok()
+    );
+}
+
+/// Oversized precision must fail before entering the formatter.
+#[test]
+fn svg_checks_precision_before_formatting() {
+    let (circuit, layout, _) = fixture();
+    let error = layout
+        .to_svg(
+            &circuit,
+            SchematicSvgOptions {
+                decimal_places: usize::MAX,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        hypercircuit::SchematicSvgError::Projection {
+            source: hyperreal::Problem::Exhausted,
+            ..
+        }
+    ));
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<hyperreal::Problem>()
+    );
+}
+
+/// Finite source coordinates can span more than the display frame supports.
+#[test]
+fn svg_checks_derived_view_box() {
+    let (circuit, mut layout, _) = fixture();
+    layout.labels[0].position.x = "1e308".parse().unwrap();
+    layout.wires[0].waypoints[0].x = "-1e308".parse().unwrap();
+    assert_eq!(
+        layout.to_svg(&circuit, Default::default()),
+        Err(hypercircuit::SchematicSvgError::NonFinite("viewBox".into()))
+    );
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Distinguish a refused comparison from a proved nonpositive dimension
+/// or a proved pair of coincident points.
+#[test]
+fn schematic_keeps_strict_refusals_separate_from_invalid_geometry() {
+    use hypercircuit::{SchematicPresentation, SchematicPresentationIssue};
+    let (circuit, mut layout, _) = fixture();
+    let mut presentation = SchematicPresentation::default();
+    presentation.canvas.grid_spacing = Some(symbolic::symbolic_zero());
+    let issues = presentation.validate(&circuit, Some(&layout));
+    assert!(!issues.contains(&SchematicPresentationIssue::InvalidGridSpacing));
+    assert!(
+        matches!(issues.as_slice(),[SchematicPresentationIssue::UndecidedDimension{field,..}] if field=="canvas.grid_spacing")
+    );
+    let unit = &mut layout.symbol_definitions[0].units[0];
+    unit.body_height = symbolic::symbolic_zero();
+    unit.graphics = vec![SchematicGraphic::Line {
+        from: point(0, 0),
+        to: SchematicPoint::new(symbolic::symbolic_zero(), Real::zero()),
+        stroke_width: Real::one(),
+    }];
+    let issues = layout.validate(&circuit).issues;
+    assert!(!issues.iter().any(|issue| matches!(
+        issue,
+        SchematicValidationIssue::InvalidSymbolGraphic { .. }
+            | SchematicValidationIssue::InvalidSymbolUnitBody { .. }
+    )));
+    assert!(matches!(
+        issues.as_slice(),
+        [
+            SchematicValidationIssue::UndecidedSymbolGeometry { graphic: None, .. },
+            SchematicValidationIssue::UndecidedSymbolGeometry {
+                graphic: Some(0),
+                ..
+            }
+        ]
+    ));
+    let unit = &mut layout.symbol_definitions[0].units[0];
+    unit.body_height = Real::one();
+    if let SchematicGraphic::Line { to, .. } = &mut unit.graphics[0] {
+        to.y = Real::one();
+    }
+    assert!(layout.validate(&circuit).is_valid());
+}
+
+/// Reject a positive stroke lost to rounding. Retrying at finer precision
+/// must preserve the width and the original drawing.
+#[test]
+fn svg_refuses_a_zero_width_projection() {
+    let (circuit, mut layout, _) = fixture();
+    layout.symbol_definitions[0].units[0].graphics = vec![SchematicGraphic::Circle {
+        center: point(0, 0),
+        radius: Real::one(),
+        stroke_width: "0.0000001".parse().unwrap(),
+        fill: SchematicGraphicFill::None,
+    }];
+    assert_eq!(
+        layout.to_svg(&circuit, Default::default()),
+        Err(hypercircuit::SchematicSvgError::DegenerateProjection(
+            "symbol.U1:A.graphics[0].stroke_width".into()
+        ))
+    );
+    assert!(
+        layout
+            .to_svg(
+                &circuit,
+                SchematicSvgOptions {
+                    decimal_places: 7,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .svg
+            .contains(r#"stroke-width="0.0000001""#)
+    );
+}

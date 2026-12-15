@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Require logical pin bindings for schematic wires. Regenerate SVG
+  previews for corrected decimal coordinates and arc sweeps. Handle
+  the new predicate and projection errors in the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Recompose rear-mounted layout modules to carry local copper, masks and
   rules onto the correct physical layers. Check hatch orientation and
   handle the new span, direction and route construction errors in the

@@ -12,7 +12,6 @@ pub(crate) fn check_solver_work() -> crate::CircuitResult<()> {
 }
 
 /// The refinement and stage attached to an undecided strict scalar comparison.
-#[cfg(feature = "layout")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct UndecidedOrder {
     /// Capability or refinement requested by Hyperlimit.
@@ -21,8 +20,7 @@ pub(crate) struct UndecidedOrder {
     pub(crate) stage: hyperlimit::Escalation,
 }
 
-/// Compare without discarding a refusal needed by an owning layout diagnostic.
-#[cfg(feature = "layout")]
+/// Compare without discarding a refusal needed by an owning drawing or layout diagnostic.
 pub(crate) fn required_order(left: &Real, right: &Real) -> Result<Ordering, UndecidedOrder> {
     match compare_reals(left, right, crate::PREDICATE_POLICY) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -72,6 +70,7 @@ pub(crate) trait RealPredicateExt {
     }
 
     /// Decide numeric inequality, preserving an undecided comparison as `None`.
+    #[cfg(feature = "layout")]
     fn predicate_ne(&self, other: &Self) -> Option<bool> {
         self.predicate_cmp(other)
             .map(|value| value != Ordering::Equal)

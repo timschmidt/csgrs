@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit schematic SVG (15 December 2026)
+
+Keep one fixed decimal token per receipt and stream vertex lists into
+the SVG. This avoids allocating a second copy for each coordinate.
+Choose arc flags and radius from the source triple before projecting
+the result. The arc case now includes additional arithmetic and a
+radius receipt. Review token storage and viewport costs again with
+large multipart drawings at the next coordinated release.
+
+Two fresh development processes per build rendered each drawing again
+after a warm-up. Counts include reallocations and comparison against
+that build's warm-up output. Each row gives requests and requested bytes.
+The drawing fixtures share one driver, one receiver and one wire before
+splitting the hierarchy. The old renderer lost precision and could
+select the wrong arc. These measurements compare implementation costs
+across a correctness change.
+
+| Drawing | `76de0d20c` | Retained |
+| --- | ---: | ---: |
+| Flat | 477 / 26,137 | 437 / 27,864 |
+| Large decimal coordinate | 485 / 26,283 | 445 / 28,000 |
+| Major arc | 441 / 25,187 | 443 / 28,496 |
+| Two linked sheets | 804 / 57,875 | 757 / 57,959 |
+
+On x86_64 Linux without default features the development rlib grew
+from 43,188,288 to 43,296,368 bytes, summed object text from 5,127,868
+to 5,137,510 and linked probe text from 4,813,841 to 4,926,838. The
+[audit](rustdoc-audit.md) records the all-feature dispatch comparison.
+These probes leave elapsed time, peak storage and shipped sizes unmeasured.
+
 ### Hypercircuit module mounting (15 December 2026)
 
 Use opposite stack positions for reflected layers and classify the

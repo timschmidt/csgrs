@@ -1,12 +1,12 @@
 //! Circuit-owned schematic placement, connectivity validation, and SVG review output.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{UndecidedOrder, required_order};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Write};
 
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{
     Circuit, CircuitInstanceId, DeviceModelId, NetId, PinRef, PortId, SchematicLabelId,
@@ -14,7 +14,7 @@ use crate::{
     SchematicSymbolId, SchematicWireId, SubcircuitInstanceId,
 };
 
-/// Exact point in schematic drawing coordinates.
+/// Exact drawing position or local offset. Positive Y points down the page.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchematicPoint {
@@ -70,6 +70,8 @@ pub enum SchematicGraphicFill {
 }
 
 /// Exact symbol-local graphic retained by a reusable schematic unit.
+/// Validation requires positive strokes, radii and type sizes. Placement
+/// applies clockwise quarter turns about the unit origin before translation.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum SchematicGraphic {
@@ -104,11 +106,11 @@ pub enum SchematicGraphic {
         /// Interior fill.
         fill: SchematicGraphicFill,
     },
-    /// Circular arc defined by exact start, midpoint, and end points.
+    /// Circular arc through three distinct noncollinear points in traversal order.
     Arc {
         /// Arc start.
         start: SchematicPoint,
-        /// Point on the arc between start and end.
+        /// Interior point selecting the sweep. It need not bisect the arc.
         mid: SchematicPoint,
         /// Arc end.
         end: SchematicPoint,
@@ -123,7 +125,7 @@ pub enum SchematicGraphic {
         closed: bool,
         /// Exact stroke width.
         stroke_width: Real,
-        /// Interior fill when closed.
+        /// Interior paint. An open SVG path also encloses a fill area by implicit closure.
         fill: SchematicGraphicFill,
     },
     /// Retained symbol-local annotation.
@@ -209,11 +211,20 @@ pub enum SchematicEndpoint {
         pin: PinRef,
     },
     /// Circuit-boundary port.
-    Port(PortId),
+    Port(
+        /// Placed circuit port whose binding determines the wire net.
+        PortId,
+    ),
     /// Boundary port on one explicit schematic sheet.
-    SheetPort(SchematicSheetPortId),
+    SheetPort(
+        /// Boundary identity on the same page as the wire.
+        SchematicSheetPortId,
+    ),
     /// Free junction on the declared wire net.
-    Junction(SchematicPoint),
+    Junction(
+        /// Authored page coordinate. Coincidence alone creates no binding.
+        SchematicPoint,
+    ),
 }
 
 /// One net-aware schematic wire with optional authored bend points.
@@ -447,45 +458,84 @@ pub struct SchematicPresentation {
 /// Invalid schematic presentation metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SchematicPresentationIssue {
-    /// Grid spacing was nonpositive or indeterminate.
+    /// A strict sign test could not establish the dimension's validity.
+    UndecidedDimension {
+        /// Canvas, wire or block path identifying the requested size.
+        field: String,
+        /// Refinement requested by the sign test.
+        needed: hyperlimit::RefinementNeed,
+        /// Last escalation reached before refusal.
+        stage: hyperlimit::Escalation,
+    },
+    /// Grid spacing was proved nonpositive.
     InvalidGridSpacing,
     /// Paper size was present but blank.
     InvalidPaperSize,
     /// Two metadata records target one wire.
-    DuplicateWireMetadata(SchematicWireId),
+    DuplicateWireMetadata(
+        /// Wire targeted by a subsequent metadata record.
+        SchematicWireId,
+    ),
     /// Metadata targets no retained schematic wire.
-    UnknownWire(SchematicWireId),
+    UnknownWire(
+        /// Wire missing from the supplied layout, including when absent.
+        SchematicWireId,
+    ),
     /// A displayed wire name was present but blank.
-    InvalidWireName(SchematicWireId),
+    InvalidWireName(
+        /// Wire whose optional name contains only whitespace or is empty.
+        SchematicWireId,
+    ),
     /// A wire color was present but blank.
-    InvalidWireColor(SchematicWireId),
-    /// A wire width was nonpositive or indeterminate.
-    InvalidWireWidth(SchematicWireId),
+    InvalidWireColor(
+        /// Wire whose optional color has no nonblank characters.
+        SchematicWireId,
+    ),
+    /// A wire width was proved nonpositive.
+    InvalidWireWidth(
+        /// Wire with a zero or negative requested stroke.
+        SchematicWireId,
+    ),
     /// Two block placements target one subcircuit instance.
-    DuplicateBlockPlacement(SubcircuitInstanceId),
+    DuplicateBlockPlacement(
+        /// Subcircuit instance placed again on the canvas.
+        SubcircuitInstanceId,
+    ),
     /// A block placement targets no retained subcircuit instance.
-    UnknownBlock(SubcircuitInstanceId),
-    /// A block's optional size was nonpositive or indeterminate.
-    InvalidBlockSize(SubcircuitInstanceId),
+    UnknownBlock(
+        /// Instance missing from the supplied circuit.
+        SubcircuitInstanceId,
+    ),
+    /// A block's optional size was proved nonpositive.
+    InvalidBlockSize(
+        /// Instance with a nonpositive width or height.
+        SubcircuitInstanceId,
+    ),
     /// A block's optional icon, color, or symbol handle was blank.
-    InvalidBlockMetadata(SubcircuitInstanceId),
+    InvalidBlockMetadata(
+        /// Instance whose optional presentation string failed validation.
+        SubcircuitInstanceId,
+    ),
 }
 
 impl SchematicPresentation {
-    /// Validates presentation records against an optional logical schematic.
+    /// Check optional presentation settings without modifying connectivity.
+    /// With no layout, every wire reference is unknown. Blocks always resolve
+    /// against the circuit. Report the first failed extent per block and
+    /// distinguish refused sign decisions from proved nonpositive sizes.
     pub fn validate(
         &self,
         circuit: &Circuit,
         schematic: Option<&SchematicLayout>,
     ) -> Vec<SchematicPresentationIssue> {
         let mut issues = Vec::new();
-        if self
-            .canvas
-            .grid_spacing
-            .as_ref()
-            .is_some_and(|spacing| spacing.predicate_sign() != Some(RealSign::Positive))
-        {
-            issues.push(SchematicPresentationIssue::InvalidGridSpacing);
+        if let Some(spacing) = &self.canvas.grid_spacing {
+            validate_dimension(
+                spacing,
+                || "canvas.grid_spacing".into(),
+                || SchematicPresentationIssue::InvalidGridSpacing,
+                &mut issues,
+            );
         }
         if self
             .canvas
@@ -529,14 +579,13 @@ impl SchematicPresentation {
                     metadata.wire.clone(),
                 ));
             }
-            if metadata
-                .width
-                .as_ref()
-                .is_some_and(|width| width.predicate_sign() != Some(RealSign::Positive))
-            {
-                issues.push(SchematicPresentationIssue::InvalidWireWidth(
-                    metadata.wire.clone(),
-                ));
+            if let Some(width) = &metadata.width {
+                validate_dimension(
+                    width,
+                    || format!("wire.{}.width", metadata.wire.as_str()),
+                    || SchematicPresentationIssue::InvalidWireWidth(metadata.wire.clone()),
+                    &mut issues,
+                );
             }
         }
         let known_blocks = circuit
@@ -556,13 +605,17 @@ impl SchematicPresentation {
                     block.instance.clone(),
                 ));
             }
-            if block.size.as_ref().is_some_and(|size| {
-                size.width.predicate_sign() != Some(RealSign::Positive)
-                    || size.height.predicate_sign() != Some(RealSign::Positive)
-            }) {
-                issues.push(SchematicPresentationIssue::InvalidBlockSize(
-                    block.instance.clone(),
-                ));
+            if let Some(size) = &block.size {
+                for (name, extent) in [("width", &size.width), ("height", &size.height)] {
+                    if !validate_dimension(
+                        extent,
+                        || format!("block.{}.{name}", block.instance.as_str()),
+                        || SchematicPresentationIssue::InvalidBlockSize(block.instance.clone()),
+                        &mut issues,
+                    ) {
+                        break;
+                    }
+                }
             }
             if [&block.icon, &block.color, &block.symbol]
                 .into_iter()
@@ -578,154 +631,328 @@ impl SchematicPresentation {
     }
 }
 
-/// Structural or electrical inconsistency in a schematic view.
+/// Record one invalid or unresolved presentation extent. Return true
+/// only on proof of positivity so a block stops at its first failed axis.
+fn validate_dimension(
+    value: &Real,
+    field: impl FnOnce() -> String,
+    invalid: impl FnOnce() -> SchematicPresentationIssue,
+    issues: &mut Vec<SchematicPresentationIssue>,
+) -> bool {
+    match positive(value) {
+        Ok(true) => return true,
+        Ok(false) => issues.push(invalid()),
+        Err(UndecidedOrder { needed, stage }) => {
+            issues.push(SchematicPresentationIssue::UndecidedDimension {
+                field: field(),
+                needed,
+                stage,
+            })
+        }
+    }
+    false
+}
+
+/// Structural or electrical inconsistency or unresolved drawing predicate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SchematicValidationIssue {
     /// Two sheets share one stable identity.
-    DuplicateSheet(SchematicSheetId),
+    DuplicateSheet(
+        /// Reused page ID, even if titles differ.
+        SchematicSheetId,
+    ),
     /// A sheet has no usable display title.
-    InvalidSheetTitle(SchematicSheetId),
+    InvalidSheetTitle(
+        /// Page with an empty or whitespace-only title.
+        SchematicSheetId,
+    ),
     /// Explicit hierarchy must contain exactly one root page.
-    InvalidRootSheetCount(usize),
+    InvalidRootSheetCount(
+        /// Number of parentless pages in the nonempty sheet list.
+        usize,
+    ),
     /// A sheet references an absent direct parent.
     UnknownSheetParent {
+        /// Page containing the unresolved reference.
         sheet: SchematicSheetId,
+        /// Parent key missing from the book.
         parent: SchematicSheetId,
     },
     /// Sheet parent links contain a cycle.
-    SheetHierarchyCycle(SchematicSheetId),
+    SheetHierarchyCycle(
+        /// Starting page whose parent walk revisited a page.
+        SchematicSheetId,
+    ),
     /// A sheet lists an absent symbol drawing.
     UnknownSheetSymbol {
+        /// Page containing the unresolved reference.
         sheet: SchematicSheetId,
+        /// Symbol key missing from the placement list.
         symbol: SchematicSymbolId,
     },
     /// A sheet lists an absent circuit-port placement.
     UnknownSheetPortPlacement {
+        /// Page containing the unresolved reference.
         sheet: SchematicSheetId,
+        /// Circuit port with no matching placement.
         port: PortId,
     },
     /// A sheet lists an absent wire drawing.
     UnknownSheetWire {
+        /// Page containing the unresolved reference.
         sheet: SchematicSheetId,
+        /// Wire key missing from the drawing.
         wire: SchematicWireId,
     },
     /// A sheet lists an absent label drawing.
     UnknownSheetLabel {
+        /// Page containing the unresolved reference.
         sheet: SchematicSheetId,
+        /// Label key missing from the drawing.
         label: SchematicLabelId,
     },
-    /// One drawing item is assigned to more than one sheet.
-    DuplicateSheetContent(String),
+    /// A drawing item occurs more than once in sheet membership lists.
+    DuplicateSheetContent(
+        /// Repeated `kind:id` entry, even within a single page.
+        String,
+    ),
     /// An explicit book leaves one drawing item outside every sheet.
-    UnassignedSheetContent(String),
+    UnassignedSheetContent(
+        /// Unlisted `kind:id` from the layout's drawing collections.
+        String,
+    ),
     /// Two sheet boundary ports share one identity.
-    DuplicateSheetPort(SchematicSheetPortId),
+    DuplicateSheetPort(
+        /// Repeated boundary ID across the entire book.
+        SchematicSheetPortId,
+    ),
     /// A sheet boundary port references an absent page.
-    UnknownSheetPortSheet(SchematicSheetPortId),
+    UnknownSheetPortSheet(
+        /// Boundary whose owning sheet is missing.
+        SchematicSheetPortId,
+    ),
     /// A sheet boundary port references an absent circuit net.
     UnknownSheetPortNet {
+        /// Boundary carrying the unresolved net reference.
         port: SchematicSheetPortId,
+        /// Net claimed by the drawing.
         net: NetId,
     },
     /// A sheet boundary port has an empty display name.
-    InvalidSheetPortName(SchematicSheetPortId),
+    InvalidSheetPortName(
+        /// Boundary with an empty or whitespace-only caption.
+        SchematicSheetPortId,
+    ),
     /// Two sheet links share one identity.
-    DuplicateSheetLink(SchematicSheetLinkId),
+    DuplicateSheetLink(
+        /// Reused parent-to-child link identity.
+        SchematicSheetLinkId,
+    ),
     /// A sheet link references an absent boundary port.
-    UnknownSheetLinkPort(SchematicSheetLinkId),
+    UnknownSheetLinkPort(
+        /// Link that could not resolve both ends.
+        SchematicSheetLinkId,
+    ),
     /// A sheet link does not connect one direct parent/child page pair.
-    InvalidSheetLinkRelation(SchematicSheetLinkId),
+    InvalidSheetLinkRelation(
+        /// Link whose child page does not name the other page as parent.
+        SchematicSheetLinkId,
+    ),
     /// Linked sheet ports disagree on their authoritative circuit net.
-    SheetLinkNetMismatch(SchematicSheetLinkId),
+    SheetLinkNetMismatch(
+        /// Link whose two boundary nets differ regardless of names.
+        SchematicSheetLinkId,
+    ),
     /// A boundary port participates in more than one hierarchical link.
-    DuplicateSheetPortLink(SchematicSheetPortId),
+    DuplicateSheetPortLink(
+        /// Boundary used again as either end of a link.
+        SchematicSheetPortId,
+    ),
     /// Two symbols share one drawing identity.
-    DuplicateSymbol(SchematicSymbolId),
+    DuplicateSymbol(
+        /// Repeated drawing ID, independent of the instance or unit.
+        SchematicSymbolId,
+    ),
     /// Two reusable symbol definitions share one stable identity.
-    DuplicateSymbolDefinition(SchematicSymbolDefinitionId),
+    DuplicateSymbolDefinition(
+        /// Reused library key for the drawing definition.
+        SchematicSymbolDefinitionId,
+    ),
     /// A reusable symbol definition has no usable display name.
-    InvalidSymbolDefinitionName(SchematicSymbolDefinitionId),
+    InvalidSymbolDefinitionName(
+        /// Definition with an empty or whitespace-only display name.
+        SchematicSymbolDefinitionId,
+    ),
     /// A reusable symbol definition references an absent device model.
     UnknownSymbolDefinitionModel {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Device model key missing from the circuit.
         model: DeviceModelId,
     },
     /// A reusable symbol definition repeats a unit number.
     DuplicateSymbolUnit {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Number used more than once in this definition.
         unit: u16,
     },
     /// A reusable symbol unit has an invalid number.
     InvalidSymbolUnit {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Rejected zero in the one-based unit numbering.
         unit: u16,
     },
-    /// A reusable symbol unit has no positive exact body extent.
-    InvalidSymbolUnitBody {
+    /// A required dimension, point separation or orientation could not be proved.
+    UndecidedSymbolGeometry {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Authored unit number within the definition.
+        unit: u16,
+        /// Zero-based primitive index or `None` for the nominal body.
+        graphic: Option<usize>,
+        /// Additional capability requested by the strict predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last escalation reached before refusal.
+        stage: hyperlimit::Escalation,
+    },
+    /// At least one nominal body extent was proved nonpositive.
+    InvalidSymbolUnitBody {
+        /// Reusable drawing whose unit or model is being checked.
+        definition: SchematicSymbolDefinitionId,
+        /// Authored unit number within the definition.
         unit: u16,
     },
     /// A reusable symbol unit repeats a logical pin.
     DuplicateSymbolDefinitionPin {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Authored unit number within the definition.
         unit: u16,
+        /// Logical pin selected within this unit.
         pin: PinRef,
     },
     /// A reusable symbol unit presents a pin absent from its device model.
     UnknownSymbolDefinitionPin {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Authored unit number within the definition.
         unit: u16,
+        /// Logical pin selected within this unit.
         pin: PinRef,
     },
     /// A reusable symbol graphic has invalid exact geometry.
     InvalidSymbolGraphic {
+        /// Reusable drawing whose unit or model is being checked.
         definition: SchematicSymbolDefinitionId,
+        /// Authored unit number within the definition.
         unit: u16,
+        /// Zero-based index in the unit's graphic list.
         graphic: usize,
     },
     /// A symbol references an absent logical instance.
-    UnknownSymbolInstance(CircuitInstanceId),
+    UnknownSymbolInstance(
+        /// Unresolved instance key copied from the placement.
+        CircuitInstanceId,
+    ),
     /// A symbol references an absent reusable definition.
     UnknownSymbolDefinition {
+        /// Placement selected by the drawing reference.
         symbol: SchematicSymbolId,
+        /// Missing key selected by the placement.
         definition: SchematicSymbolDefinitionId,
     },
     /// A symbol references a unit absent from its reusable definition.
     UnknownPlacedSymbolUnit {
+        /// Placement selected by the drawing reference.
         symbol: SchematicSymbolId,
+        /// Resolved definition searched for the requested unit.
         definition: SchematicSymbolDefinitionId,
+        /// Requested number missing from the resolved definition.
         unit: u16,
     },
     /// A symbol definition targets a different device model than its instance.
-    SymbolDefinitionModelMismatch(SchematicSymbolId),
+    SymbolDefinitionModelMismatch(
+        /// Placement whose definition and instance refer to different models.
+        SchematicSymbolId,
+    ),
     /// Two placements show one circuit port.
-    DuplicatePortPlacement(PortId),
+    DuplicatePortPlacement(
+        /// Circuit port drawn more than once in this layout.
+        PortId,
+    ),
     /// A placed port is absent from the circuit.
-    UnknownPortPlacement(PortId),
+    UnknownPortPlacement(
+        /// Port key from the placement missing in the circuit.
+        PortId,
+    ),
     /// Two wires share one identity.
-    DuplicateWire(SchematicWireId),
+    DuplicateWire(
+        /// Repeated wire ID, even if both paths carry the same net.
+        SchematicWireId,
+    ),
     /// A wire references an absent net.
-    UnknownWireNet { wire: SchematicWireId, net: NetId },
+    UnknownWireNet {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+        /// Net claimed by the drawing.
+        net: NetId,
+    },
     /// A pin endpoint is absent from the referenced symbol.
-    UnknownWirePinEndpoint { wire: SchematicWireId },
-    /// A port endpoint lacks a placement or circuit declaration.
-    UnknownWirePortEndpoint { wire: SchematicWireId },
+    UnknownWirePinEndpoint {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+    },
+    /// The unit shows this pin but no logical binding supplies its net.
+    UnboundWirePin {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+        /// Placement selected by the drawing reference.
+        symbol: SchematicSymbolId,
+        /// Presented pin missing from the instance bindings.
+        pin: PinRef,
+    },
+    /// A port endpoint lacks a placement. Missing declarations are checked on placements.
+    UnknownWirePortEndpoint {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+    },
     /// A sheet-port endpoint lacks a retained boundary declaration.
-    UnknownWireSheetPortEndpoint { wire: SchematicWireId },
+    UnknownWireSheetPortEndpoint {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+    },
     /// A wire and its typed endpoint are assigned to different pages.
-    WireEndpointSheetMismatch { wire: SchematicWireId },
+    WireEndpointSheetMismatch {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+    },
     /// A typed pin/port endpoint belongs to a different net.
-    WireEndpointNetMismatch { wire: SchematicWireId, net: NetId },
+    WireEndpointNetMismatch {
+        /// Wire carrying the failed reference or connection.
+        wire: SchematicWireId,
+        /// Net claimed by the wire before checking the endpoint.
+        net: NetId,
+    },
     /// Two labels share one identity.
-    DuplicateLabel(SchematicLabelId),
+    DuplicateLabel(
+        /// Repeated annotation ID, independent of its text.
+        SchematicLabelId,
+    ),
     /// A label references an absent net.
-    UnknownLabelNet { label: SchematicLabelId, net: NetId },
+    UnknownLabelNet {
+        /// Annotation referring to the missing net.
+        label: SchematicLabelId,
+        /// Net claimed by the drawing.
+        net: NetId,
+    },
 }
 
 /// Deterministic schematic validation report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchematicValidationReport {
-    /// Every issue in source order.
+    /// Issues in validation order, starting with book membership and links.
     pub issues: Vec<SchematicValidationIssue>,
 }
 
@@ -755,7 +982,16 @@ impl SchematicLayout {
             .find(|unit| unit.unit == symbol.unit)
     }
 
-    /// Validates drawing identities and typed endpoint net consistency.
+    /// Check drawing identities, symbol geometry, page ownership and typed nets.
+    /// Validate the circuit separately with [`Circuit::validate`]. Drawings may
+    /// omit logical items, but each drawn pin endpoint needs a matching binding.
+    /// A free junction inherits its wire net without inferring connectivity
+    /// from coordinates. Label text need not match the net ID.
+    ///
+    /// Explicit books require one rooted hierarchy, exactly one page per
+    /// drawing item and direct parent-child links on matching nets. Unknown
+    /// geometric predicates fail validation with their refinement request.
+    /// This checks neither routing clearance nor the fidelity of an export.
     pub fn validate(&self, circuit: &Circuit) -> SchematicValidationReport {
         let mut issues = Vec::new();
         let net_ids = circuit
@@ -800,11 +1036,28 @@ impl SchematicLayout {
                         unit: unit.unit,
                     });
                 }
-                if !positive(&unit.body_width) || !positive(&unit.body_height) {
-                    issues.push(SchematicValidationIssue::InvalidSymbolUnitBody {
+                let undecided = |graphic, UndecidedOrder { needed, stage }| {
+                    SchematicValidationIssue::UndecidedSymbolGeometry {
                         definition: definition.id.clone(),
                         unit: unit.unit,
-                    });
+                        graphic,
+                        needed,
+                        stage,
+                    }
+                };
+                match positive(&unit.body_width).and_then(|ok| {
+                    if ok {
+                        positive(&unit.body_height)
+                    } else {
+                        Ok(false)
+                    }
+                }) {
+                    Ok(true) => (),
+                    Ok(false) => issues.push(SchematicValidationIssue::InvalidSymbolUnitBody {
+                        definition: definition.id.clone(),
+                        unit: unit.unit,
+                    }),
+                    Err(reason) => issues.push(undecided(None, reason)),
                 }
                 let mut pins = BTreeSet::new();
                 for pin in &unit.pins {
@@ -826,12 +1079,14 @@ impl SchematicLayout {
                     }
                 }
                 for (graphic, primitive) in unit.graphics.iter().enumerate() {
-                    if !valid_graphic(primitive) {
-                        issues.push(SchematicValidationIssue::InvalidSymbolGraphic {
+                    match valid_graphic(primitive) {
+                        Ok(true) => (),
+                        Ok(false) => issues.push(SchematicValidationIssue::InvalidSymbolGraphic {
                             definition: definition.id.clone(),
                             unit: unit.unit,
                             graphic,
-                        });
+                        }),
+                        Err(reason) => issues.push(undecided(Some(graphic), reason)),
                     }
                 }
             }
@@ -935,28 +1190,32 @@ impl SchematicLayout {
     }
 }
 
-fn valid_graphic(graphic: &SchematicGraphic) -> bool {
-    match graphic {
+/// Check positive strokes and sizes, nonempty annotations, distinct
+/// segment endpoints, two-dimensional boxes and noncollinear arc triples.
+/// A closed polyline needs three entries. Only adjacent authored vertices
+/// are checked, allowing the list to repeat its first vertex at the end.
+fn valid_graphic(graphic: &SchematicGraphic) -> Result<bool, UndecidedOrder> {
+    Ok(match graphic {
         SchematicGraphic::Line {
             from,
             to,
             stroke_width,
-        } => positive(stroke_width) && schematic_points_ne(from, to),
+        } => positive(stroke_width)? && schematic_points_ne(from, to)?,
         SchematicGraphic::Rectangle {
             start,
             end,
             stroke_width,
             ..
         } => {
-            positive(stroke_width)
-                && start.x.predicate_ne(&end.x) == Some(true)
-                && start.y.predicate_ne(&end.y) == Some(true)
+            positive(stroke_width)?
+                && !required_order(&start.x, &end.x)?.is_eq()
+                && !required_order(&start.y, &end.y)?.is_eq()
         }
         SchematicGraphic::Circle {
             radius,
             stroke_width,
             ..
-        } => positive(radius) && positive(stroke_width),
+        } => positive(radius)? && positive(stroke_width)?,
         SchematicGraphic::Arc {
             start,
             mid,
@@ -965,11 +1224,11 @@ fn valid_graphic(graphic: &SchematicGraphic) -> bool {
         } => {
             let cross = (mid.x.clone() - start.x.clone()) * (end.y.clone() - start.y.clone())
                 - (mid.y.clone() - start.y.clone()) * (end.x.clone() - start.x.clone());
-            positive(stroke_width)
-                && schematic_points_ne(start, mid)
-                && schematic_points_ne(mid, end)
-                && schematic_points_ne(start, end)
-                && cross.predicate_ne(&Real::zero()) == Some(true)
+            positive(stroke_width)?
+                && schematic_points_ne(start, mid)?
+                && schematic_points_ne(mid, end)?
+                && schematic_points_ne(start, end)?
+                && !required_order(&cross, &Real::zero())?.is_eq()
         }
         SchematicGraphic::Polyline {
             points,
@@ -977,35 +1236,54 @@ fn valid_graphic(graphic: &SchematicGraphic) -> bool {
             stroke_width,
             ..
         } => {
-            positive(stroke_width)
-                && points.len() >= if *closed { 3 } else { 2 }
-                && points
-                    .windows(2)
-                    .all(|pair| schematic_points_ne(&pair[0], &pair[1]))
+            positive(stroke_width)? && points.len() >= if *closed { 3 } else { 2 } && {
+                for pair in points.windows(2) {
+                    if !schematic_points_ne(&pair[0], &pair[1])? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
         }
-        SchematicGraphic::Text { text, size, .. } => !text.is_empty() && positive(size),
+        SchematicGraphic::Text { text, size, .. } => !text.is_empty() && positive(size)?,
+    })
+}
+
+/// Either axis can independently prove separation. Compare both in order,
+/// retaining the first refusal only when neither axis proves a difference.
+fn schematic_points_ne(
+    first: &SchematicPoint,
+    second: &SchematicPoint,
+) -> Result<bool, UndecidedOrder> {
+    match (
+        required_order(&first.x, &second.x),
+        required_order(&first.y, &second.y),
+    ) {
+        (Ok(Ordering::Less | Ordering::Greater), _)
+        | (_, Ok(Ordering::Less | Ordering::Greater)) => Ok(true),
+        (Err(reason), _) | (_, Err(reason)) => Err(reason),
+        _ => Ok(false),
     }
 }
 
-fn schematic_points_ne(first: &SchematicPoint, second: &SchematicPoint) -> bool {
-    matches!(
-        (
-            first.x.predicate_cmp(&second.x),
-            first.y.predicate_cmp(&second.y),
-        ),
-        (Some(Ordering::Less | Ordering::Greater), _)
-            | (_, Some(Ordering::Less | Ordering::Greater))
-    )
-}
-
+/// Last declared owner of each item after reporting duplicate assignments.
+/// Maps stay empty for the implicit page. Boundary ports carry their own owner.
 #[derive(Default)]
 struct SheetMembership {
+    /// Page used to check a wire's symbol pin.
     symbols: BTreeMap<SchematicSymbolId, SchematicSheetId>,
+    /// Page used to check a circuit-boundary endpoint.
     ports: BTreeMap<PortId, SchematicSheetId>,
+    /// Page against which both endpoints are checked.
     wires: BTreeMap<SchematicWireId, SchematicSheetId>,
+    /// Annotation ownership for duplicate and omission checks.
     labels: BTreeMap<SchematicLabelId, SchematicSheetId>,
 }
 
+/// Check page identities, root count and parent walks before indexing items.
+/// Report missing or repeated memberships, then validate boundary ports and links.
+/// Parent walks use a fresh visited set per sheet and can revisit a long chain
+/// quadratically. No sheets permits ordinary content but no explicit boundaries.
 fn validate_sheet_hierarchy(
     layout: &SchematicLayout,
     net_ids: &BTreeSet<NetId>,
@@ -1281,6 +1559,9 @@ fn validate_sheet_hierarchy(
     membership
 }
 
+/// Resolve one endpoint in the drawing and then in the circuit. Require a
+/// binding for a visible pin even if the model allows it to be left unwired.
+/// A free junction contributes its wire's own net without a page lookup.
 fn validate_endpoint(
     layout: &SchematicLayout,
     circuit: &Circuit,
@@ -1316,12 +1597,20 @@ fn validate_endpoint(
                 sheet_membership.symbols.get(&symbol.id),
                 issues,
             );
-            circuit
+            let binding = circuit
                 .instances
                 .iter()
                 .find(|instance| instance.id == symbol.instance)
-                .and_then(|instance| instance.pins.iter().find(|binding| &binding.pin == pin))
-                .map(|binding| &binding.net)
+                .and_then(|instance| instance.pins.iter().find(|binding| &binding.pin == pin));
+            let Some(binding) = binding else {
+                issues.push(SchematicValidationIssue::UnboundWirePin {
+                    wire: wire.id.clone(),
+                    symbol: symbol.id.clone(),
+                    pin: pin.clone(),
+                });
+                return;
+            };
+            Some(&binding.net)
         }
         SchematicEndpoint::Port(port) => {
             if !layout.ports.iter().any(|candidate| &candidate.port == port) {
@@ -1371,6 +1660,8 @@ fn validate_endpoint(
     }
 }
 
+/// Compare known page owners. Missing assignments are diagnosed while
+/// indexing the book and neither side needs an owner on an implicit page.
 fn validate_endpoint_sheet(
     wire: &SchematicWire,
     wire_sheet: Option<&SchematicSheetId>,
@@ -1386,20 +1677,28 @@ fn validate_endpoint_sheet(
     }
 }
 
-fn positive(value: &Real) -> bool {
-    value.predicate_sign() == Some(RealSign::Positive)
+/// Apply the circuit's strict sign policy and preserve the refusal stage
+/// when positivity cannot be decided.
+fn positive(value: &Real) -> Result<bool, UndecidedOrder> {
+    use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
+    match classify_real_sign(value, crate::PREDICATE_POLICY) {
+        PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Positive),
+        PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
+    }
 }
 
 /// Finite review-rendering policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SchematicSvgOptions {
-    /// Digits written after the decimal point.
+    /// Fractional digits for projected source scalars (1 through 1,000,000).
+    /// Zero fails validation. Hyperreal rejects larger requests on projection.
     pub decimal_places: usize,
     /// Display margin around computed content bounds.
     pub margin: usize,
 }
 
 impl Default for SchematicSvgOptions {
+    /// Use six decimal places and twenty drawing units of padding on each side.
     fn default() -> Self {
         Self {
             decimal_places: 6,
@@ -1413,9 +1712,10 @@ impl Default for SchematicSvgOptions {
 pub struct SchematicSvgProjection {
     /// Semantic source field.
     pub field: String,
-    /// Exact-aware source spelling.
+    /// Diagnostic display of the source, unsuitable for exact replay.
     pub source: String,
-    /// Finite token written to SVG.
+    /// Fixed decimal token for the field. Dimensions used only for bounds
+    /// and an arc's intermediate point need not appear in the markup.
     pub emitted: String,
 }
 
@@ -1449,30 +1749,80 @@ pub struct SchematicBookSvgReport {
 /// Failure to render a structurally faithful schematic review artifact.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SchematicSvgError {
-    /// Circuit or schematic validation failed.
+    /// Circuit or schematic validation failed, or zero digits were requested.
     InvalidLayout,
-    /// An exact scalar had no finite display projection.
-    NonFinite(String),
+    /// A coordinate or the derived viewport exceeds finite display range.
+    NonFinite(
+        /// Source path or `viewBox` for overflow in the combined bounds.
+        String,
+    ),
+    /// A scalar calculation or fixed decimal rounding failed.
+    Projection {
+        /// Source path, including a derived arc radius where applicable.
+        field: String,
+        /// The original arithmetic, refinement or resource failure.
+        source: hyperreal::Problem,
+    },
+    /// A strict decision about the source arc was unavailable.
+    UndecidedArc {
+        /// Graphic whose sweep or inscribed angle could not be classified.
+        field: String,
+        /// Additional capability requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// A positive dimension or viewport vanished or the arc lost its orientation.
+    DegenerateProjection(
+        /// Dimension or graphic that cannot be displayed at this precision.
+        String,
+    ),
     /// No renderable symbol, port, wire, or label was present.
     Empty,
 }
 
 impl Display for SchematicSvgError {
+    /// Include the failed field and available scalar or predicate evidence.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidLayout => formatter.write_str("cannot render an invalid schematic"),
             Self::NonFinite(field) => write!(formatter, "non-finite schematic field: {field}"),
+            Self::UndecidedArc {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "cannot classify arc {field} at {stage:?}: {needed:?}"
+            ),
+            Self::Projection { field, source } => {
+                write!(formatter, "cannot project {field}: {source}")
+            }
+            Self::DegenerateProjection(field) => {
+                write!(formatter, "degenerate schematic projection at {field}")
+            }
             Self::Empty => formatter.write_str("schematic has no renderable content"),
         }
     }
 }
 
-impl std::error::Error for SchematicSvgError {}
+impl std::error::Error for SchematicSvgError {
+    /// Retain the reason for arithmetic and decimal conversion failures.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Projection { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl SchematicLayout {
     /// Renders every explicit sheet as an independent SVG review page.
     ///
     /// A layout without explicit sheets retains one legacy implicit page.
+    /// Otherwise walk depth first with siblings sorted by sheet ID. Validate
+    /// the complete layout before filtering each page. Any [`Self::to_svg`]
+    /// failure, including a single empty page, fails the whole book.
     pub fn to_svg_book(
         &self,
         circuit: &Circuit,
@@ -1554,7 +1904,21 @@ impl SchematicLayout {
         Ok(SchematicBookSvgReport { pages })
     }
 
-    /// Renders a simple standalone SVG while retaining every numeric projection.
+    /// Overlay all sheets in one Y-down frame. Use [`Self::to_svg_book`] to
+    /// separate them. The drawing follows logical bindings, not presentation styles.
+    ///
+    /// Project source scalars with [`Real::try_fixed_decimal`] (nearest, ties
+    /// to even, refinement floor −4096). Receipts cover those tokens, including
+    /// the derived radius of each arc. Bounds, label offsets and decorations
+    /// use binary64 and may lose detail. Text extents and strokes can clip.
+    /// Neither coincident pixels nor distinct pixels establish connectivity.
+    ///
+    /// # Errors
+    ///
+    /// Reject invalid circuits or drawings, empty content, zero precision,
+    /// failed scalar projections, nonfinite bounds and detected collapses
+    /// of positive sizes or arc orientation. Other features may still merge
+    /// at display precision. No partial SVG is returned.
     pub fn to_svg(
         &self,
         circuit: &Circuit,
@@ -1575,19 +1939,23 @@ impl SchematicLayout {
                 .expect("validated symbol definition and unit");
             let center =
                 projector.point(&format!("symbol.{}", symbol.id.as_str()), &symbol.position)?;
-            let mut width = projector.value(
-                &format!("symbol.{}.width", symbol.id.as_str()),
-                &unit.body_width,
-            )?;
-            let mut height = projector.value(
-                &format!("symbol.{}.height", symbol.id.as_str()),
-                &unit.body_height,
-            )?;
+            let mut width = projector
+                .dimension(
+                    &format!("symbol.{}.width", symbol.id.as_str()),
+                    &unit.body_width,
+                )?
+                .value;
+            let mut height = projector
+                .dimension(
+                    &format!("symbol.{}.height", symbol.id.as_str()),
+                    &unit.body_height,
+                )?
+                .value;
             if symbol.quarter_turns.rem_euclid(2) == 1 {
                 std::mem::swap(&mut width, &mut height);
             }
-            bounds.include(center.0 - width / 2.0, center.1 - height / 2.0);
-            bounds.include(center.0 + width / 2.0, center.1 + height / 2.0);
+            bounds.include(center.0.value - width / 2.0, center.1.value - height / 2.0);
+            bounds.include(center.0.value + width / 2.0, center.1.value + height / 2.0);
             let pins = unit
                 .pins
                 .iter()
@@ -1600,7 +1968,7 @@ impl SchematicLayout {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             for point in &pins {
-                bounds.include(point.0, point.1);
+                bounds.include(point.0.value, point.1.value);
             }
             let graphics = unit
                 .graphics
@@ -1613,20 +1981,20 @@ impl SchematicLayout {
             for graphic in &graphics {
                 graphic.include_bounds(&mut bounds);
             }
-            symbols.push((symbol, unit, center, width, height, pins, graphics));
+            symbols.push((symbol, unit, center, pins, graphics));
         }
         let mut ports = Vec::new();
         for port in &self.ports {
             let point = projector.point(&format!("port.{}", port.port.as_str()), &port.position)?;
-            bounds.include(point.0, point.1);
+            bounds.include(point.0.value, point.1.value);
             ports.push((port, point));
         }
         let mut sheet_ports = Vec::new();
         for port in &self.sheet_ports {
             let point =
                 projector.point(&format!("sheet_port.{}", port.id.as_str()), &port.position)?;
-            bounds.include(point.0 - 3.0, point.1 - 3.0);
-            bounds.include(point.0 + 3.0, point.1 + 3.0);
+            bounds.include(point.0.value - 3.0, point.1.value - 3.0);
+            bounds.include(point.0.value + 3.0, point.1.value + 3.0);
             sheet_ports.push((port, point));
         }
         let mut wires = Vec::new();
@@ -1642,7 +2010,7 @@ impl SchematicLayout {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             for point in &points {
-                bounds.include(point.0, point.1);
+                bounds.include(point.0.value, point.1.value);
             }
             wires.push((wire, points));
         }
@@ -1650,7 +2018,7 @@ impl SchematicLayout {
         for label in &self.labels {
             let point =
                 projector.point(&format!("label.{}", label.id.as_str()), &label.position)?;
-            bounds.include(point.0, point.1);
+            bounds.include(point.0.value, point.1.value);
             labels.push((label, point));
         }
         if !bounds.valid {
@@ -1661,34 +2029,39 @@ impl SchematicLayout {
         let min_y = bounds.min_y - margin;
         let width = (bounds.max_x - bounds.min_x) + 2.0 * margin;
         let height = (bounds.max_y - bounds.min_y) + 2.0 * margin;
+        if ![min_x, min_y, width, height].iter().all(|v| v.is_finite()) {
+            return Err(SchematicSvgError::NonFinite("viewBox".into()));
+        }
+        if width <= 0.0 || height <= 0.0 {
+            return Err(SchematicSvgError::DegenerateProjection("viewBox".into()));
+        }
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{min_x} {min_y} {width} {height}\">\n"
         );
         svg.push_str("<g fill=\"none\" stroke=\"#222\" stroke-width=\"1\">\n");
         for (_, points) in &wires {
-            let points = points
-                .iter()
-                .map(|(x, y)| format!("{x},{y}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            writeln!(svg, "<polyline points=\"{points}\" stroke=\"#087f23\"/>")
-                .expect("writing to String cannot fail");
+            svg.push_str("<polyline points=\"");
+            projector.write_points(&mut svg, points);
+            svg.push_str("\" stroke=\"#087f23\"/>\n");
         }
-        for (symbol, unit, (x, y), _, _, pins, graphics) in &symbols {
+        for (symbol, unit, (x, y), pins, graphics) in &symbols {
+            let (x, y) = (projector.token(x), projector.token(y));
             for graphic in graphics {
-                graphic.write_svg(&mut svg);
+                graphic.write_svg(&mut svg, &projector);
             }
             for (pin, (px, py)) in unit.pins.iter().zip(pins) {
                 writeln!(
                     svg,
-                    "<circle cx=\"{px}\" cy=\"{py}\" r=\"1.5\" fill=\"#fff\"/>"
+                    "<circle cx=\"{}\" cy=\"{}\" r=\"1.5\" fill=\"#fff\"/>",
+                    projector.token(px),
+                    projector.token(py)
                 )
                 .expect("writing to String cannot fail");
                 writeln!(
                     svg,
                     "<text x=\"{}\" y=\"{}\" fill=\"#222\" stroke=\"none\" font-size=\"7\">{}</text>",
-                    px + 2.0,
-                    py - 2.0,
+                    px.value + 2.0,
+                    py.value - 2.0,
                     xml(pin.pin.as_str())
                 )
                 .expect("writing to String cannot fail");
@@ -1701,13 +2074,18 @@ impl SchematicLayout {
             .expect("writing to String cannot fail");
         }
         for (port, (x, y)) in &ports {
-            writeln!(svg, "<circle cx=\"{x}\" cy=\"{y}\" r=\"2\" fill=\"#fff\"/>")
-                .expect("writing to String cannot fail");
+            writeln!(
+                svg,
+                "<circle cx=\"{}\" cy=\"{}\" r=\"2\" fill=\"#fff\"/>",
+                projector.token(x),
+                projector.token(y)
+            )
+            .expect("writing to String cannot fail");
             writeln!(
                 svg,
                 "<text x=\"{}\" y=\"{}\" fill=\"#111\" stroke=\"none\" font-size=\"8\">{}</text>",
-                x + 3.0,
-                y - 3.0,
+                x.value + 3.0,
+                y.value - 3.0,
                 xml(port.port.as_str())
             )
             .expect("writing to String cannot fail");
@@ -1718,26 +2096,27 @@ impl SchematicLayout {
                 "<polygon data-sheet=\"{}\" data-sheet-port=\"{}\" points=\"{},{} {},{} {},{} {},{}\" fill=\"#fff\"/>",
                 xml(port.sheet.as_str()),
                 xml(port.id.as_str()),
-                x - 3.0,
-                y,
-                x,
-                y - 3.0,
-                x + 3.0,
-                y,
-                x,
-                y + 3.0
+                x.value - 3.0,
+                projector.token(y),
+                projector.token(x),
+                y.value - 3.0,
+                x.value + 3.0,
+                projector.token(y),
+                projector.token(x),
+                y.value + 3.0
             )
             .expect("writing to String cannot fail");
             writeln!(
                 svg,
                 "<text x=\"{}\" y=\"{}\" fill=\"#7b2cbf\" stroke=\"none\" font-size=\"8\">{}</text>",
-                x + 4.0,
-                y - 3.0,
+                x.value + 4.0,
+                y.value - 3.0,
                 xml(&port.name)
             )
             .expect("writing to String cannot fail");
         }
         for (label, (x, y)) in &labels {
+            let (x, y) = (projector.token(x), projector.token(y));
             writeln!(
                 svg,
                 "<text x=\"{x}\" y=\"{y}\" fill=\"#0645ad\" stroke=\"none\" font-size=\"8\">{}</text>",
@@ -1753,6 +2132,8 @@ impl SchematicLayout {
     }
 }
 
+/// Traverse the validated root and its descendants in depth-first order.
+/// Push siblings in reverse ID order to visit the lowest first without recursion.
 fn ordered_sheets(sheets: &[SchematicSheet]) -> Vec<&SchematicSheet> {
     let mut children = BTreeMap::<Option<SchematicSheetId>, Vec<&SchematicSheet>>::new();
     for sheet in sheets {
@@ -1824,60 +2205,102 @@ pub(crate) fn drawing_degrees(turns: i8) -> i32 {
     i32::from(turns.rem_euclid(4)) * 90
 }
 
+/// SVG primitives in page coordinates after checked decimal projection.
 enum ProjectedSymbolGraphic {
+    /// Line, rectangle perimeter or authored vertex chain.
     Polyline {
-        points: Vec<(f64, f64)>,
+        /// Placed vertices in traversal order.
+        points: Vec<(SvgScalar, SvgScalar)>,
+        /// Select a polygon with a closing stroke instead of a polyline.
         closed: bool,
-        stroke_width: f64,
+        /// Positive projected pen width.
+        stroke_width: SvgScalar,
+        /// Interior paint independent of stroke color.
         fill: SchematicGraphicFill,
     },
+    /// Full circle retained as one SVG primitive.
     Circle {
-        center: (f64, f64),
-        radius: f64,
-        stroke_width: f64,
+        /// Placed center after rotation and translation.
+        center: (SvgScalar, SvgScalar),
+        /// Positive projected support radius.
+        radius: SvgScalar,
+        /// Positive projected pen width.
+        stroke_width: SvgScalar,
+        /// Interior paint independent of stroke color.
         fill: SchematicGraphicFill,
     },
+    /// One endpoint arc selected by the source triple.
     Arc {
-        start: (f64, f64),
-        mid: (f64, f64),
-        end: (f64, f64),
-        stroke_width: f64,
+        /// Initial point of the SVG path.
+        start: (SvgScalar, SvgScalar),
+        /// Positive projected support radius.
+        radius: SvgScalar,
+        /// True for a sweep greater than a half turn.
+        large: bool,
+        /// True for clockwise traversal in the Y-down page frame.
+        sweep: bool,
+        /// Destination of the arc command.
+        end: (SvgScalar, SvgScalar),
+        /// Positive projected pen width.
+        stroke_width: SvgScalar,
     },
+    /// Annotation rotated about its placed anchor.
     Text {
-        position: (f64, f64),
+        /// Page anchor and rotation pivot.
+        position: (SvgScalar, SvgScalar),
+        /// Literal annotation escaped on output.
         text: String,
-        size: f64,
+        /// Projected font size in drawing units.
+        size: SvgScalar,
+        /// Combined placement and local rotation reduced when converted to degrees.
         quarter_turns: i8,
     },
 }
 
 impl ProjectedSymbolGraphic {
+    /// Extend the viewport estimate by vertices, circle or arc bounds, or
+    /// a nominal text box. Stroke and actual glyph metrics are excluded.
     fn include_bounds(&self, bounds: &mut Bounds) {
         match self {
             Self::Polyline { points, .. } => {
-                for &(x, y) in points {
-                    bounds.include(x, y);
+                for (x, y) in points {
+                    bounds.include(x.value, y.value);
                 }
             }
             Self::Circle { center, radius, .. } => {
-                bounds.include(center.0 - radius, center.1 - radius);
-                bounds.include(center.0 + radius, center.1 + radius);
+                bounds.include(center.0.value - radius.value, center.1.value - radius.value);
+                bounds.include(center.0.value + radius.value, center.1.value + radius.value);
             }
             Self::Arc {
-                start, mid, end, ..
+                start,
+                end,
+                radius,
+                large,
+                ..
             } => {
-                for &(x, y) in [start, mid, end] {
-                    bounds.include(x, y);
-                }
+                // A minor arc stays within one chord length of its start.
+                // For a major arc bound the complete circle by its diameter.
+                let dx = end.0.value - start.0.value;
+                let dy = end.1.value - start.1.value;
+                let chord = dx.hypot(dy);
+                let reach = if *large {
+                    chord.max(2.0 * radius.value)
+                } else {
+                    chord
+                };
+                bounds.include(start.0.value - reach, start.1.value - reach);
+                bounds.include(start.0.value + reach, start.1.value + reach);
             }
             Self::Text { position, size, .. } => {
-                bounds.include(position.0 - size, position.1 - size);
-                bounds.include(position.0 + size, position.1 + size);
+                bounds.include(position.0.value - size.value, position.1.value - size.value);
+                bounds.include(position.0.value + size.value, position.1.value + size.value);
             }
         }
     }
 
-    fn write_svg(&self, svg: &mut String) {
+    /// Write one primitive into the open SVG group using the audited tokens,
+    /// source-selected arc flags and escaped annotation text.
+    fn write_svg(&self, svg: &mut String, projector: &SvgProjector) {
         match self {
             Self::Polyline {
                 points,
@@ -1886,14 +2309,12 @@ impl ProjectedSymbolGraphic {
                 fill,
             } => {
                 let tag = if *closed { "polygon" } else { "polyline" };
-                let points = points
-                    .iter()
-                    .map(|(x, y)| format!("{x},{y}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                write!(svg, "<{tag} points=\"").expect("writing to String cannot fail");
+                projector.write_points(svg, points);
                 writeln!(
                     svg,
-                    "<{tag} points=\"{points}\" stroke-width=\"{stroke_width}\" fill=\"{}\"/>",
+                    "\" stroke-width=\"{}\" fill=\"{}\"/>",
+                    projector.token(stroke_width),
                     svg_fill(*fill)
                 )
                 .expect("writing to String cannot fail");
@@ -1904,29 +2325,31 @@ impl ProjectedSymbolGraphic {
                 stroke_width,
                 fill,
             } => {
+                let radius = projector.token(radius);
+                let stroke_width = projector.token(stroke_width);
                 writeln!(
                     svg,
                     "<circle cx=\"{}\" cy=\"{}\" r=\"{radius}\" stroke-width=\"{stroke_width}\" fill=\"{}\"/>",
-                    center.0,
-                    center.1,
+                    projector.token(&center.0),
+                    projector.token(&center.1),
                     svg_fill(*fill)
                 )
                 .expect("writing to String cannot fail");
             }
             Self::Arc {
                 start,
-                mid,
                 end,
+                radius,
+                large,
+                sweep,
                 stroke_width,
             } => {
-                let radius = circle_radius(*start, *mid, *end);
-                let cross =
-                    (mid.0 - start.0) * (end.1 - mid.1) - (mid.1 - start.1) * (end.0 - mid.0);
-                let sweep = usize::from(cross > 0.0);
+                let radius = projector.token(radius);
+                let stroke_width = projector.token(stroke_width);
                 writeln!(
                     svg,
-                    "<path d=\"M {} {} A {radius} {radius} 0 0 {sweep} {} {} A {radius} {radius} 0 0 {sweep} {} {}\" stroke-width=\"{stroke_width}\"/>",
-                    start.0, start.1, mid.0, mid.1, end.0, end.1
+                    "<path d=\"M {} {} A {radius} {radius} 0 {} {} {} {}\" stroke-width=\"{stroke_width}\"/>",
+                    projector.token(&start.0), projector.token(&start.1), u8::from(*large), u8::from(*sweep), projector.token(&end.0), projector.token(&end.1)
                 )
                 .expect("writing to String cannot fail");
             }
@@ -1936,14 +2359,15 @@ impl ProjectedSymbolGraphic {
                 size,
                 quarter_turns,
             } => {
+                let size = projector.token(size);
                 let angle = drawing_degrees(*quarter_turns);
                 writeln!(
                     svg,
                     "<text x=\"{}\" y=\"{}\" font-size=\"{size}\" transform=\"rotate({angle} {} {})\" fill=\"#222\" stroke=\"none\">{}</text>",
-                    position.0,
-                    position.1,
-                    position.0,
-                    position.1,
+                    projector.token(&position.0),
+                    projector.token(&position.1),
+                    projector.token(&position.0),
+                    projector.token(&position.1),
                     xml(text)
                 )
                 .expect("writing to String cannot fail");
@@ -1952,6 +2376,9 @@ impl ProjectedSymbolGraphic {
     }
 }
 
+/// Place local geometry before rounding. Expand rectangles into four ordered
+/// corners and combine text rotations modulo four. Refuse a flattened or
+/// reversed arc in the finite viewport even when the source triple is valid.
 fn project_symbol_graphic(
     projector: &mut SvgProjector,
     symbol: &SchematicSymbol,
@@ -1962,7 +2389,7 @@ fn project_symbol_graphic(
     let point = |projector: &mut SvgProjector,
                  name: &str,
                  value: &SchematicPoint|
-     -> Result<(f64, f64), SchematicSvgError> {
+     -> Result<(SvgScalar, SvgScalar), SchematicSvgError> {
         projector.point(
             &format!("{field}.{name}"),
             &symbol_local_point(symbol, value),
@@ -1976,7 +2403,7 @@ fn project_symbol_graphic(
         } => ProjectedSymbolGraphic::Polyline {
             points: vec![point(projector, "from", from)?, point(projector, "to", to)?],
             closed: false,
-            stroke_width: projector.value(&format!("{field}.stroke_width"), stroke_width)?,
+            stroke_width: projector.dimension(&format!("{field}.stroke_width"), stroke_width)?,
             fill: SchematicGraphicFill::None,
         },
         SchematicGraphic::Rectangle {
@@ -1998,7 +2425,8 @@ fn project_symbol_graphic(
                     .map(|(corner, value)| point(projector, &format!("corners[{corner}]"), value))
                     .collect::<Result<Vec<_>, _>>()?,
                 closed: true,
-                stroke_width: projector.value(&format!("{field}.stroke_width"), stroke_width)?,
+                stroke_width: projector
+                    .dimension(&format!("{field}.stroke_width"), stroke_width)?,
                 fill: *fill,
             }
         }
@@ -2009,8 +2437,8 @@ fn project_symbol_graphic(
             fill,
         } => ProjectedSymbolGraphic::Circle {
             center: point(projector, "center", center)?,
-            radius: projector.value(&format!("{field}.radius"), radius)?,
-            stroke_width: projector.value(&format!("{field}.stroke_width"), stroke_width)?,
+            radius: projector.dimension(&format!("{field}.radius"), radius)?,
+            stroke_width: projector.dimension(&format!("{field}.stroke_width"), stroke_width)?,
             fill: *fill,
         },
         SchematicGraphic::Arc {
@@ -2018,12 +2446,28 @@ fn project_symbol_graphic(
             mid,
             end,
             stroke_width,
-        } => ProjectedSymbolGraphic::Arc {
-            start: point(projector, "start", start)?,
-            mid: point(projector, "mid", mid)?,
-            end: point(projector, "end", end)?,
-            stroke_width: projector.value(&format!("{field}.stroke_width"), stroke_width)?,
-        },
+        } => {
+            let (radius, large, sweep) = arc_parameters(start, mid, end, &field)?;
+            let start = point(projector, "start", start)?;
+            let mid = point(projector, "mid", mid)?;
+            let end = point(projector, "end", end)?;
+            // Reject a projection that loses or flips the selected winding.
+            // Only the source decides which branch is emitted.
+            let cross = (mid.0.value - start.0.value) * (end.1.value - start.1.value)
+                - (mid.1.value - start.1.value) * (end.0.value - start.0.value);
+            if !cross.is_finite() || cross == 0.0 || (cross > 0.0) != sweep {
+                return Err(SchematicSvgError::DegenerateProjection(field));
+            }
+            ProjectedSymbolGraphic::Arc {
+                start,
+                end,
+                large,
+                sweep,
+                radius: projector.dimension(&format!("{field}.radius"), &radius)?,
+                stroke_width: projector
+                    .dimension(&format!("{field}.stroke_width"), stroke_width)?,
+            }
+        }
         SchematicGraphic::Polyline {
             points,
             closed,
@@ -2036,7 +2480,7 @@ fn project_symbol_graphic(
                 .map(|(vertex, value)| point(projector, &format!("points[{vertex}]"), value))
                 .collect::<Result<Vec<_>, _>>()?,
             closed: *closed,
-            stroke_width: projector.value(&format!("{field}.stroke_width"), stroke_width)?,
+            stroke_width: projector.dimension(&format!("{field}.stroke_width"), stroke_width)?,
             fill: *fill,
         },
         SchematicGraphic::Text {
@@ -2047,7 +2491,7 @@ fn project_symbol_graphic(
         } => ProjectedSymbolGraphic::Text {
             position: point(projector, "position", position)?,
             text: text.clone(),
-            size: projector.value(&format!("{field}.size"), size)?,
+            size: projector.dimension(&format!("{field}.size"), size)?,
             quarter_turns: symbol.quarter_turns.rem_euclid(4) + quarter_turns.rem_euclid(4),
         },
     })
@@ -2065,6 +2509,7 @@ fn symbol_local_point(symbol: &SchematicSymbol, point: &SchematicPoint) -> Schem
     SchematicPoint::new(x + symbol.position.x.clone(), y + symbol.position.y.clone())
 }
 
+/// Map the three schematic paint choices to the review palette.
 fn svg_fill(fill: SchematicGraphicFill) -> &'static str {
     match fill {
         SchematicGraphicFill::None => "none",
@@ -2073,29 +2518,61 @@ fn svg_fill(fill: SchematicGraphicFill) -> &'static str {
     }
 }
 
-fn circle_radius(start: (f64, f64), mid: (f64, f64), end: (f64, f64)) -> f64 {
-    let determinant =
-        2.0 * (start.0 * (mid.1 - end.1) + mid.0 * (end.1 - start.1) + end.0 * (start.1 - mid.1));
-    let start_square = start.0 * start.0 + start.1 * start.1;
-    let mid_square = mid.0 * mid.0 + mid.1 * mid.1;
-    let end_square = end.0 * end.0 + end.1 * end.1;
-    let center_x = (start_square * (mid.1 - end.1)
-        + mid_square * (end.1 - start.1)
-        + end_square * (start.1 - mid.1))
-        / determinant;
-    let center_y = (start_square * (end.0 - mid.0)
-        + mid_square * (start.0 - end.0)
-        + end_square * (mid.0 - start.0))
-        / determinant;
-    ((start.0 - center_x).powi(2) + (start.1 - center_y).powi(2)).sqrt()
+/// The inscribed angle at `mid` is acute for a major arc. The cross
+/// product fixes clockwise sweep in Y-down coordinates. Neither decision
+/// changes under the placement's translation and quarter turns. Compute
+/// the circumradius as the product of chord lengths over four times area.
+fn arc_parameters(
+    start: &SchematicPoint,
+    mid: &SchematicPoint,
+    end: &SchematicPoint,
+    field: &str,
+) -> Result<(Real, bool, bool), SchematicSvgError> {
+    let ax = &start.x - &mid.x;
+    let ay = &start.y - &mid.y;
+    let bx = &end.x - &mid.x;
+    let by = &end.y - &mid.y;
+    let cross = &ay * &bx - &ax * &by;
+    let dot = &ax * &bx + &ay * &by;
+    let sign = |v: &Real| {
+        required_order(v, &Real::zero()).map_err(|reason| SchematicSvgError::UndecidedArc {
+            field: field.to_owned(),
+            needed: reason.needed,
+            stage: reason.stage,
+        })
+    };
+    let sweep = sign(&cross)?.is_gt();
+    let large = sign(&dot)?.is_gt();
+    let dx = &end.x - &start.x;
+    let dy = &end.y - &start.y;
+    let product = (&ax * &ax + &ay * &ay) * (&bx * &bx + &by * &by) * (&dx * &dx + &dy * &dy);
+    let radius = (product / (Real::from(4) * &cross * &cross))
+        .and_then(Real::sqrt)
+        .map_err(|source| SchematicSvgError::Projection {
+            field: format!("{field}.radius"),
+            source,
+        })?;
+    Ok((radius, large, sweep))
 }
 
+/// One rounded drawing scalar with separate markup and viewport uses.
+struct SvgScalar {
+    /// Index of the one owned spelling in this page's append-only audit.
+    receipt: usize,
+    /// Approximation for viewport arithmetic, offsets and collapse checks.
+    value: f64,
+}
+
+/// Per-page precision and ordered evidence for each scalar conversion.
 struct SvgProjector {
+    /// Shared fractional precision for this page.
     options: SchematicSvgOptions,
+    /// Receipts in conversion order, including values used only for bounds.
     projections: Vec<SchematicSvgProjection>,
 }
 
 impl SvgProjector {
+    /// Begin an empty projection record for a validated drawing.
     fn new(options: SchematicSvgOptions) -> Self {
         Self {
             options,
@@ -2103,41 +2580,89 @@ impl SvgProjector {
         }
     }
 
+    /// Borrow a markup token from the receipt created on this page.
+    fn token(&self, scalar: &SvgScalar) -> &str {
+        &self.projections[scalar.receipt].emitted
+    }
+
+    /// Stream a wire or symbol vertex list without allocating point strings.
+    fn write_points(&self, svg: &mut String, points: &[(SvgScalar, SvgScalar)]) {
+        for (index, (x, y)) in points.iter().enumerate() {
+            if index != 0 {
+                svg.push(' ');
+            }
+            svg.push_str(self.token(x));
+            svg.push(',');
+            svg.push_str(self.token(y));
+        }
+    }
+
+    /// Round X then Y with separate field paths, stopping on the first failure.
     fn point(
         &mut self,
         field: &str,
         point: &SchematicPoint,
-    ) -> Result<(f64, f64), SchematicSvgError> {
+    ) -> Result<(SvgScalar, SvgScalar), SchematicSvgError> {
         Ok((
             self.value(&format!("{field}.x"), &point.x)?,
             self.value(&format!("{field}.y"), &point.y)?,
         ))
     }
 
-    fn value(&mut self, field: &str, value: &Real) -> Result<f64, SchematicSvgError> {
-        let Some(finite) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
-            return Err(SchematicSvgError::NonFinite(field.to_owned()));
-        };
-        let emitted = format!("{:.*}", self.options.decimal_places, finite);
+    /// Require positive strokes, radii, body dimensions and type sizes
+    /// to survive decimal rounding and the finite display frame.
+    fn dimension(&mut self, field: &str, value: &Real) -> Result<SvgScalar, SchematicSvgError> {
+        let scalar = self.value(field, value)?;
+        if scalar.value <= 0.0 {
+            return Err(SchematicSvgError::DegenerateProjection(field.to_owned()));
+        }
+        Ok(scalar)
+    }
+
+    /// Round from the original real. Never reformat the binary approximation
+    /// to recover the markup token. A failed projection publishes no report.
+    fn value(&mut self, field: &str, value: &Real) -> Result<SvgScalar, SchematicSvgError> {
+        let emitted = value
+            .try_fixed_decimal(self.options.decimal_places, -4096)
+            .map_err(|source| SchematicSvgError::Projection {
+                field: field.to_owned(),
+                source,
+            })?;
+        let finite = emitted
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| SchematicSvgError::NonFinite(field.to_owned()))?;
+        let receipt = self.projections.len();
         self.projections.push(SchematicSvgProjection {
             field: field.to_owned(),
             source: value.to_string(),
             emitted,
         });
-        Ok(finite)
+        Ok(SvgScalar {
+            receipt,
+            value: finite,
+        })
     }
 }
 
+/// Binary64 extent of the review drawing before the display margin.
 #[derive(Default)]
 struct Bounds {
+    /// Whether any geometry has seeded the extrema.
     valid: bool,
+    /// Leftmost included coordinate before padding.
     min_x: f64,
+    /// Topmost included coordinate before padding.
     min_y: f64,
+    /// Rightmost included coordinate before padding.
     max_x: f64,
+    /// Bottommost included coordinate before padding.
     max_y: f64,
 }
 
 impl Bounds {
+    /// Seed both corners on the first point and accumulate axis extrema thereafter.
     fn include(&mut self, x: f64, y: f64) {
         if self.valid {
             self.min_x = self.min_x.min(x);

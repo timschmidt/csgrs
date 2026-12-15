@@ -5215,6 +5215,9 @@ impl Design {
         self.collect_diagnostic_sources(targets, AuthoringTarget::Board(self.layout.id.clone()))
     }
 
+    /// Map drawing failures to authored symbols, definitions, wires and nets.
+    /// Include every placement of a failed definition and fall back to the
+    /// schematic source when there is no more specific recorded location.
     fn schematic_issue_sources(&self, issue: &SchematicValidationIssue) -> Vec<SourceLocation> {
         let targets = match issue {
             SchematicValidationIssue::DuplicateSymbol(symbol)
@@ -5228,6 +5231,7 @@ impl Design {
             }
             SchematicValidationIssue::DuplicateSymbolDefinition(definition)
             | SchematicValidationIssue::InvalidSymbolDefinitionName(definition)
+            | SchematicValidationIssue::UndecidedSymbolGeometry { definition, .. }
             | SchematicValidationIssue::InvalidSymbolUnitBody { definition, .. }
             | SchematicValidationIssue::InvalidSymbolUnit { definition, .. }
             | SchematicValidationIssue::DuplicateSymbolUnit { definition, .. }
@@ -5245,6 +5249,10 @@ impl Design {
                 );
                 targets
             }
+            SchematicValidationIssue::UnboundWirePin { wire, symbol, .. } => vec![
+                AuthoringTarget::Wire(wire.clone()),
+                AuthoringTarget::Symbol(symbol.clone()),
+            ],
             SchematicValidationIssue::DuplicateWire(wire)
             | SchematicValidationIssue::UnknownWirePinEndpoint { wire }
             | SchematicValidationIssue::UnknownWirePortEndpoint { wire }
