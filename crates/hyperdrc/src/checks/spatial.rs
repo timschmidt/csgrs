@@ -243,6 +243,19 @@ pub(super) struct NativeRegionSpatialIndex {
 }
 
 impl NativeRegionSpatialIndex {
+    /// Index source profiles without creating a report or cloning the
+    /// layer. A missing enclosure leaves the original position eligible.
+    pub(super) fn from_profiles(
+        parts: &[crate::projection::NativeProfile<'_>],
+        name: &str,
+        radius: &crate::Scalar,
+    ) -> Self {
+        Self::from_enclosures(
+            parts.iter().map(|part| part.enclosure(name)).collect(),
+            radius,
+        )
+    }
+
     /// Index validated native boxes in source order. The nominal radius
     /// sets cell size and does not restrict later query distances.
     pub(super) fn new<'a>(
@@ -328,6 +341,15 @@ impl NativeRegionSpatialIndex {
     ) -> Vec<usize> {
         self.envelopes
             .near_enclosure_by_axis(native_point_enclosure(point), native_radius_upper(radius))
+    }
+
+    /// Enclose one shared radius for the entire profile walk. Each
+    /// neighborhood excludes its own index but retains coincident peers.
+    pub(super) fn neighborhoods(
+        &self,
+        radius: &crate::Scalar,
+    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+        self.envelopes.neighborhoods(native_radius_upper(radius))
     }
 
     /// Schedule each unordered pair once, using an outward radius and

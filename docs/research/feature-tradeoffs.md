@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC opening dimensions, ratios and spacing (15 December 2026)
+
+Keep native measurements and independent failures on all nine opening
+checks. A negative cutoff cannot turn empty material into a qualifying
+opening or copper denominator. Spacing reuses successful offsets per
+source. Each neighborhood walk encloses the common radius once, and
+generated report components reuse the native area decision. See the
+[audit](rustdoc-audit.md) for regressions and evidence.
+
+The release comparison against `dfc2bebfc` used the same compiler,
+flags and dependencies. A sparse 30 by 30 grid at five-unit pitch
+supplied unit squares. Four additional pairs of one-by-half openings
+had one-eighth gaps. Four unit pads aligned with the first opening
+in each pair. A separate one-by-eighth strip exercised sliver review.
+Each run produced the same 45 findings and 45,810 bytes of JSON.
+Seven alternating pairs used ordinary scheduling. Another 21 pairs
+used CPU 17. The groups ran in order with shared inputs. Times include
+finding construction. Peak RSS includes setup and serialization.
+
+| Median | Before | After | Before on CPU 17 | After on CPU 17 |
+| --- | ---: | ---: | ---: | ---: |
+| Dimensions and slivers (ms) | 9.329 | 10.217 | 9.279 | 8.765 |
+| Ratios and relief (ms) | 24.494 | 27.088 | 24.405 | 23.471 |
+| Spacing and keepout (ms) | 155.981 | 159.118 | 155.076 | 153.532 |
+| Peak RSS (KiB) | 36,016 | 35,960 | 36,200 | 36,224 |
+
+Before sharing the radius and area decisions, the 21-pair spacing
+median rose from 156.235 to 160.806 ms on CPU 17. The final pinned and
+unpinned comparisons moved in opposite directions. The release CLI
+grew from 46,681,336 to 46,714,928 bytes, including a linked text
+increase from 35,991,093 to 36,000,417 bytes. The sparse probe grew
+from 27,339,712 to 27,365,032 bytes.
+
+A row of six openings at the same one-eighth gap exercised reuse with
+two neighbors. All runs matched 16 findings and 31,798 bytes of JSON.
+In seven pairs on CPU 17 median paste, mask and keepout times changed
+from 163.538, 69.004 and 44.107 ms to 166.343, 78.398 and 78.401 ms.
+Elapsed and process times fell sharply partway through that series.
+In 21 additional pairs on the same CPU the medians changed from
+92.124, 43.797 and 43.824 ms to 92.262, 43.324 and 43.372 ms.
+Median peak RSS was unchanged within each series. Recheck timings
+on an isolated host and revisit linked size at release. These observations
+support the functional change without establishing a general speed gain.
+
 ### HyperDRC paste and mask coverage (15 December 2026)
 
 Seven checks now subtract native material components. Joining copper

@@ -38,10 +38,7 @@ impl<'a> Apertures<'a> {
     /// Validate and index every source without requiring a report projection.
     fn new(name: &'a str, paste: &'a PcbRegion) -> Result<Self, PcbGeometryUncertainty> {
         let parts = paste.native_profiles()?;
-        let index = NativeRegionSpatialIndex::from_enclosures(
-            parts.iter().map(|part| part.enclosure(name)).collect(),
-            &Scalar::zero(),
-        );
+        let index = NativeRegionSpatialIndex::from_profiles(&parts, name, &Scalar::zero());
         Ok(Self {
             name,
             parts,
@@ -84,12 +81,12 @@ impl<'a> Apertures<'a> {
                 ),
             )?;
             if let Some(minimum) = window_minimum {
-                let eligible = overlap
-                    .try_area()
-                    .and_then(|area| try_compare(&area, minimum));
-                if !geometry_result_for_check(eligible, check, &layers, findings)?.is_gt()
-                    || geometry_result_for_check(overlap.try_is_empty(), check, &layers, findings)?
-                {
+                if !geometry_result_for_check(
+                    super::overlap_above(&overlap, minimum),
+                    check,
+                    &layers,
+                    findings,
+                )? {
                     continue;
                 }
                 openings.push(aperture);
@@ -612,12 +609,7 @@ pub fn paste_via_exposure_readiness(
             let review = || {
                 let mut shapes = Vec::new();
                 for part in overlap.native_profiles()? {
-                    if try_compare(&part.area(paste_name)?, min_area)?.is_gt() {
-                        shapes.extend(multipolygon_to_shapes_scalar(
-                            &part.report(paste_name)?,
-                            min_area,
-                        )?);
-                    }
+                    shapes.extend(part.shapes_above(paste_name, min_area)?);
                 }
                 if shapes.is_empty() {
                     return Ok(None);

@@ -52,7 +52,7 @@ fn unresolved_feature_margin() {
 }
 
 /// A unit disk beyond the report coordinate range still has native area π.
-fn remote() -> PcbRegion {
+pub(super) fn remote() -> PcbRegion {
     PcbRegion::new(
         circle_region(&[scalar("1e400"), Scalar::zero()], &Scalar::one()).unwrap(),
         None,

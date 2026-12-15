@@ -29,6 +29,9 @@ signoff. They should be deterministic, explainable, and conservative:
   aggregation. [Coverage checks](layer/coverage.rs) compare paste and mask
   openings with copper and each other. Signed inward margins apply to
   joined copper so touching lands share an interior.
+  [Opening checks](layer/openings.rs) measure profile dimensions, full
+  opening ratios, registration relief and slivers. [Spacing checks](layer/spacing.rs)
+  distinguish directed paste findings from unordered mask pairs.
 - [`drill.rs`](drill.rs) contains hole, slot, castellation, drill-spacing,
   drill-to-copper, annular-ring, aspect-ratio, and drill-table checks across
   KiCad, Excellon, and IPC-D-356 sources.

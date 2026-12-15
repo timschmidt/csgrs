@@ -73,6 +73,17 @@ impl EnvelopeSpatialIndex {
         self.near_enclosure(self.bounds[index], radius)
     }
 
+    /// Query every source once at the same outward radius. Omit only
+    /// the source itself and proved axis gaps. Emit neighbors in source
+    /// order and retain different profiles with identical boxes.
+    pub(super) fn neighborhoods(&self, radius: f64) -> impl Iterator<Item = (usize, Vec<usize>)> {
+        self.bounds.iter().enumerate().map(move |(i, &bounds)| {
+            let mut nearby = self.near_enclosure_by_axis(bounds, radius);
+            nearby.retain(|&j| i != j);
+            (i, nearby)
+        })
+    }
+
     /// Keep only later entries whose closed boxes may be within the
     /// radius along both axes. A shared grid cell can be much wider than
     /// the actual query. Round sums outward and keep missing bounds.

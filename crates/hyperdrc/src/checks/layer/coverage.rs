@@ -7,11 +7,10 @@
 //! report only after the strict native area test.
 
 use crate::checks::{
-    difference_for_check, geometry_result_for_check, is_empty_for_check, offset_for_check,
-    record_result, review_layers, spatial::NativeRegionSpatialIndex,
+    difference_for_check, is_empty_for_check, offset_for_check, record_result, review_layers,
+    spatial::NativeRegionSpatialIndex,
 };
-use crate::geometry::{multipolygon_to_shapes_scalar, regions_to_profile};
-use crate::projection::NativeProfile;
+use crate::geometry::regions_to_profile;
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
@@ -142,28 +141,14 @@ impl Coverage<'_> {
                 let Some(Some(remainder)) = record_result(findings, result) else {
                     continue;
                 };
-                let Some(parts) = geometry_result_for_check(
-                    remainder.exact_component_regions(),
+                shapes.extend(super::material_shapes(
+                    &remainder,
+                    layer,
+                    min_area,
                     self.check,
                     &self.layers,
                     findings,
-                ) else {
-                    continue;
-                };
-                for part in parts {
-                    let profile = NativeProfile::Component(part);
-                    let report = || {
-                        if !crate::scalar::try_compare(&profile.area(layer)?, min_area)?.is_gt() {
-                            return Ok(Vec::new());
-                        }
-                        multipolygon_to_shapes_scalar(&profile.report(layer)?, min_area)
-                    };
-                    if let Some(polygons) =
-                        geometry_result_for_check(report(), self.check, &self.layers, findings)
-                    {
-                        shapes.extend(polygons);
-                    }
-                }
+                ));
             }
             if !shapes.is_empty() {
                 findings.push(Violation::new(

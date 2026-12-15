@@ -43307,6 +43307,101 @@ Verified 48 files (400,455 bytes) on local evidence branch
 The record digest is
 `e9fbada8da48912b0e0075097dc6e726d2da06042edbe3bbe3a9adcac2b8e2d4`.
 
+## HyperDRC paste and mask opening reviews (15 December 2026)
+
+Reviewed nine public rules, their private measurement, selection and
+reporting helpers and 18 new regressions under P4–P6, P8–P11, P13,
+P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/layer/openings.rs`
+- `crates/hyperdrc/src/checks/layer/spacing.rs`
+- `crates/hyperdrc/src/checks/layer/opening_regressions.rs`
+
+Reviewed the original paths, re-exports, shared helpers and 23 inline
+tests in `crates/hyperdrc/src/checks/layer.rs`. Followed the fixture
+in `crates/hyperdrc/src/checks/layer/coverage_regressions.rs`,
+material projection in `crates/hyperdrc/src/checks/layer/coverage.rs`
+and `crates/hyperdrc/src/geometry/violations.rs`, overlap selection in
+`crates/hyperdrc/src/checks/mod.rs` and native indexing in
+`crates/hyperdrc/src/checks/spatial.rs`,
+`crates/hyperdrc/src/checks/spatial/envelope.rs` and
+`crates/hyperdrc/src/checks/stencil.rs`.
+
+Traced profile ownership, offsets, area and bounds through
+`crates/hyperdrc/src/region/projection.rs`,
+`crates/hyperdrc/src/region/operations.rs`,
+`crates/hyperdrc/src/geometry/types.rs`,
+`crates/hyperdrc/src/geometry/circle.rs`,
+`crates/hyperdrc/src/geometry/primitives.rs`,
+`crates/hyperdrc/src/region/area_regressions.rs` and
+`crates/hyperdrc/src/region/bounds_regressions.rs`. Checked consumers in
+`crates/hyperdrc/src/app.rs`, `crates/hypercircuit/src/drc.rs` and
+`crates/hyperdrc/benches/parser_geometry_smoke.rs`. Updated
+`crates/hyperdrc/src/checks/README.md` and
+`crates/hyperdrc/docs/design-readiness-plan.md`. These targeted reads
+leave other rules and consumers in scope.
+
+The 97 existing cases passed on `dfc2bebfc`. Ten initial regressions
+failed. Projecting whole layers required unnecessary markers at
+`1e400` and suppressed independent findings. A triangle with known
+area one half still needed unavailable bounds below the cutoff.
+A negative cutoff allowed tangency to select a whole opening.
+A later control and a separate probe on the base found that both
+ratios could divide by zero on a zero-radius disk with retained
+vertices. Both now skip empty copper.
+
+Measure the shorter native axis span, allowing equality. Gate on
+native area before requiring display coordinates. The disk control
+distinguishes native area from a coarse display polygon at 3.13.
+A square of side `1e200` requires finite display area only when
+reported. A local failure preserves independent profile or pair
+findings in source order. Failed profile enumeration or a denied
+shared scope can block the whole review. Tests cover denial after
+reuse, disabled checks and retry.
+
+For each eligible pad, require material overlap above the strict area
+threshold, then divide the area of the full union of qualifying openings
+by the pad area. Ratio limits include equality. For positive annular
+relief subtract nearby joined openings from the round pad expansion.
+A nonpositive ring disables the rule. Sliver review erodes and regrows
+at half width before the short-span fallback.
+
+Paste spacing checks each subject against its joined neighbors with
+signed half spacing. Erosion can span a seam between two neighbors.
+The regression retains a central quarter unit of area. Mask spacing
+reports a warning at half spacing and keepout an error at full distance,
+once per pair on the earlier index. Tangency alone yields no finding.
+Keep candidates with unknown bounds unless another axis proves separation.
+Cache successful offsets and enclose the common radius once per walk.
+
+All nine public signatures and 134 original inline test bodies matched
+the base. The nine CLI reviews yielded 11 warnings and one error in
+31,842 bytes of identical JSON. Both [release comparisons](feature-tradeoffs.md)
+matched across 28 pairs each. Timing results were mixed and the release
+CLI grew by 33,592 bytes. Check version 22 remains unchanged. Recompute
+affected earlier reports.
+
+An intermediate helper extraction accidentally matched a test helper.
+Formatting and the downstream build caught the syntax error. Restored
+the original helper and reran checks. Passed 1,969 HyperDRC all-feature
+release cases with required complex fixtures, 1,120 selected debug cases,
+eight integration cases, three doctests, seven downstream Hypercircuit
+cases, all-target Clippy, public and private Rustdoc and workspace
+formatting. The owner waived full workspace validation.
+
+Including hidden items and excluding derived trait members, library
+coverage was 2,986/4,296 and unit coverage 3,311/4,785. The seven selected
+library files had 161/161 documented declarations. Including the two
+regression files gave 176/176 in the test build. Checked six additional
+helpers in both builds, 349 individual comment removals across the two
+inventories, 51 expanded tests and nine public and 14 private passages
+in rendered Rustdoc.
+
+Verified 80 files (1,141,033 bytes) on local evidence branch
+`rustdoc-hyperdrc-openings-20261215` at `85c4eeb4b2e07c2a4441a34ee365d0a5ea6e262d`.
+The record digest is
+`e8c257c4ac06e6cf0a19618aecc0300cdeba37f6988d51cd94dbae4b6cf30036`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43321,11 +43416,8 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Trace minimum aperture and opening dimensions, ratios, annular rings,
-spacing, mask keepout and sliver checks through native profile
-enumeration and independent failure handling. Review mask clearance,
-exposed copper and silkscreen intersections before
-projecting results. Check source-grid provenance for exponents and large decimal
+Review mask clearance, exposed copper, silkscreen intersections and
+board-edge clearance before projecting results. Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.

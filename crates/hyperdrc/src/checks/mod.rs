@@ -220,6 +220,15 @@ pub(crate) fn required_geometry_for_check<T>(
     })
 }
 
+/// Require positive material contact even with a negative area cutoff.
+/// Tangencies and empty regularized intersections never select an opening.
+fn overlap_above(overlap: &PcbRegion, minimum: &Scalar) -> Result<bool, PcbGeometryUncertainty> {
+    Ok(
+        crate::scalar::try_compare(&overlap.try_area()?, minimum)?.is_gt()
+            && !overlap.try_is_empty()?,
+    )
+}
+
 /// Regularize a collection before measuring covered material. Authored pieces
 /// may repeat or overlap; their individual areas and counts are not additive.
 pub(crate) fn combine_regions(

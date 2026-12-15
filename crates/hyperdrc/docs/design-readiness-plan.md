@@ -50,12 +50,9 @@ should not become primitive-float geometry decisions.
 
 ## Implemented Checks
 
-- `mask-island-keepout`: treat each closed polygon or multipolygon island in a
-  layer as the target island, offset that island and the remaining mask geometry
-  by the requested keepout distance, intersect the two offset regions, and report
-  the resulting coordinates as a violation when a non-empty shape remains.
-  Island-neighbor selection uses a layer polygon spatial index before exact
-  expanded-island intersection review.
+- `mask-island-keepout` reports an error for each pair of mask profiles whose
+  round offsets overlap in material above the area cutoff. Both profiles
+  receive the full keepout distance. The earlier index identifies the pair.
 - `copper-overlap`: intersect one copper layer with another copper layer and
   report overlapping geometry that may create unintended capacitance. When
   IPC-D-356 net points are loaded, overlap regions with one net are downgraded
@@ -89,10 +86,10 @@ should not become primitive-float geometry decisions.
   use native component bounds to select candidates for exact subtraction.
   Each residual component must exceed the minimum area before it needs a
   finite report. Independent failures remain visible alongside findings.
-- `paste-aperture-ratio`: compare paste area over each paired copper island
-  against configured minimum and maximum paste-to-copper ratios. Candidate paste
-  apertures use a layer polygon spatial index before exact copper/paste
-  intersection and ratio review.
+- `paste-aperture-ratio` selects apertures with a nonempty intersection above
+  the area cutoff on a copper profile. Divide the area of their full union
+  by that profile's area. This counts overhang and avoids double counting
+  repeated paste. Warn outside the inclusive ratio limits.
 - `thermal-pad-paste-windowpane-readiness`: warn when a large copper island has
   one high-coverage paste aperture instead of a split or reduced windowpane
   pattern. Native aperture bounds select candidates for exact copper/paste
@@ -109,12 +106,12 @@ should not become primitive-float geometry decisions.
   parsed KiCad via drill openings so via fill, cap, tent, or stencil keepout
   intent is reviewed before assembly. Where no plated drill matches, report
   via copper as a proxy. Native aperture bounds select possible overlaps.
-- `minimum-paste-aperture`: warn when explicit paste layers contain apertures
-  whose minimum bounding dimension is below the configured minimum width.
-- `paste-aperture-spacing`: warn when apertures on an explicit paste layer are
-  closer than the configured minimum width, catching stencil bridge risk.
-  Aperture-neighbor selection uses a layer polygon spatial index before exact
-  offset/intersection review.
+- `minimum-paste-aperture` warns when the shorter axis-aligned span of an
+  eligible aperture falls below the minimum width. This proxy can miss
+  narrow features in rotated or irregular apertures.
+- `paste-aperture-spacing` offsets each aperture and the union of its
+  neighbors by half the requested spacing. A close pair can produce
+  two warnings. Contact without material overlap is clear.
 - `paste-mask-alignment` joins paste/copper and copper/mask pairs by
   their shared copper layer and warns where paste extends beyond the
   combined mask openings.
@@ -123,14 +120,13 @@ should not become primitive-float geometry decisions.
   intersection review.
 - `solder-mask-opening-coverage` reports an error for paired copper that
   would remain covered by mask after subtracting the openings.
-- `solder-mask-opening-ratio-readiness`: compare paired solder-mask opening
-  area against each copper island and warn when the opening-to-copper ratio is
-  outside the configured range, giving NSMD/SMD and BGA mask-opening growth a
-  flattened-Gerber review gate.
-- `solder-mask-annular-ring-readiness`: expand each paired copper island by the
-  configured mask annular-ring relief and warn when nearby solder-mask openings
-  do not cover that process allowance. Mask-opening candidates use the layer
-  polygon spatial index before exact expanded-copper subtraction.
+- `solder-mask-opening-ratio-readiness` uses the full union of qualifying
+  openings as in paste ratio review. Growth beyond the copper pad counts.
+  The ratio alone cannot establish the intended mask definition.
+- `solder-mask-annular-ring-readiness` warns when openings leave part of a
+  copper profile's round dilation uncovered. A nonpositive radial allowance
+  disables this review. Both the copper profile and each reported remnant
+  must exceed the area cutoff.
 - `solder-mask-expansion` warns where mask openings extend beyond the paired
   copper after applying the configured clearance. The native feature check
   uses the same signed copper margin convention as paste overhang.
@@ -140,10 +136,9 @@ should not become primitive-float geometry decisions.
   spatial index before exact offset-ring intersection.
 - `solder-mask-board-edge-clearance`: warn when explicit mask-opening layers
   fall outside the board outline eroded by the configured clearance.
-- `solder-mask-opening-spacing`: warn when openings on an explicit mask layer
-  are closer than the configured minimum mask bridge width. Opening-neighbor
-  selection uses the layer polygon spatial index before exact expanded-opening
-  intersection review.
+- `solder-mask-opening-spacing` offsets both openings by half the
+  requested bridge width. Report one warning per unordered pair with
+  material overlap above the area cutoff. Tangency alone is clear.
 - `silkscreen-overlap`: intersect silkscreen with explicitly paired blocker
   geometry such as copper, paste, or mask openings. Blocker candidates use the
   layer polygon spatial index before exact intersection review.
@@ -166,10 +161,12 @@ should not become primitive-float geometry decisions.
   review gate even when source text semantics are unavailable.
 - `min-copper-neck`: approximate thin copper features by eroding and re-growing
   copper with half the requested minimum width, then reporting removed geometry.
-- `solder-mask-sliver`: approximate thin solder mask webs by eroding and
-  re-growing mask geometry with half the requested minimum mask web width.
-- `minimum-mask-opening`: warn when explicit mask-opening layers contain
-  openings whose minimum bounding dimension is below the configured mask width.
+- `solder-mask-sliver` flags material lost after erosion and regrowth by
+  half the minimum width. If the operation is clear, also check individual
+  profiles for a positive short span below the limit. This heuristic can
+  flag corners. Interpret the result using the supplied mask polarity.
+- `minimum-mask-opening` warns when the shorter axis-aligned span of a
+  mask opening above the area cutoff falls below the minimum mask width.
 - `acid-trap`: report copper polygon vertices whose angle is below a configured
   threshold. Board-context trace-junction candidates use a copper spatial index
   before exact same-net overlap and angle review.

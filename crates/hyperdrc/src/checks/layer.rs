@@ -18,6 +18,18 @@ pub use coverage::{
 /// Check retained copper margins, native area gates and failure scope.
 #[cfg(test)]
 mod coverage_regressions;
+/// Test native opening decisions and independent reporting across all nine checks.
+#[cfg(test)]
+mod opening_regressions;
+mod openings;
+/// Compare the native area and dimensions of process profiles and copper.
+pub use openings::{
+    minimum_mask_opening, minimum_paste_aperture, paste_aperture_ratio,
+    solder_mask_annular_ring_readiness, solder_mask_opening_ratio_readiness, solder_mask_sliver,
+};
+mod spacing;
+/// Review clearance conflicts on one process layer.
+pub use spacing::{mask_island_keepout, paste_aperture_spacing, solder_mask_opening_spacing};
 mod width;
 use width::convex_polygon_width_at_least;
 
@@ -39,109 +51,48 @@ use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
 const DUPLICATE_LAYER_OVERLAP_RATIO: &str = "0.999999";
 
-/// Run the `mask_island_keepout` design-readiness check or report helper.
-///
-/// Mask-island neighbors use `LayerPolygonSpatialIndex` before exact expanded
-/// island intersection. The grid is only a broad phase: bbox-center candidates are never reported
-/// until the offset CSG predicate produces non-trivial shapes.
-pub fn mask_island_keepout(
-    layer_name: &str,
-    region: &PcbRegion,
-    keepout: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("mask-island-keepout", &[layer_name], || {
-        let polygons = region.try_to_multipolygon()?.0;
-        let doubled_keepout = keepout * crate::scalar::scalar("2");
-        let broad_phase_keepout = scalar_broad_phase_radius(&doubled_keepout);
-        let index = LayerPolygonSpatialIndex::new(&polygons, broad_phase_keepout);
-        log::trace!(
-            "mask-island keepout: layer={layer_name} islands={} buckets={} keepout={keepout:.6}",
-            polygons.len(),
-            index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let mut candidate_pairs = 0usize;
-
-        for island_index in 0..polygons.len() {
-            let candidate_indexes = index.later_candidates_near(island_index, broad_phase_keepout);
-            candidate_pairs += candidate_indexes.len();
-            for neighbor_index in candidate_indexes {
-                if !polygons_within_clearance(
-                    &polygons[island_index],
-                    &polygons[neighbor_index],
-                    &doubled_keepout,
-                ) {
-                    continue;
-                }
-
-                // Offset both candidate islands and intersect only after a bounding
-                // box broad phase. This avoids rebuilding and offsetting the rest
-                // of a dense soldermask layer for every island while preserving the
-                // same exact polygon predicate for nearby island pairs.
-                let island =
-                    polygon_to_profile(polygons[island_index].clone(), Some(metadata(layer_name)));
-                let neighbor = polygon_to_profile(
-                    polygons[neighbor_index].clone(),
-                    Some(metadata(layer_name)),
-                );
-                let layers = vec![layer_name.to_string()];
-                let expanded_island = match offset_for_check(
-                    &island,
-                    keepout.clone(),
-                    "mask-island-keepout",
-                    layers.clone(),
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let expanded_neighbor = match offset_for_check(
-                    &neighbor,
-                    keepout.clone(),
-                    "mask-island-keepout",
-                    layers,
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let overlap = match intersection_for_check(
-                    &expanded_island,
-                    &expanded_neighbor,
-                    "mask-island-keepout",
-                    vec![layer_name.to_string()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-
-                if !shapes.is_empty() {
-                    violations.push(Violation::new(
-                    "mask-island-keepout",
-                    Severity::Error,
-                    vec![layer_name.to_string()],
-                    Some(island_index),
-                    shapes,
-                    Vec::new(),
-                    Some(format!(
-                        "island keepout intersects neighboring mask geometry after {keepout} offset"
-                    )),
-                ));
-                }
-            }
-        }
-
-        log::trace!(
-            "mask-island keepout finished: layer={layer_name} candidate_pairs={} violations={}",
-            candidate_pairs,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
+/// Aggregate all candidate profiles using their native owners, with
+/// the original process layer label for subsequent diagnostics.
+fn joined_profiles(
+    regions: impl Iterator<Item = PcbRegion>,
+    name: &str,
+) -> Result<PcbRegion, crate::PcbGeometryUncertainty> {
+    let owned = regions.collect::<Vec<_>>();
+    crate::geometry::regions_to_profile(&owned.iter().collect::<Vec<_>>(), Some(metadata(name)))
 }
 
+/// Measure each regularized result component independently before
+/// projecting it. Retain other shapes after a failed integral or report.
+fn material_shapes(
+    region: &PcbRegion,
+    name: &str,
+    min_area: &Scalar,
+    check: &str,
+    layers: &[&str],
+    findings: &mut Vec<Violation>,
+) -> Vec<crate::report::ViolationPolygon> {
+    use crate::checks::geometry_result_for_check;
+    let mut shapes = Vec::new();
+    let Some(parts) =
+        geometry_result_for_check(region.exact_component_regions(), check, layers, findings)
+    else {
+        return shapes;
+    };
+    for part in parts {
+        let profile = crate::projection::NativeProfile::Component(part);
+        if let Some(polygons) = geometry_result_for_check(
+            profile.shapes_above(name, min_area),
+            check,
+            layers,
+            findings,
+        ) {
+            shapes.extend(polygons);
+        }
+    }
+    shapes
+}
+
+/// Use native polygon bounds when available. Keep unknown pairs eligible.
 fn polygons_within_clearance(
     left: &Polygon<f64>,
     right: &Polygon<f64>,
@@ -153,6 +104,12 @@ fn polygons_within_clearance(
     let Some(right) = right.try_bounds().ok().flatten() else {
         return true;
     };
+    bounds_within_clearance(&left, &right, clearance)
+}
+
+/// Reject only a proved gap along an axis. Treat negative clearance
+/// as zero for scheduling, since erosion stays inside the source.
+fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &Scalar) -> bool {
     let Ok(sign) = crate::scalar::try_compare(clearance, &Scalar::zero()) else {
         return true;
     };
@@ -608,241 +565,6 @@ pub fn solder_mask_overlap_clearance(
     )
 }
 
-/// Run the `paste_aperture_ratio` design-readiness check or report helper.
-///
-/// Paste candidates for each copper island are selected with the private
-/// layer-polygon spatial index before exact copper/paste intersection, keeping sparse stencil
-/// layers from scanning every aperture for every pad.
-pub fn paste_aperture_ratio(
-    paste_name: &str,
-    paste: &PcbRegion,
-    copper_name: &str,
-    copper: &PcbRegion,
-    min_ratio: &Scalar,
-    max_ratio: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("paste-aperture-ratio", &[paste_name, copper_name], || {
-        let mut violations = Vec::new();
-        let paste_polygons = paste.try_to_multipolygon()?.0;
-        let paste_index = LayerPolygonSpatialIndex::new(&paste_polygons, 0.0);
-        log::trace!(
-            "paste-aperture-ratio: paste_layer={paste_name} copper_layer={copper_name} paste_apertures={} paste_buckets={} min_ratio={min_ratio:#.3} max_ratio={max_ratio:#.3}",
-            paste_polygons.len(),
-            paste_index.bucket_count(),
-            min_ratio = min_ratio.diagnostic_decimal(-256),
-            max_ratio = max_ratio.diagnostic_decimal(-256),
-        );
-        let mut candidate_apertures = 0usize;
-
-        for (island_index, copper_polygon) in
-            copper.try_to_multipolygon()?.0.into_iter().enumerate()
-        {
-            let copper_area = polygon_area_scalar(&copper_polygon)?;
-            if crate::scalar::try_compare(&copper_area, min_area)?.is_le() {
-                continue;
-            }
-
-            let island = polygon_to_profile(copper_polygon.clone(), Some(metadata(copper_name)));
-            let candidate_indexes = paste_index.candidates_near_polygon(&copper_polygon, 0.0);
-            candidate_apertures += candidate_indexes.len();
-            let mut qualifying_regions = Vec::new();
-            for index in candidate_indexes {
-                let paste_polygon = &paste_polygons[index];
-                let paste_island =
-                    polygon_to_profile(paste_polygon.clone(), Some(metadata(paste_name)));
-                let overlap = match intersection_for_check(
-                    &island,
-                    &paste_island,
-                    "paste-aperture-ratio",
-                    vec![paste_name.to_string(), copper_name.to_string()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                if crate::scalar::try_compare(&overlap.try_area()?, min_area)?.is_gt() {
-                    qualifying_regions.push(paste_island);
-                }
-            }
-            let paste_area = super::combine_regions(qualifying_regions)?.try_area()?;
-            let ratio = crate::scalar::try_divide(&paste_area, &copper_area)?;
-
-            if crate::scalar::try_compare(&ratio, min_ratio)?.is_ge()
-                && crate::scalar::try_compare(&ratio, max_ratio)?.is_le()
-            {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "paste-aperture-ratio",
-            Severity::Warning,
-            vec![paste_name.to_string(), copper_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&island.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "paste-to-copper area ratio {ratio:#.3} is outside configured range {min_ratio:#.3}..{max_ratio:#.3}",
-                ratio = ratio.diagnostic_decimal(-256),
-                min_ratio = min_ratio.diagnostic_decimal(-256),
-                max_ratio = max_ratio.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        log::trace!(
-            "paste-aperture-ratio finished: paste_layer={paste_name} copper_layer={copper_name} candidate_apertures={} violations={}",
-            candidate_apertures,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `minimum_paste_aperture` design-readiness check or report helper.
-pub fn minimum_paste_aperture(
-    paste_name: &str,
-    paste: &PcbRegion,
-    min_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("minimum-paste-aperture", &[paste_name], || {
-        let mut violations = Vec::new();
-
-        for (island_index, polygon) in paste.try_to_multipolygon()?.0.into_iter().enumerate() {
-            let area = polygon_area_scalar(&polygon)?;
-            let Some(bounds) = polygon_bounds_scalar(&polygon)? else {
-                continue;
-            };
-            let width = &bounds[2] - &bounds[0];
-            let height = &bounds[3] - &bounds[1];
-            let smallest_dimension = if crate::scalar::try_compare(&width, &height)?.is_le() {
-                width
-            } else {
-                height
-            };
-
-            if crate::scalar::try_compare(&smallest_dimension, min_width)?.is_ge()
-                || crate::scalar::try_compare(&area, min_area)?.is_le()
-            {
-                continue;
-            }
-
-            let aperture = polygon_to_profile(polygon, Some(metadata(paste_name)));
-            violations.push(Violation::new(
-            "minimum-paste-aperture",
-            Severity::Warning,
-            vec![paste_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&aperture.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "paste aperture minimum dimension {smallest_dimension:#.6} is below {min_width:#.6}",
-                smallest_dimension = smallest_dimension.diagnostic_decimal(-256),
-                min_width = min_width.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        Ok(violations)
-    })
-}
-
-/// Run the `paste_aperture_spacing` design-readiness check or report helper.
-///
-/// Candidate aperture neighbors are selected through `LayerPolygonSpatialIndex`
-/// before exact offset/intersection review. The index is only a conservative
-/// broad phase, so
-/// sparse paste layers avoid repeated whole-layer CSG unions without changing
-/// the exact violation predicate.
-pub fn paste_aperture_spacing(
-    paste_name: &str,
-    paste: &PcbRegion,
-    min_spacing: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("paste-aperture-spacing", &[paste_name], || {
-        let polygons = paste.try_to_multipolygon()?.0;
-        let broad_phase_spacing = scalar_broad_phase_radius(min_spacing);
-        let index = LayerPolygonSpatialIndex::new(&polygons, broad_phase_spacing);
-        log::trace!(
-            "paste-aperture-spacing: layer={paste_name} apertures={} buckets={} min_spacing={min_spacing:.6}",
-            polygons.len(),
-            index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let expansion = crate::scalar::half(min_spacing);
-        let mut candidate_pairs = 0usize;
-
-        for island_index in 0..polygons.len() {
-            let candidate_indexes = index.candidates_near(island_index, broad_phase_spacing);
-            candidate_pairs += candidate_indexes.len();
-            if candidate_indexes.is_empty() {
-                continue;
-            }
-
-            let island =
-                polygon_to_profile(polygons[island_index].clone(), Some(metadata(paste_name)));
-            let candidate_polygons = candidate_indexes
-                .into_iter()
-                .map(|index| polygons[index].clone())
-                .collect::<Vec<_>>();
-            let remaining = polygons_to_profile(candidate_polygons, Some(metadata(paste_name)));
-            let expanded_island = match offset_for_check(
-                &island,
-                expansion.clone(),
-                "paste-aperture-spacing",
-                vec![paste_name.to_string()],
-            ) {
-                Ok(expanded) => expanded,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let expanded_remaining = match offset_for_check(
-                &remaining,
-                expansion.clone(),
-                "paste-aperture-spacing",
-                vec![paste_name.to_string()],
-            ) {
-                Ok(expanded) => expanded,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let overlap = match intersection_for_check(
-                &expanded_island,
-                &expanded_remaining,
-                "paste-aperture-spacing",
-                vec![paste_name.to_string()],
-            ) {
-                Ok(overlap) => overlap,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "paste-aperture-spacing",
-                Severity::Warning,
-                vec![paste_name.to_string()],
-                Some(island_index),
-                shapes,
-                Vec::new(),
-                Some(format!(
-                    "paste apertures are closer than minimum spacing {min_spacing}"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "paste-aperture-spacing finished: layer={paste_name} candidate_pairs={} violations={}",
-            candidate_pairs,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
 /// Run the `exposed_copper` design-readiness check or report helper.
 ///
 /// Copper islands are intersected only with indexed nearby mask openings before
@@ -873,221 +595,6 @@ pub fn exposed_copper(
         overlap,
         min_area,
         "copper intersects solder mask openings".to_string(),
-    )
-}
-
-/// Warn when paired solder-mask openings are unusually small or large for copper.
-///
-/// This is a flattened-layer proxy for NSMD/SMD and BGA mask-opening review:
-/// each copper island is matched to indexed nearby mask openings, exact
-/// copper/mask intersection confirms the candidate, and the total opening area
-/// is compared with the copper island area. Merged openings, under-opened pads,
-/// and excessive growth can all change solder joint geometry, so HyperDRC
-/// reports the ratio for release review instead of inferring the intended mask
-/// definition.
-///
-/// BGA escape geometry and pad definition choices affect solder-joint
-/// performance. Candidate selection is only a broad phase before exact CSG.
-pub fn solder_mask_opening_ratio_readiness(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    min_ratio: &Scalar,
-    max_ratio: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "solder-mask-opening-ratio-readiness",
-        &[copper_name, mask_name],
-        || {
-            let mut violations = Vec::new();
-            let mask_polygons = mask_openings.try_to_multipolygon()?.0;
-            let mask_index = LayerPolygonSpatialIndex::new(&mask_polygons, 0.0);
-            log::trace!(
-                "solder-mask opening-ratio readiness: copper_layer={copper_name} mask_layer={mask_name} mask_openings={} mask_buckets={} min_ratio={min_ratio:#.3} max_ratio={max_ratio:#.3}",
-                mask_polygons.len(),
-                mask_index.bucket_count(),
-                min_ratio = min_ratio.diagnostic_decimal(-256),
-                max_ratio = max_ratio.diagnostic_decimal(-256),
-            );
-            let mut candidate_openings = 0usize;
-
-            for (island_index, copper_polygon) in
-                copper.try_to_multipolygon()?.0.into_iter().enumerate()
-            {
-                let copper_area = polygon_area_scalar(&copper_polygon)?;
-                if crate::scalar::try_compare(&copper_area, min_area)?.is_le() {
-                    continue;
-                }
-
-                let island =
-                    polygon_to_profile(copper_polygon.clone(), Some(metadata(copper_name)));
-                let candidate_indexes = mask_index.candidates_near_polygon(&copper_polygon, 0.0);
-                candidate_openings += candidate_indexes.len();
-                let mut qualifying_regions = Vec::new();
-                for index in candidate_indexes {
-                    let mask_polygon = &mask_polygons[index];
-                    let mask_island =
-                        polygon_to_profile(mask_polygon.clone(), Some(metadata(mask_name)));
-                    let overlap = match intersection_for_check(
-                        &island,
-                        &mask_island,
-                        "solder-mask-opening-ratio-readiness",
-                        vec![copper_name.to_string(), mask_name.to_string()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    if crate::scalar::try_compare(&overlap.try_area()?, min_area)?.is_gt() {
-                        qualifying_regions.push(mask_island);
-                    }
-                }
-                let opening_area = super::combine_regions(qualifying_regions)?.try_area()?;
-                let ratio = crate::scalar::try_divide(&opening_area, &copper_area)?;
-
-                if crate::scalar::try_compare(&ratio, min_ratio)?.is_ge()
-                    && crate::scalar::try_compare(&ratio, max_ratio)?.is_le()
-                {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-            "solder-mask-opening-ratio-readiness",
-            Severity::Warning,
-            vec![copper_name.to_string(), mask_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&island.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "solder-mask opening-to-copper area ratio {ratio:#.3} is outside configured range {min_ratio:#.3}..{max_ratio:#.3}; review NSMD/SMD pad definition and BGA mask opening growth",
-                ratio = ratio.diagnostic_decimal(-256),
-                min_ratio = min_ratio.diagnostic_decimal(-256),
-                max_ratio = max_ratio.diagnostic_decimal(-256),
-            )),
-        ));
-            }
-
-            log::trace!(
-                "solder-mask opening-ratio readiness finished: copper_layer={copper_name} mask_layer={mask_name} candidate_openings={} violations={}",
-                candidate_openings,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
-/// Warn when solder-mask openings do not provide minimum relief around copper.
-///
-/// This complements [`solder_mask_opening_coverage`]: coverage catches
-/// mask-on-pad, while this check asks whether the opening still covers the pad
-/// after expanding copper by the configured mask annular ring. It is a
-/// manufacturability proxy for mask registration tolerance and avoids claiming
-/// exact soldermask-process capability from Gerber polygons alone.
-///
-/// Per-island lookup only proposes candidates. Lateral process variation for
-/// fine features near manufacturing limits must be budgeted before release.
-pub fn solder_mask_annular_ring_readiness(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    min_mask_annular_ring: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "solder-mask-annular-ring-readiness",
-        &[copper_name, mask_name],
-        || {
-            if crate::scalar::try_compare(min_mask_annular_ring, &Scalar::zero())?.is_le() {
-                return Ok(Vec::new());
-            }
-
-            let copper_polygons = copper.try_to_multipolygon()?.0;
-            let copper_count = copper_polygons.len();
-            let mask_polygons = mask_openings.try_to_multipolygon()?.0;
-            let broad_phase_ring = scalar_broad_phase_radius(min_mask_annular_ring);
-            let mask_index = LayerPolygonSpatialIndex::new(&mask_polygons, broad_phase_ring);
-            log::trace!(
-                "solder-mask annular-ring readiness: copper={copper_name} copper_islands={} mask={mask_name} mask_openings={} mask_buckets={} min_ring={min_mask_annular_ring:.6}",
-                copper_count,
-                mask_polygons.len(),
-                mask_index.bucket_count()
-            );
-
-            let mut violations = Vec::new();
-            let mut candidate_openings = 0usize;
-
-            for (island_index, copper_polygon) in copper_polygons.into_iter().enumerate() {
-                if crate::scalar::try_compare(&polygon_area_scalar(&copper_polygon)?, min_area)?
-                    .is_le()
-                {
-                    continue;
-                }
-
-                let candidates =
-                    mask_index.candidates_near_polygon(&copper_polygon, broad_phase_ring);
-                candidate_openings += candidates.len();
-                let copper_island = polygon_to_profile(copper_polygon, Some(metadata(copper_name)));
-                let required_opening = match offset_for_check(
-                    &copper_island,
-                    min_mask_annular_ring.clone(),
-                    "solder-mask-annular-ring-readiness",
-                    vec![copper_name.to_string(), mask_name.to_string()],
-                ) {
-                    Ok(required_opening) => required_opening,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let missing_relief = if candidates.is_empty() {
-                    required_opening
-                } else {
-                    let candidate_openings = candidates
-                        .into_iter()
-                        .map(|index| mask_polygons[index].clone())
-                        .collect::<Vec<_>>();
-                    let mask_region =
-                        polygons_to_profile(candidate_openings, Some(metadata(mask_name)));
-                    match difference_for_check(
-                        &required_opening,
-                        &mask_region,
-                        "solder-mask-annular-ring-readiness",
-                        vec![copper_name.to_string(), mask_name.to_string()],
-                    ) {
-                        Ok(missing_relief) => missing_relief,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    }
-                };
-                let shapes = multipolygon_to_shapes_scalar(
-                    &missing_relief.try_to_multipolygon()?,
-                    min_area,
-                )?;
-                if shapes.is_empty() {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-            "solder-mask-annular-ring-readiness",
-            Severity::Warning,
-            vec![copper_name.to_string(), mask_name.to_string()],
-            Some(island_index),
-            shapes,
-            Vec::new(),
-            Some(format!(
-                "solder mask opening does not cover copper expanded by minimum mask annular ring {min_mask_annular_ring:.6}; review mask registration and opening growth"
-            )),
-        ));
-            }
-
-            log::trace!(
-                "solder-mask annular-ring readiness finished: copper={copper_name} mask={mask_name} candidate_openings={} violations={}",
-                candidate_openings,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
     )
 }
 
@@ -1468,238 +975,6 @@ pub fn min_copper_neck_width(
     })
 }
 
-/// Run the `solder_mask_sliver` design-readiness check or report helper.
-pub fn solder_mask_sliver(
-    mask_name: &str,
-    mask: &PcbRegion,
-    min_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("solder-mask-sliver", &[mask_name], || {
-        let radius = crate::scalar::half(min_width);
-        // Same opening operation as the copper neck-width check, applied to residual
-        // mask geometry. The result is the geometry that is too thin to survive the
-        // configured web width.
-        let eroded = match offset_for_check(
-            mask,
-            -radius.clone(),
-            "solder-mask-sliver",
-            vec![mask_name.to_string()],
-        ) {
-            Ok(eroded) => eroded,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let reconstructed = match offset_for_check(
-            &eroded,
-            radius,
-            "solder-mask-sliver",
-            vec![mask_name.to_string()],
-        ) {
-            Ok(reconstructed) => reconstructed,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let slivers = match difference_for_check(
-            mask,
-            &reconstructed,
-            "solder-mask-sliver",
-            vec![mask_name.to_string()],
-        ) {
-            Ok(slivers) => slivers,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let mut violations = shapes_violation_scalar(
-            "solder-mask-sliver",
-            Severity::Warning,
-            vec![mask_name.to_string()],
-            slivers,
-            min_area,
-            format!("solder mask geometry is removed by opening with width {min_width}"),
-        );
-        if violations.is_empty() {
-            let mut narrow = Vec::new();
-            for polygon in mask.try_to_multipolygon()?.0 {
-                let area = polygon_area_scalar(&polygon)?;
-                if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
-                    continue;
-                }
-                let Some(dimension) = polygon_minimum_bounding_dimension_scalar(&polygon)? else {
-                    continue;
-                };
-                if crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
-                    && crate::scalar::try_compare(&dimension, min_width)?.is_lt()
-                {
-                    narrow.push(polygon);
-                }
-            }
-            let narrow = MultiPolygon(narrow);
-            let shapes = multipolygon_to_shapes_scalar(&narrow, min_area)?;
-            if !shapes.is_empty() {
-                violations.push(Violation::new(
-                    "solder-mask-sliver",
-                    Severity::Warning,
-                    vec![mask_name.to_string()],
-                    None,
-                    shapes,
-                    Vec::new(),
-                    Some(format!(
-                        "solder mask geometry is below configured width {min_width}"
-                    )),
-                ));
-            }
-        }
-        Ok(violations)
-    })
-}
-
-/// Run the `minimum_mask_opening` design-readiness check or report helper.
-pub fn minimum_mask_opening(
-    mask_name: &str,
-    mask: &PcbRegion,
-    min_opening: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("minimum-mask-opening", &[mask_name], || {
-        let mut violations = Vec::new();
-
-        for (island_index, polygon) in mask.try_to_multipolygon()?.0.into_iter().enumerate() {
-            let area = polygon_area_scalar(&polygon)?;
-            let Some(bounds) = polygon_bounds_scalar(&polygon)? else {
-                continue;
-            };
-            let width = &bounds[2] - &bounds[0];
-            let height = &bounds[3] - &bounds[1];
-            let smallest_dimension = if crate::scalar::try_compare(&width, &height)?.is_le() {
-                width
-            } else {
-                height
-            };
-
-            if crate::scalar::try_compare(&smallest_dimension, min_opening)?.is_ge()
-                || crate::scalar::try_compare(&area, min_area)?.is_le()
-            {
-                continue;
-            }
-
-            let opening = polygon_to_profile(polygon, Some(metadata(mask_name)));
-            violations.push(Violation::new(
-            "minimum-mask-opening",
-            Severity::Warning,
-            vec![mask_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&opening.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "solder mask opening minimum dimension {smallest_dimension:#.6} is below {min_opening:#.6}",
-                smallest_dimension = smallest_dimension.diagnostic_decimal(-256),
-                min_opening = min_opening.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        Ok(violations)
-    })
-}
-
-/// Run the `solder_mask_opening_spacing` design-readiness check or report helper.
-///
-/// Opening-neighbor selection uses the same private layer-polygon spatial index
-/// as paste spacing before the exact expanded-opening intersection. This keeps
-/// sparse mask-opening layers bounded while retaining the CSG predicate that
-/// reports actual solder-mask bridge conflicts.
-pub fn solder_mask_opening_spacing(
-    mask_name: &str,
-    mask: &PcbRegion,
-    min_spacing: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("solder-mask-opening-spacing", &[mask_name], || {
-        let openings = mask.try_to_multipolygon()?.0;
-        let broad_phase_spacing = scalar_broad_phase_radius(min_spacing);
-        let index = LayerPolygonSpatialIndex::new(&openings, broad_phase_spacing);
-        log::trace!(
-            "solder-mask-opening-spacing: layer={mask_name} openings={} buckets={} min_spacing={min_spacing:.6}",
-            openings.len(),
-            index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let expansion = crate::scalar::half(min_spacing);
-        let mut candidate_pairs = 0usize;
-
-        for opening_index in 0..openings.len() {
-            let candidate_indexes = index.later_candidates_near(opening_index, broad_phase_spacing);
-            candidate_pairs += candidate_indexes.len();
-            for neighbor_index in candidate_indexes {
-                if !polygons_within_clearance(
-                    &openings[opening_index],
-                    &openings[neighbor_index],
-                    min_spacing,
-                ) {
-                    continue;
-                }
-
-                let opening =
-                    polygon_to_profile(openings[opening_index].clone(), Some(metadata(mask_name)));
-                let neighbor =
-                    polygon_to_profile(openings[neighbor_index].clone(), Some(metadata(mask_name)));
-                let expanded_opening = match offset_for_check(
-                    &opening,
-                    expansion.clone(),
-                    "solder-mask-opening-spacing",
-                    vec![mask_name.to_string()],
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let expanded_neighbor = match offset_for_check(
-                    &neighbor,
-                    expansion.clone(),
-                    "solder-mask-opening-spacing",
-                    vec![mask_name.to_string()],
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let bridge_conflict = match intersection_for_check(
-                    &expanded_opening,
-                    &expanded_neighbor,
-                    "solder-mask-opening-spacing",
-                    vec![mask_name.to_string()],
-                ) {
-                    Ok(bridge_conflict) => bridge_conflict,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes = multipolygon_to_shapes_scalar(
-                    &bridge_conflict.try_to_multipolygon()?,
-                    min_area,
-                )?;
-                if shapes.is_empty() {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                    "solder-mask-opening-spacing",
-                    Severity::Warning,
-                    vec![mask_name.to_string()],
-                    Some(opening_index),
-                    shapes,
-                    Vec::new(),
-                    Some(format!(
-                        "solder mask openings are closer than minimum bridge width {min_spacing}"
-                    )),
-                ));
-            }
-        }
-
-        log::trace!(
-            "solder-mask-opening-spacing finished: layer={mask_name} candidate_pairs={} violations={}",
-            candidate_pairs,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
 /// Run the `acid_trap_candidates` design-readiness check or report helper.
 pub fn acid_trap_candidates(
     copper_name: &str,
@@ -1964,15 +1239,18 @@ fn polygon_minimum_bounding_dimension_scalar(
     let Some(bounds) = polygon_bounds_scalar(polygon)? else {
         return Ok(None);
     };
+    short_span(bounds).map(Some)
+}
+
+/// Select the smaller native axis span. A refused ordering propagates.
+fn short_span(bounds: [Scalar; 4]) -> Result<Scalar, crate::PcbGeometryUncertainty> {
     let width = &bounds[2] - &bounds[0];
     let height = &bounds[3] - &bounds[1];
-    Ok(Some(
-        if crate::scalar::try_compare(&width, &height)?.is_le() {
-            width
-        } else {
-            height
-        },
-    ))
+    Ok(if crate::scalar::try_compare(&width, &height)?.is_le() {
+        width
+    } else {
+        height
+    })
 }
 
 /// Require a positive extent strictly below the limit. Empty bounds supply no evidence.
@@ -3891,6 +3169,7 @@ pub(crate) mod tests {
         assert!(!locations_are_equal(&[1.0, 2.0], &[1.0 + 5.0e-10, 2.0]));
     }
 
+    /// Two full keepout offsets overlap across the one-tenth-unit gap.
     #[test]
     fn mask_island_keepout_reports_expanded_island_collision() {
         let layer = region(
@@ -3913,6 +3192,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A gap larger than twice the keepout leaves the two islands clear.
     #[test]
     fn mask_island_keepout_allows_distant_islands() {
         let layer = region(
@@ -3930,6 +3210,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Retain the one nearby collision while pruning two thousand distant islands.
     #[test]
     fn mask_island_keepout_culls_sparse_island_fields() {
         let mut islands = (0..2_000)
@@ -4447,6 +3728,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Report both a quarter-covered pad and an oversize aperture that extends beyond its pad.
     #[test]
     fn paste_aperture_ratio_reports_under_and_over_pasted_islands() {
         let copper = region(
@@ -4476,6 +3758,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A ratio of four fifths lies within the requested paste range.
     #[test]
     fn paste_aperture_ratio_allows_configured_ratio_range() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -4495,6 +3778,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep the local quarter-coverage warning among two thousand distant apertures.
     #[test]
     fn paste_aperture_ratio_culls_sparse_paste_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -4527,6 +3811,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// The short side of the long aperture falls below the paste width limit.
     #[test]
     fn minimum_paste_aperture_reports_too_narrow_apertures() {
         let paste = region("paste", vec![square(0.0, 0.0, 0.05, 0.3)]);
@@ -4542,6 +3827,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "minimum-paste-aperture");
     }
 
+    /// Both axis spans exceed the minimum paste width.
     #[test]
     fn minimum_paste_aperture_allows_large_apertures() {
         let paste = region("paste", vec![square(0.0, 0.0, 0.2, 0.3)]);
@@ -4557,6 +3843,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// One sub-limit gap warns at each of its two paste apertures.
     #[test]
     fn paste_aperture_spacing_reports_close_apertures() {
         let paste = region(
@@ -4579,6 +3866,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Half-spacing dilation on each side leaves this larger gap clear.
     #[test]
     fn paste_aperture_spacing_allows_compliant_apertures() {
         let paste = region(
@@ -4597,6 +3885,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Find both directed paste conflicts within the sparse two-thousand-aperture time budget.
     #[test]
     fn paste_aperture_spacing_culls_sparse_aperture_fields() {
         let mut apertures = (0..2_000)
@@ -4691,6 +3980,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A strip half the web limit yields one grouped sliver report.
     #[test]
     fn solder_mask_sliver_reports_thin_mask_webs() {
         let mask = region("mask", vec![square(0.0, 0.0, 0.05, 2.0)]);
@@ -4705,6 +3995,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// A narrow mask opening fails on its shorter axis alone.
     #[test]
     fn minimum_mask_opening_reports_too_small_openings() {
         let mask = region("mask", vec![square(0.0, 0.0, 0.05, 0.2)]);
@@ -4720,6 +4011,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "minimum-mask-opening");
     }
 
+    /// Both spans of the square mask opening exceed the limit.
     #[test]
     fn minimum_mask_opening_allows_large_openings() {
         let mask = region("mask", vec![square(0.0, 0.0, 0.2, 0.2)]);
@@ -4735,6 +4027,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A narrow bridge produces one warning for the unordered pair of openings.
     #[test]
     fn solder_mask_opening_spacing_reports_narrow_bridge() {
         let mask = region(
@@ -4757,6 +4050,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A fifth-unit gap clears the one-tenth-unit mask spacing.
     #[test]
     fn solder_mask_opening_spacing_allows_compliant_bridge() {
         let mask = region(
@@ -4775,6 +4069,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Report just the narrow bridge while pruning two thousand distant openings.
     #[test]
     fn solder_mask_opening_spacing_culls_sparse_opening_fields() {
         let mut openings = (0..2_000)
@@ -5731,6 +5026,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Warn on the undersize and oversize mask openings, leaving the middle pad clear.
     #[test]
     fn solder_mask_opening_ratio_reports_under_and_over_openings() {
         let copper = region(
@@ -5770,6 +5066,7 @@ pub(crate) mod tests {
         }));
     }
 
+    /// A slightly expanded opening stays within the configured area range.
     #[test]
     fn solder_mask_opening_ratio_allows_configured_range() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5789,6 +5086,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Retain the compliant local ratio within the sparse mask time budget.
     #[test]
     fn solder_mask_opening_ratio_culls_sparse_mask_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5821,6 +5119,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// The opening leaves some of the required registration allowance uncovered.
     #[test]
     fn solder_mask_annular_ring_reports_tight_openings() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5845,6 +5144,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// An opening extending beyond the round dilation provides sufficient relief.
     #[test]
     fn solder_mask_annular_ring_allows_configured_relief() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5863,6 +5163,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep the local relief defect within the two-thousand-opening time budget.
     #[test]
     fn solder_mask_annular_ring_culls_sparse_mask_opening_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);

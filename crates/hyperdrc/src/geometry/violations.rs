@@ -48,33 +48,58 @@ pub fn multipolygon_to_shapes_scalar(
             if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
                 continue;
             }
-            let area = polygon.unsigned_area();
-            let exterior = ring_to_coordinates(polygon.exterior());
-            let holes = polygon
-                .interiors()
-                .iter()
-                .map(ring_to_coordinates)
-                .collect::<Vec<_>>();
-            if !area.is_finite()
-                || exterior
-                    .iter()
-                    .chain(holes.iter().flatten())
-                    .flatten()
-                    .any(|value| !value.is_finite())
-            {
-                return Err(crate::operations::failure(
-                    "report-area-filter",
-                    None,
-                    "report area or coordinates are not finite",
-                ));
-            }
-            shapes.push(ViolationPolygon {
-                area,
-                exterior,
-                holes,
-            });
+            shapes.push(finite_shape(polygon)?);
         }
         Ok(shapes)
+    })
+}
+
+impl crate::projection::NativeProfile<'_> {
+    /// Test native area before projecting this one profile. Return no shapes
+    /// at equality. Keep the original report rings if present and require
+    /// finite coordinates and display area. Reuse the completed decision
+    /// so a generated component needs no second integral on a fresh polygon.
+    pub(crate) fn shapes_above(
+        self,
+        layer: &str,
+        minimum: &Scalar,
+    ) -> Result<Vec<ViolationPolygon>, crate::PcbGeometryUncertainty> {
+        crate::operations::evaluate("report-area-filter", Some(layer), || {
+            if !crate::scalar::try_compare(&self.area(layer)?, minimum)?.is_gt() {
+                return Ok(Vec::new());
+            }
+            self.report(layer)?.0.iter().map(finite_shape).collect()
+        })
+    }
+}
+
+/// Copy rings after the caller has certified the native area gate.
+/// Reject non-finite coordinates or overflow in the display area.
+fn finite_shape(polygon: &Polygon<f64>) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
+    let area = polygon.unsigned_area();
+    let exterior = ring_to_coordinates(polygon.exterior());
+    let holes = polygon
+        .interiors()
+        .iter()
+        .map(ring_to_coordinates)
+        .collect::<Vec<_>>();
+    if !area.is_finite()
+        || exterior
+            .iter()
+            .chain(holes.iter().flatten())
+            .flatten()
+            .any(|value| !value.is_finite())
+    {
+        return Err(crate::operations::failure(
+            "report-area-filter",
+            None,
+            "report area or coordinates are not finite",
+        ));
+    }
+    Ok(ViolationPolygon {
+        area,
+        exterior,
+        holes,
     })
 }
 
