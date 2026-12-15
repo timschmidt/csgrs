@@ -168,41 +168,38 @@ pub enum SurfaceFinish {
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `NetClassConfig`.
+/// Select copper by net name and optional anchor windows, then apply the
+/// class's configured constraints. Multiple classes may select one feature.
+/// Unset constraints can inherit defaults from named parents. Selectors stay
+/// local, so a class without net selectors can supply defaults without
+/// matching any feature directly.
 pub struct NetClassConfig {
-    /// Field `name`.
+    /// Name used by inheritance and diagnostics. For repeated nonblank names the last declaration supplies inherited values.
     pub name: String,
-    /// Field `extends`.
-    ///
-    /// Parent class names contribute unset constraint fields. Net selectors
-    /// (`nets` and `net_patterns`) stay local to each class so abstract parent
-    /// classes can safely carry only policy defaults.
+    /// Parent names in precedence order. A child value overrides inherited defaults.
     pub extends: Vec<String>,
-    /// Field `nets`.
+    /// Exact case-sensitive names. A literal or pattern match is sufficient.
     pub nets: Vec<String>,
-    /// Field `net_patterns`.
+    /// Case-sensitive selectors. Only the first `*` separates an independent
+    /// prefix and suffix test. The two ends can overlap. Later stars are literal.
     pub net_patterns: Vec<String>,
-    /// Field `regions`.
-    ///
-    /// Optional rectangular scoping windows. When present, this class applies
-    /// only to matching-net copper whose parsed feature location falls inside
-    /// at least one region. Parent class regions are not inherited because they
-    /// are selectors, not scalar policy defaults.
+    /// Optional closed windows in board coordinates. A hit in any window suffices.
     pub regions: Vec<NetClassRegionConfig>,
-    /// Field `min_width`.
+    /// Report an error for a positive shorter envelope span below this many millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_width: Option<Scalar>,
-    /// Field `min_clearance`.
+    /// Minimum native boundary gap in millimeters for different named nets on one layer.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_clearance: Option<Scalar>,
     /// Field `max_layer_count`.
     pub max_layer_count: Option<usize>,
     /// Field `min_via_count`.
     pub min_via_count: Option<usize>,
-    /// Field `min_current_width`.
+    /// Independently warn for a positive shorter envelope span below this many millimeters.
+    /// The screen does not calculate current capacity or temperature rise.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_current_width: Option<Scalar>,
-    /// Field `min_voltage_clearance`.
+    /// Additional lower bound on the cross-net gap. The greatest matching clearance governs.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_voltage_clearance: Option<Scalar>,
     /// Field `requires_reference_plane`.
@@ -215,20 +212,24 @@ pub struct NetClassConfig {
     /// Field `impedance_tolerance_ohms`.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub impedance_tolerance_ohms: Option<Scalar>,
-    /// Field `differential_pair`.
+    /// Group matching features by this exact pair label when a role is also supplied.
     pub differential_pair: Option<String>,
-    /// Field `differential_role`.
+    /// Assign the matching copper to one side of the named pair.
     pub differential_role: Option<DifferentialRole>,
-    /// Field `min_pair_spacing`.
+    /// Report same-layer non-via side gaps below the greatest applicable minimum in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_pair_spacing: Option<Scalar>,
-    /// Field `max_pair_spacing`.
+    /// Warn if the nearest comparable same-layer non-via gap exceeds the smallest applicable maximum in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_pair_spacing: Option<Scalar>,
-    /// Field `max_length`.
+    /// Warn above this sum of segment length proxies for one net in this class,
+    /// in millimeters. Each segment supplies its longest exterior chord or, without
+    /// a native line/arc view, its longer envelope span.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_length: Option<Scalar>,
-    /// Field `max_pair_skew`.
+    /// Upper bound in millimeters on the absolute difference of the two segment
+    /// proxy sums. A limit on either side covers both. The smallest applicable
+    /// limit governs and a segment counts once per pair and role.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_pair_skew: Option<Scalar>,
     /// Field `max_via_count`.
@@ -245,32 +246,35 @@ pub struct NetClassConfig {
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `NetClassRegionConfig`.
+/// A closed rectangular filter on a feature's native XY anchor. All four
+/// coordinates are required in board millimeters. Equal limits are valid.
+/// Missing or reversed limits produce a configuration warning and no match.
+/// Undecided bound comparisons retain geometry uncertainty.
 pub struct NetClassRegionConfig {
-    /// Field `name`.
+    /// Diagnostic label. Blank names fall back to a zero-based window index.
     pub name: String,
-    /// Field `min_x`.
+    /// Inclusive left edge.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_x: Option<Scalar>,
-    /// Field `min_y`.
+    /// Inclusive lower edge.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_y: Option<Scalar>,
-    /// Field `max_x`.
+    /// Inclusive right edge.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_x: Option<Scalar>,
-    /// Field `max_y`.
+    /// Inclusive upper edge.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_y: Option<Scalar>,
-    /// Field `layers`.
+    /// Restrict to these layer names after trimming each selector. Empty includes all layers.
     pub layers: Vec<String>,
 }
 
 #[derive(Copy, Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `DifferentialRole`.
+/// Side of a differential pair used to group copper for comparison.
 pub enum DifferentialRole {
-    /// Variant `Positive`.
+    /// Positive signal conductor.
     Positive,
-    /// Variant `Negative`.
+    /// Negative signal conductor.
     Negative,
 }

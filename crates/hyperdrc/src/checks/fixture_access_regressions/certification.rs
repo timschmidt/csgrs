@@ -367,16 +367,6 @@ impl Rule {
         }
     }
 }
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
 #[test]
 fn warm_checks_retain_exhaustion_and_retry() {
     let board = thermal_board(0.into(), scalar("0.5"));
@@ -388,7 +378,7 @@ fn warm_checks_retain_exhaustion_and_retry() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for rule in RULES {
                 uncertain(&rule.run(&board, &points));
             }
@@ -405,7 +395,7 @@ fn empty_checks_retain_exhaustion() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for rule in RULES {
                 uncertain(&rule.run(&board(vec![]), &[]));
             }

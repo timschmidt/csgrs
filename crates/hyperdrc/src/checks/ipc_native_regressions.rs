@@ -155,17 +155,6 @@ fn invalid_sidecar_diameter_cannot_enter_board_metadata() {
     assert_eq!(metadata(&board), original);
 }
 
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
-
 #[test]
 fn exhausted_annotation_leaves_metadata_unchanged() {
     let mut board = board(
@@ -177,7 +166,7 @@ fn exhausted_annotation_leaves_metadata_unchanged() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             apply_ipc356_nets(
                 &mut board,
                 &[point(0.into(), "NET", Some(scalar("0.4")))],
@@ -244,7 +233,7 @@ fn coverage_rejects_exhausted_work_before_an_empty_fast_path() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             uncertain(&ipc356_coverage(&board, &[], &Scalar::one()));
         },
     );

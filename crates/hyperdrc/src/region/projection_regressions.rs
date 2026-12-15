@@ -9,18 +9,6 @@ fn square() -> PcbRegion {
     polygons_to_profile(vec![rect_polygon([0.5, 0.5], [1.0, 1.0], 0.0)], None)
 }
 
-/// Request exact polynomial root isolation that consumes the enclosing zero refinement allowance.
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
-
 /// Require component extraction to propagate the retained source-construction error.
 #[test]
 fn failed_source_construction_cannot_publish_components() {
@@ -35,7 +23,7 @@ fn denied_component_extraction_is_retryable() {
     let mut during = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             during = Some(region.exact_component_regions().map(<[_]>::len).ok());
         });
     assert!(denied.result.is_err());
@@ -57,7 +45,7 @@ fn warm_component_cache_cannot_bypass_an_exhausted_scope() {
     let mut during = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             during = Some(region.exact_component_regions().map(<[_]>::len).ok());
         });
     assert!(denied.result.is_err());
@@ -146,7 +134,7 @@ fn report_cache_denial_is_retryable_for_authored_cold_and_warm_generated_views()
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 let error = region.try_to_multipolygon().unwrap_err();
                 assert!(error.detail.contains("budget exhausted"));
                 assert_eq!(region.finite_projection.get().is_some(), was_cached);
@@ -285,7 +273,7 @@ fn concurrent_preview_and_denied_queries_keep_independent_scope_receipts() {
                         PREDICATE_POLICY,
                         hypercurve::WorkBudget::ZERO,
                         || {
-                            deny_refinement();
+                            crate::test_support::deny_refinement();
                             assert!(region.try_to_multipolygon().is_err());
                             assert!(region.exact_component_regions().is_err());
                         },

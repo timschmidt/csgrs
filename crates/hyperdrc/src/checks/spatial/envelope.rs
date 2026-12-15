@@ -10,13 +10,19 @@ use super::{SPATIAL_GRID_EPSILON, bucket_coordinate};
 /// Monotone conversion preserves closed contacts despite rounding/saturation.
 /// Unknown or oversized enclosures remain explicit fallback candidates.
 pub(super) struct EnvelopeSpatialIndex {
+    /// Source indexes in each occupied grid cell. A large feature may occupy several cells.
     buckets: HashMap<(i64, i64), Vec<usize>>,
+    /// Outward finite enclosures in original order, with gaps for unknown bounds.
     bounds: Vec<Option<Rect<f64>>>,
+    /// Entries that cannot fit a bounded cell range. Always include these in grid queries.
     unindexed: Vec<usize>,
+    /// Positive stride derived from the median usable span and nominal search radius.
     cell_size: f64,
 }
 
 impl EnvelopeSpatialIndex {
+    /// Size the grid from finite positive spans and the nominal radius.
+    /// Retain source indexes when a box is missing or spans too many cells.
     pub(super) fn new(bounds: Vec<Option<Rect<f64>>>, nominal_radius: f64) -> Self {
         let mut spans = bounds
             .iter()
@@ -56,14 +62,43 @@ impl EnvelopeSpatialIndex {
         }
     }
 
+    /// Count occupied cells, excluding the unindexed fallback list.
     pub(super) fn bucket_count(&self) -> usize {
         self.buckets.len()
     }
 
+    /// Query an indexed enclosure, including its own position. The caller
+    /// supplies a valid source index and an upper bound on the radius.
     pub(super) fn near_index(&self, index: usize, radius: f64) -> Vec<usize> {
         self.near_enclosure(self.bounds[index], radius)
     }
 
+    /// Keep only later entries whose closed boxes may be within the
+    /// radius along both axes. A shared grid cell can be much wider than
+    /// the actual query. Round sums outward and keep missing bounds.
+    pub(super) fn later_candidates_near(&self, index: usize, radius: f64) -> Vec<usize> {
+        let mut candidates = self.near_index(index, radius);
+        candidates.retain(|&other| {
+            if other <= index {
+                return false;
+            }
+            let (Some(left), Some(right)) = (&self.bounds[index], &self.bounds[other]) else {
+                return true;
+            };
+            if !radius.is_finite() {
+                return true;
+            }
+            let upper = |value: f64| (value + radius.max(0.0)).next_up();
+            upper(left.max().x) >= right.min().x
+                && upper(right.max().x) >= left.min().x
+                && upper(left.max().y) >= right.min().y
+                && upper(right.max().y) >= left.min().y
+        });
+        candidates
+    }
+
+    /// Return unique ascending candidates, retaining all sources for an
+    /// unknown or oversized query. Cell membership alone cannot prove proximity.
     pub(super) fn near_enclosure(&self, bounds: Option<Rect<f64>>, radius: f64) -> Vec<usize> {
         let Some((min_x, max_x, min_y, max_y)) =
             bounds.and_then(|bounds| cell_range(&bounds, radius, self.cell_size))
@@ -84,6 +119,9 @@ impl EnvelopeSpatialIndex {
     }
 }
 
+/// Expand a finite box outward and bound the resulting inclusive grid
+/// rectangle to 256 cells. Decline on overflow, nonfinite radius or
+/// excessive span so the caller can retain candidates without enumeration.
 fn cell_range(bounds: &Rect<f64>, radius: f64, cell_size: f64) -> Option<(i64, i64, i64, i64)> {
     if !radius.is_finite() {
         return None;

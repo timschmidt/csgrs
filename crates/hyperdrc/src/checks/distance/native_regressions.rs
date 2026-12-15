@@ -161,14 +161,7 @@ fn exhausted_prepared_metric_does_not_publish_a_cached_distance() {
     let mut observation = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                [-36, 1368, -11034, 31728, -38280, 16620]
-                    .into_iter()
-                    .map(Scalar::from)
-                    .collect(),
-            )
-            .unwrap();
-            assert!(polynomial.isolate_unit_interval_roots().is_err());
+            crate::test_support::deny_refinement();
             observation = Some(left.distance_to(&right));
             assert!(left.within(&right, &Scalar::one()).is_err());
             assert!(

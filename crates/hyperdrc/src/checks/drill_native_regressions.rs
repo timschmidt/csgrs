@@ -236,17 +236,6 @@ fn native_drill_candidates_retain_every_certified_spacing_violation() {
     }
 }
 
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
-
 #[test]
 fn cold_and_warm_drill_indices_retain_candidates_under_budget_denial() {
     let drills = pair();
@@ -256,7 +245,7 @@ fn cold_and_warm_drill_indices_retain_candidates_under_budget_denial() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             let cold = super::spatial::DrillSpatialIndex::new(&drills, &spacing);
             for index in [&warm, &cold] {
                 assert_eq!(index.later_candidates_within_spacing(0, &spacing), vec![1]);

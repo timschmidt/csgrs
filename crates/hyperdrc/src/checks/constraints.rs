@@ -767,7 +767,16 @@ fn has_custom_capability(capability: &FabricationCapabilityConfig) -> bool {
 /// Stable check identity for target-impedance metadata, applicability, and mismatch findings.
 pub const NET_IMPEDANCE_TARGET_READINESS_CHECK: &str = "net-impedance-target-readiness";
 
-/// Run the `net_constraint_readiness` design-readiness check or report helper.
+/// Resolve the supplied net classes, report malformed scopes and inspect
+/// matching copper separately on each board. Empty classes yield no findings.
+/// An empty layer selection includes all layers. Other names match exactly.
+///
+/// Width checks compare the shorter axis-aligned feature span with each
+/// configured minimum. Length and skew use sums of segment chord proxies,
+/// with envelope fallback for unsupported line/arc views. The strictest
+/// applicable skew limit covers both roles, including a role with no limit.
+/// Geometry uncertainty in these measurements can block coverage. These
+/// heuristics require review against actual routing and stackup intent.
 pub fn net_constraint_readiness(
     net_classes: &[NetClassConfig],
     stackup: Option<&StackupConfig>,
@@ -881,101 +890,77 @@ fn net_via_geometry_constraints(
     })
 }
 
+/// Evaluate general and current-carrying widths independently on each
+/// matching feature. An empty or nonpositive envelope supplies no width.
+/// Retain other findings when a rule, measurement or report anchor fails.
 fn net_width_constraints(
     net_classes: &[NetClassConfig],
     features: &[&CopperFeature],
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("net-constraint-readiness", &[], || {
-        let mut violations = Vec::new();
-        for feature in features {
-            let Some(net) = feature.net.as_deref() else {
+    /// Attribute general and current-carrying limits to the configured rule set.
+    const CHECK: &str = "net-constraint-readiness";
+    let mut violations = Vec::new();
+    for feature in features {
+        let Some(net) = feature.net.as_deref() else {
+            continue;
+        };
+        let layers = &[feature.layer.as_str()];
+        let Some(indexes) = super::geometry_result_for_check(
+            matching_class_indexes_for_feature(net_classes, feature),
+            CHECK,
+            layers,
+            &mut violations,
+        ) else {
+            continue;
+        };
+        for index in indexes {
+            let class = &net_classes[index];
+            if class.min_width.is_none() && class.min_current_width.is_none() {
+                continue;
+            }
+            let Some(Some(width)) = super::geometry_result_for_check(
+                minimum_bounding_dimension(&feature.region),
+                CHECK,
+                layers,
+                &mut violations,
+            ) else {
                 continue;
             };
-            for class_index in matching_class_indexes_for_feature(net_classes, feature)? {
-                let class = &net_classes[class_index];
-                let Some(min_width) = class.min_width.as_ref() else {
-                    if let Some(min_current_width) = class.min_current_width.as_ref() {
-                        let Some(Some(width)) = crate::checks::geometry_result_for_check(
-                            minimum_bounding_dimension(&feature.region),
-                            "net-constraint-readiness",
-                            &[&feature.layer],
-                            &mut violations,
-                        ) else {
-                            continue;
-                        };
-                        if crate::scalar::gt(&width, &Scalar::zero())
-                            && crate::scalar::lt(&width, min_current_width)
-                        {
-                            violations.push(Violation::new(
-                                "net-constraint-readiness",
-                                Severity::Warning,
-                                vec![feature.layer.clone()],
-                                None,
-                                Vec::new(),
-                                vec![feature.try_location_f64()?],
-                                Some(format!(
-                                    "net {net} in class {} has parsed {:?} width {width:#.6}, below configured current-carrying minimum {min_current_width:#.6}",
-                                    class_name(class),
-                                    feature.kind,
-                                    width = width.diagnostic_decimal(-256),
-                                    min_current_width = min_current_width.diagnostic_decimal(-256),
-                                )),
-                            ));
-                        }
+            for (limit, severity, qualifier) in [
+                (class.min_width.as_ref(), Severity::Error, ""),
+                (
+                    class.min_current_width.as_ref(),
+                    Severity::Warning,
+                    "current-carrying ",
+                ),
+            ] {
+                let Some(limit) = limit else { continue };
+                let result = (|| {
+                    if crate::scalar::try_compare(&width, &Scalar::zero())?.is_gt()
+                        && crate::scalar::try_compare(&width, limit)?.is_lt()
+                    {
+                        return feature.try_location_f64().map(Some);
                     }
+                    Ok(None)
+                })();
+                let Some(Some(location)) =
+                    super::geometry_result_for_check(result, CHECK, layers, &mut violations)
+                else {
                     continue;
                 };
-                let Some(Some(width)) = crate::checks::geometry_result_for_check(
-                    minimum_bounding_dimension(&feature.region),
-                    "net-constraint-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::scalar::gt(&width, &Scalar::zero())
-                    && crate::scalar::lt(&width, min_width)
-                {
-                    violations.push(Violation::new(
-                        "net-constraint-readiness",
-                        Severity::Error,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![feature.try_location_f64()?],
-                        Some(format!(
-                            "net {net} in class {} has parsed {:?} width {width:#.6}, below configured minimum {min_width:#.6}",
-                            class_name(class),
-                            feature.kind,
-                            width = width.diagnostic_decimal(-256),
-                            min_width = min_width.diagnostic_decimal(-256),
-                        )),
-                    ));
-                }
-                if let Some(min_current_width) = class.min_current_width.as_ref()
-                    && crate::scalar::gt(&width, &Scalar::zero())
-                    && crate::scalar::lt(&width, min_current_width)
-                {
-                    violations.push(Violation::new(
-                        "net-constraint-readiness",
-                        Severity::Warning,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![feature.try_location_f64()?],
-                        Some(format!(
-                            "net {net} in class {} has parsed {:?} width {width:#.6}, below configured current-carrying minimum {min_current_width:#.6}",
-                            class_name(class),
-                            feature.kind,
-                            width = width.diagnostic_decimal(-256),
-                            min_current_width = min_current_width.diagnostic_decimal(-256),
-                        )),
-                    ));
-                }
+                violations.push(Violation::new(
+                    CHECK, severity, vec![feature.layer.clone()], None, Vec::new(), vec![location],
+                    Some(format!(
+                        "net {net} in class {} has parsed {:?} width {width:#.6}, below configured {qualifier}minimum {limit:#.6}",
+                        class_name(class), feature.kind,
+                        width = width.diagnostic_decimal(-256),
+                        limit = limit.diagnostic_decimal(-256),
+                    )),
+                ));
             }
         }
-        Ok(violations)
-    })
+    }
+    violations
 }
 
 fn net_layer_and_via_constraints(
@@ -1062,12 +1047,23 @@ fn net_layer_and_via_constraints(
     })
 }
 
+/// Sweep same-layer features on distinct named nets. Conservative native
+/// bounds exclude distant candidates. Resolve the strongest matching clearance
+/// before comparing with the prepared boundary gap. An undecided rule or
+/// distance produces uncertainty without discarding other measured gaps.
 fn net_clearance_constraints(
     net_classes: &[NetClassConfig],
     features: &[&CopperFeature],
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("net-constraint-readiness", &[], || {
-        let Some(maximum_clearance) = maximum_configured_clearance(net_classes) else {
+        let Some(maximum_clearance) = search_radius(net_classes.iter().flat_map(|class| {
+            [
+                class.min_clearance.as_ref(),
+                class.min_voltage_clearance.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+        })) else {
             return Ok(Vec::new());
         };
         let mut bounded_features = features
@@ -1138,9 +1134,12 @@ fn net_clearance_constraints(
                     continue;
                 }
 
-                let Some((class_name, min_clearance)) =
-                    required_clearance(net_classes, left, right)?
-                else {
+                let Some(Some((class_name, min_clearance))) = super::geometry_result_for_check(
+                    required_clearance(net_classes, left, right),
+                    "net-constraint-readiness",
+                    &[&left.layer],
+                    &mut violations,
+                ) else {
                     continue;
                 };
                 exact_pair_count += 1;
@@ -1187,7 +1186,7 @@ fn net_clearance_constraints(
             }
         }
         log::trace!(
-            "net-constraint clearance readiness: features={} maximum_clearance={maximum_clearance:#.6} exact_pairs={} violations={}",
+            "net-constraint clearance readiness: features={} search_radius={maximum_clearance:#.6} exact_pairs={} violations={}",
             features.len(),
             exact_pair_count,
             violations.len(),
@@ -1912,32 +1911,27 @@ fn differential_impedance_model_label(model: DifferentialImpedanceModel) -> &'st
     }
 }
 
+/// Group class matches by pair and role before checking side presence,
+/// layer coverage and spacing. Overlapping selectors can supply distinct
+/// limits without duplicating a source feature on a side.
 fn net_differential_pair_constraints(
     net_classes: &[NetClassConfig],
     features: &[&CopperFeature],
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("net-constraint-readiness", &[], || {
         let mut pairs = BTreeMap::<String, DifferentialPairUse>::new();
-        for feature in features {
-            let Some(net) = &feature.net else {
-                continue;
-            };
+        for (ordinal, feature) in features.iter().enumerate() {
             for class_index in matching_class_indexes_for_feature(net_classes, feature)? {
                 let class = &net_classes[class_index];
                 let (Some(pair), Some(role)) = (&class.differential_pair, class.differential_role)
                 else {
                     continue;
                 };
-                let side = pairs.entry(pair.clone()).or_default().side_mut(role);
-                side.net_names.insert(net.clone());
-                side.layers.insert(feature.layer.clone());
-                side.features.push(*feature);
-                side.min_pair_spacing =
-                    option_max(side.min_pair_spacing.take(), class.min_pair_spacing.clone());
-                side.max_pair_spacing =
-                    option_min(side.max_pair_spacing.take(), class.max_pair_spacing.clone());
-                side.max_pair_skew =
-                    option_min(side.max_pair_skew.take(), class.max_pair_skew.clone());
+                let usage = pairs.entry(pair.clone()).or_default();
+                if class.min_pair_spacing.is_some() || class.max_pair_spacing.is_some() {
+                    usage.rule_indexes.insert(class_index);
+                }
+                usage.side_mut(role).record(ordinal, feature);
             }
         }
 
@@ -1987,8 +1981,42 @@ fn net_differential_pair_constraints(
                 ));
             }
 
-            let min_spacing = pair_use.min_pair_spacing();
-            let max_spacing = pair_use.max_pair_spacing();
+            if pair_use.rule_indexes.is_empty() {
+                continue;
+            }
+            let layers = pair_use
+                .positive
+                .layers
+                .union(&pair_use.negative.layers)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            let mut limit = |order, select: fn(&NetClassConfig) -> Option<&Scalar>| {
+                let mut chosen = None;
+                for &index in &pair_use.rule_indexes {
+                    let Some(candidate) = select(&net_classes[index]) else {
+                        continue;
+                    };
+                    if let Some(current) = chosen
+                        && super::metric_cmp_for_check(
+                            candidate,
+                            current,
+                            "net-constraint-readiness",
+                            &layers,
+                            &mut violations,
+                        )? != order
+                    {
+                        continue;
+                    }
+                    chosen = Some(candidate);
+                }
+                chosen.cloned()
+            };
+            let min_spacing = limit(std::cmp::Ordering::Greater, |class| {
+                class.min_pair_spacing.as_ref()
+            });
+            let max_spacing = limit(std::cmp::Ordering::Less, |class| {
+                class.max_pair_spacing.as_ref()
+            });
             if min_spacing.is_none() && max_spacing.is_none() {
                 continue;
             }
@@ -2014,16 +2042,12 @@ fn differential_pair_spacing_violations(
     max_spacing: Option<Scalar>,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("net-constraint-readiness", &[], || {
-        let query_spacing = [min_spacing.as_ref(), max_spacing.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter(|spacing| crate::scalar::ge(spacing, &Scalar::zero()))
-            .max_by(|left, right| {
-                crate::scalar::compare(left, right)
-                    .expect("exact configured spacings must be comparable")
-            })
-            .cloned()
-            .unwrap_or_else(Scalar::zero);
+        let query_spacing = search_radius(
+            [min_spacing.as_ref(), max_spacing.as_ref()]
+                .into_iter()
+                .flatten(),
+        )
+        .unwrap_or_else(Scalar::zero);
         let negative_features = pair_use
             .negative
             .features
@@ -2226,6 +2250,10 @@ fn nearest_same_layer_pair_gap<'a>(
     })
 }
 
+/// Sum positive segment proxies by class and net, and by pair and role.
+/// A segment contributes once per pair side even when several classes match.
+/// Missing measurements invalidate affected totals. Compare complete totals
+/// to exact limits before projecting any report coordinates.
 fn net_length_constraints(
     net_classes: &[NetClassConfig],
     features: &[&CopperFeature],
@@ -2238,19 +2266,29 @@ fn net_length_constraints(
             return Ok(Vec::new());
         }
         let mut by_class_net = BTreeMap::<(usize, String), NetUse<'_>>::new();
-        let mut pairs = BTreeMap::<String, DifferentialPairUse>::new();
-
+        // A skew limit on one role also needs the segments of its opposite role.
+        let mut pairs = net_classes
+            .iter()
+            .filter(|class| class.max_pair_skew.is_some() && class.differential_role.is_some())
+            .filter_map(|class| class.differential_pair.as_deref())
+            .map(|pair| (pair, DifferentialPairUse::default()))
+            .collect::<BTreeMap<_, _>>();
         let mut violations = Vec::new();
         let mut unavailable_nets = BTreeSet::new();
         let mut unavailable_pairs = BTreeSet::new();
-        for feature in features {
+        for (ordinal, feature) in features.iter().enumerate() {
             let Some(net) = &feature.net else {
                 continue;
             };
             let class_indexes = matching_class_indexes_for_feature(net_classes, feature)?;
-            if !class_indexes.iter().any(|class_index| {
-                let class = &net_classes[*class_index];
-                class.max_length.is_some() || class.max_pair_skew.is_some()
+            if !class_indexes.iter().any(|&index| {
+                let class = &net_classes[index];
+                class.max_length.is_some()
+                    || (class.differential_role.is_some()
+                        && class
+                            .differential_pair
+                            .as_deref()
+                            .is_some_and(|pair| pairs.contains_key(pair)))
             }) {
                 continue;
             }
@@ -2285,78 +2323,104 @@ fn net_length_constraints(
 
             for class_index in class_indexes {
                 let class = &net_classes[class_index];
-                let usage = by_class_net.entry((class_index, net.clone())).or_default();
-                usage.layers.insert(feature.layer.clone());
-                usage.features.push(*feature);
-                usage.estimated_length += &estimated_length;
-                usage.max_length = option_min(usage.max_length.take(), class.max_length.clone());
-
-                let (Some(pair), Some(role)) = (&class.differential_pair, class.differential_role)
+                if class.max_length.is_some() {
+                    let usage = by_class_net.entry((class_index, net.clone())).or_default();
+                    usage.layers.insert(feature.layer.clone());
+                    usage.features.push(*feature);
+                    usage.estimated_length += &estimated_length;
+                }
+                let (Some(pair), Some(role)) =
+                    (class.differential_pair.as_deref(), class.differential_role)
                 else {
                     continue;
                 };
-                let side = pairs.entry(pair.clone()).or_default().side_mut(role);
-                side.net_names.insert(net.clone());
-                side.layers.insert(feature.layer.clone());
-                side.features.push(*feature);
-                side.estimated_length += &estimated_length;
-                side.max_pair_skew =
-                    option_min(side.max_pair_skew.take(), class.max_pair_skew.clone());
+                let Some(usage) = pairs.get_mut(pair) else {
+                    continue;
+                };
+                if class.max_pair_skew.is_some() {
+                    usage.rule_indexes.insert(class_index);
+                }
+                let side = usage.side_mut(role);
+                if side.record(ordinal, feature) {
+                    side.estimated_length += &estimated_length;
+                }
             }
         }
 
         for ((class_index, net), usage) in by_class_net {
+            let class = &net_classes[class_index];
+            let Some(max_length) = class.max_length.as_ref() else {
+                continue;
+            };
             if unavailable_nets.contains(&(class_index, net.clone())) {
                 continue;
             }
-            let class = &net_classes[class_index];
-            if let Some(max_length) = usage.max_length.as_ref()
-                && crate::scalar::gt(&usage.estimated_length, max_length)
-            {
+            let result = (|| {
+                if crate::scalar::try_compare(&usage.estimated_length, max_length)?.is_le() {
+                    return Ok(None);
+                }
+                usage.try_locations().map(Some)
+            })();
+            let layers = usage.layers.iter().map(String::as_str).collect::<Vec<_>>();
+            if let Some(Some(locations)) = super::geometry_result_for_check(
+                result,
+                "net-constraint-readiness",
+                &layers,
+                &mut violations,
+            ) {
                 violations.push(Violation::new(
-                    "net-constraint-readiness",
-                    Severity::Warning,
-                    usage.layers.iter().cloned().collect(),
-                    None,
-                    Vec::new(),
-                    usage.try_locations()?,
+                    "net-constraint-readiness", Severity::Warning, usage.layers.into_iter().collect(),
+                    None, Vec::new(), locations,
                     Some(format!(
                         "net {net} in class {} has approximate parsed copper length {:#.6}, above configured maximum {max_length:#.6}",
                         class_name(class),
-                        (usage.estimated_length).diagnostic_decimal(-256),
+                        usage.estimated_length.diagnostic_decimal(-256),
                         max_length = max_length.diagnostic_decimal(-256),
                     )),
                 ));
             }
         }
 
-        for (pair, pair_use) in pairs {
-            if unavailable_pairs.contains(&pair) {
-                continue;
-            }
-            let Some(max_pair_skew) = pair_use.max_pair_skew() else {
-                continue;
-            };
-            if crate::scalar::le(&pair_use.positive.estimated_length, &Scalar::zero())
-                || crate::scalar::le(&pair_use.negative.estimated_length, &Scalar::zero())
+        for (pair, usage) in pairs {
+            if unavailable_pairs.contains(pair)
+                || usage.rule_indexes.is_empty()
+                || usage.positive.features.is_empty()
+                || usage.negative.features.is_empty()
             {
                 continue;
             }
-            let skew =
-                (&pair_use.positive.estimated_length - &pair_use.negative.estimated_length).abs();
-            if crate::scalar::gt(&skew, &max_pair_skew) {
+            let result = (|| {
+                let Some((_, limit)) = minimum_metric(usage.rule_indexes.iter().map(|&index| {
+                    Ok(net_classes[index]
+                        .max_pair_skew
+                        .clone()
+                        .map(|limit| ((), limit)))
+                }))?
+                else {
+                    return Ok(None);
+                };
+                let skew =
+                    (&usage.positive.estimated_length - &usage.negative.estimated_length).abs();
+                if crate::scalar::try_compare(&skew, &limit)?.is_le() {
+                    return Ok(None);
+                }
+                Ok(Some((skew, limit, usage.locations()?)))
+            })();
+            let layers = usage
+                .positive
+                .layers
+                .union(&usage.negative.layers)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            if let Some(Some((skew, max_pair_skew, locations))) = super::geometry_result_for_check(
+                result,
+                "net-constraint-readiness",
+                &layers,
+                &mut violations,
+            ) {
                 violations.push(Violation::new(
-                    "net-constraint-readiness",
-                    Severity::Warning,
-                    pair_use
-                        .positive
-                        .layers
-                        .union(&pair_use.negative.layers)
-                        .cloned()
-                        .collect(),
-                    None,
-                    Vec::new(),
-                    pair_use.locations()?,
+                    "net-constraint-readiness", Severity::Warning,
+                    layers.into_iter().map(str::to_owned).collect(), None, Vec::new(), locations,
                     Some(format!(
                         "differential pair {pair} has approximate parsed length skew {skew:#.6}, above configured maximum {max_pair_skew:#.6}",
                         skew = skew.diagnostic_decimal(-256),
@@ -2370,50 +2434,57 @@ fn net_length_constraints(
     })
 }
 
+/// Select the largest matching electrical or voltage clearance. On equal
+/// values retain the last class in left-then-right selector order. An
+/// unresolved order cannot certify which rule governs the finding.
 fn required_clearance<'a>(
     net_classes: &'a [NetClassConfig],
     left: &CopperFeature,
     right: &CopperFeature,
 ) -> Result<Option<(&'a str, Scalar)>, crate::PcbGeometryUncertainty> {
-    Ok(matching_class_indexes_for_feature(net_classes, left)?
+    let indexes = matching_class_indexes_for_feature(net_classes, left)?
         .into_iter()
-        .chain(matching_class_indexes_for_feature(net_classes, right)?)
-        .filter_map(|class_index| {
-            let class = &net_classes[class_index];
-            let clearance = [
-                class.min_clearance.as_ref(),
-                class.min_voltage_clearance.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .max_by(|left, right| {
-                crate::scalar::compare(left, right)
-                    .expect("exact class clearances must be comparable")
-            })?;
-            Some((class_name(class), clearance.clone()))
-        })
-        .max_by(|left, right| {
-            crate::scalar::compare(&left.1, &right.1)
-                .expect("exact class clearances must be comparable")
-        }))
+        .chain(matching_class_indexes_for_feature(net_classes, right)?);
+    let mut chosen: Option<(&str, &Scalar)> = None;
+    for index in indexes {
+        let class = &net_classes[index];
+        for limit in [
+            class.min_clearance.as_ref(),
+            class.min_voltage_clearance.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some((_, current)) = chosen
+                && crate::scalar::try_compare(current, limit)?.is_gt()
+            {
+                continue;
+            }
+            chosen = Some((class_name(class), limit));
+        }
+    }
+    Ok(chosen.map(|(name, limit)| (name, limit.clone())))
 }
 
-fn maximum_configured_clearance(net_classes: &[NetClassConfig]) -> Option<Scalar> {
-    net_classes
-        .iter()
-        .flat_map(|class| {
-            [
-                class.min_clearance.as_ref(),
-                class.min_voltage_clearance.as_ref(),
-            ]
+/// Enclose all nonnegative thresholds for scheduling only. A negative
+/// threshold cannot require a positive search distance. If sign is unknown,
+/// its magnitude is safe. If ordering fails, the sum of two nonnegative
+/// radii bounds both. A measured gap still needs a checked rule comparison.
+fn search_radius<'a>(limits: impl IntoIterator<Item = &'a Scalar>) -> Option<Scalar> {
+    limits
+        .into_iter()
+        .filter_map(
+            |limit| match crate::scalar::compare(limit, &Scalar::zero()) {
+                Some(std::cmp::Ordering::Less) => None,
+                Some(_) => Some(limit.clone()),
+                None => Some(limit.abs()),
+            },
+        )
+        .reduce(|left, right| match crate::scalar::compare(&left, &right) {
+            Some(std::cmp::Ordering::Greater) => left,
+            Some(_) => right,
+            None => left + right,
         })
-        .flatten()
-        .filter(|clearance| crate::scalar::ge(clearance, &Scalar::zero()))
-        .max_by(|left, right| {
-            crate::scalar::compare(left, right)
-                .expect("exact configured clearances must be comparable")
-        })
-        .cloned()
 }
 
 fn is_reference_net(net: &str) -> bool {
@@ -2438,6 +2509,7 @@ fn invalid_non_negative(value: Option<&Scalar>) -> bool {
     !value.is_some_and(|value| crate::scalar::ge(value, &Scalar::zero()))
 }
 
+/// Keep nonblank spelling for findings and use `unnamed` for a blank label.
 fn class_name(class: &NetClassConfig) -> &str {
     if class.name.trim().is_empty() {
         "unnamed"
@@ -2453,15 +2525,21 @@ fn parsed_copper_layers(boards: &[BoardModel]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Match exact names, with no restriction for an empty layer list.
 fn layer_selected(layer: &str, selected_layers: &[String]) -> bool {
     selected_layers.is_empty() || selected_layers.iter().any(|selected| selected == layer)
 }
 
 #[derive(Clone, Debug)]
+/// Axis-aligned native region extrema used solely to schedule boundary comparisons.
 struct ScalarBounds2 {
+    /// Leftmost coordinate of the closed envelope.
     min_x: Scalar,
+    /// Lowest coordinate of the closed envelope.
     min_y: Scalar,
+    /// Rightmost coordinate of the closed envelope.
     max_x: Scalar,
+    /// Highest coordinate of the closed envelope.
     max_y: Scalar,
 }
 
@@ -2479,14 +2557,18 @@ fn native_region_bounds_scalar(region: &crate::PcbRegion) -> Option<ScalarBounds
         })
 }
 
+/// Return a certified strict-policy order or no decision for optional scheduling.
 fn scalar_cmp(left: &Scalar, right: &Scalar) -> Option<std::cmp::Ordering> {
     crate::scalar::compare(left, right)
 }
 
+/// Require proof of strict separation. An undecided order cannot justify culling.
 fn scalar_gt(left: &Scalar, right: &Scalar) -> bool {
     scalar_cmp(left, right) == Some(std::cmp::Ordering::Greater)
 }
 
+/// Exclude only when the native boxes are provably separated by more than
+/// the clearance along at least one axis. Touching limits remain candidates.
 fn exact_bounds_may_be_within(
     left: &ScalarBounds2,
     right: &ScalarBounds2,
@@ -2498,11 +2580,12 @@ fn exact_bounds_may_be_within(
         && !scalar_gt(&right.min_y, &(&left.max_y + clearance))
 }
 
+/// Measure only segment copper. A segment contributes its longest material
+/// chord or the longer envelope span when native contour recognition declines.
 fn estimated_feature_length(
     feature: &CopperFeature,
 ) -> Result<Option<Scalar>, crate::PcbGeometryUncertainty> {
     match feature.kind {
-        // Native envelope proxy for parsed segments, not routed-path reconstruction.
         CopperKind::Segment => super::measurements::segment_length_proxy(&feature.region),
         CopperKind::Via | CopperKind::Pad | CopperKind::Zone | CopperKind::Artwork => Ok(None),
     }
@@ -2517,15 +2600,20 @@ fn optional_scalar_eq(left: Option<&Scalar>, right: Option<&Scalar>) -> bool {
 }
 
 #[derive(Clone, Debug)]
+/// Features on one net for one class within the current constraint pass.
 struct NetUse<'a> {
+    /// Distinct contributing layers in diagnostic order.
     layers: BTreeSet<String>,
+    /// Borrowed source entries in traversal order for checks that need their anchors.
     features: Vec<&'a CopperFeature>,
+    /// Number of via entries observed in the layer and via pass.
     via_count: usize,
+    /// Sum of admitted positive segment proxies in the length pass.
     estimated_length: Scalar,
-    max_length: Option<Scalar>,
 }
 
 impl NetUse<'_> {
+    /// Project the contributing anchors in order. Fail if any required projection fails.
     fn try_locations(&self) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
         self.features
             .iter()
@@ -2535,24 +2623,30 @@ impl NetUse<'_> {
 }
 
 impl Default for NetUse<'_> {
+    /// Start with empty evidence and a zero length before visiting any feature.
     fn default() -> Self {
         Self {
             layers: BTreeSet::new(),
             features: Vec::new(),
             via_count: 0,
             estimated_length: Scalar::zero(),
-            max_length: None,
         }
     }
 }
 
 #[derive(Clone, Debug, Default)]
+/// Features assigned to each role of one explicitly configured pair.
 struct DifferentialPairUse<'a> {
+    /// Matched classes contributing limits for this pass, in declaration order.
+    rule_indexes: BTreeSet<usize>,
+    /// Contributions assigned to the positive conductor.
     positive: DifferentialSideUse<'a>,
+    /// Contributions assigned to the negative conductor.
     negative: DifferentialSideUse<'a>,
 }
 
 impl<'a> DifferentialPairUse<'a> {
+    /// Route a matched feature to its configured conductor.
     fn side_mut(&mut self, role: DifferentialRole) -> &mut DifferentialSideUse<'a> {
         match role {
             DifferentialRole::Positive => &mut self.positive,
@@ -2560,6 +2654,7 @@ impl<'a> DifferentialPairUse<'a> {
         }
     }
 
+    /// Project positive anchors followed by negative anchors, propagating failures.
     fn locations(&self) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
         self.positive
             .features
@@ -2568,79 +2663,47 @@ impl<'a> DifferentialPairUse<'a> {
             .map(|feature| feature.try_location_f64())
             .collect()
     }
-
-    fn min_pair_spacing(&self) -> Option<Scalar> {
-        option_max(
-            self.positive.min_pair_spacing.clone(),
-            self.negative.min_pair_spacing.clone(),
-        )
-    }
-
-    fn max_pair_spacing(&self) -> Option<Scalar> {
-        option_min(
-            self.positive.max_pair_spacing.clone(),
-            self.negative.max_pair_spacing.clone(),
-        )
-    }
-
-    fn max_pair_skew(&self) -> Option<Scalar> {
-        option_min(
-            self.positive.max_pair_skew.clone(),
-            self.negative.max_pair_skew.clone(),
-        )
-    }
-}
-
-fn option_max(left: Option<Scalar>, right: Option<Scalar>) -> Option<Scalar> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(if crate::scalar::ge(&left, &right) {
-            left
-        } else {
-            right
-        }),
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
-    }
-}
-
-fn option_min(left: Option<Scalar>, right: Option<Scalar>) -> Option<Scalar> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(if crate::scalar::le(&left, &right) {
-            left
-        } else {
-            right
-        }),
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
-    }
 }
 
 #[derive(Clone, Debug)]
+/// Per-role evidence collected separately for spacing and length passes.
 struct DifferentialSideUse<'a> {
-    net_names: BTreeSet<String>,
+    /// Last input position on this role. Class matches for one position are contiguous.
+    last_ordinal: Option<usize>,
+    /// Distinct contributing layers in diagnostic order.
     layers: BTreeSet<String>,
+    /// Borrowed source entries in traversal order for checks that need their anchors.
     features: Vec<&'a CopperFeature>,
-    min_pair_spacing: Option<Scalar>,
-    max_pair_spacing: Option<Scalar>,
+    /// Sum of admitted positive segment proxies in the length pass.
     estimated_length: Scalar,
-    max_pair_skew: Option<Scalar>,
 }
 
 impl Default for DifferentialSideUse<'_> {
+    /// Start with empty evidence and a zero length before visiting any feature.
     fn default() -> Self {
         Self {
-            net_names: BTreeSet::new(),
+            last_ordinal: None,
             layers: BTreeSet::new(),
             features: Vec::new(),
-            min_pair_spacing: None,
-            max_pair_spacing: None,
             estimated_length: Scalar::zero(),
-            max_pair_skew: None,
         }
     }
 }
 
-impl DifferentialSideUse<'_> {
+impl<'a> DifferentialSideUse<'a> {
+    /// Record a source position once across all matching classes. Two
+    /// distinct entries with equal geometry still contribute separately.
+    fn record(&mut self, ordinal: usize, feature: &'a CopperFeature) -> bool {
+        if self.last_ordinal == Some(ordinal) {
+            return false;
+        }
+        self.last_ordinal = Some(ordinal);
+        self.layers.insert(feature.layer.clone());
+        self.features.push(feature);
+        true
+    }
+
+    /// Project the contributing anchors in order. Fail if any required projection fails.
     fn try_locations(&self) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
         self.features
             .iter()
@@ -3023,6 +3086,208 @@ mod tests {
                 .iter()
                 .any(|message| message.contains("approximate parsed copper length"))
         );
+    }
+
+    /// Two rectangles with unit clearance exercise both scheduling and exact rule decisions.
+    fn unit_gap_board() -> BoardModel {
+        board_with_features(vec![
+            feature("F.Cu", "P", CopperKind::Segment, [0., 0.], 4., 1.),
+            feature("F.Cu", "N", CopperKind::Segment, [0., 2.], 4., 1.),
+        ])
+    }
+
+    /// The scheduling radius may overestimate an undecided maximum but must retain the pair.
+    #[test]
+    fn net_constraint_unresolved_clearance_precedence_is_uncertain() {
+        use crate::Scalar;
+        let board = unit_gap_board();
+        let mut class = NetClassConfig {
+            name: "signal".into(),
+            nets: vec!["P".into()],
+            min_clearance: Some(1.into()),
+            min_voltage_clearance: Some(
+                Scalar::one() + crate::test_support::terminal_zero(Scalar::zero()),
+            ),
+            ..Default::default()
+        };
+        let check = |classes: &[NetClassConfig]| {
+            net_constraint_readiness(classes, None, std::slice::from_ref(&board), &[])
+        };
+        let findings = check(std::slice::from_ref(&class));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert_eq!(findings[0].layers, ["F.Cu"]);
+        let mut other = NetClassConfig {
+            name: "other".into(),
+            nets: vec!["N".into()],
+            min_clearance: class.min_voltage_clearance.take(),
+            ..Default::default()
+        };
+        assert_eq!(
+            check(&[class.clone(), other.clone()])[0].check,
+            "geometry-uncertainty"
+        );
+        other.nets = vec!["unmatched".into()];
+        assert!(check(&[class.clone(), other]).is_empty());
+        class.min_voltage_clearance = Some(2.into());
+        let findings = check(&[class]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "net-constraint-readiness");
+    }
+
+    /// Incomparable optional search limits still allow independently decided measurements.
+    #[test]
+    fn net_constraint_pair_search_preserves_unordered_limits() {
+        use crate::Scalar;
+        let board = unit_gap_board();
+        let p = NetClassConfig {
+            name: "positive".into(),
+            nets: vec!["P".into()],
+            differential_pair: Some("clk".into()),
+            differential_role: Some(DifferentialRole::Positive),
+            min_pair_spacing: Some(2.into()),
+            ..Default::default()
+        };
+        let mut n = NetClassConfig {
+            name: "negative".into(),
+            nets: vec!["N".into()],
+            differential_pair: Some("clk".into()),
+            differential_role: Some(DifferentialRole::Negative),
+            max_pair_spacing: Some(
+                Scalar::from(2) + crate::test_support::terminal_zero(Scalar::zero()),
+            ),
+            ..Default::default()
+        };
+        let check = |classes: &[NetClassConfig]| {
+            net_constraint_readiness(classes, None, std::slice::from_ref(&board), &[])
+        };
+        let findings = check(&[p.clone(), n.clone()]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "net-constraint-readiness");
+        assert_eq!(findings[0].severity, crate::Severity::Error);
+        n.min_pair_spacing = n.max_pair_spacing.take();
+        let findings = check(&[p, n]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert_eq!(findings[0].layers, ["F.Cu"]);
+    }
+
+    /// Every configured threshold requires its own proof, including current-only classes.
+    #[test]
+    fn net_constraint_unresolved_limits_preserve_independent_findings() {
+        use crate::Scalar;
+        let board = board_with_features(vec![feature(
+            "F.Cu",
+            "SIG",
+            CopperKind::Segment,
+            [0., 0.],
+            4.,
+            1.,
+        )]);
+        let zero = crate::test_support::terminal_zero(Scalar::zero());
+        let one = &zero + Scalar::one();
+        for (width, current, length, count) in [
+            (Some(one.clone()), None, None, 1),
+            (None, Some(one.clone()), None, 1),
+            (None, None, Some(&zero + Scalar::from(4)), 1),
+            (Some(2.into()), Some(one.clone()), None, 2),
+        ] {
+            let class = NetClassConfig {
+                name: "signal".into(),
+                nets: vec!["SIG".into()],
+                min_width: width,
+                min_current_width: current,
+                max_length: length,
+                ..Default::default()
+            };
+            let findings =
+                net_constraint_readiness(&[class], None, std::slice::from_ref(&board), &[]);
+            assert_eq!(findings.len(), count);
+            assert_eq!(findings[count - 1].check, "geometry-uncertainty");
+            assert_eq!(findings[count - 1].layers, ["F.Cu"]);
+            if count == 2 {
+                assert_eq!(findings[0].severity, crate::Severity::Error);
+                assert_eq!(findings[0].check, "net-constraint-readiness");
+            }
+        }
+    }
+
+    /// A limit on either role covers both sides. Matching two classes must not double a trace.
+    #[test]
+    fn net_constraint_skew_counts_distinct_segments_across_class_matches() {
+        let board = board_with_features(vec![
+            feature("F.Cu", "POS", CopperKind::Segment, [0., 0.], 4., 1.),
+            feature("B.Cu", "NEG", CopperKind::Segment, [0., 4.], 2., 1.),
+        ]);
+        let class = |name: &str, net: &str, role, max_pair_skew| NetClassConfig {
+            name: name.into(),
+            nets: vec![net.into()],
+            differential_pair: Some("bus".into()),
+            differential_role: Some(role),
+            max_pair_skew,
+            ..Default::default()
+        };
+        let check = |classes: &[NetClassConfig]| {
+            let mut findings =
+                net_constraint_readiness(classes, None, std::slice::from_ref(&board), &[])
+                    .into_iter();
+            let layers = findings.next().unwrap();
+            assert_eq!(layers.layers, ["B.Cu", "F.Cu"]);
+            assert!(
+                layers
+                    .message
+                    .unwrap()
+                    .contains("different selected copper layer sets")
+            );
+            findings.collect::<Vec<_>>()
+        };
+        let p = class("p", "POS", DifferentialRole::Positive, Some(1.into()));
+        let n = class("n", "NEG", DifferentialRole::Negative, None);
+        let findings = check(&[p.clone(), n.clone()]);
+        assert_eq!(findings.len(), 1);
+        assert!(
+            findings[0]
+                .message
+                .as_ref()
+                .unwrap()
+                .contains("skew 2.000000")
+        );
+        assert_eq!(findings[0].locations, [[0., 0.], [0., 4.]]);
+        let mut p2 = p.clone();
+        p2.max_pair_skew = Some(2.into());
+        let mut duplicate = p2.clone();
+        duplicate.name = "second match".into();
+        let mut n2 = n.clone();
+        n2.max_pair_skew = Some(3.into());
+        assert!(check(&[p2.clone(), duplicate.clone(), n2.clone()]).is_empty());
+        let findings = check(&[p, duplicate, n2.clone()]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].locations, [[0., 0.], [0., 4.]]);
+        // Two source entries with identical geometry are still two contributions.
+        let mut repeated = board.clone();
+        repeated.copper.push(board.copper[0].clone());
+        let repeated_findings =
+            net_constraint_readiness(&[p2.clone(), n2.clone()], None, &[repeated], &[]);
+        assert_eq!(repeated_findings.len(), 2);
+        assert!(
+            repeated_findings[1]
+                .message
+                .as_ref()
+                .unwrap()
+                .contains("skew 6.000000")
+        );
+        assert_eq!(
+            repeated_findings[1].locations,
+            [[0., 0.], [0., 0.], [0., 4.]]
+        );
+        let unknown = crate::test_support::terminal_zero(crate::Scalar::zero());
+        n2.max_pair_skew = Some(&unknown + crate::Scalar::from(2));
+        for classes in [[p2.clone(), n2.clone()], [n2, p2]] {
+            let findings = check(&classes);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].layers, ["B.Cu", "F.Cu"]);
+        }
     }
 
     #[test]
@@ -4150,14 +4415,7 @@ mod native_width_regressions {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                    [-36, 1368, -11034, 31728, -38280, 16620]
-                        .into_iter()
-                        .map(Scalar::from)
-                        .collect(),
-                )
-                .unwrap();
-                assert!(polynomial.isolate_unit_interval_roots().is_err());
+                crate::test_support::deny_refinement();
                 assert!(minimum_bounding_dimension(&region).is_err());
             },
         );

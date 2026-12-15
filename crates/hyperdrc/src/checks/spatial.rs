@@ -239,6 +239,8 @@ pub(super) struct NativeRegionSpatialIndex {
 }
 
 impl NativeRegionSpatialIndex {
+    /// Index validated native boxes in source order. The nominal radius
+    /// sets cell size and does not restrict later query distances.
     pub(super) fn new<'a>(
         regions: impl IntoIterator<Item = &'a crate::PcbRegion>,
         radius: &crate::Scalar,
@@ -254,10 +256,13 @@ impl NativeRegionSpatialIndex {
         }
     }
 
+    /// Count occupied grid cells for diagnostic logging.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
 
+    /// Schedule a native region query, retaining all candidates when
+    /// no finite enclosure of the region or radius is available.
     pub(super) fn candidates_near(
         &self,
         region: &crate::PcbRegion,
@@ -278,12 +283,11 @@ impl NativeRegionSpatialIndex {
             .near_enclosure(native_point_enclosure(point), native_radius_upper(radius))
     }
 
+    /// Schedule each unordered pair once, using an outward radius and
+    /// axis separation to reject disjoint closed neighborhoods.
     pub(super) fn later_candidates_near(&self, index: usize, radius: &crate::Scalar) -> Vec<usize> {
         self.envelopes
-            .near_index(index, native_radius_upper(radius))
-            .into_iter()
-            .filter(|&other| other > index)
-            .collect()
+            .later_candidates_near(index, native_radius_upper(radius))
     }
 }
 
@@ -325,6 +329,8 @@ impl NativePointSpatialIndex {
     }
 }
 
+/// Use a certified nonnegative scheduling radius, or infinity to disable
+/// finite culling on an unresolved, oversized or denied conversion.
 pub(super) fn native_radius_upper(radius: &crate::Scalar) -> f64 {
     crate::operations::evaluate("point-radius-enclosure", None, || {
         Ok(crate::projection::finite_enclosure(radius))

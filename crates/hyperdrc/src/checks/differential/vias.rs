@@ -1,4 +1,10 @@
 //! Native center matching for inferred differential-pair via transitions.
+//!
+//! Empty layer selections include all layers. After filtering, both sides
+//! must have vias. Neighbor searches can cross selected layers. Distances
+//! are in millimeters and use the retained centers. A required query or
+//! projection failure replaces this check's findings with a board-level
+//! uncertainty, including when the shared solver budget is exhausted.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -180,6 +186,8 @@ pub fn differential_pair_via_return_readiness(
     )
 }
 
+/// Group named vias by inferred pair in lexical order, preserving repeated
+/// centers and input order on each side.
 fn pair_vias<'a>(features: &[&'a CopperFeature]) -> BTreeMap<String, PairViaUse<'a>> {
     let mut pairs = BTreeMap::<String, PairViaUse<'a>>::new();
     for feature in features {
@@ -201,12 +209,16 @@ fn pair_vias<'a>(features: &[&'a CopperFeature]) -> BTreeMap<String, PairViaUse<
 }
 
 #[derive(Default)]
+/// Opposite sets of via centers for one inferred pair.
 struct PairViaUse<'a> {
+    /// Centers on nets with a positive suffix.
     positive: SideViaUse<'a>,
+    /// Centers on nets with a negative suffix.
     negative: SideViaUse<'a>,
 }
 
 impl PairViaUse<'_> {
+    /// Report the sorted union of the via layers on both sides.
     fn layers(&self) -> Vec<String> {
         self.positive
             .layers
@@ -217,7 +229,10 @@ impl PairViaUse<'_> {
 }
 
 #[derive(Default)]
+/// Retain the layer set and exact center references for a via side.
 struct SideViaUse<'a> {
+    /// Unique layer names for attribution, independent of the center count.
     layers: BTreeSet<String>,
+    /// One borrowed XY anchor for each matching source via entry.
     locations: Vec<&'a [Scalar; 2]>,
 }

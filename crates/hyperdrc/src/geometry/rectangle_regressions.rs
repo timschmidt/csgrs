@@ -172,27 +172,13 @@ fn non_finite_inputs_remain_typed_failures() {
     }
 }
 
-/// Force the zero-budget scope to refuse root isolation and require the typed exhaustion reason.
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(matches!(polynomial.isolate_unit_interval_roots(),
-        Err(hypercurve::ExactCurveError::Blocked(blocker))
-        if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted));
-}
-
 /// Keep the failure on a rectangle built after exhaustion and verify a fresh construction outside the scope.
 #[test]
 fn denied_rectangle_construction_cannot_escape_and_can_retry() {
     let mut escaped = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             escaped = Some(rect_polygon([1.0, 2.0], [4.0, 2.0], 0.0));
         });
     assert!(denied.result.is_err());
@@ -318,7 +304,7 @@ fn empty_rectangle_cannot_escape_an_exhausted_construction_scope() {
     let mut escaped = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             escaped = Some(rect_polygon([1e20, 0.0], [0.0, 2.0], 35.0));
         });
     assert!(denied.result.is_err());
@@ -340,7 +326,7 @@ fn warm_rectangle_measurements_obey_exhaustion_and_retry() {
     let cloned = polygon.clone();
     let result =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             assert!(cloned.try_area().is_err());
             assert!(cloned.try_bounds().is_err());
             assert!(cloned.try_exact_region().is_err());

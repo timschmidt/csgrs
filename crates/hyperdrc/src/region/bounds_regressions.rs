@@ -314,14 +314,7 @@ fn empty_and_warm_bounds_retain_budget_failure_and_retry() {
                 crate::PREDICATE_POLICY,
                 hypercurve::WorkBudget::ZERO,
                 || {
-                    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                        [-36, 1368, -11034, 31728, -38280, 16620]
-                            .into_iter()
-                            .map(Scalar::from)
-                            .collect(),
-                    )
-                    .unwrap();
-                    assert!(polynomial.isolate_unit_interval_roots().is_err());
+                    crate::test_support::deny_refinement();
                     assert!(polygon.try_bounds().is_err());
                     assert!(polygon.conservative_bounds().is_none());
                 },

@@ -14,21 +14,6 @@ fn square() -> Polygon<f64> {
     )
 }
 
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Real::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(matches!(
-        polynomial.isolate_unit_interval_roots(),
-        Err(hypercurve::ExactCurveError::Blocked(blocker))
-            if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted
-    ));
-}
-
 #[test]
 fn failed_source_construction_does_not_publish_placeholder_area_or_bounds() {
     let invalid = Polygon::new(LineString(Vec::new()), Vec::new());
@@ -61,7 +46,7 @@ fn denied_area_query_remains_retryable_and_cannot_use_report_area() {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 during = Some((polygon.exact_area().cloned(), polygon_area_scalar(&polygon)));
             },
         );
@@ -86,7 +71,7 @@ fn denied_bounds_query_remains_retryable() {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 during = Some(polygon.try_bounds());
             },
         );
@@ -122,7 +107,7 @@ fn shared_measurement_caches_keep_thread_budgets_and_preview_scopes_separate() {
                         PREDICATE_POLICY,
                         hypercurve::WorkBudget::ZERO,
                         || {
-                            deny_refinement();
+                            crate::test_support::deny_refinement();
                             assert!(polygon.exact_area().is_err());
                             assert!(polygon.exact_bounds().is_err());
                         },

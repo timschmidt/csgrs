@@ -394,16 +394,6 @@ fn negative_search_radius_cannot_become_a_positive_match() {
         }
     }
 }
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
 #[test]
 fn exhausted_warm_checks_retain_failure_and_retry() {
     let boards = RULES.map(|rule| rule.board(Scalar::zero()));
@@ -414,7 +404,7 @@ fn exhausted_warm_checks_retain_failure_and_retry() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for (rule, board) in RULES.into_iter().zip(&boards) {
                 uncertain(&rule.run(board, &Scalar::one(), &Scalar::one()));
             }
@@ -433,7 +423,7 @@ fn exhausted_empty_paths_retain_failure() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for rule in RULES {
                 uncertain(&rule.run(&board, &Scalar::zero(), &Scalar::zero()));
             }
@@ -508,6 +498,15 @@ fn native_shape_index_retains_unavailable_enclosures_and_original_indices() {
     );
     assert_eq!(index.later_candidates_near(1, &Scalar::zero()), [2]);
 }
+/// Wide grid cells should not force boundary queries for provably remote neighbors.
+#[test]
+fn native_shape_index_rejects_separated_boxes_in_a_shared_cell() {
+    let regions = [rectangle(1., 1.), rectangle(3., 1.), rectangle(5., 1.)];
+    let index = super::spatial::NativeRegionSpatialIndex::new(&regions, &10.into());
+    assert_eq!(index.later_candidates_near(0, &1.into()), [1]);
+    assert_eq!(index.later_candidates_near(0, &scalar("1e400")), [1, 2]);
+}
+
 #[test]
 fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
     use super::spatial::NativeRegionSpatialIndex;
@@ -524,6 +523,7 @@ fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
         for (left, region) in regions.iter().enumerate() {
             let bounds = region.try_native_bounds().unwrap().unwrap();
             let candidates = index.candidates_near(region, &radius);
+            let later = index.later_candidates_near(left, &radius);
             assert!(candidates.windows(2).all(|pair| pair[0] < pair[1]));
             for (right, other) in regions.iter().enumerate() {
                 let other_bounds = other.try_native_bounds().unwrap().unwrap();
@@ -540,6 +540,9 @@ fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
                 });
                 if overlaps {
                     assert!(candidates.contains(&right), "left={left}, right={right}");
+                    if left < right {
+                        assert!(later.contains(&right), "left={left}, right={right}");
+                    }
                 }
             }
         }

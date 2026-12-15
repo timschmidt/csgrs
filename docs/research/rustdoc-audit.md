@@ -42273,6 +42273,90 @@ Verified 29 files (127,730 bytes) on local evidence branch
 The record digest is
 `7e8b0fc7dab7a13f8749c8a89f2f9aca516f69d8b0b89a803686fe75f96bfe6d`.
 
+## HyperDRC differential pairs and net constraints (15 December 2026)
+
+On `c81bd6cb9` a 4 mm segment paired with a 2 mm segment passed a
+1 mm skew limit configured only on the positive or only on the negative
+side. Adding a length limit to the opposite class changed the result.
+Two matching positive classes produced 6 mm skew and repeated the
+positive anchor. A `1e400` pair search radius panicked during projection.
+Two test patches each reproduced six failures. Separate spacing tests
+reproduced panics ordering clearance and pair search thresholds.
+
+### Reviewed scope and decisions
+
+Reviewed `crates/hyperdrc/src/checks/differential.rs`,
+`crates/hyperdrc/src/checks/differential/vias.rs`,
+`crates/hyperdrc/src/checks/net_scope.rs` and
+`crates/hyperdrc/src/checks/spatial/envelope.rs` throughout. Traced
+the native region index in `crates/hyperdrc/src/checks/spatial.rs`,
+net width, length, pair spacing and clearance in
+`crates/hyperdrc/src/checks/constraints.rs` and their configuration in
+`crates/hyperdrc/src/constraint_policy.rs`. Updated the check index,
+crate README and changelog. Review of the larger files remains partial.
+
+- P6, P9, P19 and P30. Positive contributions, minima and rule limits
+  require checked decisions. A missing segment measurement blocks the
+  affected aggregate. The inferred checks request warning coordinates
+  only when needed and keep independent findings. Width uses the smaller
+  axis-aligned span. The length proxy uses the longest material endpoint
+  chord or, without a line or arc view, the larger span. Neither measures
+  local constrictions or electrical delay. Via checks compare centers.
+- P35 and P37. Inferred names use conventional suffixes. Configured
+  classes use the named pair and role. A matching skew rule on either
+  role needs both sides. Use the smallest applicable maximum. Count each
+  source ordinal once per pair and role, keeping distinct coincident
+  features. Region windows use closed anchor tests. A proved exclusion
+  can resolve an undecided edge and another window can prove inclusion.
+  The first star splits independent prefix and suffix tests, which can
+  overlap. Later stars are literal.
+- Search uses outward native enclosures. When the larger scheduling
+  threshold is undecided, a sum of nonnegative radii bounds both.
+  Missing bounds or an unprojectable radius retain candidates. A
+  separate comparison decides the rule. Inferred pair spacing includes
+  equality and measures boundary distance even for nested regions.
+  Wide shared cells initially retained a provably separated neighbor.
+  The regression now also checks later candidates against exact closed
+  overlaps at several scales.
+- Consolidated 21 refinement denial setups from 20 files into test
+  support in `crates/hyperdrc/src/lib.rs`. Verified all 43 prior calls,
+  retaining three typed assertions and strengthening 18 setups to
+  require the same typed refusal. This check covers the fixture edits
+  only. The other test modules retain their existing review status.
+
+### Evidence
+
+P36 comparisons used four alternating process pairs for each of 11 CLI
+fixtures. JSON was stable per build and agreed across builds for seven
+controls. Checked coverage status, counts, anchors and skew in the four
+corrected cases. The Linux development CLI grew from 114,918,984 to
+115,222,792 bytes. On 102 sparse segments the first native search raised
+mean logged spacing time from 3 to 15 ms. After rejecting separated
+closed boxes with outward sums, 12 new alternating pairs averaged 2.9
+and 2.0 ms for spacing, 119.0 and 117.2 ms including process launch.
+Outputs matched byte for byte. Rounded development timings on a shared
+host cannot establish release performance or dispatch equivalence.
+
+Passed 904 focused library tests, 92 integration tests, two README
+tests and three doctests. Checked the basic example, CLI help, package
+list, workspace formatting, all-target Clippy and public and private
+library docs with warnings denied. The owner's full-workflow waiver
+applies. The earlier KiCad release timing failure remains open.
+
+Including hidden items and excluding derived trait members, ordinary
+and unit inventories showed 22/22 and 27/27 for differential, 11/11
+each for vias, 15/15 and 17/17 for net scope and 12/12 each for the
+envelope index. Documented two initially missed named re-exports.
+Checked 29 expanded differential tests and six scope tests, nine
+rendered passages and 33 deleted-comment controls per inventory.
+Library totals were 2,594/4,184 and 2,681/4,629. Attached prose counts
+elsewhere include placeholders. Full semantic review remains open.
+
+Verified 41 files (377,913 bytes) on local evidence branch
+`rustdoc-hyperdrc-pairs-20261215` at `fdfccb3f940de237fbcea8dd2bb882f80e0cdeb0`.
+The record digest is
+`c7455c924e3d06e5e3b741a45eea9e0d9b70368e65acd419b6eb3c6447130287`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42288,8 +42372,10 @@ and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews. Follow
 the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Check remaining
-feature eligibility decisions and required width comparisons in teardrops,
-differential pairs, power integrity and net constraints. Review duplicate
+feature eligibility and width in teardrops and power integrity. Trace
+via geometry, stackup and impedance comparisons and the separate board
+pair suffix parser. Check retention of independent findings on via refusal,
+clearance anchor denial and unresolved class selection. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

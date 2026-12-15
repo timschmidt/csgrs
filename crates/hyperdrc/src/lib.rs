@@ -405,6 +405,24 @@ pub(crate) mod test_support {
 
     use hyperreal::Real;
 
+    /// Trigger the enclosing zero-work budget with a quintic isolation request.
+    /// Accept only the typed exhaustion blocker so unrelated errors cannot
+    /// satisfy downstream cache, uncertainty and retry regressions.
+    pub(crate) fn deny_refinement() {
+        let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
+            [-36, 1368, -11034, 31728, -38280, 16620]
+                .into_iter()
+                .map(Real::from)
+                .collect(),
+        )
+        .unwrap();
+        assert!(matches!(
+            polynomial.isolate_unit_interval_roots(),
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted
+        ));
+    }
+
     /// Retain the previous fixture as a certified zero, then exercise terminal
     /// policy with the independent sine addition identity. The exact mathematical
     /// value remains zero; the latter identity is outside the admitted normal form.

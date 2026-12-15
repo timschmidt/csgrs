@@ -243,17 +243,6 @@ fn required_unprojectable_finding_markers_fail_typed_for_every_consumer() {
     }
 }
 
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
-
 #[test]
 fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
     let boards = RULES.map(|rule| rule.board(0.into(), 1.into()));
@@ -264,7 +253,7 @@ fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for (rule, board) in RULES.into_iter().zip(&boards) {
                 uncertain(&rule.run(board, &2.into()));
             }
@@ -285,7 +274,7 @@ fn exhausted_empty_fast_paths_retain_failure() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             for rule in RULES {
                 uncertain(&rule.run(&board, &Scalar::one()));
             }

@@ -9,7 +9,9 @@ use crate::constraint_policy::{NetClassConfig, NetClassRegionConfig};
 use crate::kicad::CopperFeature;
 use crate::report::{Severity, Violation};
 
-/// Return indexes of classes that match this feature's net and region scope.
+/// Return all matching class indexes in declaration order, including
+/// overlapping classes. Unnamed features match none. Propagate unresolved
+/// scope decisions instead of publishing a partial list.
 pub(super) fn matching_class_indexes_for_feature(
     net_classes: &[NetClassConfig],
     feature: &CopperFeature,
@@ -27,7 +29,9 @@ pub(super) fn matching_class_indexes_for_feature(
     Ok(indexes)
 }
 
-/// Report malformed region scopes as non-fatal rule-deck diagnostics.
+/// Visit all windows, including those without matching features. Missing or
+/// inverted bounds generate configuration warnings. An undecided comparison
+/// produces a geometry uncertainty and leaves other windows eligible.
 pub(super) fn net_class_region_diagnostics(net_classes: &[NetClassConfig]) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut invalid_regions = 0_usize;
@@ -71,6 +75,7 @@ pub(super) fn net_class_region_diagnostics(net_classes: &[NetClassConfig]) -> Ve
     violations
 }
 
+/// Match any literal or pattern selector case-sensitively. Empty lists select no net.
 fn class_matches_net(class: &NetClassConfig, net: &str) -> bool {
     class.nets.iter().any(|candidate| candidate == net)
         || class
@@ -79,6 +84,8 @@ fn class_matches_net(class: &NetClassConfig, net: &str) -> bool {
             .any(|pattern| matches_pattern(pattern, net))
 }
 
+/// Treat only the first asterisk as a separator. Prefix and suffix tests are
+/// independent and can overlap. With no asterisk the entire name must match.
 fn matches_pattern(pattern: &str, net: &str) -> bool {
     match pattern.split_once('*') {
         Some((prefix, suffix)) => net.starts_with(prefix) && net.ends_with(suffix),
@@ -86,6 +93,9 @@ fn matches_pattern(pattern: &str, net: &str) -> bool {
     }
 }
 
+/// An unscoped class needs no geometry. Otherwise test closed windows against
+/// the feature anchor. A later hit resolves earlier containment uncertainty.
+/// A bound-order or retained-source failure propagates immediately.
 fn class_matches_feature_region(
     class: &NetClassConfig,
     feature: &CopperFeature,
@@ -120,6 +130,7 @@ fn class_matches_feature_region(
     uncertainty.map_or(Ok(false), Err)
 }
 
+/// Trim the class name for diagnostics and substitute `unnamed` for blank input.
 fn class_label(class: &NetClassConfig) -> &str {
     if class.name.trim().is_empty() {
         "unnamed"
@@ -128,6 +139,7 @@ fn class_label(class: &NetClassConfig) -> &str {
     }
 }
 
+/// Show a trimmed window name or its zero-based index when blank.
 fn region_label(region: &NetClassRegionConfig, index: usize) -> String {
     if region.name.trim().is_empty() {
         format!("#{index}")
@@ -137,14 +149,21 @@ fn region_label(region: &NetClassRegionConfig, index: usize) -> String {
 }
 
 #[derive(Clone, Debug)]
+/// Closed rectangular anchor window in native board coordinates.
 struct RegionBounds {
+    /// Lower X limit, inclusive.
     min_x: Scalar,
+    /// Lower Y limit, inclusive.
     min_y: Scalar,
+    /// Upper X limit, inclusive.
     max_x: Scalar,
+    /// Upper Y limit, inclusive.
     max_y: Scalar,
 }
 
 impl RegionBounds {
+    /// A single strict exclusion proves absence even after an undecided
+    /// inequality. Require all four comparisons to certify membership.
     fn contains(&self, point: &[Scalar; 2]) -> Result<bool, crate::PcbGeometryUncertainty> {
         let mut uncertainty = None;
         for (lower, value, upper) in [
@@ -163,6 +182,8 @@ impl RegionBounds {
     }
 }
 
+/// Require four ordered coordinates. Equal limits admit a line or point window.
+/// Incomplete or inverted windows return `None`. Unresolved order is an error.
 fn region_bounds(
     region: &NetClassRegionConfig,
 ) -> Result<Option<RegionBounds>, crate::PcbGeometryUncertainty> {
@@ -185,11 +206,54 @@ fn region_bounds(
 }
 
 #[cfg(test)]
+/// Verify selector composition, source precision and budget recovery.
 mod tests {
     use super::*;
     use crate::geometry::{polygons_to_profile, rect_polygon};
     use crate::kicad::CopperKind;
 
+    /// The matcher uses independent case-sensitive tests on the first asterisk's two sides.
+    #[test]
+    fn pattern_selectors_preserve_literal_suffixes_and_overlapping_ends() {
+        assert!(matches_pattern("USB*B", "USB"));
+        assert!(matches_pattern("USB*", "USB"));
+        assert!(matches_pattern("*", "SIG"));
+        assert!(matches_pattern("A*B*C", "AB*C"));
+        assert!(!matches_pattern("A*B*C", "ABC"));
+        assert!(!matches_pattern("USB*", "usb_dp"));
+        assert!(!matches_pattern("USB", "USB_DP"));
+    }
+
+    /// A separate exclusion or a later match can settle an unresolved comparison.
+    #[test]
+    fn independent_window_evidence_resolves_uncertain_edges() {
+        let zero = crate::test_support::terminal_zero(Scalar::zero());
+        let mut f = feature("F.Cu", "SIG", [0., 0.]);
+        f.location[0] = zero;
+        let window = NetClassRegionConfig {
+            min_x: Some(Scalar::zero()),
+            max_x: Some(Scalar::one()),
+            min_y: Some(Scalar::zero()),
+            max_y: Some(Scalar::zero()),
+            ..Default::default()
+        };
+        let mut class = NetClassConfig {
+            nets: vec!["SIG".into()],
+            regions: vec![window.clone()],
+            ..Default::default()
+        };
+        assert!(class_matches_feature_region(&class, &f).is_err());
+        f.location[1] = Scalar::one();
+        assert!(!class_matches_feature_region(&class, &f).unwrap());
+        f.location[1] = Scalar::zero();
+        class.regions.push(NetClassRegionConfig {
+            min_x: Some(Scalar::from(-1)),
+            ..window
+        });
+        assert!(class_matches_feature_region(&class, &f).unwrap());
+    }
+
+    /// Combine literal names with rectangle and layer selectors, keeping both matches.
     #[test]
     fn feature_matches_unscoped_or_in_region_class_only() {
         let classes = vec![
@@ -230,6 +294,7 @@ mod tests {
         );
     }
 
+    /// Reject reversed X limits even when the name and Y coordinate match.
     #[test]
     fn invalid_regions_are_diagnostics_and_do_not_match() {
         let classes = vec![NetClassConfig {
@@ -254,6 +319,7 @@ mod tests {
         assert_eq!(net_class_region_diagnostics(&classes).len(), 1);
     }
 
+    /// Separate center, boundary and exterior points at subnormal and huge scales.
     #[test]
     fn native_windows_distinguish_exact_anchors_beyond_float_resolution() {
         for center in ["0.10000000000000000000001", "1e-400", "1e400"] {
@@ -294,6 +360,7 @@ mod tests {
         }
     }
 
+    /// Reject a denied window comparison, then retry at the included lower corner.
     #[test]
     fn exhausted_window_queries_do_not_become_a_non_match() {
         let classes = vec![NetClassConfig {
@@ -312,14 +379,7 @@ mod tests {
             crate::PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                    [-36, 1368, -11034, 31728, -38280, 16620]
-                        .into_iter()
-                        .map(Scalar::from)
-                        .collect(),
-                )
-                .unwrap();
-                assert!(polynomial.isolate_unit_interval_roots().is_err());
+                crate::test_support::deny_refinement();
                 assert!(matching_class_indexes_for_feature(&classes, &feature).is_err());
                 assert_eq!(
                     net_class_region_diagnostics(&classes)[0].check,
@@ -334,6 +394,7 @@ mod tests {
         );
     }
 
+    /// Build a small segment fixture with the supplied anchor and exact layer name.
     fn feature(layer: &str, net: &str, location: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: layer.to_string(),

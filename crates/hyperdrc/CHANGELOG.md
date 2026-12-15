@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Differential pair and net-class checks retain unresolved width, skew
+  and spacing decisions. Pair spacing uses native bounds even when the
+  search radius exceeds binary64 range. Skew limits on one side cover
+  both roles, and overlapping class selectors no longer double-count a
+  segment in the same role.
 - File checks distinguish absent targets from completed checks without
   findings. Incomplete pairings and missing required board outlines can
   produce uncertain coverage. Text reports include coverage gaps and JSON

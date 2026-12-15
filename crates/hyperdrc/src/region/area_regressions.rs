@@ -53,16 +53,6 @@ fn uncertainty(findings: &[crate::Violation]) {
         "{findings:?}"
     );
 }
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
 #[test]
 fn tiny_feature_cannot_skip_unavailable_area() {
     uncertainty(&crate::checks::tiny_layer_feature_readiness(
@@ -149,7 +139,7 @@ fn report_filter_cannot_treat_an_unknown_threshold_as_below_gate() {
 fn exhausted_empty_area_collection_cannot_publish_zero() {
     let result =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             assert!(crate::geometry::multipolygon_area_scalar(&MultiPolygon(vec![])).is_err());
         });
     assert!(result.result.is_err());
@@ -374,7 +364,7 @@ fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 assert!(polygon.try_area().is_err());
                 assert!(crate::geometry::multipolygon_area_scalar(&view).is_err());
                 assert!(
@@ -436,7 +426,7 @@ fn concurrent_preview_and_denied_area_queries_remain_independent() {
                             PREDICATE_POLICY,
                             hypercurve::WorkBudget::ZERO,
                             || {
-                                deny_refinement();
+                                crate::test_support::deny_refinement();
                                 assert!(polygon.try_area().is_err());
                                 assert!(
                                     crate::geometry::multipolygon_to_shapes_scalar(

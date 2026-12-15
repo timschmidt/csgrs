@@ -4,16 +4,6 @@ use crate::{PREDICATE_POLICY, PcbRegion, Scalar};
 fn square() -> PcbRegion {
     polygons_to_profile(vec![rect_polygon([2.0, 3.0], [1.0, 1.0], 0.0)], None)
 }
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
 macro_rules! denied_boolean {
     ($name:ident, $method:ident) => {
         #[test]
@@ -24,7 +14,7 @@ macro_rules! denied_boolean {
                 PREDICATE_POLICY,
                 hypercurve::WorkBudget::ZERO,
                 || {
-                    deny_refinement();
+                    crate::test_support::deny_refinement();
                     assert!(left.$method(&right).is_err());
                 },
             );
@@ -46,7 +36,7 @@ fn denied_offset_cannot_publish_geometry() {
     let region = square();
     let result =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             assert!(region.offset(Scalar::zero()).is_err());
         });
     assert!(result.result.is_err());
@@ -127,7 +117,7 @@ fn classification_distinguishes_boundary_empty_failure_and_denial() {
     assert!(region.try_bounding_box().unwrap().is_some());
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             assert!(region.classify_xy(2.into(), 3.into()).is_err());
             assert!(region.try_bounding_box().is_err());
             assert!(empty.classify_xy(2.into(), 3.into()).is_err());
@@ -313,7 +303,7 @@ fn concurrent_preview_and_denied_operations_keep_scope_local() {
                             PREDICATE_POLICY,
                             hypercurve::WorkBudget::ZERO,
                             || {
-                                deny_refinement();
+                                crate::test_support::deny_refinement();
                                 assert!(region.try_union(region).is_err());
                                 assert!(region.try_difference(region).is_err());
                                 assert!(region.try_intersection(region).is_err());

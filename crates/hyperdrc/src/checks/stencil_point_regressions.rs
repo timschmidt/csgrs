@@ -275,14 +275,7 @@ fn denied_native_point_queries_retain_candidates_and_fail_then_retry() {
         crate::PREDICATE_POLICY,
         hypercurve::WorkBudget::ZERO,
         || {
-            let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                [-36, 1368, -11034, 31728, -38280, 16620]
-                    .into_iter()
-                    .map(Scalar::from)
-                    .collect(),
-            )
-            .unwrap();
-            assert!(polynomial.isolate_unit_interval_roots().is_err());
+            crate::test_support::deny_refinement();
             let cold = NativePointSpatialIndex::new(points.iter(), &radius);
             assert_eq!(warm.later_candidates_near(0), vec![1]);
             assert_eq!(cold.later_candidates_near(0), vec![1]);

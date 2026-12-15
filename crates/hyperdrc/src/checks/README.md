@@ -555,8 +555,9 @@ Controlled-impedance stackups also require laminate dielectric constant and loss
 tangent metadata, and custom capability ranges can validate Dk, Df, and Tg.
 
 `differential-pair-width-readiness` reports inferred differential segments below
-the width review threshold and pairs whose positive/negative side widths are
-imbalanced. `differential-pair-neckdown-readiness` reports inferred differential
+the width review threshold and compares the two side minima. Width means
+the shorter axis-aligned span. A failed measurement prevents a comparison
+of partial sides. `differential-pair-neckdown-readiness` reports inferred differential
 segments that are both narrower than the width review threshold and longer than
 the neck-down length limit. `differential-pair-skew-readiness` reports inferred
 differential pairs whose positive and negative sides have approximate parsed
@@ -564,11 +565,10 @@ segment-length skew above the review threshold. `differential-pair-spacing-readi
 uses the shared copper spatial index to accept pair sides with a nearby
 opposite-side match before falling back to exact nearest-distance review for
 true loose-pair findings. `differential-pair-to-pair-spacing-readiness`
-reports separate inferred differential pairs whose same-layer copper is closer
-than the review threshold, making possible pair-to-pair crosstalk visible even
-without explicit net-class pair groups. Pair-to-pair candidates use the shared
-copper spatial index before exact boundary-distance review so sparse
-differential fields avoid all-pairs comparisons.
+reports one warning per layer and pair of distinct inferred names when
+non-via boundary separation is at or below the review threshold. The native
+region index retains candidates with unknown bounds. A radius outside the
+finite index range can require a full scan.
 `differential-pair-via-proximity-readiness` reports inferred differential
 layer-change vias without a nearby opposite-side via. Opposite-side via centers
 use a point spatial index before exact center-distance review so dense escape
@@ -624,8 +624,10 @@ bare-board isolation signal. `net-constraint-readiness` applies optional JSON
 `net_classes` entries. It
 first resolves optional `extends` parent classes so repeated policy defaults can
 be shared without inheriting parent `nets`, `net_patterns`, or rectangular
-`regions`. It then matches nets by exact name or simple `*` wildcard pattern,
-optionally scopes matching copper to configured rectangular regions, and checks
+`regions`. It matches names case-sensitively. The first `*` in a pattern
+separates independent prefix and suffix tests. They can overlap and later
+asterisks are literal. A window selects a feature by its anchor, including
+the boundary. The check applies
 configured minimum width, current-carrying minimum width, minimum clearance, voltage-class
 clearance, maximum layer count, minimum via count for layer-changing nets,
 maximum via count, explicit differential-pair positive/negative side presence,
@@ -633,12 +635,12 @@ pair layer agreement, pair spacing bounds, approximate parsed copper length,
 approximate pair skew, reference-plane intent, and impedance-control handoff
 metadata. Missing parents, duplicate class names, inheritance cycles, and
 conflicting inherited parent defaults are reported as non-fatal readiness
-warnings. Configured clearance and
-voltage-clearance rules use the shared copper spatial broad phase before exact
-polygon-boundary distance, keeping sparse same-layer net-class sweeps bounded.
-Configured differential-pair spacing uses the same broad phase over the opposite
-pair side before exact side-to-side polygon distance and reports max-spacing as
-the nearest side gap. The impedance
+warnings. Configured clearance and voltage-clearance rules sweep native
+bounds before measuring same-layer boundary distances. Differential-pair
+spacing indexes the opposite side and uses the nearest same-layer gap for
+the upper limit. A conservative search radius can exceed the governing
+limit. A required comparison that remains undecided produces uncertainty.
+The impedance
 check is deliberately a readiness gate: it verifies stackup/reference metadata
 exists when a class asks for impedance control, reports missing or invalid
 `target_impedance_ohms` and `impedance_tolerance_ohms`, and estimates
@@ -651,10 +653,11 @@ parsed edge gap plus equal member width with the Lattice HB1011/TI SLLA311
 edge-coupling screens for those same two stackup forms. Unequal-width,
 asymmetric, coplanar, mask/thickness/roughness/frequency-dependent, or
 underdefined geometries are reported as unsupported rather than guessed.
-Differential-pair checks use nearest same-layer side-to-side copper
-spacing; length and skew checks use the longest exterior edge from parsed
-KiCad segment copper, so full routed path reconstruction remains a deeper
-future input.
+Length and skew checks sum the longest exterior endpoint chord per segment,
+using the longer axis-aligned span if no line or arc view is available.
+This can differ from routed length. A skew limit on either role includes
+both sides. Overlapping classes contribute each source segment once per
+pair and role. The tightest applicable skew limit governs.
 
 ## Assembly Checks
 

@@ -228,6 +228,17 @@ each feature's axis-aligned bounding box. A wide box can hide a narrow
 diagonal trace or a local constriction. An unresolved comparison or a
 failed report coordinate produces a geometry uncertainty for that layer.
 
+For differential pairs, width balance compares the smallest positive
+width on each side. Length checks sum the longest exterior endpoint chord
+of each segment, using the longer bounding-box span when no line or arc
+view is available. The sum can differ from routed length. A failed segment
+measurement blocks comparison of that pair's partial totals.
+
+A configured `max_pair_skew` on either role covers both sides of the named
+pair. If several matching net classes set a limit, the smallest applies.
+Overlapping classes count a segment once per pair and role. Two separate
+source entries with identical geometry still contribute twice.
+
 Use `--check` to select check families, `--config` and rule flags to resolve
 policy, `--waiver` and baseline options to govern known findings, and
 `--help` for the complete generated option list. Converter entry points include

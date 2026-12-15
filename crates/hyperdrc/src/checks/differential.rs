@@ -1,8 +1,11 @@
 //! Differential-pair readiness checks.
 //!
-//! These checks use net-name and copper-geometry proxies for differential-pair
-//! intent. They complement exact net-class constraints by making common layout
-//! hazards visible even when the project has not declared explicit pair rules.
+//! Pair names come from case-insensitive ASCII suffixes such as `_DP` and
+//! `_DM`. Select layers by exact name or pass an empty list for all layers.
+//! Native measurements describe the retained copper. Pair membership and
+//! electrical suitability remain heuristics. Required geometric refusals,
+//! including exhausted shared work budgets, produce geometry uncertainty.
+//! The width, length and spacing checks retain independent findings.
 //!
 //! Reliability note: inferred pair names and polygon distances are suspect for
 //! release-blocking decisions. Verify findings against schematic constraints,
@@ -10,511 +13,434 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::spatial::CopperSpatialIndex;
+use super::spatial::NativeRegionSpatialIndex;
+use super::{geometry_result_for_check, geometry_uncertainty_violation};
+use crate::scalar::try_compare;
 
 mod vias;
-use crate::geometry::Rect;
+use crate::constraint_policy::DifferentialRole as DifferentialSide;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
-use crate::{PcbRegionExt, Scalar};
-pub use vias::{differential_pair_via_proximity_readiness, differential_pair_via_return_readiness};
+use crate::{PcbGeometryUncertainty, Scalar};
+/// Check the closed-radius match between inferred opposite-side via centers.
+pub use vias::differential_pair_via_proximity_readiness;
+/// Check inferred transitions for a nearby ground-via center on the selected layers.
+pub use vias::differential_pair_via_return_readiness;
 
-/// Warn when inferred differential-pair segment widths look narrow or unbalanced.
+/// Warn about shortfalls in individual segment widths and excessive
+/// differences between the two side minima. Equality at either limit passes.
 ///
-/// This check complements generic copper-width checks by keeping differential
-/// pair impedance symmetry visible in the default suite. It estimates segment
-/// width from the minimum bounding dimension of parsed segment envelopes, so it
-/// is a readiness proxy rather than a controlled-impedance calculation.
-/// IPC-2221B treats trace width and spacing as board-design constraints.
+/// Width is the shorter axis-aligned envelope span in millimeters. Rotated
+/// or locally narrow traces can appear wide. An isolated side can trigger a
+/// segment warning. Comparing minima requires complete measurements on both
+/// sides. A failed threshold comparison does not invalidate a measured width.
+/// See the module documentation for selection and uncertainty handling.
 pub fn differential_pair_width_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_segment_width: &Scalar,
     maximum_side_width_delta: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-width-readiness",
-        &[&board.source],
-        || {
-            let mut pairs = BTreeMap::<String, PairWidthUse>::new();
-            let mut violations = Vec::new();
-
-            for feature in selected_copper_features(board, selected_layers) {
-                if feature.kind != CopperKind::Segment {
-                    continue;
-                }
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, side)) = differential_pair_key(net) else {
-                    continue;
-                };
-                let Some(Some(estimated_width)) = crate::checks::geometry_result_for_check(
-                    super::minimum_bounding_dimension(&feature.region),
-                    "differential-pair-width-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::scalar::le(&estimated_width, &Scalar::zero()) {
-                    continue;
-                }
-
-                let side_use = pairs.entry(pair.clone()).or_default().side_mut(side);
-                side_use.layers.insert(feature.layer.clone());
-                side_use.locations.push(feature.try_location_f64()?);
-                side_use.widths.push(estimated_width.clone());
-
-                if crate::scalar::lt(&estimated_width, minimum_segment_width) {
-                    violations.push(Violation::new(
-                    "differential-pair-width-readiness",
-                    Severity::Warning,
-                    vec![feature.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![feature.try_location_f64()?],
-                    Some(format!(
-                        "likely differential pair {pair} segment on net {net} has approximate width {estimated_width:.6}, below review threshold {minimum_segment_width:.6}; review impedance, neck-down, and fabricator trace-width rules"
-                    )),
-                ));
-                }
+    /// Attribute individual widths and pair balance to the same check.
+    const CHECK: &str = "differential-pair-width-readiness";
+    let mut pairs = BTreeMap::<String, PairMetrics<Vec<Scalar>>>::new();
+    let mut violations = Vec::new();
+    for (feature, net, pair, side) in inferred_segments(board, selected_layers) {
+        let usage = pairs.entry(pair.clone()).or_default();
+        let Some(estimated_width) = usage.measure(
+            feature,
+            super::minimum_bounding_dimension(&feature.region),
+            CHECK,
+            &mut violations,
+        ) else {
+            continue;
+        };
+        let side_use = usage.side_mut(side);
+        side_use.features.push(feature);
+        side_use.value.push(estimated_width.clone());
+        let result = try_compare(&estimated_width, minimum_segment_width).and_then(|order| {
+            if order.is_lt() {
+                feature.try_location_f64().map(Some)
+            } else {
+                Ok(None)
             }
-            log::trace!(
-                "differential pair width readiness: source={} inferred_pairs={} selected_layers={} min_width={:.6} max_delta={:.6}",
-                board.source,
-                pairs.len(),
-                selected_layers.len(),
-                minimum_segment_width,
-                maximum_side_width_delta
-            );
-
-            for (pair, usage) in pairs {
-                let Some(positive_width) = usage.positive.minimum_width() else {
-                    continue;
-                };
-                let Some(negative_width) = usage.negative.minimum_width() else {
-                    continue;
-                };
-                let delta = (&positive_width - &negative_width).abs();
-                if crate::scalar::le(&delta, maximum_side_width_delta) {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "differential-pair-width-readiness",
-                Severity::Warning,
-                usage.layers(),
-                None,
-                Vec::new(),
-                usage.locations(),
+        });
+        if let Some(Some(location)) =
+            geometry_result_for_check(result, CHECK, &[&feature.layer], &mut violations)
+        {
+            violations.push(Violation::new(
+                CHECK, Severity::Warning, vec![feature.layer.clone()], None, Vec::new(), vec![location],
                 Some(format!(
-                    "likely differential pair {pair} has approximate side-width delta {delta:.6}, above balance threshold {maximum_side_width_delta:.6}; review width matching, neck-downs, and impedance constraints"
+                    "likely differential pair {pair} segment on net {net} has approximate width {estimated_width:.6}, below review threshold {minimum_segment_width:.6}; review impedance, neck-down, and fabricator trace-width rules"
                 )),
             ));
-            }
-
-            Ok(violations)
-        },
-    )
+        }
+    }
+    log::trace!(
+        "differential pair width readiness: source={} inferred_pairs={} selected_layers={} min_width={:.6} max_delta={:.6}",
+        board.source,
+        pairs.len(),
+        selected_layers.len(),
+        minimum_segment_width,
+        maximum_side_width_delta
+    );
+    for (pair, usage) in pairs {
+        violations.extend(usage.review(CHECK, maximum_side_width_delta, minimum_width, |delta| {
+            format!("likely differential pair {pair} has approximate side-width delta {delta:.6}, above balance threshold {maximum_side_width_delta:.6}; review width matching, neck-downs, and impedance constraints")
+        }));
+    }
+    violations
 }
 
-/// Warn when an inferred differential-pair neck-down is both narrow and long.
-///
-/// The generic width check reports every narrow inferred pair segment. This
-/// companion focuses on the subset most likely to disturb impedance over a
-/// meaningful distance: parsed segment envelopes whose estimated width is below
-/// the pair-width threshold and whose estimated length exceeds the allowed
-/// neck-down length. IPC-2221B treats conductor geometry as a design constraint.
-/// This is envelope-based readiness metadata, not impedance solving.
+/// Warn for each inferred segment whose positive envelope width is strictly
+/// below the minimum and whose positive length proxy exceeds the limit.
+/// Both limits are in millimeters. The opposite side need not be present.
+/// The longest material endpoint chord, or longer envelope span without
+/// a line/arc view, can differ from the routed length. An unresolved
+/// required measurement, comparison or anchor is reported on its layer.
 pub fn differential_pair_neckdown_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_segment_width: &Scalar,
     maximum_neckdown_length: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-neckdown-readiness",
-        &[&board.source],
-        || {
-            let mut candidate_count = 0usize;
-            let mut violations = Vec::new();
-            for feature in selected_copper_features(board, selected_layers) {
-                if feature.kind != CopperKind::Segment {
-                    continue;
-                }
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, _side)) = differential_pair_key(net) else {
-                    continue;
-                };
-                let Some(Some(estimated_width)) = crate::checks::geometry_result_for_check(
-                    super::minimum_bounding_dimension(&feature.region),
-                    "differential-pair-neckdown-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                let Some(Some(estimated_length)) = crate::checks::geometry_result_for_check(
-                    estimated_segment_length(feature),
-                    "differential-pair-neckdown-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::scalar::le(&estimated_width, &Scalar::zero())
-                    || crate::scalar::le(&estimated_length, &Scalar::zero())
-                {
-                    continue;
-                }
-                if crate::scalar::ge(&estimated_width, minimum_segment_width) {
-                    continue;
-                }
-                candidate_count += 1;
-                if crate::scalar::le(&estimated_length, maximum_neckdown_length) {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "differential-pair-neckdown-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely differential pair {pair} segment on net {net} has approximate neck-down width {estimated_width:.6} and length {estimated_length:.6}, above allowed neck-down length {maximum_neckdown_length:.6}; review impedance discontinuity and escape routing"
-                )),
-            ));
+    /// Attribute required measurements and long narrow segments to this rule.
+    const CHECK: &str = "differential-pair-neckdown-readiness";
+    let mut candidate_count = 0usize;
+    let mut violations = Vec::new();
+    for (feature, net, pair, _) in inferred_segments(board, selected_layers) {
+        let result = (|| {
+            let Some(width) = super::minimum_bounding_dimension(&feature.region)? else {
+                return Ok(None);
+            };
+            let Some(length) = super::measurements::segment_length_proxy(&feature.region)? else {
+                return Ok(None);
+            };
+            if try_compare(&width, &Scalar::zero())?.is_le()
+                || try_compare(&length, &Scalar::zero())?.is_le()
+                || try_compare(&width, minimum_segment_width)?.is_ge()
+            {
+                return Ok(None);
             }
-            log::trace!(
-                "differential pair neckdown readiness: source={} narrow_candidates={} selected_layers={} min_width={:.6} max_length={:.6}",
-                board.source,
-                candidate_count,
-                selected_layers.len(),
-                minimum_segment_width,
-                maximum_neckdown_length
-            );
-
-            Ok(violations)
-        },
-    )
+            candidate_count += 1;
+            if try_compare(&length, maximum_neckdown_length)?.is_le() {
+                return Ok(None);
+            }
+            Ok(Some((width, length, feature.try_location_f64()?)))
+        })();
+        let Some(Some((estimated_width, estimated_length, location))) =
+            geometry_result_for_check(result, CHECK, &[&feature.layer], &mut violations)
+        else {
+            continue;
+        };
+        violations.push(Violation::new(
+            CHECK, Severity::Warning, vec![feature.layer.clone()], None, Vec::new(), vec![location],
+            Some(format!(
+                "likely differential pair {pair} segment on net {net} has approximate neck-down width {estimated_width:.6} and length {estimated_length:.6}, above allowed neck-down length {maximum_neckdown_length:.6}; review impedance discontinuity and escape routing"
+            )),
+        ));
+    }
+    log::trace!(
+        "differential pair neckdown readiness: source={} narrow_candidates={} selected_layers={} min_width={:.6} max_length={:.6}",
+        board.source,
+        candidate_count,
+        selected_layers.len(),
+        minimum_segment_width,
+        maximum_neckdown_length
+    );
+    violations
 }
 
-/// Warn when inferred differential-pair sides have mismatched parsed length.
-///
-/// This is a default-suite companion to explicit `net_classes.max_pair_skew`.
-/// It uses the maximum bounding dimension of parsed segment envelopes as a
-/// conservative length proxy rather than reconstructing full routed topology.
-/// IPC-2221B frames impedance and high-speed routing as design constraints.
+/// Warn when the absolute difference of inferred side totals exceeds
+/// `maximum_pair_skew` in millimeters. Both sides need a positive length.
+/// Sum each selected segment's longest material endpoint chord, falling
+/// back to its longer axis-aligned span without a line/arc view. This omits
+/// via delay, connectivity and arc length. A refused measurement blocks the
+/// affected pair's total while leaving independent pairs eligible.
 pub fn differential_pair_skew_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     maximum_pair_skew: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("differential-pair-skew-readiness", &[&board.source], || {
-        let mut violations = Vec::new();
-        let mut pairs = BTreeMap::<String, PairLengthUse>::new();
-        for feature in selected_copper_features(board, selected_layers) {
-            if feature.kind != CopperKind::Segment {
-                continue;
-            }
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            let Some((pair, side)) = differential_pair_key(net) else {
-                continue;
-            };
-            let Some(Some(estimated_length)) = crate::checks::geometry_result_for_check(
-                estimated_segment_length(feature),
-                "differential-pair-skew-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::scalar::le(&estimated_length, &Scalar::zero()) {
-                continue;
-            }
-
-            let side_use = pairs.entry(pair).or_default().side_mut(side);
-            side_use.layers.insert(feature.layer.clone());
-            side_use.locations.push(feature.try_location_f64()?);
-            side_use.estimated_length += &estimated_length;
-        }
-        log::trace!(
-            "differential pair skew readiness: source={} inferred_pairs={} selected_layers={} threshold={:.6}",
-            board.source,
-            pairs.len(),
-            selected_layers.len(),
-            maximum_pair_skew
-        );
-
-        for (pair, usage) in pairs {
-            if crate::scalar::le(&usage.positive.estimated_length, &Scalar::zero())
-                || crate::scalar::le(&usage.negative.estimated_length, &Scalar::zero())
-            {
-                continue;
-            }
-            let skew = (&usage.positive.estimated_length - &usage.negative.estimated_length).abs();
-            if crate::scalar::le(&skew, maximum_pair_skew) {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "differential-pair-skew-readiness",
-                Severity::Warning,
-                usage.layers(),
-                None,
-                Vec::new(),
-                usage.locations(),
-                Some(format!(
-                    "likely differential pair {pair} has approximate parsed segment-length skew {skew:.6}, above review threshold {maximum_pair_skew:.6}; review length matching, meanders, and explicit pair constraints"
-                )),
-            ));
-        }
-
-        Ok(violations)
-    })
+    /// Group side-total refusals and skew findings under the requested rule.
+    const CHECK: &str = "differential-pair-skew-readiness";
+    let mut violations = Vec::new();
+    let mut pairs = BTreeMap::<String, PairMetrics<Option<Scalar>>>::new();
+    for (feature, _, pair, side) in inferred_segments(board, selected_layers) {
+        let usage = pairs.entry(pair).or_default();
+        let Some(length) = usage.measure(
+            feature,
+            super::measurements::segment_length_proxy(&feature.region),
+            CHECK,
+            &mut violations,
+        ) else {
+            continue;
+        };
+        let side_use = usage.side_mut(side);
+        side_use.features.push(feature);
+        *side_use.value.get_or_insert_with(Scalar::zero) += &length;
+    }
+    log::trace!(
+        "differential pair skew readiness: source={} inferred_pairs={} selected_layers={} threshold={:.6}",
+        board.source,
+        pairs.len(),
+        selected_layers.len(),
+        maximum_pair_skew
+    );
+    for (pair, usage) in pairs {
+        violations.extend(usage.review(CHECK, maximum_pair_skew, Ok, |skew| {
+            format!("likely differential pair {pair} has approximate parsed segment-length skew {skew:.6}, above review threshold {maximum_pair_skew:.6}; review length matching, meanders, and explicit pair constraints")
+        }));
+    }
+    violations
 }
 
-/// Warn when two likely differential pairs run too close on the same layer.
+/// Report at most one warning per layer and unordered pair of inferred
+/// names when non-via boundaries are at or below the specified gap in
+/// millimeters. Either side suffices. This measures boundary separation,
+/// which can be positive for nested filled regions.
 ///
-/// IPC-2221B treats conductor spacing as a board-level design constraint.
-/// Pair-to-pair coupling deserves separate review from simple same-net
-/// clearance. This readiness check is deliberately
-/// conservative: it infers pair membership from common suffixes, performs a
-/// shared copper spatial broad phase, then measures exact polygon boundary
-/// distance for nearby features, keeping sparse
-/// differential-pair fields from devolving into all-pairs comparisons.
+/// The spatial index schedules native candidates and retains unbounded
+/// search windows for exact review. A missing enclosure can require scanning
+/// all features. Failed sources, distances, comparisons and required report
+/// coordinates produce uncertainty on the affected layer.
 pub fn differential_pair_to_pair_spacing_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_pair_to_pair_gap: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-to-pair-spacing-readiness",
-        &[&board.source],
-        || {
-            let mut features = Vec::new();
-            let mut pairs = Vec::new();
-            let mut bounds = Vec::new();
-            for feature in selected_copper_features(board, selected_layers) {
-                if feature.kind == CopperKind::Via {
-                    continue;
-                }
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, _side)) = differential_pair_key(net) else {
-                    continue;
-                };
-                let Some(feature_bounds) = feature.region.try_to_multipolygon()?.bounding_rect()
-                else {
-                    continue;
-                };
-                features.push(feature);
-                pairs.push(pair);
-                bounds.push(feature_bounds);
+    /// Keep distance failures and proximity findings under the same request.
+    const CHECK: &str = "differential-pair-to-pair-spacing-readiness";
+    let mut features = Vec::new();
+    let mut violations = Vec::new();
+    for feature in selected_copper_features(board, selected_layers) {
+        if feature.kind == CopperKind::Via {
+            continue;
+        }
+        let Some((pair, _)) = feature.net.as_deref().and_then(differential_pair_key) else {
+            continue;
+        };
+        if geometry_result_for_check(
+            feature.region.try_is_empty(),
+            CHECK,
+            &[&feature.layer],
+            &mut violations,
+        ) == Some(false)
+        {
+            features.push((feature, pair));
+        }
+    }
+    let index = NativeRegionSpatialIndex::new(
+        features.iter().map(|(feature, _)| &feature.region),
+        minimum_pair_to_pair_gap,
+    );
+    log::trace!(
+        "differential pair-to-pair spacing readiness: source={} features={} buckets={} selected_layers={} threshold={:.6}",
+        board.source,
+        features.len(),
+        index.bucket_count(),
+        selected_layers.len(),
+        minimum_pair_to_pair_gap
+    );
+    let mut seen_pairs = BTreeSet::new();
+    let mut candidate_pairs = 0_usize;
+    let mut exact_pairs = 0_usize;
+    for (left_index, (left, left_pair)) in features.iter().enumerate() {
+        for right_index in index.later_candidates_near(left_index, minimum_pair_to_pair_gap) {
+            let (right, right_pair) = &features[right_index];
+            if left.layer != right.layer {
+                continue;
             }
-            let broad_phase_gap = scalar_broad_phase_radius(minimum_pair_to_pair_gap);
-            let feature_index = CopperSpatialIndex::new(&features, broad_phase_gap);
-            log::trace!(
-                "differential pair-to-pair spacing readiness: source={} features={} buckets={} selected_layers={} threshold={:.6}",
-                board.source,
-                features.len(),
-                feature_index.bucket_count(),
-                selected_layers.len(),
-                minimum_pair_to_pair_gap
-            );
-
-            let mut seen_pairs = BTreeSet::<(String, String, String)>::new();
-            let mut candidate_pairs = 0_usize;
-            let mut exact_pairs = 0_usize;
-            let mut violations = Vec::new();
-
-            for left_index in 0..features.len() {
-                let left = features[left_index];
-                for right_index in feature_index.same_layer_near_feature(left, broad_phase_gap) {
-                    if right_index <= left_index {
-                        continue;
-                    }
-                    candidate_pairs += 1;
-                    if pairs[left_index] == pairs[right_index]
-                        || !expanded_rects_overlap(
-                            &bounds[left_index],
-                            &bounds[right_index],
-                            broad_phase_gap,
-                        )
-                    {
-                        continue;
-                    }
-                    exact_pairs += 1;
-                    let right = features[right_index];
-                    let Some(gap) = crate::checks::boundary_distance_for_check(
-                        &left.region,
-                        &right.region,
-                        "differential-pair-to-pair-spacing-readiness",
-                        &[&left.layer],
-                        &mut violations,
-                    ) else {
-                        continue;
-                    };
-                    if crate::checks::metric_cmp_for_check(
-                        &gap,
-                        minimum_pair_to_pair_gap,
-                        "differential-pair-to-pair-spacing-readiness",
-                        &[&left.layer],
-                        &mut violations,
-                    )
-                    .is_none_or(|order| order.is_gt())
-                    {
-                        continue;
-                    }
-
-                    let (first_pair, second_pair) =
-                        ordered_pair_names(&pairs[left_index], &pairs[right_index]);
-                    if !seen_pairs.insert((
-                        left.layer.clone(),
-                        first_pair.clone(),
-                        second_pair.clone(),
-                    )) {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "differential-pair-to-pair-spacing-readiness",
-                Severity::Warning,
-                vec![left.layer.clone()],
-                None,
-                Vec::new(),
-                vec![
-                    left.try_location_f64()?,
-                    right.try_location_f64()?,
-                ],
+            candidate_pairs += 1;
+            if left_pair == right_pair {
+                continue;
+            }
+            exact_pairs += 1;
+            let Some(gap) = super::boundary_distance_for_check(
+                &left.region,
+                &right.region,
+                CHECK,
+                &[&left.layer],
+                &mut violations,
+            ) else {
+                continue;
+            };
+            if super::metric_cmp_for_check(
+                &gap,
+                minimum_pair_to_pair_gap,
+                CHECK,
+                &[&left.layer],
+                &mut violations,
+            )
+            .is_none_or(|order| order.is_gt())
+            {
+                continue;
+            }
+            let (first_pair, second_pair) = if left_pair < right_pair {
+                (left_pair, right_pair)
+            } else {
+                (right_pair, left_pair)
+            };
+            let key = (&left.layer, first_pair, second_pair);
+            if seen_pairs.contains(&key) {
+                continue;
+            }
+            let locations = left
+                .try_location_f64()
+                .and_then(|a| right.try_location_f64().map(|b| vec![a, b]));
+            let Some(locations) =
+                geometry_result_for_check(locations, CHECK, &[&left.layer], &mut violations)
+            else {
+                continue;
+            };
+            seen_pairs.insert(key);
+            violations.push(Violation::new(
+                CHECK, Severity::Warning, vec![left.layer.clone()], None, Vec::new(), locations,
                 Some(format!(
-                    "likely differential pairs {first_pair} and {second_pair} have pair-to-pair copper spacing {gap:.6} on {}, below review threshold {minimum_pair_to_pair_gap:.6}; review crosstalk, impedance, and routing constraints",
+                    "likely differential pairs {first_pair} and {second_pair} have pair-to-pair copper spacing {gap:.6} on {}, at or below review threshold {minimum_pair_to_pair_gap:.6}; review crosstalk, impedance, and routing constraints",
                     left.layer
                 )),
             ));
-                }
+        }
+    }
+    log::trace!(
+        "differential pair-to-pair spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
+        board.source,
+        candidate_pairs,
+        exact_pairs,
+        violations.len()
+    );
+    violations
+}
+
+/// Keep both side measurements and the evidence needed for a potential warning.
+#[derive(Default)]
+struct PairMetrics<'a, T> {
+    /// Contributions from nets with a positive suffix.
+    positive: SideMetrics<'a, T>,
+    /// Contributions from nets with a negative suffix.
+    negative: SideMetrics<'a, T>,
+    /// A failed contribution prevents comparison of partial sides.
+    incomplete: bool,
+}
+
+/// A width list or an accumulated length with its contributing segment anchors.
+#[derive(Default)]
+struct SideMetrics<'a, T> {
+    /// Borrowed in board order. Defer finite projection until publication.
+    features: Vec<&'a CopperFeature>,
+    /// Positive widths for minimum selection or the sum of positive lengths.
+    value: T,
+}
+
+impl<'a, T> PairMetrics<'a, T> {
+    /// Select the accumulator matching the inferred net suffix.
+    fn side_mut(&mut self, side: DifferentialSide) -> &mut SideMetrics<'a, T> {
+        match side {
+            DifferentialSide::Positive => &mut self.positive,
+            DifferentialSide::Negative => &mut self.negative,
+        }
+    }
+
+    /// Admit positive measurements only. Distinguish an empty span from a
+    /// failure, which blocks the aggregate and produces a layer diagnostic.
+    fn measure(
+        &mut self,
+        feature: &CopperFeature,
+        measurement: Result<Option<Scalar>, PcbGeometryUncertainty>,
+        check: &str,
+        violations: &mut Vec<Violation>,
+    ) -> Option<Scalar> {
+        let result = measurement.and_then(|value| {
+            let Some(value) = value else { return Ok(None) };
+            Ok(try_compare(&value, &Scalar::zero())?
+                .is_gt()
+                .then_some(value))
+        });
+        match geometry_result_for_check(result, check, &[&feature.layer], violations) {
+            Some(value) => value,
+            None => {
+                self.incomplete = true;
+                None
             }
-
-            log::trace!(
-                "differential pair-to-pair spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_pairs,
-                exact_pairs,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum DifferentialSide {
-    Positive,
-    Negative,
-}
-
-#[derive(Default)]
-struct PairLengthUse {
-    positive: SideLengthUse,
-    negative: SideLengthUse,
-}
-
-impl PairLengthUse {
-    fn side_mut(&mut self, side: DifferentialSide) -> &mut SideLengthUse {
-        match side {
-            DifferentialSide::Positive => &mut self.positive,
-            DifferentialSide::Negative => &mut self.negative,
         }
     }
 
-    fn layers(&self) -> Vec<String> {
-        self.positive
-            .layers
-            .union(&self.negative.layers)
-            .cloned()
-            .collect()
-    }
-
-    fn locations(&self) -> Vec<[f64; 2]> {
-        let mut locations = self.positive.locations.clone();
-        locations.extend(self.negative.locations.clone());
-        locations
-    }
-}
-
-#[derive(Default)]
-struct PairWidthUse {
-    positive: SideWidthUse,
-    negative: SideWidthUse,
-}
-
-impl PairWidthUse {
-    fn side_mut(&mut self, side: DifferentialSide) -> &mut SideWidthUse {
-        match side {
-            DifferentialSide::Positive => &mut self.positive,
-            DifferentialSide::Negative => &mut self.negative,
+    /// Compare complete sides and emit a single warning or refusal. Project
+    /// positive anchors before negative anchors, keeping board order within each side.
+    fn review(
+        self,
+        check: &str,
+        limit: &Scalar,
+        measure: impl Fn(T) -> Result<Option<Scalar>, PcbGeometryUncertainty>,
+        message: impl FnOnce(Scalar) -> String,
+    ) -> Option<Violation> {
+        if self.incomplete || self.positive.features.is_empty() || self.negative.features.is_empty()
+        {
+            return None;
         }
-    }
-
-    fn layers(&self) -> Vec<String> {
-        self.positive
-            .layers
-            .union(&self.negative.layers)
-            .cloned()
-            .collect()
-    }
-
-    fn locations(&self) -> Vec<[f64; 2]> {
-        let mut locations = self.positive.locations.clone();
-        locations.extend(self.negative.locations.clone());
-        locations
-    }
-}
-
-#[derive(Default)]
-struct SideWidthUse {
-    layers: BTreeSet<String>,
-    locations: Vec<[f64; 2]>,
-    widths: Vec<Scalar>,
-}
-
-impl SideWidthUse {
-    fn minimum_width(&self) -> Option<Scalar> {
-        self.widths
-            .iter()
-            .filter(|width| crate::scalar::gt(width, &Scalar::zero()))
-            .fold(None, |minimum, width| match minimum {
-                Some(current) if crate::scalar::ge(width, &current) => Some(current),
-                _ => Some(width.clone()),
-            })
-    }
-}
-
-struct SideLengthUse {
-    layers: BTreeSet<String>,
-    locations: Vec<[f64; 2]>,
-    estimated_length: Scalar,
-}
-
-impl Default for SideLengthUse {
-    fn default() -> Self {
-        Self {
-            layers: BTreeSet::new(),
-            locations: Vec::new(),
-            estimated_length: Scalar::zero(),
-        }
+        let features = || self.positive.features.iter().chain(&self.negative.features);
+        let layers = || {
+            features()
+                .map(|f| &f.layer)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .cloned()
+                .collect()
+        };
+        let result = (|| {
+            let Some(positive) = measure(self.positive.value)? else {
+                return Ok(None);
+            };
+            let Some(negative) = measure(self.negative.value)? else {
+                return Ok(None);
+            };
+            let delta = (positive - negative).abs();
+            if try_compare(&delta, limit)?.is_le() {
+                return Ok(None);
+            }
+            let locations = features()
+                .map(|f| f.try_location_f64())
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Some(Violation::new(
+                check,
+                Severity::Warning,
+                layers(),
+                None,
+                Vec::new(),
+                locations,
+                Some(message(delta)),
+            )))
+        })();
+        result.unwrap_or_else(|err| Some(geometry_uncertainty_violation(check, layers(), err)))
     }
 }
 
+/// Take the least admitted positive width without guessing an order on refusal.
+fn minimum_width(widths: Vec<Scalar>) -> Result<Option<Scalar>, PcbGeometryUncertainty> {
+    super::distance::minimum_metric(widths.into_iter().map(|width| Ok(Some(((), width)))))
+        .map(|minimum| minimum.map(|(_, width)| width))
+}
+
+/// Visit selected, named segments with recognized pair suffixes in board order.
+fn inferred_segments<'a>(
+    board: &'a BoardModel,
+    selected_layers: &[String],
+) -> impl Iterator<Item = (&'a CopperFeature, &'a str, String, DifferentialSide)> {
+    selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter_map(|feature| {
+            if feature.kind != CopperKind::Segment {
+                return None;
+            }
+            let net = feature.net.as_deref()?;
+            let (pair, side) = differential_pair_key(net)?;
+            Some((feature, net, pair, side))
+        })
+}
+
+/// Fold ASCII case and trim conventional separators. Reject an empty base
+/// after removing a DP/DM, D+/D- or P/N suffix recognized below.
 fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     let normalized = net.trim().to_ascii_uppercase();
     let patterns = [
@@ -549,6 +475,7 @@ fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     None
 }
 
+/// Select exact layer names in board order. An empty list includes all layers.
 fn selected_copper_features<'a>(
     board: &'a BoardModel,
     selected_layers: &[String],
@@ -560,6 +487,7 @@ fn selected_copper_features<'a>(
         .collect()
 }
 
+/// Accept conventional ground names and shield or chassis substrings without netlist validation.
 fn looks_ground_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     normalized == "GND"
@@ -573,39 +501,8 @@ fn looks_ground_net(net: &str) -> bool {
         || normalized.contains("CHASSIS")
 }
 
-fn expanded_rects_overlap(left: &Rect<f64>, right: &Rect<f64>, expansion: f64) -> bool {
-    left.min().x - expansion <= right.max().x
-        && left.max().x + expansion >= right.min().x
-        && left.min().y - expansion <= right.max().y
-        && left.max().y + expansion >= right.min().y
-}
-
-fn ordered_pair_names(left: &str, right: &str) -> (String, String) {
-    if left <= right {
-        (left.to_string(), right.to_string())
-    } else {
-        (right.to_string(), left.to_string())
-    }
-}
-
-fn estimated_segment_length(
-    feature: &CopperFeature,
-) -> Result<Option<Scalar>, crate::PcbGeometryUncertainty> {
-    super::measurements::segment_length_proxy(&feature.region)
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("differential broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
-}
-
 #[cfg(test)]
+/// Exercise inferred net names, metric boundaries, typed refusals and spatial scheduling.
 mod tests {
     use std::time::Instant;
 
@@ -618,6 +515,204 @@ mod tests {
     use crate::geometry::{circle_polygon, line_polygon, polygons_to_profile};
     use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 
+    /// Use binary-exact rectangles with a unit width delta and two units of skew.
+    fn unequal_pair() -> BoardModel {
+        board_with_copper(vec![
+            segment("USB_DP", [0., 0.], [4., 0.], 1., "F.Cu"),
+            segment("USB_DM", [0., 4.], [2., 4.], 2., "B.Cu"),
+        ])
+    }
+
+    /// An undecided equality must neither hide a narrow segment nor diagnose excess.
+    #[test]
+    fn inferred_thresholds_require_proof_even_inside_preview() {
+        use crate::{Check, CheckExecutionStatus, CheckRunDisposition, ReadinessRunner, Scalar};
+        let board = unequal_pair();
+        let unknown = crate::test_support::terminal_zero(Scalar::zero());
+        let one = &unknown + Scalar::one();
+        let verify = || {
+            for (check, mut findings, layers) in [
+                (
+                    Check::DifferentialPairWidthReadiness,
+                    differential_pair_width_readiness(&board, &[], &one, &1.into()),
+                    vec!["F.Cu"],
+                ),
+                (
+                    Check::DifferentialPairWidthReadiness,
+                    differential_pair_width_readiness(&board, &[], &1.into(), &one),
+                    vec!["B.Cu", "F.Cu"],
+                ),
+                (
+                    Check::DifferentialPairNeckdownReadiness,
+                    differential_pair_neckdown_readiness(&board, &[], &one, &3.into()),
+                    vec!["F.Cu"],
+                ),
+                (
+                    Check::DifferentialPairNeckdownReadiness,
+                    differential_pair_neckdown_readiness(
+                        &board,
+                        &[],
+                        &2.into(),
+                        &(&unknown + Scalar::from(4)),
+                    ),
+                    vec!["F.Cu"],
+                ),
+                (
+                    Check::DifferentialPairSkewReadiness,
+                    differential_pair_skew_readiness(&board, &[], &(&unknown + Scalar::from(2))),
+                    vec!["B.Cu", "F.Cu"],
+                ),
+            ] {
+                let mut sink = Vec::new();
+                let coverage = ReadinessRunner::new([check])
+                    .run(&mut sink, |_, output| {
+                        output.append(&mut findings);
+                        Ok::<_, std::convert::Infallible>(CheckRunDisposition::Executed)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    coverage.checks[0].status,
+                    CheckExecutionStatus::Uncertain,
+                    "{check:?}"
+                );
+                assert_eq!(coverage.blocking_count(), 1);
+                assert_eq!(sink.len(), 1);
+                assert_eq!(sink[0].check, "geometry-uncertainty");
+                assert_eq!(sink[0].layers, layers);
+            }
+            assert!(
+                differential_pair_width_readiness(&board, &[], &1.into(), &1.into()).is_empty()
+            );
+            assert!(
+                differential_pair_neckdown_readiness(&board, &[], &2.into(), &4.into()).is_empty()
+            );
+            assert!(differential_pair_skew_readiness(&board, &[], &2.into()).is_empty());
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// Refuse an undecided side minimum in either order and retain the exact minimum on retry.
+    #[test]
+    fn minimum_width_requires_order_between_positive_candidates() {
+        let width =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        for widths in [vec![1.into(), width.clone()], vec![width, 1.into()]] {
+            assert!(super::minimum_width(widths).is_err());
+        }
+        assert!(super::minimum_width(vec![]).unwrap().is_none());
+        let minimum = super::minimum_width(vec![2.into(), 1.into(), 1.into()])
+            .unwrap()
+            .unwrap();
+        assert!(crate::scalar::eq(&minimum, &crate::Scalar::one()));
+    }
+
+    /// A warmed width or length cannot bypass a denied budget or poison a later retry.
+    #[test]
+    fn warm_pair_measurements_require_work_and_retry() {
+        let board = unequal_pair();
+        let review = || {
+            [
+                differential_pair_width_readiness(&board, &[], &1.into(), &1.into()),
+                differential_pair_neckdown_readiness(&board, &[], &2.into(), &4.into()),
+                differential_pair_skew_readiness(&board, &[], &2.into()),
+            ]
+        };
+        assert!(review().iter().all(Vec::is_empty));
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for findings in review() {
+                    assert_eq!(findings.len(), 2);
+                    for (finding, layer) in findings.iter().zip(["F.Cu", "B.Cu"]) {
+                        assert_eq!(finding.check, "geometry-uncertainty");
+                        assert_eq!(finding.layers, [layer]);
+                        assert!(finding.message.as_ref().unwrap().contains("budget"));
+                    }
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(review().iter().all(Vec::is_empty));
+    }
+
+    /// An unreadable segment invalidates its pair's minimum and sum, leaving other pairs usable.
+    #[test]
+    fn incomplete_pair_cannot_publish_partial_width_or_skew() {
+        let mut board = unequal_pair();
+        let mut bad = board.copper[1].clone();
+        bad.region = bad.region.with_exact_construction_error("missing segment");
+        board.copper.push(bad);
+        board
+            .copper
+            .push(segment("CLK_P", [0., 8.], [4., 8.], 1., "F.Cu"));
+        board
+            .copper
+            .push(segment("CLK_N", [0., 12.], [2., 12.], 2., "F.Cu"));
+        for findings in [
+            differential_pair_width_readiness(&board, &[], &1.into(), &0.into()),
+            differential_pair_skew_readiness(&board, &[], &1.into()),
+        ] {
+            assert_eq!(findings.len(), 2);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].layers, ["B.Cu"]);
+            assert!(findings[1].message.as_ref().unwrap().contains("CLK"));
+            assert_eq!(findings[1].locations, [[2., 8.], [1., 12.]]);
+        }
+    }
+
+    /// Delay projection until a finding needs it and keep later evidence after refusal.
+    #[test]
+    fn pair_anchor_failure_is_local_to_required_output() {
+        let mut board = unequal_pair();
+        board.copper[0].location[0] = crate::scalar::scalar("1e400");
+        assert!(differential_pair_skew_readiness(&board, &[], &2.into()).is_empty());
+        assert!(differential_pair_width_readiness(&board, &[], &1.into(), &1.into()).is_empty());
+        for findings in [
+            differential_pair_width_readiness(&board, &[], &3.into(), &1.into()),
+            differential_pair_neckdown_readiness(&board, &[], &3.into(), &1.into()),
+        ] {
+            assert_eq!(findings.len(), 2);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].layers, ["F.Cu"]);
+            assert_eq!(findings[1].locations, [[1., 4.]]);
+        }
+    }
+
+    /// Keep the exact gap decision even when no finite search radius exists.
+    #[test]
+    fn pair_spacing_accepts_unprojectable_thresholds_and_closed_contact() {
+        let board = board_with_copper(vec![
+            segment("USB_DP", [0., 0.], [4., 0.], 1., "F.Cu"),
+            segment("CLK_N", [0., 2.], [4., 2.], 1., "F.Cu"),
+        ]);
+        for limit in [crate::scalar::scalar("1e400"), 1.into()] {
+            let findings = differential_pair_to_pair_spacing_readiness(&board, &[], &limit);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].locations, [[2., 0.], [2., 2.]]);
+            assert!(
+                findings[0]
+                    .message
+                    .as_ref()
+                    .unwrap()
+                    .contains("at or below")
+            );
+        }
+        assert!(
+            differential_pair_to_pair_spacing_readiness(
+                &board,
+                &[],
+                &crate::scalar::scalar("0.999999999999999999")
+            )
+            .is_empty()
+        );
+    }
+
+    /// A lone positive trace can trigger the combined width and length rule.
     #[test]
     fn differential_pair_neckdown_reports_long_narrow_segment() {
         let board = board_with_copper(vec![segment(
@@ -645,6 +740,7 @@ mod tests {
         );
     }
 
+    /// Separate width, length, net inference and selection exclusions.
     #[test]
     fn differential_pair_neckdown_allows_wide_short_unpaired_or_selected_out_segments() {
         let wide = board_with_copper(vec![segment(
@@ -705,6 +801,7 @@ mod tests {
         );
     }
 
+    /// Exercise 800 individually named wide segments without neck-down findings.
     #[test]
     fn differential_pair_neckdown_culls_large_wide_pair_sets() {
         let mut copper = Vec::new();
@@ -733,6 +830,7 @@ mod tests {
         );
     }
 
+    /// Two distant USB vias require one warning in each direction.
     #[test]
     fn differential_pair_via_proximity_reports_unpaired_layer_change_vias() {
         let board = board_with_copper(vec![
@@ -751,6 +849,7 @@ mod tests {
         );
     }
 
+    /// Only selected vias on populated opposite sides require a nearby match.
     #[test]
     fn differential_pair_via_proximity_allows_nearby_missing_nonvia_or_selected_out_vias() {
         let nearby = board_with_copper(vec![
@@ -792,6 +891,7 @@ mod tests {
         );
     }
 
+    /// Check the proximity rule on 600 independent matched transitions.
     #[test]
     fn differential_pair_via_proximity_culls_large_matched_via_sets() {
         let mut copper = Vec::new();
@@ -816,6 +916,7 @@ mod tests {
         );
     }
 
+    /// Require indexed lookup for 1,000 positive and 1,000 negative vias in one pair.
     #[test]
     fn differential_pair_via_proximity_culls_many_vias_within_one_pair() {
         let mut copper = Vec::new();
@@ -837,6 +938,7 @@ mod tests {
         );
     }
 
+    /// A distant ground via leaves both USB transitions without local stitching.
     #[test]
     fn differential_pair_via_return_reports_missing_ground_stitching() {
         let board = board_with_copper(vec![
@@ -856,6 +958,7 @@ mod tests {
         );
     }
 
+    /// Accept a shared stitch and skip pairs without both selected via sides.
     #[test]
     fn differential_pair_via_return_allows_stitched_missing_unpaired_or_selected_out_vias() {
         let stitched = board_with_copper(vec![
@@ -892,6 +995,7 @@ mod tests {
         );
     }
 
+    /// Exercise 600 independent pairs sharing the ground-via search index.
     #[test]
     fn differential_pair_via_return_culls_large_stitched_sets() {
         let mut copper = Vec::new();
@@ -917,6 +1021,7 @@ mod tests {
         );
     }
 
+    /// Reject remote ground candidates while retaining two missing-stitch warnings.
     #[test]
     fn differential_pair_via_return_culls_remote_ground_via_fields() {
         let mut copper = vec![
@@ -944,6 +1049,7 @@ mod tests {
         );
     }
 
+    /// Report only the shortfall when the opposite side is within the balance limit.
     #[test]
     fn differential_pair_width_reports_narrow_pair_segment() {
         let board = board_with_copper(vec![
@@ -968,6 +1074,7 @@ mod tests {
         );
     }
 
+    /// Detect unequal side minima even when both segments meet the width floor.
     #[test]
     fn differential_pair_width_reports_pair_side_imbalance() {
         let board = board_with_copper(vec![
@@ -991,6 +1098,7 @@ mod tests {
         );
     }
 
+    /// Keep compliant or isolated sides clean and ignore pads and excluded layers.
     #[test]
     fn differential_pair_width_allows_balanced_missing_unsegmented_or_selected_out_pairs() {
         let balanced = board_with_copper(vec![
@@ -1049,6 +1157,7 @@ mod tests {
         );
     }
 
+    /// Exercise 600 balanced width comparisons with no segment shortfalls.
     #[test]
     fn differential_pair_width_culls_large_balanced_pair_sets() {
         let mut copper = Vec::new();
@@ -1084,6 +1193,7 @@ mod tests {
         );
     }
 
+    /// Two additional units of positive-side length exceed the half-unit allowance.
     #[test]
     fn differential_pair_skew_reports_mismatched_segment_lengths() {
         let board = board_with_copper(vec![
@@ -1104,6 +1214,7 @@ mod tests {
         );
     }
 
+    /// Accept a small skew and skip missing or excluded sides.
     #[test]
     fn differential_pair_skew_allows_balanced_missing_unsegmented_or_selected_out_pairs() {
         let balanced = board_with_copper(vec![
@@ -1134,6 +1245,7 @@ mod tests {
         );
     }
 
+    /// A long pad cannot add routed length to an otherwise balanced pair.
     #[test]
     fn differential_pair_skew_culls_non_segment_geometry() {
         let mut pad_feature = segment("USB_DP", [0.0, 0.0], [4.0, 0.0], 0.10, "F.Cu");
@@ -1149,6 +1261,7 @@ mod tests {
         );
     }
 
+    /// Accumulate 600 matching side totals without a skew warning.
     #[test]
     fn differential_pair_skew_culls_large_balanced_pair_sets() {
         let mut copper = Vec::new();
@@ -1180,6 +1293,7 @@ mod tests {
         );
     }
 
+    /// Collapse neighboring segments to one same-layer warning for two pair names.
     #[test]
     fn differential_pair_to_pair_spacing_reports_crowded_pairs() {
         let board = board_with_copper(vec![
@@ -1208,6 +1322,7 @@ mod tests {
         );
     }
 
+    /// Exclude same-pair, distant, unnamed-pair and cross-layer candidates.
     #[test]
     fn differential_pair_to_pair_spacing_allows_same_pair_distant_unpaired_or_other_layer() {
         let board = board_with_copper(vec![
@@ -1229,6 +1344,7 @@ mod tests {
         );
     }
 
+    /// Restrict pair spacing to selected copper before searching for neighbors.
     #[test]
     fn differential_pair_to_pair_spacing_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -1248,6 +1364,7 @@ mod tests {
         );
     }
 
+    /// Keep the 800-segment sparse search within its two-second gate.
     #[test]
     fn differential_pair_to_pair_spacing_culls_large_sparse_pair_fields() {
         let mut copper = Vec::new();
@@ -1281,6 +1398,7 @@ mod tests {
         );
     }
 
+    /// Preserve input order on a copper-only board without an outline.
     fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
         BoardModel {
             source: "test".to_string(),
@@ -1291,6 +1409,7 @@ mod tests {
         }
     }
 
+    /// Build a nondegenerate binary64 stroke fixture with midpoint report anchor.
     fn segment(
         net: &str,
         start: [f64; 2],
@@ -1315,6 +1434,7 @@ mod tests {
         }
     }
 
+    /// Give a via an exact binary64 center and a 32-sided circular display proxy.
     fn via(net: &str, location: [f64; 2], diameter: f64, layer: &str) -> CopperFeature {
         CopperFeature {
             layer: layer.to_string(),

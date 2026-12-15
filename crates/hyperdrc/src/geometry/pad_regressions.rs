@@ -268,14 +268,7 @@ fn denied_pad_construction_remains_failed_after_its_scope() {
     let mut escaped = vec![];
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-                [-36, 1368, -11034, 31728, -38280, 16620]
-                    .into_iter()
-                    .map(Scalar::from)
-                    .collect(),
-            )
-            .unwrap();
-            assert!(polynomial.isolate_unit_interval_roots().is_err());
+            crate::test_support::deny_refinement();
             escaped = vec![
                 rounded_rect_polygon([0.0, 0.0], [2.0, 1.0], 0.25, 0.0, 8),
                 chamfered_rect_polygon([0.0, 0.0], [2.0, 1.0], 0.25, [true; 4], 0.0),
@@ -350,17 +343,6 @@ fn ordinary_primitives() -> [super::Polygon; 3] {
     ]
 }
 
-fn exhaust() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
-
 #[test]
 fn warm_pad_measurements_obey_budget_and_retry_from_native_sources() {
     for polygon in ordinary_primitives() {
@@ -371,7 +353,7 @@ fn warm_pad_measurements_obey_budget_and_retry_from_native_sources() {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                exhaust();
+                crate::test_support::deny_refinement();
                 assert!(clone.try_area().is_err());
                 assert!(clone.try_bounds().is_err());
                 assert!(clone.try_exact_region().is_err());
@@ -439,7 +421,7 @@ fn empty_pad_construction_does_not_escape_exhaustion() {
     let mut escaped = Vec::new();
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            exhaust();
+            crate::test_support::deny_refinement();
             escaped = vec![
                 rounded_rect_polygon([1e20, 0.0], [0.0, 1.0], 0.25, 0.0, 8),
                 chamfered_rect_polygon([1e20, 0.0], [0.0, 1.0], 0.25, [true; 4], 0.0),

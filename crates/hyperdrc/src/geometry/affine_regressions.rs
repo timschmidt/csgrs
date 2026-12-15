@@ -2,21 +2,6 @@ use super::types::transform_exact_region;
 use super::{circle_polygon, polygons_to_profile, rect_polygon, transform_polygon};
 use crate::{PREDICATE_POLICY, Scalar};
 
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(matches!(
-        polynomial.isolate_unit_interval_roots(),
-        Err(hypercurve::ExactCurveError::Blocked(blocker))
-            if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted
-    ));
-}
-
 fn denied_transform(origin: [f64; 2], angle: f64) {
     for warm in [false, true] {
         let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0);
@@ -31,7 +16,7 @@ fn denied_transform(origin: [f64; 2], angle: f64) {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 escaped = Some(transform_polygon(&polygon, origin, angle));
             },
         );
@@ -267,7 +252,7 @@ fn shared_affine_sources_keep_thread_budget_and_preview_scopes_separate() {
                         PREDICATE_POLICY,
                         hypercurve::WorkBudget::ZERO,
                         || {
-                            deny_refinement();
+                            crate::test_support::deny_refinement();
                             escaped = Some(transform_polygon(polygon, [3.0, -4.0], 90.0));
                         },
                     );
@@ -296,7 +281,7 @@ fn denied_affine_geometry_reaches_a_blocking_readiness_receipt() {
     let mut escaped = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             escaped = Some(transform_polygon(&polygon, [10.0, 20.0], 90.0));
         });
     assert!(denied.result.is_err());

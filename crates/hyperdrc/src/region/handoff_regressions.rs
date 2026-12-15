@@ -12,17 +12,6 @@ fn failed_empty() -> PcbRegion {
     crate::geometry::empty_profile(None)
         .with_exact_construction_error("retained empty placeholder failure")
 }
-/// Request isolation of a quintic under an already installed zero-work budget.
-fn deny_refinement() {
-    let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-        [-36, 1368, -11034, 31728, -38280, 16620]
-            .into_iter()
-            .map(Scalar::from)
-            .collect(),
-    )
-    .unwrap();
-    assert!(polynomial.isolate_unit_interval_roots().is_err());
-}
 /// Pair an exact parabolic cap of area 4/3 with its triangular report view.
 fn quadratic() -> Polygon<f64> {
     use hypercurve::{
@@ -113,7 +102,7 @@ fn exhausted_profile_construction_cannot_escape_as_success() {
     let mut constructed = None;
     let denied =
         hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
-            deny_refinement();
+            crate::test_support::deny_refinement();
             constructed = Some(polygons_to_profile(vec![polygon.clone()], None));
         });
     assert!(denied.result.is_err());
@@ -246,7 +235,7 @@ fn cold_and_warm_handoffs_reject_exhaustion_and_allow_retry() {
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
             || {
-                deny_refinement();
+                crate::test_support::deny_refinement();
                 assert!(
                     region
                         .try_area()
@@ -363,7 +352,7 @@ fn preview_and_exhausted_threads_cannot_change_handoff_or_aggregation_policy() {
                             PREDICATE_POLICY,
                             hypercurve::WorkBudget::ZERO,
                             || {
-                                deny_refinement();
+                                crate::test_support::deny_refinement();
                                 assert!(region.try_area().is_err());
                                 assert!(region.try_is_empty().is_err());
                                 assert!(region.clone().try_into_native().is_err());
