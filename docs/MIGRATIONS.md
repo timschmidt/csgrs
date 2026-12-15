@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit grid and keepout decisions (2026-12-14)
+
+Recompute cached route proposals and placement access scores. A short
+trace inside a keepout or a via land overlapping a copper keepout on
+either incident layer can now block a previously accepted proposal.
+Escape policies also apply to a segment that meets a terminal’s closed
+Manhattan neighborhood very near an endpoint.
+
+Count distinct coordinates when sizing a feature-aligned grid. A state
+allowance bounds search expansions and limits the mesh dimensions.
+It does not cap a move’s physical length in pitch units. Queue costs
+saturate at `u64::MAX`. Adaptive snapping refuses an unrepresentable
+pitch index with `GridTooLarge`.
+
+Handle `IndeterminatePredicate` when the router cannot establish a
+required scalar order or measure pair geometry. Refinement now reports
+such a refusal even where a missing proposal previously produced
+`NoProgress`. Search-time failures remain in the iteration reports.
+
 ## Hypercircuit route measurements and search counts (2026-12-14)
 
 Add a match arm for `RoutingQualityIssue::SegmentLength { route, segment, source }`.

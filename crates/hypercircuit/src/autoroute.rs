@@ -85,9 +85,9 @@ pub enum NegotiatedPlanarTopology {
 pub struct NegotiatedRoutePolicy {
     /// Exact board-space grid pitch.
     pub grid_pitch: Real,
-    /// Uniform or retained-feature-aligned coordinate construction.
+    /// Uniform, feature-aligned or locally refined coordinate construction.
     pub grid_mode: NegotiatedGridMode,
-    /// Orthogonal-only or certified octilinear planar motion.
+    /// Orthogonal, octilinear or bounded any-angle planar motion.
     pub planar_topology: NegotiatedPlanarTopology,
     /// Empty selects every net with at least two placed terminals.
     pub nets: Vec<NetId>,
@@ -96,8 +96,14 @@ pub struct NegotiatedRoutePolicy {
     /// Maximum states admitted to the target or neighbor checks for one
     /// connection. A differential pair shares one allowance. Stale queue
     /// entries and the first state refused at the limit do not consume it.
+    ///
+    /// This also limits distinct coordinates per axis, halo steps,
+    /// region count and visibility fanout. The layered grid may contain
+    /// up to sixteen times this many nodes. A single move may span more
+    /// pitch intervals than the expansion allowance. Queue costs saturate
+    /// at `u64::MAX`. These limits do not bound total memory or work.
     pub maximum_expansions_per_connection: usize,
-    /// Added cost for changing planar direction.
+    /// Added cost for changing planar orientation class. All arbitrary slopes share a class.
     pub bend_penalty: u64,
     /// Base cost for one adjacent-layer transition.
     pub via_penalty: u64,
@@ -118,6 +124,9 @@ pub struct NegotiatedRoutePolicy {
 }
 
 impl Default for NegotiatedRoutePolicy {
+    /// Use unit pitch, width and land with a half-unit drill and no added clearance. Search
+    /// orthogonal edges for all eligible nets, allowing 32 passes and 100,000 expansions per
+    /// connection.
     fn default() -> Self {
         Self {
             grid_pitch: Real::one(),
@@ -140,16 +149,19 @@ impl Default for NegotiatedRoutePolicy {
     }
 }
 
-/// Structural policy/problem error before negotiated search can start.
+/// A failure in problem preparation, exact decisions or output construction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NegotiatedRouterError {
     /// Circuit/layout routing handoff failed structural validation.
-    InvalidProblem(RoutingAdapterError),
+    InvalidProblem(
+        /// Original handoff diagnostic.
+        RoutingAdapterError,
+    ),
     /// A positive bound or physical dimension was invalid.
     InvalidPolicy,
-    /// A required exact initialization decision remained indeterminate.
+    /// A required grid, clearance, measurement or emission decision remained open.
     IndeterminatePredicate,
-    /// Grid construction exceeded the caller's per-connection node bound.
+    /// A distinct axis, layered node count or refinement index exceeded its limit.
     GridTooLarge,
     /// The exact board-boundary query carrier could not be constructed.
     InvalidBoardBoundary(
@@ -157,18 +169,35 @@ pub enum NegotiatedRouterError {
         crate::BoardBoundaryGeometryError,
     ),
     /// A selected net is absent or has fewer than two placed terminals.
-    UnroutableSelectedNet(NetId),
+    UnroutableSelectedNet(
+        /// Logical net that could not enter the search.
+        NetId,
+    ),
     /// A retained non-selected route contains geometry the grid obstacle model cannot certify.
-    UnsupportedFixedRoute(RouteId),
+    UnsupportedFixedRoute(
+        /// First retained route with unsupported geometry.
+        RouteId,
+    ),
     /// Explicit selection included only one member of a retained differential pair.
-    IncompleteSelectedDifferentialPair(DifferentialPairId),
+    IncompleteSelectedDifferentialPair(
+        /// Pair whose selection is incomplete.
+        DifferentialPairId,
+    ),
     /// Pair terminals cannot be represented as one constant-spacing translated route.
-    UnsupportedDifferentialPair(DifferentialPairId),
+    UnsupportedDifferentialPair(
+        /// Pair whose required geometry or evidence could not be produced.
+        DifferentialPairId,
+    ),
     /// One selected net belongs to more than one retained differential pair.
-    OverlappingDifferentialPairNet(NetId),
+    OverlappingDifferentialPairNet(
+        /// Net assigned to conflicting selected pairs.
+        NetId,
+    ),
 }
 
 impl Display for NegotiatedRouterError {
+    /// Describe the rejected input or unavailable decision and include the affected identity
+    /// when the variant carries one.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidProblem(error) => {
@@ -230,19 +259,48 @@ impl std::error::Error for NegotiatedRouterError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NegotiatedRouteFailure {
     /// A placed terminal did not lie exactly on the authored routing grid.
-    OffGridTerminal { net: NetId, terminal: usize },
+    OffGridTerminal {
+        /// Logical owner of the failed connection.
+        net: NetId,
+        /// Zero-based position among this net’s terminals in handoff order.
+        terminal: usize,
+    },
     /// No legal path connected this terminal to the growing net tree.
-    NoPath { net: NetId, terminal: usize },
+    NoPath {
+        /// Logical owner of the failed connection.
+        net: NetId,
+        /// Zero-based position among this net’s terminals in handoff order.
+        terminal: usize,
+    },
     /// The per-connection expansion bound was reached.
-    ExpansionLimit { net: NetId, terminal: usize },
+    ExpansionLimit {
+        /// Logical owner of the failed connection.
+        net: NetId,
+        /// Zero-based position among this net’s terminals in handoff order.
+        terminal: usize,
+    },
     /// Exact containment, clearance, or ordering could not be decided.
-    Indeterminate { net: NetId, terminal: usize },
+    Indeterminate {
+        /// Logical owner of the failed connection.
+        net: NetId,
+        /// Zero-based position among this net’s terminals in handoff order.
+        terminal: usize,
+    },
     /// No joint path connected both members of a retained differential pair.
-    DifferentialPairNoPath(DifferentialPairId),
+    DifferentialPairNoPath(
+        /// Pair with no feasible joint path in this search.
+        DifferentialPairId,
+    ),
     /// The joint differential-pair expansion bound was reached.
-    DifferentialPairExpansionLimit(DifferentialPairId),
+    DifferentialPairExpansionLimit(
+        /// Pair whose joint allowance ran out.
+        DifferentialPairId,
+    ),
     /// Exact pair spacing, containment, clearance, or ordering was indeterminate.
-    DifferentialPairIndeterminate(DifferentialPairId),
+    DifferentialPairIndeterminate(
+        /// Pair affected by the unresolved decision.
+        DifferentialPairId,
+    ),
 }
 
 /// Evidence from one complete rip-up/reroute pass.
@@ -281,23 +339,37 @@ pub struct NegotiatedRouteNetState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum NegotiatedRouteConflictGeometry {
     /// Multiple nets claim one planar grid node.
-    Node { center: Point2, layer: TraceLayer },
-    /// Multiple nets claim one planar grid edge.
+    Node {
+        /// Position of the shared intersection.
+        center: Point2,
+        /// Conductor carrying the shared node.
+        layer: TraceLayer,
+    },
+    /// An edge shared by nets or charged to both sides of a clearance violation.
     Segment {
+        /// First endpoint in canonical grid order.
         start: Point2,
+        /// Second endpoint in canonical grid order.
         end: Point2,
+        /// Conductor carrying the conflict.
         layer: TraceLayer,
     },
     /// Opposing diagonal edges cross inside one exact grid cell.
     DiagonalCell {
+        /// Componentwise minimum of the diagonal endpoints.
         lower_left: Point2,
+        /// Componentwise maximum of the diagonal endpoints.
         upper_right: Point2,
+        /// Conductor carrying the conflict.
         layer: TraceLayer,
     },
     /// Multiple nets claim one adjacent-layer transition.
     Via {
+        /// Shared center of the proposed lands.
         center: Point2,
+        /// Smaller conductor identifier.
         start_layer: TraceLayer,
+        /// Larger conductor identifier.
         end_layer: TraceLayer,
     },
 }
@@ -535,6 +607,8 @@ pub struct NegotiatedAdaptiveRoutePolicy {
 }
 
 impl Default for NegotiatedAdaptiveRoutePolicy {
+    /// Start with four-pitch spacing, pad hotspots by two pitches and allow four reruns with
+    /// at most 32 merged rectangles.
     fn default() -> Self {
         Self {
             route_policy: NegotiatedRoutePolicy::default(),
@@ -713,7 +787,16 @@ impl PcbLayout {
         unreachable!("inclusive bounded loop always returns")
     }
 
-    /// Routes selected placed-terminal nets with deterministic negotiated congestion.
+    /// Route selected placed-terminal nets with deterministic negotiated congestion.
+    ///
+    /// Search pairs first, then individual nets. Retain provisional paths,
+    /// conflicts and failures after every pass. Only a pass without failures
+    /// or conflicts can publish geometry. Inspect the report status even
+    /// on success. The resulting proposal still requires board-level checks.
+    ///
+    /// Return an error for rejected inputs, unbuildable grids, failed exact
+    /// setup or output decisions and unsupported fixed or paired geometry.
+    /// A failed search instead records a per-pass failure for the net or pair.
     pub fn negotiated_autoroute(
         &self,
         circuit: &Circuit,
@@ -934,6 +1017,9 @@ impl PcbLayout {
     }
 }
 
+/// Probe four cardinal directions on every terminal layer with existing copper fixed. Stop at
+/// a rejected policy, handoff, board or obstacle inventory. Individual probes retain
+/// undecided geometry. A clear probe is only local access evidence.
 pub(crate) fn placement_pin_access_report(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -1040,6 +1126,7 @@ pub(crate) fn placement_pin_access_report(
     report
 }
 
+/// Translate the center by the requested distance along one signed board axis.
 fn pin_access_probe_end(
     start: &Point2,
     direction: PlacementPinAccessDirection,
@@ -1061,6 +1148,9 @@ fn pin_access_probe_end(
     }
 }
 
+/// Apply the stricter rule and probe dimensions, then test the swept trace against board
+/// material, regional and terminal restrictions and fixed copper. A refused comparison leaves
+/// this probe indeterminate.
 #[allow(clippy::too_many_arguments)]
 fn pin_access_probe_status(
     layout: &PcbLayout,
@@ -1181,6 +1271,7 @@ fn route_work_evidence(
     }
 }
 
+/// Count a failed joint search once for each member in the pass summary.
 fn failed_net_count(failure: &NegotiatedRouteFailure) -> usize {
     match failure {
         NegotiatedRouteFailure::DifferentialPairNoPath(_)
@@ -1190,6 +1281,8 @@ fn failed_net_count(failure: &NegotiatedRouteFailure) -> usize {
     }
 }
 
+/// Copy provisional paths, shared resources and failures into board coordinates for
+/// deterministic replay, even on a failed pass.
 fn retain_iteration_state(
     iteration: usize,
     routes: &BTreeMap<NetId, NetRoute>,
@@ -1262,62 +1355,121 @@ fn retain_iteration_state(
     }
 }
 
+/// Address one intersection in the grid that owns the search. Derived order breaks queue ties
+/// by X, Y and then layer index.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct Node {
+    /// Index into the increasing abscissas.
     x: usize,
+    /// Index into the increasing ordinates.
     y: usize,
+    /// Position in the stackup’s conductor sequence.
     layer: usize,
 }
 
+/// Key shared occupancy and historical congestion by geometric resource.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Resource {
-    Node(Node),
-    Edge(Node, Node),
-    DiagonalCell(Node, Node),
-    Via(Node, Node),
+    /// A claimed intersection on one conductor.
+    Node(
+        /// Occupied position and layer.
+        Node,
+    ),
+    /// A planar edge with endpoints in canonical node order.
+    Edge(
+        /// First ordered endpoint.
+        Node,
+        /// Second ordered endpoint.
+        Node,
+    ),
+    /// A square shared by crossing diagonals, indexed by opposite corners.
+    DiagonalCell(
+        /// Lower-left corner.
+        Node,
+        /// Upper-right corner.
+        Node,
+    ),
+    /// A layer transition with endpoints in canonical node order.
+    Via(
+        /// Earlier conductor position.
+        Node,
+        /// Later conductor position.
+        Node,
+    ),
 }
 
+/// Orientation class used by bend costs, direction rules and span merging. Reversal keeps the
+/// class. Arbitrary slopes also need a collinearity test before merging.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Direction {
+    /// Motion along one row.
     Horizontal,
+    /// Motion along one column.
     Vertical,
+    /// Equal absolute displacements with equal signs.
     DiagonalRising,
+    /// Equal absolute displacements with opposite signs.
     DiagonalFalling,
+    /// Oblique planar motion with unequal absolute displacements.
     Arbitrary,
+    /// Movement between conductor layers.
     Via,
 }
 
+/// Distinguish arrivals at the same node when their next bend costs can differ.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct SearchState {
+    /// Intersection reached by the partial path.
     node: Node,
+    /// Incoming class, absent at a tree seed.
     direction: Option<Direction>,
 }
 
+/// Simultaneous positions of a translated pair on a common conductor.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct PairNodes {
+    /// Reference node used to enumerate moves.
     positive: Node,
+    /// Node located at the prepared translation from the reference.
     negative: Node,
 }
 
+/// Joint queue key for synchronized motion and bend charging.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct PairSearchState {
+    /// Member positions after the previous transition.
     nodes: PairNodes,
+    /// Shared incoming class, absent at a prepared source.
     direction: Option<Direction>,
 }
 
+/// Exact board coordinates and layer access for one routing run. A searchable node may still
+/// violate a physical obstacle or rule.
 #[derive(Clone, Debug)]
 struct Grid {
+    /// Sorted distinct board X coordinates.
     xs: Vec<Real>,
+    /// Sorted distinct board Y coordinates.
     ys: Vec<Real>,
+    /// Conductor identifiers in stackup order, omitting dielectrics.
     layers: Vec<TraceLayer>,
+    /// Exact board material consulted during clearance checks.
     boundary: BoardBoundaryGeometry,
+    /// Distinct abscissas added to the base pitch sequence.
     injected_x_coordinates: usize,
+    /// Distinct ordinates added to the base pitch sequence.
     injected_y_coordinates: usize,
+    /// Searchable index pairs for local refinement. Absence admits the full axis product.
     active_planar_nodes: Option<BTreeSet<(usize, usize)>>,
+    /// Reference count for local additions. Outside local mode this equals the complete
+    /// planar count.
     coarse_planar_nodes: usize,
 }
 
 impl Grid {
+    /// Build axes over the strict exterior enclosure. Inject translated pair coordinates in
+    /// feature mode. Local meshes admit coarse intersections and points inside refinement
+    /// boxes. Reject oversized axes or layered node counts.
     fn new(
         layout: &PcbLayout,
         handoff: &RoutingProblemReport,
@@ -1420,6 +1572,8 @@ impl Grid {
                         &policy.grid_pitch,
                         policy.maximum_expansions_per_connection,
                     )?);
+                    compact_axis_batch(&mut local_xs, policy.maximum_expansions_per_connection)?;
+                    compact_axis_batch(&mut local_ys, policy.maximum_expansions_per_connection)?;
                 }
                 sort_dedup_coordinates(&mut local_xs)?;
                 sort_dedup_coordinates(&mut local_ys)?;
@@ -1505,8 +1659,20 @@ impl Grid {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        // Enforce the layered node cap before allocating a full local mask.
+        let planar_limit = policy
+            .maximum_expansions_per_connection
+            .saturating_mul(16)
+            .checked_div(layers.len())
+            .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+        let bounded_count = |x: usize, y: usize| {
+            x.checked_mul(y)
+                .filter(|count| *count <= planar_limit)
+                .ok_or(NegotiatedRouterError::GridTooLarge)
+        };
         let (active_planar_nodes, coarse_planar_nodes) =
             if let Some((coarse_xs, coarse_ys, regions)) = local_refinement {
+                let coarse_count = bounded_count(coarse_xs.len(), coarse_ys.len())?;
                 let mut active = BTreeSet::new();
                 for (x, x_coordinate) in xs.iter().enumerate() {
                     for (y, y_coordinate) in ys.iter().enumerate() {
@@ -1530,25 +1696,17 @@ impl Grid {
                             }
                         }
                         if coarse || refined {
+                            if active.len() == planar_limit {
+                                return Err(NegotiatedRouterError::GridTooLarge);
+                            }
                             active.insert((x, y));
                         }
                     }
                 }
-                (
-                    Some(active),
-                    coarse_xs.len().saturating_mul(coarse_ys.len()),
-                )
+                (Some(active), coarse_count)
             } else {
-                (None, xs.len().saturating_mul(ys.len()))
+                (None, bounded_count(xs.len(), ys.len())?)
             };
-        let planar_nodes = active_planar_nodes
-            .as_ref()
-            .map_or_else(|| xs.len().saturating_mul(ys.len()), BTreeSet::len);
-        if planar_nodes.saturating_mul(layers.len())
-            > policy.maximum_expansions_per_connection.saturating_mul(16)
-        {
-            return Err(NegotiatedRouterError::GridTooLarge);
-        }
         Ok(Self {
             xs,
             ys,
@@ -1561,6 +1719,8 @@ impl Grid {
         })
     }
 
+    /// Report final axis sizes, injected coordinates and active intersections for the mode
+    /// used to construct this grid.
     fn evidence(&self, mode: &NegotiatedGridMode) -> NegotiatedGridEvidence {
         NegotiatedGridEvidence {
             mode: mode.clone(),
@@ -1576,12 +1736,14 @@ impl Grid {
         }
     }
 
+    /// Test planar membership for an in-range node. Every layer shares the same active mask.
     fn is_active(&self, node: Node) -> bool {
         self.active_planar_nodes
             .as_ref()
             .is_none_or(|active| active.contains(&(node.x, node.y)))
     }
 
+    /// Count searchable intersections before multiplying by conductor count.
     fn planar_node_count(&self) -> usize {
         self.active_planar_nodes.as_ref().map_or_else(
             || self.xs.len().saturating_mul(self.ys.len()),
@@ -1589,26 +1751,14 @@ impl Grid {
         )
     }
 
+    /// Recover an in-range node’s board position independently of its layer.
     fn point(&self, node: Node) -> Point2 {
         Point2::new(self.xs[node.x].clone(), self.ys[node.y].clone())
     }
 
-    fn planar_step_units(
-        &self,
-        first: Node,
-        second: Node,
-        policy: &NegotiatedRoutePolicy,
-    ) -> Option<u64> {
-        let dx = self.xs[first.x].clone() - self.xs[second.x].clone();
-        let dy = self.ys[first.y].clone() - self.ys[second.y].clone();
-        let span = (dx.clone() * dx + dy.clone() * dy).sqrt().ok()?;
-        span_units(
-            &span,
-            &policy.grid_pitch,
-            policy.maximum_expansions_per_connection,
-        )
-    }
-
+    /// Charge a planar edge or heuristic displacement in whole pitch
+    /// units, rounding up. Like combined queue costs, a certified count
+    /// beyond u64 saturates. An undecided length or ceiling stops search.
     fn euclidean_units(
         &self,
         first: Node,
@@ -1617,14 +1767,21 @@ impl Grid {
     ) -> Option<u64> {
         let dx = self.xs[first.x].clone() - self.xs[second.x].clone();
         let dy = self.ys[first.y].clone() - self.ys[second.y].clone();
-        let span = (dx.clone() * dx + dy.clone() * dy).sqrt().ok()?;
-        span_units(
+        let span = crate::routing::displacement_length(dx, dy).ok()?;
+        match span_units(
             &span,
             &policy.grid_pitch,
             policy.maximum_expansions_per_connection,
-        )
+        ) {
+            Ok(count) => Some(count),
+            Err(NegotiatedRouterError::GridTooLarge) => Some(u64::MAX),
+            Err(_) => None,
+        }
     }
 
+    /// Locate a terminal on active intersections of its accessible conductors. The outer
+    /// absence denotes undecided coordinate order and the inner absence denotes no usable
+    /// node.
     fn terminal_nodes(&self, point: &Point2, layers: &[TraceLayer]) -> Option<Option<Vec<Node>>> {
         let Some(x) = numeric_position(&self.xs, &point.x)? else {
             return Some(None);
@@ -1646,6 +1803,8 @@ impl Grid {
     }
 }
 
+/// Scan even unsorted injections for certified equality. An exact hit suffices despite
+/// earlier unknowns. Prove absence only after excluding every coordinate.
 fn numeric_position(values: &[Real], target: &Real) -> Option<Option<usize>> {
     let mut indeterminate = false;
     for (index, value) in values.iter().enumerate() {
@@ -1658,66 +1817,113 @@ fn numeric_position(values: &[Real], target: &Real) -> Option<Option<usize>> {
     if indeterminate { None } else { Some(None) }
 }
 
+/// Provisional tree with one path per attachment and distinct occupancy keys for congestion
+/// accounting.
 #[derive(Clone, Debug, Default)]
 struct NetRoute {
+    /// Traversal-ordered nodes including layer transitions.
     paths: Vec<Vec<Node>>,
+    /// Union of occupied nodes, edges, diagonal cells and vias.
     resources: BTreeSet<Resource>,
+    /// Reduced widths for retained differential escape edges.
     width_overrides: BTreeMap<Resource, Real>,
 }
 
+/// Immutable inputs shared by all searches in one negotiation pass.
 struct RouterContext<'a> {
+    /// Board geometry, rules, pad patterns and placements.
     layout: &'a PcbLayout,
+    /// Validated terminals, aliases and resolved electrical rules.
     handoff: &'a RoutingProblemReport,
+    /// Coordinate and conductor index space for this pass.
     grid: &'a Grid,
+    /// Search limits, costs, topology and dimensional defaults.
     policy: &'a NegotiatedRoutePolicy,
+    /// Accumulated penalties from earlier conflicted passes.
     history: &'a BTreeMap<Resource, u64>,
+    /// Copper and pads that the pass must route around.
     fixed: &'a FixedObstacles,
 }
 
+/// Electrical and physical context for testing one member’s transitions.
 struct SearchContext<'a> {
+    /// Shared pass inputs and accumulated history.
     router: &'a RouterContext<'a>,
+    /// Logical owner of the proposed path.
     net: &'a NetId,
+    /// Zero-based target within this net’s terminal sequence.
     terminal_index: usize,
+    /// Radius used to check via land clearance.
     via_half_land: &'a Real,
+    /// Effective via dimensions and permitted spans.
     via_style: &'a ResolvedViaStyle,
+    /// Synchronized partner, when testing a differential move.
     paired_net: Option<&'a NetId>,
+    /// Resources claimed earlier in this pass by successful searches.
     occupancy: &'a BTreeMap<Resource, BTreeSet<NetId>>,
 }
 
+/// Exact translated search problem after matching terminal order and preparing layer-specific
+/// fanouts at both ends.
 #[derive(Clone, Debug)]
 struct PreparedDifferentialPair {
+    /// Authored pair identity, spacing, skew and optional neckdown.
     pair: DifferentialPair,
+    /// Displacement from positive to negative on the joint portion.
     translation: Point2,
+    /// Joint starts indexed by usable conductor.
     sources: BTreeSet<PairNodes>,
+    /// Candidate joint ends used in the heuristic and target checks.
     targets: Vec<PairNodes>,
+    /// Paths from the original pads into each possible joint start.
     source_escapes: BTreeMap<PairNodes, DifferentialPairEscape>,
+    /// Paths from each possible joint end to its destination pads.
     target_escapes: BTreeMap<PairNodes, DifferentialPairEscape>,
+    /// Per-member outward displacement for a neckdown, absent for nominal spacing.
     neckdown_transition_length: Option<Real>,
+    /// Half the maximum positive trace width used to set nominal spacing.
     positive_half_width: Real,
+    /// Half the maximum negative trace width used to set nominal spacing.
     negative_half_width: Real,
+    /// Positive via land radius used for separation and edge tests.
     positive_via_half_land: Real,
+    /// Negative via land radius used for separation and edge tests.
     negative_via_half_land: Real,
+    /// Resolved positive transition style and layer restrictions.
     positive_via_style: ResolvedViaStyle,
+    /// Resolved negative transition style and layer restrictions.
     negative_via_style: ResolvedViaStyle,
 }
 
+/// Same-layer access paths linking both terminal centers and the joint translation. Nominal
+/// spacing needs only a single node per member.
 #[derive(Clone, Debug)]
 struct DifferentialPairEscape {
+    /// Positive path in final traversal order.
     positive: Vec<Node>,
+    /// Negative path in final traversal order.
     negative: Vec<Node>,
 }
 
+/// Via manufacturing intent after applying net class preferences and policy defaults.
 #[derive(Clone, Debug, PartialEq)]
 struct ResolvedViaStyle {
+    /// Named style supplying the dimensions, if any.
     id: Option<ViaStyleId>,
+    /// Outer diameter for obstacle and spacing checks.
     land_diameter: Real,
+    /// Diameter of the round drilled opening.
     drill_diameter: Real,
+    /// Plating used for the emitted drill intent.
     plating: Plating,
+    /// Surface opening intent restored on the semantic via.
     mask: ViaMaskIntent,
+    /// Allowed conductor pairs, empty for unrestricted spans.
     allowed_spans: Vec<ViaStyleSpan>,
 }
 
 impl ResolvedViaStyle {
+    /// Normalize endpoint order before consulting a nonempty span list.
     fn allows(&self, first: TraceLayer, second: TraceLayer) -> bool {
         if self.allowed_spans.is_empty() {
             return true;
@@ -1732,57 +1938,91 @@ impl ResolvedViaStyle {
             .any(|span| span.start_layer == start_layer && span.end_layer == end_layer)
     }
 
+    /// Halve the land diameter exactly for circular clearance tests.
     fn half_land(&self) -> Result<Real, NegotiatedRouterError> {
         (self.land_diameter.clone() / Real::from(2))
             .map_err(|_| NegotiatedRouterError::InvalidPolicy)
     }
 }
 
+/// Straight trace on a net excluded from rerouting, modeled as a capsule.
 #[derive(Clone, Debug)]
 struct FixedLine {
+    /// Owner used to exclude same-net obstacles.
     net: NetId,
+    /// Conductor occupied by the capsule.
     layer: TraceLayer,
+    /// First centerline endpoint.
     start: Point2,
+    /// Second centerline endpoint.
     end: Point2,
+    /// Half of the retained trace width.
     radius: Real,
+    /// Owner’s base clearance for pairwise separation.
     clearance: Real,
 }
 
+/// Circular obstacle from a retained via or a derived stitching via.
 #[derive(Clone, Debug)]
 struct FixedDisc {
+    /// Electrical owner of the land.
     net: NetId,
+    /// Conductors in the inclusive via span.
     layers: Vec<TraceLayer>,
+    /// Shared center in board coordinates.
     center: Point2,
+    /// Half of the land diameter.
     radius: Real,
+    /// Clearance resolved for the via’s net.
     clearance: Real,
 }
 
+/// Placed pad kept in local coordinates so noncircular outlines and rotations survive
+/// clearance tests.
 #[derive(Clone, Debug)]
 struct FixedPad {
+    /// Mapped electrical owner. An unmapped pad remains an obstacle.
     net: Option<NetId>,
+    /// Accessible copper layers after placement.
     layers: Vec<TraceLayer>,
+    /// Board transform including placement side.
     placement: PcbPlacement,
+    /// Pad center relative to the land pattern.
     center: Point2,
+    /// Additional pad rotation within the pattern.
     rotation_degrees: Real,
+    /// Authored pad outline in its own frame.
     shape: PadShape,
+    /// Mapped net’s base clearance, zero for an unmapped pad.
     clearance: Real,
 }
 
+/// Obstacles fixed for the entire search, independent of pass occupancy.
 #[derive(Clone, Debug, Default)]
 struct FixedObstacles {
+    /// Capsules from retained planar routes.
     lines: Vec<FixedLine>,
+    /// Lands from retained and stitching vias.
     discs: Vec<FixedDisc>,
+    /// All placed pads with resolvable land patterns.
     pads: Vec<FixedPad>,
 }
 
+/// Dimensions and ownership of a candidate centerline or via tested against fixed obstacles.
 struct ClearanceSubject<'a> {
+    /// Trace half-width or land radius before clearance.
     physical_radius: &'a Real,
+    /// Candidate separation rule combined with the obstacle’s own rule.
     clearance: &'a Real,
+    /// Electrical owner of the candidate.
     net: &'a NetId,
+    /// Synchronized partner also excluded from fixed-copper comparisons.
     paired_net: Option<&'a NetId>,
 }
 
 impl FixedObstacles {
+    /// Exclude selected authored routes and vias, retain derived stitching and resolve all
+    /// placed pad layers. A curved fixed trace rejects the inventory with its route identity.
     fn from_layout(
         layout: &PcbLayout,
         handoff: &RoutingProblemReport,
@@ -1879,6 +2119,8 @@ impl FixedObstacles {
     }
 }
 
+/// Preserve front-side layers. Reflect back-side layer numbers about the largest conductor
+/// number with saturating subtraction.
 fn placed_pad_layers(
     layout: &PcbLayout,
     placement: &PcbPlacement,
@@ -1903,19 +2145,20 @@ fn placed_pad_layers(
         .collect()
 }
 
+/// Take exact magnitude for coordinate spans, offsets and skew.
 fn real_abs(value: &Real) -> Real {
     value.abs()
 }
 
+/// Check physical signs and drill fit, positive search limits and mode-specific bounds.
+/// Preserve unknown order separately from a proven invalid dimension.
 fn validate_policy(policy: &NegotiatedRoutePolicy) -> Result<(), NegotiatedRouterError> {
-    let positive = |value: &Real| value.predicate_cmp(&Real::zero()) == Some(Ordering::Greater);
-    let nonnegative = |value: &Real| {
-        matches!(
-            value.predicate_cmp(&Real::zero()),
-            Some(Ordering::Equal | Ordering::Greater)
-        )
+    let positive = |value: &Real| {
+        value
+            .predicate_gt(&Real::zero())
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)
     };
-    if !positive(&policy.grid_pitch)
+    if !positive(&policy.grid_pitch)?
         || matches!(
             &policy.grid_mode,
             NegotiatedGridMode::FeatureAligned {
@@ -1957,20 +2200,26 @@ fn validate_policy(policy: &NegotiatedRoutePolicy) -> Result<(), NegotiatedRoute
         )
         || policy.maximum_iterations == 0
         || policy.maximum_expansions_per_connection == 0
-        || !positive(&policy.default_trace_width)
-        || !nonnegative(&policy.default_clearance)
-        || !positive(&policy.via_land_diameter)
-        || !positive(&policy.via_drill_diameter)
-        || policy
+        || !positive(&policy.default_trace_width)?
+        || !policy
+            .default_clearance
+            .predicate_ge(&Real::zero())
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+        || !positive(&policy.via_land_diameter)?
+        || !positive(&policy.via_drill_diameter)?
+        || !policy
             .via_drill_diameter
             .predicate_le(&policy.via_land_diameter)
-            != Some(true)
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
     {
         return Err(NegotiatedRouterError::InvalidPolicy);
     }
     Ok(())
 }
 
+/// Compare pitch against every ordered pair of selected trace and via envelopes, including
+/// self pairs and regional maxima. Octilinear motion also needs sufficient perpendicular
+/// spacing.
 fn validate_selected_spacing(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -1995,30 +2244,35 @@ fn validate_selected_spacing(
             let second_half =
                 (second_width / Real::from(2)).map_err(|_| NegotiatedRouterError::InvalidPolicy)?;
             let clearance = exact_max(&first_clearance, &second_clearance)
-                .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             let requirements = [
                 first_half.clone() + second_half + clearance.clone(),
                 first_via.clone() + second_via.clone() + clearance.clone(),
                 first_half.clone() + second_via + clearance,
             ];
-            if requirements.iter().any(|required| {
-                !matches!(
-                    policy.grid_pitch.predicate_cmp(required),
-                    Some(Ordering::Equal | Ordering::Greater)
-                ) || octilinear_spacing.as_ref().is_some_and(|available| {
-                    !matches!(
-                        available.predicate_cmp(required),
-                        Some(Ordering::Equal | Ordering::Greater)
-                    )
-                })
-            }) {
-                return Err(NegotiatedRouterError::InvalidPolicy);
+            for required in &requirements {
+                if policy
+                    .grid_pitch
+                    .predicate_lt(required)
+                    .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+                {
+                    return Err(NegotiatedRouterError::InvalidPolicy);
+                }
+                if let Some(available) = &octilinear_spacing
+                    && available
+                        .predicate_lt(required)
+                        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+                {
+                    return Err(NegotiatedRouterError::InvalidPolicy);
+                }
             }
         }
     }
     Ok(())
 }
 
+/// Minimize horizontal span divided by √2 over active 45-degree neighbors. No available
+/// diagonal leaves the extra spacing requirement absent.
 fn minimum_octilinear_track_spacing(grid: &Grid) -> Result<Option<Real>, NegotiatedRouterError> {
     let root_two = Real::from(2)
         .sqrt()
@@ -2043,7 +2297,7 @@ fn minimum_octilinear_track_spacing(grid: &Grid) -> Result<Option<Real>, Negotia
                     Some(current) => match current.predicate_cmp(&spacing) {
                         Some(Ordering::Less | Ordering::Equal) => current,
                         Some(Ordering::Greater) => spacing,
-                        None => return Err(NegotiatedRouterError::InvalidPolicy),
+                        None => return Err(NegotiatedRouterError::IndeterminatePredicate),
                     },
                     None => spacing,
                 });
@@ -2053,6 +2307,8 @@ fn minimum_octilinear_track_spacing(grid: &Grid) -> Result<Option<Real>, Negotia
     Ok(minimum)
 }
 
+/// Select the greater scalar, preferring the first on certified equality. Propagate undecided
+/// order.
 fn exact_max(first: &Real, second: &Real) -> Option<Real> {
     match first.predicate_cmp(second)? {
         Ordering::Less => Some(second.clone()),
@@ -2060,6 +2316,8 @@ fn exact_max(first: &Real, second: &Real) -> Option<Real> {
     }
 }
 
+/// Select the lesser scalar, preferring the first on certified equality. Propagate undecided
+/// order.
 fn exact_min(first: &Real, second: &Real) -> Option<Real> {
     match first.predicate_cmp(second)? {
         Ordering::Greater => Some(second.clone()),
@@ -2067,6 +2325,8 @@ fn exact_min(first: &Real, second: &Real) -> Option<Real> {
     }
 }
 
+/// Compare paired rectangle corners in order, preserving any uncertainty needed to decide
+/// whether refinement has stalled.
 fn refinement_region_slices_equal(
     first: &[NegotiatedGridRefinementRegion],
     second: &[NegotiatedGridRefinementRegion],
@@ -2085,6 +2345,9 @@ fn refinement_region_slices_equal(
         })
 }
 
+/// Match two terminals per member directly or in reverse order. Require constant translation,
+/// supported fanout lengths, common layer access and sufficient via separation before joint
+/// search.
 fn prepare_differential_pair(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -2216,14 +2479,12 @@ fn prepare_differential_pair(
             let mut translation = None;
             for index in 0..2 {
                 let (positive_point, negative_point, endpoint_translation) = expanded_pair_centers(
+                    &pair.id,
                     &positive[index].center,
                     &negative[negative_order[index]].center,
                     &required_trace_separation,
                     &transition_length,
-                )
-                .ok_or_else(|| {
-                    NegotiatedRouterError::UnsupportedDifferentialPair(pair.id.clone())
-                })?;
+                )?;
                 if let Some(candidate) = translation.as_ref() {
                     match points_equal(candidate, &endpoint_translation) {
                         Some(true) => {}
@@ -2308,7 +2569,7 @@ fn prepare_differential_pair(
     }
 
     let pair_clearance = exact_max(&positive_clearance, &negative_clearance)
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     let required_via_separation =
         positive_via_half_land.clone() + negative_via_half_land.clone() + pair_clearance;
     let required_via_squared = required_via_separation.clone() * required_via_separation;
@@ -2338,6 +2599,8 @@ fn prepare_differential_pair(
     })
 }
 
+/// Subtract positive coordinates from negative coordinates to obtain the signed pairing
+/// displacement.
 fn point_delta(positive: &Point2, negative: &Point2) -> (Real, Real) {
     (
         negative.x.clone() - positive.x.clone(),
@@ -2345,25 +2608,37 @@ fn point_delta(positive: &Point2, negative: &Point2) -> (Real, Real) {
     )
 }
 
+/// Certify translation equality component by component, testing X first.
 fn point_deltas_equal(first: &(Real, Real), second: &(Real, Real)) -> Option<bool> {
     Some(first.0.predicate_eq(&second.0)? && first.1.predicate_eq(&second.1)?)
 }
 
+/// Decide board position equality with strict predicates, short-circuiting on a distinct X
+/// coordinate.
 fn points_equal(first: &Point2, second: &Point2) -> Option<bool> {
     Some(first.x.predicate_eq(&second.x)? && first.y.predicate_eq(&second.y)?)
 }
 
+/// Move axis-aligned terminals apart symmetrically and retain the signed nominal translation.
+/// Reject a coincident or oblique displacement by pair identity. Keep an
+/// undecided direction separate from these unsupported geometries.
 fn expanded_pair_centers(
+    pair: &DifferentialPairId,
     positive: &Point2,
     negative: &Point2,
     separation: &Real,
     transition: &Real,
-) -> Option<(Point2, Point2, Point2)> {
+) -> Result<(Point2, Point2, Point2), NegotiatedRouterError> {
     let (x, y) = point_delta(positive, negative);
     let zero = Real::zero();
     let mut positive = positive.clone();
     let mut negative = negative.clone();
-    let translation = match (x.predicate_cmp(&zero)?, y.predicate_cmp(&zero)?) {
+    let translation = match (
+        x.predicate_cmp(&zero)
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?,
+        y.predicate_cmp(&zero)
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?,
+    ) {
         (Ordering::Greater, Ordering::Equal) => {
             positive.x -= transition.clone();
             negative.x += transition.clone();
@@ -2384,11 +2659,16 @@ fn expanded_pair_centers(
             negative.y -= transition.clone();
             Point2::new(zero, -separation.clone())
         }
-        _ => return None,
+        _ => {
+            return Err(NegotiatedRouterError::UnsupportedDifferentialPair(
+                pair.clone(),
+            ));
+        }
     };
-    Some((positive, negative, translation))
+    Ok((positive, negative, translation))
 }
 
+/// Enumerate all positive and negative access combinations on a shared conductor.
 fn common_layer_pairs(positive: &[Node], negative: &[Node]) -> BTreeSet<PairNodes> {
     positive
         .iter()
@@ -2403,6 +2683,8 @@ fn common_layer_pairs(positive: &[Node], negative: &[Node]) -> BTreeSet<PairNode
         .collect()
 }
 
+/// Connect original and expanded centers on each shared layer. Reverse destination escapes
+/// for concatenation. Missing access or a nonaxial escape rejects preparation.
 fn pair_endpoint_escapes(
     grid: &Grid,
     original_positive: &[Node],
@@ -2436,6 +2718,8 @@ fn pair_endpoint_escapes(
     Some(result)
 }
 
+/// Walk active indices inclusively along a row or column on one layer, preserving endpoint
+/// order. Decline a diagonal or layer change.
 fn axis_node_path(grid: &Grid, first: Node, last: Node) -> Option<Vec<Node>> {
     if first.layer != last.layer || (first.x != last.x && first.y != last.y) {
         return None;
@@ -2466,6 +2750,8 @@ fn axis_node_path(grid: &Grid, first: Node, last: Node) -> Option<Vec<Node>> {
     )
 }
 
+/// Step from the lower bound by positive pitch, including the upper bound only on an exact
+/// hit. Stop at the axis cap or an undecided comparison.
 fn grid_axis(
     min: Real,
     max: Real,
@@ -2478,7 +2764,7 @@ fn grid_axis(
         match value.predicate_cmp(&max) {
             Some(Ordering::Greater) => break,
             Some(Ordering::Less | Ordering::Equal) => values.push(value.clone()),
-            None => return Err(NegotiatedRouterError::InvalidPolicy),
+            None => return Err(NegotiatedRouterError::IndeterminatePredicate),
         }
         if values.len() > cap {
             return Err(NegotiatedRouterError::GridTooLarge);
@@ -2488,12 +2774,17 @@ fn grid_axis(
     Ok(values)
 }
 
+/// Rectangular envelope of a conflict or failed net before adding refinement padding.
 #[derive(Clone)]
 struct RefinementBounds {
+    /// Componentwise minimum of the contributing positions.
     min: Point2,
+    /// Componentwise maximum of the contributing positions.
     max: Point2,
 }
 
+/// Preserve existing regions, pad the last pass’s conflicts and failed terminal sets, then
+/// merge overlapping proposals. A joint failure contributes both nets.
 #[allow(clippy::too_many_arguments)]
 fn synthesize_refinement_regions(
     layout: &PcbLayout,
@@ -2508,29 +2799,26 @@ fn synthesize_refinement_regions(
 ) -> Result<Vec<NegotiatedGridRefinementRegion>, NegotiatedRouterError> {
     let mut bounds = Vec::<RefinementBounds>::new();
     if let Some(state) = report.iteration_states.last() {
-        bounds.extend(
-            state
-                .conflicts
-                .iter()
-                .map(|conflict| match &conflict.geometry {
-                    NegotiatedRouteConflictGeometry::Node { center, .. }
-                    | NegotiatedRouteConflictGeometry::Via { center, .. } => RefinementBounds {
-                        min: center.clone(),
-                        max: center.clone(),
-                    },
-                    NegotiatedRouteConflictGeometry::Segment { start, end, .. } => {
-                        bounds_from_points([start, end])
-                    }
-                    NegotiatedRouteConflictGeometry::DiagonalCell {
-                        lower_left,
-                        upper_right,
-                        ..
-                    } => RefinementBounds {
-                        min: lower_left.clone(),
-                        max: upper_right.clone(),
-                    },
-                }),
-        );
+        for conflict in &state.conflicts {
+            bounds.push(match &conflict.geometry {
+                NegotiatedRouteConflictGeometry::Node { center, .. }
+                | NegotiatedRouteConflictGeometry::Via { center, .. } => RefinementBounds {
+                    min: center.clone(),
+                    max: center.clone(),
+                },
+                NegotiatedRouteConflictGeometry::Segment { start, end, .. } => {
+                    bounds_from_points([start, end])?
+                }
+                NegotiatedRouteConflictGeometry::DiagonalCell {
+                    lower_left,
+                    upper_right,
+                    ..
+                } => RefinementBounds {
+                    min: lower_left.clone(),
+                    max: upper_right.clone(),
+                },
+            });
+        }
     }
     let mut failed_nets = BTreeSet::<NetId>::new();
     for failure in &report.failures {
@@ -2565,7 +2853,7 @@ fn synthesize_refinement_regions(
             .map(|terminal| &terminal.center)
             .collect::<Vec<_>>();
         if !points.is_empty() {
-            bounds.push(bounds_from_points(points));
+            bounds.push(bounds_from_points(points)?);
         }
     }
     let mut regions = existing.to_vec();
@@ -2586,30 +2874,37 @@ fn synthesize_refinement_regions(
     merge_refinement_regions(regions)
 }
 
-fn bounds_from_points<'a>(points: impl IntoIterator<Item = &'a Point2>) -> RefinementBounds {
+/// Enclose a nonempty sequence of conflict endpoints or terminal centers. Stored coordinates
+/// still require strict comparisons to determine each extremum.
+fn bounds_from_points<'a>(
+    points: impl IntoIterator<Item = &'a Point2>,
+) -> Result<RefinementBounds, NegotiatedRouterError> {
     let mut points = points.into_iter();
     let first = points
         .next()
         .expect("routing hotspot bounds always contain a point");
-    points.fold(
+    points.try_fold(
         RefinementBounds {
             min: first.clone(),
             max: first.clone(),
         },
         |mut bounds, point| {
             bounds.min.x = exact_min(&bounds.min.x, &point.x)
-                .expect("retained exact X coordinates are orderable");
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             bounds.min.y = exact_min(&bounds.min.y, &point.y)
-                .expect("retained exact Y coordinates are orderable");
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             bounds.max.x = exact_max(&bounds.max.x, &point.x)
-                .expect("retained exact X coordinates are orderable");
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             bounds.max.y = exact_max(&bounds.max.y, &point.y)
-                .expect("retained exact Y coordinates are orderable");
-            bounds
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
+            Ok(bounds)
         },
     )
 }
 
+/// Clip padded bounds to the board, snap outward to fine pitch and include a coarse
+/// coordinate on each axis. Omit collapsed or overshooting boxes. Propagate refused
+/// decisions.
 #[allow(clippy::too_many_arguments)]
 fn refinement_region_from_bounds(
     bounds: &RefinementBounds,
@@ -2623,25 +2918,17 @@ fn refinement_region_from_bounds(
 ) -> Result<Option<NegotiatedGridRefinementRegion>, NegotiatedRouterError> {
     let padding = pitch.clone() * Real::from(padding_steps as u128);
     let raw_min_x = exact_max(&board_min.x, &(bounds.min.x.clone() - padding.clone()))
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     let raw_max_x = exact_min(&board_max.x, &(bounds.max.x.clone() + padding.clone()))
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     let raw_min_y = exact_max(&board_min.y, &(bounds.min.y.clone() - padding.clone()))
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     let raw_max_y = exact_min(&board_max.y, &(bounds.max.y.clone() + padding))
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?;
-    let Some(mut min_x) = snap_down_to_pitch(&raw_min_x, &board_min.x, pitch, cap) else {
-        return Ok(None);
-    };
-    let Some(mut max_x) = snap_up_to_pitch(&raw_max_x, &board_min.x, pitch, cap) else {
-        return Ok(None);
-    };
-    let Some(mut min_y) = snap_down_to_pitch(&raw_min_y, &board_min.y, pitch, cap) else {
-        return Ok(None);
-    };
-    let Some(mut max_y) = snap_up_to_pitch(&raw_max_y, &board_min.y, pitch, cap) else {
-        return Ok(None);
-    };
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
+    let mut min_x = snap_down_to_pitch(&raw_min_x, &board_min.x, pitch, cap)?;
+    let mut max_x = snap_up_to_pitch(&raw_max_x, &board_min.x, pitch, cap)?;
+    let mut min_y = snap_down_to_pitch(&raw_min_y, &board_min.y, pitch, cap)?;
+    let mut max_y = snap_up_to_pitch(&raw_max_y, &board_min.y, pitch, cap)?;
     let max_x_in_bounds = max_x
         .predicate_le(&board_max.x)
         .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
@@ -2668,22 +2955,42 @@ fn refinement_region_from_bounds(
     }))
 }
 
-fn snap_down_to_pitch(value: &Real, base: &Real, pitch: &Real, cap: usize) -> Option<Real> {
+/// Snap a coordinate at or above the origin down to a pitch multiple. Subtract one pitch only
+/// when the ceiling candidate strictly overshoots.
+fn snap_down_to_pitch(
+    value: &Real,
+    base: &Real,
+    pitch: &Real,
+    cap: usize,
+) -> Result<Real, NegotiatedRouterError> {
     let distance = value.clone() - base.clone();
     let units = span_units(&distance, pitch, cap)?;
     let mut candidate = base.clone() + pitch.clone() * Real::from(units as u128);
-    if candidate.predicate_cmp(value)? == Ordering::Greater {
+    if candidate
+        .predicate_cmp(value)
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+        == Ordering::Greater
+    {
         candidate -= pitch.clone();
     }
-    Some(candidate)
+    Ok(candidate)
 }
 
-fn snap_up_to_pitch(value: &Real, base: &Real, pitch: &Real, cap: usize) -> Option<Real> {
+/// Snap a coordinate at or above the origin up to the next lattice position, preserving an
+/// exact hit.
+fn snap_up_to_pitch(
+    value: &Real,
+    base: &Real,
+    pitch: &Real,
+    cap: usize,
+) -> Result<Real, NegotiatedRouterError> {
     let distance = value.clone() - base.clone();
     let units = span_units(&distance, pitch, cap)?;
-    Some(base.clone() + pitch.clone() * Real::from(units as u128))
+    Ok(base.clone() + pitch.clone() * Real::from(units as u128))
 }
 
+/// Widen an isolated interval to include the closest coarse coordinate. Ties retain the first
+/// candidate. Unknown distances block the proposal.
 fn include_coarse_coordinate(
     min: &mut Real,
     max: &mut Real,
@@ -2714,11 +3021,13 @@ fn include_coarse_coordinate(
             nearest_distance = distance;
         }
     }
-    *min = exact_min(min, &nearest).ok_or(NegotiatedRouterError::InvalidPolicy)?;
-    *max = exact_max(max, &nearest).ok_or(NegotiatedRouterError::InvalidPolicy)?;
+    *min = exact_min(min, &nearest).ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
+    *max = exact_max(max, &nearest).ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     Ok(())
 }
 
+/// Replace touching or overlapping boxes by their bounding rectangles until no earlier box
+/// intersects the growing candidate. The result can add area between the inputs.
 fn merge_refinement_regions(
     mut regions: Vec<NegotiatedGridRefinementRegion>,
 ) -> Result<Vec<NegotiatedGridRefinementRegion>, NegotiatedRouterError> {
@@ -2756,6 +3065,8 @@ fn merge_refinement_regions(
     Ok(merged)
 }
 
+/// Order proposals by minimum X then minimum Y for deterministic merging. Reject the order if
+/// either required comparison is undecided.
 fn sort_refinement_regions(
     regions: &mut [NegotiatedGridRefinementRegion],
 ) -> Result<(), NegotiatedRouterError> {
@@ -2783,6 +3094,8 @@ fn sort_refinement_regions(
     }
 }
 
+/// Check closed projections on both axes. Contact along an edge or at a corner counts as
+/// overlap.
 fn refinement_regions_overlap(
     first: &NegotiatedGridRefinementRegion,
     second: &NegotiatedGridRefinementRegion,
@@ -2795,6 +3108,8 @@ fn refinement_regions_overlap(
     )
 }
 
+/// Require the pitch sequence to reach the specified upper side exactly. A residual partial
+/// interval is invalid.
 fn refinement_grid_axis(
     min: Real,
     max: Real,
@@ -2810,6 +3125,8 @@ fn refinement_grid_axis(
     Ok(values)
 }
 
+/// Check positive extent, containment in the exterior enclosure and at least one coarse
+/// intersection in the closed box.
 fn validate_refinement_region(
     region: &NegotiatedGridRefinementRegion,
     board_min: &Point2,
@@ -2839,6 +3156,8 @@ fn validate_refinement_region(
     Ok(())
 }
 
+/// Reject sub-pitch gaps between consecutive coordinates inside a refined interval, including
+/// coordinates supplied by other regions.
 fn validate_refined_axis_spacing(
     values: &[Real],
     min: &Real,
@@ -2862,6 +3181,8 @@ fn validate_refined_axis_spacing(
     Ok(())
 }
 
+/// Look for one coordinate in the closed interval, propagating a refused bound check before
+/// the first hit.
 fn any_coordinate_in_bounds(
     values: &[Real],
     min: &Real,
@@ -2875,12 +3196,16 @@ fn any_coordinate_in_bounds(
     Ok(false)
 }
 
+/// Select a board coordinate when constructing or walking one grid axis.
 #[derive(Clone, Copy)]
 enum Axis {
+    /// Abscissa, varying along a row.
     X,
+    /// Ordinate, varying along a column.
     Y,
 }
 
+/// Retain the selected exact coordinate for feature insertion.
 fn axis_coordinate(point: &Point2, axis: Axis) -> Real {
     match axis {
         Axis::X => point.x.clone(),
@@ -2888,6 +3213,8 @@ fn axis_coordinate(point: &Point2, axis: Axis) -> Real {
     }
 }
 
+/// Gather terminal, placement and pad positions, contour and route endpoints, vias, and the
+/// vertices of zones, keepouts and routing regions. Repeated coordinates are expected.
 fn routing_feature_coordinates(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -2957,6 +3284,21 @@ fn routing_feature_coordinates(
     values
 }
 
+/// Bound intermediate batches of halo and refinement coordinates.
+/// Only distinct coordinates consume the axis allowance, including when
+/// a feature is repeated as a placement, terminal and pad center.
+fn compact_axis_batch(values: &mut Vec<Real>, cap: usize) -> Result<(), NegotiatedRouterError> {
+    if values.len() > cap.saturating_mul(4) {
+        sort_dedup_coordinates(values)?;
+        if values.len() > cap {
+            return Err(NegotiatedRouterError::GridTooLarge);
+        }
+    }
+    Ok(())
+}
+
+/// Augment the coarse sequence with both limits, in-range features and clipped fine-pitch
+/// halos. Report the distinct additions after strict ordering.
 fn adaptive_grid_axis(
     min: Real,
     max: Real,
@@ -2975,6 +3317,7 @@ fn adaptive_grid_axis(
             continue;
         }
         values.push(feature.clone());
+        compact_axis_batch(&mut values, cap)?;
         let mut offset = Real::zero();
         for _ in 0..halo_steps {
             offset += fine_pitch.clone();
@@ -2986,9 +3329,7 @@ fn adaptive_grid_axis(
             if coordinate_is_in_bounds(&after, &min, &max)? {
                 values.push(after);
             }
-            if values.len() > cap.saturating_mul(4) {
-                return Err(NegotiatedRouterError::GridTooLarge);
-            }
+            compact_axis_batch(&mut values, cap)?;
         }
     }
     sort_dedup_coordinates(&mut values)?;
@@ -2999,11 +3340,18 @@ fn adaptive_grid_axis(
     Ok((values, injected))
 }
 
+/// Extra coordinates for a translated pair in feature-aligned mode. This proposal precedes
+/// full pair admission.
 struct DifferentialPairGridGeometry {
+    /// Signed displacement on the nominal pair path.
     translation: Point2,
+    /// Expanded centers at both ends when neckdown is needed.
     endpoint_points: Vec<Point2>,
 }
 
+/// Propose translations for two-terminal matches at nominal or reduced spacing. Skip
+/// unmatched geometries and retain undecided comparisons. The later pair preparation enforces
+/// transition lengths and access.
 fn differential_pair_grid_geometry(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -3097,12 +3445,12 @@ fn differential_pair_grid_geometry(
         let mut translation = None;
         for index in 0..2 {
             let (positive_point, negative_point, endpoint_translation) = expanded_pair_centers(
+                &pair.id,
                 &positive[index].center,
                 &negative[negative_order[index]].center,
                 &nominal,
                 &transition,
-            )
-            .ok_or_else(|| NegotiatedRouterError::UnsupportedDifferentialPair(pair.id.clone()))?;
+            )?;
             if let Some(candidate) = translation.as_ref() {
                 match points_equal(candidate, &endpoint_translation) {
                     Some(true) => {}
@@ -3128,6 +3476,8 @@ fn differential_pair_grid_geometry(
     Ok(geometries)
 }
 
+/// Add one translated copy of the current axis, restricted to board bounds. Return the
+/// distinct increase after sorting. This is one pass per pair.
 fn close_axis_translation(
     values: &mut Vec<Real>,
     translation: &Real,
@@ -3152,6 +3502,8 @@ fn close_axis_translation(
     Ok(values.len().saturating_sub(original_len))
 }
 
+/// Check both inclusive limits using strict comparisons. An unresolved bound cannot establish
+/// that a feature is outside.
 fn coordinate_is_in_bounds(
     value: &Real,
     min: &Real,
@@ -3159,15 +3511,18 @@ fn coordinate_is_in_bounds(
 ) -> Result<bool, NegotiatedRouterError> {
     let after_min = value
         .predicate_cmp(min)
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
         != Ordering::Less;
     let before_max = value
         .predicate_cmp(max)
-        .ok_or(NegotiatedRouterError::InvalidPolicy)?
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
         != Ordering::Greater;
     Ok(after_min && before_max)
 }
 
+/// Sort by numerical value and coalesce certified equals, preserving the first
+/// representation. Refuse the axis if sorting, adjacent validation or duplicate detection
+/// encounters unknown order.
 fn sort_dedup_coordinates(values: &mut Vec<Real>) -> Result<(), NegotiatedRouterError> {
     let mut indeterminate = false;
     values.sort_by(|first, second| {
@@ -3184,21 +3539,40 @@ fn sort_dedup_coordinates(values: &mut Vec<Real>) -> Result<(), NegotiatedRouter
             .predicate_eq(&pair[1])
             .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     }
-    values.dedup_by(|left, right| left.predicate_eq(right) == Some(true));
+    values.dedup_by(|left, right| {
+        left.predicate_eq(right).unwrap_or_else(|| {
+            indeterminate = true;
+            false
+        })
+    });
+    if indeterminate {
+        return Err(NegotiatedRouterError::IndeterminatePredicate);
+    }
     Ok(())
 }
 
-fn span_units(span: &Real, pitch: &Real, cap: usize) -> Option<u64> {
+/// Count whole pitch steps needed to cover a nonnegative span. The
+/// search allowance bounds incremental additions only. Beyond it, certify
+/// the ceiling of the quotient directly. A long edge can cross many pitch
+/// intervals in a single expansion. A count outside u64 cannot be encoded.
+fn span_units(span: &Real, pitch: &Real, cap: usize) -> Result<u64, NegotiatedRouterError> {
     let mut covered = Real::zero();
     let mut units = 0_u64;
-    while covered.predicate_cmp(span)? == Ordering::Less {
+    while covered
+        .predicate_cmp(span)
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+        == Ordering::Less
+    {
         if units as u128 >= cap as u128 {
-            return None;
+            let count = (span / pitch)
+                .and_then(|ratio| ratio.ceil_certified())
+                .map_err(|_| NegotiatedRouterError::IndeterminatePredicate)?;
+            return u64::try_from(count).map_err(|_| NegotiatedRouterError::GridTooLarge);
         }
         covered += pitch.clone();
-        units = units.saturating_add(1);
+        units += 1;
     }
-    Some(units)
+    Ok(units)
 }
 
 /// Resolve the selected net’s terminal access nodes and extend its tree
@@ -3462,11 +3836,11 @@ fn route_differential_pair(
             } else {
                 router
                     .grid
-                    .planar_step_units(state.nodes.positive, next.positive, router.policy)
+                    .euclidean_units(state.nodes.positive, next.positive, router.policy)
                     .and_then(|positive| {
                         router
                             .grid
-                            .planar_step_units(state.nodes.negative, next.negative, router.policy)
+                            .euclidean_units(state.nodes.negative, next.negative, router.policy)
                             .map(|negative| positive.saturating_add(negative))
                     })
                     .ok_or_else(|| {
@@ -3538,6 +3912,8 @@ fn route_differential_pair(
     ))
 }
 
+/// Check every escape edge for both members at its optional reduced width. A single blocked
+/// edge rules out this endpoint and uncertainty stops the pair search.
 fn differential_pair_escape_is_legal(
     positive_search: &SearchContext<'_>,
     negative_search: &SearchContext<'_>,
@@ -3549,7 +3925,7 @@ fn differential_pair_escape_is_legal(
         (negative_search, &escape.negative),
     ] {
         for edge in path.windows(2) {
-            let direction = direction_between(search.router.grid, edge[0], edge[1]);
+            let direction = direction_between(search.router.grid, edge[0], edge[1])?;
             if !search.edge_is_legal_with_width(edge[0], edge[1], direction, width)? {
                 return Some(false);
             }
@@ -3558,6 +3934,8 @@ fn differential_pair_escape_is_legal(
     Some(true)
 }
 
+/// Attach the reduced trace width to each escape resource so emission can split it from the
+/// nominal path.
 fn retain_escape_width<'a>(
     route: &mut NetRoute,
     paths: impl IntoIterator<Item = &'a Vec<Node>>,
@@ -3572,6 +3950,8 @@ fn retain_escape_width<'a>(
     }
 }
 
+/// Convert a member’s ordered path to occupancy keys including the nodes and all diagonal
+/// crossing resources. Decline undecided transitions.
 fn net_route_from_path(grid: &Grid, path: Vec<Node>) -> Option<NetRoute> {
     let mut resources = path
         .iter()
@@ -3588,6 +3968,8 @@ fn net_route_from_path(grid: &Grid, path: Vec<Node>) -> Option<NetRoute> {
     })
 }
 
+/// Compare measured planar lengths against the optional skew limit, require equal counts of
+/// distinct via resources and retain the prepared escape dimensions and edge counts.
 fn differential_pair_evidence(
     problem: &PreparedDifferentialPair,
     routes: &BTreeMap<NetId, NetRoute>,
@@ -3599,8 +3981,8 @@ fn differential_pair_evidence(
     let negative = routes.get(&problem.pair.negative).ok_or_else(|| {
         NegotiatedRouterError::UnsupportedDifferentialPair(problem.pair.id.clone())
     })?;
-    let positive_length = net_route_planar_length(positive, grid);
-    let negative_length = net_route_planar_length(negative, grid);
+    let positive_length = net_route_planar_length(positive, grid)?;
+    let negative_length = net_route_planar_length(negative, grid)?;
     let skew = real_abs(&(positive_length.clone() - negative_length.clone()));
     if let Some(maximum) = &problem.pair.max_skew {
         match skew.predicate_le(maximum) {
@@ -3679,24 +4061,27 @@ fn differential_pair_evidence(
     })
 }
 
-fn net_route_planar_length(route: &NetRoute, grid: &Grid) -> Real {
+/// Sum all same-layer segments, including neckdown escapes. A layer
+/// transition contributes no planar length. Withhold pair evidence if
+/// a norm remains undecided, even when the other member is measurable.
+fn net_route_planar_length(route: &NetRoute, grid: &Grid) -> Result<Real, NegotiatedRouterError> {
     route
         .paths
         .iter()
         .flat_map(|path| path.windows(2))
         .filter(|pair| pair[0].layer == pair[1].layer)
-        .fold(Real::zero(), |length, pair| {
+        .try_fold(Real::zero(), |length, pair| {
             let start = grid.point(pair[0]);
             let end = grid.point(pair[1]);
             let dx = end.x - start.x;
             let dy = end.y - start.y;
-            length
-                + (dx.clone() * dx + dy.clone() * dy)
-                    .sqrt()
-                    .expect("exact route segment length is nonnegative")
+            let step = crate::routing::displacement_length(dx, dy)
+                .map_err(|_| NegotiatedRouterError::IndeterminatePredicate)?;
+            Ok(length + step)
         })
 }
 
+/// Report accepted transitions touching each authored route region in declaration order.
 fn route_constraint_evidence(
     layout: &PcbLayout,
     grid: &Grid,
@@ -3710,6 +4095,9 @@ fn route_constraint_evidence(
         .collect()
 }
 
+/// Count matching edges and vias per rule region. A supplied width floor counts every
+/// matching planar edge even when the base width already meets it. Clearance also counts
+/// vias.
 fn route_rule_region_evidence(
     layout: &PcbLayout,
     grid: &Grid,
@@ -3732,7 +4120,7 @@ fn route_rule_region_evidence(
                         &grid.point(pair[1]),
                         &region.boundary,
                     )
-                    .ok_or(NegotiatedRouterError::InvalidPolicy)?
+                    .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
                     {
                         continue;
                     }
@@ -3757,6 +4145,8 @@ fn route_rule_region_evidence(
         .collect()
 }
 
+/// Count planar and interlayer transitions touching this polygon on selected nets, including
+/// boundary contact.
 fn route_region_use(
     region: &RouteConstraintRegion,
     grid: &Grid,
@@ -3770,7 +4160,7 @@ fn route_region_use(
         }
         for pair in route.paths.iter().flat_map(|path| path.windows(2)) {
             if edge_touches_region(&grid.point(pair[0]), &grid.point(pair[1]), &region.boundary)
-                .ok_or(NegotiatedRouterError::InvalidPolicy)?
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
             {
                 if pair[0].layer == pair[1].layer {
                     planar = planar.saturating_add(1);
@@ -3787,6 +4177,7 @@ fn route_region_use(
     })
 }
 
+/// Produce one usage record per authored escape policy, including unused policies.
 fn escape_policy_evidence(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -3801,6 +4192,8 @@ fn escape_policy_evidence(
         .collect()
 }
 
+/// Count an edge once when it meets at least one selected terminal’s closed Manhattan
+/// neighborhood. Separate planar and via totals.
 fn escape_policy_use(
     policy: &EscapePolicy,
     handoff: &RoutingProblemReport,
@@ -3831,7 +4224,7 @@ fn escape_policy_use(
                     &end,
                     &policy.max_distance,
                 )
-                .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
                 Ok::<_, NegotiatedRouterError>(applies || inside)
             })?;
             if applies {
@@ -3850,17 +4243,29 @@ fn escape_policy_use(
     })
 }
 
+/// Same-layer segment retained for pairwise clearance checking after provisional routing.
 struct RoutedPlanarEdge {
+    /// Logical owner used to distinguish interfering nets.
     net: NetId,
+    /// Start node of the claimed edge.
     first: Node,
+    /// End node of the claimed edge.
     second: Node,
+    /// Board coordinates of the start.
     start: Point2,
+    /// Board coordinates of the end.
     end: Point2,
+    /// Physical copper layer shared by both endpoints.
     layer: TraceLayer,
+    /// Effective radius after applying any escape override.
     half_width: Real,
+    /// Regional or base separation required by this owner.
     clearance: Real,
 }
 
+/// Compare provisional planar segments on the same layer across unrelated nets. Charge both
+/// edge resources to both nets on a strict spacing violation. This pass skips vias and
+/// members of a retained pair.
 fn account_inter_route_clearance(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -3878,7 +4283,7 @@ fn account_inter_route_clearance(
             let start = grid.point(pair[0]);
             let end = grid.point(pair[1]);
             let (rule_width, clearance) = edge_net_rule(layout, handoff, net, policy, &start, &end)
-                .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             let width = route
                 .width_overrides
                 .get(&resource(pair[0], pair[1]))
@@ -3909,7 +4314,7 @@ fn account_inter_route_clearance(
                 continue;
             }
             let clearance = exact_max(&first.clearance, &second.clearance)
-                .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             let required = first.half_width.clone() + second.half_width.clone() + clearance;
             let distance_squared = segment_segment_distance_squared(
                 &first.start,
@@ -3917,7 +4322,7 @@ fn account_inter_route_clearance(
                 &second.start,
                 &second.end,
             )
-            .ok_or(NegotiatedRouterError::InvalidPolicy)?;
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
             match distance_squared.predicate_lt(&(required.clone() * required)) {
                 Some(true) => {}
                 Some(false) => continue,
@@ -3935,6 +4340,7 @@ fn account_inter_route_clearance(
     Ok(())
 }
 
+/// Recognize either ordering of two nets belonging to one authored differential pair.
 fn retained_differential_pair(layout: &PcbLayout, first: &NetId, second: &NetId) -> bool {
     layout.rules.differential_pairs.iter().any(|pair| {
         (&pair.positive == first && &pair.negative == second)
@@ -3942,6 +4348,8 @@ fn retained_differential_pair(layout: &PcbLayout, first: &NetId, second: &NetId)
     })
 }
 
+/// Sum other owners’ present penalties and historical costs for transition resources and the
+/// arrival node. Saturate each addition and reject unknown diagonal occupancy.
 fn transition_congestion(
     router: &RouterContext<'_>,
     occupancy: &BTreeMap<Resource, BTreeSet<NetId>>,
@@ -4040,7 +4448,7 @@ impl SearchContext<'_> {
                 } else {
                     self.router
                         .grid
-                        .planar_step_units(state.node, next, self.router.policy)
+                        .euclidean_units(state.node, next, self.router.policy)
                         .ok_or_else(|| NegotiatedRouteFailure::Indeterminate {
                             net: self.net.clone(),
                             terminal: self.terminal_index,
@@ -4089,10 +4497,14 @@ impl SearchContext<'_> {
         })
     }
 
+    /// Apply the normal regional width and via rules to a candidate move.
     fn edge_is_legal(&self, first: Node, second: Node, direction: Direction) -> Option<bool> {
         self.edge_is_legal_with_width(first, second, direction, None)
     }
 
+    /// Apply regional rules and an optional escape width, then test authored constraints,
+    /// board material, keepouts and fixed copper. A via must also use an allowed span.
+    /// Missing evidence leaves the move undecided.
     fn edge_is_legal_with_width(
         &self,
         first: Node,
@@ -4127,17 +4539,17 @@ impl SearchContext<'_> {
         }
         if direction == Direction::Via {
             let expanded = self.via_half_land.clone() + clearance.clone();
-            if !point_is_legal(
+            let first_layer = self.router.grid.layers[first.layer];
+            let second_layer = self.router.grid.layers[second.layer];
+            if !via_is_legal(
                 self.router.layout,
                 &self.router.grid.boundary,
                 &start,
                 &expanded,
-                None,
+                [first_layer, second_layer],
             )? {
                 return Some(false);
             }
-            let first_layer = self.router.grid.layers[first.layer];
-            let second_layer = self.router.grid.layers[second.layer];
             if !self.via_style.allows(first_layer, second_layer) {
                 return Some(false);
             }
@@ -4180,6 +4592,8 @@ impl SearchContext<'_> {
     }
 }
 
+/// Require every touched route region and applicable terminal escape policy to admit the
+/// transition. Use closed Manhattan neighborhoods for escape distance.
 fn authored_constraints_allow_edge(
     layout: &PcbLayout,
     terminals: &[RoutingTerminal],
@@ -4246,10 +4660,13 @@ fn authored_constraints_allow_edge(
     Some(true)
 }
 
+/// An empty filter selects every net. Otherwise require explicit membership.
 fn constraint_selects_net(selected: &[NetId], net: &NetId) -> bool {
     selected.is_empty() || selected.contains(net)
 }
 
+/// Require both conductor layers and via permission for an interlayer step. A planar step
+/// needs its layer and orientation class.
 fn constraint_allows_transition(
     layers: &[TraceLayer],
     directions: &[RouteDirection],
@@ -4269,6 +4686,8 @@ fn constraint_allows_transition(
     }
 }
 
+/// Convert a planar search orientation to its rule vocabulary. Callers handle vias
+/// separately.
 fn route_direction(direction: Direction) -> RouteDirection {
     match direction {
         Direction::Horizontal => RouteDirection::Horizontal,
@@ -4280,6 +4699,8 @@ fn route_direction(direction: Direction) -> RouteDirection {
     }
 }
 
+/// Test endpoint membership followed by intersections with every polygon side. Interior,
+/// boundary and crossing contact all activate a rule.
 fn edge_touches_region(start: &Point2, end: &Point2, boundary: &[Point2]) -> Option<bool> {
     if classify_point_ring_even_odd(boundary, start, crate::PREDICATE_POLICY).value()?
         != RingPointLocation::Outside
@@ -4305,6 +4726,10 @@ fn edge_touches_region(start: &Point2, end: &Point2, boundary: &[Point2]) -> Opt
     Some(false)
 }
 
+/// Minimize Manhattan distance along the segment at its endpoints and at in-range coordinate
+/// crossings. Between these breakpoints the distance is affine. Include exact contact with
+/// the positive radius. If a parameter cannot be ordered against an endpoint,
+/// test the closed diamond directly before declaring the segment clear.
 fn segment_touches_manhattan_ball(
     point: &Point2,
     start: &Point2,
@@ -4313,23 +4738,28 @@ fn segment_touches_manhattan_ball(
 ) -> Option<bool> {
     let dx = end.x.clone() - start.x.clone();
     let dy = end.y.clone() - start.y.clone();
+    let mut unresolved_crossing = false;
     let mut parameters = vec![Real::zero(), Real::one()];
     for (origin, coordinate, delta) in [(&start.x, &point.x, &dx), (&start.y, &point.y, &dy)] {
         if delta.predicate_cmp(&Real::zero())? == Ordering::Equal {
             continue;
         }
         let parameter = ((coordinate.clone() - origin.clone()) / delta.clone()).ok()?;
-        if matches!(
-            parameter.predicate_cmp(&Real::zero()),
-            Some(Ordering::Equal | Ordering::Greater)
-        ) && matches!(
-            parameter.predicate_cmp(&Real::one()),
-            Some(Ordering::Equal | Ordering::Less)
-        ) {
-            parameters.push(parameter);
+        match parameter
+            .predicate_ge(&Real::zero())
+            .and_then(|after_start| {
+                if after_start {
+                    parameter.predicate_le(&Real::one())
+                } else {
+                    Some(false)
+                }
+            }) {
+            Some(true) => parameters.push(parameter),
+            Some(false) => {}
+            None => unresolved_crossing = true,
         }
     }
-    parameters
+    let touches = parameters
         .into_iter()
         .try_fold(false, |touches, parameter| {
             if touches {
@@ -4342,9 +4772,24 @@ fn segment_touches_manhattan_ball(
             let distance = real_abs(&(candidate.x - point.x.clone()))
                 + real_abs(&(candidate.y - point.y.clone()));
             Some(distance.predicate_cmp(radius)? != Ordering::Greater)
-        })
+        });
+    if unresolved_crossing && touches != Some(true) {
+        return edge_touches_region(
+            start,
+            end,
+            &[
+                Point2::new(&point.x + radius, point.y.clone()),
+                Point2::new(point.x.clone(), &point.y + radius),
+                Point2::new(&point.x - radius, point.y.clone()),
+                Point2::new(point.x.clone(), &point.y - radius),
+            ],
+        );
+    }
+    touches
 }
 
+/// Enumerate active planar moves in deterministic order for the chosen topology, then add
+/// available adjacent layers. Legality checks follow enumeration.
 fn neighbors(
     grid: &Grid,
     node: Node,
@@ -4405,6 +4850,8 @@ fn neighbors(
     Some(result)
 }
 
+/// Choose positive moves and locate each translated negative endpoint. Permit layer changes
+/// only in lockstep. An undecided translation blocks the neighbor list.
 fn pair_neighbors(
     grid: &Grid,
     nodes: PairNodes,
@@ -4485,8 +4932,10 @@ fn pair_neighbors(
     Some(result)
 }
 
+/// Rank other active intersections on this layer by squared distance then node order. Limit
+/// the list before physical checks and require a direction for each retained move.
 fn visibility_neighbors(grid: &Grid, node: Node, cap: usize) -> Option<Vec<(Node, Direction)>> {
-    let mut candidates = Vec::<(Real, Node, Direction)>::new();
+    let mut candidates = Vec::<(Real, Node, Option<Direction>)>::new();
     for x in 0..grid.xs.len() {
         for y in 0..grid.ys.len() {
             let candidate = Node { x, y, ..node };
@@ -4518,21 +4967,21 @@ fn visibility_neighbors(grid: &Grid, node: Node, cap: usize) -> Option<Vec<(Node
         return None;
     }
     candidates.truncate(cap);
-    Some(
-        candidates
-            .into_iter()
-            .map(|(_, node, direction)| (node, direction))
-            .collect(),
-    )
+    candidates
+        .into_iter()
+        .map(|(_, node, direction)| Some((node, direction?)))
+        .collect()
 }
 
+/// Rank only positive destinations with active translated partners, breaking distance ties by
+/// the ordered node pair. Apply the cap before obstacle checks.
 fn pair_visibility_neighbors(
     grid: &Grid,
     nodes: PairNodes,
     translation: &Point2,
     cap: usize,
 ) -> Option<Vec<(PairNodes, Direction)>> {
-    let mut candidates = Vec::<(Real, PairNodes, Direction)>::new();
+    let mut candidates = Vec::<(Real, PairNodes, Option<Direction>)>::new();
     for x in 0..grid.xs.len() {
         for y in 0..grid.ys.len() {
             let positive = Node {
@@ -4571,14 +5020,14 @@ fn pair_visibility_neighbors(
         return None;
     }
     candidates.truncate(cap);
-    Some(
-        candidates
-            .into_iter()
-            .map(|(_, nodes, direction)| (nodes, direction))
-            .collect(),
-    )
+    candidates
+        .into_iter()
+        .map(|(_, nodes, direction)| Some((nodes, direction?)))
+        .collect()
 }
 
+/// Walk one row or column to its first active neighbor in the requested direction. Skip
+/// inactive intersections in a locally refined mesh.
 fn active_axis_neighbor(grid: &Grid, node: Node, axis: Axis, forward: bool) -> Option<Node> {
     let length = match axis {
         Axis::X => grid.xs.len(),
@@ -4604,6 +5053,8 @@ fn active_axis_neighbor(grid: &Grid, node: Node, axis: Axis, forward: bool) -> O
     }
 }
 
+/// Find the nearest active point with equal absolute displacements in a specified quadrant.
+/// Distinguish no qualifying point from a failed comparison.
 fn active_diagonal_neighbor(
     grid: &Grid,
     node: Node,
@@ -4637,6 +5088,8 @@ fn active_diagonal_neighbor(
     Some(best.map(|(_, node)| node))
 }
 
+/// List indices strictly beyond the current one, nearest first, without stepping outside the
+/// axis.
 fn directional_indices(start: usize, length: usize, forward: bool) -> Vec<usize> {
     if forward {
         (start.saturating_add(1)..length).collect()
@@ -4645,6 +5098,8 @@ fn directional_indices(start: usize, length: usize, forward: bool) -> Vec<usize>
     }
 }
 
+/// Add the signed pair translation and look up the resulting active point on the same layer.
+/// Preserve unknown order separately from an absent partner.
 fn translated_node(grid: &Grid, positive: Node, translation: &Point2) -> Option<Option<Node>> {
     let point = grid.point(positive);
     let translated_x = point.x + translation.x.clone();
@@ -4663,6 +5118,8 @@ fn translated_node(grid: &Grid, positive: Node, translation: &Point2) -> Option<
     Some(grid.is_active(node).then_some(node))
 }
 
+/// Normalize endpoints by node order to share the same planar or via resource in either
+/// traversal direction.
 fn resource(first: Node, second: Node) -> Resource {
     let (first, second) = if first <= second {
         (first, second)
@@ -4676,6 +5133,8 @@ fn resource(first: Node, second: Node) -> Resource {
     }
 }
 
+/// Key crossing diagonals by the componentwise extreme corners of their shared square on one
+/// layer.
 fn diagonal_cell(first: Node, second: Node) -> Resource {
     let lower_left = Node {
         x: first.x.min(second.x),
@@ -4690,6 +5149,8 @@ fn diagonal_cell(first: Node, second: Node) -> Resource {
     Resource::DiagonalCell(lower_left, upper_right)
 }
 
+/// Walk a certified diagonal in increasing X. Include matching grid intersections between the
+/// endpoints even when a point is inactive for search.
 fn diagonal_breakpoints(grid: &Grid, first: Node, second: Node) -> Option<Vec<Node>> {
     let (left, right) = if first.x <= second.x {
         (first, second)
@@ -4720,6 +5181,8 @@ fn diagonal_breakpoints(grid: &Grid, first: Node, second: Node) -> Option<Vec<No
     Some(points)
 }
 
+/// Always claim the edge or via. Exact diagonals also claim intermediate nodes and each
+/// square between consecutive breakpoints so opposite slopes can conflict.
 fn transition_resources(grid: &Grid, first: Node, second: Node) -> Option<Vec<Resource>> {
     let mut resources = vec![resource(first, second)];
     let exact_diagonal =
@@ -4749,6 +5212,8 @@ fn transition_resources(grid: &Grid, first: Node, second: Node) -> Option<Vec<Re
     Some(resources)
 }
 
+/// Minimize the direct pitch count plus adjacent-layer penalties over terminal accesses.
+/// Costs saturate at u64::MAX. An undecided distance blocks the estimate.
 fn heuristic(
     node: Node,
     targets: &[Node],
@@ -4767,6 +5232,8 @@ fn heuristic(
         .min()
 }
 
+/// Minimize the sum of both direct pitch counts and both layer penalties over paired targets.
+/// Propagate missing distance decisions.
 fn pair_heuristic(
     nodes: PairNodes,
     targets: &[PairNodes],
@@ -4795,12 +5262,14 @@ fn pair_heuristic(
         .min()
 }
 
-fn point_is_legal(
+/// Require the expanded via disc inside the board and clear of all-feature and via
+/// exclusions, plus copper exclusions on either incident conductor.
+fn via_is_legal(
     layout: &PcbLayout,
     boundary: &BoardBoundaryGeometry,
     point: &Point2,
     radius: &Real,
-    layer: Option<TraceLayer>,
+    conductors: [TraceLayer; 2],
 ) -> Option<bool> {
     match boundary
         .contains_disc(point, radius.clone(), PredicatePolicy::STRICT)
@@ -4812,9 +5281,10 @@ fn point_is_legal(
     }
     for keepout in &layout.keepouts {
         let applies = match keepout.scope {
-            KeepoutScope::All => true,
-            KeepoutScope::Vias => layer.is_none(),
-            KeepoutScope::Copper(ref layers) => layer.is_some_and(|layer| layers.contains(&layer)),
+            KeepoutScope::All | KeepoutScope::Vias => true,
+            KeepoutScope::Copper(ref layers) => {
+                conductors.iter().any(|layer| layers.contains(layer))
+            }
             KeepoutScope::Components => false,
         };
         if applies && !circle_disjoint_from_polygon(&keepout.boundary, point, radius)? {
@@ -4824,6 +5294,8 @@ fn point_is_legal(
     Some(true)
 }
 
+/// Require the swept centerline inside board material and outside applicable keepout
+/// polygons, including the case where the entire centerline lies inside a keepout.
 fn segment_is_legal(
     layout: &PcbLayout,
     boundary: &BoardBoundaryGeometry,
@@ -4843,13 +5315,16 @@ fn segment_is_legal(
     for keepout in &layout.keepouts {
         let applies = matches!(keepout.scope, KeepoutScope::All)
             || matches!(&keepout.scope, KeepoutScope::Copper(layers) if layers.contains(&layer));
-        if applies && !segment_clear_of_ring(start, end, &keepout.boundary, radius)? {
+        if applies && !capsule_disjoint_from_polygon(start, end, &keepout.boundary, radius)? {
             return Some(false);
         }
     }
     Some(true)
 }
 
+/// Check a proposed land against fixed copper sharing any tested layer. Skip its owner and
+/// synchronized partner. Combine the two clearances by maximum and admit exact spacing
+/// equality.
 fn point_clear_of_fixed(
     point: &Point2,
     subject: ClearanceSubject<'_>,
@@ -4906,6 +5381,8 @@ fn point_clear_of_fixed(
     Some(true)
 }
 
+/// Test a planar capsule against unrelated fixed lines, lands and placed pads on its layer.
+/// Require the larger of each pair of clearance rules.
 fn segment_clear_of_fixed(
     start: &Point2,
     end: &Point2,
@@ -4963,6 +5440,8 @@ fn segment_clear_of_fixed(
     Some(true)
 }
 
+/// Test a disc in pad coordinates. Rounded boxes and obrounds reduce to a smaller axis-
+/// aligned core plus an added radius. Polygon pads retain their full ring.
 fn point_clear_of_pad(point: &Point2, pad: &FixedPad, radius: &Real) -> Option<bool> {
     let point = point_in_pad_coordinates(point, pad);
     match &pad.shape {
@@ -5000,6 +5479,8 @@ fn point_clear_of_pad(point: &Point2, pad: &FixedPad, radius: &Real) -> Option<b
     }
 }
 
+/// Apply the fixed pad’s placement, local outline and rotation to a candidate trace clearance
+/// check.
 fn segment_clear_of_pad(
     start: &Point2,
     end: &Point2,
@@ -5017,6 +5498,8 @@ fn segment_clear_of_pad(
     )
 }
 
+/// Transform both endpoints into the pad frame. Compare against the exact circle, rectangular
+/// core with optional rounding, or polygon. Return absence on a declined geometric decision.
 pub(crate) fn segment_clear_of_placed_pad(
     start: &Point2,
     end: &Point2,
@@ -5073,10 +5556,13 @@ pub(crate) fn segment_clear_of_placed_pad(
     }
 }
 
+/// Express a board point in the fixed pad’s own unrotated shape frame.
 fn point_in_pad_coordinates(point: &Point2, pad: &FixedPad) -> Point2 {
     point_in_placed_pad_coordinates(point, &pad.placement, &pad.center, &pad.rotation_degrees)
 }
 
+/// Undo placement, subtract the land-pattern center and undo the independent pad rotation,
+/// retaining exact sine and cosine expressions.
 fn point_in_placed_pad_coordinates(
     point: &Point2,
     placement: &PcbPlacement,
@@ -5095,10 +5581,13 @@ fn point_in_placed_pad_coordinates(
     )
 }
 
+/// Divide a pad dimension by two, preserving arithmetic failure as an unavailable extent.
 fn half_real(value: &Real) -> Option<Real> {
     (value.clone() / Real::from(2)).ok()
 }
 
+/// Compute the squared distance to the closed rectangular core from the two positive
+/// coordinate excesses and compare with the required squared radius.
 fn point_clear_of_axis_rectangle(
     point: &Point2,
     half_width: &Real,
@@ -5111,6 +5600,8 @@ fn point_clear_of_axis_rectangle(
     Some(distance_squared.predicate_cmp(&(radius.clone() * radius.clone()))? != Ordering::Less)
 }
 
+/// Clamp a decided negative excess to zero. An unresolved sign leaves the distance
+/// unavailable.
 fn positive_part(value: &Real) -> Option<Real> {
     match value.predicate_cmp(&Real::zero())? {
         Ordering::Greater => Some(value.clone()),
@@ -5118,6 +5609,8 @@ fn positive_part(value: &Real) -> Option<Real> {
     }
 }
 
+/// Test a capsule against a nonnegative rectangular core. When rounding collapses one or both
+/// dimensions, use the remaining axis segment or center point.
 fn segment_clear_of_axis_rectangle(
     start: &Point2,
     end: &Point2,
@@ -5180,6 +5673,8 @@ fn segment_clear_of_axis_rectangle(
     }
 }
 
+/// Require a polygon with at least three vertices and both centerline endpoints strictly
+/// outside. Then check crossing and minimum boundary separation.
 fn capsule_disjoint_from_polygon(
     start: &Point2,
     end: &Point2,
@@ -5197,6 +5692,9 @@ fn capsule_disjoint_from_polygon(
     segment_clear_of_ring(start, end, points, radius)
 }
 
+/// Check only ring edges, including the closing side. Any centerline intersection fails.
+/// Otherwise allow distances equal to the required radius. Callers must check containment
+/// separately.
 fn segment_clear_of_ring(
     start: &Point2,
     end: &Point2,
@@ -5221,12 +5719,15 @@ fn segment_clear_of_ring(
     Some(true)
 }
 
+/// Sum the squared coordinate differences without taking a square root.
 fn point_distance_squared(first: &Point2, second: &Point2) -> Real {
     let dx = first.x.clone() - second.x.clone();
     let dy = first.y.clone() - second.y.clone();
     dx.clone() * dx + dy.clone() * dy
 }
 
+/// Return zero on certified intersection. For disjoint segments minimize the four endpoint-
+/// to-segment squared distances, propagating any missing comparison.
 pub(crate) fn segment_segment_distance_squared(
     a: &Point2,
     b: &Point2,
@@ -5255,6 +5756,8 @@ pub(crate) fn segment_segment_distance_squared(
     })?
 }
 
+/// Project onto a segment of certified positive squared length. Clamp outside projections to
+/// their nearest endpoint and use squared cross product over squared length in the interior.
 pub(crate) fn point_segment_distance_squared(
     point: &Point2,
     start: &Point2,
@@ -5281,6 +5784,8 @@ pub(crate) fn point_segment_distance_squared(
     (cross.clone() * cross / length_squared).ok()
 }
 
+/// Require the center strictly outside the even-odd polygon and enough separation from each
+/// closed side.
 fn circle_disjoint_from_polygon(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
     if classify_point_ring_even_odd(points, center, crate::PREDICATE_POLICY).value()?
         != RingPointLocation::Outside
@@ -5290,6 +5795,8 @@ fn circle_disjoint_from_polygon(points: &[Point2], center: &Point2, radius: &Rea
     polygon_edges_clear(points, center, radius)
 }
 
+/// Compare squared center-to-edge distances against the squared radius. Exact tangency passes
+/// and undecided distances propagate.
 fn polygon_edges_clear(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
     let required = radius.clone() * radius.clone();
     for index in 0..points.len() {
@@ -5307,6 +5814,7 @@ fn polygon_edges_clear(points: &[Point2], center: &Point2, radius: &Real) -> Opt
     Some(true)
 }
 
+/// Use a resolved net rule when present, otherwise return both policy defaults.
 fn net_rule(
     handoff: &RoutingProblemReport,
     net: &NetId,
@@ -5334,6 +5842,8 @@ fn net_rule(
         )
 }
 
+/// Raise base width and clearance to the largest applicable regional values, regardless of
+/// which edges a future route uses. Preserve unknown order.
 fn maximum_net_rule(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -5346,16 +5856,19 @@ fn maximum_net_rule(
             continue;
         }
         if let Some(regional) = &region.min_trace_width {
-            width = exact_max(&width, regional).ok_or(NegotiatedRouterError::InvalidPolicy)?;
+            width =
+                exact_max(&width, regional).ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
         }
         if let Some(regional) = &region.min_clearance {
-            clearance =
-                exact_max(&clearance, regional).ok_or(NegotiatedRouterError::InvalidPolicy)?;
+            clearance = exact_max(&clearance, regional)
+                .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
         }
     }
     Ok((width, clearance))
 }
 
+/// Raise base dimensions only for selected regions touched by this centerline. An undecided
+/// contact or maximum prevents resolving the edge rule.
 fn edge_net_rule(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -5381,6 +5894,8 @@ fn edge_net_rule(
     Some((width, clearance))
 }
 
+/// Resolve validated inheritance, preferring a named style over paired diameter preferences.
+/// Otherwise use policy dimensions. Unnamed styles use plated holes and the policy mask.
 fn resolved_via_style(
     layout: &PcbLayout,
     net: &NetId,
@@ -5431,6 +5946,8 @@ fn resolved_via_style(
     }
 }
 
+/// Preserve the three plating intents when lowering drill data, including unspecified
+/// plating.
 fn via_drill_intent(plating: Plating) -> ViaDrillIntent {
     match plating {
         Plating::Plated => ViaDrillIntent::Plated,
@@ -5439,6 +5956,8 @@ fn via_drill_intent(plating: Plating) -> ViaDrillIntent {
     }
 }
 
+/// Split paths at layer changes, emit planar runs and deduplicate vias by alias and ordered
+/// transition endpoints. Reject a missing alias or failed geometry before returning a route.
 fn lower_routes(
     layout: &PcbLayout,
     handoff: &RoutingProblemReport,
@@ -5517,13 +6036,21 @@ fn lower_routes(
     Ok(SpecctraRoute::with_vias(traces, vias))
 }
 
+/// Inputs for converting one layer’s path into Hyperpath traces with local widths.
 struct PlanarEmissionContext<'a> {
+    /// Source rules consulted at each edge.
     layout: &'a PcbLayout,
+    /// Resolved base rules for logical net identities.
     handoff: &'a RoutingProblemReport,
+    /// Node coordinates and physical layer identifiers.
     grid: &'a Grid,
+    /// Fallback dimensions for nets without resolved rules.
     policy: &'a NegotiatedRoutePolicy,
 }
 
+/// Split a same-layer path at changes of width, direction or unproved straight continuation.
+/// Emit one exact swept segment per retained run and refuse missing direction or width
+/// decisions.
 fn emit_planar_spans(
     output: &mut Vec<PcbTrace>,
     context: &PlanarEmissionContext<'_>,
@@ -5537,7 +6064,8 @@ fn emit_planar_spans(
     }
     let mut start = 0;
     let mut width = planar_edge_width(context, logical_net, nodes[0], nodes[1], width_overrides)?;
-    let mut direction = direction_between(context.grid, nodes[0], nodes[1]);
+    let mut direction = direction_between(context.grid, nodes[0], nodes[1])
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
     for index in 2..=nodes.len() {
         let (next_width, next_direction) = if index == nodes.len() {
             (None, None)
@@ -5551,11 +6079,10 @@ fn emit_planar_spans(
             )?;
             (
                 Some(next_width),
-                Some(direction_between(
-                    context.grid,
-                    nodes[index - 1],
-                    nodes[index],
-                )),
+                Some(
+                    direction_between(context.grid, nodes[index - 1], nodes[index])
+                        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?,
+                ),
             )
         };
         let continues_straight = index < nodes.len()
@@ -5597,6 +6124,8 @@ fn emit_planar_spans(
     Ok(())
 }
 
+/// Merge consecutive displacements only after proving zero determinant and positive dot
+/// product. An undecided test keeps the intermediate vertex.
 fn nodes_continue_straight(grid: &Grid, first: Node, middle: Node, last: Node) -> bool {
     let first_dx = grid.xs[middle.x].clone() - grid.xs[first.x].clone();
     let first_dy = grid.ys[middle.y].clone() - grid.ys[first.y].clone();
@@ -5608,6 +6137,8 @@ fn nodes_continue_straight(grid: &Grid, first: Node, middle: Node, last: Node) -
         && (first_dx * second_dx + first_dy * second_dy).predicate_gt(&Real::zero()) == Some(true)
 }
 
+/// Prefer a retained escape width. Otherwise resolve the regional width at the edge’s
+/// endpoints and intervening segment.
 fn planar_edge_width(
     context: &PlanarEmissionContext<'_>,
     logical_net: &NetId,
@@ -5629,29 +6160,33 @@ fn planar_edge_width(
         &end,
     )
     .map(|(width, _)| width)
-    .ok_or(NegotiatedRouterError::InvalidPolicy)
+    .ok_or(NegotiatedRouterError::IndeterminatePredicate)
 }
 
-fn direction_between(grid: &Grid, first: Node, second: Node) -> Direction {
-    if first.layer != second.layer {
+/// Classify an edge between distinct nodes using layer, axis and exact absolute displacement.
+/// An unknown 45-degree comparison cannot authorize an arbitrary-angle move.
+fn direction_between(grid: &Grid, first: Node, second: Node) -> Option<Direction> {
+    Some(if first.layer != second.layer {
         Direction::Via
     } else if first.x != second.x && first.y != second.y {
         let dx = grid.xs[second.x].clone() - grid.xs[first.x].clone();
         let dy = grid.ys[second.y].clone() - grid.ys[first.y].clone();
-        match real_abs(&dx).predicate_cmp(&real_abs(&dy)) {
-            Some(Ordering::Equal) if (first.x < second.x) == (first.y < second.y) => {
+        match real_abs(&dx).predicate_cmp(&real_abs(&dy))? {
+            Ordering::Equal if (first.x < second.x) == (first.y < second.y) => {
                 Direction::DiagonalRising
             }
-            Some(Ordering::Equal) => Direction::DiagonalFalling,
-            Some(_) | None => Direction::Arbitrary,
+            Ordering::Equal => Direction::DiagonalFalling,
+            Ordering::Less | Ordering::Greater => Direction::Arbitrary,
         }
     } else if first.x != second.x {
         Direction::Horizontal
     } else {
         Direction::Vertical
-    }
+    })
 }
 
+/// Number routes and vias independently within each net and restore each resolved via’s
+/// physical dimensions, plating and mask.
 fn stabilize_solution_ids(
     layout: &PcbLayout,
     solution: &mut RoutingSolution,
@@ -5678,6 +6213,8 @@ fn stabilize_solution_ids(
     }
 }
 
+/// Record resolved via manufacturing intent and count emitted semantic vias for each selected
+/// net, including nets without transitions.
 fn via_style_evidence(
     layout: &PcbLayout,
     selected: &[NetId],
@@ -5699,4 +6236,223 @@ fn via_style_evidence(
             }
         })
         .collect()
+}
+
+/// Exact comparisons used in adaptive mesh synthesis.
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    /// A strict comparison against this sine addition identity cannot
+    /// currently prove the cancellation.
+    fn unresolved_zero() -> Real {
+        (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin()
+    }
+
+    /// Terminal positions can be retained before the router has proved
+    /// their order. Building the failure envelope must remain fallible.
+    #[test]
+    fn unresolved_extent_does_not_panic() {
+        let first = Point2::new(Real::zero(), Real::one());
+        let second = Point2::new(unresolved_zero(), Real::one());
+        assert!(matches!(
+            bounds_from_points([&first, &second]),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        ));
+    }
+
+    /// A padded edge lies exactly on a pitch boundary. Failure to prove
+    /// that fact cannot justify skipping the proposed refinement.
+    #[test]
+    fn unresolved_pitch_boundary_is_not_no_progress() {
+        let point = Point2::new(Real::from(3) + unresolved_zero(), Real::from(3));
+        let coarse = [Real::zero(), Real::from(4), Real::from(8)];
+        assert_eq!(
+            refinement_region_from_bounds(
+                &RefinementBounds {
+                    min: point.clone(),
+                    max: point
+                },
+                &Point2::new(Real::zero(), Real::zero()),
+                &Point2::new(Real::from(8), Real::from(8)),
+                &coarse,
+                &coarse,
+                &Real::one(),
+                1,
+                16,
+            ),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+    }
+
+    /// Supply four active intersections on a single rectangular layer.
+    /// The second coordinate on each axis controls the diagonal displacement.
+    fn diagonal_grid(x: Real, y: Real) -> Grid {
+        let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+        let outline = crate::BoardOutline {
+            exterior: vec![p(0, 0), p(4, 0), p(4, 4), p(0, 4)].try_into().unwrap(),
+            cutouts: Vec::new(),
+        };
+        Grid {
+            xs: vec![Real::one(), x],
+            ys: vec![Real::one(), y],
+            layers: vec![TraceLayer(0)],
+            boundary: outline.boundary_geometry(PredicatePolicy::STRICT).unwrap(),
+            injected_x_coordinates: 0,
+            injected_y_coordinates: 0,
+            active_planar_nodes: None,
+            coarse_planar_nodes: 4,
+        }
+    }
+
+    /// A hidden rational diagonal has a certified positive length. Pair
+    /// evidence and both search cost estimates must accept the same segment.
+    #[test]
+    fn recover_unsquared_grid_displacements() {
+        let angle = Real::new(hyperreal::Rational::fraction(1, 10_000).unwrap()).to_radians();
+        let (s, c) = (angle.clone().sin(), angle.cos());
+        let step = Real::from(2).powi_i64(-1500).unwrap();
+        let high = &s * &s + &c * &c + step.clone();
+        let first = Node {
+            x: 0,
+            y: 0,
+            layer: 0,
+        };
+        let last = Node {
+            x: 1,
+            y: 1,
+            layer: 0,
+        };
+        let route = NetRoute {
+            paths: vec![vec![first, last]],
+            ..NetRoute::default()
+        };
+        let grid = diagonal_grid(high.clone(), high.clone());
+        let policy = NegotiatedRoutePolicy::default();
+        let length = net_route_planar_length(&route, &grid);
+        assert_eq!(length, Ok(step.clone() * Real::from(2).sqrt().unwrap()));
+        assert_eq!(grid.euclidean_units(first, last, &policy), Some(1));
+        let unresolved = diagonal_grid(high, Real::one() + Real::pi() * step);
+        assert_eq!(unresolved.euclidean_units(first, last, &policy), None);
+        assert_eq!(
+            net_route_planar_length(&route, &unresolved),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+    }
+
+    /// An undecided 45-degree comparison must not authorize an arbitrary
+    /// direction. A genuine unequal span remains an arbitrary direction.
+    #[test]
+    fn unresolved_diagonal_is_not_a_visibility_direction() {
+        let mut grid = diagonal_grid(Real::from(2), Real::from(2) + unresolved_zero());
+        // Exclude axial candidates so ranking cannot independently reject a tie.
+        grid.active_planar_nodes = Some(BTreeSet::from([(0, 0), (1, 1)]));
+        let first = Node {
+            x: 0,
+            y: 0,
+            layer: 0,
+        };
+        assert!(visibility_neighbors(&grid, first, 3).is_none());
+        let last = Node {
+            x: 1,
+            y: 1,
+            layer: 0,
+        };
+        assert_eq!(direction_between(&grid, first, last), None);
+        grid.ys[1] = Real::from(3);
+        assert_eq!(
+            visibility_neighbors(&grid, first, 3),
+            Some(vec![(last, Direction::Arbitrary)])
+        );
+    }
+
+    /// Snap both ends of a far-away interval on the same fine lattice,
+    /// even when the origin is farther away than the state allowance.
+    #[test]
+    fn snap_far_edges_without_rounding_or_clipping() {
+        let value = (Real::from(201) / Real::from(2)).unwrap();
+        let base = Real::from(2);
+        let pitch = Real::from(3);
+        assert_eq!(
+            snap_down_to_pitch(&value, &base, &pitch, 4).unwrap(),
+            Real::from(98)
+        );
+        assert_eq!(
+            snap_up_to_pitch(&value, &base, &pitch, 4).unwrap(),
+            Real::from(101)
+        );
+    }
+
+    /// A unit abscissa lies inside a long horizontal edge in either
+    /// traversal. Its parameter can be too close to zero or one to
+    /// separate at fixed precision even with a strict interior hit.
+    #[test]
+    fn escape_neighborhood_keeps_near_endpoint_crossings() {
+        let origin = Point2::new(Real::zero(), Real::zero());
+        let scale = Real::from(2).powi_i64(10_000).unwrap();
+        let far = Point2::new((Real::pi() + Real::one()) * scale, Real::zero());
+        let radius = (Real::one() / Real::from(2)).unwrap();
+        for (start, end) in [(&origin, &far), (&far, &origin)] {
+            for (y, expected) in [
+                (Real::zero(), true),
+                (radius.clone(), true),
+                (Real::one(), false),
+            ] {
+                let center = Point2::new(Real::one(), y);
+                assert_eq!(
+                    segment_touches_manhattan_ball(&center, start, end, &radius),
+                    Some(expected)
+                );
+            }
+        }
+    }
+
+    /// Pair preparation must distinguish an unknown axis from a proved
+    /// oblique displacement before committing to a neckdown.
+    #[test]
+    fn pair_expansion_preserves_unresolved_axis() {
+        let pair = DifferentialPairId::new("dp").unwrap();
+        let expand = |x| {
+            expanded_pair_centers(
+                &pair,
+                &Point2::new(Real::zero(), Real::zero()),
+                &Point2::new(x, Real::from(2)),
+                &Real::from(4),
+                &Real::one(),
+            )
+        };
+        assert_eq!(
+            expand(unresolved_zero()),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+        assert_eq!(
+            expand(Real::one()),
+            Err(NegotiatedRouterError::UnsupportedDifferentialPair(pair))
+        );
+    }
+
+    /// Oversized pitch counts can saturate a queue key, but cannot
+    /// silently clip a geometric refinement coordinate.
+    #[test]
+    fn cost_saturation_does_not_move_refinement_boundaries() {
+        let grid = diagonal_grid(Real::from(2), Real::from(2));
+        let first = Node {
+            x: 0,
+            y: 0,
+            layer: 0,
+        };
+        let next = Node { x: 1, ..first };
+        let policy = NegotiatedRoutePolicy {
+            grid_pitch: Real::from(2).powi_i64(-64).unwrap(),
+            maximum_expansions_per_connection: 8,
+            ..NegotiatedRoutePolicy::default()
+        };
+        assert_eq!(grid.euclidean_units(first, next, &policy), Some(u64::MAX));
+        assert_eq!(
+            snap_up_to_pitch(&Real::one(), &Real::zero(), &policy.grid_pitch, 8),
+            Err(NegotiatedRouterError::GridTooLarge)
+        );
+    }
 }

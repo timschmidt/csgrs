@@ -85,6 +85,13 @@
 
 ### Changed
 
+- Negotiated routing counts distinct grid coordinates and can traverse
+  sparse edges longer than its expansion allowance. It preserves undecided
+  grid, refinement, direction and pair measurements. Escape rules retain
+  near-endpoint hits on long segments.
+- Traces and placement probes inside copper keepouts are blocked. Via
+  lands respect copper keepouts on both incident layers.
+
 - XML parsing under `interchange` uses quick-xml 0.42, and the `drc` feature's
   HyperDRC dependency uses quick-xml 0.42 and calamine 0.37. These versions
   address RUSTSEC-2026-0194 and RUSTSEC-2026-0195 (quadratic duplicate-attribute

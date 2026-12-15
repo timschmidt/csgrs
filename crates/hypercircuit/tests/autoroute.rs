@@ -3471,3 +3471,269 @@ fn phase_synthesis_stops_on_stitching_denial() {
     assert!(report.candidate_assemblies_available > 1);
     assert!(report.patterns.is_empty());
 }
+
+/// Routing only A needs eleven distinct coordinates per axis. The same
+/// features occur as terminals, placements and pad centers, and contour
+/// endpoints occur twice. Repetition must not consume mesh capacity.
+#[test]
+fn grid_capacity_counts_distinct_feature_coordinates() {
+    let (circuit, layout) = fixture(false);
+    let run = |limit| {
+        layout.negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                nets: vec![NetId::new("A").unwrap()],
+                grid_mode: NegotiatedGridMode::FeatureAligned {
+                    coarse_pitch_multiplier: 4,
+                    feature_halo_steps: 1,
+                },
+                maximum_expansions_per_connection: limit,
+                maximum_iterations: 1,
+                ..NegotiatedRoutePolicy::default()
+            },
+        )
+    };
+    let report = run(11).unwrap();
+    assert_eq!(report.status, NegotiatedRouteStatus::Complete);
+    assert_eq!(report.grid.x_coordinates, 11);
+    assert_eq!(report.grid.y_coordinates, 11);
+    assert_eq!(report.grid.injected_x_coordinates, 8);
+    assert_eq!(report.grid.injected_y_coordinates, 8);
+    assert_eq!(report.work.grid_nodes, 121);
+    assert!(report.work.expanded_states_total <= 11);
+    assert_eq!(run(10), Err(NegotiatedRouterError::GridTooLarge));
+}
+
+/// Two 48-pitch edges connect A across a sparse board. The geometric
+/// cost exceeds the state allowance even though the search fits.
+#[test]
+fn grid_cost_in_pitches_is_independent_of_expansion_count() {
+    let (circuit, mut layout) = fixture(false);
+    layout.outline.exterior = vec![p(0, 0), p(100, 0), p(100, 10), p(0, 10)]
+        .try_into()
+        .unwrap();
+    layout.placements[1].position = p(98, 5);
+    layout.placements[2].position = p(50, 2);
+    layout.placements[3].position = p(50, 8);
+    let policy = NegotiatedRoutePolicy {
+        nets: vec![NetId::new("A").unwrap()],
+        grid_mode: NegotiatedGridMode::FeatureAligned {
+            coarse_pitch_multiplier: 50,
+            feature_halo_steps: 0,
+        },
+        maximum_expansions_per_connection: 16,
+        maximum_iterations: 1,
+        ..NegotiatedRoutePolicy::default()
+    };
+    let report = layout
+        .negotiated_autoroute(&circuit, policy.clone())
+        .unwrap();
+    assert_eq!(
+        report.status,
+        NegotiatedRouteStatus::Complete,
+        "{:?}",
+        report.failures
+    );
+    assert_eq!(report.work.expanded_states_total, 3);
+    let replay = layout
+        .negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                maximum_expansions_per_connection: 128,
+                ..policy
+            },
+        )
+        .unwrap();
+    assert_eq!(report.solution, replay.solution);
+    let mut problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    problem
+        .terminals
+        .retain(|terminal| terminal.net.as_str() == "A");
+    let quality = report.solution.as_ref().unwrap().quality_report(&problem);
+    assert_eq!(quality.status, RoutingQualityStatus::Complete);
+    assert_eq!(quality.routed_length, Some(Real::from(96)));
+    assert!(
+        report
+            .apply_to(&layout)
+            .unwrap()
+            .validate(&circuit)
+            .is_valid()
+    );
+}
+
+/// The sine addition formula vanishes mathematically. A strict comparison
+/// that cannot prove that fact must leave the policy decision open.
+#[test]
+fn grid_initialization_distinguishes_unknown_order_from_invalid_policy() {
+    let (circuit, layout) = fixture(false);
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    assert!(
+        compare_reals(&zero, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+            .value()
+            .is_none()
+    );
+    for policy in [
+        NegotiatedRoutePolicy {
+            default_clearance: zero.clone(),
+            ..NegotiatedRoutePolicy::default()
+        },
+        NegotiatedRoutePolicy {
+            grid_pitch: Real::from(10) + zero.clone(),
+            ..NegotiatedRoutePolicy::default()
+        },
+        NegotiatedRoutePolicy {
+            default_trace_width: Real::one() + zero.clone(),
+            ..NegotiatedRoutePolicy::default()
+        },
+        NegotiatedRoutePolicy {
+            grid_mode: NegotiatedGridMode::LocallyRefined {
+                coarse_pitch_multiplier: 2,
+                regions: vec![NegotiatedGridRefinementRegion {
+                    min: Point2::new(zero, Real::zero()),
+                    max: p(4, 4),
+                }],
+            },
+            ..NegotiatedRoutePolicy::default()
+        },
+    ] {
+        assert_eq!(
+            layout.negotiated_autoroute(&circuit, policy),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+    }
+    assert_eq!(
+        layout.negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                default_clearance: -Real::one(),
+                ..NegotiatedRoutePolicy::default()
+            }
+        ),
+        Err(NegotiatedRouterError::InvalidPolicy)
+    );
+}
+
+/// An entire trace and its short access probes fit strictly inside the
+/// prohibited polygon without ever meeting its boundary.
+#[test]
+fn grid_rejects_copper_enclosed_by_a_keepout() {
+    let (circuit, mut layout) = fixture(false);
+    layout.keepouts.push(PcbKeepout {
+        id: KeepoutId::new("enclosing").unwrap(),
+        boundary: vec![p(0, 1), p(10, 1), p(10, 9), p(0, 9)],
+        scope: KeepoutScope::Copper(vec![TraceLayer(0)]),
+    });
+    let report = layout
+        .negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                maximum_iterations: 1,
+                nets: vec![NetId::new("A").unwrap()],
+                ..NegotiatedRoutePolicy::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(report.failures.as_slice(), [NegotiatedRouteFailure::NoPath { net, .. }] if net.as_str()=="A")
+    );
+    assert!(report.solution.is_none());
+    let probes = layout.placement_pin_access(
+        &circuit,
+        &hypercircuit::PlacementPinAccessPolicy {
+            probe_distance: Real::one(),
+            minimum_trace_width: Real::one(),
+            minimum_clearance: Real::zero(),
+        },
+    );
+    assert!(probes.issues.is_empty());
+    assert_eq!(probes.terminals.len(), 4);
+    for terminal in probes.terminals {
+        assert_eq!(terminal.probes.len(), 4);
+        assert!(
+            terminal
+                .probes
+                .iter()
+                .all(|probe| probe.status == hypercircuit::PlacementPinAccessStatus::Blocked)
+        );
+    }
+}
+
+/// A back-layer exclusion ending at x = 5/4 misses a unit trace from
+/// x = 2 but cuts into its diameter-two via land. The front barrier
+/// leaves no other column where the trace can change layers.
+#[test]
+fn grid_checks_via_lands_on_both_conductors() {
+    let (circuit, mut layout) = fixture(true);
+    layout.placements[0].position = p(2, 4);
+    layout.placements[1].position = p(8, 4);
+    layout.keepouts.push(PcbKeepout {
+        id: KeepoutId::new("front-wall").unwrap(),
+        boundary: vec![p(3, 0), p(7, 0), p(7, 10), p(3, 10)],
+        scope: KeepoutScope::Copper(vec![TraceLayer(0)]),
+    });
+    let policy = NegotiatedRoutePolicy {
+        maximum_iterations: 1,
+        nets: vec![NetId::new("A").unwrap()],
+        via_land_diameter: Real::from(2),
+        grid_pitch: Real::from(2),
+        ..NegotiatedRoutePolicy::default()
+    };
+    let clear = layout
+        .negotiated_autoroute(&circuit, policy.clone())
+        .unwrap();
+    assert_eq!(clear.status, NegotiatedRouteStatus::Complete);
+    let x = (Real::from(5) / Real::from(4)).unwrap();
+    layout.keepouts.push(PcbKeepout {
+        id: KeepoutId::new("back-strip").unwrap(),
+        boundary: vec![
+            p(0, 0),
+            Point2::new(x.clone(), Real::zero()),
+            Point2::new(x, Real::from(10)),
+            p(0, 10),
+        ],
+        scope: KeepoutScope::Copper(vec![TraceLayer(1)]),
+    });
+    let blocked = layout.negotiated_autoroute(&circuit, policy).unwrap();
+    assert!(matches!(
+        blocked.failures.as_slice(),
+        [NegotiatedRouteFailure::NoPath { .. }]
+    ));
+    assert!(blocked.solution.is_none());
+}
+
+/// Each eleven-coordinate axis fits a limit of 15, but 242 layered
+/// nodes exceed the 240 permitted. One additional state admits the mask.
+#[test]
+fn grid_limits_count_active_nodes_on_every_conductor() {
+    let (circuit, layout) = fixture(true);
+    let run = |cap| {
+        layout.negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                nets: vec![NetId::new("A").unwrap()],
+                grid_mode: NegotiatedGridMode::LocallyRefined {
+                    coarse_pitch_multiplier: 5,
+                    regions: vec![
+                        NegotiatedGridRefinementRegion {
+                            min: p(0, 0),
+                            max: p(10, 10)
+                        };
+                        5
+                    ],
+                },
+                maximum_expansions_per_connection: cap,
+                maximum_iterations: 1,
+                ..NegotiatedRoutePolicy::default()
+            },
+        )
+    };
+    assert_eq!(run(15), Err(NegotiatedRouterError::GridTooLarge));
+    let admitted = run(16).unwrap();
+    assert_eq!(admitted.status, NegotiatedRouteStatus::Complete);
+    assert_eq!(admitted.grid.active_planar_nodes, 121);
+    assert_eq!(admitted.work.grid_nodes, 242);
+}

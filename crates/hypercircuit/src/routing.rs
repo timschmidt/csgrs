@@ -807,12 +807,18 @@ fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
     Some(total)
 }
 
-/// Preserve the ordinary displacement calculation for both candidate and
-/// terminal distances. On exhausted sign refinement retry the two-component
-/// norm, which can recover the unsquared rational values.
+/// Measure the displacement from the second endpoint to the first
+/// for a route segment or a terminal-tree edge.
 fn euclidean_distance(first: &Point2, second: &Point2) -> Result<Real, hyperreal::Problem> {
     let dx = first.x.clone() - second.x.clone();
     let dy = first.y.clone() - second.y.clone();
+    displacement_length(dx, dy)
+}
+
+/// Measure a planar displacement for search, pair evidence and route quality.
+/// On exhausted sign refinement retry the two-component norm, which can
+/// recover the unsquared rational values. Preserve any remaining scalar error.
+pub(crate) fn displacement_length(dx: Real, dy: Real) -> Result<Real, hyperreal::Problem> {
     match (&dx * &dx + &dy * &dy).sqrt() {
         Err(hyperreal::Problem::Exhausted) => Real::hypot2(&dx, &dy),
         result => result,

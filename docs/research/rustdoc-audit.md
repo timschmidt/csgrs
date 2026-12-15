@@ -39182,15 +39182,115 @@ seven field checks and the repository budget passed. Of 3,254 tracked
 Rust sources, 287 still lack an exact ledger reference. Referenced files
 also require individual review before any coverage claim.
 
+## Hypercircuit negotiated meshes and physical access (2026-12-14)
+
+### Scope and witnesses
+
+Reviewed `crates/hypercircuit/src/autoroute.rs` from policy admission
+through grid construction, refinement, terminal matching, single and
+paired search, congestion, pin probes, obstacle predicates, evidence and
+Hyperpath emission. Checked the displacement calculation shared with
+`crates/hypercircuit/src/routing.rs` and the new public regressions in
+`crates/hypercircuit/tests/autoroute.rs`. The four existing grid tests
+passed on `88a6517b7`. This batch keeps the following P5, P6, P8, P19
+and P35 corrections.
+
+- Repeated placement, pad, terminal and contour coordinates consumed
+  temporary halo capacity. Eleven distinct coordinates on each axis
+  failed at a limit of eleven. Compact repeated coordinates before
+  rejecting the mesh and check the active layered count before retaining
+  a local mask beyond its allowance. The one-layer fixture now admits
+  121 nodes and rejects an axis cap of ten. Five overlapping refinement
+  boxes on two layers give 242 active nodes, refusing 240 and fitting 256.
+- The first heuristic on a 96-pitch trip returned an indeterminate
+  search failure with a 16-state allowance. After the incremental
+  count reaches its bound, certify the quotient ceiling. The two
+  48-pitch moves take three admitted states and agree with the
+  larger-allowance solution. Queue costs saturate. Direct snapping
+  checks cover a fractional distant edge and an index beyond u64.
+- An undecided sine identity was reported as invalid policy. Unknown
+  coordinate order also panicked in the failed-net envelope and a
+  refused pitch comparison silently dropped a refinement proposal.
+  Preserve the undecided result through dimension and spacing checks,
+  axis generation, envelope construction, snapping and pair expansion.
+  Retain invalid policy for a negative clearance.
+- A tiny diagonal panicked during pair length measurement. Reuse the
+  planar length recovery from the route-quality pass for moves,
+  estimates and pair lengths. The rational legs recover 2⁻¹⁵⁰⁰√2.
+  A leg involving π still leaves the measurement undecided. A separate
+  two-node case previously assigned an arbitrary direction to an
+  unresolved diagonal. Retain uncertainty when that edge is needed.
+- A trace wholly inside a prohibited polygon escaped an edge-only test.
+  Check the filled keepout for trace sweeps and placement probes. All
+  sixteen enclosed probes are blocked. A back-layer strip ending at
+  x = 5/4 also missed a diameter-two via centered at x = 2. Check
+  the land against copper restrictions on each incident conductor.
+- The segment from zero to (π + 1)·2¹⁰⁰⁰⁰ along X missed an escape
+  neighborhood centered at one. The internal crossing parameter was
+  too close to an endpoint to certify its range. If such a crossing
+  remains unresolved and no other hit suffices, test the closed diamond
+  with the existing region predicate. The fixture checks both traversals,
+  interior contact, exact tangency and a miss.
+
+The mesh and expansion limits do not bound total queue memory, temporary
+feature inventories or nested geometry work. Visibility truncates by
+distance before obstacle checks. Pair translation and equal via counts
+do not certify arbitrary pair clearance. The inter-route clearance pass
+compares planar edges on the same conductor and skips retained partners.
+A completed proposal still needs independent board-level validation.
+
+### Verification and cost
+
+Private HTML and JSON with warnings denied in layout and in drc,
+interchange and lceda together have 471/471 named items in autoroute,
+111/111 in routing and 10/10 in the autoroute harness, excluding derived
+trait members. Checked rendered grid, error, escape and norm documentation
+in both builds. Expanded test bodies have prose on 51/51 and 54/54
+integration cases and 8/8 grid unit tests. The library-wide expansion
+has 24/26 and 43/66. Those remaining tests are outside the router.
+
+Layout passed 26 library, 51 autoroute, 19 layout, two layout module,
+nine placement and one routing corpus case. With drc, interchange and
+lceda, 66 library, 54 autoroute, two curved routing and ten placement
+cases passed. Verbose Cargo logs included third-party dependency warnings.
+
+Using rustc 1.100.0 on x86_64 Linux with the same layout test dependencies,
+incremental and debuginfo off, summed dev rlib object text grew from
+10,345,508 to 10,362,923 bytes. The archive grew from 56,686,586 to
+56,750,828 bytes. These local sizes include the added decisions and
+diagnostics. They do not establish release binary size or a speedup.
+
+The dev routing benchmark reproduced the preceding batch’s three exact
+lengths (504, 40 and 3√197) and expansion counts (516, 597 and 36)
+on the bus, crossings and fanout cases. The scope and field suites passed
+14 and seven tests. The repository budget passed. The inventory still
+finds 287 Rust sources without an exact ledger reference out of 3,254.
+
+Workspace formatting, private Cargo docs and focused Clippy passed.
+Rustdoc and Clippy denied warnings.
+Clippy covered the Hypercircuit library, autoroute, curved routing,
+placement and the routing bench under drc, interchange and lceda.
+Checked the entries in `crates/hypercircuit/CHANGELOG.md` and
+`docs/MIGRATIONS.md` against the fixtures and refreshed the migration
+digest in `docs/research/rustdoc-integration-status.json` after checking
+the previous digest against the base. Full CI remains waived for this
+session.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
 tests, including the line and Bézier schedules. Check repeated order
 comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
-operations. Continue the Hypercircuit autoroute implementation review
-with grid construction, neighbor selection, obstacles and path emission.
-Trace line-length refusals through the TSCircuit projection boundary.
+operations.
+
+Review the 23 remaining Hypercircuit library test bodies under drc,
+interchange and lceda in materialization, DRC, intelligent exchange,
+fabrication, KiCad import and test intent. Trace line-length refusals
+through the TSCircuit projection boundary. Check empty copper layer
+lists against the DRC interpretation, pair and via clearance between
+provisional paths, the refusal of unresolved placement probe dimensions
+and ordering failures in the routing sort callbacks.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
