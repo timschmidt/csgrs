@@ -502,7 +502,9 @@ fn run_fast_hyperdrc(slug: &str) {
         board.fast_drc_handoff_omissions,
         "{slug} HyperDRC handoff omissions"
     );
-    let readiness = handoff.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = handoff
+        .run_readiness(&DrcReadinessPolicy::default())
+        .unwrap();
     let finding_count = readiness.violations.len();
     let mut finding_counts = BTreeMap::<String, usize>::new();
     let violations = readiness

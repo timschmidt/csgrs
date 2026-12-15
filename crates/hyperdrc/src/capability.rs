@@ -4,7 +4,12 @@
 //! deliberately conservative examples that make native HyperCircuit release
 //! calls useful without requiring a rule-deck file.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::{self, Display};
+
+use hyperlimit::{Escalation, PredicateOutcome, RefinementNeed};
+use hypersolve::work_budget::{self, BudgetExceeded};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -88,7 +93,145 @@ pub struct PanelAssemblyCapability {
     pub minimum_stencil_area_ratio: Option<Scalar>,
 }
 
-/// One immutable process capability and its enforcing check map.
+/// First profile admission failure. Field names identify the original
+/// profile entries, including the two operands of a range comparison.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CapabilityProfileError {
+    /// The schema name or revision is unsupported.
+    UnsupportedSchema,
+    /// An identity, provenance or disclaimer field is empty after trimming.
+    Blank(
+        /// Missing top-level field name.
+        &'static str,
+    ),
+    /// A field path is blank or lacks a nonempty list of nonblank check IDs.
+    Enforcement(
+        /// Offending or absent profile path.
+        String,
+    ),
+    /// A strictly positive dimension, count or ratio was zero or negative.
+    NonPositive(
+        /// Profile field whose value failed the comparison.
+        &'static str,
+    ),
+    /// A nonnegative loss or cost threshold was negative.
+    Negative(
+        /// Profile field whose value failed the comparison.
+        &'static str,
+    ),
+    /// Two declared bounds contradict each other.
+    Reversed {
+        /// Bound that must be less than or equal to the upper bound.
+        lower: &'static str,
+        /// Bound exceeded by the lower bound.
+        upper: &'static str,
+    },
+    /// STRICT could not establish an ordering. This leaves validity open.
+    Undecided {
+        /// Field being compared.
+        field: &'static str,
+        /// Other bound, or `"0"` for a sign check.
+        against: &'static str,
+        /// Additional proof or refinement requested by Hyperlimit.
+        needed: RefinementNeed,
+        /// Stage where the comparison stopped.
+        stage: Escalation,
+    },
+    /// The enclosing solver scope denied work or observed cancellation.
+    WorkDenied(
+        /// First denied request in that scope.
+        BudgetExceeded,
+    ),
+}
+
+impl Display for CapabilityProfileError {
+    /// Distinguish invalid inputs from missing proof or solver resources.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedSchema => f.write_str("unsupported capability profile schema"),
+            Self::Blank(field) => write!(f, "capability profile {field} must be nonempty"),
+            Self::Enforcement(path) => {
+                write!(f, "missing or malformed enforcing checks for {path:?}")
+            }
+            Self::NonPositive(field) => write!(f, "{field} must be positive"),
+            Self::Negative(field) => write!(f, "{field} must be nonnegative"),
+            Self::Reversed { lower, upper } => write!(f, "{lower} exceeds {upper}"),
+            Self::Undecided {
+                field,
+                against,
+                needed,
+                stage,
+            } => write!(
+                f,
+                "ordering {field} against {against} needs {needed:?} at {stage:?}"
+            ),
+            Self::WorkDenied(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CapabilityProfileError {
+    /// Expose the original solver receipt without parsing the diagnostic.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Refuse publication in an exhausted or cancelled enclosing work scope.
+fn check_work() -> Result<(), CapabilityProfileError> {
+    match work_budget::exhaustion() {
+        Some(error) => Err(CapabilityProfileError::WorkDenied(error)),
+        None => Ok(()),
+    }
+}
+
+/// Compare two named limits without flattening an unresolved STRICT receipt.
+fn compare_limits(
+    field: &'static str,
+    value: &Scalar,
+    against: &'static str,
+    bound: &Scalar,
+) -> Result<Ordering, CapabilityProfileError> {
+    check_work()?;
+    let decision = hyperlimit::compare_reals(value, bound, crate::PREDICATE_POLICY);
+    check_work()?;
+    match decision {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(CapabilityProfileError::Undecided {
+            field,
+            against,
+            needed,
+            stage,
+        }),
+    }
+}
+
+/// Require positive dimensions and compare consecutive supplied limits,
+/// including across omitted preferred bounds. Equal bounds are admissible.
+fn ordered_limits(
+    limits: &[(&'static str, &Option<Scalar>)],
+) -> Result<(), CapabilityProfileError> {
+    let mut previous = None;
+    for &(name, value) in limits {
+        let Some(value) = value else { continue };
+        if !compare_limits(name, value, "0", &Scalar::zero())?.is_gt() {
+            return Err(CapabilityProfileError::NonPositive(name));
+        }
+        if let Some((lower, bound)) = previous
+            && compare_limits(lower, bound, name, value)?.is_gt()
+        {
+            return Err(CapabilityProfileError::Reversed { lower, upper: name });
+        }
+        previous = Some((name, value));
+    }
+    Ok(())
+}
+
+/// One process capability and its declared enforcing checks. Mutating any
+/// public field requires renewed validation before relying on the profile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityProfile {
@@ -120,8 +263,18 @@ pub struct CapabilityProfile {
     pub enforcement: BTreeMap<String, Vec<String>>,
 }
 
+/// Pair each optional limit with its exact dotted field path. Use the same
+/// identifier tokens for access and diagnostics so the paths cannot drift.
+macro_rules! profile_limits {
+    ($profile:ident, $($group:ident.$field:ident),+ $(,)?) => {
+        [$( (concat!(stringify!($group), ".", stringify!($field)), &$profile.$group.$field) ),+]
+    };
+}
+
 impl CapabilityProfile {
-    /// Returns deterministic JSON bytes after canonical collection ordering.
+    /// Serialize a copy with sorted, deduplicated surface finishes and
+    /// check names per path. Via process order and scalar definitions
+    /// remain significant. Serialization does not validate the profile.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         let mut canonical = self.clone();
         canonical.surface_finishes.sort();
@@ -133,113 +286,147 @@ impl CapabilityProfile {
         serde_json::to_vec(&canonical)
     }
 
-    /// Returns the lowercase SHA-256 digest of canonical profile bytes.
+    /// Hash [canonical bytes](Self::canonical_bytes) as `sha256:` followed by
+    /// lowercase hexadecimal. Call [validate](Self::validate) independently
+    /// before using the profile. A digest establishes content identity only.
     pub fn digest(&self) -> Result<String, serde_json::Error> {
         let bytes = self.canonical_bytes()?;
         Ok(format!("sha256:{:x}", Sha256::digest(bytes)))
     }
 
-    /// Checks identity, disclaimer, positivity, and enforcement coverage.
-    pub fn validate(&self) -> Result<(), String> {
+    /// Admit this profile for native readiness under STRICT.
+    ///
+    /// Require the current schema, nonblank identity and notice, positive
+    /// drill, imaging and assembly limits, and nonempty enforcement lists
+    /// for those limits. Check names may belong to external registries.
+    /// This does not certify that the selected runner implements each name.
+    ///
+    /// Supplied physical stackup bounds must be positive and ordered,
+    /// including preferred ranges. Cost thresholds and maximum loss may
+    /// be zero. Glass transition temperatures in Celsius may be signed.
+    /// This checks declared overrides before any board-specific defaults.
+    ///
+    /// An unresolved comparison retains its refinement request. Shared
+    /// work denial and cancellation are reported separately. There is no
+    /// independent time, memory or expression-size budget here.
+    pub fn validate(&self) -> Result<(), CapabilityProfileError> {
+        check_work()?;
         if self.schema != CAPABILITY_PROFILE_SCHEMA
             || self.schema_version != CAPABILITY_PROFILE_VERSION
         {
-            return Err("unsupported capability profile schema".into());
+            return Err(CapabilityProfileError::UnsupportedSchema);
         }
-        if self.id.trim().is_empty()
-            || self.revision.trim().is_empty()
-            || self.source.trim().is_empty()
-            || self.notice.trim().is_empty()
-        {
-            return Err("capability profile identity and notice must be nonempty".into());
+        for (name, value) in [
+            ("id", &self.id),
+            ("revision", &self.revision),
+            ("source", &self.source),
+            ("notice", &self.notice),
+        ] {
+            if value.trim().is_empty() {
+                return Err(CapabilityProfileError::Blank(name));
+            }
         }
-        for (name, value) in self.scalar_limits() {
-            if crate::scalar::le(value, &Scalar::zero()) {
-                return Err(format!("{name} must be positive"));
+        for (name, value) in profile_limits!(
+            self,
+            drilling.minimum_mechanical_drill,
+            drilling.minimum_laser_drill,
+            drilling.minimum_routed_slot,
+            drilling.minimum_annular_ring,
+            drilling.maximum_mechanical_aspect_ratio,
+            drilling.maximum_laser_aspect_ratio,
+            imaging.minimum_trace_width,
+            imaging.minimum_spacing,
+            imaging.minimum_copper_to_edge,
+            imaging.minimum_mask_dam,
+            imaging.minimum_legend_width,
+            imaging.registration_tolerance,
+            panel_assembly.minimum_rail_width,
+            panel_assembly.minimum_web_width,
+            panel_assembly.minimum_tooling_hole,
+            panel_assembly.minimum_fiducial_diameter,
+            panel_assembly.maximum_component_height,
+            panel_assembly.minimum_stencil_area_ratio,
+        ) {
+            let Some(value) = value else { continue };
+            if !compare_limits(name, value, "0", &Scalar::zero())?.is_gt() {
+                return Err(CapabilityProfileError::NonPositive(name));
             }
             if !self.enforcement.contains_key(name) {
-                return Err(format!("{name} has no enforcing check"));
+                return Err(CapabilityProfileError::Enforcement(name.into()));
             }
         }
-        Ok(())
+        for (path, checks) in &self.enforcement {
+            if path.trim().is_empty()
+                || checks.is_empty()
+                || checks.iter().any(|id| id.trim().is_empty())
+            {
+                return Err(CapabilityProfileError::Enforcement(path.clone()));
+            }
+        }
+        self.validate_stackup()?;
+        check_work()
     }
 
-    fn scalar_limits(&self) -> Vec<(&'static str, &Scalar)> {
-        let mut limits = Vec::new();
-        macro_rules! limit {
-            ($path:literal, $value:expr) => {
-                if let Some(value) = $value.as_ref() {
-                    limits.push(($path, value));
-                }
-            };
+    /// Validate the profile's optional stackup overrides in physical order.
+    /// Cost triggers are independent of preferred and hard service bounds.
+    fn validate_stackup(&self) -> Result<(), CapabilityProfileError> {
+        let stack = &self.stackup;
+        ordered_limits(&profile_limits!(
+            self,
+            stackup.min_finished_thickness,
+            stackup.preferred_min_finished_thickness,
+            stackup.preferred_max_finished_thickness,
+            stackup.max_finished_thickness,
+        ))?;
+        ordered_limits(&profile_limits!(
+            self,
+            stackup.min_copper_weight_oz,
+            stackup.preferred_min_copper_weight_oz,
+            stackup.preferred_max_copper_weight_oz,
+            stackup.max_copper_weight_oz,
+        ))?;
+        ordered_limits(&profile_limits!(
+            self,
+            stackup.min_dielectric_thickness,
+            stackup.preferred_min_dielectric_thickness,
+        ))?;
+        ordered_limits(&profile_limits!(
+            self,
+            stackup.min_dielectric_constant,
+            stackup.max_dielectric_constant,
+        ))?;
+        for (name, limit) in profile_limits!(
+            self,
+            stackup.max_loss_tangent,
+            stackup.cost_escalation_copper_weight_oz,
+            stackup.cost_escalation_min_dielectric_thickness,
+        ) {
+            if let Some(value) = limit
+                && compare_limits(name, value, "0", &Scalar::zero())?.is_lt()
+            {
+                return Err(CapabilityProfileError::Negative(name));
+            }
         }
-        limit!(
-            "drilling.minimum_mechanical_drill",
-            self.drilling.minimum_mechanical_drill
-        );
-        limit!(
-            "drilling.minimum_laser_drill",
-            self.drilling.minimum_laser_drill
-        );
-        limit!(
-            "drilling.minimum_routed_slot",
-            self.drilling.minimum_routed_slot
-        );
-        limit!(
-            "drilling.minimum_annular_ring",
-            self.drilling.minimum_annular_ring
-        );
-        limit!(
-            "drilling.maximum_mechanical_aspect_ratio",
-            self.drilling.maximum_mechanical_aspect_ratio
-        );
-        limit!(
-            "drilling.maximum_laser_aspect_ratio",
-            self.drilling.maximum_laser_aspect_ratio
-        );
-        limit!(
-            "imaging.minimum_trace_width",
-            self.imaging.minimum_trace_width
-        );
-        limit!("imaging.minimum_spacing", self.imaging.minimum_spacing);
-        limit!(
-            "imaging.minimum_copper_to_edge",
-            self.imaging.minimum_copper_to_edge
-        );
-        limit!("imaging.minimum_mask_dam", self.imaging.minimum_mask_dam);
-        limit!(
-            "imaging.minimum_legend_width",
-            self.imaging.minimum_legend_width
-        );
-        limit!(
-            "imaging.registration_tolerance",
-            self.imaging.registration_tolerance
-        );
-        limit!(
-            "panel_assembly.minimum_rail_width",
-            self.panel_assembly.minimum_rail_width
-        );
-        limit!(
-            "panel_assembly.minimum_web_width",
-            self.panel_assembly.minimum_web_width
-        );
-        limit!(
-            "panel_assembly.minimum_tooling_hole",
-            self.panel_assembly.minimum_tooling_hole
-        );
-        limit!(
-            "panel_assembly.minimum_fiducial_diameter",
-            self.panel_assembly.minimum_fiducial_diameter
-        );
-        limit!(
-            "panel_assembly.maximum_component_height",
-            self.panel_assembly.maximum_component_height
-        );
-        limit!(
-            "panel_assembly.minimum_stencil_area_ratio",
-            self.panel_assembly.minimum_stencil_area_ratio
-        );
-        limits
+        if stack.max_copper_layers == Some(0) {
+            return Err(CapabilityProfileError::NonPositive(
+                "stackup.max_copper_layers",
+            ));
+        }
+        if stack.preferred_max_copper_layers == Some(0) {
+            return Err(CapabilityProfileError::NonPositive(
+                "stackup.preferred_max_copper_layers",
+            ));
+        }
+        if let (Some(preferred), Some(max)) =
+            (stack.preferred_max_copper_layers, stack.max_copper_layers)
+            && preferred > max
+        {
+            return Err(CapabilityProfileError::Reversed {
+                lower: "stackup.preferred_max_copper_layers",
+                upper: "stackup.max_copper_layers",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -282,6 +469,9 @@ pub fn hdi_profile() -> CapabilityProfile {
     )
 }
 
+/// Construct a built-in example with the supplied trace, spacing, drill,
+/// annular ring and layer limits. All three examples share the remaining
+/// fields and identify themselves as illustrative.
 fn example_profile(
     id: &str,
     revision: &str,
@@ -414,9 +604,11 @@ fn example_profile(
 }
 
 #[cfg(test)]
+/// Check built-in content identity, invalid overrides and proof failures.
 mod tests {
     use super::*;
 
+    /// Each example identifies its limitations and admits its declared bounds.
     #[test]
     fn builtins_are_valid_digestible_and_visibly_not_warranties() {
         for profile in [
@@ -431,6 +623,7 @@ mod tests {
         }
     }
 
+    /// A change to an exact length must change the recorded policy identity.
     #[test]
     fn profile_mutation_changes_digest() {
         let base = opinionated_prototype_profile();
@@ -438,5 +631,155 @@ mod tests {
         changed.imaging.minimum_spacing = Some(scalar("0.16"));
 
         assert_ne!(base.digest().unwrap(), changed.digest().unwrap());
+    }
+    /// The logarithm addition identity gives zero. A failed proof of its
+    /// sign cannot admit a positive mask dam.
+    #[test]
+    fn unresolved_limit_requires_a_positive_certificate() {
+        let mut profile = opinionated_prototype_profile();
+        let left = (Scalar::e() * Scalar::pi()).ln().unwrap();
+        let right = Scalar::e().ln().unwrap() + Scalar::pi().ln().unwrap();
+        let value = right - left;
+        assert!(matches!(
+            hyperlimit::compare_reals(&value, &Scalar::zero(), crate::PREDICATE_POLICY),
+            hyperlimit::PredicateOutcome::Unknown { .. }
+        ));
+        profile.imaging.minimum_mask_dam = Some(value);
+        assert!(matches!(
+            profile.validate(),
+            Err(CapabilityProfileError::Undecided {
+                field: "imaging.minimum_mask_dam",
+                against: "0",
+                needed: RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided,
+            })
+        ));
+    }
+
+    /// Retain a real check name beside the blank one to catch partial acceptance.
+    #[test]
+    fn enforcement_requires_nonblank_fields_and_checks() {
+        let mut profile = opinionated_prototype_profile();
+        for (field, ids) in [
+            ("imaging.minimum_mask_dam", vec![]),
+            (
+                "imaging.minimum_mask_dam",
+                vec!["solder-mask-sliver".into(), " ".into()],
+            ),
+            (" ", vec!["stackup-readiness".into()]),
+        ] {
+            profile.enforcement.insert(field.into(), ids);
+            assert!(profile.validate().is_err(), "{field}");
+            profile = opinionated_prototype_profile();
+        }
+        profile.enforcement.clear();
+        assert!(profile.validate().is_err());
+    }
+
+    /// Incomplete ranges still require ordered endpoints and physical dimensions.
+    #[test]
+    fn stackup_limits_are_checked_before_board_comparison() {
+        for fault in ["reversed", "negative", "zero_layers", "loss", "preferred"] {
+            let mut profile = opinionated_prototype_profile();
+            match fault {
+                "reversed" => profile.stackup.min_finished_thickness = Some(Scalar::from(5)),
+                "negative" => profile.stackup.min_dielectric_thickness = Some(-Scalar::one()),
+                "zero_layers" => profile.stackup.max_copper_layers = Some(0),
+                "loss" => profile.stackup.max_loss_tangent = Some(-Scalar::one()),
+                _ => profile.stackup.preferred_max_copper_weight_oz = Some(Scalar::from(4)),
+            }
+            assert!(profile.validate().is_err(), "{fault}");
+        }
+    }
+
+    /// A prior denial belongs to its shared solver scope. Fresh work can retry.
+    #[test]
+    fn profile_admission_observes_solver_denial_and_recovers() {
+        use hypersolve::work_budget::{self, WorkBudget, WorkKind};
+        let profile = opinionated_prototype_profile();
+        let outcome = work_budget::with_budget(WorkBudget::ZERO, || {
+            let denial = work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                profile.validate(),
+                Err(CapabilityProfileError::WorkDenied(denial))
+            );
+        });
+        assert!(outcome.result.is_err());
+        profile.validate().unwrap();
+    }
+
+    /// Degenerate bounds, zero loss and signed temperatures are valid.
+    /// Removing preferred bounds must still compare both hard endpoints.
+    #[test]
+    fn sparse_and_equal_stackup_ranges() {
+        let mut profile = opinionated_prototype_profile();
+        profile.stackup = FabricationCapabilityConfig {
+            min_finished_thickness: Some(Scalar::one()),
+            max_finished_thickness: Some(Scalar::one()),
+            min_tg_c: Some(-Scalar::one()),
+            max_loss_tangent: Some(Scalar::zero()),
+            ..Default::default()
+        };
+        profile.validate().unwrap();
+        profile.stackup.min_finished_thickness = Some(Scalar::from(2));
+        assert_eq!(
+            profile.validate(),
+            Err(CapabilityProfileError::Reversed {
+                lower: "stackup.min_finished_thickness",
+                upper: "stackup.max_finished_thickness",
+            })
+        );
+        profile.stackup.min_finished_thickness = Some((Scalar::e() * Scalar::pi()).ln().unwrap());
+        profile.stackup.max_finished_thickness =
+            Some(Scalar::e().ln().unwrap() + Scalar::pi().ln().unwrap());
+        assert!(matches!(
+            profile.validate(),
+            Err(CapabilityProfileError::Undecided {
+                field: "stackup.min_finished_thickness",
+                against: "stackup.max_finished_thickness",
+                ..
+            })
+        ));
+    }
+
+    /// Cancellation applies even without an attempted promotion or refinement.
+    #[test]
+    fn cancelled_profile_can_be_rechecked() {
+        use hypersolve::work_budget::{self, CancellationToken, WorkBudget, WorkKind};
+        let token = CancellationToken::new();
+        let profile = mainstream_profile();
+        token.cancel();
+        let outcome = work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert!(
+                matches!(profile.validate(), Err(CapabilityProfileError::WorkDenied(error))
+                if error.kind() == WorkKind::Cancellation)
+            );
+        });
+        assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+        profile.validate().unwrap();
+    }
+
+    /// Finishes and per-field check names have set semantics. A digest
+    /// identifies even a malformed profile and cannot replace validation.
+    #[test]
+    fn digest_is_independent_of_validation() {
+        let mut profile = hdi_profile();
+        let original = profile.digest().unwrap();
+        profile.surface_finishes.reverse();
+        profile.surface_finishes.push("osp".into());
+        let checks = profile
+            .enforcement
+            .get_mut("imaging.minimum_mask_dam")
+            .unwrap();
+        checks.push(checks[0].clone());
+        assert_eq!(profile.digest().unwrap(), original);
+        profile.imaging.minimum_mask_dam = Some(Scalar::zero());
+        assert_ne!(profile.digest().unwrap(), original);
+        assert_eq!(
+            profile.validate(),
+            Err(CapabilityProfileError::NonPositive(
+                "imaging.minimum_mask_dam"
+            ))
+        );
     }
 }

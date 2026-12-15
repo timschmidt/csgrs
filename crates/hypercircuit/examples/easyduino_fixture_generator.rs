@@ -76,7 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let handoff = HyperDrcHandoff::from_materialization(&layout, &materialization);
         println!("  HyperDRC handoff: {:?}", started.elapsed());
         let started = Instant::now();
-        let drc = handoff.run_readiness(&DrcReadinessPolicy::default());
+        let drc = handoff.run_readiness(&DrcReadinessPolicy::default())?;
         println!("  HyperDRC readiness: {:?}", started.elapsed());
         std::fs::write(
             output.join(format!("{slug}.hypercircuit.json")),

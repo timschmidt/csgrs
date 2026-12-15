@@ -13,7 +13,7 @@ from check_rustdoc_items import item_coverage
 
 
 def check(inventory, root):
-    """Check electrical, layout, routing, preview, editor and replay declarations and exports."""
+    """Check electrical, layout, routing, preview, editor, release and replay declarations and exports."""
     report = json.loads(inventory.read_text())
     items = report["index"]
     crate = items[str(report["root"])]
@@ -91,14 +91,28 @@ def check(inventory, root):
         })
     if "drc" in modules:
         files.add(str(source.with_name("drc.rs")))
+        files.add(str(source.with_name("workflow.rs")))
         required.update({
+            "ReleaseBlocker", "ReleaseError", "ReleaseOptions", "ReleaseReport",
             "DrcCopperLayerImage", "DrcDielectricMaterialEvidence", "DrcHandoffOmission",
-            "DrcProcessLayer", "DrcReadinessPolicy", "HyperDrcHandoff", "HyperDrcReadinessReport",
+            "DrcProcessLayer", "DrcReadinessError", "DrcReadinessPolicy", "HyperDrcHandoff", "HyperDrcReadinessReport",
             "ImpedanceTargetPolicy", "PCB_LOSS_TANGENT_PROPERTY", "PCB_RELATIVE_PERMITTIVITY_PROPERTY",
             "PcbDielectricProperty", "PcbMaterialPropertyIssue", "PcbMaterialPropertyLibrary",
             "FabricationCamRoundTripIssue", "FabricationCamRoundTripReport",
             "FabricationExcellonRoundTripEvidence", "FabricationGerberRoundTripEvidence",
             "FabricationIpc356RoundTripEvidence",
+        })
+    if "manufacturing_release" in modules:
+        files.add(str(source.with_name("manufacturing_release.rs")))
+        required.update({
+            "Ed25519ReleaseSigner", "Ed25519ReleaseVerifier", "MANUFACTURING_RELEASE_JSON_SCHEMA_PATH",
+            "MANUFACTURING_RELEASE_MANIFEST_PATH", "MANUFACTURING_RELEASE_SCHEMA",
+            "MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH", "MANUFACTURING_RELEASE_VERSION",
+            "ManufacturingReleaseBundle", "ManufacturingReleaseCore", "ManufacturingReleaseDifference",
+            "ManufacturingReleaseError", "ManufacturingReleaseManifest", "ManufacturingReleaseOptions",
+            "ManufacturingRequirement", "ManufacturingRequirementKind", "OptionalEvidenceStatus",
+            "ReleaseArchiveLimits", "ReleaseSignatureVerifier", "ReleaseSigner", "SignatureEnvelope",
+            "manufacturing_release_json_schema",
         })
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (

@@ -229,9 +229,9 @@ pub use coupling::{
 #[cfg(feature = "drc")]
 pub use drc::{
     DrcCopperLayerImage, DrcDielectricMaterialEvidence, DrcHandoffOmission, DrcProcessLayer,
-    DrcReadinessPolicy, HyperDrcHandoff, HyperDrcReadinessReport, ImpedanceTargetPolicy,
-    PCB_LOSS_TANGENT_PROPERTY, PCB_RELATIVE_PERMITTIVITY_PROPERTY, PcbDielectricProperty,
-    PcbMaterialPropertyIssue, PcbMaterialPropertyLibrary,
+    DrcReadinessError, DrcReadinessPolicy, HyperDrcHandoff, HyperDrcReadinessReport,
+    ImpedanceTargetPolicy, PCB_LOSS_TANGENT_PROPERTY, PCB_RELATIVE_PERMITTIVITY_PROPERTY,
+    PcbDielectricProperty, PcbMaterialPropertyIssue, PcbMaterialPropertyLibrary,
 };
 /// Replay revision-checked changes to circuit and layout state using the recorded history
 /// schema.

@@ -1304,6 +1304,99 @@ mod readiness {
     use hypercircuit::{DrcReadinessPolicy, HyperDrcHandoff};
     use hyperdrc::{Check, CheckExecutionStatus};
 
+    /// Profile identity, process limits and enforcement apply even when
+    /// no selected check would otherwise emit a finding on this board.
+    #[test]
+    fn invalid_profile_cannot_produce_a_clean_run() {
+        use hypercircuit::DrcReadinessError;
+        use hyperdrc::CapabilityProfileError;
+        let (_, layout, report) = via_board();
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        for fault in [
+            "id",
+            "revision",
+            "source",
+            "notice",
+            "schema",
+            "version",
+            "dam",
+            "enforcement",
+            "empty",
+            "blank",
+            "unresolved",
+        ] {
+            let mut policy = DrcReadinessPolicy::default();
+            let profile = &mut policy.capability_profile;
+            match fault {
+                "id" => profile.id.clear(),
+                "revision" => profile.revision.clear(),
+                "source" => profile.source.clear(),
+                "notice" => profile.notice = " ".into(),
+                "schema" => profile.schema.clear(),
+                "version" => profile.schema_version = 0,
+                "dam" => profile.imaging.minimum_mask_dam = Some(Real::zero()),
+                "enforcement" => profile.enforcement.clear(),
+                "empty" => profile
+                    .enforcement
+                    .get_mut("imaging.minimum_mask_dam")
+                    .unwrap()
+                    .clear(),
+                "blank" => profile
+                    .enforcement
+                    .get_mut("imaging.minimum_mask_dam")
+                    .unwrap()
+                    .push(" ".into()),
+                _ => {
+                    let left = (Real::e() * Real::pi()).ln().unwrap();
+                    let right = Real::e().ln().unwrap() + Real::pi().ln().unwrap();
+                    profile.imaging.minimum_mask_dam = Some(right - left);
+                }
+            }
+            let cause = profile.validate().unwrap_err();
+            match fault {
+                "id" | "revision" | "source" | "notice" => {
+                    assert_eq!(cause, CapabilityProfileError::Blank(fault))
+                }
+                "schema" | "version" => {
+                    assert_eq!(cause, CapabilityProfileError::UnsupportedSchema)
+                }
+                "dam" => assert_eq!(
+                    cause,
+                    CapabilityProfileError::NonPositive("imaging.minimum_mask_dam")
+                ),
+                "unresolved" => assert!(matches!(
+                    cause,
+                    CapabilityProfileError::Undecided {
+                        field: "imaging.minimum_mask_dam",
+                        ..
+                    }
+                )),
+                _ => assert!(matches!(cause, CapabilityProfileError::Enforcement(_))),
+            }
+            let expected = DrcReadinessError::Profile(cause);
+            assert_eq!(
+                handoff
+                    .run_readiness_selected(&policy, [Check::SolderMaskOpeningSpacing])
+                    .unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                handoff.run_readiness_selected(&policy, []).unwrap_err(),
+                expected
+            );
+            assert_eq!(handoff.run_readiness(&policy).unwrap_err(), expected);
+        }
+        assert!(
+            handoff
+                .run_readiness_selected(
+                    &DrcReadinessPolicy::default(),
+                    [Check::SolderMaskOpeningSpacing]
+                )
+                .unwrap()
+                .is_release_clean()
+        );
+    }
+
     /// A requested opening check needs a unique, complete union even without a finding.
     #[test]
     fn missing_mask_cannot_pass() {
@@ -1312,6 +1405,7 @@ mod readiness {
         let run = |report: &hypercircuit::PcbMaterializationReport| {
             HyperDrcHandoff::from_materialization(&layout, report)
                 .run_readiness_selected(&policy, [Check::MinimumMaskOpening])
+                .unwrap()
         };
         assert_eq!(valid.process_features.len(), 1);
         assert!(run(&valid).is_release_clean());
@@ -1382,7 +1476,8 @@ mod readiness {
             ..Default::default()
         };
         let outcome = HyperDrcHandoff::from_materialization(&layout, &report)
-            .run_readiness_selected(&policy, [Check::MinimumMaskOpening]);
+            .run_readiness_selected(&policy, [Check::MinimumMaskOpening])
+            .unwrap();
         assert_eq!(outcome.violations.len(), 1);
         assert_eq!(outcome.violations[0].layers, ["B.Mask"]);
         assert_eq!(outcome.coverage.checks[0].finding_count, 1);
@@ -1414,7 +1509,8 @@ mod readiness {
                 .run_readiness_selected(
                     &DrcReadinessPolicy::default(),
                     [Check::MinimumMaskOpening, Check::SolderMaskExpansion],
-                );
+                )
+                .unwrap();
             assert_eq!(
                 result.coverage.checks[0].status,
                 CheckExecutionStatus::Passed

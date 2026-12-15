@@ -292,7 +292,9 @@ fn arc_board_profile_materializes_exactly_and_emits_cam_arcs() {
                 .try_is_empty()
                 .unwrap()
         );
-        let readiness = handoff.run_readiness(&hypercircuit::DrcReadinessPolicy::default());
+        let readiness = handoff
+            .run_readiness(&hypercircuit::DrcReadinessPolicy::default())
+            .unwrap();
         assert!(readiness.is_release_clean(), "{:?}", readiness.violations);
 
         let legend = hyperdrc::PcbRegion::new(

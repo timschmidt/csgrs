@@ -389,7 +389,7 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
             .capability_profile
             .drilling
             .minimum_routed_slot = Some(Real::from(2));
-        let readiness = handoff.run_readiness(&readiness_policy);
+        let readiness = handoff.run_readiness(&readiness_policy).unwrap();
         assert!(!readiness.is_release_clean());
         assert!(
             readiness.violations.iter().any(|violation| {

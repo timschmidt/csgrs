@@ -1220,3 +1220,100 @@ fn manufacturing_release_preserves_typed_stage_errors() {
     assert_eq!(error.source().unwrap().downcast_ref(), Some(&cause));
     assert!(ReleaseError::MissingPcb.source().is_none());
 }
+
+/// Matching malformed metadata across the report and every check cannot
+/// establish a usable profile identity on bundle replay.
+#[cfg(feature = "interchange")]
+#[test]
+fn bundle_rejects_malformed_profile_identity() {
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    let mut report = document.release_report(ReleaseOptions::default()).unwrap();
+    let build = |report: &hypercircuit::ReleaseReport| {
+        ManufacturingReleaseBundle::from_report(
+            &document,
+            report,
+            ManufacturingReleaseOptions::for_document(&document),
+        )
+    };
+    let id = std::mem::take(&mut report.drc.capability_profile_id);
+    assert!(matches!(
+        build(&report),
+        Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
+    ));
+    report.drc.capability_profile_id = id;
+    let revision = std::mem::replace(&mut report.drc.capability_profile_revision, " ".into());
+    assert!(matches!(
+        build(&report),
+        Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
+    ));
+    report.drc.capability_profile_revision = revision;
+    let original = report.drc.capability_profile_digest.clone();
+    for digest in [
+        "sha256:bad".to_owned(),
+        original.to_uppercase(),
+        format!("sha256:{}", "A".repeat(64)),
+        original.replace("sha256:", "opaque:"),
+    ] {
+        report.drc.capability_profile_digest.clone_from(&digest);
+        for record in &mut report.drc.coverage.checks {
+            record.policy_digest = Some(digest.clone());
+        }
+        assert!(
+            matches!(
+                build(&report),
+                Err(hypercircuit::ManufacturingReleaseError::Evidence(_))
+            ),
+            "{digest}"
+        );
+    }
+    for record in &mut report.drc.coverage.checks {
+        record.policy_digest = Some(original.clone());
+    }
+    report.drc.capability_profile_digest = original;
+    build(&report).unwrap().verify().unwrap();
+}
+
+#[cfg(feature = "interchange")]
+/// Profile failure must reach the bundle caller through both stage wrappers.
+#[test]
+fn manufacturing_release_rejects_invalid_capability_before_packaging() {
+    use hypercircuit::{DrcReadinessError, ManufacturingReleaseError, ReleaseError};
+    use hyperdrc::CapabilityProfileError;
+    use std::error::Error;
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    let mut options = ReleaseOptions::default();
+    options.drc.capability_profile.id.clear();
+    let result = document.build_manufacturing_release(
+        ManufacturingReleaseOptions::for_document(&document),
+        options,
+    );
+    let error = result.unwrap_err();
+    assert!(matches!(
+        error,
+        ManufacturingReleaseError::Release(ReleaseError::Readiness(DrcReadinessError::Profile(
+            CapabilityProfileError::Blank("id")
+        )))
+    ));
+    let release = error
+        .source()
+        .unwrap()
+        .downcast_ref::<ReleaseError>()
+        .unwrap();
+    let readiness = release
+        .source()
+        .unwrap()
+        .downcast_ref::<DrcReadinessError>()
+        .unwrap();
+    assert_eq!(
+        readiness.source().unwrap().downcast_ref(),
+        Some(&CapabilityProfileError::Blank("id"))
+    );
+}

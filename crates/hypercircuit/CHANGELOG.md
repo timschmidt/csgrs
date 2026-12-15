@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Handle `DrcReadinessError` from both native readiness methods and
+  `ReleaseError::Readiness` during release. Invalid or undecidable
+  capability profiles now stop the run before checks begin. See the
+  [migration notes](../../docs/MIGRATIONS.md) for replay limits.
 - Native DRC now reports uncertainty when a selected check lacks a
   required image. Preserve the new source policy, certainty and
   process role fields described in the [migration notes](../../docs/MIGRATIONS.md).

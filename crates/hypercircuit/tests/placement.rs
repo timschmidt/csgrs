@@ -634,7 +634,8 @@ fn solved_placement_is_clean_under_hyperdrc_component_readiness() {
         )
         .unwrap();
     let readiness = HyperDrcHandoff::from_materialization(&solved, &materialized)
-        .run_readiness(&DrcReadinessPolicy::default());
+        .run_readiness(&DrcReadinessPolicy::default())
+        .unwrap();
 
     assert!(
         readiness

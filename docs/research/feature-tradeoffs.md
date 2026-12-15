@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native manufacturing profile admission (15 December 2026)
+
+Retain strict validation before native readiness. Previously a release
+could verify with a contradictory stackup. Against `e72203140`, the
+two-layer via and mask check from the process image review retained the
+same coverage bytes, clean status and allocation requests across two
+development runs per build under STRICT and APPROXIMATE_512.
+
+| Case | Requests / bytes in either build | Dispatch events before | After |
+| --- | ---: | ---: | ---: |
+| Feature-only, either policy | 2,079 / 333,849 | 10,864 | 10,897 |
+| Aggregated, STRICT | 98,837 / 6,196,154 | 200,216 | 200,249 |
+| Aggregated, APPROXIMATE_512 | 98,787 / 6,187,354 | 200,206 | 200,239 |
+
+Warm elapsed times were 8.6–9.3 ms before and 8.6–10.3 ms after for
+feature-only runs, 132.6–133.1 ms and 131.0–134.3 ms for aggregates.
+Summed development object text grew from 10,512,620 to 10,518,150
+bytes in HyperDRC and from 24,857,980 to 24,863,812 in Hypercircuit.
+Linked probe text grew from 36,059,236 to 36,079,716 bytes.
+These samples leave peak memory, release speed and shipped size open.
+Revisit the cost of repeated admission on large check plans at the
+next coordinated release. See the [audit](rustdoc-audit.md) for scope.
+
 ### Hypercircuit process image coverage (15 December 2026)
 
 Keep the populated roles and source receipts in the native handoff.

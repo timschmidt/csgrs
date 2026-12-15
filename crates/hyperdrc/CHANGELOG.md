@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- `CapabilityProfile::validate` returns a typed `CapabilityProfileError`.
+  It checks enforcement lists and stackup overrides and distinguishes
+  undecided comparisons and denied work from invalid limits. See the
+  [migration notes](../../docs/MIGRATIONS.md).
 - KiCad `*In.Cu` selects declared inner layers. Overlapping selectors
   contribute each layer once per primitive, in first-use order.
 - `AuthoredKeepoutScope::All` includes component envelopes on both faces.

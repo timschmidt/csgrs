@@ -574,7 +574,7 @@ fn representative_board_spans_authoring_review_verification_and_release_outputs(
     assert!(drc.authored_components.iter().all(|component| {
         component.kind == hyperdrc::authoring_intent::AuthoredComponentEnvelopeKind::Courtyard
     }));
-    let readiness = drc.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = drc.run_readiness(&DrcReadinessPolicy::default()).unwrap();
     assert!(
         readiness.is_release_clean(),
         "readiness violations: {:#?}",
@@ -939,7 +939,7 @@ fn oversized_authored_mask_expansion_is_reported_by_native_hyperdrc() {
         )
         .unwrap();
     let drc = hypercircuit::HyperDrcHandoff::from_materialization(&layout, &materialized);
-    let readiness = drc.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = drc.run_readiness(&DrcReadinessPolicy::default()).unwrap();
 
     assert!(
         readiness.violations.iter().any(|violation| {
@@ -1000,7 +1000,7 @@ fn overlapping_component_courtyards_are_release_blocking() {
         )
         .unwrap();
     let drc = hypercircuit::HyperDrcHandoff::from_materialization(&layout, &materialized);
-    let readiness = drc.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = drc.run_readiness(&DrcReadinessPolicy::default()).unwrap();
 
     assert!(!readiness.is_release_clean());
     assert!(readiness.violations.iter().any(|violation| {
@@ -1024,7 +1024,7 @@ fn component_keepouts_are_checked_against_placed_envelopes() {
         )
         .unwrap();
     let drc = hypercircuit::HyperDrcHandoff::from_materialization(&layout, &materialized);
-    let readiness = drc.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = drc.run_readiness(&DrcReadinessPolicy::default()).unwrap();
 
     assert!(!readiness.is_release_clean());
     assert!(readiness.violations.iter().any(|violation| {
@@ -1055,7 +1055,7 @@ fn package_body_is_an_explicit_fallback_when_no_courtyard_exists() {
     assert!(drc.authored_components.iter().all(|component| {
         component.kind == hyperdrc::authoring_intent::AuthoredComponentEnvelopeKind::Body
     }));
-    let readiness = drc.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = drc.run_readiness(&DrcReadinessPolicy::default()).unwrap();
     assert!(
         readiness.is_release_clean(),
         "readiness violations: {:#?}",
@@ -1072,6 +1072,7 @@ fn package_body_is_an_explicit_fallback_when_no_courtyard_exists() {
     assert!(
         !missing
             .run_readiness(&DrcReadinessPolicy::default())
+            .unwrap()
             .is_release_clean()
     );
 }
@@ -1173,6 +1174,7 @@ fn authored_role_handoff_preserves_physical_endpoints_and_source_subjects() {
     assert!(
         handoff
             .run_readiness(&DrcReadinessPolicy::default())
+            .unwrap()
             .violations
             .iter()
             .all(|violation| violation.check != "authored-functional-role-readiness")

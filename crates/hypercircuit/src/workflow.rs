@@ -25,7 +25,8 @@ pub struct ReleaseOptions {
     pub materialization_context: MaterializationContext,
     /// Geometry projection and production-process defaults.
     pub materialization: MaterializationOptions,
-    /// Native HyperDRC readiness thresholds.
+    /// Native HyperDRC readiness thresholds. Profile admission and encoding
+    /// failures stop the workflow with [`ReleaseError::Readiness`].
     pub drc: DrcReadinessPolicy,
     /// Source-attributed HyperPhysics material data used by PCB electrical checks.
     pub pcb_materials: PcbMaterialPropertyLibrary,
@@ -218,6 +219,11 @@ pub enum ReleaseError {
         /// Failure raised while lowering the resolved layout.
         GeometryMaterializationError,
     ),
+    /// The manufacturing capability profile could not support a readiness run.
+    Readiness(
+        /// Original profile admission or encoding failure.
+        crate::DrcReadinessError,
+    ),
     /// Export of the materialized geometry failed under the selected fabrication policy.
     Fabrication(
         /// Failure raised by the fabrication exporter.
@@ -236,6 +242,7 @@ impl Display for ReleaseError {
                 "placement constraints are unsatisfied ({} issues)",
                 report.issues.len()
             ),
+            Self::Readiness(error) => error.fmt(formatter),
             Self::Materialization(error) => write!(formatter, "materialization failed: {error}"),
             Self::Fabrication(error) => write!(formatter, "fabrication failed: {error}"),
         }
@@ -243,9 +250,10 @@ impl Display for ReleaseError {
 }
 
 impl std::error::Error for ReleaseError {
-    /// Expose the original materialization, fabrication or assembly failure to error-chain consumers.
+    /// Expose the original materialization, readiness, fabrication or assembly failure to error-chain consumers.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Readiness(error) => Some(error),
             Self::Materialization(error) => Some(error),
             Self::Fabrication(error) => Some(error),
             Self::Assembly(error) => Some(error),
@@ -322,7 +330,7 @@ impl SemanticDocument {
 
 /// Resolve placement once, materialize the resulting layout, and use it for DRC,
 /// fabrication, CAM and assembly replay. Keep completed checks with findings in
-/// the report. Placement, materialization or fabrication failure stops the chain.
+/// the report. Placement, materialization, profile or fabrication failure stops the chain.
 fn release_report(
     circuit: &Circuit,
     layout: &PcbLayout,
@@ -366,7 +374,9 @@ fn release_report(
         test_intent,
         options.fabrication.source_length_unit,
     );
-    let drc = drc_handoff.run_readiness(&options.drc);
+    let drc = drc_handoff
+        .run_readiness(&options.drc)
+        .map_err(ReleaseError::Readiness)?;
     let fabrication = FabricationPackage::from_materialization_with_options(
         &resolved_layout,
         &materialization,

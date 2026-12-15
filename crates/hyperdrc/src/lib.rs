@@ -103,21 +103,33 @@ pub mod waiver;
 pub(crate) const PREDICATE_POLICY: hyperlimit::PredicatePolicy =
     hyperlimit::PredicatePolicy::STRICT;
 
+/// Run the configured checks and return their report. The CLI wrapper also
+/// installs termination handling and exits with status 1 on active findings
+/// unless the caller allows them.
 pub use app::{RunOutcome, run, run_cli};
+/// Declare and validate process limits before binding their content digest
+/// to native check records. The built-in profiles are review examples.
 pub use capability::{
-    CapabilityProfile, CapabilityProfileClass, DrillCapability, ImagingCapability,
-    PanelAssemblyCapability, hdi_profile, mainstream_profile, opinionated_prototype_profile,
+    CapabilityProfile, CapabilityProfileClass, CapabilityProfileError, DrillCapability,
+    ImagingCapability, PanelAssemblyCapability, hdi_profile, mainstream_profile,
+    opinionated_prototype_profile,
 };
+/// Parse board inputs, select checks and choose a report format for `run`.
 pub use cli::{Check, Cli, OutputFormat};
+/// Record which requested checks ran and why others could not conclude.
+/// Review coverage alongside findings before treating a run as clean.
 pub use readiness::{
     CheckCoverage, CheckExecutionRecord, CheckExecutionStatus, CheckRunDisposition,
     ReadinessContext, ReadinessRunner, default_checks,
 };
+/// Associate findings with their input locations and evidence for report sinks.
 pub use report::{
     Diagnostic, EvidenceContext, FindingSourcePosition, FindingSourceSpan, FindingSubject, Report,
     ReportSummary, Severity, Violation,
 };
+/// Use Hyperreal values for internal rule thresholds and measurements.
 pub use scalar::Scalar;
+/// Match declared access to native test requirements and report coverage per requirement.
 pub use test_intent::{
     NativeTestAccess, NativeTestCoverageEvaluation, NativeTestCoverageMethod,
     NativeTestCoverageRecord, NativeTestCoverageReport, NativeTestCoverageStatus,
@@ -144,14 +156,21 @@ use std::sync::{Arc, OnceLock};
 /// ```
 #[derive(Clone, Debug)]
 pub struct PcbRegion {
+    /// Native material owner, or an empty placeholder guarded by a construction failure.
     region: Arc<CurveRegion2>,
+    /// Caller label for diagnostics, independent of geometric identity.
     metadata: Option<LayerMetadata>,
+    /// Optional certified source extrema in min X, min Y, max X, max Y order.
     exact_bounds: Option<[Scalar; 4]>,
+    /// Whether any source ring contained a nonfinite report coordinate.
     had_non_finite_input: bool,
+    /// Retained source or budget failure that prevents use of the placeholder.
     exact_construction_error: Option<Arc<str>>,
+    /// Finite authored polygons or the first successful derived report view.
     finite_projection: OnceLock<MultiPolygon<f64>>,
-    // Authored report decomposition, never proof of disjoint native components.
+    /// Flattened authored leaves for reports. These profiles may overlap.
     finite_projection_sources: Option<Arc<[PcbRegion]>>,
+    /// Native components cached after complete extraction, independently of report rings.
     exact_component_regions: OnceLock<Vec<Arc<CurveRegion2>>>,
 }
 
@@ -167,6 +186,7 @@ pub struct PcbGeometryUncertainty {
 }
 
 impl Display for PcbGeometryUncertainty {
+    /// Identify the operation, optional layer and reason certification failed.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match &self.source {
             Some(source) => write!(
@@ -200,6 +220,8 @@ impl PcbRegion {
         }
     }
 
+    /// Share native material with a new label and empty caches. The caller
+    /// must check source failures before discarding any prior wrapper.
     pub(crate) fn new_shared(region: Arc<CurveRegion2>, metadata: Option<LayerMetadata>) -> Self {
         Self {
             region,
@@ -214,7 +236,8 @@ impl PcbRegion {
     }
 
     /// Attach already-validated source owners to their native aggregate.
-    /// Report views retain authoring order without becoming topology evidence.
+    /// For one source, clone it and replace its metadata, ignoring the supplied
+    /// aggregate geometry. Otherwise retain authored leaves in report order.
     pub(crate) fn new_aggregate(
         region: Arc<CurveRegion2>,
         metadata: Option<LayerMetadata>,
@@ -248,6 +271,8 @@ impl PcbRegion {
         result
     }
 
+    /// Retain optional exact source bounds and finite report rings independently.
+    /// The conversion caller must attach any failure before returning a placeholder.
     pub(crate) fn new_with_exact_bounds_and_projection(
         region: Arc<CurveRegion2>,
         metadata: Option<LayerMetadata>,
@@ -271,18 +296,22 @@ impl PcbRegion {
         }
     }
 
+    /// Borrow retained source extrema without computing missing bounds or checking source validity.
     pub(crate) fn exact_bounds(&self) -> Option<&[Scalar; 4]> {
         self.exact_bounds.as_ref()
     }
 
+    /// Report nonfinite input even when no finite view could be retained.
     pub(crate) const fn had_non_finite_input(&self) -> bool {
         self.had_non_finite_input
     }
 
+    /// Borrow the original failure so callers can distinguish unavailable material from empty material.
     pub(crate) fn exact_construction_error(&self) -> Option<&str> {
         self.exact_construction_error.as_deref()
     }
 
+    /// Mark this owner as unusable for checked queries. Retry construction from the original input.
     pub(crate) fn with_exact_construction_error(mut self, detail: impl Into<Arc<str>>) -> Self {
         self.exact_construction_error = Some(detail.into());
         self
@@ -293,7 +322,9 @@ impl PcbRegion {
         &self.metadata
     }
 
-    /// Parse Gerber geometry and attach its caller-owned layer metadata.
+    /// Import the supported Gerber subset under strict policy and attach the
+    /// caller's layer label. Propagate import failures. Only the filled region
+    /// is retained, without the importer's string and path channels.
     pub fn from_gerber(
         data: &[u8],
         metadata: Option<LayerMetadata>,
@@ -302,6 +333,8 @@ impl PcbRegion {
         Ok(Self::new(region, metadata))
     }
 
+    /// Reject failed construction with the requested operation and layer name.
+    /// A successful check here says nothing about the current work budget.
     fn ensure_exact_geometry(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
         match self.exact_construction_error() {
             Some(detail) => Err(PcbGeometryUncertainty {
@@ -313,6 +346,7 @@ impl PcbRegion {
         }
     }
 
+    /// Validate both owners in operand order before applying any empty-set identities.
     fn ensure_binary_exact_geometry(
         &self,
         other: &Self,
@@ -322,6 +356,7 @@ impl PcbRegion {
         other.ensure_exact_geometry(operation)
     }
 
+    /// Capture a displayable engine failure with this operand's label and the failed operation.
     fn geometry_uncertainty(&self, operation: &str, error: impl Display) -> PcbGeometryUncertainty {
         PcbGeometryUncertainty {
             operation: operation.to_string(),
@@ -331,16 +366,18 @@ impl PcbRegion {
     }
 }
 
+/// Check source validity and work limits around strict native operations.
 #[path = "region/operations.rs"]
 mod operations;
 
+/// Derive native components, bounds and fallible report views.
 #[path = "region/projection.rs"]
 mod projection;
+/// Request a finite polygon view for reports while retaining native topology.
 pub use projection::PcbRegionExt;
 
 /// Metadata carried with [`PcbRegion`] geometry.
 #[derive(Clone, Debug)]
-/// Public data model for `LayerMetadata`.
 pub struct LayerMetadata {
     /// Human-readable source or layer name for diagnostics and reports.
     pub name: String,
@@ -350,6 +387,7 @@ pub struct LayerMetadata {
 #[path = "region/projection_regressions.rs"]
 mod projection_regressions;
 
+/// Check strict region operations against exact fixtures and resource limits.
 #[cfg(test)]
 #[path = "region/operation_regressions.rs"]
 mod operation_regressions;
@@ -358,6 +396,7 @@ mod operation_regressions;
 #[path = "region/handoff_regressions.rs"]
 mod handoff_regressions;
 
+/// Check filled-area decisions independently of finite report views.
 #[cfg(test)]
 #[path = "region/area_regressions.rs"]
 mod area_regressions;
@@ -367,6 +406,7 @@ mod area_regressions;
 mod bounds_regressions;
 
 #[cfg(test)]
+/// Shared terminal-policy witnesses and timing support for regression tests.
 pub(crate) mod test_support {
     use std::time::Duration;
 
@@ -393,22 +433,29 @@ pub(crate) mod test_support {
     #[cfg(not(any(target_os = "android", target_os = "linux")))]
     use std::time::Instant;
 
+    /// Measure the calling thread's CPU time on Linux and Android. Elsewhere
+    /// measure monotonic elapsed time, including time descheduled.
     pub(crate) struct PerformanceTimer {
+        /// Clock reading captured at the start of the measurement.
         started: Duration,
     }
 
     impl PerformanceTimer {
+        /// Start a measurement on the thread that will read the result.
         pub(crate) fn now() -> Self {
             Self {
                 started: performance_clock(),
             }
         }
 
+        /// Subtract the initial reading, clamping a backwards difference to zero.
         pub(crate) fn elapsed(&self) -> Duration {
             performance_clock().saturating_sub(self.started)
         }
     }
 
+    /// Read thread CPU time on Linux and Android, panicking on clock failure
+    /// or an unrepresentable reading. Other targets share a first-use epoch.
     fn performance_clock() -> Duration {
         #[cfg(any(target_os = "android", target_os = "linux"))]
         {
@@ -434,18 +481,22 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
+/// Run large fixture timing checks when the corresponding archives are present.
 mod zz_complex_project_performance_tests {
     #[test]
+    /// Check the Gerber package smoke suite against its wall-clock limit.
     fn gerber_package_completes_smoke_check_suite() {
         crate::app::tests::complex_project_gerber_package_completes_smoke_check_suite();
     }
 
     #[test]
+    /// Check the KiCad smoke suite using the platform's test timer.
     fn kicad_board_completes_smoke_check_suite() {
         crate::app::tests::complex_project_zip_kicad_board_completes_smoke_check_suite();
     }
 
     #[test]
+    /// Time neck-width checks on the loaded front and back copper layers.
     fn min_copper_neck_width_completes_on_copper_layers() {
         crate::checks::layer::tests::min_copper_neck_width_completes_on_complex_project_copper_layers();
     }

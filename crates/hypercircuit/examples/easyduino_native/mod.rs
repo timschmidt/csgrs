@@ -30,7 +30,7 @@ pub(super) fn run(slug: &str, source: &str) -> Result<(), Box<dyn Error>> {
         },
     )?;
     let handoff = HyperDrcHandoff::from_materialization(&layout, &materialized);
-    let readiness = handoff.run_readiness(&DrcReadinessPolicy::default());
+    let readiness = handoff.run_readiness(&DrcReadinessPolicy::default())?;
 
     println!(
         "Easyduino {slug}: {} nets, {} placements, {} routes, {} vias, \

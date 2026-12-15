@@ -181,7 +181,9 @@ fn main() {
                         check.slug()
                     );
                     let check_started = Instant::now();
-                    let report = handoff.run_readiness_selected(&options.drc, [*check]);
+                    let report = handoff
+                        .run_readiness_selected(&options.drc, [*check])
+                        .unwrap();
                     drc_findings += report.violations.len();
                     println!(
                         "easyduino-full-pipeline/{slug}: HyperDRC {} {:?} ({} findings)",

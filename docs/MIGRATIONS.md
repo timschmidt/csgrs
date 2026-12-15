@@ -5,6 +5,41 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native manufacturing profile admission (2026-12-15)
+
+Use `handoff.run_readiness(&policy)?` or
+`handoff.run_readiness_selected(&policy, checks)?`. Both return
+`Result<HyperDrcReadinessReport, DrcReadinessError>`. Even an empty
+plan validates the profile and computes its digest before consuming
+the iterator. Handle `Profile` and `Digest` separately. Release callers
+must handle `ReleaseError::Readiness`, nested under
+`ManufacturingReleaseError::Release` for bundles.
+
+`CapabilityProfile::validate` now returns `CapabilityProfileError`
+in place of a string. Fix invalid fields before retrying. `Undecided`
+retains the comparison and refinement request. `WorkDenied` retains
+the solver receipt, including cancellation. Retry denied work in a
+fresh scope with sufficient resources.
+
+Supply the current schema and nonblank ID, revision, source and notice.
+Each supplied drill, imaging or panel assembly limit must be strictly
+positive and name enforcing checks. Every enforcement entry needs a
+nonblank key and a nonempty list of nonblank IDs. External IDs remain
+permitted. Verify actual check selection and coverage separately.
+
+Keep supplied stackup dimensions, dielectric constants and layer counts
+positive and ranges ordered, including preferred bounds within hard
+limits. Equal bounds are valid. Cost triggers and maximum loss may
+be zero. Glass transition temperatures in Celsius may be signed.
+These checks cover declared overrides before board defaults.
+
+Canonical bytes and digests retain their prior format. A digest alone
+does not establish validity or cover adapter thresholds. Bundle replay
+now rejects blank profile identities and malformed digests even when
+repeated consistently. A bundle lacks the original profile bytes. To
+verify a historical profile, validate the retained source separately
+and compare its ID, revision and recomputed digest with the manifest.
+
 ## Hypercircuit native process checks (2026-12-15)
 
 Build `HyperDrcHandoff` from a matching layout and materialization.

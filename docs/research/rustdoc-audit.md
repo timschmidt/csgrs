@@ -41750,6 +41750,93 @@ Verified 41 files (172,578 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `54099cb54459ead2e5b8d6fa351defe4da936d549f9088a70b8c1cffaaa68092`.
 
+## Native manufacturing profile admission (15 December 2026)
+
+At `e72203140` a via-board spacing check passed with eight bad
+profiles, including an unresolved logarithmic zero. Six profile
+mutations independently yielded clean releases and verifiable bundles.
+A consistently substituted `sha256:bad` survived bundle creation.
+Four new capability tests failed before the fix. These cases concern
+admission of mutable profile data and release evidence under P6,
+P8–P9, P19, P30 and P35–P37.
+
+Reviewed `crates/hyperdrc/src/capability.rs` and
+`crates/hyperdrc/src/lib.rs` through their test modules. Traced
+strict scalar comparisons, profile overrides, enforcement, canonical
+serialization, PCB owner construction, retained source failures,
+bounds, component caches and finite projections into their callers.
+The root review includes re-exports, timer clocks and fixture wrappers.
+It does not extend to every re-export target or out-of-line module.
+
+Admission now preserves field identities, refinement needs, decision
+stages and budget receipts. It checks all 18 optional process limits,
+enforcement structure and supplied stackup bounds. The validator
+permits external check IDs. The runner must separately establish
+which checks actually ran. The digest remains independent of admission.
+Seven new tests cover enforcement, unresolved positivity, inconsistent
+and sparse ranges, equality, denied work, cancellation, retry and
+digest independence.
+
+Rechecked the changed paths in `crates/hypercircuit/src/drc.rs`,
+`crates/hypercircuit/src/lib.rs`, `crates/hypercircuit/src/workflow.rs`
+and `crates/hypercircuit/src/manufacturing_release.rs`. Both native
+entry points now validate before consuming a plan. Five new tests
+exercise an eleven-fault matrix, empty and selected plans, work denial,
+the encoding error wrapper, release error sources and replay with
+restored valid evidence. The codec test injects an error. No natural
+serialization failure was reproduced. Without the original profile,
+a well-formed but stale digest repeated throughout a bundle cannot be
+detected from that digest alone. See [migration notes](../MIGRATIONS.md).
+
+Reviewed the migrated calls in `crates/hypercircuit/tests/fabrication.rs`,
+`crates/hypercircuit/tests/workflow.rs`,
+`crates/hypercircuit/tests/curved_outline.rs`,
+`crates/hypercircuit/tests/easyduino.rs`,
+`crates/hypercircuit/tests/materialize.rs`,
+`crates/hypercircuit/tests/placement.rs`,
+`crates/hypercircuit/tests/release_workflow.rs`,
+`crates/hypercircuit/examples/easyduino_native/mod.rs`,
+`crates/hypercircuit/examples/easyduino_fixture_generator.rs` and
+`crates/hypercircuit/benches/easyduino_full_pipeline.rs`.
+
+Private Rustdoc JSON counted 78/78 capability and 73/73 root entries
+in the library and 79/79 and 81/81 in the test build, excluding
+derived trait members. Checked nine rendered capability exports,
+the field-path expansion and twelve expanded tests across the two files.
+With hidden items included, the library inventory counted 2,365/4,189
+entries in 114 files. Existing hidden modules include `app.rs`
+(5/400), `cli.rs` (286/291) and `process_lifecycle.rs` (7/18).
+This is an inventory, with the omitted modules still open for review.
+
+`scripts/test-hypercircuit-rustdoc.py` now guards the workflow and
+bundle sources and release exports. The DRC and all-feature builds
+passed 669 and 774 root exports. The selected readiness and release
+modules passed 259/259 and 450/450 unit-build entries respectively.
+Inspected 24 expanded DRC tests in each build, nine bundle tests and
+101 all-feature integration tests including six generated board cases.
+Fourteen removed comments and five removed export cases were detected
+in disposable inventories. All 248 remaining all-feature library
+gaps were in `crates/hypercircuit/src/authoring.rs`.
+
+Passed 111 selected HyperDRC tests and three doctests. Hypercircuit
+passed 149 selected tests with DRC and 277 with all features, two
+doctest runs and eleven Easyduino tests including six unchanged
+board snapshots. The separate Nano example completed. The full Nano
+pour was excluded. Overlapping reruns are recorded separately.
+Formatting, scoped Clippy and private documentation with warnings
+denied passed. The full workflow matrix was waived. The outstanding
+KiCad timing failure was outside these runs.
+
+The matched development probe added 33 dispatch events per case
+including 30 zero constructions. Both materialization policies retained
+coverage bytes, release status and allocation counts for this fixture.
+See [tradeoff measurements](feature-tradeoffs.md) for limits.
+
+Verified 51 files (346,666 bytes) on local evidence branch
+`rustdoc-capability-20261215` at `8a4c49302e8f4fd078718474154471095ec82160`.
+The digest in `docs/evidence-archive.tsv` is
+`fca075c2d1744c54c4d6851d37a265490e2a37effce305578fca6b9f1a73d788`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41758,9 +41845,9 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with authoring and manufacturing profile admission.
-Trace invalid or undecidable capability limits, missing enforcement and
-digest failures through readiness, release reports and bundle creation.
+Continue Hypercircuit with authoring and the 248 outstanding library gaps.
+Review the hidden HyperDRC app, CLI and process lifecycle modules and
+follow the full library inventory in the capability admission record.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
 Check structural admission of pad geometry and pad and keepout layers.

@@ -433,6 +433,59 @@ impl Default for DrcReadinessPolicy {
     }
 }
 
+/// Failure before native checks can start. No coverage or violations have
+/// been published. Fix the selected profile or retry a denied work scope.
+#[derive(Clone, Debug)]
+pub enum DrcReadinessError {
+    /// The selected profile failed admission under the HyperDRC policy.
+    Profile(
+        /// Original field, comparison or resource failure.
+        hyperdrc::CapabilityProfileError,
+    ),
+    /// The admitted profile could not be encoded for evidence binding.
+    Digest(
+        /// Serialization error shared by clones of this diagnostic.
+        std::sync::Arc<serde_json::Error>,
+    ),
+}
+
+impl PartialEq for DrcReadinessError {
+    /// Compare profile diagnostics by value and codec failures by category,
+    /// location and diagnostic text, independent of allocation identity.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Profile(a), Self::Profile(b)) => a == b,
+            (Self::Digest(a), Self::Digest(b)) => {
+                a.classify() == b.classify()
+                    && a.line() == b.line()
+                    && a.column() == b.column()
+                    && a.to_string() == b.to_string()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for DrcReadinessError {
+    /// Include the failed profile stage and original diagnostic.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Profile(error) => write!(f, "capability profile admission failed: {error}"),
+            Self::Digest(error) => write!(f, "capability profile encoding failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for DrcReadinessError {
+    /// Keep field-level failures and the native JSON error available for inspection.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Profile(error) => Some(error),
+            Self::Digest(error) => Some(error.as_ref()),
+        }
+    }
+}
+
 /// HyperDRC findings produced directly from a native hypercircuit handoff.
 #[derive(Debug)]
 pub struct HyperDrcReadinessReport {
@@ -1038,8 +1091,13 @@ impl HyperDrcHandoff {
         handoff
     }
 
-    /// Runs HyperDRC's native stackup/net-class and authored-intent checks.
-    pub fn run_readiness(&self, policy: &DrcReadinessPolicy) -> HyperDrcReadinessReport {
+    /// Run the default registry after admitting and digesting the selected
+    /// profile. An admission or encoding failure returns [`DrcReadinessError`].
+    /// Inspect a successful report for findings and missing coverage.
+    pub fn run_readiness(
+        &self,
+        policy: &DrcReadinessPolicy,
+    ) -> Result<HyperDrcReadinessReport, DrcReadinessError> {
         self.run_readiness_selected(policy, default_checks().iter().copied())
     }
 
@@ -1054,16 +1112,23 @@ impl HyperDrcHandoff {
     /// Findings on available faces survive an uncertain result elsewhere.
     /// This covers materialized features only. Review process omissions
     /// in the source report for intent that never reached materialization.
+    ///
+    /// Validate and encode the current profile before consuming the check
+    /// iterator, including for an empty plan. A failure returns
+    /// [`DrcReadinessError`] without executing any check. The profile digest
+    /// covers the capability fields only. Separate adapter thresholds and
+    /// selected layers are outside that digest.
     pub fn run_readiness_selected(
         &self,
         policy: &DrcReadinessPolicy,
         checks: impl IntoIterator<Item = Check>,
-    ) -> HyperDrcReadinessReport {
+    ) -> Result<HyperDrcReadinessReport, DrcReadinessError> {
         let boards = std::slice::from_ref(&self.board);
         let profile = &policy.capability_profile;
+        profile.validate().map_err(DrcReadinessError::Profile)?;
         let profile_digest = profile
             .digest()
-            .expect("validated capability profiles are infallibly serializable");
+            .map_err(|error| DrcReadinessError::Digest(error.into()))?;
         let mut stackup = self.stackup.clone();
         stackup.fabricator_profile = Some(profile.id.clone());
         stackup.fabrication_capability = profile.stackup.clone();
@@ -1298,7 +1363,7 @@ impl HyperDrcHandoff {
                 }
             }
         }
-        HyperDrcReadinessReport {
+        Ok(HyperDrcReadinessReport {
             predicate_policy: self.predicate_policy,
             predicate_certainty: self.predicate_certainty,
             violations,
@@ -1309,7 +1374,7 @@ impl HyperDrcHandoff {
             capability_profile_digest: profile_digest,
             impedance_target_policy: policy.impedance_target_policy,
             promoted_impedance_findings,
-        }
+        })
     }
 
     /// Identify the first missing prerequisite in role order after evaluating
@@ -2464,7 +2529,9 @@ mod tests {
             test_access: Vec::new(),
             omissions,
         };
-        let report = handoff.run_readiness(&DrcReadinessPolicy::default());
+        let report = handoff
+            .run_readiness(&DrcReadinessPolicy::default())
+            .unwrap();
         assert!(report.violations.iter().any(|violation| {
             violation.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
                 && violation.severity == Severity::Error
@@ -2480,10 +2547,12 @@ mod tests {
         );
         assert_eq!(report.promoted_impedance_findings, 1);
 
-        let advisory = handoff.run_readiness(&DrcReadinessPolicy {
-            impedance_target_policy: ImpedanceTargetPolicy::Advisory,
-            ..DrcReadinessPolicy::default()
-        });
+        let advisory = handoff
+            .run_readiness(&DrcReadinessPolicy {
+                impedance_target_policy: ImpedanceTargetPolicy::Advisory,
+                ..DrcReadinessPolicy::default()
+            })
+            .unwrap();
         assert!(advisory.is_release_clean());
         assert_eq!(advisory.promoted_impedance_findings, 0);
         assert!(advisory.violations.iter().any(|violation| {
@@ -2884,6 +2953,48 @@ mod tests {
         (circuit, layout, materialized)
     }
 
+    /// An exhausted solver scope must stop profile admission before the
+    /// selected checks are pulled from the iterator. Fresh work can retry.
+    #[test]
+    fn readiness_retains_profile_work_denial() {
+        use hypersolve::work_budget::{self, WorkBudget, WorkKind};
+        use std::error::Error;
+        let (_, layout, report) = handoff_fixture();
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        let policy = DrcReadinessPolicy::default();
+        let outcome = work_budget::with_budget(WorkBudget::ZERO, || {
+            let denied = work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let plan = std::iter::from_fn(|| panic!("consumed an inadmissible plan"));
+            let error = handoff.run_readiness_selected(&policy, plan).unwrap_err();
+            assert_eq!(
+                error,
+                DrcReadinessError::Profile(hyperdrc::CapabilityProfileError::WorkDenied(denied))
+            );
+            assert_eq!(
+                error.source().unwrap().source().unwrap().downcast_ref(),
+                Some(&denied)
+            );
+        });
+        assert!(outcome.result.is_err());
+        assert!(
+            handoff
+                .run_readiness_selected(&policy, [])
+                .unwrap()
+                .is_release_clean()
+        );
+    }
+
+    /// Exercise the codec error carrier with an injected serialization
+    /// refusal. The built-in profiles themselves all encode successfully.
+    #[test]
+    fn profile_digest_error_keeps_the_codec_source() {
+        use std::error::Error;
+        let codec = serde_json::to_vec(&BTreeMap::from([(vec![1, 2], 0)])).unwrap_err();
+        let error = DrcReadinessError::Digest(codec.into());
+        assert_eq!(error.clone(), error);
+        assert!(error.source().unwrap().is::<serde_json::Error>());
+    }
+
     /// A slot has the same three plating states as a round drill. Preserve unknown
     /// intent as an omission alongside the slot geometry required by width checks.
     #[test]
@@ -2966,7 +3077,9 @@ mod tests {
                 (policy, certainty)
             );
             for checks in [vec![], vec![Check::MinimumMaskOpening]] {
-                let result = handoff.run_readiness_selected(&DrcReadinessPolicy::default(), checks);
+                let result = handoff
+                    .run_readiness_selected(&DrcReadinessPolicy::default(), checks)
+                    .unwrap();
                 assert!(result.is_release_clean());
                 assert_eq!(
                     (result.predicate_policy, result.predicate_certainty),
@@ -3022,7 +3135,8 @@ mod tests {
                     });
             }
             let result = HyperDrcHandoff::from_materialization(&layout, &report)
-                .run_readiness_selected(&policy, checks.iter().copied());
+                .run_readiness_selected(&policy, checks.iter().copied())
+                .unwrap();
             assert_eq!(result.coverage.checks.len(), checks.len());
             for (check, record) in checks.iter().zip(&result.coverage.checks) {
                 assert_eq!(
@@ -3070,13 +3184,15 @@ mod tests {
             } else {
                 handoff.process_layers.clear();
             }
-            let result = handoff.run_readiness_selected(
-                &DrcReadinessPolicy::default(),
-                [
-                    Check::SilkscreenBoardEdgeClearance,
-                    Check::SolderMaskBoardEdgeClearance,
-                ],
-            );
+            let result = handoff
+                .run_readiness_selected(
+                    &DrcReadinessPolicy::default(),
+                    [
+                        Check::SilkscreenBoardEdgeClearance,
+                        Check::SolderMaskBoardEdgeClearance,
+                    ],
+                )
+                .unwrap();
             assert_eq!(result.coverage.blocking_count(), 2);
             assert!(result.violations.is_empty());
         }
@@ -3129,8 +3245,9 @@ mod tests {
             issue,
             DrcHandoffOmission::BlockedLayerUnion { layer: 7, .. }
         )));
-        let readiness =
-            blocked.run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang]);
+        let readiness = blocked
+            .run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang])
+            .unwrap();
         assert_eq!(readiness.coverage.blocking_count(), 1);
         assert!(!readiness.is_release_clean());
     }
@@ -3152,8 +3269,9 @@ mod tests {
             blocker: None,
         });
         let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
-        let result =
-            handoff.run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang]);
+        let result = handoff
+            .run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang])
+            .unwrap();
         // The synthetic paste has no source inventory. Keep the finding
         // while refusing to certify complete coverage.
         assert_eq!(result.coverage.blocking_count(), 1);
@@ -3240,10 +3358,12 @@ mod tests {
         let invalid = probe_handoff(&intent);
         assert!(!invalid.omissions.is_empty());
         assert!(invalid.test_access[0].locations.is_empty());
-        let readiness = invalid.run_readiness_selected(
-            &DrcReadinessPolicy::default(),
-            [Check::TestpointCoverageReadiness],
-        );
+        let readiness = invalid
+            .run_readiness_selected(
+                &DrcReadinessPolicy::default(),
+                [Check::TestpointCoverageReadiness],
+            )
+            .unwrap();
         assert_eq!(
             readiness.test_coverage.records[0].status,
             hyperdrc::NativeTestCoverageStatus::InvalidPhysicalAccess

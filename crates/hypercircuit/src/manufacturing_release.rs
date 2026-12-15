@@ -286,7 +286,8 @@ pub struct ManufacturingReleaseCore {
     pub capability_profile_id: String,
     /// Revision of the HyperDRC profile used for readiness checks.
     pub capability_profile_revision: String,
-    /// Profile digest replayed against the DRC evidence and each coverage record.
+    /// Lowercase SHA-256 profile digest replayed against DRC evidence and each
+    /// coverage record. The bundle does not contain the original profile bytes.
     pub capability_profile_digest: String,
     /// SHA-256 of the packaged fabrication manifest bytes.
     pub fabrication_manifest_digest: PackageDigest,
@@ -1047,8 +1048,34 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
-    /// Reconcile the profile digest, unique check identities, uncertain or unexplained skipped checks, and error findings with the core.
+    /// Check the profile identity and digest syntax, then reconcile check IDs,
+    /// uncertain or unexplained skipped checks and errors with the core.
+    /// The bundle lacks the original profile bytes needed to recompute its digest.
     fn verify_drc_evidence(&self) -> Result<(), ManufacturingReleaseError> {
+        let core = &self.manifest.core;
+        if core.capability_profile_id.trim().is_empty()
+            || core.capability_profile_revision.trim().is_empty()
+        {
+            return Err(ManufacturingReleaseError::Evidence(
+                "HyperDRC profile identity is blank".into(),
+            ));
+        }
+        if !core
+            .capability_profile_digest
+            .strip_prefix("sha256:")
+            .is_some_and(|value| {
+                PackageDigest {
+                    algorithm: "sha256".into(),
+                    value: value.into(),
+                }
+                .validate()
+                .is_ok()
+            })
+        {
+            return Err(ManufacturingReleaseError::Evidence(
+                "HyperDRC profile digest is not canonical SHA-256".into(),
+            ));
+        }
         let bytes = required_file(&self.files, "evidence/hyperdrc.json")?;
         if PackageDigest::sha256(bytes) != self.manifest.core.drc_report_digest {
             return Err(ManufacturingReleaseError::Evidence(
