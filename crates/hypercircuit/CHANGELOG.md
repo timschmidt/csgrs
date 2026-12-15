@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- KiCad board import rejects broken line and arc chains, checks the
+  selected sweeps when assigning exterior and cutout roles, and reports
+  empty footprint identifiers. Update thickness and structural validation
+  error matches using the [migration notes](../../docs/MIGRATIONS.md).
 - History loading checks reversible write sets and revision order. Board
   attachment and anchor moves check all affected component origins.
   See the [migration notes](../../docs/MIGRATIONS.md).

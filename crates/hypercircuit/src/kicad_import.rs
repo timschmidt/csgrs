@@ -5,6 +5,12 @@
 //! source nets, footprint-local pads, placements, route centerlines, vias,
 //! zones, and board contours instead of reverse-engineering those nouns from
 //! flattened polygons.
+//!
+//! Import expects one exterior and strictly interior cutouts. Lines, midpoint
+//! arcs and rectangles on `Edge.Cuts` can come from the board or its footprints.
+//! Structural validation does not prove simple, nested boundaries, connectivity
+//! of copper or manufacturability. Inspect omissions before editing or exporting.
+//! The parser holds the source trees in memory and has no import-wide work limit.
 
 use crate::predicate::RealPredicateExt as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,12 +39,12 @@ pub struct KiCadImportOptions {
     pub circuit_id: CircuitId,
     /// Stable identity assigned to the imported PCB.
     pub board_id: BoardId,
-    /// Positive thickness assigned to each declared copper layer.
+    /// Positive fallback for each conductor without a usable stackup entry.
     pub assumed_conductor_thickness: Real,
 }
 
 impl KiCadImportOptions {
-    /// Creates an explicit semantic import policy.
+    /// Store caller identities and fallback thickness. Import checks positivity even with a detailed stackup.
     pub fn new(
         circuit_id: CircuitId,
         board_id: BoardId,
@@ -52,12 +58,12 @@ impl KiCadImportOptions {
     }
 }
 
-/// Exact decimal token imported from KiCad syntax.
+/// Record the input to exact scalar parsing. Project JSON numbers are formatted by the JSON decoder first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KiCadNumericImport {
     /// Semantic destination field.
     pub field: String,
-    /// KiCad decimal source token.
+    /// Numeric text after unit removal or JSON formatting. Project decimals can already be rounded.
     pub source: String,
     /// Exact value retained by hypercircuit.
     pub exact: String,
@@ -67,54 +73,107 @@ pub struct KiCadNumericImport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadImportOmission {
     /// Per-conductor thickness was supplied by import policy, not the file.
-    AssumedConductorThickness { layer: String },
+    AssumedConductorThickness {
+        /// Declared copper layer name.
+        layer: String,
+    },
     /// Dielectric/material/finish stackup details were not reconstructed.
     DetailedStackup,
-    /// Stable feature ids were generated because KiCad omitted them.
-    GeneratedFeatureIds { feature: String, count: usize },
-    /// A pad shape was conservatively represented by its declared size box.
+    /// The importer assigned positional identifiers independently of any KiCad UUIDs.
+    GeneratedFeatureIds {
+        /// Route, via or zone family.
+        feature: String,
+        /// Source route or via nodes, including omissions, or the number of emitted zones.
+        count: usize,
+    },
+    /// A pad uses its declared size box as a substitute. Containment is unverified.
     UnsupportedPadShape {
+        /// Source footprint library name.
         footprint: String,
+        /// Logical pin text, with `~` for an unnamed pad.
         pad: String,
+        /// Unrecognized KiCad shape token.
         shape: String,
     },
     /// A footprint graphic or non-pad semantic was not imported.
-    FootprintGraphics { footprint: String },
+    FootprintGraphics {
+        /// Library name whose drawing is absent from the land pattern.
+        footprint: String,
+    },
     /// No KiCad custom-design-rule companion was supplied.
     BoardRules,
     /// No KiCad project companion was supplied, so native class defaults were unavailable.
     ProjectNetClasses,
     /// A custom rule was outside the generated net-name constraint subset.
-    UnsupportedDesignRule { rule: String },
+    UnsupportedDesignRule {
+        /// Source rule name, or `<unnamed>` when absent.
+        rule: String,
+    },
     /// A native project class field is outside the retained PCB class subset.
-    UnsupportedProjectNetClassField { net_class: String, field: String },
-    /// An exact project assignment referenced an absent net or class.
-    UnsupportedProjectNetClassAssignment { net: String },
+    UnsupportedProjectNetClassField {
+        /// Owning class name.
+        net_class: String,
+        /// Unrepresented microvia or differential-pair setting.
+        field: String,
+    },
+    /// The assignment lacks a known net, a list of classes or any recognized candidate.
+    UnsupportedProjectNetClassAssignment {
+        /// Assignment key from the project file.
+        net: String,
+    },
     /// KiCad assigned one net to multiple classes, which hypercircuit cannot retain directly.
     CompositeProjectNetClassAssignment {
+        /// Net receiving only the first candidate.
         net: String,
+        /// Recognized names sorted by ascending priority, then by name.
         net_classes: Vec<String>,
     },
     /// A wildcard-capable project pattern cannot be treated as an exact assignment.
-    UnsupportedProjectNetClassPattern { pattern: String, net_class: String },
+    UnsupportedProjectNetClassPattern {
+        /// Unexpanded match expression, or `<invalid>`.
+        pattern: String,
+        /// Requested class, or `<invalid>`.
+        net_class: String,
+    },
     /// KiCad net names do not authoritatively identify the circuit ground net.
     GroundRoleNotInferred,
     /// Imported footprint pins use generic passive electrical classes.
-    GenericPinElectricalKinds { footprints: usize },
+    GenericPinElectricalKinds {
+        /// Placed footprint count, including patterns without pads.
+        footprints: usize,
+    },
     /// A keepout zone remains outside the imported semantic subset.
     KeepoutZone,
     /// Copper without a declared logical net could not become a routed feature.
-    UnconnectedCopper { feature: String },
-    /// A non-line Edge.Cuts primitive could not become a polygonal contour.
-    UnsupportedEdgePrimitive { primitive: String },
+    UnconnectedCopper {
+        /// Indexed segment, arc, via or zone in its source group.
+        feature: String,
+    },
+    /// An Edge.Cuts item outside the line, midpoint arc and rectangle subset was skipped.
+    UnsupportedEdgePrimitive {
+        /// Source list head or `unknown`.
+        primitive: String,
+    },
     /// Repeated footprint library names had different retained pad definitions.
-    DivergentLandPattern { footprint: String },
+    DivergentLandPattern {
+        /// Library name retained as the base of the instance-specific identifier.
+        footprint: String,
+    },
     /// The supported via subset did not reconstruct mask opening/tenting intent.
-    ViaMaskIntentUnavailable { count: usize },
+    ViaMaskIntentUnavailable {
+        /// Via nodes encountered, including any omitted for missing nets.
+        count: usize,
+    },
     /// A KiCad midpoint arc could not be certified as one exact circular route arc.
-    UnsupportedRouteArc { index: usize },
+    UnsupportedRouteArc {
+        /// Zero-based position among top-level route arcs.
+        index: usize,
+    },
     /// Zone priority/fill/clearance/connection policy was defaulted by the subset importer.
-    ZonePolicyDefaulted { zone: String },
+    ZonePolicyDefaulted {
+        /// Generated identifier of the polygon and layer pair.
+        zone: String,
+    },
 }
 
 /// Editable semantic design reconstructed from a supported KiCad PCB subset.
@@ -124,7 +183,7 @@ pub struct KiCadImportReport {
     pub circuit: Circuit,
     /// Reconstructed retained PCB intent.
     pub layout: PcbLayout,
-    /// Exact numeric token audit.
+    /// Numbers consumed by the scalar parser in read order, including those on some omitted features.
     pub numeric_imports: Vec<KiCadNumericImport>,
     /// Assumptions and unsupported source intent.
     pub omissions: Vec<KiCadImportOmission>,
@@ -133,13 +192,43 @@ pub struct KiCadImportReport {
 /// Failure to construct a structurally valid editable design.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadImportError {
-    /// The S-expression was malformed.
-    Parse(String),
+    /// Malformed source, unsupported companion schema or missing required information.
+    Parse(
+        /// Parser or field diagnostic.
+        String,
+    ),
     /// A required decimal token could not be retained exactly.
-    InvalidNumber { field: String, token: String },
-    /// Import policy supplied a nonpositive or indeterminate thickness.
+    InvalidNumber {
+        /// Destination path used by the numeric audit.
+        field: String,
+        /// Rejected numeric text or value, including a rejected unit when applicable.
+        token: String,
+    },
+    /// Import policy supplied a provably nonpositive thickness.
     InvalidConductorThickness,
-    /// No closed polygonal Edge.Cuts contour was found.
+    /// Hyperlimit could not determine the sign of the caller's thickness.
+    UndecidedConductorThickness {
+        /// Additional capability or precision requested by the strict predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last decision stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// A line or arc chain ends without returning to its first point.
+    OpenBoardContour(
+        /// Source of the last segment reached in the traversal.
+        String,
+    ),
+    /// More than two line or arc ends meet at one vertex.
+    BranchedBoardContour(
+        /// Source of the traversed edge ending at the junction.
+        String,
+    ),
+    /// A collapsed line, collinear arc or two-line retrace cannot bound a board.
+    DegenerateBoardContour(
+        /// Source of an offending primitive.
+        String,
+    ),
+    /// No supported closed Edge.Cuts contour was found.
     MissingBoardOutline,
     /// Opposite corners have a common coordinate, collapsing a required Edge.Cuts loop.
     DegenerateBoardRectangle(
@@ -153,22 +242,34 @@ pub enum KiCadImportError {
         /// Attribute name or bare atom.
         attribute: String,
     },
-    /// Exact board-outline area ordering remained undecided.
+    /// Exterior selection could not certify an area, arc extremum or coordinate order.
     IndeterminateBoardOutline,
-    /// An imported geometric ordering decision remained undecided.
-    IndeterminateGeometry(String),
+    /// An ordering, incidence or geometric construction could not be certified.
+    IndeterminateGeometry(
+        /// Field path or affected construction.
+        String,
+    ),
     /// A referenced copper layer was absent from the declared layer table.
-    UnknownCopperLayer(String),
-    /// Imported ids or cross-references did not pass semantic validation.
+    UnknownCopperLayer(
+        /// Layer name or diagnostic for a missing declaration.
+        String,
+    ),
+    /// The retained graph or board failed structural validation.
     InvalidImportedDesign {
-        circuit_issues: usize,
-        layout_issues: usize,
+        /// Logical errors in validation order, including instance and net references.
+        circuit_issues: Vec<crate::CircuitValidationIssue>,
+        /// Physical errors in validation order, including stackup and route diagnostics.
+        layout_issues: Vec<crate::LayoutValidationIssue>,
     },
     /// Source file could not be read.
-    Io(String),
+    Io(
+        /// Read or UTF-8 decoding failure from the filesystem.
+        String,
+    ),
 }
 
 impl Display for KiCadImportError {
+    /// Show the failing source field when available and summarize validation by issue count.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parse(message) => write!(formatter, "KiCad parse error: {message}"),
@@ -178,8 +279,21 @@ impl Display for KiCadImportError {
             Self::InvalidConductorThickness => {
                 formatter.write_str("assumed KiCad conductor thickness must be positive")
             }
+            Self::UndecidedConductorThickness { needed, stage } => write!(
+                formatter,
+                "KiCad conductor thickness sign unresolved at {stage:?} ({needed:?})"
+            ),
+            Self::OpenBoardContour(field) => {
+                write!(formatter, "open KiCad Edge.Cuts chain at {field}")
+            }
+            Self::BranchedBoardContour(field) => {
+                write!(formatter, "branched KiCad Edge.Cuts chain at {field}")
+            }
+            Self::DegenerateBoardContour(field) => {
+                write!(formatter, "degenerate KiCad Edge.Cuts contour at {field}")
+            }
             Self::MissingBoardOutline => {
-                formatter.write_str("KiCad board has no closed polygonal Edge.Cuts contour")
+                formatter.write_str("KiCad board has no supported closed Edge.Cuts contour")
             }
             Self::DegenerateBoardRectangle(field) => {
                 write!(formatter, "KiCad rectangle at {field} has a zero side")
@@ -189,7 +303,7 @@ impl Display for KiCadImportError {
                 "unsupported KiCad rectangle attribute {attribute:?} at {field}"
             ),
             Self::IndeterminateBoardOutline => {
-                formatter.write_str("KiCad board outline area ordering remained undecided")
+                formatter.write_str("KiCad board exterior selection remained undecided")
             }
             Self::IndeterminateGeometry(field) => {
                 write!(
@@ -203,7 +317,9 @@ impl Display for KiCadImportError {
                 layout_issues,
             } => write!(
                 formatter,
-                "imported design has {circuit_issues} circuit and {layout_issues} layout issue(s)"
+                "imported design has {} circuit and {} layout issue(s)",
+                circuit_issues.len(),
+                layout_issues.len()
             ),
             Self::Io(message) => write!(formatter, "failed to read KiCad board: {message}"),
         }
@@ -213,7 +329,7 @@ impl Display for KiCadImportError {
 impl std::error::Error for KiCadImportError {}
 
 impl KiCadImportReport {
-    /// Imports semantic intent from a KiCad board string.
+    /// Read a single board expression without companions. Missing rules and project classes appear in the report.
     pub fn from_str(source: &str, options: KiCadImportOptions) -> Result<Self, KiCadImportError> {
         Self::from_str_with_companions(source, None, None, options)
     }
@@ -227,15 +343,32 @@ impl KiCadImportReport {
         Self::from_str_with_companions(source, None, design_rules, options)
     }
 
-    /// Imports a board plus optional `.kicad_pro` and `.kicad_dru` companions.
+    /// Read the board and optional project JSON and custom rule expressions.
+    /// Project net settings versions 3 through 5 precede generated v1 rules.
+    /// Require positive fallback thickness, declared copper and a supported
+    /// closed perimeter. Parsing and structural failures return no partial design.
+    /// The omissions list describes recognized losses within the supported subset.
+    /// It is not an inventory of every unknown KiCad field.
     pub fn from_str_with_companions(
         source: &str,
         project: Option<&str>,
         design_rules: Option<&str>,
         options: KiCadImportOptions,
     ) -> Result<Self, KiCadImportError> {
-        if options.assumed_conductor_thickness.predicate_sign() != Some(RealSign::Positive) {
-            return Err(KiCadImportError::InvalidConductorThickness);
+        match hyperlimit::classify_real_sign(
+            &options.assumed_conductor_thickness,
+            crate::PREDICATE_POLICY,
+        ) {
+            hyperlimit::PredicateOutcome::Decided {
+                value: hyperlimit::Sign::Positive,
+                ..
+            } => {}
+            hyperlimit::PredicateOutcome::Decided { .. } => {
+                return Err(KiCadImportError::InvalidConductorThickness);
+            }
+            hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+                return Err(KiCadImportError::UndecidedConductorThickness { needed, stage });
+            }
         }
         let root = sexp::parse(source).map_err(KiCadImportError::Parse)?;
         if root.list_name() != Some("kicad_pcb") {
@@ -254,14 +387,14 @@ impl KiCadImportReport {
         Importer::new(root, project, design_rules, options).import()
     }
 
-    /// Imports semantic intent from a `.kicad_pcb` file.
+    /// Read a UTF-8 board without discovering companion files. See [`Self::from_str`].
     pub fn from_path(path: &Path, options: KiCadImportOptions) -> Result<Self, KiCadImportError> {
         let source = std::fs::read_to_string(path)
             .map_err(|error| KiCadImportError::Io(error.to_string()))?;
         Self::from_str(&source, options)
     }
 
-    /// Imports a `.kicad_pcb` and its `.kicad_dru` companion.
+    /// Read the supplied UTF-8 board and custom rules. Either read can fail before import.
     pub fn from_paths(
         board_path: &Path,
         design_rules_path: &Path,
@@ -274,7 +407,7 @@ impl KiCadImportReport {
         Self::from_str_with_design_rules(&board, Some(&rules), options)
     }
 
-    /// Imports a `.kicad_pcb`, `.kicad_pro`, and optional `.kicad_dru` companion.
+    /// Read each supplied path as UTF-8 before calling [`Self::from_str_with_companions`].
     pub fn from_project_paths(
         board_path: &Path,
         project_path: &Path,
@@ -293,18 +426,28 @@ impl KiCadImportReport {
     }
 }
 
+/// Per-board source trees, name resolution tables and evidence accumulated before publication.
 struct Importer {
+    /// Single `kicad_pcb` expression including board and footprint graphics.
     root: sexp::Sexp,
+    /// Optional decoded project tree containing native net settings.
     project: Option<serde_json::Value>,
+    /// All top-level custom rule expressions, including version declarations.
     design_rules: Option<Vec<sexp::Sexp>>,
+    /// Identities and fallback copper thickness checked at entry.
     options: KiCadImportOptions,
+    /// Source and exact spellings accumulated in scalar parsing order.
     numeric_imports: Vec<KiCadNumericImport>,
+    /// Recognized defaults, unsupported features and lost distinctions.
     omissions: Vec<KiCadImportOmission>,
+    /// Board net code to logical identity. Later declarations replace earlier mappings.
     nets: BTreeMap<i32, NetId>,
+    /// Declared copper names indexed by encounter order among copper layers.
     layers: BTreeMap<String, TraceLayer>,
 }
 
 impl Importer {
+    /// Start with empty resolution tables and no published evidence.
     fn new(
         root: sexp::Sexp,
         project: Option<serde_json::Value>,
@@ -323,6 +466,8 @@ impl Importer {
         }
     }
 
+    /// Build the static DC graph and editable layout, apply companions and return both
+    /// validation issue lists on failure.
     fn import(mut self) -> Result<KiCadImportReport, KiCadImportError> {
         let net_nodes = self.root.named_children("net").cloned().collect::<Vec<_>>();
         let mut circuit = Circuit::new(
@@ -395,8 +540,8 @@ impl Importer {
         let layout_report = layout.validate(&circuit);
         if !circuit_report.is_valid() || !layout_report.is_valid() {
             return Err(KiCadImportError::InvalidImportedDesign {
-                circuit_issues: circuit_report.issues.len(),
-                layout_issues: layout_report.issues.len(),
+                circuit_issues: circuit_report.issues,
+                layout_issues: layout_report.issues,
             });
         }
         Ok(KiCadImportReport {
@@ -407,6 +552,8 @@ impl Importer {
         })
     }
 
+    /// Index .Cu declarations in encounter order. Keep stackup entries with name, type and
+    /// thickness, then append any missing conductors using the fallback.
     fn parse_layers(&mut self) -> Result<PcbStackup, KiCadImportError> {
         let layer_nodes = self
             .root
@@ -518,6 +665,8 @@ impl Importer {
         Ok(PcbStackup { layers })
     }
 
+    /// Read native class dimensions and explicit assignments. Select the first known class by
+    /// priority and name. Apply Default to unassigned nets only in the absence of patterns.
     fn parse_project_net_classes(
         &mut self,
         circuit: &Circuit,
@@ -716,6 +865,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Read an optional JSON number through its formatted decimal spelling. Reject strings and
+    /// nulls. JSON floating-point decoding can lose source digits.
     fn project_dimension(
         &mut self,
         entry: &serde_json::Map<String, serde_json::Value>,
@@ -734,6 +885,8 @@ impl Importer {
         self.number_token(&number.to_string(), field).map(Some)
     }
 
+    /// Apply recognized bounds from generated v1 rules. A differing existing net list is
+    /// reported and retained, but recognized bounds still update the named class.
     fn parse_design_rules(
         &mut self,
         circuit: &Circuit,
@@ -878,6 +1031,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Require the requested bound in millimetres and audit the numeric prefix without its mm
+    /// suffix.
     fn rule_dimension(
         &mut self,
         node: &sexp::Sexp,
@@ -898,7 +1053,8 @@ impl Importer {
     }
 
     /// Collect closed rectangles and stitch line and arc edges in board coordinates.
-    /// The largest absolute anchor-polygon area selects the exterior.
+    /// Expect one outer loop with strictly interior holes. Selection alone does
+    /// not validate nesting or intersections between contours.
     fn parse_outline(&mut self) -> Result<BoardOutline, KiCadImportError> {
         let primitives = self.root.children().to_vec();
         let mut edges = Vec::new();
@@ -985,8 +1141,12 @@ impl Importer {
         if contours.is_empty() {
             return Err(KiCadImportError::MissingBoardOutline);
         }
-        let mut contours = order_contours_by_exact_area(contours)?;
-        let exterior = contours.remove(0);
+        let mut contours = order_contours_by_anchor_area(contours)?;
+        let exterior = if contours.len() > 1 && contours.iter().any(BoardContour::is_curved) {
+            contours.remove(leftmost_contour(&contours)?)
+        } else {
+            contours.remove(0)
+        };
         Ok(BoardOutline {
             exterior,
             cutouts: contours,
@@ -999,7 +1159,7 @@ impl Importer {
         primitive: &sexp::Sexp,
         field: &str,
         placement: Option<&PcbPlacement>,
-        edges: &mut Vec<BoardContourSegment>,
+        edges: &mut Vec<(String, BoardContourSegment)>,
         contours: &mut Vec<BoardContour>,
     ) -> Result<(), KiCadImportError> {
         let on_edge = primitive
@@ -1077,10 +1237,16 @@ impl Importer {
                 let start =
                     transform(self.point_child(primitive, "start", &format!("{field}.start"))?);
                 let end = transform(self.point_child(primitive, "end", &format!("{field}.end"))?);
-                edges.push(BoardContourSegment::Line(
-                    LinePathSegment::new(start, end, crate::PREDICATE_POLICY).map_err(|_| {
-                        KiCadImportError::IndeterminateGeometry(format!("{field}.line"))
-                    })?,
+                if import_points_equal(&start, &end)? {
+                    return Err(KiCadImportError::DegenerateBoardContour(field.into()));
+                }
+                edges.push((
+                    field.into(),
+                    BoardContourSegment::Line(
+                        LinePathSegment::new(start, end, crate::PREDICATE_POLICY).map_err(
+                            |_| KiCadImportError::IndeterminateGeometry(format!("{field}.line")),
+                        )?,
+                    ),
                 ));
             }
             Some("gr_arc" | "fp_arc") => {
@@ -1088,17 +1254,8 @@ impl Importer {
                     transform(self.point_child(primitive, "start", &format!("{field}.start"))?);
                 let mid = transform(self.point_child(primitive, "mid", &format!("{field}.mid"))?);
                 let end = transform(self.point_child(primitive, "end", &format!("{field}.end"))?);
-                let Some(arc) = exact_arc_through(start, mid, end) else {
-                    self.omissions
-                        .push(KiCadImportOmission::UnsupportedEdgePrimitive {
-                            primitive: format!(
-                                "{}-invalid",
-                                primitive.list_name().unwrap_or("arc")
-                            ),
-                        });
-                    return Ok(());
-                };
-                edges.push(BoardContourSegment::CircularArc(arc));
+                let arc = exact_arc_through(start, mid, end, field)?;
+                edges.push((field.into(), BoardContourSegment::CircularArc(arc)));
             }
             _ => {
                 self.omissions
@@ -1110,6 +1267,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Create one route per connected line or certified arc, lines first. Record skipped
+    /// unconnected copper and arcs that fail reconstruction.
     fn parse_routes(&mut self, layout: &mut PcbLayout) -> Result<(), KiCadImportError> {
         let nodes = self
             .root
@@ -1155,7 +1314,7 @@ impl Importer {
             let mid = self.point_child(node, "mid", &format!("arc[{index}].mid"))?;
             let end = self.point_child(node, "end", &format!("arc[{index}].end"))?;
             let width = self.number_child(node, "width", &format!("arc[{index}].width"))?;
-            let Some(arc) = exact_arc_through(start, mid, end) else {
+            let Ok(arc) = exact_arc_through(start, mid, end, "route arc") else {
                 self.omissions
                     .push(KiCadImportOmission::UnsupportedRouteArc { index });
                 continue;
@@ -1180,6 +1339,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Retain connected vias as plated with default mask intent. Use the first and last listed
+    /// layers or the front and back copper defaults.
     fn parse_vias(&mut self, layout: &mut PcbLayout) -> Result<(), KiCadImportError> {
         let nodes = self.root.named_children("via").cloned().collect::<Vec<_>>();
         for (index, node) in nodes.iter().enumerate() {
@@ -1222,6 +1383,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Emit a solid zone for each connected polygon and copper layer with default policies.
+    /// Skip keepouts, missing point lists and polygons with fewer than three XY points.
     fn parse_zones(&mut self, layout: &mut PcbLayout) -> Result<(), KiCadImportError> {
         let nodes = self
             .root
@@ -1295,6 +1458,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Place patterns on their declared side and bind passive models by reference. Separate
+    /// divergent definitions under instance-specific pattern names.
     fn parse_footprints(
         &mut self,
         circuit: &mut Circuit,
@@ -1313,6 +1478,11 @@ impl Importer {
                 .find(|property| property.atom_at(1) == Some("Reference"))
                 .and_then(|property| property.atom_at(2))
                 .unwrap_or("U?");
+            if library_name.is_empty() || reference.is_empty() {
+                return Err(KiCadImportError::Parse(format!(
+                    "footprint[{index}] has an empty library name or reference"
+                )));
+            }
             let instance_name = unique_text(reference, &mut used_instances, index);
             let instance_id = CircuitInstanceId::new(instance_name.clone())
                 .expect("generated instance id is nonempty");
@@ -1397,6 +1567,8 @@ impl Importer {
         Ok(())
     }
 
+    /// Build local pad geometry, model links and pad-to-pin mappings. Only the first occurrence
+    /// of a logical pin supplies its net. Unsupported shapes use the size rectangle.
     fn parse_land_pattern(
         &mut self,
         footprint: &sexp::Sexp,
@@ -1552,6 +1724,8 @@ impl Importer {
         ))
     }
 
+    /// Prefer a declared integer code, otherwise use a nonempty name following the code or
+    /// standing alone.
     fn net_for(&self, node: &sexp::Sexp) -> Option<NetId> {
         let net = node.named_child("net")?;
         net.i32_at(1)
@@ -1564,6 +1738,7 @@ impl Importer {
             })
     }
 
+    /// Resolve the first layer field of a single-layer feature or fail if absent.
     fn layer_for(&self, node: &sexp::Sexp) -> Result<TraceLayer, KiCadImportError> {
         let name = node
             .named_child("layer")
@@ -1572,6 +1747,7 @@ impl Importer {
         self.layer_named(name)
     }
 
+    /// Require an exact match to a declared copper name.
     fn layer_named(&self, name: &str) -> Result<TraceLayer, KiCadImportError> {
         self.layers
             .get(name)
@@ -1579,6 +1755,8 @@ impl Importer {
             .ok_or_else(|| KiCadImportError::UnknownCopperLayer(name.into()))
     }
 
+    /// Expand `*.Cu` and named copper into sorted unique layer indices. Ignore other names and
+    /// reject undeclared copper.
     fn expand_layers(&self, names: &[String]) -> Result<Vec<TraceLayer>, KiCadImportError> {
         let mut layers = Vec::new();
         for name in names {
@@ -1593,6 +1771,7 @@ impl Importer {
         Ok(layers)
     }
 
+    /// Require a named coordinate pair and read its first two values.
     fn point_child(
         &mut self,
         node: &sexp::Sexp,
@@ -1605,6 +1784,8 @@ impl Importer {
         self.point_atoms(child, field)
     }
 
+    /// Read X then Y after the list head and record separate paths. A following rotation
+    /// belongs to the caller.
     fn point_atoms(&mut self, node: &sexp::Sexp, field: &str) -> Result<Point2, KiCadImportError> {
         Ok(Point2::new(
             self.number_atom(node, 1, &format!("{field}.x"))?,
@@ -1612,6 +1793,7 @@ impl Importer {
         ))
     }
 
+    /// Require a named scalar field and consume its first value.
     fn number_child(
         &mut self,
         node: &sexp::Sexp,
@@ -1624,6 +1806,8 @@ impl Importer {
         self.number_atom(child, 1, field)
     }
 
+    /// Convert oval dimensions to a centered slot along the longer axis. Other drills use one
+    /// diameter, skipping a rect tag. Drill offsets are ignored.
     fn pad_drill(
         &mut self,
         pad: &sexp::Sexp,
@@ -1668,6 +1852,7 @@ impl Importer {
         }))
     }
 
+    /// Require an atomic value at the supplied list index and record its exact interpretation.
     fn number_atom(
         &mut self,
         node: &sexp::Sexp,
@@ -1697,6 +1882,8 @@ impl Importer {
         Ok(value)
     }
 
+    /// Keep a nonblank URI and transform without loading the model. Infer format from the URI
+    /// and default to unit scale and zero offset and rotation.
     fn model_reference(
         &mut self,
         model: &sexp::Sexp,
@@ -1727,6 +1914,8 @@ impl Importer {
         })
     }
 
+    /// Read all three axes of a present xyz list. Use the group default for all axes when the
+    /// list is absent.
     fn model_xyz(
         &mut self,
         model: &sexp::Sexp,
@@ -1748,6 +1937,8 @@ impl Importer {
     }
 }
 
+/// Collect immediate text values after a list head, skipping nested lists. A missing list
+/// yields no values.
 fn atoms_after_name(node: Option<&sexp::Sexp>) -> Vec<String> {
     node.into_iter()
         .flat_map(|node| node.children().iter().skip(1))
@@ -1755,6 +1946,8 @@ fn atoms_after_name(node: Option<&sexp::Sexp>) -> Vec<String> {
         .collect()
 }
 
+/// Walk the source recursively to collect distinct nonempty names including references
+/// without a numeric declaration.
 fn collect_named_net_references(node: &sexp::Sexp, names: &mut BTreeSet<String>) {
     if node.list_name() == Some("net") {
         let name_index = usize::from(node.i32_at(1).is_some()) + 1;
@@ -1767,6 +1960,8 @@ fn collect_named_net_references(node: &sexp::Sexp, names: &mut BTreeSet<String>)
     }
 }
 
+/// Recognize only the exporter’s literal net-name equality clauses joined by spaced double
+/// bars. No general expression evaluation is attempted.
 fn parse_generated_net_condition(condition: &str) -> Option<Vec<String>> {
     let names = condition
         .split(" || ")
@@ -1780,6 +1975,8 @@ fn parse_generated_net_condition(condition: &str) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
+/// Reserve a first spelling verbatim. On repetition append the source index once. A
+/// preexisting suffixed name can still collide.
 fn unique_text(base: &str, used: &mut BTreeSet<String>, index: usize) -> String {
     if used.insert(base.to_owned()) {
         return base.to_owned();
@@ -1789,6 +1986,8 @@ fn unique_text(base: &str, used: &mut BTreeSet<String>, index: usize) -> String 
     candidate
 }
 
+/// Select the larger operand, keeping the left on equality. Report unresolved order against
+/// the supplied field.
 fn max_real(left: &Real, right: &Real, field: &str) -> Result<Real, KiCadImportError> {
     match left.predicate_cmp(right) {
         Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal) => Ok(left.clone()),
@@ -1797,6 +1996,8 @@ fn max_real(left: &Real, right: &Real, field: &str) -> Result<Real, KiCadImportE
     }
 }
 
+/// Select the smaller operand, keeping the left on equality. Report unresolved order
+/// against the supplied field.
 fn min_real(left: &Real, right: &Real, field: &str) -> Result<Real, KiCadImportError> {
     match left.predicate_cmp(right) {
         Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(left.clone()),
@@ -1805,30 +2006,38 @@ fn min_real(left: &Real, right: &Real, field: &str) -> Result<Real, KiCadImportE
     }
 }
 
+/// Consume every supported loose edge exactly once, reversing traversal as needed.
+/// Check the closing vertex for extra neighbours too. Each step scans the
+/// remaining edges, so an unordered chain can require quadratic incidence work.
 fn stitch_board_contours(
-    mut edges: Vec<BoardContourSegment>,
+    mut edges: Vec<(String, BoardContourSegment)>,
 ) -> Result<Vec<BoardContour>, KiCadImportError> {
     let mut contours = Vec::new();
-    while let Some(first) = edges.pop() {
+    while let Some((mut field, first)) = edges.pop() {
         let start = first.start().clone();
         let mut end = first.end().clone();
         let mut segments = vec![first];
-        while !import_points_equal(&end, &start)? {
+        loop {
+            let closed = import_points_equal(&end, &start)?;
             let mut matching = None;
-            for (index, candidate) in edges.iter().enumerate() {
-                if import_points_equal(candidate.start(), &end)?
-                    || import_points_equal(candidate.end(), &end)?
-                {
-                    matching = Some(index);
-                    break;
+            for (index, (_, candidate)) in edges.iter().enumerate() {
+                let forward = import_points_equal(candidate.start(), &end)?;
+                if forward || import_points_equal(candidate.end(), &end)? {
+                    if closed || matching.is_some() {
+                        return Err(KiCadImportError::BranchedBoardContour(field));
+                    }
+                    matching = Some((index, forward));
                 }
             }
-            let Some(index) = matching else {
-                segments.clear();
+            if closed {
                 break;
+            }
+            let Some((index, forward)) = matching else {
+                return Err(KiCadImportError::OpenBoardContour(field));
             };
-            let candidate = edges.swap_remove(index);
-            let candidate = if import_points_equal(candidate.start(), &end)? {
+            let (next, candidate) = edges.swap_remove(index);
+            field = next;
+            let candidate = if forward {
                 candidate
             } else {
                 reverse_board_segment(candidate)?
@@ -1837,13 +2046,15 @@ fn stitch_board_contours(
             segments.push(candidate);
         }
         let contour = BoardContour::from_segments(segments);
-        if contour.is_valid() {
-            contours.push(contour);
+        if !contour.is_valid() {
+            return Err(KiCadImportError::DegenerateBoardContour(field));
         }
+        contours.push(contour);
     }
     Ok(contours)
 }
 
+/// Require strict equality decisions for both coordinates without snapping endpoints.
 fn import_points_equal(first: &Point2, second: &Point2) -> Result<bool, KiCadImportError> {
     first
         .x
@@ -1853,6 +2064,8 @@ fn import_points_equal(first: &Point2, second: &Point2) -> Result<bool, KiCadImp
         .ok_or_else(|| KiCadImportError::IndeterminateGeometry("board contour incidence".into()))
 }
 
+/// Reverse traversal without changing a segment's image. Rebuild line bounds
+/// and circle evidence under the import policy, propagating a failed decision.
 fn reverse_board_segment(
     segment: BoardContourSegment,
 ) -> Result<BoardContourSegment, KiCadImportError> {
@@ -1897,7 +2110,53 @@ fn reverse_board_segment(
     })
 }
 
-fn order_contours_by_exact_area(
+/// A strictly interior hole cannot attain the board's minimum X. A circular
+/// sweep attains its minimum at an endpoint or at its circle's western pole.
+/// Visit starts only because closed contours also expose every end as a start.
+/// The importer emits only lines and arcs. Retain stable order for ties outside
+/// the single-exterior input contract.
+fn leftmost_contour(contours: &[BoardContour]) -> Result<usize, KiCadImportError> {
+    use hyperpath::ExplicitArcPointClassification;
+    let mut minimum = contours[0].segments()[0].start().x.clone();
+    let mut index = 0;
+    for (i, contour) in contours.iter().enumerate() {
+        for segment in contour.segments() {
+            let x = &segment.start().x;
+            if x.predicate_lt(&minimum)
+                .ok_or(KiCadImportError::IndeterminateBoardOutline)?
+            {
+                index = i;
+                minimum = x.clone();
+            }
+            if let BoardContourSegment::CircularArc(arc) = segment {
+                let west = Point2::new(
+                    arc.center().x.clone() - arc.radius().clone(),
+                    arc.center().y.clone(),
+                );
+                if west
+                    .x
+                    .predicate_lt(&minimum)
+                    .ok_or(KiCadImportError::IndeterminateBoardOutline)?
+                {
+                    match arc.classify_point(&west, crate::PREDICATE_POLICY) {
+                        ExplicitArcPointClassification::OnArc => {
+                            index = i;
+                            minimum = west.x;
+                        }
+                        ExplicitArcPointClassification::OnCircleOutsideSweep => {}
+                        _ => return Err(KiCadImportError::IndeterminateBoardOutline),
+                    }
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+
+/// Sort descending by absolute shoelace sum, preserving source order on ties.
+/// This selects a polygonal exterior and keeps deterministic cutout order.
+/// A curved contour's anchors alone cannot determine its enclosed area.
+fn order_contours_by_anchor_area(
     contours: Vec<BoardContour>,
 ) -> Result<Vec<BoardContour>, KiCadImportError> {
     let mut ordered: Vec<(Real, BoardContour)> = Vec::with_capacity(contours.len());
@@ -1919,6 +2178,8 @@ fn order_contours_by_exact_area(
     Ok(ordered.into_iter().map(|(_, contour)| contour).collect())
 }
 
+/// Twice the absolute signed area of the polygon joining consecutive starts.
+/// Require a certified sign even when cancellation gives a zero sum.
 fn contour_anchor_twice_area_magnitude(contour: &BoardContour) -> Result<Real, KiCadImportError> {
     let points = contour
         .segments()
@@ -1939,40 +2200,44 @@ fn contour_anchor_twice_area_magnitude(contour: &BoardContour) -> Result<Real, K
     }
 }
 
-fn exact_arc_through(start: Point2, mid: Point2, end: Point2) -> Option<ExplicitCircularArc> {
+/// Solve the perpendicular bisectors using twice the oriented determinant.
+/// Its sign chooses the sweep through the middle point, including major arcs.
+/// Board edges require success. Routes report failures as omitted arcs.
+fn exact_arc_through(
+    start: Point2,
+    mid: Point2,
+    end: Point2,
+    field: &str,
+) -> Result<ExplicitCircularArc, KiCadImportError> {
+    let undecided = || KiCadImportError::IndeterminateGeometry(field.into());
     let two = Real::from(2);
     let denominator = two
         * (start.x.clone() * (mid.y.clone() - end.y.clone())
             + mid.x.clone() * (end.y.clone() - start.y.clone())
             + end.x.clone() * (start.y.clone() - mid.y.clone()));
-    if denominator.predicate_sign() != Some(RealSign::Positive)
-        && denominator.predicate_sign() != Some(RealSign::Negative)
-    {
-        return None;
-    }
+    let direction = match denominator.predicate_sign().ok_or_else(undecided)? {
+        RealSign::Positive => ArcDirection::Ccw,
+        RealSign::Negative => ArcDirection::Cw,
+        RealSign::Zero => return Err(KiCadImportError::DegenerateBoardContour(field.into())),
+    };
     let squared =
         |point: &Point2| point.x.clone() * point.x.clone() + point.y.clone() * point.y.clone();
     let center_x = ((squared(&start) * (mid.y.clone() - end.y.clone())
         + squared(&mid) * (end.y.clone() - start.y.clone())
         + squared(&end) * (start.y.clone() - mid.y.clone()))
         / denominator.clone())
-    .ok()?;
+    .map_err(|_| undecided())?;
     let center_y = ((squared(&start) * (end.x.clone() - mid.x.clone())
         + squared(&mid) * (start.x.clone() - end.x.clone())
         + squared(&end) * (mid.x.clone() - start.x.clone()))
         / denominator)
-        .ok()?;
+        .map_err(|_| undecided())?;
     let center = Point2::new(center_x, center_y);
     let dx = start.x.clone() - center.x.clone();
     let dy = start.y.clone() - center.y.clone();
-    let radius = (dx.clone() * dx + dy.clone() * dy).sqrt().ok()?;
-    let orientation = (mid.x.clone() - start.x.clone()) * (end.y.clone() - start.y.clone())
-        - (mid.y.clone() - start.y.clone()) * (end.x.clone() - start.x.clone());
-    let direction = match orientation.predicate_sign()? {
-        RealSign::Positive => ArcDirection::Ccw,
-        RealSign::Negative => ArcDirection::Cw,
-        RealSign::Zero => return None,
-    };
+    let radius = (dx.clone() * dx + dy.clone() * dy)
+        .sqrt()
+        .map_err(|_| undecided())?;
     ExplicitCircularArc::new(
         center,
         radius,
@@ -1981,7 +2246,7 @@ fn exact_arc_through(start: Point2, mid: Point2, end: Point2) -> Option<Explicit
         direction,
         crate::PREDICATE_POLICY,
     )
-    .ok()
+    .map_err(|_| undecided())
 }
 
 /// Check numeric provenance as KiCad tokens enter the exact model.

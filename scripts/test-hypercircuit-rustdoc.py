@@ -13,7 +13,7 @@ from check_rustdoc_items import item_coverage
 
 
 def check(inventory, root):
-    """Check electrical and native replay items, public paths and target descriptions."""
+    """Check electrical, KiCad and native replay items, public paths and target descriptions."""
     report = json.loads(inventory.read_text())
     items = report["index"]
     crate = items[str(report["root"])]
@@ -24,6 +24,12 @@ def check(inventory, root):
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
+    if "layout" in modules:
+        files.add(str(source.with_name("kicad_import.rs")))
+        required.update({
+            "KiCadImportError", "KiCadImportOmission", "KiCadImportOptions",
+            "KiCadImportReport", "KiCadNumericImport",
+        })
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (
             "interchange.rs", "interchange/json.rs", "edit.rs", "edit/replay.rs",

@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit KiCad outline admission (15 December 2026)
+
+Keep the explicit chain failures and strict sweep check. Endpoints alone
+can give a two-arc exterior zero polygonal area. For mixed outlines the
+importer now compares actual minimum X values. Junction detection scans
+the remaining edges even after the first match. Revisit the quadratic
+scan on large unordered boards, preserving exact endpoint equality.
+
+Two fresh processes per revision ran the same completed fixtures with
+`interchange` on x86_64 Linux, rustc 1.100.0. Counts include setup,
+assertions, allocation and reallocation requests and requested bytes.
+The last column gives all-feature dispatch events before and after.
+
+| Fixture | `8e4019a6c` requests / bytes | Retained requests / bytes | Dispatch events |
+| --- | ---: | ---: | ---: |
+| Rectangle edit and reimport | 1,736 / 106,626 | 1,740 / 106,764 | 578 → 578 |
+| Placed rear rectangle | 928 / 58,049 | 928 / 58,049 | 630 → 630 |
+| Rejected rectangle cases | 1,403 / 83,854 | 1,403 / 83,854 | 516 → 516 |
+| Short arc inside rectangle | 706 / 45,931 | 730 / 47,639 | 670 → 710 |
+
+Only the short arc changed dispatch rows. Its supporting circle extends
+past the board. The added predicates exclude the western extremum from
+the selected sweep. Development rlib bytes grew from 128,061,354 to
+128,100,700 and summed object text from 21,418,824 to 21,426,907.
+Probe text grew from 31,493,081 to 31,534,517 bytes. Inline report,
+error and omission sizes stayed at 824, 56 and 72 bytes. Failures can
+now retain the validators' existing vectors. These observations do
+not measure peak memory, elapsed time or shipped sizes. See the
+[KiCad import audit](rustdoc-audit.md) for raw evidence.
+
 ### Hypercircuit editor replay and placement checks (15 December 2026)
 
 Keep history validation at both deserialization boundaries and check

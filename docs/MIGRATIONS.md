@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad board import (2026-12-15)
+
+Check `KiCadImportError` when reading board and footprint graphics.
+Repair open line or arc chains (`OpenBoardContour`), shared junctions
+(`BranchedBoardContour`) and collapsed edges, collinear arcs or
+two-line retraces (`DegenerateBoardContour`). Each error names a
+source item. Check for empty footprint names and explicit empty
+references on `Parse` failures. Inspect `UnsupportedEdgePrimitive`
+omissions for graphics outside the supported subset.
+
+Reimport curved outlines from the original board when checking old
+models. For a single exterior with strictly interior holes, the
+leftmost point of the retained sweeps and lines now identifies the
+exterior. This can reverse a mistaken exterior and cutout assignment
+for a circle drawn as two arcs. Import does not prove loop nesting
+or disjointness.
+
+Match `UndecidedConductorThickness { needed, stage }` separately from
+`InvalidConductorThickness`. The latter requires a proved nonpositive
+value. The `circuit_issues` and `layout_issues` fields of
+`InvalidImportedDesign` now carry the validation findings. Read
+`.len()` for the previous counts.
+
 ## Hypercircuit history and placement checks (2026-12-15)
 
 The editor keeps history schema v15. Direct `DesignHistory` deserialization

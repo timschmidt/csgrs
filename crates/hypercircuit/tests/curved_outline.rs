@@ -6,9 +6,10 @@
 use hypercircuit::Design;
 use hypercircuit::{
     AdapterKind, BoardContour, BoardContourSegment, BoardId, BoardOutline, Circuit, CircuitId,
-    KiCadExportOmission, KiCadExportOptions, KiCadImportOptions, KiCadImportReport,
-    NegotiatedRoutePolicy, NegotiatedRouteStatus, PcbDesignRules, PcbLayout, PcbStackup,
-    PlacementSolvePolicy, Real, SemanticDocument, StackupLayer, StackupLayerKind, TransientPolicy,
+    KiCadExportOmission, KiCadExportOptions, KiCadImportError, KiCadImportOptions,
+    KiCadImportReport, NegotiatedRoutePolicy, NegotiatedRouteStatus, PcbDesignRules, PcbLayout,
+    PcbStackup, PlacementSolvePolicy, Real, SemanticDocument, StackupLayer, StackupLayerKind,
+    TransientPolicy,
 };
 #[cfg(feature = "geometry")]
 use hypercircuit::{
@@ -561,7 +562,6 @@ fn rear_footprint_rectangle_becomes_a_placed_cutout() {
 /// A valid perimeter cannot hide a collapsed or unrecognized rectangular hole.
 #[test]
 fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
-    use hypercircuit::KiCadImportError;
     assert!(matches!(
         rectangular_board(r#"(gr_rect (start 1 1) (end 1 2) (layer "Edge.Cuts"))"#),
         Err(KiCadImportError::DegenerateBoardRectangle(_))
@@ -580,4 +580,145 @@ fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
             "{error}"
         );
     }
+}
+
+/// No valid outer loop may conceal a broken chain, a collapsed edge or an ambiguous junction.
+#[test]
+fn malformed_edge_cuts_fail_beside_a_valid_perimeter() {
+    use KiCadImportError::{BranchedBoardContour, DegenerateBoardContour, OpenBoardContour};
+    let cases = [
+        (
+            r#"(gr_line (start 5 5) (end 7 5) (stroke (width 0.1) (type default)) (layer "Edge.Cuts"))"#,
+            OpenBoardContour("outline[5]".into()),
+        ),
+        (
+            r#"(gr_line (start 5 5) (end 7 5) (layer "Edge.Cuts"))
+           (gr_arc (start 7 7) (mid 8 6) (end 7 5) (layer "Edge.Cuts"))"#,
+            OpenBoardContour("outline[5]".into()),
+        ),
+        (
+            r#"(footprint "hole" (at 12 12 90) (layer "B.Cu")
+           (fp_line (start 1 1) (end 2 1) (layer "Edge.Cuts")))"#,
+            OpenBoardContour("footprint[0].outline[4]".into()),
+        ),
+        (
+            r#"(gr_line (start 5 5) (end 5 5) (layer "Edge.Cuts"))"#,
+            DegenerateBoardContour("outline[5]".into()),
+        ),
+        (
+            r#"(gr_arc (start 5 5) (mid 6 5) (end 7 5) (layer "Edge.Cuts"))"#,
+            DegenerateBoardContour("outline[5]".into()),
+        ),
+        (
+            r#"(gr_line (start 5 5) (end 7 5) (layer "Edge.Cuts"))
+           (gr_line (start 5 5) (end 7 5) (layer "Edge.Cuts"))"#,
+            DegenerateBoardContour("outline[5]".into()),
+        ),
+        (
+            r#"(gr_arc (start 5 5) (mid 6 6) (end 7 5) (layer "Edge.Cuts"))
+           (gr_line (start 5 5) (end 7 5) (layer "Edge.Cuts"))
+           (gr_arc (start 5 5) (mid 4 4) (end 3 5) (layer "Edge.Cuts"))
+           (gr_line (start 5 5) (end 3 5) (layer "Edge.Cuts"))"#,
+            BranchedBoardContour("outline[7]".into()),
+        ),
+    ];
+    for (extra, expected) in cases {
+        assert_eq!(rectangular_board(extra).unwrap_err(), expected, "{extra}");
+    }
+}
+
+/// The anchor polygon of two semicircles has zero area. Its enclosed disc contains the square.
+#[test]
+fn curved_perimeter_encloses_polygon_even_when_its_anchors_are_collinear() {
+    let board = import_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+        (gr_rect (start 4 4) (end 6 6) (layer "Edge.Cuts"))
+        (gr_arc (start 5 0) (mid 0 5) (end 5 10) (layer "Edge.Cuts"))
+        (gr_arc (start 5 0) (mid 10 5) (end 5 10) (layer "Edge.Cuts")))"#,
+    )
+    .unwrap();
+    let outline = board.layout.outline;
+    assert!(outline.exterior.is_curved());
+    assert_eq!(outline.exterior.segments().len(), 2);
+    assert!(outline.exterior.is_valid());
+    for segment in outline.exterior.segments() {
+        let BoardContourSegment::CircularArc(arc) = segment else {
+            panic!("expected a semicircle")
+        };
+        assert_eq!(arc.center(), &p(5, 5));
+        assert_eq!(arc.radius(), &Real::from(5));
+        assert_eq!(arc.direction(), ArcDirection::Ccw);
+    }
+    assert_eq!(outline.cutouts.len(), 1);
+    assert_corner_cycle(&outline.cutouts[0], [p(4, 4), p(6, 4), p(6, 6), p(4, 6)]);
+}
+
+/// Empty identifiers from file contents must reach the caller as parse failures.
+#[test]
+fn empty_footprint_identifiers_are_errors() {
+    for extra in [
+        r#"(footprint "" (at 1 1))"#,
+        r#"(footprint "hole" (at 1 1) (property "Reference" ""))"#,
+    ] {
+        assert!(
+            matches!(rectangular_board(extra), Err(KiCadImportError::Parse(message)) if message.contains("footprint[0]")),
+            "{extra}"
+        );
+    }
+}
+
+/// A circle extending beyond the board matters only where the selected sweep reaches it.
+#[test]
+fn a_short_arc_cutout_does_not_use_the_entire_circle_bounds() {
+    let report = rectangular_board(
+        r#"
+        (gr_line (start 7 6) (end 7 14) (layer "Edge.Cuts"))
+        (gr_arc (start 7 6) (mid 8 10) (end 7 14) (layer "Edge.Cuts"))"#,
+    )
+    .unwrap();
+    assert!(!report.layout.outline.exterior.is_curved());
+    assert_eq!(report.layout.outline.cutouts.len(), 1);
+    assert!(report.layout.outline.cutouts[0].is_curved());
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Preserve both the strict refusal and the owning validator's diagnostic on bad thicknesses.
+#[test]
+fn conductor_thickness_errors_keep_their_evidence() {
+    use hypercircuit::LayoutValidationIssue;
+    let options = |value| {
+        KiCadImportOptions::new(
+            CircuitId::new("thickness").unwrap(),
+            BoardId::new("thickness").unwrap(),
+            value,
+        )
+    };
+    let z = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::classify_real_sign(&z, PredicatePolicy::STRICT)
+    else {
+        panic!("expected an unresolved sign")
+    };
+    assert_eq!(
+        KiCadImportReport::from_str("", options(z)).unwrap_err(),
+        KiCadImportError::UndecidedConductorThickness { needed, stage }
+    );
+    for invalid in [Real::zero(), Real::from(-1)] {
+        assert_eq!(
+            KiCadImportReport::from_str("", options(invalid)).unwrap_err(),
+            KiCadImportError::InvalidConductorThickness
+        );
+    }
+    assert_eq!(
+        rectangular_board(r#"(setup (stackup (layer "F.Cu" (type "copper") (thickness 0))))"#)
+            .unwrap_err(),
+        KiCadImportError::InvalidImportedDesign {
+            circuit_issues: vec![],
+            layout_issues: vec![LayoutValidationIssue::NonPositiveLayerThickness(
+                "F.Cu".into()
+            )],
+        }
+    );
 }

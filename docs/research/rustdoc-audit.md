@@ -40480,6 +40480,90 @@ Verified 38 files (247,849 bytes) on local evidence branch
 The digest recorded in `docs/evidence-archive.tsv` is
 `2817595d45a7fee81fd3858da6d1f02149df12308950561ef155e28f2223cd21`.
 
+## Hypercircuit KiCad board import and curved perimeters (2026-12-15)
+
+Read all of `crates/hypercircuit/src/kicad_import.rs` including numeric
+and omission records, layers, board and footprint graphics, models, pads,
+copper, companion rules, validation and the internal test. Traced endpoint
+and sweep handling through `crates/hyperpath/src/segment.rs`,
+`crates/hyperpath/src/arc.rs` and
+`crates/hypercircuit/src/layout/board_boundary.rs`. Checked affected cases
+in `crates/hypercircuit/tests/curved_outline.rs`, the project fixture in
+`crates/hypercircuit/tests/layout.rs`, the native comparison in
+`crates/hypercircuit/tests/easyduino.rs` and the public importer paths in
+`crates/hypercircuit/src/lib.rs`. The layout gate in
+`scripts/test-hypercircuit-rustdoc.py` now requires all five importer
+exports and item documentation throughout the file.
+
+### Failure evidence and contract
+
+At `8e4019a6c`, a disconnected line beside a valid rectangle added
+four numeric records without changing layout or omissions. Two
+semicircles with a square cutout exchanged material and hole roles.
+An empty footprint library name panicked. All three initial tests
+failed. Retained five tests cover those failures and related cases.
+
+For P6, P8, P17–P20 and P30, every supported loose line and arc must
+participate in a closed chain. Reject an open end, extra neighbours at
+a junction including the closing vertex, collapsed lines, collinear
+arcs and two-line retraces. Tests check the typed error and exact board
+or footprint source location, including a reversed continuation. Empty
+explicit references and library names fail parsing. Distinguish an
+undecided thickness sign from nonpositive thickness and retain both
+validation issue lists. See `docs/MIGRATIONS.md`.
+
+For one exterior with strictly interior holes, the smallest X is on the
+exterior. Each line attains its minimum at an endpoint. On a circular
+arc the only additional candidate is the western pole when it belongs
+to the selected sweep. Check that incidence with Hyperpath. Tests check
+a circle with collinear anchors, including center, radius, traversal and
+hole corners, and a short arc whose full circle would reverse the result.
+Keep the earlier stable anchor order for cutouts. Import alone does
+not certify simple loops, nesting or disjointness. Unsupported primitives
+can still be omissions. The edge search remains quadratic.
+
+### Focused verification
+
+Passed 67 layout, 201 interchange and 273 all-feature test executions
+plus the pinned Easyduino comparison of all six source projects, native
+documents and serialization hashes. Reran all ten interchange outline
+tests after strengthening diagnostics. Passed scoped Clippy with warnings
+denied, private documentation in all three configurations, interchange
+and all-feature doctests and workspace formatting. External dependencies emitted warnings in
+verbose test logs. The session waiver
+excludes full workflow verification. The `semantic_edit` example
+refused the open board without output. On the valid board it preserved
+the edited width through undo, redo and a second export. The starting
+corner rotated on replay.
+
+Private JSON and HTML verified all 146 importer items in each build.
+Checked 585, 653 and 773 root exports respectively. Deleting the
+private exterior helper's description in a scratch inventory failed the
+gate. Inspected rendered public and private items, the expanded numeric
+unit test and 10 and 13 expanded outline tests. Excluding generated trait
+members, the all-feature library inventory has 9,092 documented items
+of 10,209 across 60 source files. The remaining 1,117 gaps span 12 files.
+These counts do not measure whole-repository review progress.
+
+Four development probes compared the same completed cases. Only
+the short sweep changed dispatch rows, from 670 to 710 events.
+See `docs/research/feature-tradeoffs.md` for allocations and sizes.
+
+### Open importer issues
+
+A separate retained `project.rs` probe found `0.1234567890123456789010`
+in project JSON became `0.12345678901234568` in both the audit input
+and the resulting width. An escaped duplicate width key silently won.
+Check the exact JSON boundary, conflicting rule assignments, duplicate
+net codes and layer names, repeated pin bindings, generated name
+collisions, drill offsets, substituted pad shapes and omitted zone
+polygons. These are outside the board contour repair.
+
+Verified 46 files (281,612 bytes) on local evidence branch
+`rustdoc-kicad-20261215` at `ea850dc934cf91053090bb4e4889038b99b6ff66`.
+The digest recorded in `docs/evidence-archive.tsv` is
+`d7be78e1dc232f5e4b6f7ca528cb3e3b42060bbee99221d364144313440af74a`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
