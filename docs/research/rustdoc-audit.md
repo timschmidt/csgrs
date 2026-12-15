@@ -44163,6 +44163,112 @@ Verified 105 files (1,327,886 bytes) on local evidence branch
 The record digest is
 `6033817f85b2dc432c87aae366e287d3fdb9fb814dfe82aebf75fef7c0b90363`.
 
+## HyperDRC width, apparent height and indexed failures (15 December 2026)
+
+Reviewed against `87f7df255` for P6, P8, P9, P14, P19, P20 and P30.
+The boundary is a layer of retained profiles or native material
+components. Individual profiles can overlap. Width screening cannot
+certify the minimum neck in the union. Apparent height measures the
+larger native axis extent. No glyphs are reconstructed.
+
+The whole-file review covered the three files below, including the
+moved implementations and the tests of their shared assumptions.
+
+- `crates/hyperdrc/src/checks/layer/width.rs`
+- `crates/hyperdrc/src/checks/layer/width_regressions.rs`
+- `crates/hyperdrc/src/geometry/violations.rs`
+
+Reviewed the affected paths in the following files. These entries
+alone confer no whole-file credit.
+
+- `crates/hyperdrc/src/checks/layer.rs`, exports, callers and existing
+  convex, opening and complex project tests. The inventory still found
+  five undocumented functions plus the test module.
+- `crates/hyperdrc/src/checks/layer/openings.rs` and
+  `crates/hyperdrc/src/checks/measurements.rs`, signed round opening,
+  material thresholds and removal of redundant measurement wrappers.
+- `crates/hyperdrc/src/geometry.rs`, `crates/hyperdrc/src/geometry/types.rs`
+  and `crates/hyperdrc/src/geometry/types/tests.rs`, polygon measurements
+  and the route from native profiles to report shapes.
+- `crates/hyperdrc/src/region/area_regressions.rs` and
+  `crates/hyperdrc/src/region/bounds_regressions.rs`, direct area and
+  bounds assertions after wrapper removal.
+- `crates/hyperdrc/src/report.rs`, violation construction, subject and
+  index changes, identity inputs and subsequent context binding.
+  Check optional field ties when reviewing subject ordering.
+
+### Reproduction and acceptance
+
+Five new regressions failed on the parent. A unit disk outside the
+drawing range prevented a clear decision or area exclusion. A local
+measurement or projection error suppressed independently reportable
+neighbors. Apparent height also lost source positions. Native profiles
+now reach the strict screen before a drawing is requested. Failures keep
+the source index and refresh both identities. An enumeration failure
+or shared solver denial still invalidates the entire review. See the
+[migration notes](../MIGRATIONS.md#hyperdrc-width-and-apparent-text-height-2026-12-15).
+
+The denial control already passed. Added cold, warm, cancellation and
+retry checks across the worker threshold with 78 known rectangles
+and two remote disks, plus serial dispatch checks for work and
+coefficient limits. A ninth regression reproduced an overclaim on
+a 1,152 square unit sawtooth. Retention for complexity now labels a
+skipped opening. The 256-fragment limit and original diamond test stand.
+
+At 0.0762 mm on HVP109A, the original front copper result was one
+unindexed error. Replaying 1,778 individual profiles located seven
+refusals. All seven eroded at −0.0381 mm and failed during dilation.
+The revised layer retains seven distinct errors plus 542 polygons
+in one warning. The check remains inconclusive. The archive includes
+the individual outcomes, phase probes, report hashes and the
+[resource comparison](feature-tradeoffs.md#hyperdrc-profile-width-and-independent-failures-15-december-2026).
+
+For zone 1772, scaling coordinates and distances by 10,000 preserved
+the refusal. The full 11 points and the four at positions 0, 2, 3, 5
+both reproduce it. The trace reaches a round join with distinct ends
+and a missing tangent after a span collapses. A scratch branch using
+the certified source turn and distance sign returned geometry in both
+cases. That experiment did not certify the selected arc or the filled
+result. It made no change to Hypercurve. Retain both witnesses for
+geometric acceptance and recheck the six pads separately.
+
+### Verification and limits
+
+The initial debug filter also selected a timed gate and was stopped
+after 23 passes. A narrower parent run passed 46 tests. The intermediate
+lint found unused forwarding helpers and a needless borrow. A mechanical
+edit then broke two unrelated multipolygon calls. Restoring those calls
+gave 117 focused passes. The archive records each stage as a cumulative
+patch and tree. Final code checks used tree
+`b86dc3d17612e678a2edb06d509f89dbd415c276`.
+
+- All-feature HyperDRC release passed 2,151 tests including required
+  complex fixtures. The 60 s wall gate covers the copper checks.
+  The Linux 120 s KiCad gate counts the calling thread, excluding
+  spawned workers. Separate process measurements include them.
+- Debug passed 816 library tests and 115 integration tests. Three
+  doctests passed, along with all-target HyperDRC Clippy at denied
+  warnings, workspace format, private and public docs at denied warnings.
+  Seven selected EasyDuino and 25 fabrication tests passed in release
+  with HyperCircuit `drc,interchange`. Verbose builds show dependency
+  warnings. The owner waived the full workflow matrix for this session.
+- The selected files exposed 178 library and 202 test-configuration
+  declarations in private Rustdoc JSON excluding derived trait members.
+  Removing documentation one item at a time detected every omission.
+  The separate expansion scan found docs on all 92 selected ordinary
+  tests. Checked four private and two public rendered passages.
+  The wider library inventory still reports 3,381 of 4,435 documented,
+  and 3,782 of 4,960 with test configuration. These counts do not
+  establish semantic review or repository coverage.
+- The changed Rust files retained 40 public function signatures and
+  245 existing test bodies under whitespace and doc normalization,
+  accounting for calls redirected to the same area and bounds methods.
+
+Verified 119 files (1,044,359 bytes) on local evidence branch
+`rustdoc-hyperdrc-widths-20261215` at `3881e49f1002c830def37b822a0c353dd8bb9a60`.
+The record digest is
+`414e641390e2d78df4f36e8f5bc3313094dd5a514ab4f6c255142e5a9c9c9768`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -44176,8 +44282,9 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
-Trace HVP109A F.Cu custom pad 65 through offset refusal. Check
-whether a failed island hides earlier independent findings.
+Verify round joins at collapsed spans on HVP109A F.Cu zone 1772
+and its four-point reduction. Trace pads 65, 226–229 and 305 through
+dilation and compare completed openings with independent expectations.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Check the remaining fallback after skipped custom primitives,

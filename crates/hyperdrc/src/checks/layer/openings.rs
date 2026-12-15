@@ -404,6 +404,21 @@ pub fn solder_mask_annular_ring_readiness(
     )
 }
 
+/// Subtract the round reconstruction from the original material. The
+/// supplied signed radius controls the erosion then dilation. Negative
+/// radii reverse that order. Stop at the first failed geometry operation.
+pub(super) fn opening_loss(
+    island: &PcbRegion,
+    radius: &Scalar,
+    check: &str,
+    name: &str,
+) -> Result<PcbRegion, Box<Violation>> {
+    let names = || vec![name.to_owned()];
+    let eroded = offset_for_check(island, -radius.clone(), check, names())?;
+    let reconstructed = offset_for_check(&eroded, radius.clone(), check, names())?;
+    difference_for_check(island, &reconstructed, check, names())
+}
+
 /// Warn about material lost by a round opening of the supplied mask.
 ///
 /// Erode then dilate by half `min_width`. A negative width reverses the
@@ -421,13 +436,9 @@ pub fn solder_mask_sliver(
     const CHECK: &str = "solder-mask-sliver";
     review_layers(CHECK, &[mask_name], |findings| {
         let names = || vec![mask_name.to_owned()];
-        let opening = || {
-            let radius = crate::scalar::half(min_width);
-            let eroded = offset_for_check(mask, -radius.clone(), CHECK, names())?;
-            let reconstructed = offset_for_check(&eroded, radius, CHECK, names())?;
-            difference_for_check(mask, &reconstructed, CHECK, names())
-        };
-        let Some(lost) = record_result(findings, opening()) else {
+        let radius = crate::scalar::half(min_width);
+        let Some(lost) = record_result(findings, opening_loss(mask, &radius, CHECK, mask_name))
+        else {
             return Ok(());
         };
         let mut shapes =

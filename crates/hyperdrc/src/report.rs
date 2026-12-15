@@ -253,9 +253,22 @@ impl Violation {
         }
     }
 
-    /// Attaches structured semantic subjects and includes them in the stable id.
+    /// Replace the subjects and recompute both identities with the default
+    /// evidence context. Attach any release and policy digests afterwards.
     pub fn with_subjects(mut self, subjects: Vec<FindingSubject>) -> Self {
         self.subjects = subjects;
+        self.refresh_ids()
+    }
+
+    /// Attach the source profile index before binding the release context.
+    /// Distinguish failures on the same layer even when both have no geometry.
+    pub(crate) fn with_island_index(mut self, index: usize) -> Self {
+        self.island_index = Some(index);
+        self.refresh_ids()
+    }
+
+    /// Refresh the waiver and evidence identities after changing their inputs.
+    fn refresh_ids(mut self) -> Self {
         self.id = violation_id(
             &self.check,
             &self.layers,
@@ -264,15 +277,7 @@ impl Violation {
             &self.locations,
             &self.subjects,
         );
-        self.evidence_id = evidence_id(
-            &self.check,
-            &self.layers,
-            self.island_index,
-            &self.polygons,
-            &self.locations,
-            &self.subjects,
-            &EvidenceContext::default(),
-        );
+        self.bind_evidence_context(&EvidenceContext::default());
         self
     }
 

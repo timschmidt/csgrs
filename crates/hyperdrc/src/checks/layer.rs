@@ -85,19 +85,25 @@ mod spacing;
 /// Review clearance conflicts on one process layer.
 pub use spacing::{mask_island_keepout, paste_aperture_spacing, solder_mask_opening_spacing};
 mod width;
+/// Width and legend review across unavailable drawings, independent profiles and shared denial.
+#[cfg(test)]
+mod width_regressions;
+#[cfg(test)]
 use width::convex_polygon_width_at_least;
+/// Check individual copper and legend profiles before projecting findings.
+pub use width::{min_copper_neck_width, silkscreen_min_width, silkscreen_text_height_readiness};
 
 use hyperlimit::Point2;
 
 use crate::PREDICATE_POLICY;
 
-use crate::checks::{difference_for_check, offset_for_check};
+#[cfg(test)]
+use crate::checks::difference_for_check;
 use crate::geometry::{
-    Coord, LineString, MultiPolygon, Polygon, RuleGeometryProvenance, SourceGridFacts,
-    multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
+    Coord, LineString, RuleGeometryProvenance, SourceGridFacts, multipolygon_to_shapes_scalar,
 };
 #[cfg(test)]
-use crate::geometry::{polygons_to_profile, rect_polygon};
+use crate::geometry::{Polygon, polygon_to_profile, polygons_to_profile, rect_polygon};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
@@ -195,314 +201,6 @@ fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &
     })
 }
 
-/// Warn about legend material removed by opening each supplied polygon
-/// at half the requested width. Skip convex strokes with certified support
-/// width at least the limit. If opening yields no reportable loss, retain
-/// a stroke whose positive axis extent is already too small. Report shapes
-/// must exceed `min_area`. Geometry failures produce uncertainty findings.
-pub fn silkscreen_min_width(
-    silk_name: &str,
-    silk: &PcbRegion,
-    min_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("silkscreen-min-width", &[silk_name], || {
-        let radius = crate::scalar::half(min_width);
-        let polygons = silk.try_to_multipolygon()?.0;
-        log::trace!(
-            "silkscreen-min-width: layer={silk_name} polygons={} min_width={min_width:#.6}",
-            polygons.len(),
-            min_width = min_width.diagnostic_decimal(-256),
-        );
-        let mut shapes = Vec::new();
-
-        for polygon in polygons {
-            // A convex island has no feature narrower than its minimum support
-            // width. Exact opening would otherwise report the rounded-off convex
-            // corners of any wide stroke, which are not thin features.
-            if convex_polygon_width_at_least(&polygon, min_width) {
-                continue;
-            }
-            // Apply morphological opening to one disconnected legend island at a
-            // time. Whole-layer opening can create pathological boolean operations
-            // on dense Gerber packages, while island-local opening is equivalent
-            // for independent silkscreen strokes.
-            let dimension_below_limit = polygon_dimension_below_limit(&polygon, min_width)?;
-            let area_above_gate =
-                crate::scalar::try_compare(&polygon_area_scalar(&polygon)?, min_area)?.is_gt();
-            let island = polygon_to_profile(polygon, Some(metadata(silk_name)));
-            let eroded = match offset_for_check(
-                &island,
-                -radius.clone(),
-                "silkscreen-min-width",
-                vec![silk_name.to_string()],
-            ) {
-                Ok(eroded) => eroded,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let reconstructed = match offset_for_check(
-                &eroded,
-                radius.clone(),
-                "silkscreen-min-width",
-                vec![silk_name.to_string()],
-            ) {
-                Ok(reconstructed) => reconstructed,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let thin_features = match difference_for_check(
-                &island,
-                &reconstructed,
-                "silkscreen-min-width",
-                vec![silk_name.to_string()],
-            ) {
-                Ok(thin_features) => thin_features,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let mut island_shapes =
-                multipolygon_to_shapes_scalar(&thin_features.try_to_multipolygon()?, min_area)?;
-            // Native offset can conservatively retain an island when collapse is
-            // uncertain. The exact promoted envelope remains a sound readiness
-            // fallback for a globally undersized disconnected stroke.
-            if island_shapes.is_empty() && dimension_below_limit && area_above_gate {
-                island_shapes =
-                    multipolygon_to_shapes_scalar(&island.try_to_multipolygon()?, min_area)?;
-            }
-            shapes.extend(island_shapes);
-        }
-
-        if shapes.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "silkscreen-min-width",
-            Severity::Warning,
-            vec![silk_name.to_string()],
-            None,
-            shapes,
-            Vec::new(),
-            Some(format!(
-                "silkscreen features are removed by opening with width {min_width}"
-            )),
-        )])
-    })
-}
-
-/// Warn when disconnected silkscreen islands are smaller than a text-height budget.
-///
-/// Flattened Gerber geometry has already lost true text strings, font metrics,
-/// and bottom-side mirroring semantics. This check therefore uses the larger
-/// bounding-box dimension of each disconnected island as a conservative
-/// readability proxy for tiny glyphs, pin-1 dots, polarity marks, and small
-/// reference-designator fragments.
-///
-/// Small physical character size is an explicit release-review parameter rather
-/// than an implicit artifact of the CAD font.
-pub fn silkscreen_text_height_readiness(
-    silk_name: &str,
-    silk: &PcbRegion,
-    min_text_height: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("silkscreen-text-height-readiness", &[silk_name], || {
-        if crate::scalar::try_compare(min_text_height, &Scalar::zero())?.is_le() {
-            return Ok(Vec::new());
-        }
-
-        let polygons = silk.try_to_multipolygon()?.0;
-        log::trace!(
-            "silkscreen text-height readiness: layer={silk_name} islands={} min_text_height={min_text_height:#.6}",
-            polygons.len(),
-            min_text_height = min_text_height.diagnostic_decimal(-256),
-        );
-        let mut violations = Vec::new();
-        let mut measured_islands = 0usize;
-
-        for (island_index, polygon) in polygons.into_iter().enumerate() {
-            let area = polygon_area_scalar(&polygon)?;
-            if crate::scalar::try_compare(&area, min_area)?.is_le() {
-                continue;
-            }
-            let Some(exact_bounds) = polygon_bounds_scalar(&polygon)? else {
-                continue;
-            };
-            measured_islands += 1;
-            let width = &exact_bounds[2] - &exact_bounds[0];
-            let height = &exact_bounds[3] - &exact_bounds[1];
-            let apparent_height = if crate::scalar::try_compare(&width, &height)?.is_ge() {
-                width
-            } else {
-                height
-            };
-            if crate::scalar::try_compare(&apparent_height, min_text_height)?.is_ge() {
-                continue;
-            }
-
-            let Some(location) = super::measurements::polygon_report_center(&polygon)? else {
-                continue;
-            };
-            let island = polygon_to_profile(polygon, Some(metadata(silk_name)));
-            violations.push(Violation::new(
-            "silkscreen-text-height-readiness",
-            Severity::Warning,
-            vec![silk_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&island.try_to_multipolygon()?, min_area)?,
-            vec![location],
-            Some(format!(
-                "silkscreen island apparent text height {apparent_height:#.6} is below minimum {min_text_height:#.6}; review legend, polarity, and pin-1 mark legibility",
-                apparent_height = apparent_height.diagnostic_decimal(-256),
-                min_text_height = min_text_height.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        log::trace!(
-            "silkscreen text-height readiness finished: layer={silk_name} measured_islands={} violations={}",
-            measured_islands,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Screen copper for narrow features per supplied polygon. Authored polygons
-/// may overlap, so this does not measure necks in a regularized layer union.
-/// Skip certified wide convex shapes and areas at or below `min_area`.
-/// Retain whole islands with a positive undersized axis extent or more
-/// than 256 native boundary fragments. Otherwise report material lost by
-/// opening at half `min_width`, subject to the area gate. A failed geometry
-/// operation produces an uncertainty finding. A retained complex island
-/// needs review even when no narrow feature has been proved.
-pub fn min_copper_neck_width(
-    copper_name: &str,
-    copper: &PcbRegion,
-    min_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("minimum-copper-neck-width", &[copper_name], || {
-        /// Maximum native fragment count across all loops of one opening input.
-        const MAX_MORPHOLOGY_FRAGMENTS: usize = 256;
-        let radius = crate::scalar::half(min_width);
-        let source_polygons = copper.try_to_multipolygon()?.0;
-        log::trace!(
-            "min-copper-neck: layer={copper_name} polygons={} min_width={min_width:.6} min_area={min_area:.6}",
-            source_polygons.len()
-        );
-
-        // Morphological opening: erode by r, then dilate by r. Features that cannot
-        // contain a disk of radius r disappear, which makes this a useful fast
-        // approximation for "minimum neck width" checks on copper. This follows the
-        // dilation/erosion algebra formalized in Heijmans and Ronse,
-        // "The algebraic basis of mathematical morphology I. Dilations and erosions",
-        // Computer Vision, Graphics, and Image Processing, 1990.
-        //
-        // Run the opening per polygon island instead of against the whole layer.
-        // Real production pours can contain hundreds or thousands of independent
-        // islands; feeding that entire multipolygon into one offset/difference can
-        // create pathological boolean work in the geometry kernel even though the
-        // minimum-neck question is local to each island. Per-island opening preserves
-        // the check's intent while bounding each offset operation to a much smaller
-        // contour set.
-        let mut shapes = Vec::new();
-        let mut complexity_retained_count = 0_usize;
-        for (island_index, polygon) in source_polygons.iter().enumerate() {
-            log::trace!(
-                "min-copper-neck: layer={copper_name} island={island_index} exterior_vertices={} holes={}",
-                polygon.exterior().0.len(),
-                polygon.interiors().len()
-            );
-            // A convex island has no local neck narrower than its minimum support
-            // width. Certify that width from the native boundary so
-            // ordinary round/rectangular pads do not enter the much more expensive
-            // offset-and-Boolean morphology path.
-            if convex_polygon_width_at_least(polygon, min_width) {
-                continue;
-            }
-            let area_above_gate =
-                crate::scalar::try_compare(&polygon_area_scalar(polygon)?, min_area)?.is_gt();
-            if !area_above_gate {
-                continue;
-            }
-            let source = MultiPolygon(vec![polygon.clone()]);
-            let dimension_below_limit = polygon_dimension_below_limit(polygon, min_width)?;
-            if dimension_below_limit {
-                // Either axis-aligned support width is itself a valid upper bound
-                // on global feature width. An island below the rule therefore
-                // needs review without an offset or Boolean construction.
-                shapes.extend(multipolygon_to_shapes_scalar(&source, min_area)?);
-                continue;
-            }
-            let fragments = polygon
-                .try_exact_region()?
-                .boundary_loops()
-                .iter()
-                .map(|boundary| boundary.len())
-                .sum::<usize>();
-            if fragments > MAX_MORPHOLOGY_FRAGMENTS {
-                // Readiness checks must have a deterministic work bound even for
-                // production pours with enormous merged contours. Retaining the
-                // candidate is conservative and avoids hiding a possible neck.
-                complexity_retained_count += 1;
-                shapes.extend(multipolygon_to_shapes_scalar(&source, min_area)?);
-                continue;
-            }
-            let island = polygon_to_profile(polygon.clone(), Some(metadata(copper_name)));
-            let eroded = match offset_for_check(
-                &island,
-                -radius.clone(),
-                "minimum-copper-neck-width",
-                vec![copper_name.to_string()],
-            ) {
-                Ok(eroded) => eroded,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let reconstructed = match offset_for_check(
-                &eroded,
-                radius.clone(),
-                "minimum-copper-neck-width",
-                vec![copper_name.to_string()],
-            ) {
-                Ok(reconstructed) => reconstructed,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let thin = match difference_for_check(
-                &island,
-                &reconstructed,
-                "minimum-copper-neck-width",
-                vec![copper_name.to_string()],
-            ) {
-                Ok(thin_features) => thin_features.try_to_multipolygon()?,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            shapes.extend(multipolygon_to_shapes_scalar(&thin, min_area)?);
-        }
-
-        if shapes.is_empty() && complexity_retained_count == 0 {
-            return Ok(Vec::new());
-        }
-
-        let message = if complexity_retained_count == 0 {
-            format!("copper features are removed by opening with width {min_width}")
-        } else {
-            format!(
-                "copper features are removed by opening with width {min_width}; {complexity_retained_count} island(s) were retained because their contours exceeded the bounded morphology complexity"
-            )
-        };
-
-        Ok(vec![Violation::new(
-            "minimum-copper-neck-width",
-            Severity::Warning,
-            vec![copper_name.to_string()],
-            None,
-            shapes,
-            Vec::new(),
-            Some(message),
-        )])
-    })
-}
-
 /// Run the `acid_trap_candidates` design-readiness check or report helper.
 pub fn acid_trap_candidates(
     copper_name: &str,
@@ -538,16 +236,6 @@ pub fn acid_trap_candidates(
     })
 }
 
-/// Smaller exact axis extent, absent for empty bounds. Propagate failed bounds and ordering.
-fn polygon_minimum_bounding_dimension_scalar(
-    polygon: &Polygon<f64>,
-) -> Result<Option<Scalar>, crate::PcbGeometryUncertainty> {
-    let Some(bounds) = polygon_bounds_scalar(polygon)? else {
-        return Ok(None);
-    };
-    short_span(bounds).map(Some)
-}
-
 /// Select the smaller native axis span. A refused ordering propagates.
 fn short_span(bounds: [Scalar; 4]) -> Result<Scalar, crate::PcbGeometryUncertainty> {
     let width = &bounds[2] - &bounds[0];
@@ -557,20 +245,6 @@ fn short_span(bounds: [Scalar; 4]) -> Result<Scalar, crate::PcbGeometryUncertain
     } else {
         height
     })
-}
-
-/// Require a positive extent strictly below the limit. Empty bounds supply no evidence.
-fn polygon_dimension_below_limit(
-    polygon: &Polygon<f64>,
-    limit: &Scalar,
-) -> Result<bool, crate::PcbGeometryUncertainty> {
-    let Some(dimension) = polygon_minimum_bounding_dimension_scalar(polygon)? else {
-        return Ok(false);
-    };
-    Ok(
-        crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
-            && crate::scalar::try_compare(&dimension, limit)?.is_lt(),
-    )
 }
 
 /// Run the `mechanical_layer_geometry` design-readiness check or report helper.

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC width and apparent text height (2026-12-15)
+
+The three [profile checks](../crates/hyperdrc/src/checks/layer/width.rs)
+keep their signatures and rule names. A single layer can now produce
+both indexed geometry errors and valid findings on other profiles.
+Process all entries. An error still leaves the check inconclusive.
+Enumeration failure and shared resource denial still reject partial
+output. Profiles that clear the native test need no display coordinates.
+
+Profile indices start at zero in the input layer. They participate in
+both finding identities. Review affected waivers and baseline differences,
+especially for previously unindexed failures and recovered warnings.
+Attach subjects before binding evidence to the release and policy.
+For copper profiles over the contour limit, the warning now gives the
+number that skipped opening. This count alone cannot establish a defect.
+
 ## HyperDRC decimal outlines and artwork roles (2026-12-15)
 
 - Regenerate KiCad outline, panel and copper baselines. Straight

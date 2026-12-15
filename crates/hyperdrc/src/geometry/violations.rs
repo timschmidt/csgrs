@@ -44,7 +44,7 @@ pub fn multipolygon_to_shapes_scalar(
     crate::operations::evaluate("report-area-filter", None, || {
         let mut shapes = Vec::new();
         for polygon in &multipolygon.0 {
-            let area = polygon_area_scalar(polygon)?;
+            let area = polygon.try_area()?;
             if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
                 continue;
             }
@@ -100,13 +100,6 @@ pub(crate) fn finite_shape(
     })
 }
 
-/// Return native filled area or propagate construction, integration or budget failure.
-pub(crate) fn polygon_area_scalar(
-    polygon: &Polygon<f64>,
-) -> Result<Scalar, crate::PcbGeometryUncertainty> {
-    polygon.try_area()
-}
-
 /// Filled-set area, including overlap regularization. Authored report profiles
 /// may overlap or repeat and cannot be summed as independent material.
 #[cfg(test)]
@@ -120,14 +113,6 @@ pub(crate) fn multipolygon_area_scalar(
             _ => super::polygons_to_profile(multipolygon.0.clone(), None).try_area(),
         }
     })
-}
-
-/// Return native extrema in min X, min Y, max X, max Y order. Empty bounds
-/// remain absent. A failed construction or query propagates as uncertainty.
-pub(crate) fn polygon_bounds_scalar(
-    polygon: &Polygon<f64>,
-) -> Result<Option<[Scalar; 4]>, crate::PcbGeometryUncertainty> {
-    polygon.try_bounds()
 }
 
 /// Copy report points in traversal order, preserving any closing vertex.

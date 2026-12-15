@@ -217,7 +217,20 @@ supporting lines. The proof uses native lines and circular arcs. Changing
 the number of samples in a report cannot establish that a feature is wide
 enough. Otherwise the checks look for material lost by erosion followed
 by dilation at half the rule width, subject to the report area threshold.
-Geometry failures produce uncertainty findings.
+
+[Width and apparent text height](layer/width.rs) use native profiles in
+source order. A clear or area-excluded island needs no report drawing.
+If measurement, opening or projection fails for one profile, its
+`geometry-uncertainty` carries the zero-based profile index. Read those
+errors alongside any warning for the other material. Width warnings group
+polygons in source order. Text warnings identify individual profiles and
+use the larger axis extent as a proxy for height. A long, thin stroke
+can pass this test.
+
+Failure to enumerate profiles or denial of shared work invalidates the
+whole review. Copper layers with at least 64 profiles may use up to four
+threads, including the caller. A solver budget, growth limit or cancellation
+frame keeps the review on the calling thread.
 
 An undersized positive axis extent can flag a whole copper island directly
 or flag a legend stroke when opening yields no reportable loss. Copper

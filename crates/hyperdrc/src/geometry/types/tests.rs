@@ -1,7 +1,6 @@
 //! Exercise exact profile measurements, shared caches and unavailable integrals.
 
 use super::*;
-use crate::geometry::polygon_area_scalar;
 
 /// Build a closed unit square with initially cold area and bounds caches.
 fn square() -> Polygon<f64> {
@@ -23,7 +22,7 @@ fn failed_source_construction_does_not_publish_placeholder_area_or_bounds() {
     let invalid = Polygon::new(LineString(Vec::new()), Vec::new());
     assert!(invalid.exact_construction_error().is_some());
     assert!(invalid.exact_area().is_err());
-    assert!(polygon_area_scalar(&invalid).is_err());
+    assert!(invalid.try_area().is_err());
     assert!(invalid.exact_bounds().is_err());
 
     let warm = square();
@@ -32,7 +31,7 @@ fn failed_source_construction_does_not_publish_placeholder_area_or_bounds() {
     let valid_clone = warm.clone();
     let invalid = warm.with_exact_construction_error("retained source failure");
     assert!(invalid.exact_area().is_err());
-    assert!(polygon_area_scalar(&invalid).is_err());
+    assert!(invalid.try_area().is_err());
     assert!(invalid.exact_bounds().is_err());
     assert_eq!(valid_clone.exact_area(), Ok(&Real::one()));
     assert!(valid_clone.exact_bounds().unwrap().is_some());
@@ -52,7 +51,7 @@ fn denied_area_query_remains_retryable_and_cannot_use_report_area() {
             hypercurve::WorkBudget::ZERO,
             || {
                 crate::test_support::deny_refinement();
-                during = Some((polygon.exact_area().cloned(), polygon_area_scalar(&polygon)));
+                during = Some((polygon.exact_area().cloned(), polygon.try_area()));
             },
         );
         assert!(denied.result.is_err());
@@ -60,7 +59,7 @@ fn denied_area_query_remains_retryable_and_cannot_use_report_area() {
         assert!(cached.is_err());
         assert!(measured.is_err());
         assert_eq!(polygon.exact_area(), Ok(&Real::one()));
-        assert_eq!(polygon_area_scalar(&polygon), Ok(Real::one()));
+        assert_eq!(polygon.try_area(), Ok(Real::one()));
     }
 }
 
@@ -206,5 +205,5 @@ fn unavailable_native_area_cannot_be_replaced_with_report_chords() {
     );
     assert!(polygon.unsigned_area() > 0.0);
     assert!(polygon.exact_area().is_err());
-    assert!(polygon_area_scalar(&polygon).is_err());
+    assert!(polygon.try_area().is_err());
 }

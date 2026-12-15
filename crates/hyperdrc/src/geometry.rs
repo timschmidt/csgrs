@@ -66,9 +66,6 @@ pub(crate) use violations::multipolygon_area_scalar;
 pub use violations::multipolygon_to_shapes;
 /// Apply a strict native area threshold before exporting display rings.
 pub use violations::multipolygon_to_shapes_scalar;
-/// Measure retained polygon area and extrema for checks.
-pub(crate) use violations::{polygon_area_scalar, polygon_bounds_scalar};
-
 /// Promote a prevalidated finite binary64 value to its exact dyadic.
 /// Callers must reject nonfinite inputs before reaching this invariant.
 pub(crate) fn exact_real(value: f64) -> hyperreal::Real {

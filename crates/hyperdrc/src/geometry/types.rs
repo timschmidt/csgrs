@@ -538,8 +538,7 @@ impl Polygon<f64> {
     /// binary64. This display metric can be negative for invalid rings
     /// or nonfinite after overflow.
     ///
-    /// Decision predicates use the authoritative region through
-    /// `polygon_area_scalar` instead.
+    /// Use [`Self::try_area`] to measure the native region for decisions.
     pub fn unsigned_area(&self) -> f64 {
         self.exterior.signed_ring_area().abs()
             - self

@@ -161,7 +161,7 @@ fn copper_balance_uses_filled_sets_not_authored_duplicate_counts() {
 fn retained_polygon_failure_already_blocks_measurement() {
     let polygon =
         rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0).with_exact_construction_error("retained failure");
-    assert!(crate::geometry::polygon_area_scalar(&polygon).is_err());
+    assert!(polygon.try_area().is_err());
 }
 
 #[test]

@@ -118,30 +118,8 @@ pub(super) fn bounds_center(bounds: &[Scalar; 4]) -> [Scalar; 2] {
     ]
 }
 
-/// Midpoint of the native bounding box, absent for an empty polygon. This
-/// anchor can lie outside a concave polygon or in a hole. Propagate any
-/// source or bounds failure before constructing either coordinate.
-pub(super) fn polygon_center_scalar(
-    polygon: &crate::geometry::Polygon<f64>,
-) -> Result<Option<[Scalar; 2]>, PcbGeometryUncertainty> {
-    crate::operations::evaluate("polygon-center", None, || {
-        Ok(polygon.try_bounds()?.as_ref().map(bounds_center))
-    })
-}
-
 /// Use the same projection for rule markers and decimal source drawings.
 pub(super) use crate::projection::report_point;
-
-/// Project the bounding-box center for a finding. Only an empty polygon
-/// yields `None`. Bounds and finite projection failures remain distinct errors.
-pub(super) fn polygon_report_center(
-    polygon: &crate::geometry::Polygon<f64>,
-) -> Result<Option<[f64; 2]>, PcbGeometryUncertainty> {
-    polygon_center_scalar(polygon)?
-        .as_ref()
-        .map(report_point)
-        .transpose()
-}
 
 /// Horizontal and vertical extent in that order, absent for an empty
 /// region. Propagate unavailable bounds. The two extents need not be

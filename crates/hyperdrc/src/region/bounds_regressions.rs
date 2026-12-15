@@ -173,10 +173,10 @@ fn tombstone_cannot_drop_a_pad_with_unknown_center() {
         &Scalar::zero(),
     ));
 }
-/// Require an error from the scalar bounds helper on a nonempty positive-area polygon.
+/// Require an error from the native bounds query on a nonempty positive-area polygon.
 #[test]
 fn required_bounds_helper_cannot_confuse_failure_with_empty() {
-    let bounds = crate::geometry::polygon_bounds_scalar(&uncertain_bounds_polygon());
+    let bounds = uncertain_bounds_polygon().try_bounds();
     assert!(bounds.is_err(), "required bounds must retain a typed error");
 }
 /// Propagate the undecided polygon coordinate order through the PCB region bounds query.

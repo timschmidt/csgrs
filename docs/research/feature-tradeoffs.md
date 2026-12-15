@@ -14,6 +14,108 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC profile width and independent failures (15 December 2026)
+
+Keep the [indexed findings](../MIGRATIONS.md#hyperdrc-width-and-apparent-text-height-2026-12-15)
+and bounded copper concurrency. Review the worker limit at the next
+release and after changes to offset support. A single blocked opening
+used to suppress every successful warning on the same layer. Continuing
+the review increases work. Active solver limits still select serial
+execution. Up to three additional workers share a queue with the caller.
+The queue holds one output slot per profile until ordered reduction.
+
+All-feature release CLI on Linux x86-64 compared with `87f7df255`.
+Each run loads the board, checks layer sanity, board outline, minimum
+copper neck at 0.0762 mm and drill spacing, and writes the text report.
+
+| Board | Seconds | Neck seconds | Peak RSS (KiB) | Active findings |
+| --- | ---: | ---: | ---: | ---: |
+| CPArti | 17.772 → 18.347 | 3.021 → 1.754 | 278,244 → 281,556 | 12 → 12 |
+| HVP109A | 63.394 → 56.710 | 44.144 → 37.085 | 258,100 → 361,468 | 201 → 208 |
+
+Single observations under concurrent load. On HVP109A the new workload
+keeps a 542-polygon warning alongside seven failed front copper profiles.
+Both reports matched byte for byte across the new scheduler with CPU
+affinities of one through four. The corresponding HVP109A neck times
+were 113.099, 65.127, 45.033 and 57.670 seconds. Peak RSS ranged from
+257,744 to 375,332 KiB. These observations do not establish a speedup
+on every host or exact completion of the blocked offsets.
+
+The Linux smoke timer reads only the calling thread's CPU clock.
+A separate `wait4` run collecting user plus system time across threads
+measured 18.344 → 18.808 CPU seconds for CPArti and 67.519 → 144.116 for
+HVP109A. The shipped CLI grew from 46,875,312 to 46,917,024 bytes.
+The development allocation probe grew from 27,889,992 to 27,977,992
+bytes and the stack probe from 27,920,328 to 27,988,480.
+
+The probes load each board once, aggregate front and back copper,
+run the neck rule twice on each, serialize findings to JSON, drop
+outputs and release the layers and board. Cold and warm bytes agree.
+CPArti and back HVP109A also match the parent. The table compares
+requested Rust heap bytes including the loaded model. The middle row
+for each board restricts the revised implementation to one CPU.
+
+| Board and path | Lifetime peak | Review peak | After last report drop | After board drop |
+| --- | ---: | ---: | ---: | ---: |
+| CPArti parent | 218,886,000 | 208,308,008 | 202,930,780 | 1,649,399 |
+| CPArti serial | 218,885,999 | 184,941,335 | 183,104,227 | 1,603,254 |
+| CPArti four | 218,885,998 | 186,827,111 | 183,094,090 | 1,593,117 |
+| HVP109A parent | 216,606,485 | 155,122,160 | 128,178,776 | 1,100,281 |
+| HVP109A serial | 216,603,676 | 184,021,095 | 158,785,455 | 1,397,648 |
+| HVP109A four | 219,527,851 | 219,527,851 | 158,794,054 | 1,406,855 |
+
+Counting successful allocation and reallocation calls separately,
+CPArti changed from 105,167,494 and 1,749,821 to 44,456,232 and
+1,435,826. HVP109A changed from 591,489,182 and 32,023,765 to
+1,383,286,202 and 51,354,366. Requested bytes exclude allocator
+overhead. RSS includes resident memory outside these allocations.
+The probes and CLI cover different consumers.
+
+The stack probe paints the unused portion of each 2 MiB pthread
+stack before Rust entry, reserving 4 KiB below the wrapper's stack
+pointer. It reads the deepest changed byte at return. The outer
+launcher and later thread teardown are excluded. No sample hit the
+paint boundary. Untouched frame space and coincident marker bytes
+can escape detection. CPArti caller use rose from 59,208 to 63,912
+bytes and HVP109A from 60,697 to 63,960. The largest workers used
+60,120 and 61,240 bytes respectively. The caller plus the three
+largest workers gives conservative sums of observed usage of
+244,272 and 247,648 bytes.
+
+For this Linux host (264,086,792 KiB RAM), qualify one board review
+at a time within a 512 MiB process allowance, including 128 MiB
+of RSS headroom. Limit measured lifetime requested heap to 224 MiB,
+after-report retention to 208 MiB and post-cleanup retention to
+2 MiB. Allow at most 64 KiB touched on each of four 2 MiB stacks,
+leaving at least 1,984 KiB per stack. Reserve 6 MiB extra virtual
+stack space for the three workers. These are review thresholds for
+these fixtures on this host. They impose no new runtime limit.
+
+First charges for this worker change relative to `87f7df255` are
+both incremental and cumulative. Keep prior feature accounts separate.
+Apply both caps in each row. Percentages use the 512 MiB process
+allowance for memory and a 2 MiB task stack for stack use. For
+HVP109A the parent stopped early, so this account charges the added
+work as well as scheduling. Charge positive growth only, in bytes.
+
+| Measure | Absolute and relative cap | CPArti charge / left | HVP109A charge / left |
+| --- | ---: | ---: | ---: |
+| Lifetime peak | 4 MiB and 1% | 0 / 4,194,304 | 2,921,366 / 1,272,938 |
+| Review peak | 64 MiB and 12.5% | 0 / 67,108,864 | 64,405,691 / 2,703,173 |
+| After report drop | 32 MiB and 6.25% | 0 / 33,554,432 | 30,615,278 / 2,939,154 |
+| After board drop | 384 KiB and 0.08% | 0 / 393,216 | 306,574 / 86,642 |
+| CLI peak RSS¹ | 128 MiB and 25% | 3,391,488 / 130,826,240 | 120,045,568 / 14,172,160 |
+| Caller stack | 6 KiB and 0.3% | 4,704 / 1,440 | 3,263 / 2,881 |
+| Concurrent stacks | 192 KiB and 10% | 185,064 / 11,544 | 186,951 / 9,657 |
+
+¹ Maximum across the recorded CLI runs per revision, including CPU affinity trials.
+
+Use the smaller cap for remaining bytes. Compare peak and retained
+levels independently. Do not add them together. Recheck the account
+on any further increase. This evidence covers the measured boards
+and two passes only. Simultaneous callers, deeper exact expressions
+and different allocators need fresh measurements.
+
 ### HyperDRC decimal outlines and Boolean preparation (15 December 2026)
 
 Keep exact ring admission, rational endpoint indexing and strict
