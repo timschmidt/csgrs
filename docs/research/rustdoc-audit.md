@@ -43160,6 +43160,88 @@ Verified 50 files (491,854 bytes) on local evidence branch
 The record digest is
 `ad94373c723ff5629582c8ce7f17bb8f47fa9719ae078a4f783de660551fac1d`.
 
+## HyperDRC stencil and native drill coordinates (15 December 2026)
+
+Reviewed the five public stencil checks, private helpers, fixtures and
+tests under P4–P6, P8–P11, P13, P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/stencil.rs`
+- `crates/hyperdrc/src/checks/stencil/tests.rs`
+- `crates/hyperdrc/src/checks/stencil_point_regressions.rs`
+- `crates/hyperdrc/src/checks/stencil/profiles.rs`
+- `crates/hyperdrc/src/region/projection.rs`
+- `crates/hyperdrc/src/kicad/native_circle_tests.rs`
+- `crates/hyperdrc/tests/stencil_review.rs`
+
+Rechecked source token parsing, lands, drills and footprint placement
+in `crates/hyperdrc/src/kicad.rs`. Focused reads included shared review
+and disk construction in `crates/hyperdrc/src/checks/mod.rs` and
+`crates/hyperdrc/src/checks/drill.rs`, layer selection in
+`crates/hyperdrc/src/checks/board.rs`, the native grids in
+`crates/hyperdrc/src/checks/spatial.rs` and the measurement helpers in
+`crates/hyperdrc/src/checks/measurements.rs`. Traced source aggregation,
+report areas and coverage through `crates/hyperdrc/src/geometry/region.rs`,
+`crates/hyperdrc/src/geometry/violations.rs`, `crates/hyperdrc/src/lib.rs`,
+`crates/hyperdrc/src/region/operations.rs`, `crates/hyperdrc/src/app.rs`
+and `crates/hyperdrc/src/readiness.rs`.
+
+On `e5b176eeb` the 30 existing stencil tests passed. All 13 initial
+regressions failed. An irrelevant native circle at `1e400` blocked
+measurements because the old walk projected all rings first. The new
+walk preserves authored order, duplicate profiles, samples and native
+component identity. Two different sampling counts on the same disk
+both clear the native 3.13 area gate. An unreportable required shape,
+undecided gate or failed via anchor retains both neighboring warnings.
+Shared work denial still blocks the batch, including empty inputs.
+Checked cold, warm, denied, retry and replaced geometry.
+
+An empty paste layer could trigger a single-opening warning at a
+negative ratio limit. Require exactly one physical opening after
+filtering positive overlaps. The count uses full apertures so a hole
+in copper cannot split an opening. Coverage uses the regularized union
+of clipped material. Tombstone review now requests coverage only after
+center and area eligibility. Each pad has one attempt in the local
+review. Via matching preserves the first eligible plated drill and
+the 0.05 mm search floor. An undecided earlier match blocks that via.
+The no-match warning identifies the copper proxy.
+
+An end-to-end comparison then exposed a skipped via. The importer
+required finite coordinates for native lands and used a zero offset
+when a valid pad drill offset exceeded binary64 range. Two import
+regressions and the CLI test failed before the loader fix. The stored
+Gerber and KiCad case uses a center at `1e400` and a drill diameter
+of `4e400`. The base reported two ordinary warnings. The final release
+retained both unchanged and added the missing marker failure between
+them. The coverage reason matches that failure. Malformed fields,
+finite graphics and slot approximations still have separate limitations.
+Public paths and check version 22 remain unchanged. Recompute earlier
+reports.
+
+Added 20 unit tests and one CLI regression. All 30 original stencil
+test bodies matched the base ignoring whitespace. The first debug filter
+missed the root area and bounds modules. The corrected run passed 114
+cases. Final checks passed 1,941 all-feature release tests including
+required complex fixtures and doctests, 1,033 selected debug tests,
+eight integration tests, three warning-denied doctests, seven downstream
+Hypercircuit tests, public and private Rustdoc, all-target Clippy and
+workspace formatting. The owner waived full workspace validation.
+The [measurements](feature-tradeoffs.md) matched 40 ordinary findings
+across 28 release pairs. Timings decreased in all three groups on the
+shared host. Peak RSS changed in both directions. The CLI grew by
+68,152 bytes.
+
+Including hidden items and excluding derived trait members, HyperDRC
+library coverage was 2,917/4,239 and unit coverage 3,234/4,721.
+All selected declarations had documentation. Checked 48 expanded
+stencil tests, seven native circle and placement tests, one CLI test,
+208 single-comment removal controls, seven public and fourteen private
+rendered passages. The rest of the crate remains in scope.
+
+Verified 62 files (778,895 bytes) on local evidence branch
+`rustdoc-hyperdrc-stencil-20261215` at `b4a9f87f0a79f0b4d47b116c7f3e23a194af1e95`.
+The record digest is
+`432df75599e7a1ffbd16d2875d9c1896dcb5eddd6c23461f04b330db901fc0a1`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43174,8 +43256,11 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Check stencil aperture and isolation reviews for unnecessary projection
-and loss of independent findings. Review the remaining board
+Trace the remaining paste and mask checks in the layer module through
+native profile enumeration, area thresholds and independent failure
+handling. Check source-grid provenance for exponents and large decimal
+denominators, malformed drill fields and finite graphics placement
+under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via

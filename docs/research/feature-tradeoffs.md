@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC native stencil profiles and drill placement (15 December 2026)
+
+Retain the native profile walk to avoid projecting unrelated copper
+and paste. A report coordinate outside binary64 can no longer suppress
+other apertures. Tombstone review computes each pad's coverage only
+after finding a geometrically eligible pair. KiCad import retains
+native via centers and pad drill offsets outside the display range.
+See the [audit](rustdoc-audit.md) for regressions and archive details.
+
+Seven alternating release pairs against `e5b176eeb` used the same
+compiler, dependencies and flags. Two separate 30 by 30 fields of
+unit squares at five-unit pitch supplied sparse copper and paste.
+Eight additional copper pairs had equal two-by-half-unit pads three
+units apart. Only the first pad in each pair carried paste, with a
+quarter-unit plated drill centered on that pad. All five rules
+returned eight warnings each, with identical 34,048 bytes of JSON.
+Timings include finding construction. Peak RSS includes input
+construction and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Area and aspect ratios (ms) | 8.058 | 7.708 |
+| Windowpanes and via exposure (ms) | 62.645 | 40.024 |
+| Tombstone imbalance (ms) | 10.935 | 7.814 |
+| Probe peak RSS (KiB) | 48,884 | 48,508 |
+| Development probe (bytes) | 27,042,336 | 27,081,944 |
+| Release CLI (bytes) | 46,584,136 | 46,652,288 |
+| CLI linked text (bytes) | 35,925,121 | 35,957,897 |
+
+In 21 additional pairs on CPU 17, median times changed from 7.548
+to 7.077 ms for ratios, 59.992 to 38.272 ms for windowpanes and vias,
+and 9.781 to 6.463 ms for tombstone imbalance. Median peak RSS rose
+from 48,744 to 48,832 KiB. The direction of the memory change varied
+between series. The CLI grew by 68,152 bytes. Both series shared
+the host with other work. These measurements cover ordinary sparse
+inputs built directly in memory. Recheck dense and generated profiles,
+import time and binary growth at release.
+
 ### HyperDRC copper connectivity and isolation (15 December 2026)
 
 A single source can contain several disjoint copper islands. Counting

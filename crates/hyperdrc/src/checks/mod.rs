@@ -100,8 +100,19 @@ fn review_board(
     check: &str,
     body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
 ) -> Vec<Violation> {
-    run_geometry_check(check, &[&board.source], || {
-        crate::operations::evaluate(check, Some(&board.source), || {
+    review_layers(check, &[&board.source], body)
+}
+
+/// Collect local results under STRICT, using the first source for the
+/// enclosing scope. A shared failure rejects the complete batch, including
+/// any earlier findings. Attribute that failure to all requested layers.
+fn review_layers(
+    check: &str,
+    layers: &[&str],
+    body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
+) -> Vec<Violation> {
+    run_geometry_check(check, layers, || {
+        crate::operations::evaluate(check, layers.first().copied(), || {
             let mut findings = Vec::new();
             body(&mut findings)?;
             Ok(findings)

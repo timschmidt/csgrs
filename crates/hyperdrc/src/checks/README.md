@@ -262,14 +262,32 @@ heuristics or KiCad via context:
 - `tombstone-paste-imbalance-readiness`
 - `paste-via-exposure-readiness`
 
-The module keeps IPC-7525-style paste printing heuristics out of generic layer
-checks while still accepting flattened paste/copper geometry. Thermal-pad
-windowpane and tombstone paste imbalance use the shared layer-polygon index
-before exact per-pad copper/paste intersection so sparse paste/copper layers
-avoid all-pairs aperture scans. Tombstone paste imbalance also uses a point
-spatial index for likely neighboring pad centers before paste-ratio review.
-Paste-via exposure uses the same layer-polygon index before exact via-opening
-intersection.
+Stencil checks keep authored profiles in source order, including duplicates.
+Generated geometry supplies regularized material components with their holes.
+Both use native measurements. Finite report rings are needed only for
+findings. A local measurement or report failure leaves independent results
+in place. Invalid source layers, failed enumeration and shared work denial
+block the whole review.
+
+The area ratio divides filled aperture area by the estimated wall area
+of its bounding rectangle at the configured thickness. A nonpositive
+thickness disables that check. Aspect ratio measures elongation of the
+same axis-aligned box. Neither measure captures local neck widths.
+
+Windowpane, tombstone and via checks index native apertures and keep
+candidates without finite bounds. Windowpane counts the union of whole
+openings whose overlap with the pad exceeds the area threshold. A copper
+hole can split an overlap without creating a second opening. Tombstone
+review uses box centers and accepts pairs within the distance limit whose
+areas differ by a factor of at most 1.5. It computes the covered fraction
+once per participating pad. Repeated paste contributes its union area.
+
+Via exposure uses the first plated drill with the same optional net and
+a center distance at most the larger of its diameter and 0.05 mm. The
+disk itself has half that diameter as radius. If no drill matches, the
+warning identifies via copper as a proxy. An undecided earlier match
+blocks that via. Only overlap components strictly above the area cutoff
+require finite rings, and a warning also needs a finite via anchor.
 
 ## Drill Checks
 

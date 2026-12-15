@@ -91,8 +91,8 @@ should not become primitive-float geometry decisions.
   intersection and ratio review.
 - `thermal-pad-paste-windowpane-readiness`: warn when a large copper island has
   one high-coverage paste aperture instead of a split or reduced windowpane
-  pattern. Paste apertures use the layer polygon spatial index before exact
-  copper/paste intersection.
+  pattern. Native aperture bounds select candidates for exact copper/paste
+  intersection. Count complete openings before clipping to copper.
 - `stencil-area-ratio-readiness`: warn when explicit paste apertures have low
   estimated IPC-7525-style area ratio for the configured stencil thickness.
 - `paste-aperture-aspect-ratio-readiness`: warn when paste apertures have high
@@ -103,8 +103,8 @@ should not become primitive-float geometry decisions.
   phases before exact ratio review.
 - `paste-via-exposure-readiness`: warn when explicit paste apertures overlap
   parsed KiCad via drill openings so via fill, cap, tent, or stencil keepout
-  intent is reviewed before assembly. Paste apertures use the layer polygon
-  spatial index before exact via-opening intersection.
+  intent is reviewed before assembly. Where no plated drill matches, report
+  via copper as a proxy. Native aperture bounds select possible overlaps.
 - `minimum-paste-aperture`: warn when explicit paste layers contain apertures
   whose minimum bounding dimension is below the configured minimum width.
 - `paste-aperture-spacing`: warn when apertures on an explicit paste layer are

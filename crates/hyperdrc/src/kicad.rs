@@ -49,7 +49,9 @@ use crate::{LayerMetadata, Scalar};
 
 /// Read a UTF-8 board into layer-specific copper, drill hits and optional
 /// outline and panel profiles. Native pads and vias retain source expressions
-/// where supported. Graphics, zone boundaries and some track bodies pass
+/// where supported. Via centers and local drill offsets accept source
+/// decimals beyond the finite display range. Required report markers
+/// can still fail. Graphics, zone boundaries and some track bodies pass
 /// through finite geometry. Loading alone cannot certify source fidelity.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
@@ -260,7 +262,9 @@ fn chamfered_corners(pad: &Sexp) -> [bool; 4] {
     ]
 }
 
-/// Stop on a straight-track error. Skip vias without a readable position.
+/// Stop on a straight-track error. Skip vias without a readable decimal
+/// position. Both lands and drills use the same native center, even if
+/// the coordinates have no finite display projection.
 /// Keep a failed via disk as a guarded region. Each positioned via contributes
 /// one plated hit with the parsed drill diameter, falling back to the via size
 /// and then zero. Explicit via layers name individual lands here.
@@ -274,10 +278,9 @@ fn parse_tracks_and_vias(
     tracks::parse_segments(root, nets, copper)?;
 
     for via in root.named_children("via") {
-        let Some(location_source) = xy_from_child_source(via, "at") else {
+        let Some(location_exact) = exact_xy_from_child(via, "at") else {
             continue;
         };
-        let location_exact = location_source.exact;
         let size_scalar = via
             .named_child("size")
             .and_then(|size| SourceScalar::parse(SourceUnit::KiCadMillimeter, size.atom_at(1)?))
@@ -348,15 +351,14 @@ fn drill_diameter_scalar(drill: &Sexp) -> Option<Scalar> {
 /// copper. This keeps annular-ring and drill-spacing readiness checks aligned
 /// with the physical drill hit instead of the pad anchor. The affine transform
 /// convention matches the source field defined by the KiCad S-expression pad
-/// drill grammar. Missing or unprojectable offsets fall back to zero.
+/// drill grammar. Missing or malformed offsets fall back to zero.
+/// Valid decimals never require display coordinates.
 fn drill_location_from_pad_scalar(
     drill: &Sexp,
     pad_location: &[Scalar; 2],
     pad_angle_degrees: &Scalar,
 ) -> [Scalar; 2] {
-    let offset = xy_from_child_source(drill, "offset")
-        .map(|point| point.exact)
-        .unwrap_or_else(exact_origin);
+    let offset = exact_xy_from_child(drill, "offset").unwrap_or_else(exact_origin);
     let location = rotate_translate_scalar(&offset, pad_location, pad_angle_degrees);
     if crate::scalar::ne(&offset[0], &Scalar::zero())
         || crate::scalar::ne(&offset[1], &Scalar::zero())
@@ -493,11 +495,26 @@ pub(super) struct ParsedPoint2 {
     pub grid: SourceGridFacts,
 }
 
-/// Parse two millimeter decimals and combine their grids. Require both
-/// finite projections even when the caller needs only the exact point.
+/// Read the first two millimeter tokens after the list head. Missing or
+/// invalid coordinates fail the pair. Leave later fields such as angles
+/// to the enclosing record and retain both native values and grid facts.
+fn source_xy(node: &Sexp) -> Option<[SourceScalar; 2]> {
+    Some([
+        SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(1)?)?,
+        SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(2)?)?,
+    ])
+}
+
+/// Return exact coordinates of the first named child for native geometry.
+/// An absent child or malformed pair gives `None`. No rounding is needed.
+fn exact_xy_from_child(parent: &Sexp, child_name: &str) -> Option<[Scalar; 2]> {
+    Some(source_xy(parent.named_child(child_name)?)?.map(|coordinate| coordinate.value))
+}
+
+/// Combine source grids and require both compatibility projections for
+/// consumers that still use finite coordinates alongside the exact point.
 fn parsed_xy(node: &Sexp) -> Option<ParsedPoint2> {
-    let x = SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(1)?)?;
-    let y = SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(2)?)?;
+    let [x, y] = source_xy(node)?;
     let grid = x.grid.combine(y.grid);
     let approximate = [x.to_f64_compatibility()?, y.to_f64_compatibility()?];
     let exact = [x.value, y.value];

@@ -1,6 +1,9 @@
-use super::*;
-use crate::geometry::{circle_polygon, rect_polygon};
+//! Native stencil distances, drill selection, cache denial and receipt propagation.
 
+use super::*;
+use crate::geometry::{circle_polygon, polygon_to_profile, polygons_to_profile, rect_polygon};
+
+/// Verify the trigonometric identity and return a zero whose sign STRICT cannot decide.
 fn unknown_zero() -> Scalar {
     let sine = Scalar::e().sin();
     let cosine = Scalar::e().cos();
@@ -10,6 +13,7 @@ fn unknown_zero() -> Scalar {
     zero
 }
 
+/// Cover only the first of two half-unit pads with centers two units apart.
 fn pads() -> (PcbRegion, PcbRegion) {
     let left = rect_polygon([0.0, 0.0], [0.5, 0.5], 0.0);
     let right = rect_polygon([2.0, 0.0], [0.5, 0.5], 0.0);
@@ -19,6 +23,7 @@ fn pads() -> (PcbRegion, PcbRegion) {
     )
 }
 
+/// Apply the supplied center limit and a quarter-unit ratio difference threshold.
 fn tombstone(gap: &Scalar) -> Vec<Violation> {
     let (paste, copper) = pads();
     tombstone_paste_imbalance_readiness(
@@ -32,11 +37,13 @@ fn tombstone(gap: &Scalar) -> Vec<Violation> {
     )
 }
 
+/// Require a single explicit geometry failure with no ordinary result.
 fn uncertainty(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
 }
 
+/// Separate the authored via anchor from its fixed origin-centered copper disk.
 fn board(location: [Scalar; 2], drills: Vec<DrillFeature>) -> BoardModel {
     BoardModel {
         source: "native-stencil-regression".into(),
@@ -53,6 +60,7 @@ fn board(location: [Scalar; 2], drills: Vec<DrillFeature>) -> BoardModel {
     }
 }
 
+/// Construct a plated ground hole with independent native center and diameter.
 fn drill(location: [Scalar; 2], diameter: Scalar) -> DrillFeature {
     DrillFeature {
         location,
@@ -62,16 +70,19 @@ fn drill(location: [Scalar; 2], diameter: Scalar) -> DrillFeature {
     }
 }
 
+/// Test paste above the origin against all via layers with a strict zero area cutoff.
 fn exposure(board: &BoardModel) -> Vec<Violation> {
     let paste = polygon_to_profile(rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0), None);
     paste_via_exposure_readiness("F.Paste", &paste, board, &[], &Scalar::zero())
 }
 
+/// Reject an undecided gap exactly at the nominal center separation.
 #[test]
 fn unresolved_tombstone_gap_cannot_become_a_definite_pair() {
     uncertainty(&tombstone(&(Scalar::from(2) + unknown_zero())));
 }
 
+/// Ensure an outer preview policy cannot resolve the strict pair comparison.
 #[test]
 fn unresolved_tombstone_gap_remains_uncertain_inside_preview() {
     let gap = Scalar::from(2) + unknown_zero();
@@ -80,6 +91,7 @@ fn unresolved_tombstone_gap_remains_uncertain_inside_preview() {
         .evaluate(|| uncertainty(&tombstone(&gap)));
 }
 
+/// Retain an eligible pair when the search radius exceeds binary64 range.
 #[test]
 fn unrepresentable_tombstone_radius_keeps_qualifying_pairs() {
     let findings = tombstone(&"1e10000".parse().unwrap());
@@ -87,11 +99,13 @@ fn unrepresentable_tombstone_radius_keeps_qualifying_pairs() {
     assert_eq!(findings[0].check, "tombstone-paste-imbalance-readiness");
 }
 
+/// Exclude all pairs for a negative center distance limit.
 #[test]
 fn negative_tombstone_radius_has_no_pairs() {
     assert!(tombstone(&Scalar::from(-1)).is_empty());
 }
 
+/// Include equality while rejecting a radius smaller by one decimal unit at scale 24.
 #[test]
 fn exact_pair_boundary_is_included() {
     let findings = tombstone(&2.into());
@@ -100,6 +114,7 @@ fn exact_pair_boundary_is_included() {
     assert!(tombstone(&crate::scalar::scalar("1.999999999999999999999999")).is_empty());
 }
 
+/// Keep a failed center comparison from selecting the fallback copper proxy.
 #[test]
 fn unresolved_drill_match_cannot_choose_copper_fallback() {
     let source = board(
@@ -109,6 +124,7 @@ fn unresolved_drill_match_cannot_choose_copper_fallback() {
     uncertainty(&exposure(&source));
 }
 
+/// Reject an undecided comparison with the minimum drill search radius.
 #[test]
 fn unresolved_matching_radius_cannot_choose_an_arm() {
     let source = board(
@@ -125,6 +141,7 @@ fn unresolved_matching_radius_cannot_choose_an_arm() {
     );
 }
 
+/// Preserve first-match semantics when only the later drill is decidable.
 #[test]
 fn unresolved_first_drill_cannot_be_skipped_for_a_later_match() {
     let source = board(
@@ -143,6 +160,7 @@ fn unresolved_first_drill_cannot_be_skipped_for_a_later_match() {
     uncertainty(&exposure(&source));
 }
 
+/// Surface an unprojectable anchor when local copper still requires a report.
 #[test]
 fn report_anchor_projection_failure_cannot_panic() {
     let source = board(["1e10000".parse().unwrap(), Scalar::zero()], vec![]);
@@ -151,6 +169,7 @@ fn report_anchor_projection_failure_cannot_panic() {
     uncertainty(&exposure(&source));
 }
 
+/// Skip unplated and different-net holes before comparing their diameters.
 #[test]
 fn irrelevant_drills_do_not_require_numeric_certificates() {
     let diameter = crate::scalar::scalar("0.05") + unknown_zero();
@@ -164,6 +183,7 @@ fn irrelevant_drills_do_not_require_numeric_certificates() {
     assert_eq!(findings[0].check, "paste-via-exposure-readiness");
 }
 
+/// Stop at a proved first match without consulting an uncertain later drill.
 #[test]
 fn a_known_first_drill_does_not_require_later_match_certificates() {
     let source = board(
@@ -184,6 +204,7 @@ fn a_known_first_drill_does_not_require_later_match_certificates() {
     assert_eq!(findings[0].check, "paste-via-exposure-readiness");
 }
 
+/// Check ordered candidate retention for rational, radical, tiny and huge contacts.
 #[test]
 fn native_point_candidates_cover_exact_contacts_across_representations() {
     let huge: Scalar = "1e10000".parse().unwrap();
@@ -231,6 +252,7 @@ fn native_point_candidates_cover_exact_contacts_across_representations() {
     }
 }
 
+/// Keep an undecided pair in the grid and require a failure from the distance test.
 #[test]
 fn native_point_candidates_keep_unknown_threshold_pairs() {
     let points = [[Scalar::zero(), Scalar::zero()], [2.into(), Scalar::zero()]];
@@ -242,6 +264,7 @@ fn native_point_candidates_keep_unknown_threshold_pairs() {
     );
 }
 
+/// Exercise signed radii and exact squared distances across several scalar families.
 #[test]
 fn squared_native_distance_handles_huge_and_radical_exact_contacts() {
     let origin = [Scalar::zero(), Scalar::zero()];
@@ -263,6 +286,7 @@ fn squared_native_distance_handles_huge_and_radical_exact_contacts() {
     );
 }
 
+/// Preserve cold and warm candidates under denial, then retry the required predicate.
 #[test]
 fn denied_native_point_queries_retain_candidates_and_fail_then_retry() {
     let points = [[Scalar::zero(), Scalar::zero()], [2.into(), Scalar::zero()]];
@@ -293,6 +317,7 @@ fn denied_native_point_queries_retain_candidates_and_fail_then_retry() {
     );
 }
 
+/// Require uncertain coverage and both layer names when the pair gap is undecided.
 #[test]
 fn unresolved_stencil_geometry_becomes_a_blocking_receipt() {
     let gap = Scalar::from(2) + unknown_zero();
@@ -310,3 +335,6 @@ fn unresolved_stencil_geometry_becomes_a_blocking_receipt() {
     assert_eq!(coverage.blocking_count(), 1);
     assert_eq!(findings[0].layers, ["F.Paste", "F.Cu"]);
 }
+
+#[path = "stencil/profiles.rs"]
+mod profiles;

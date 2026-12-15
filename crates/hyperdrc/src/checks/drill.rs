@@ -857,7 +857,7 @@ pub(super) fn drill_radius_with_clearance(
 
 /// Construct a labeled native disk. A zero radius gives empty material.
 /// Propagate any failure before attaching the diagnostic layer.
-fn drill_keepout_region(
+pub(super) fn drill_keepout_region(
     drill: &DrillFeature,
     radius: Scalar,
     name: &str,

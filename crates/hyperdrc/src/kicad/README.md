@@ -20,7 +20,9 @@ Important consequences:
 - Via copper retains its exact decimal center and diameter as a native circle
   on every expanded copper layer. Invalid diameters retain a source-construction
   error so geometry checks can diagnose them. Report tessellation does not define
-  the via boundary.
+  the via boundary. A valid via position or pad drill offset outside
+  binary64 range still contributes its exact coordinates. A check that
+  needs to display an unrepresentable anchor reports uncertainty.
 - Primitive pad centers, sizes, angles, trapezoid deltas, and rounding/chamfer
   ratios are parsed as exact source decimals. Diameter halving, ratio products,
   oval decomposition and placement precede any report projection. A nonzero

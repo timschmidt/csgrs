@@ -1,30 +1,124 @@
-//! Stencil and solder-paste readiness checks.
+//! Stencil and solder-paste readiness heuristics.
 //!
-//! These checks live apart from generic layer and board checks because paste
-//! review often combines flattened Gerber aperture geometry with richer KiCad
-//! via or drill context.
+//! Review authored profiles in source order, including repeats, or native
+//! material components when no authored decomposition is available. Retain
+//! holes and combine overlapping paste before measuring coverage. A failed
+//! profile, via or pair leaves independent findings intact. An invalid layer,
+//! incomplete enumeration or shared work denial blocks the whole review.
+//! Report rings and anchors do not determine native measurements.
 
-use crate::geometry::{
-    multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
-    polygons_to_profile,
+use super::board::selected_copper_features;
+use super::measurements::{bounds_center, drill_radius, points_within_radius, report_point};
+use super::spatial::{NativePointSpatialIndex, NativeRegionSpatialIndex};
+use super::{
+    combine_regions, geometry_result_for_check, intersection_for_check, record_result,
+    review_layers, union_for_check,
 };
+use crate::geometry::{multipolygon_to_shapes_scalar, regions_to_profile};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
+use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
+use crate::scalar::{scalar, try_compare, try_divide};
+use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, PcbRegionExt, Scalar};
 
-use super::spatial::{LayerPolygonSpatialIndex, NativePointSpatialIndex};
-use super::{intersection_for_check, union_for_check};
+/// Paste sources in input order. A missing finite enclosure retains the
+/// aperture for an exact test against each queried island or via.
+struct Apertures<'a> {
+    /// Label for checked geometry and findings.
+    name: &'a str,
+    /// Native profiles with optional retained report rings.
+    parts: Vec<NativeProfile<'a>>,
+    /// Outward enclosures in the same order as `parts`.
+    index: NativeRegionSpatialIndex,
+    /// Number of scheduled profiles, including repeated queries on different pads.
+    candidates: usize,
+}
 
-/// Warn when a large copper island is pasted as one broad aperture.
-///
-/// IPC-7525B frames stencil aperture design around paste release and volume
-/// control; for bottom-termination thermal pads that usually means reduced or
-/// split apertures rather than full pad coverage. Thermal pad solder geometry
-/// and vias also affect QFN voiding risk. A layer-polygon broad phase selects
-/// paste candidates before exact copper/paste intersection, so sparse exports
-/// do not force every thermal pad candidate to scan every aperture. Coverage
-/// measures the union of those intersections. Opening counts use the union of
-/// full aperture regions, so duplicates and copper holes cannot create openings.
+impl<'a> Apertures<'a> {
+    /// Validate and index every source without requiring a report projection.
+    fn new(name: &'a str, paste: &'a PcbRegion) -> Result<Self, PcbGeometryUncertainty> {
+        let parts = paste.native_profiles()?;
+        let index = NativeRegionSpatialIndex::from_enclosures(
+            parts.iter().map(|part| part.enclosure(name)).collect(),
+            &Scalar::zero(),
+        );
+        Ok(Self {
+            name,
+            parts,
+            index,
+            candidates: 0,
+        })
+    }
+
+    /// Retain possible contact, including tangency, in source order.
+    fn near(&mut self, region: &PcbRegion) -> Vec<usize> {
+        let candidates = self.index.candidates_near_by_axis(region, &Scalar::zero());
+        self.candidates += candidates.len();
+        candidates
+    }
+
+    /// Measure the regularized union of pad intersections. For windowpanes,
+    /// first filter overlaps strictly by area and require exactly one physical
+    /// opening in the union of the corresponding *unclipped* apertures.
+    /// Return no area for a clear windowpane or a recorded local failure.
+    fn coverage(
+        &mut self,
+        island: &PcbRegion,
+        copper: &str,
+        check: &str,
+        window_minimum: Option<&Scalar>,
+        findings: &mut Vec<Violation>,
+    ) -> Option<Scalar> {
+        let layers = [self.name, copper];
+        let mut overlaps = Vec::new();
+        let mut openings = Vec::new();
+        for i in self.near(island) {
+            let aperture = self.parts[i].region(self.name);
+            let overlap = record_result(
+                findings,
+                intersection_for_check(
+                    island,
+                    &aperture,
+                    check,
+                    vec![self.name.into(), copper.into()],
+                ),
+            )?;
+            if let Some(minimum) = window_minimum {
+                let eligible = overlap
+                    .try_area()
+                    .and_then(|area| try_compare(&area, minimum));
+                if !geometry_result_for_check(eligible, check, &layers, findings)?.is_gt()
+                    || geometry_result_for_check(overlap.try_is_empty(), check, &layers, findings)?
+                {
+                    continue;
+                }
+                openings.push(aperture);
+            }
+            overlaps.push(overlap);
+        }
+        let query = || {
+            if window_minimum.is_some()
+                && (openings.is_empty()
+                    || combine_regions(openings)?.exact_component_regions()?.len() != 1)
+            {
+                return Ok(None);
+            }
+            if overlaps.is_empty() {
+                return Ok(Some(Scalar::zero()));
+            }
+            Ok(Some(combine_regions(overlaps)?.try_area()?))
+        };
+        geometry_result_for_check(query(), check, &layers, findings)?
+    }
+}
+
+/// Review copper profiles of area at least `min_copper_area`. A paste
+/// profile contributes only when its filled overlap exceeds `min_area`.
+/// Warn if the contributing full apertures form one opening and their
+/// union covers strictly more than `max_single_aperture_ratio` of the pad.
+/// A hole splitting the overlap cannot turn one opening into two.
+/// Report the copper profile at its original index. An unavailable area,
+/// Boolean or report blocks that pad, subject to shared layer failures.
 pub fn thermal_pad_paste_windowpane_readiness(
     paste_name: &str,
     paste: &PcbRegion,
@@ -34,100 +128,183 @@ pub fn thermal_pad_paste_windowpane_readiness(
     max_single_aperture_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "thermal-pad-paste-windowpane-readiness",
-        &[paste_name, copper_name],
-        || {
-            let paste_polygons = paste.try_to_multipolygon()?.0;
-            let paste_index = LayerPolygonSpatialIndex::new(&paste_polygons, 0.0);
-            let mut violations = Vec::new();
-            let mut candidate_apertures = 0usize;
-
-            for (island_index, copper_polygon) in
-                copper.try_to_multipolygon()?.0.into_iter().enumerate()
-            {
-                let copper_area = polygon_area_scalar(&copper_polygon)?;
-                if crate::scalar::try_compare(&copper_area, min_copper_area)?.is_lt() {
-                    continue;
-                }
-
-                let paste_candidates = paste_index.candidates_near_polygon(&copper_polygon, 0.0);
-                candidate_apertures += paste_candidates.len();
-                let island = polygon_to_profile(copper_polygon, Some(metadata(copper_name)));
-                let mut paste_regions = Vec::new();
-                let mut aperture_regions = Vec::new();
-                for paste_index in paste_candidates {
-                    let paste_island = polygon_to_profile(
-                        paste_polygons[paste_index].clone(),
-                        Some(metadata(paste_name)),
-                    );
-                    let overlap = match intersection_for_check(
-                        &island,
-                        &paste_island,
-                        "thermal-pad-paste-windowpane-readiness",
-                        vec![paste_name.to_string(), copper_name.to_string()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let overlap_area = overlap.try_area()?;
-                    if crate::scalar::try_compare(&overlap_area, min_area)?.is_le() {
-                        continue;
-                    }
-                    paste_regions.push(overlap);
-                    aperture_regions.push(paste_island);
-                }
-
-                let covered = super::combine_regions(paste_regions)?;
-                // Count physical openings before clipping them to copper: one
-                // aperture crossing a copper hole can have several overlap pieces.
-                let intersecting_apertures = super::combine_regions(aperture_regions)?
-                    .exact_component_regions()?
-                    .len();
-                let paste_area = covered.try_area()?;
-                let ratio = crate::scalar::try_divide(&paste_area, &copper_area)?;
-                if intersecting_apertures >= 2
-                    || crate::scalar::try_compare(&ratio, max_single_aperture_ratio)?.is_le()
-                {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-            "thermal-pad-paste-windowpane-readiness",
-            Severity::Warning,
-            vec![paste_name.to_string(), copper_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&island.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "large copper island has one paste aperture with ratio {ratio:#.3}; review windowpane paste reduction for thermal pad solder voiding",
-                ratio = ratio.diagnostic_decimal(-256),
-            )),
-        ));
+    const CHECK: &str = "thermal-pad-paste-windowpane-readiness";
+    let layers = [paste_name, copper_name];
+    review_layers(CHECK, &layers, |findings| {
+        let mut apertures = Apertures::new(paste_name, paste)?;
+        for (i, profile) in copper.native_profiles()?.into_iter().enumerate() {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-
-            log::trace!(
-                "thermal pad paste windowpane readiness: paste={} copper={} paste_apertures={} paste_buckets={} candidate_apertures={} violations={}",
-                paste_name,
-                copper_name,
-                paste_polygons.len(),
-                paste_index.bucket_count(),
-                candidate_apertures,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
+            let eligible = profile
+                .area(copper_name)
+                .and_then(|area| Ok(try_compare(&area, min_copper_area)?.is_ge().then_some(area)));
+            let Some(Some(area)) = geometry_result_for_check(eligible, CHECK, &layers, findings)
+            else {
+                continue;
+            };
+            let island = profile.region(copper_name);
+            let Some(covered) =
+                apertures.coverage(&island, copper_name, CHECK, Some(min_area), findings)
+            else {
+                continue;
+            };
+            let review = || {
+                let ratio = try_divide(&covered, &area)?;
+                if try_compare(&ratio, max_single_aperture_ratio)?.is_le() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![paste_name.into(), copper_name.into()],
+                    Some(i),
+                    multipolygon_to_shapes_scalar(&profile.report(copper_name)?, min_area)?,
+                    Vec::new(),
+                    Some(format!(
+                        "large copper island has one paste aperture with ratio {ratio:#.3}; review windowpane paste reduction for thermal pad solder voiding",
+                        ratio = ratio.diagnostic_decimal(-256),
+                    )),
+                )))
+            };
+            if let Some(Some(hit)) = geometry_result_for_check(review(), CHECK, &layers, findings) {
+                findings.push(hit);
+            }
+        }
+        log::trace!(
+            "{CHECK}: paste={paste_name} copper={copper_name} paste_apertures={} paste_buckets={} candidate_apertures={} violations={}",
+            apertures.parts.len(),
+            apertures.index.bucket_count(),
+            apertures.candidates,
+            findings.len()
+        );
+        Ok(())
+    })
 }
 
-/// Warn on apertures whose opening area is too small for their wall area.
-///
-/// IPC-7525B defines area ratio as aperture opening area divided by aperture
-/// wall area and uses it as a paste-transfer metric. HyperDRC estimates wall
-/// area from each aperture's
-/// bounding rectangle until exact stencil thickness and aperture side-wall
-/// models become available.
+/// Printability decisions over one aperture's native area and axis spans.
+#[derive(Clone, Copy)]
+enum Printability<'a> {
+    /// Estimate rectangular wall area using a positive stencil thickness.
+    Area {
+        /// Configured stencil thickness. Nonpositive values disable this review.
+        thickness: &'a Scalar,
+        /// Inclusive lower bound on opening area divided by wall area.
+        minimum: &'a Scalar,
+    },
+    /// Limit bounding-box elongation independently of thickness.
+    Aspect {
+        /// Inclusive upper bound on long span divided by short span.
+        maximum: &'a Scalar,
+    },
+}
+
+impl Printability<'_> {
+    /// Require positive spans and area above the strict reporting gate.
+    /// Compute a diagnostic only when the configured bound is violated.
+    fn message(
+        self,
+        profile: NativeProfile<'_>,
+        layer: &str,
+        min_area: &Scalar,
+    ) -> Result<Option<String>, PcbGeometryUncertainty> {
+        let area = profile.area(layer)?;
+        if try_compare(&area, min_area)?.is_le() {
+            return Ok(None);
+        }
+        let Some([x0, y0, x1, y1]) = profile.bounds(layer)? else {
+            return Ok(None);
+        };
+        let width = x1 - x0;
+        let height = y1 - y0;
+        match self {
+            Self::Area { thickness, minimum } => {
+                if try_compare(&width, &Scalar::zero())?.is_le()
+                    || try_compare(&height, &Scalar::zero())?.is_le()
+                {
+                    return Ok(None);
+                }
+                let wall_area = Scalar::from(2) * (width + height) * thickness;
+                let ratio = try_divide(&area, &wall_area)?;
+                if try_compare(&ratio, minimum)?.is_ge() {
+                    return Ok(None);
+                }
+                Ok(Some(format!(
+                    "stencil aperture area ratio {area_ratio:#.3} is below minimum {min_area_ratio:#.3}; review stencil thickness, aperture size, or paste release process",
+                    area_ratio = ratio.diagnostic_decimal(-256),
+                    min_area_ratio = minimum.diagnostic_decimal(-256),
+                )))
+            }
+            Self::Aspect { maximum } => {
+                let (short, long) = if try_compare(&width, &height)?.is_le() {
+                    (width, height)
+                } else {
+                    (height, width)
+                };
+                if try_compare(&short, &Scalar::zero())?.is_le() {
+                    return Ok(None);
+                }
+                let ratio = try_divide(&long, &short)?;
+                if try_compare(&ratio, maximum)?.is_le() {
+                    return Ok(None);
+                }
+                Ok(Some(format!(
+                    "paste aperture aspect ratio {aspect_ratio:#.3} exceeds {max_aspect_ratio:#.3}; review stencil release and slumping risk",
+                    aspect_ratio = ratio.diagnostic_decimal(-256),
+                    max_aspect_ratio = maximum.diagnostic_decimal(-256),
+                )))
+            }
+        }
+    }
+
+    /// Classify before projecting. Preserve a failed measurement or report
+    /// between the independent results on either side of the profile.
+    fn review(self, layer: &str, paste: &PcbRegion, min_area: &Scalar) -> Vec<Violation> {
+        let check = match self {
+            Self::Area { .. } => "stencil-area-ratio-readiness",
+            Self::Aspect { .. } => "paste-aperture-aspect-ratio-readiness",
+        };
+        review_layers(check, &[layer], |findings| {
+            if let Self::Area { thickness, .. } = self
+                && try_compare(thickness, &Scalar::zero())?.is_le()
+            {
+                return Ok(());
+            }
+            for (i, profile) in paste.native_profiles()?.into_iter().enumerate() {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
+                }
+                let review = || {
+                    let Some(message) = self.message(profile, layer, min_area)? else {
+                        return Ok(None);
+                    };
+                    Ok(Some(Violation::new(
+                        check,
+                        Severity::Warning,
+                        vec![layer.into()],
+                        Some(i),
+                        multipolygon_to_shapes_scalar(&profile.report(layer)?, min_area)?,
+                        Vec::new(),
+                        Some(message),
+                    )))
+                };
+                if let Some(Some(hit)) =
+                    geometry_result_for_check(review(), check, &[layer], findings)
+                {
+                    findings.push(hit);
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Warn below `min_area_ratio` for apertures strictly above `min_area`.
+/// Divide native filled area by `2 * (width + height) * stencil_thickness`
+/// using axis-aligned bounds. The rectangular wall estimate omits internal
+/// walls. Nonpositive thickness disables review. An unresolved thickness
+/// blocks the layer. Other measurement and report failures stay local to
+/// each profile unless shared work is denied.
 pub fn stencil_area_ratio_readiness(
     paste_name: &str,
     paste: &PcbRegion,
@@ -135,130 +312,113 @@ pub fn stencil_area_ratio_readiness(
     min_area_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("stencil-area-ratio-readiness", &[paste_name], || {
-        if crate::scalar::try_compare(stencil_thickness, &Scalar::zero())?.is_le() {
-            return Ok(Vec::new());
-        }
-
-        let mut violations = Vec::new();
-        for (island_index, polygon) in paste.try_to_multipolygon()?.0.into_iter().enumerate() {
-            let aperture_area = polygon_area_scalar(&polygon)?;
-            if crate::scalar::try_compare(&aperture_area, min_area)?.is_le() {
-                continue;
-            }
-            let Some(bounds) = polygon_bounds_scalar(&polygon)? else {
-                continue;
-            };
-            let width = &bounds[2] - &bounds[0];
-            let height = &bounds[3] - &bounds[1];
-            if crate::scalar::try_compare(&width, &Scalar::zero())?.is_le()
-                || crate::scalar::try_compare(&height, &Scalar::zero())?.is_le()
-            {
-                continue;
-            }
-
-            let wall_area = crate::scalar::scalar("2") * (width + height) * stencil_thickness;
-            if crate::scalar::try_compare(&wall_area, &Scalar::zero())?.is_le() {
-                continue;
-            }
-            let area_ratio = crate::scalar::try_divide(&aperture_area, &wall_area)?;
-            if crate::scalar::try_compare(&area_ratio, min_area_ratio)?.is_ge() {
-                continue;
-            }
-
-            let aperture = polygon_to_profile(polygon, Some(metadata(paste_name)));
-            violations.push(Violation::new(
-            "stencil-area-ratio-readiness",
-            Severity::Warning,
-            vec![paste_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&aperture.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "stencil aperture area ratio {area_ratio:#.3} is below minimum {min_area_ratio:#.3}; review stencil thickness, aperture size, or paste release process",
-                area_ratio = area_ratio.diagnostic_decimal(-256),
-                min_area_ratio = min_area_ratio.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        Ok(violations)
-    })
+    Printability::Area {
+        thickness: stencil_thickness,
+        minimum: min_area_ratio,
+    }
+    .review(paste_name, paste, min_area)
 }
 
-/// Warn on long, narrow paste apertures that may release or slump poorly.
-///
-/// IPC-7525B defines stencil aspect and area ratios as first-order aperture
-/// printability metrics. This geometry-only check uses bounding-box elongation
-/// as a conservative proxy until explicit stencil thickness is modeled.
+/// Warn above `max_aspect_ratio` for apertures strictly above `min_area`.
+/// Divide the longer axis-aligned span by the shorter positive span.
+/// This proxy depends on orientation and does not measure local width.
+/// Measurement and projection failures stay local to each profile unless
+/// the source layer or shared budget fails.
 pub fn paste_aperture_aspect_ratio_readiness(
     paste_name: &str,
     paste: &PcbRegion,
     max_aspect_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "paste-aperture-aspect-ratio-readiness",
-        &[paste_name],
-        || {
-            let mut violations = Vec::new();
-
-            for (island_index, polygon) in paste.try_to_multipolygon()?.0.into_iter().enumerate() {
-                if crate::scalar::try_compare(&polygon_area_scalar(&polygon)?, min_area)?.is_le() {
-                    continue;
-                }
-                let Some(bounds) = polygon_bounds_scalar(&polygon)? else {
-                    continue;
-                };
-                let width = &bounds[2] - &bounds[0];
-                let height = &bounds[3] - &bounds[1];
-                let (min_dimension, max_dimension) =
-                    if crate::scalar::try_compare(&width, &height)?.is_le() {
-                        (width, height)
-                    } else {
-                        (height, width)
-                    };
-                if crate::scalar::try_compare(&min_dimension, &Scalar::zero())?.is_le() {
-                    continue;
-                }
-                let aspect_ratio = crate::scalar::try_divide(&max_dimension, &min_dimension)?;
-                if crate::scalar::try_compare(&aspect_ratio, max_aspect_ratio)?.is_le() {
-                    continue;
-                }
-
-                let aperture = polygon_to_profile(polygon, Some(metadata(paste_name)));
-                violations.push(Violation::new(
-            "paste-aperture-aspect-ratio-readiness",
-            Severity::Warning,
-            vec![paste_name.to_string()],
-            Some(island_index),
-            multipolygon_to_shapes_scalar(&aperture.try_to_multipolygon()?, min_area)?,
-            Vec::new(),
-            Some(format!(
-                "paste aperture aspect ratio {aspect_ratio:#.3} exceeds {max_aspect_ratio:#.3}; review stencil release and slumping risk",
-                aspect_ratio = aspect_ratio.diagnostic_decimal(-256),
-                max_aspect_ratio = max_aspect_ratio.diagnostic_decimal(-256),
-            )),
-        ));
-            }
-
-            Ok(violations)
-        },
-    )
+    Printability::Aspect {
+        maximum: max_aspect_ratio,
+    }
+    .review(paste_name, paste, min_area)
 }
 
-/// Warn when neighboring small pads receive very different paste coverage.
-///
-/// Without footprint metadata this treats close, similarly sized copper islands
-/// as likely two-terminal pad pairs and compares their paste-to-copper ratios.
-/// The heuristic follows the manufacturing idea, documented in IPC-7525B and
-/// chip-component tombstoning literature, that unbalanced wetting and thermal
-/// conditions across the two terminations increase tombstoning risk. Candidate
-/// pad pairs are selected with a deterministic point-grid broad phase before
-/// area-ratio and paste-ratio checks. Paste coverage uses the same broad-phase
-/// idea over aperture polygons before exact copper/paste intersection, so large
-/// sparse stencil exports do not force every pad to intersect every aperture.
-/// Overlapping and repeated paste profiles contribute their union area once.
+/// One copper profile eligible for a two-terminal comparison.
+struct Pad<'a> {
+    /// Index in the complete source, before the area filter.
+    index: usize,
+    /// Native material used for coverage and pair reports.
+    profile: NativeProfile<'a>,
+    /// Midpoint of the bounding box, which can lie outside the material.
+    center: [Scalar; 2],
+    /// Positive filled area used for size and coverage comparisons.
+    area: Scalar,
+    /// One attempt per participating pad in this review. A stored absence
+    /// means the failure has already been recorded. No state survives a retry.
+    ratio: std::cell::OnceCell<Option<Scalar>>,
+}
+
+impl<'a> Pad<'a> {
+    /// Keep profiles strictly above the area gate with a certified center.
+    fn measure(
+        index: usize,
+        profile: NativeProfile<'a>,
+        layer: &str,
+        min_area: &Scalar,
+    ) -> Result<Option<Self>, PcbGeometryUncertainty> {
+        let area = profile.area(layer)?;
+        if try_compare(&area, min_area)?.is_le() {
+            return Ok(None);
+        }
+        let Some(bounds) = profile.bounds(layer)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            index,
+            profile,
+            center: bounds_center(&bounds),
+            area,
+            ratio: Default::default(),
+        }))
+    }
+
+    /// Include equality at both the center distance and the 3:2 area limit.
+    fn pairs_with(&self, other: &Self, gap: &Scalar) -> Result<bool, PcbGeometryUncertainty> {
+        if !points_within_radius(&self.center, &other.center, gap)? {
+            return Ok(false);
+        }
+        let (larger, smaller) = if try_compare(&self.area, &other.area)?.is_ge() {
+            (&self.area, &other.area)
+        } else {
+            (&other.area, &self.area)
+        };
+        Ok(try_compare(&try_divide(larger, smaller)?, &scalar("1.5"))?.is_le())
+    }
+
+    /// Compute coverage only for geometrically eligible pairs. One failed
+    /// pad blocks its dependent pairs without repeating the same diagnostic.
+    fn coverage_ratio(
+        &self,
+        paste: &mut Apertures<'_>,
+        copper: &str,
+        check: &str,
+        findings: &mut Vec<Violation>,
+    ) -> Option<&Scalar> {
+        self.ratio
+            .get_or_init(|| {
+                let area =
+                    paste.coverage(&self.profile.region(copper), copper, check, None, findings)?;
+                geometry_result_for_check(
+                    try_divide(&area, &self.area),
+                    check,
+                    &[paste.name, copper],
+                    findings,
+                )
+            })
+            .as_ref()
+    }
+}
+
+/// Compare copper profiles strictly above `min_area`. A pair needs a
+/// bounding-box center distance at most `max_pair_gap` and a larger to
+/// smaller area ratio at most 1.5. Warn when the absolute difference in
+/// paste-covered fractions exceeds `max_ratio_delta`. Repeated paste counts
+/// once. The report uses the union and the earlier source index. A negative
+/// gap selects no pair. Failed measurements block dependent pairs only,
+/// subject to layer validity and shared work. No footprint identity is inferred.
 pub fn tombstone_paste_imbalance_readiness(
     paste_name: &str,
     paste: &PcbRegion,
@@ -268,132 +428,117 @@ pub fn tombstone_paste_imbalance_readiness(
     max_ratio_delta: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "tombstone-paste-imbalance-readiness",
-        &[paste_name, copper_name],
-        || {
-            let copper_polygons = copper.try_to_multipolygon()?.0;
-            let paste_polygons = paste.try_to_multipolygon()?.0;
-            let paste_index = LayerPolygonSpatialIndex::new(&paste_polygons, 0.0);
-            let mut islands = Vec::new();
-            let mut paste_candidate_polygons = 0usize;
-            for (index, polygon) in copper_polygons.into_iter().enumerate() {
-                let area = polygon_area_scalar(&polygon)?;
-                if crate::scalar::try_compare(&area, min_area)?.is_le() {
+    const CHECK: &str = "tombstone-paste-imbalance-readiness";
+    let layers = [paste_name, copper_name];
+    review_layers(CHECK, &layers, |findings| {
+        let profiles = copper.native_profiles()?;
+        let mut apertures = Apertures::new(paste_name, paste)?;
+        let mut pads = Vec::new();
+        for (i, profile) in profiles.into_iter().enumerate() {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            if let Some(Some(pad)) = geometry_result_for_check(
+                Pad::measure(i, profile, copper_name, min_area),
+                CHECK,
+                &layers,
+                findings,
+            ) {
+                pads.push(pad);
+            }
+        }
+        let centers =
+            NativePointSpatialIndex::new(pads.iter().map(|pad| &pad.center), max_pair_gap);
+        let mut pairs = 0;
+        'pads: for (i, left) in pads.iter().enumerate() {
+            for j in centers.later_candidates_near(i) {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break 'pads;
+                }
+                let right = &pads[j];
+                pairs += 1;
+                if geometry_result_for_check(
+                    left.pairs_with(right, max_pair_gap),
+                    CHECK,
+                    &layers,
+                    findings,
+                ) != Some(true)
+                {
                     continue;
                 }
-                let Some(center) = super::measurements::polygon_center_scalar(&polygon)? else {
+                let Some(a) = left.coverage_ratio(&mut apertures, copper_name, CHECK, findings)
+                else {
                     continue;
                 };
-                let paste_candidates = paste_index.candidates_near_polygon(&polygon, 0.0);
-                paste_candidate_polygons += paste_candidates.len();
-                let island = polygon_to_profile(polygon, Some(metadata(copper_name)));
-                let mut paste_regions = Vec::new();
-                for paste_index in paste_candidates {
-                    let paste_island = polygon_to_profile(
-                        paste_polygons[paste_index].clone(),
-                        Some(metadata(paste_name)),
-                    );
-                    let overlap = match intersection_for_check(
-                        &island,
-                        &paste_island,
-                        "tombstone-paste-imbalance-readiness",
-                        vec![paste_name.to_string(), copper_name.to_string()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    paste_regions.push(overlap);
+                let Some(b) = right.coverage_ratio(&mut apertures, copper_name, CHECK, findings)
+                else {
+                    continue;
+                };
+                let delta = (a - b).abs();
+                let Some(order) = geometry_result_for_check(
+                    try_compare(&delta, max_ratio_delta),
+                    CHECK,
+                    &layers,
+                    findings,
+                ) else {
+                    continue;
+                };
+                if order.is_le() {
+                    continue;
                 }
-                let paste_area = super::combine_regions(paste_regions)?.try_area()?;
-                let paste_ratio = crate::scalar::try_divide(&paste_area, &area)?;
-                islands.push((index, island, center, area, paste_ratio));
+                let Some(combined) = record_result(
+                    findings,
+                    union_for_check(
+                        &left.profile.region(copper_name),
+                        &right.profile.region(copper_name),
+                        CHECK,
+                        vec![paste_name.into(), copper_name.into()],
+                    ),
+                ) else {
+                    continue;
+                };
+                let shapes = combined
+                    .try_to_multipolygon()
+                    .and_then(|report| multipolygon_to_shapes_scalar(&report, min_area));
+                let Some(shapes) = geometry_result_for_check(shapes, CHECK, &layers, findings)
+                else {
+                    continue;
+                };
+                findings.push(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![paste_name.into(), copper_name.into()],
+                    Some(left.index),
+                    shapes,
+                    Vec::new(),
+                    Some(format!(
+                        "neighboring small copper islands have paste ratio imbalance {delta:#.3}; review tombstoning risk on two-terminal components",
+                        delta = delta.diagnostic_decimal(-256),
+                    )),
+                ));
             }
-
-            let center_index = NativePointSpatialIndex::new(
-                islands.iter().map(|(_, _, center, _, _)| center),
-                max_pair_gap,
-            );
-            let mut candidate_pairs = 0_usize;
-            let mut violations = Vec::new();
-            for left_index in 0..islands.len() {
-                let (left_original_index, left_island, left_center, left_area, left_ratio) =
-                    &islands[left_index];
-                for right_index in center_index.later_candidates_near(left_index) {
-                    candidate_pairs += 1;
-                    let (right_original_index, right_island, right_center, right_area, right_ratio) =
-                        &islands[right_index];
-                    if !super::measurements::points_within_radius(
-                        left_center,
-                        right_center,
-                        max_pair_gap,
-                    )? {
-                        continue;
-                    }
-                    let (larger_area, smaller_area) =
-                        if crate::scalar::try_compare(left_area, right_area)?.is_ge() {
-                            (left_area, right_area)
-                        } else {
-                            (right_area, left_area)
-                        };
-                    let area_ratio = crate::scalar::try_divide(larger_area, smaller_area)?;
-                    if crate::scalar::try_compare(&area_ratio, &crate::scalar::scalar("1.5"))?
-                        .is_gt()
-                    {
-                        continue;
-                    }
-                    let delta = (left_ratio - right_ratio).abs();
-                    if crate::scalar::try_compare(&delta, max_ratio_delta)?.is_le() {
-                        continue;
-                    }
-
-                    let combined = match union_for_check(
-                        left_island,
-                        right_island,
-                        "tombstone-paste-imbalance-readiness",
-                        vec![paste_name.to_string(), copper_name.to_string()],
-                    ) {
-                        Ok(combined) => combined,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    violations.push(Violation::new(
-                "tombstone-paste-imbalance-readiness",
-                Severity::Warning,
-                vec![paste_name.to_string(), copper_name.to_string()],
-                Some(*left_original_index.min(right_original_index)),
-                multipolygon_to_shapes_scalar(&combined.try_to_multipolygon()?, min_area)?,
-                Vec::new(),
-                Some(format!(
-                    "neighboring small copper islands have paste ratio imbalance {delta:#.3}; review tombstoning risk on two-terminal components",
-                    delta = delta.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-            log::trace!(
-                "tombstone paste imbalance readiness: paste={} copper={} islands={} paste_buckets={} paste_candidate_polygons={} pair_buckets={} candidate_pairs={} max_pair_gap={max_pair_gap:#.6} violations={}",
-                paste_name,
-                copper_name,
-                islands.len(),
-                paste_index.bucket_count(),
-                paste_candidate_polygons,
-                center_index.bucket_count(),
-                candidate_pairs,
-                violations.len(),
-                max_pair_gap = max_pair_gap.diagnostic_decimal(-256),
-            );
-
-            Ok(violations)
-        },
-    )
+        }
+        log::trace!(
+            "{CHECK}: paste={paste_name} copper={copper_name} islands={} paste_buckets={} paste_candidate_polygons={} pair_buckets={} candidate_pairs={pairs} max_pair_gap={:#.6} violations={}",
+            pads.len(),
+            apertures.index.bucket_count(),
+            apertures.candidates,
+            centers.bucket_count(),
+            max_pair_gap.diagnostic_decimal(-256),
+            findings.len()
+        );
+        Ok(())
+    })
 }
 
-/// Warn when explicit paste apertures cover parsed via drill openings.
-///
-/// Paste on via openings can wick solder away from pads unless the via is
-/// filled, capped, or intentionally tented. IPC-7525B and QFN via-design
-/// studies call out via placement under pasted thermal pads as an assembly
-/// variable because it can affect voiding and solder protrusion.
+/// Review vias in board order on selected copper layers, or all layers
+/// when the filter is empty. Use the first plated drill with an equal
+/// optional net and center distance at most the greater of its diameter
+/// and 0.05 mm. An undecided earlier match blocks that via. With no match,
+/// use via copper as a proxy. Warn for filled paste intersections with
+/// a component strictly above `min_area` and a finite via anchor.
+/// Independent results survive local failures unless shared work is denied.
+/// Fill, cap and tenting intent require separate evidence.
 pub fn paste_via_exposure_readiness(
     paste_name: &str,
     paste: &PcbRegion,
@@ -401,100 +546,112 @@ pub fn paste_via_exposure_readiness(
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("paste-via-exposure-readiness", &[paste_name], || {
-        let vias = selected_copper_features(board, selected_layers)
+    const CHECK: &str = "paste-via-exposure-readiness";
+    review_layers(CHECK, &[paste_name], |findings| {
+        let mut apertures = Apertures::new(paste_name, paste)?;
+        let mut vias = 0;
+        for via in selected_copper_features(board, selected_layers)
             .into_iter()
-            .filter(|feature| feature.kind == CopperKind::Via)
-            .collect::<Vec<_>>();
-        let paste_polygons = paste.try_to_multipolygon()?.0;
-        let paste_index = LayerPolygonSpatialIndex::new(&paste_polygons, 0.0);
-        let mut violations = Vec::new();
-        let mut candidate_apertures = 0usize;
-
-        for via in &vias {
-            let via_opening = if let Some(drill) = matching_plated_drill(board, via)? {
-                let radius = crate::scalar::half(&drill.diameter);
-                PcbRegion::new(
-                    crate::geometry::circle_region(
-                        &[drill.location[0].clone(), drill.location[1].clone()],
-                        &(radius),
+            .filter(|f| f.kind == CopperKind::Via)
+        {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            vias += 1;
+            let layers = [paste_name, via.layer.as_str()];
+            let opening = matching_plated_drill(board, via).and_then(|matched| match matched {
+                Some(drill) => Ok((
+                    super::drill::drill_keepout_region(
+                        drill,
+                        drill_radius(&drill.diameter)?,
+                        "via drill opening",
                     )?,
-                    Some(LayerMetadata {
-                        name: "via drill opening".to_string(),
-                    }),
-                )
-            } else {
-                via.region.clone()
+                    "a parsed via opening",
+                )),
+                None => Ok((via.region.clone(), "via copper used as an opening proxy")),
+            });
+            let Some((opening, source)) =
+                geometry_result_for_check(opening, CHECK, &layers, findings)
+            else {
+                continue;
             };
-            let via_polygons = via_opening.try_to_multipolygon()?.0;
-            let paste_candidates = via_polygons
-                .iter()
-                .flat_map(|polygon| paste_index.candidates_near_polygon(polygon, 0.0))
-                .collect::<std::collections::BTreeSet<_>>();
-            candidate_apertures += paste_candidates.len();
-            if paste_candidates.is_empty() {
+            if geometry_result_for_check(opening.try_is_empty(), CHECK, &layers, findings)
+                != Some(false)
+            {
                 continue;
             }
-            let paste_candidates = paste_candidates
+            let candidates = apertures.near(&opening);
+            if candidates.is_empty() {
+                continue;
+            }
+            let selected = candidates
                 .into_iter()
-                .map(|index| paste_polygons[index].clone())
+                .map(|i| apertures.parts[i].region(paste_name))
                 .collect::<Vec<_>>();
-            let paste_candidate_region =
-                polygons_to_profile(paste_candidates, Some(metadata(paste_name)));
-
-            let overlap = match intersection_for_check(
-                &paste_candidate_region,
-                &via_opening,
-                "paste-via-exposure-readiness",
-                vec![paste_name.to_string(), via.layer.clone()],
-            ) {
-                Ok(overlap) => overlap,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
+            let material = regions_to_profile(
+                &selected.iter().collect::<Vec<_>>(),
+                Some(LayerMetadata {
+                    name: paste_name.into(),
+                }),
+            );
+            let Some(material) = geometry_result_for_check(material, CHECK, &layers, findings)
+            else {
                 continue;
+            };
+            let Some(overlap) = record_result(
+                findings,
+                intersection_for_check(
+                    &material,
+                    &opening,
+                    CHECK,
+                    vec![paste_name.into(), via.layer.clone()],
+                ),
+            ) else {
+                continue;
+            };
+            let review = || {
+                let mut shapes = Vec::new();
+                for part in overlap.native_profiles()? {
+                    if try_compare(&part.area(paste_name)?, min_area)?.is_gt() {
+                        shapes.extend(multipolygon_to_shapes_scalar(
+                            &part.report(paste_name)?,
+                            min_area,
+                        )?);
+                    }
+                }
+                if shapes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![paste_name.into(), via.layer.clone()],
+                    None,
+                    shapes,
+                    vec![report_point(&via.location)?],
+                    Some(format!(
+                        "paste aperture overlaps {source}; confirm via fill, cap, tent, or stencil keepout to avoid solder wicking"
+                    )),
+                )))
+            };
+            if let Some(Some(hit)) = geometry_result_for_check(review(), CHECK, &layers, findings) {
+                findings.push(hit);
             }
-
-            violations.push(Violation::new(
-            "paste-via-exposure-readiness",
-            Severity::Warning,
-            vec![paste_name.to_string(), via.layer.clone()],
-            None,
-            shapes,
-            vec![super::measurements::report_point(&via.location)?],
-            Some(
-                "paste aperture overlaps a parsed via opening; confirm via fill, cap, tent, or stencil keepout to avoid solder wicking"
-                    .to_string(),
-            ),
-        ));
         }
-
         log::trace!(
-            "paste-via exposure readiness: paste={} vias={} paste_apertures={} paste_buckets={} candidate_apertures={} selected_layers={}",
-            paste_name,
-            vias.len(),
-            paste_polygons.len(),
-            paste_index.bucket_count(),
-            candidate_apertures,
+            "{CHECK}: paste={paste_name} vias={vias} paste_apertures={} paste_buckets={} candidate_apertures={} selected_layers={}",
+            apertures.parts.len(),
+            apertures.index.bucket_count(),
+            apertures.candidates,
             selected_layers.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
+/// Select the first eligible drill in board order. The search radius
+/// uses the full diameter with a 0.05 mm floor. Skip irrelevant nets and
+/// unplated holes before arithmetic. A failed comparison stops the scan.
 fn matching_plated_drill<'a>(
     board: &'a BoardModel,
     feature: &CopperFeature,
@@ -523,537 +680,9 @@ fn matching_plated_drill<'a>(
     })
 }
 
-fn metadata(layer_name: &str) -> LayerMetadata {
-    LayerMetadata {
-        name: layer_name.to_string(),
-    }
-}
-
 #[cfg(test)]
 #[path = "stencil_point_regressions.rs"]
 mod stencil_point_regressions;
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        paste_aperture_aspect_ratio_readiness, paste_via_exposure_readiness,
-        stencil_area_ratio_readiness, thermal_pad_paste_windowpane_readiness,
-        tombstone_paste_imbalance_readiness,
-    };
-    use crate::geometry::{Coord, LineString, Polygon};
-    use crate::geometry::{circle_polygon, polygons_to_profile};
-    use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
-    use crate::scalar::scalar;
-    use crate::{LayerMetadata, PcbRegion};
-
-    #[test]
-    fn thermal_pad_paste_windowpane_readiness_reports_single_large_aperture() {
-        let copper = region("top", vec![square(0.0, 0.0, 4.0, 4.0)]);
-        let paste = region("paste", vec![square(0.2, 0.2, 3.8, 3.8)]);
-
-        let violations = thermal_pad_paste_windowpane_readiness(
-            "paste",
-            &paste,
-            "top",
-            &copper,
-            &crate::scalar::scalar("4.0"),
-            &crate::scalar::scalar("0.65"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert_eq!(
-            violations[0].check,
-            "thermal-pad-paste-windowpane-readiness"
-        );
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("windowpane"))
-        );
-    }
-
-    #[test]
-    fn thermal_pad_paste_windowpane_readiness_accepts_split_or_small_apertures() {
-        let copper = region("top", vec![square(0.0, 0.0, 4.0, 4.0)]);
-        let split_paste = region(
-            "paste",
-            vec![
-                square(0.2, 0.2, 1.6, 1.6),
-                square(2.4, 0.2, 3.8, 1.6),
-                square(0.2, 2.4, 1.6, 3.8),
-                square(2.4, 2.4, 3.8, 3.8),
-            ],
-        );
-        let reduced_paste = region("paste", vec![square(0.2, 0.2, 2.0, 2.0)]);
-
-        assert!(
-            thermal_pad_paste_windowpane_readiness(
-                "paste",
-                &split_paste,
-                "top",
-                &copper,
-                &crate::scalar::scalar("4.0"),
-                &crate::scalar::scalar("0.65"),
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-        assert!(
-            thermal_pad_paste_windowpane_readiness(
-                "paste",
-                &reduced_paste,
-                "top",
-                &copper,
-                &crate::scalar::scalar("4.0"),
-                &crate::scalar::scalar("0.65"),
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn thermal_pad_paste_windowpane_readiness_culls_sparse_paste_fields() {
-        let copper = region("top", vec![square(0.0, 0.0, 4.0, 4.0)]);
-        let paste = region(
-            "paste",
-            (0..2_000)
-                .map(|index| {
-                    let x = 100.0 + index as f64 * 5.0;
-                    square(x, 0.0, x + 1.0, 1.0)
-                })
-                .chain([square(0.2, 0.2, 3.8, 3.8)])
-                .collect(),
-        );
-
-        let started = std::time::Instant::now();
-        let violations = thermal_pad_paste_windowpane_readiness(
-            "paste",
-            &paste,
-            "top",
-            &copper,
-            &crate::scalar::scalar("4.0"),
-            &crate::scalar::scalar("0.65"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "thermal-pad paste windowpane should index sparse paste fields"
-        );
-    }
-
-    #[test]
-    fn paste_aperture_aspect_ratio_readiness_reports_long_sliver_apertures() {
-        let paste = region("paste", vec![square(0.0, 0.0, 5.0, 0.5)]);
-
-        let violations = paste_aperture_aspect_ratio_readiness(
-            "paste",
-            &paste,
-            &crate::scalar::scalar("4.0"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "paste-aperture-aspect-ratio-readiness");
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("stencil release"))
-        );
-    }
-
-    #[test]
-    fn stencil_area_ratio_readiness_reports_low_area_ratio_apertures() {
-        let paste = region("paste", vec![square(0.0, 0.0, 0.18, 0.18)]);
-
-        let violations = stencil_area_ratio_readiness(
-            "paste",
-            &paste,
-            &crate::scalar::scalar("0.15"),
-            &crate::scalar::scalar("0.66"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "stencil-area-ratio-readiness");
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("area ratio"))
-        );
-    }
-
-    #[test]
-    fn stencil_area_ratio_readiness_allows_printable_or_unconfigured_apertures() {
-        let paste = region(
-            "paste",
-            vec![square(0.0, 0.0, 0.5, 0.5), square(1.0, 0.0, 1.05, 0.05)],
-        );
-
-        assert!(
-            stencil_area_ratio_readiness(
-                "paste",
-                &paste,
-                &crate::scalar::scalar("0.15"),
-                &crate::scalar::scalar("0.66"),
-                &crate::scalar::scalar("0.01"),
-            )
-            .is_empty()
-        );
-        assert!(
-            stencil_area_ratio_readiness(
-                "paste",
-                &paste,
-                &crate::scalar::scalar("0"),
-                &crate::scalar::scalar("0.66"),
-                &crate::scalar::scalar("1.0e-9"),
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn paste_aperture_aspect_ratio_readiness_allows_compact_apertures() {
-        let paste = region("paste", vec![square(0.0, 0.0, 1.5, 0.5)]);
-
-        assert!(
-            paste_aperture_aspect_ratio_readiness(
-                "paste",
-                &paste,
-                &crate::scalar::scalar("4.0"),
-                &crate::scalar::scalar("1.0e-9"),
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn tombstone_paste_imbalance_readiness_reports_neighboring_pad_imbalance() {
-        let copper = region(
-            "top",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 2.4, 1.0)],
-        );
-        let paste = region(
-            "paste",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 1.9, 1.0)],
-        );
-
-        let violations = tombstone_paste_imbalance_readiness(
-            "paste",
-            &paste,
-            "top",
-            &copper,
-            &scalar("2.0"),
-            &scalar("0.30"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "tombstone-paste-imbalance-readiness");
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("tombstoning"))
-        );
-    }
-
-    #[test]
-    fn tombstone_paste_imbalance_readiness_allows_balanced_or_distant_pads() {
-        let balanced_copper = region(
-            "top",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 2.4, 1.0)],
-        );
-        let balanced_paste = region(
-            "paste",
-            vec![square(0.1, 0.0, 0.9, 1.0), square(1.5, 0.0, 2.3, 1.0)],
-        );
-        let distant_copper = region(
-            "top",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(5.0, 0.0, 6.0, 1.0)],
-        );
-        let distant_paste = region(
-            "paste",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(5.0, 0.0, 5.5, 1.0)],
-        );
-
-        assert!(
-            tombstone_paste_imbalance_readiness(
-                "paste",
-                &balanced_paste,
-                "top",
-                &balanced_copper,
-                &scalar("2.0"),
-                &scalar("0.30"),
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-        assert!(
-            tombstone_paste_imbalance_readiness(
-                "paste",
-                &distant_paste,
-                "top",
-                &distant_copper,
-                &scalar("2.0"),
-                &scalar("0.30"),
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn tombstone_paste_imbalance_readiness_culls_sparse_pad_fields() {
-        let mut copper_polygons = (0..2_000)
-            .map(|index| {
-                let x = 100.0 + index as f64 * 5.0;
-                square(x, 0.0, x + 1.0, 1.0)
-            })
-            .collect::<Vec<_>>();
-        copper_polygons.push(square(0.0, 0.0, 1.0, 1.0));
-        copper_polygons.push(square(1.4, 0.0, 2.4, 1.0));
-        let copper = region("top", copper_polygons);
-        let paste = region(
-            "paste",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 1.9, 1.0)],
-        );
-
-        let started = std::time::Instant::now();
-        let violations = tombstone_paste_imbalance_readiness(
-            "paste",
-            &paste,
-            "top",
-            &copper,
-            &scalar("2.0"),
-            &scalar("0.30"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "tombstone paste imbalance should index sparse pad fields before pair review"
-        );
-    }
-
-    #[test]
-    fn tombstone_paste_imbalance_readiness_culls_sparse_paste_fields() {
-        let copper = region(
-            "top",
-            vec![square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 2.4, 1.0)],
-        );
-        let paste = region(
-            "paste",
-            (0..2_000)
-                .map(|index| {
-                    let x = 100.0 + index as f64 * 5.0;
-                    square(x, 0.0, x + 1.0, 1.0)
-                })
-                .chain([square(0.0, 0.0, 1.0, 1.0), square(1.4, 0.0, 1.9, 1.0)])
-                .collect(),
-        );
-
-        let started = std::time::Instant::now();
-        let violations = tombstone_paste_imbalance_readiness(
-            "paste",
-            &paste,
-            "top",
-            &copper,
-            &scalar("2.0"),
-            &scalar("0.30"),
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "tombstone paste imbalance should index sparse paste fields before paste-ratio review"
-        );
-    }
-
-    #[test]
-    fn paste_via_exposure_readiness_reports_paste_over_via_drill() {
-        let board = BoardModel {
-            source: "test".to_string(),
-            copper: vec![copper_disc("GND", CopperKind::Via, [0.0, 0.0], 0.16)],
-            drills: vec![DrillFeature {
-                location: [
-                    crate::geometry::exact_real(0.0),
-                    crate::geometry::exact_real(0.0),
-                ],
-                diameter: crate::scalar::scalar("0.20"),
-                net: Some("GND".to_string()),
-                plated: true,
-            }],
-            board_outline: None,
-            panel_features: None,
-        };
-        let paste = region("paste", vec![square(-0.2, -0.2, 0.2, 0.2)]);
-
-        let violations = paste_via_exposure_readiness(
-            "F.Paste",
-            &paste,
-            &board,
-            &[],
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert_eq!(violations[0].check, "paste-via-exposure-readiness");
-        assert!(
-            violations[0]
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("solder wicking"))
-        );
-    }
-
-    #[test]
-    fn paste_via_exposure_readiness_allows_distant_or_unselected_vias() {
-        let board = BoardModel {
-            source: "test".to_string(),
-            copper: vec![copper_disc_on_layer(
-                "GND",
-                CopperKind::Via,
-                "B.Cu",
-                [0.0, 0.0],
-                0.16,
-            )],
-            drills: vec![DrillFeature {
-                location: [
-                    crate::geometry::exact_real(0.0),
-                    crate::geometry::exact_real(0.0),
-                ],
-                diameter: crate::scalar::scalar("0.20"),
-                net: Some("GND".to_string()),
-                plated: true,
-            }],
-            board_outline: None,
-            panel_features: None,
-        };
-        let distant_paste = region("paste", vec![square(1.0, 1.0, 1.4, 1.4)]);
-        let overlapping_paste = region("paste", vec![square(-0.2, -0.2, 0.2, 0.2)]);
-
-        assert!(
-            paste_via_exposure_readiness(
-                "B.Paste",
-                &distant_paste,
-                &board,
-                &[],
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-        assert!(
-            paste_via_exposure_readiness(
-                "F.Paste",
-                &overlapping_paste,
-                &board,
-                &["F.Cu".to_string()],
-                &crate::scalar::scalar("1.0e-9")
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn paste_via_exposure_readiness_culls_sparse_paste_fields() {
-        let board = BoardModel {
-            source: "test".to_string(),
-            copper: vec![copper_disc("GND", CopperKind::Via, [0.0, 0.0], 0.16)],
-            drills: vec![DrillFeature {
-                location: [
-                    crate::geometry::exact_real(0.0),
-                    crate::geometry::exact_real(0.0),
-                ],
-                diameter: crate::scalar::scalar("0.20"),
-                net: Some("GND".to_string()),
-                plated: true,
-            }],
-            board_outline: None,
-            panel_features: None,
-        };
-        let paste = region(
-            "paste",
-            (0..2_000)
-                .map(|index| {
-                    let x = 100.0 + index as f64 * 5.0;
-                    square(x, 0.0, x + 1.0, 1.0)
-                })
-                .chain([square(-0.2, -0.2, 0.2, 0.2)])
-                .collect(),
-        );
-
-        let started = std::time::Instant::now();
-        let violations = paste_via_exposure_readiness(
-            "F.Paste",
-            &paste,
-            &board,
-            &[],
-            &crate::scalar::scalar("1.0e-9"),
-        );
-
-        assert_eq!(violations.len(), 1);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "paste-via exposure should index sparse paste fields before via-opening review"
-        );
-    }
-
-    fn region(name: &str, polygons: Vec<Polygon<f64>>) -> PcbRegion {
-        polygons_to_profile(
-            polygons,
-            Some(LayerMetadata {
-                name: name.to_string(),
-            }),
-        )
-    }
-
-    fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
-        Polygon::new(
-            LineString::from(vec![
-                Coord { x: min_x, y: min_y },
-                Coord { x: max_x, y: min_y },
-                Coord { x: max_x, y: max_y },
-                Coord { x: min_x, y: max_y },
-                Coord { x: min_x, y: min_y },
-            ]),
-            Vec::new(),
-        )
-    }
-
-    fn copper_disc(net: &str, kind: CopperKind, location: [f64; 2], radius: f64) -> CopperFeature {
-        copper_disc_on_layer(net, kind, "F.Cu", location, radius)
-    }
-
-    fn copper_disc_on_layer(
-        net: &str,
-        kind: CopperKind,
-        layer: &str,
-        location: [f64; 2],
-        radius: f64,
-    ) -> CopperFeature {
-        CopperFeature {
-            layer: layer.to_string(),
-            net: Some(net.to_string()),
-            kind,
-            location: [
-                crate::geometry::exact_real(location[0]),
-                crate::geometry::exact_real(location[1]),
-            ],
-            region: polygons_to_profile(
-                vec![circle_polygon(location, radius, 32)],
-                Some(LayerMetadata {
-                    name: "feature".to_string(),
-                }),
-            ),
-        }
-    }
-}
+mod tests;

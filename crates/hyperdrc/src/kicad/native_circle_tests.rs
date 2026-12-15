@@ -1,3 +1,5 @@
+//! Native via lands, drill placement and guarded pad construction.
+
 use super::*;
 use crate::scalar::scalar;
 
@@ -113,4 +115,51 @@ fn certified_empty_pad_geometry_is_still_excluded() {
     let mut drills = vec![];
     parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
     assert!(copper.is_empty());
+}
+
+/// A native via needs no finite center projection to retain both lands,
+/// the exact drill or a proved interior point.
+#[test]
+fn via_beyond_display_range_retains_lands_and_drill() {
+    let (copper, drills) =
+        parse_via("(kicad_pcb (via (at 1e400 -1e400) (size 2) (drill 0.4) (layers F.Cu B.Cu)))");
+    assert_eq!(copper.len(), 2);
+    assert_eq!(drills.len(), 1);
+    let center = [scalar("1e400"), scalar("-1e400")];
+    assert_eq!(drills[0].location, center);
+    assert_eq!(drills[0].diameter, scalar("0.4"));
+    for (feature, layer) in copper.iter().zip(["F.Cu", "B.Cu"]) {
+        assert_eq!(feature.layer, layer);
+        assert_eq!(feature.location, center);
+        assert_eq!(
+            feature
+                .region
+                .classify_xy(center[0].clone(), center[1].clone()),
+            Ok(hypercurve::RegionPointLocation::Inside)
+        );
+        assert!(feature.try_location_f64().is_err());
+    }
+}
+
+/// Translate a pad-local offset outside the display range without
+/// replacing it by the pad's center.
+#[test]
+fn drill_offset_beyond_display_range_survives_placement() {
+    let root = sexp::parse(
+        "(kicad_pcb (footprint board (at 3 4)
+        (pad 1 thru_hole circle (at 2 1) (size 1 1)
+            (drill 0.4 (offset 1e400 -1e400)) (layers F.Cu))))",
+    )
+    .unwrap();
+    let mut copper = Vec::new();
+    let mut drills = Vec::new();
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
+    assert_eq!(drills.len(), 1);
+    assert_eq!(
+        drills[0].location,
+        [
+            scalar("1e400") + Scalar::from(5),
+            scalar("-1e400") + Scalar::from(5)
+        ]
+    );
 }

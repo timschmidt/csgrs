@@ -109,7 +109,109 @@ fn finite_ring(
     ))
 }
 
+/// One source profile in report order. Repeated or overlapping authored
+/// profiles are independent identities. A generated leaf contributes its
+/// native material components. Neither case requires finite coordinates.
+#[derive(Clone, Copy)]
+pub(crate) enum NativeProfile<'a> {
+    /// A retained polygon owns both its exact region and its display rings.
+    Retained(
+        /// Use the native owner for decisions, preserving the rings for output.
+        &'a Polygon<f64>,
+    ),
+    /// A generated component without a cached report.
+    Component(
+        /// Borrow the validated owner and keep any holes with the exterior.
+        &'a Arc<CurveRegion2>,
+    ),
+}
+
+impl NativeProfile<'_> {
+    /// Share the native input for a Boolean or metric, with the caller's
+    /// layer label. Construction was checked during profile enumeration.
+    pub(crate) fn region(self, layer: &str) -> PcbRegion {
+        let region = match self {
+            Self::Retained(polygon) => polygon.shared_exact_region(),
+            Self::Component(component) => Arc::clone(component),
+        };
+        PcbRegion::new_shared(region, Some(crate::LayerMetadata { name: layer.into() }))
+    }
+
+    /// Require the native filled integral, reusing a polygon's checked cache.
+    pub(crate) fn area(self, layer: &str) -> Result<Scalar, PcbGeometryUncertainty> {
+        match self {
+            Self::Retained(polygon) => polygon.try_area(),
+            Self::Component(_) => self.region(layer).try_area(),
+        }
+    }
+
+    /// Return native extrema in min X, min Y, max X, max Y order. Only an
+    /// empty profile has no bounds. Unknown extrema propagate to the caller.
+    pub(crate) fn bounds(self, layer: &str) -> Result<Option<[Scalar; 4]>, PcbGeometryUncertainty> {
+        match self {
+            Self::Retained(polygon) => polygon.try_bounds(),
+            Self::Component(_) => self.region(layer).try_native_bounds(),
+        }
+    }
+
+    /// Optional outward enclosure for scheduling. Keep unknown boxes eligible.
+    pub(crate) fn enclosure(self, layer: &str) -> Option<Rect<f64>> {
+        match self {
+            Self::Retained(polygon) => polygon.conservative_bounds(),
+            Self::Component(_) => self.region(layer).conservative_bounds(),
+        }
+    }
+
+    /// Copy the original rings or project just the requested component.
+    /// Unrepresentable coordinates and shared work denial remain failures.
+    pub(crate) fn report(self, layer: &str) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
+        match self {
+            Self::Retained(polygon) => evaluate("report-projection", Some(layer), || {
+                Ok(MultiPolygon(vec![polygon.clone()]))
+            }),
+            Self::Component(component) => {
+                finite_polygons(std::slice::from_ref(component), Some(layer))
+            }
+        }
+    }
+}
+
 impl PcbRegion {
+    /// Enumerate the same profiles as [`PcbRegionExt::try_to_multipolygon`]
+    /// without demanding a finite report. Flattened leaves preserve source
+    /// order and multiplicity. Generated components keep their original order
+    /// across a successful report projection. A failed source or decomposition
+    /// blocks enumeration because subsequent indices would be unreliable.
+    pub(crate) fn native_profiles(&self) -> Result<Vec<NativeProfile<'_>>, PcbGeometryUncertainty> {
+        let label = self.metadata().as_ref().map(|m| m.name.as_str());
+        evaluate("native-profiles", label, || {
+            let mut profiles = Vec::new();
+            let sources = if let Some(sources) = self.finite_projection_sources.as_deref() {
+                self.ensure_exact_geometry("native-profiles")?;
+                sources
+            } else {
+                std::slice::from_ref(self)
+            };
+            for source in sources {
+                if let Some(polygons) = source.views.finite_projection.get() {
+                    source.ensure_exact_geometry("native-profiles")?;
+                    for polygon in &polygons.0 {
+                        polygon.try_exact_region()?;
+                        profiles.push(NativeProfile::Retained(polygon));
+                    }
+                } else {
+                    profiles.extend(
+                        source
+                            .exact_component_regions()?
+                            .iter()
+                            .map(NativeProfile::Component),
+                    );
+                }
+            }
+            Ok(profiles)
+        })
+    }
+
     /// Check source validity before reusing retained extrema or asking the native region for its XY bounds.
     pub(crate) fn try_native_bounds(&self) -> Result<Option<[Scalar; 4]>, PcbGeometryUncertainty> {
         let source = self
