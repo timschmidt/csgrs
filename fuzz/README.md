@@ -6,7 +6,11 @@ export boundaries. It is a developer tool, not a library dependency.
 
 ## Run
 
-Install the nightly fuzz driver and list targets:
+Run the deterministic decoder, mesh sequence, prism and export regressions
+from the repository root with `cargo test --locked --manifest-path fuzz/Cargo.toml --lib`.
+The unpublished library shares these checks with the fuzz binaries.
+
+Install the nightly fuzz driver and list targets as follows.
 
 ```sh
 cargo install cargo-fuzz
@@ -42,10 +46,13 @@ cargo fuzz run fuzz_mesh_boolean_pair path/to/artifact
   `fuzz_sdf_tpms`, `fuzz_metaballs_boundary`;
 - modeling support: `fuzz_transform_matrix`, `fuzz_part_blueprint`.
 
-Targets bound tessellation, recursion, bytecode length, and other generated
-work before entering expensive exact geometry. A timeout is not automatically
-a correctness bug; minimize and replay it under the corresponding semantic or
-adversarial test before promoting it.
+The bytecode target stops at the end of its input or twelve live meshes.
+A refused transform or Boolean consumes its operands and pushes nothing.
+An empty success remains available for the next operation. The blueprint
+target reads up to twelve complete six-byte records and ignores a short
+tail. These limits do not bound total geometric work. Minimize a timeout
+and replay it under the corresponding semantic or adversarial test before
+classifying it as a correctness failure.
 
 Keep crash artifacts private until their input provenance and licensing are
 understood. Add minimized, license-clean regressions to ordinary tests when

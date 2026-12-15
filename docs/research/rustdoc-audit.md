@@ -60172,7 +60172,63 @@ ignored discrepancy cases. The staged inventory references 2,911 of 3,226
 Rust files including partial reviews. References alone do not establish
 coverage.
 
+## Root fuzz inputs, failures and receipts (2026-12-14)
+
+Reviewed the nine remaining root targets below and the shared code in
+`fuzz/src/lib.rs`, `fuzz/src/input.rs`, `fuzz/src/program.rs` and
+`fuzz/src/export.rs`. The unpublished library replaces the previous
+support modules for cyclic curve input, sampled fields and strict mesh
+validation. It also makes the harness regressions runnable with
+`cargo test --locked --manifest-path fuzz/Cargo.toml --lib`.
+The affected contracts are exact fixture ingress after explicit decoding,
+typed refusal, predicate certainty and failure promotion (P1, P6, P8–P9,
+P35–P37). No shipped geometry API changes here.
+
+- `fuzz/fuzz_targets/fuzz_mesh_bytecode.rs` checks published positions and indices before later operations can consume them. On the original stack logic a malformed right operand made opcode 8 publish the left mesh. The test covers all four operations with both empty and nonempty left operands. A refusal consumes the operands and produces nothing. A successful cube difference leaves a canonical empty operand for another union. The twelve-entry limit does not bound geometric work.
+- `fuzz/fuzz_targets/fuzz_mesh_boolean_pair.rs` preserves the separate small-ratio grammar and rational floor. A positive rectangular extrusion must succeed with certified predicates. Substituting empty geometry would change the requested Boolean. A regression checks all eight corners at the smallest width and height.
+- `fuzz/fuzz_targets/fuzz_mesh_primitive_catalog.rs` checks the four context-aware constructors' local receipts and requires any consumed terminal to remain in the mesh history. A strict validation receipt cannot recover lost source fidelity.
+- `fuzz/fuzz_targets/fuzz_transform_matrix.rs` constructs the matrix directly from a sixteen-element row-major array. A projective transform can decline. Check the face count, indices and finite coordinates of successes.
+- `fuzz/fuzz_targets/fuzz_dxf_import.rs` and `fuzz/fuzz_targets/fuzz_obj_import.rs` check index bounds and structural finiteness after raw DXF or lossy UTF-8 OBJ admission.
+- `fuzz/fuzz_targets/fuzz_gerber_import.rs` and `fuzz/fuzz_targets/fuzz_svg_import.rs` check certified strict triangulation, unique nondegenerate geometry and zero Z when both import and triangulation succeed. These checks leave metadata and source fidelity open.
+- `fuzz/fuzz_targets/fuzz_export_names.rs` failed on empty input because its OBJ generator comment disagreed with both the writer and the serialization tests. Check the complete header and name, accepted streams, typed metadata refusals and STL record counts. AMF now exercises names with a known unit as well as the same bytes in both fields.
+
+Revisited the earlier `fuzz/fuzz_targets/fuzz_part_blueprint.rs` record.
+The seven bytes `1234567` reproduced the bounds panic in the second part.
+Only complete six-byte records now reach the constructor. The regression
+checks every length from zero through 84 and the twelve-part cap. Another
+test checks cursor advancement, scaling and all four cyclic decoder bounds.
+The separate polygon decoder still uses billionths.
+
+### Checks and limits
+
+All six library regressions and 20 root tests in `mesh_boolean_context`,
+`obj_export_failures` and `export_projection_contracts` passed. All 19
+locked binaries built and checked. The package passed formatting and
+all-target Clippy with warnings denied. Direct dev-profile replay passed
+151 fixed inputs, including blueprint lengths zero through 78. A clean
+return can include a rejected input. This was neither a sanitizer campaign
+nor proof that all constructors complete. Full CI was waived.
+
+Private HTML and JSON builds with warnings denied covered 20 library
+declarations and 41 declarations across the 19 binaries, counting shared
+modules per build. The binaries disable Cargo docs, so their checks used
+Cargo's compiler arguments directly. Reviewed the expanded tests and
+libfuzzer-sys 0.4.12 entry points. In each anonymous constant the documented
+initializer invokes the runtime. The input function either writes a
+requested debug representation and returns or maps the non-inlined target
+body's corpus result to the driver code. These last two dependency-generated
+functions lack individual Rustdoc and are absent from the JSON totals.
+
+The staged scope inventory references 2,921 of 3,227 Rust files including
+partial records. The 306 without references span Hyperpath (18), Hyperdrc
+(131), Hyperbrep (63), Hypercircuit (49) and Hypercurve (45). This inventory
+does not establish complete review of any crate.
+
 ## Next work
+
+Check the remaining Hyperpath routing keepout implementation and its
+feed and keepout fuzz targets. Trace boundary contact, empty obstacles
+and rejected geometry through the route decision.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

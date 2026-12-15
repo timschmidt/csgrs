@@ -1,39 +1,17 @@
-//! Fuzz target for mesh primitive constructors.
+//! Use the first byte modulo 15 to choose a solid and its low bit to
+//! select strict or 512-bit predicates for the four context-aware cases.
+//! Inputs shorter than four bytes skip the case. Decode three cyclic
+//! scalars bounded by ±1,000 and counts of 1–24 segments or teeth.
+//! Invalid dimensions and coarse tessellations can fail. Check receipts
+//! where available, triangle geometry on success and closed edge pairing
+//! only for nonempty output. Sampling can still limit source fidelity.
 
 #![no_main]
 
-mod support;
-
 use csgrs::{GeometryContext, solid};
-use hyperlattice::{Point3, Real, Vector3};
-use hyperlimit::PredicatePolicy;
+use csgrs_fuzz::input::{at_least_tolerance, decode_real, real};
+use hyperlattice::{Point3, Vector3};
 use libfuzzer_sys::fuzz_target;
-
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
-
-fn tolerance() -> Real {
-    real(1.0e-9)
-}
-
-fn at_least_tolerance(value: Real) -> Real {
-    let tolerance = tolerance();
-    hyperlimit::real_max(&value, &tolerance, PredicatePolicy::STRICT)
-        .value()
-        .cloned()
-        .expect("decoded rationals have decidable order")
-}
-
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-1.0e3, 1.0e3))
-}
 
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() < 4 {
@@ -43,9 +21,9 @@ fuzz_target!(|bytes: &[u8]| {
     let mut idx = 0usize;
     let tag = bytes[idx] % 15;
     idx += 1;
-    let a = decode_real(bytes, &mut idx);
-    let b = decode_real(bytes, &mut idx);
-    let c = decode_real(bytes, &mut idx);
+    let a = decode_real(bytes, &mut idx, 1000.0);
+    let b = decode_real(bytes, &mut idx, 1000.0);
+    let c = decode_real(bytes, &mut idx, 1000.0);
     let segments = (bytes[idx % bytes.len()] as usize % 24) + 1;
     idx += 1;
     let teeth = (bytes[idx % bytes.len()] as usize % 24) + 1;
@@ -76,7 +54,7 @@ fuzz_target!(|bytes: &[u8]| {
         9 => solid::icosahedron(a).ok(),
         10 => solid::torus(a, b, segments, segments).ok(),
         11 => solid::teardrop_cylinder(a, b, c, segments, context)
-            .map(csgrs::GeometryOutcome::into_value)
+            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
             .ok(),
         12 => solid::spur_gear_involute(
             a,
@@ -88,10 +66,10 @@ fuzz_target!(|bytes: &[u8]| {
             c,
             context,
         )
-        .map(csgrs::GeometryOutcome::into_value)
+        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
         .ok(),
         13 => solid::spur_gear_cycloid(a, teeth, positive_b, b, segments, c, context)
-            .map(csgrs::GeometryOutcome::into_value)
+            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
             .ok(),
         _ => solid::helical_involute_gear(
             a,
@@ -105,11 +83,11 @@ fuzz_target!(|bytes: &[u8]| {
             segments,
             context,
         )
-        .map(csgrs::GeometryOutcome::into_value)
+        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
         .ok(),
     };
 
     if let Some(mesh) = mesh {
-        support::validate_triangle_mesh(&mesh, true);
+        csgrs_fuzz::validate_triangle_mesh(&mesh, true);
     }
 });

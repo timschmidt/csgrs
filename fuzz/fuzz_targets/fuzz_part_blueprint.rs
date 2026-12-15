@@ -3,12 +3,11 @@
 //! Uses at most twelve six-byte records for integer-positioned cubes, sizes
 //! 1 through 16 and optional installation offsets. The first two input bytes
 //! also select projection and hidden-line suppression. Checks minimum edge
-//! counts and nonempty handles/notes, not visibility correctness or certainty.
+//! counts, nonempty handles and notes, and recognized edge styles.
+//! This does not establish visibility correctness or certainty.
 //!
-//! Inputs shorter than six bytes are ignored. The current `chunks(6)` loop can
-//! index a short final record when input length is 6 through 71 and not divisible
-//! by six; that harness panic is not a geometric failure. Bytes beyond the first
-//! 72 are ignored.
+//! Ignore incomplete trailing records and bytes beyond the first 72.
+//! At least one complete record is required for a report.
 
 #![no_main]
 
@@ -56,12 +55,13 @@ fn metadata(handle: String, offset: Vector3, include_install: bool) -> PartMetad
 }
 
 fuzz_target!(|bytes: &[u8]| {
-    if bytes.len() < 6 {
+    let records = csgrs_fuzz::input::blueprint_records(bytes);
+    if records.is_empty() {
         return;
     }
 
     let mut parts = Vec::new();
-    for (idx, chunk) in bytes.chunks(6).take(12).enumerate() {
+    for (idx, chunk) in records.iter().enumerate() {
         let x = i16::from(chunk[0] as i8);
         let y = i16::from(chunk[1] as i8);
         let z = i16::from(chunk[2] as i8);

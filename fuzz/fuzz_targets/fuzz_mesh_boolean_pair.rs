@@ -1,18 +1,23 @@
-//! Fuzz target for paired mesh boolean operations.
+//! Combine a cube, octahedron or four-sided cylinder with a translated
+//! cube, octahedron or rectangular prism. Empty input skips the case.
+//! Positive rational dimensions require successful closed primitives.
+//! The next selector chooses strict union, ordered difference, intersection
+//! or XOR. A Boolean may decline. Check every completed mesh for unique
+//! nondegenerate triangles without assuming manifold edge pairing.
 
 #![no_main]
-
-mod support;
 
 use csgrs::solid::{self, SolidExt};
 use hyperlattice::Real;
 use hyperlimit::PredicatePolicy;
 use libfuzzer_sys::fuzz_target;
 
+/// Smallest positive size, exactly one millionth in model units.
 fn tolerance() -> Real {
     (Real::one() / Real::from(1_000_000_u64)).expect("one million is nonzero")
 }
 
+/// Replace a zero or smaller decoded magnitude with the fixture floor.
 fn at_least_tolerance(value: Real) -> Real {
     let tolerance = tolerance();
     hyperlimit::real_max(&value, &tolerance, PredicatePolicy::STRICT)
@@ -21,6 +26,9 @@ fn at_least_tolerance(value: Real) -> Real {
         .expect("decoded rationals have decidable order")
 }
 
+/// Read two cyclic bytes from nonempty input. Mix in the low byte of
+/// each cursor position before reducing to a numerator from −16 to 16
+/// and a denominator from 1 to 8. No floating-point conversion occurs.
 fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
     let numerator_byte =
         bytes[*idx % bytes.len()].wrapping_add(idx.to_le_bytes()[0].wrapping_mul(37));
@@ -52,17 +60,7 @@ fuzz_target!(|bytes: &[u8]| {
     let b = match bytes[idx % bytes.len()] % 3 {
         0 => solid::cube(size_b.clone()).expect("valid primitive fixture"),
         1 => solid::octahedron(size_b.clone()).expect("valid primitive fixture"),
-        _ => csgrs::curve::try_extrude(
-            &csgrs::curve::rectangle(
-                size_b.clone(),
-                (size_b.clone() / Real::from(2_u8)).expect("two is nonzero"),
-            )
-            .expect("valid planar fixture"),
-            size_a,
-            csgrs::GeometryContext::STRICT,
-        )
-        .map(csgrs::GeometryOutcome::into_value)
-        .unwrap_or_else(|_| solid::empty()),
+        _ => csgrs_fuzz::rectangular_prism(size_b, size_a),
     }
     .translated(
         decode_real(bytes, &mut idx),
@@ -70,8 +68,9 @@ fuzz_target!(|bytes: &[u8]| {
         decode_real(bytes, &mut idx),
     )
     .expect("finite rational translation of valid indexed geometry");
-    support::validate_triangle_mesh(&a, true);
-    support::validate_triangle_mesh(&b, true);
+    assert!(!a.triangles.is_empty() && !b.triangles.is_empty());
+    csgrs_fuzz::validate_triangle_mesh(&a, true);
+    csgrs_fuzz::validate_triangle_mesh(&b, true);
     let result = match bytes[idx % bytes.len()] % 4 {
         0 => a.try_union(&b),
         1 => a.try_difference(&b),
@@ -79,6 +78,6 @@ fuzz_target!(|bytes: &[u8]| {
         _ => a.try_xor(&b),
     };
     if let Ok(result) = result {
-        support::validate_triangle_mesh(&result, false);
+        csgrs_fuzz::validate_triangle_mesh(&result, false);
     }
 });

@@ -7,22 +7,16 @@
 //! A rejected construction ends the case. For a region, try finite profiles,
 //! surface triangulation and, for nonempty input, unit extrusion independently.
 //! The B-spline path case checks only a successful finite polyline projection.
-//! Local mesh checks discard receipts and cannot certify analytic fidelity.
+//! Check local mesh receipts separately from analytic fidelity.
 
 #![no_main]
 
-#[path = "support/curve_input.rs"]
-/// Decode cyclic signed words and enforce positive fixture dimensions.
-mod curve_input;
 #[path = "support/curve_profiles.rs"]
 /// Inspect material and hole coordinates on successful finite export.
 mod curve_profiles;
 
-use curve_input::{at_least_tolerance, decode_real, real};
+use csgrs_fuzz::input::{at_least_tolerance, decode_real, real};
 use curve_profiles::assert_curve_finite;
-
-/// Validate successful surfaces and require edge pairing for nonempty solids.
-mod support;
 
 use csgrs::{GeometryContext, curve};
 use hypercurve::{FiniteProjectionOptions, Point2};
@@ -282,11 +276,11 @@ fuzz_target!(|bytes: &[u8]| {
 
     assert_curve_finite(&region, context);
     if let Ok(flat) = curve::try_triangulate(&region, context) {
-        support::validate_triangle_mesh(&flat.into_value(), false);
+        csgrs_fuzz::check_triangulation(flat, context);
     }
     if !region.is_empty()
         && let Ok(solid) = curve::try_extrude(&region, Real::one(), context)
     {
-        support::validate_triangle_mesh(&solid.into_value(), true);
+        csgrs_fuzz::validate_triangle_mesh(&csgrs_fuzz::checked_mesh(solid, context), true);
     }
 });

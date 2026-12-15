@@ -4,8 +4,6 @@
 //! geometric edge multiplicities permit contacts that a manifold check
 //! could reject. A single ray probes winding only where it avoids cap edges.
 #![no_main]
-/// Validate triangle geometry before the separate closed PWN check.
-mod support;
 use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
 use hypercurve::{Contour2, CurveRegion2};
 use hyperlattice::Point3;
@@ -140,7 +138,7 @@ fuzz_target!(|bytes: &[u8]| {
     assert_eq!(result.certainty, GeometryCertainty::Certified);
     let mesh = result.value;
     assert!(!mesh.triangles.is_empty());
-    support::validate_triangle_mesh(&mesh, false);
+    csgrs_fuzz::validate_triangle_mesh(&mesh, false);
     mesh.validate_closed_pwn(&STRICT).expect("closed PWN output");
     assert!(!mesh.construction_evidence().source_sampled());
     assert!(!mesh.construction_evidence().coordinates_projected());

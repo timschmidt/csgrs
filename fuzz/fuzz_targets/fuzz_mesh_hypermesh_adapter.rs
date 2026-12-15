@@ -4,11 +4,10 @@
 
 #![no_main]
 
-#[path = "support/sampled_field.rs"]
-/// Shared cyclic binary64 fixture decoder and native mesh row checks.
-mod sampled_field;
-
-use sampled_field::{assert_mesh_rows, decode_real, real};
+use csgrs_fuzz::{
+    assert_mesh_rows,
+    input::{at_least_tolerance, decode_real},
+};
 use std::collections::BTreeSet;
 
 use csgrs::solid;
@@ -20,20 +19,6 @@ use libfuzzer_sys::fuzz_target;
 /// Recheck the emitted polygons under the strict kernel policy.
 const MESH_CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
-/// Smallest generated positive dimension for primitives requiring one.
-fn tolerance() -> Real {
-    real(1.0e-9)
-}
-
-/// Clamp a decoded rational dimension against the exact binary value of the fixture floor.
-fn at_least_tolerance(value: Real) -> Real {
-    let tolerance = tolerance();
-    hyperlimit::real_max(&value, &tolerance, PredicatePolicy::STRICT)
-        .value()
-        .cloned()
-        .expect("decoded rationals have decidable order")
-}
-
 /// Choose one of eight solid constructors using three finite cyclic scalars and
 /// 3–18 angular segments. The constructor owns dimension and axis validation.
 fn decode_mesh(
@@ -42,9 +27,9 @@ fn decode_mesh(
 ) -> Result<TriangleMesh, csgrs::errors::ValidationError> {
     let tag = bytes[*idx % bytes.len()] % 8;
     *idx += 1;
-    let a = decode_real(bytes, idx);
-    let b = decode_real(bytes, idx);
-    let c = decode_real(bytes, idx);
+    let a = decode_real(bytes, idx, 100.0);
+    let b = decode_real(bytes, idx, 100.0);
+    let c = decode_real(bytes, idx, 100.0);
     let segments = (bytes[*idx % bytes.len()] as usize % 16) + 3;
     *idx += 1;
 

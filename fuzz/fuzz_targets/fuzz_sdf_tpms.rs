@@ -12,9 +12,10 @@ use hyperlimit::PredicatePolicy;
 use hypersdf::SdfExpr;
 use libfuzzer_sys::fuzz_target;
 
-#[path = "support/sampled_field.rs"]
-mod sampled_field;
-use sampled_field::{assert_mesh_rows, decode_real, real};
+use csgrs_fuzz::{
+    assert_mesh_rows,
+    input::{decode_real, real},
+};
 
 /// Apply the strict maximum of two decoded rational values to bound the period.
 fn at_least(value: Real, minimum: f64) -> Real {
@@ -35,8 +36,8 @@ fuzz_target!(|bytes: &[u8]| {
     idx += 1;
     let res = (bytes[idx % bytes.len()] as usize % 10) + 1;
     idx += 1;
-    let period = at_least(decode_real(bytes, &mut idx).abs(), 0.001);
-    let iso = decode_real(bytes, &mut idx);
+    let period = at_least(decode_real(bytes, &mut idx, 100.0).abs(), 0.001);
+    let iso = decode_real(bytes, &mut idx, 100.0);
     let base = solid::cube(real(2.0)).expect("valid primitive fixture");
 
     let mesh = match tag {

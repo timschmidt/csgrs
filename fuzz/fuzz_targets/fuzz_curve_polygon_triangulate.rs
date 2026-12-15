@@ -7,17 +7,8 @@
 
 #![no_main]
 
-/// Shared index, coordinate and triangle checks for an open surface.
-mod support;
-
 use hyperlattice::Real;
 use libfuzzer_sys::fuzz_target;
-
-/// Preserve the decoded finite binary value exactly, including any rounding
-/// that occurred while scaling the signed integer.
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
 
 /// Read eight cyclic bytes from a nonempty input as a little-endian signed
 /// coordinate in billionths, clamped after conversion to ±1,000,000.
@@ -28,7 +19,7 @@ fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
         *idx += 1;
     }
     let value = i64::from_le_bytes(raw) as f64 / 1.0e9;
-    real(value.clamp(-1.0e6, 1.0e6))
+    csgrs_fuzz::input::real(value.clamp(-1.0e6, 1.0e6))
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -51,9 +42,5 @@ fuzz_target!(|bytes: &[u8]| {
     else {
         return;
     };
-    assert_eq!(mesh.certainty, csgrs::GeometryCertainty::Certified);
-    support::validate_triangle_mesh(&mesh.value, false);
-    for point in mesh.value.positions.iter() {
-        assert_eq!(point.z, Real::zero());
-    }
+    csgrs_fuzz::check_triangulation(mesh, csgrs::GeometryContext::STRICT);
 });

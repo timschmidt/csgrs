@@ -1,4 +1,7 @@
-//! Fuzz target for SVG import parsing.
+//! Import SVG after lossy UTF-8 decoding and try strict
+//! triangulation of the resulting region. Either stage may decline.
+//! Inspect the local receipt, triangle geometry and zero Z coordinates
+//! on success. This does not check import metadata or curve fidelity.
 
 #![no_main]
 
@@ -11,11 +14,6 @@ fuzz_target!(|bytes: &[u8]| {
         else {
             return;
         };
-        let mesh = mesh.into_value();
-        for point in mesh.positions.iter() {
-            assert!(point.x.is_finite());
-            assert!(point.y.is_finite());
-            assert!(point.z.is_finite());
-        }
+        csgrs_fuzz::check_triangulation(mesh, csgrs::GeometryContext::STRICT);
     }
 });

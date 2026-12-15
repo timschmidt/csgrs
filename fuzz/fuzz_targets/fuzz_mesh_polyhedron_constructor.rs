@@ -1,29 +1,13 @@
 //! Exercise strict polygon-face admission with up to 15 points and 15 faces.
 //! Each face has zero to seven indices, including deliberately out-of-range
 //! candidates. On success even unreferenced position rows retain their input
-//! values. Open and empty surfaces are valid inputs.
+//! values. Coordinates use cyclic signed words scaled through binary64
+//! and clamped to ±1,000. Open and empty surfaces are valid inputs.
 
 #![no_main]
 
-use hyperlattice::Real;
+use csgrs_fuzz::input::decode_real;
 use libfuzzer_sys::fuzz_target;
-
-/// Lift a finite binary64 fixture to its exact binary value.
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
-
-/// Wrap within the nonempty input to read a little-endian signed word. Round
-/// through binary64, scale and clamp to ±1000 before exact model admission.
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-1.0e3, 1.0e3))
-}
 
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() < 4 {
@@ -35,9 +19,9 @@ fuzz_target!(|bytes: &[u8]| {
     let mut points = Vec::with_capacity(point_count);
     for _ in 0..point_count {
         points.push([
-            decode_real(bytes, &mut idx),
-            decode_real(bytes, &mut idx),
-            decode_real(bytes, &mut idx),
+            decode_real(bytes, &mut idx, 1000.0),
+            decode_real(bytes, &mut idx, 1000.0),
+            decode_real(bytes, &mut idx, 1000.0),
         ]);
     }
 
@@ -60,17 +44,7 @@ fuzz_target!(|bytes: &[u8]| {
         assert_eq!(mesh.positions.len(), points.len());
         for (position, source) in mesh.positions.iter().zip(&points) {
             assert_eq!([&position.x, &position.y, &position.z], source.each_ref());
-            assert!(position.x.is_finite());
-            assert!(position.y.is_finite());
-            assert!(position.z.is_finite());
         }
-        for triangle in mesh.triangles.iter() {
-            assert!(
-                triangle
-                    .indices()
-                    .into_iter()
-                    .all(|index| index < points.len())
-            );
-        }
+        csgrs_fuzz::assert_mesh_rows(&mesh);
     }
 });

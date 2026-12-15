@@ -13,9 +13,10 @@ use libfuzzer_sys::fuzz_target;
 mod sampled_metaball;
 use sampled_metaball::assert_unit_ball;
 
-#[path = "support/sampled_field.rs"]
-mod sampled_field;
-use sampled_field::{assert_mesh_rows, decode_real, real};
+use csgrs_fuzz::{
+    assert_mesh_rows,
+    input::{decode_real, real},
+};
 
 /// Verify the sign and finiteness partitions and the three indices per emitted triangle.
 fn assert_diagnostics_consistent(diagnostics: &MetaballDiagnostics) {
@@ -50,11 +51,11 @@ fuzz_target!(|bytes: &[u8]| {
     let mut balls = Vec::with_capacity(ball_count);
     for _ in 0..ball_count {
         let center = Point3::new(
-            decode_real(bytes, &mut idx),
-            decode_real(bytes, &mut idx),
-            decode_real(bytes, &mut idx),
+            decode_real(bytes, &mut idx, 100.0),
+            decode_real(bytes, &mut idx, 100.0),
+            decode_real(bytes, &mut idx, 100.0),
         );
-        let radius = decode_real(bytes, &mut idx);
+        let radius = decode_real(bytes, &mut idx, 100.0);
         balls.push(MetaBall::new(center, radius));
     }
     if bytes[idx % bytes.len()] & 1 == 1 {
@@ -64,8 +65,8 @@ fuzz_target!(|bytes: &[u8]| {
         ));
     }
 
-    let iso_value = decode_real(bytes, &mut idx);
-    let padding = decode_real(bytes, &mut idx);
+    let iso_value = decode_real(bytes, &mut idx, 100.0);
+    let padding = decode_real(bytes, &mut idx, 100.0);
     let unit_fixture = resolution == 3
         && balls.len() == 1
         && balls[0].radius == Real::one()

@@ -10,32 +10,11 @@
 
 #![no_main]
 
-#[path = "support/curve_input.rs"]
-/// Decode cyclic signed words and enforce positive fixture dimensions.
-mod curve_input;
-use curve_input::{at_least_tolerance, decode_real, real};
-
-/// Strict validation for completed solid meshes.
-mod support;
+use csgrs_fuzz::input::{at_least_tolerance, clamp_real, decode_real};
 
 use csgrs::{GeometryCertainty, GeometryContext, curve, errors::ValidationError, solid};
 use hyperlattice::{Point3, Real, Vector3};
-use hyperlimit::PredicatePolicy;
 use libfuzzer_sys::fuzz_target;
-
-/// Limit rational twist and revolution angles to the inclusive fixture range.
-fn clamp_real(value: Real, min: f64, max: f64) -> Real {
-    let min = real(min);
-    let max = real(max);
-    let value = hyperlimit::real_max(&value, &min, PredicatePolicy::STRICT)
-        .value()
-        .cloned()
-        .expect("decoded rationals have decidable order");
-    hyperlimit::real_min(&value, &max, PredicatePolicy::STRICT)
-        .value()
-        .cloned()
-        .expect("decoded rationals have decidable order")
-}
 
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() < 4 {
@@ -86,7 +65,7 @@ fuzz_target!(|bytes: &[u8]| {
                     assert!(outcome.value.positions.contains(&(corner + &direction)));
                 }
             }
-            outcome.value
+            csgrs_fuzz::checked_mesh(outcome, context)
         },
         2 => {
             let angle = clamp_real(decode(&mut idx), -720.0, 720.0);
@@ -104,7 +83,7 @@ fuzz_target!(|bytes: &[u8]| {
             let Ok(outcome) = curve::revolve(&translated, angle, segments, context) else {
                 return;
             };
-            outcome.value
+            csgrs_fuzz::checked_mesh(outcome, context)
         },
         3 => {
             let mut path = Vec::new();
@@ -120,7 +99,7 @@ fuzz_target!(|bytes: &[u8]| {
             let Ok(outcome) = curve::try_sweep(&region, &path, context) else {
                 return;
             };
-            outcome.value
+            csgrs_fuzz::checked_mesh(outcome, context)
         },
         4 => {
             let z = at_least_tolerance(decode(&mut idx).abs());
@@ -163,12 +142,12 @@ fuzz_target!(|bytes: &[u8]| {
             ) else {
                 return;
             };
-            outcome.value
+            csgrs_fuzz::checked_mesh(outcome, context)
         },
     };
 
     if matches!(tag, 0 | 1 | 4) {
         assert!(!mesh.triangles.is_empty());
     }
-    support::validate_triangle_mesh(&mesh, true);
+    csgrs_fuzz::validate_triangle_mesh(&mesh, true);
 });

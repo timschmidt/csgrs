@@ -9,14 +9,11 @@
 
 #![no_main]
 
-#[path = "support/curve_input.rs"]
-/// Decode cyclic signed words and enforce positive fixture dimensions.
-mod curve_input;
 #[path = "support/curve_profiles.rs"]
 /// Inspect material and hole coordinates on successful finite export.
 mod curve_profiles;
 
-use curve_input::{at_least_tolerance, decode_real};
+use csgrs_fuzz::input::{at_least_tolerance, decode_real};
 use curve_profiles::assert_curve_finite;
 
 use csgrs::curve;
