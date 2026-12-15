@@ -99,7 +99,7 @@ impl PackageDigest {
 
     /// Check that both public fields have their canonical spelling before catalog
     /// admission or serialization, including opaque algorithms with colons in their value.
-    fn validate(&self) -> Result<(), PackageResolutionError> {
+    pub(crate) fn validate(&self) -> Result<(), PackageResolutionError> {
         if self.algorithm.is_empty()
             || self.algorithm.trim() != self.algorithm
             || self

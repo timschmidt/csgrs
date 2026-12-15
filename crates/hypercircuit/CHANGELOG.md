@@ -4,6 +4,17 @@
 
 ### Breaking
 
+- Exchange package digests, catalog and release core bytes and digests,
+  and pretty manifest inspection now return `Result`. Catalogs reject
+  malformed or unsupported artifact digests with `InvalidDigest(path)`.
+  Exchange verification checks path order, media labels and source
+  digest syntax. IPC-2581 inspection checks the root namespace binding,
+  attribute references and placement of CDATA.
+
+- Rebuild test target and generated scan claim IDs from the original
+  plan. Circuit, instance and chain names now escape percent signs and
+  slashes to prevent coverage claims from matching a different target.
+
 - Handle `RoutingQualityIssue::SegmentLength` when a straight segment
   cannot be measured. It retains the route, segment index and scalar error.
   Empty route records alone now leave a multi-terminal net unrouted.

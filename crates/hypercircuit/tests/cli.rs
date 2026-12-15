@@ -354,7 +354,7 @@ command = ["cat", "design.json"]
         fs::read(release_directory.join(hypercircuit::MANUFACTURING_RELEASE_MANIFEST_PATH))
             .unwrap();
     assert_eq!(inspected, serde_json::from_slice(&on_disk).unwrap());
-    assert_eq!(inspected.core.digest(), inspected.core_digest);
+    assert_eq!(inspected.core.digest().unwrap(), inspected.core_digest);
     let release_zip = directory.join("release.zip");
     assert_success(&invoke_in(
         &directory,

@@ -139,7 +139,10 @@ fn release_command(arguments: &[String]) -> Result<bool, String> {
             expect_arity(arguments, 3)?;
             let bundle = ManufacturingReleaseBundle::read_path(Path::new(&arguments[2]))
                 .map_err(|error| format!("release inspection failed: {error}"))?;
-            println!("{}", bundle.manifest_json_pretty());
+            let manifest = bundle
+                .manifest_json_pretty()
+                .map_err(|error| format!("release inspection failed: {error}"))?;
+            println!("{manifest}");
             Ok(true)
         }
         Some("compare") => {

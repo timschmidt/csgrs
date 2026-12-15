@@ -716,8 +716,10 @@ impl HyperDrcHandoff {
         )
     }
 
-    /// Converts materialized geometry while preserving material evidence and
-    /// optional language-neutral authored intent in one lossless handoff.
+    /// Project the materialized board, material evidence and optional authored intent
+    /// into the checks understood by HyperDRC. Test requirements and claims share
+    /// qualified target IDs. Positions pass through without frame conversion.
+    /// Probe dimensions and fixture constraints remain in the original test plan.
     ///
     /// This is the preferred release-path constructor. Supplying no intent is
     /// valid for designs authored directly against the core circuit API.
@@ -801,7 +803,11 @@ impl HyperDrcHandoff {
                 .collect::<Vec<_>>();
             test_access.extend(test_intent.boundary_scan_chains.iter().flat_map(|chain| {
                 chain.covered_targets.iter().map(|target| NativeTestAccess {
-                    id: format!("boundary-scan:{}/{}", chain.id, target.stable_id()),
+                    id: format!(
+                        "boundary-scan:{}/{}",
+                        crate::identity::identity_segment(&chain.id),
+                        target.stable_id()
+                    ),
                     target: target.stable_id(),
                     method: NativeTestCoverageMethod::BoundaryScan(chain.id.clone()),
                     locations: Vec::new(),
@@ -1913,6 +1919,8 @@ fn process_role_name(role: ProcessLayerRole) -> &'static str {
     }
 }
 
+/// Exercise profile failures, dielectric evidence and impedance policy across the PCB
+/// handoff.
 #[cfg(test)]
 mod tests {
     use hyperlattice::Point2;
@@ -1922,10 +1930,14 @@ mod tests {
     use super::*;
     use crate::{BoardId, BoardOutline, NetClass, NetClassId, NetId, PcbStackup, StackupLayer};
 
+    /// Construct exact fixture dimensions and material constants from an integer ratio with a
+    /// nonzero denominator.
     fn exact_ratio(numerator: i64, denominator: i64) -> Real {
         (Real::from(numerator) / Real::from(denominator)).expect("nonzero denominator")
     }
 
+    /// An empty polygon must retain its insufficient-vertices error and invalid-input
+    /// classification. Check that a subsequent unit polygon still has unit area.
     #[test]
     fn placed_polygon_retains_constructor_failure_instead_of_an_empty_envelope() {
         let placement = crate::PcbPlacement {
@@ -1959,6 +1971,8 @@ mod tests {
         );
     }
 
+    /// Give both dimensionless cured laminate properties the same nominal measurement
+    /// condition and revision of the fixture datasheet.
     fn material_graph(relative_permittivity: Real, loss_tangent: Real) -> MaterialPropertyGraph {
         let mut graph = MaterialPropertyGraph::default();
         for (property, value) in [
@@ -1977,6 +1991,8 @@ mod tests {
         graph
     }
 
+    /// Place a core of thickness 0.18 with an optional material reference between two 0.035
+    /// conductors. The RF class requests 50 ± 5 ohms and a reference plane.
     fn controlled_layout(material: Option<&str>) -> PcbLayout {
         let mut layout = PcbLayout::new(
             BoardId::new("impedance-board").unwrap(),
@@ -2024,6 +2040,8 @@ mod tests {
         layout
     }
 
+    /// Retain the keepout ID and vertex error in the public omission. Reuse the materialized
+    /// board with a repaired boundary and require a profile with no construction omission.
     #[test]
     fn keepout_constructor_failure_survives_the_public_handoff_and_recovers() {
         let mut layout = controlled_layout(None);
@@ -2068,6 +2086,9 @@ mod tests {
         );
     }
 
+    /// Carry the nominal laminate values and their authority into an outer microstrip
+    /// estimate. The narrow RF trace misses its target, blocking release by default and
+    /// warning under advisory policy.
     #[test]
     fn hyperphysics_material_graph_enables_hyperdrc_impedance_estimate() {
         let layout = controlled_layout(Some("hyperphysics:material/fr4"));
@@ -2374,6 +2395,8 @@ mod tests {
         );
     }
 
+    /// An unknown laminate withholds both board constants. Preserve independent omissions
+    /// naming the core, material and each missing property.
     #[test]
     fn unresolved_material_properties_remain_release_auditable() {
         let layout = controlled_layout(Some("hyperphysics:material/fr4"));
@@ -2408,6 +2431,8 @@ mod tests {
         );
     }
 
+    /// Retain both layers’ evidence when their relative permittivities are 4.2 and 3.8.
+    /// Report both materials and withhold a common value despite equal loss tangents.
     #[test]
     fn heterogeneous_dielectrics_are_not_collapsed_into_false_precision() {
         let mut layout = controlled_layout(Some("hyperphysics:material/fr4-a"));
@@ -2454,5 +2479,80 @@ mod tests {
                 "hyperphysics:material/fr4-b".to_owned(),
             ]
         )));
+    }
+
+    /// A delimiter inside a circuit name must not let a physical claim satisfy a
+    /// requirement on a different circuit. Check the matched claim after repair.
+    #[test]
+    fn test_access_cannot_cover_a_different_qualified_net() {
+        use crate::{CircuitId, TestAccess, TestRequirement, TestTarget};
+        use hyperdrc::NativeTestCoverageStatus;
+        let mut layout = controlled_layout(None);
+        layout.rules.net_classes.clear();
+        let circuit = Circuit::new(
+            CircuitId::new("board").unwrap(),
+            crate::TransientPolicy::Static,
+            crate::AdapterKind::Dc,
+        );
+        let materialized = layout
+            .materialize(
+                &circuit,
+                &crate::MaterializationContext::STRICT,
+                crate::MaterializationOptions::default(),
+            )
+            .unwrap();
+        let required = TestTarget::Net {
+            circuit: circuit.id.clone(),
+            net: NetId::new("A/net:B").unwrap(),
+        };
+        let mut intent = DesignForTestIntent {
+            requirements: vec![TestRequirement {
+                id: "probe".into(),
+                target: required.clone(),
+                accepted_methods: Vec::new(),
+                source: None,
+            }],
+            access: vec![TestAccess {
+                id: "TP1".into(),
+                target: TestTarget::Net {
+                    circuit: CircuitId::new("board/net:A").unwrap(),
+                    net: NetId::new("B").unwrap(),
+                },
+                method: TestCoverageMethod::PhysicalAccess,
+                position: Some(Point2::origin()),
+                frame: crate::CoordinateFrame2::board_default(),
+                side: crate::BoardSide::Front,
+                reference: None,
+                pad_or_pin: None,
+                probe_diameter: Some(Real::one()),
+            }],
+            ..DesignForTestIntent::default()
+        };
+        let coverage = |intent: &DesignForTestIntent| {
+            let handoff = HyperDrcHandoff::from_materialization_with_context(
+                &layout,
+                &materialized,
+                &circuit,
+                &PcbMaterialPropertyLibrary::default(),
+                None,
+                Some(intent),
+            );
+            native_testpoint_coverage(&handoff.test_requirements, &handoff.test_access)
+        };
+        let missing = coverage(&intent);
+        assert_eq!(
+            missing.report.records[0].status,
+            NativeTestCoverageStatus::Missing
+        );
+        assert_eq!(missing.report.records[0].claim_id, None);
+        assert_eq!(missing.violations.len(), 1);
+        intent.access[0].target = required;
+        let found = coverage(&intent);
+        assert_eq!(
+            found.report.records[0].status,
+            NativeTestCoverageStatus::Accessible
+        );
+        assert_eq!(found.report.records[0].claim_id.as_deref(), Some("TP1"));
+        assert!(found.violations.is_empty());
     }
 }

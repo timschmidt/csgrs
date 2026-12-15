@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::name::PrefixDeclaration;
 use serde::{Deserialize, Serialize};
 
 use crate::{PackageDigest, PortableArtifactPath};
@@ -34,41 +35,70 @@ pub enum IntelligentPcbExchangeFormat {
 /// Versioned external adapter identity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IntelligentPcbExchangeAdapterIdentity {
+    /// Producer name matched literally against the configured subprocess identity.
     pub name: String,
+    /// Producer version string, independent of the integer protocol revision.
     pub version: String,
+    /// Output family this adapter is configured to produce.
     pub format: IntelligentPcbExchangeFormat,
 }
 
 /// One content-addressed file inside an intelligent exchange package.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IntelligentPcbExchangeFile {
+    /// Portable relative name used to retrieve the payload.
     pub path: PortableArtifactPath,
+    /// Nonblank producer label. Verification leaves content-type interpretation to the
+    /// consumer.
     pub media_type: String,
+    /// Length of the payload in bytes before JSON encoding.
     pub byte_len: u64,
+    /// SHA-256 of exactly those bytes.
     pub digest: PackageDigest,
 }
 
 /// Canonical manifest for an adapter-produced package.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IntelligentPcbExchangeManifest {
+    /// Wire protocol name, required to match [`INTELLIGENT_EXCHANGE_SCHEMA`].
     pub schema: String,
+    /// Wire revision, required to match [`INTELLIGENT_EXCHANGE_VERSION`].
     pub version: u32,
+    /// Exchange family shared by the package and its producer.
     pub format: IntelligentPcbExchangeFormat,
+    /// Producer declaration checked against the selected adapter during subprocess export.
     pub adapter: IntelligentPcbExchangeAdapterIdentity,
+    /// Caller-supplied identity of the original release, preserved across format changes.
     pub source_release_digest: PackageDigest,
+    /// One descriptor per payload in strictly increasing portable path order.
     pub files: Vec<IntelligentPcbExchangeFile>,
+    /// Producer statements in digest order. Verification does not substantiate these claims.
     pub evidence: Vec<String>,
 }
 
 /// Exact adapter package bytes plus their canonical content-addressed manifest.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IntelligentPcbExchangePackage {
+    /// Declared identity and inventory. Call [`Self::verify`] after decoding or editing.
     pub manifest: IntelligentPcbExchangeManifest,
+    /// Raw contents keyed by the exact portable path spelling, with no unlisted entries.
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
+/// Keep media labels byte-for-byte, requiring at least one non-whitespace character.
+fn validate_media_type(media_type: &str) -> Result<(), IntelligentPcbExchangeError> {
+    if media_type.trim().is_empty() {
+        return Err(IntelligentPcbExchangeError::InvalidManifest(
+            "empty media type".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl IntelligentPcbExchangePackage {
-    /// Builds and verifies a deterministic package from exact file bytes.
+    /// Build a package from path, media type and byte triples. Reject duplicate or
+    /// invalid paths, blank labels, malformed release digests and format conflicts.
+    /// Sort the descriptors by path and retain the supplied evidence order.
     pub fn new(
         format: IntelligentPcbExchangeFormat,
         adapter: IntelligentPcbExchangeAdapterIdentity,
@@ -83,11 +113,7 @@ impl IntelligentPcbExchangePackage {
         let mut descriptors = Vec::new();
         for (path, media_type, bytes) in files {
             let path = PortableArtifactPath::new(path)?;
-            if media_type.trim().is_empty() {
-                return Err(IntelligentPcbExchangeError::InvalidManifest(
-                    "empty media type".into(),
-                ));
-            }
+            validate_media_type(&media_type)?;
             descriptors.push(IntelligentPcbExchangeFile {
                 path: path.clone(),
                 media_type,
@@ -117,7 +143,9 @@ impl IntelligentPcbExchangePackage {
         Ok(package)
     }
 
-    /// Verifies schema, adapter identity, file set, lengths, and exact digests.
+    /// Check the protocol, format agreement, source digest syntax, canonical file
+    /// inventory and each payload’s length and SHA-256. An empty inventory is valid.
+    /// The caller remains responsible for authenticating the producer and release.
     pub fn verify(&self) -> Result<(), IntelligentPcbExchangeError> {
         if self.manifest.schema != INTELLIGENT_EXCHANGE_SCHEMA
             || self.manifest.version != INTELLIGENT_EXCHANGE_VERSION
@@ -127,6 +155,12 @@ impl IntelligentPcbExchangePackage {
         if self.manifest.adapter.format != self.manifest.format {
             return Err(IntelligentPcbExchangeError::FormatMismatch);
         }
+        self.manifest
+            .source_release_digest
+            .validate()
+            .map_err(|_| {
+                IntelligentPcbExchangeError::InvalidManifest("invalid source release digest".into())
+            })?;
         let mut expected = BTreeSet::new();
         for descriptor in &self.manifest.files {
             if !expected.insert(descriptor.path.as_str()) {
@@ -134,6 +168,7 @@ impl IntelligentPcbExchangePackage {
                     descriptor.path.as_str().into(),
                 ));
             }
+            validate_media_type(&descriptor.media_type)?;
             let bytes = self.files.get(descriptor.path.as_str()).ok_or_else(|| {
                 IntelligentPcbExchangeError::MissingFile(descriptor.path.as_str().into())
             })?;
@@ -145,6 +180,15 @@ impl IntelligentPcbExchangePackage {
                 ));
             }
         }
+        if !self
+            .manifest
+            .files
+            .is_sorted_by(|left, right| left.path < right.path)
+        {
+            return Err(IntelligentPcbExchangeError::InvalidManifest(
+                "file paths out of order".into(),
+            ));
+        }
         if let Some(path) = self
             .files
             .keys()
@@ -155,27 +199,35 @@ impl IntelligentPcbExchangePackage {
         Ok(())
     }
 
-    /// Digest of the canonical package manifest; file digests make it transitive.
-    pub fn digest(&self) -> PackageDigest {
-        PackageDigest::sha256(
-            &serde_json::to_vec(&self.manifest)
-                .expect("intelligent exchange manifest is infallibly serializable"),
-        )
+    /// Verify every file and return SHA-256 of the compact JSON manifest.
+    ///
+    /// Recheck the public fields on every call. Invalid metadata or changed payloads
+    /// fail verification before hashing. JSON encoding errors return a protocol error.
+    pub fn digest(&self) -> Result<PackageDigest, IntelligentPcbExchangeError> {
+        self.verify()?;
+        let bytes = serde_json::to_vec(&self.manifest)
+            .map_err(|error| IntelligentPcbExchangeError::Protocol(error.to_string()))?;
+        Ok(PackageDigest::sha256(&bytes))
     }
 }
 
 /// Request sent to an intelligent PCB exchange adapter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IntelligentPcbExchangeRequest {
+    /// Protocol name checked before launching the adapter.
     pub schema: String,
+    /// Protocol revision checked independently of the source manifest.
     pub version: u32,
+    /// Desired output family, which may differ from the source format.
     pub requested_format: IntelligentPcbExchangeFormat,
+    /// Input bytes and provenance reverified before subprocess export.
     pub source: IntelligentPcbExchangePackage,
+    /// Opaque adapter settings serialized in key order. The caller supplies their semantics.
     pub options: BTreeMap<String, String>,
 }
 
 impl IntelligentPcbExchangeRequest {
-    /// Creates a versioned request over an already verified source package.
+    /// Verify the source and request the selected output with an empty option map.
     pub fn new(
         requested_format: IntelligentPcbExchangeFormat,
         source: IntelligentPcbExchangePackage,
@@ -191,7 +243,7 @@ impl IntelligentPcbExchangeRequest {
     }
 }
 
-/// Library-first adapter interface; proprietary implementations remain out of process.
+/// Exchange contract for implementations that can run outside the library process.
 pub trait IntelligentPcbExchangeAdapter {
     /// Versioned adapter identity.
     fn identity(&self) -> &IntelligentPcbExchangeAdapterIdentity;
@@ -202,17 +254,25 @@ pub trait IntelligentPcbExchangeAdapter {
     ) -> Result<IntelligentPcbExchangePackage, IntelligentPcbExchangeError>;
 }
 
-/// Sandboxed-process adapter with bounded response and timeout policy.
+/// Run a trusted external program with piped JSON input and output.
+///
+/// The caller provides any required process isolation. The timeout covers polling
+/// the direct child, and the byte cap applies to stdout before deserialization.
 pub struct SubprocessIntelligentPcbExchangeAdapter {
+    /// Producer and output family required in a successful reply.
     identity: IntelligentPcbExchangeAdapterIdentity,
+    /// Executable passed to the operating system with the caller’s privileges.
     program: PathBuf,
+    /// Fixed argument vector passed directly to the program.
     arguments: Vec<String>,
+    /// Elapsed limit for polling the direct child after launching the pipe workers.
     timeout: Duration,
+    /// Inclusive stdout byte limit before JSON decoding.
     maximum_response_bytes: u64,
 }
 
 impl SubprocessIntelligentPcbExchangeAdapter {
-    /// Constructs an out-of-process adapter with conservative defaults.
+    /// Start with no arguments, a 120-second polling deadline and a 512 MiB reply limit.
     pub fn new(
         identity: IntelligentPcbExchangeAdapterIdentity,
         program: impl Into<PathBuf>,
@@ -226,7 +286,7 @@ impl SubprocessIntelligentPcbExchangeAdapter {
         }
     }
 
-    /// Supplies fixed program arguments.
+    /// Replace all fixed arguments in their invocation order.
     pub fn with_arguments(mut self, arguments: Vec<String>) -> Self {
         self.arguments = arguments;
         self
@@ -246,10 +306,15 @@ impl SubprocessIntelligentPcbExchangeAdapter {
 }
 
 impl IntelligentPcbExchangeAdapter for SubprocessIntelligentPcbExchangeAdapter {
+    /// Return the configured identity without launching the program.
     fn identity(&self) -> &IntelligentPcbExchangeAdapterIdentity {
         &self.identity
     }
 
+    /// Validate the request, send one JSON document and verify the returned package against
+    /// the requested format, adapter identity and source release. Poll the direct child and
+    /// attempt to kill and reap it on timeout. The deadline excludes pipe joins after exit,
+    /// so descendants holding pipes open can extend the call.
     fn export(
         &self,
         request: &IntelligentPcbExchangeRequest,
@@ -328,6 +393,7 @@ impl IntelligentPcbExchangeAdapter for SubprocessIntelligentPcbExchangeAdapter {
     }
 }
 
+/// Check the envelope, source package and requested output family before creating a child.
 fn validate_request(
     request: &IntelligentPcbExchangeRequest,
     identity: &IntelligentPcbExchangeAdapterIdentity,
@@ -344,6 +410,8 @@ fn validate_request(
     Ok(())
 }
 
+/// Read up to one byte beyond the limit to detect overflow. At the largest u64 limit the read
+/// count saturates. The caller decides whether excess data is fatal.
 fn read_bounded(
     mut reader: impl Read,
     maximum: u64,
@@ -360,31 +428,50 @@ fn read_bounded(
 /// Caller-supplied official IPC-2581 schema identity and root policy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Ipc2581XmlPolicy {
+    /// Caller’s schema locator copied to the inspection record without retrieval.
     pub schema_uri: String,
+    /// Caller’s schema identity copied without hashing any schema bytes.
     pub schema_digest: PackageDigest,
+    /// Expected name of the single outer element excluding its optional prefix.
     pub root_local_name: String,
+    /// Exact declaration spelling, either `xmlns` or `xmlns:prefix` for that root.
     pub namespace_attribute: String,
+    /// Namespace value required on the declaration binding the root.
     pub namespace: String,
+    /// Exact attribute name carrying the exchange revision on the root.
     pub revision_attribute: String,
+    /// Required literal revision value.
     pub revision: String,
+    /// Inclusive input size limit checked before parsing.
     pub maximum_bytes: usize,
+    /// Inclusive element depth limit, counting the root as one and including empty tags.
     pub maximum_depth: usize,
+    /// Inclusive reader event limit including the final end-of-file event.
     pub maximum_events: usize,
 }
 
 /// Security-focused inspection evidence produced before XSD validation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Ipc2581XmlInspection {
+    /// Schema locator supplied by the caller for later validation.
     pub schema_uri: String,
+    /// Local name read from the matched document root.
     pub root_local_name: String,
+    /// Namespace bound to the inspected root.
     pub namespace: String,
+    /// Revision value read from the root attribute.
     pub revision: String,
+    /// Number of reader events through end of file, including comments and whitespace events.
     pub events: usize,
+    /// Deepest element encountered, including empty elements and the root at depth one.
     pub maximum_depth: usize,
+    /// Schema digest asserted by the caller, independent of the document contents.
     pub schema_digest: PackageDigest,
 }
 
-/// Rejects entities/DTDs and enforces caller-supplied root, revision, and resource policy.
+/// Inspect one XML root under the byte, event and depth limits. Reject DTDs,
+/// references in text or attributes, and CDATA outside the root. Require the
+/// selected namespace declaration to bind the root and match the revision literally.
 ///
 /// This is deliberately not a substitute for validation against the official
 /// XSD named by `policy`.
@@ -427,22 +514,46 @@ pub fn inspect_ipc2581_xml(
                         "XML document has multiple root elements".into(),
                     ));
                 }
-                if root.is_none() {
-                    let local = element.local_name().as_ref().to_owned();
-                    let mut namespace = None;
-                    let mut revision = None;
-                    for attribute in element.attributes().with_checks(true) {
-                        let attribute = attribute
-                            .map_err(|error| IntelligentPcbExchangeError::Xml(error.to_string()))?;
+                let mut namespace = None;
+                let mut revision = None;
+                for attribute in element.attributes().with_checks(true) {
+                    let attribute = attribute
+                        .map_err(|error| IntelligentPcbExchangeError::Xml(error.to_string()))?;
+                    let value: &str = attribute.value.as_ref();
+                    // Attribute references do not produce GeneralRef events.
+                    if value.contains('&') {
+                        return Err(IntelligentPcbExchangeError::Xml(
+                            "entity references are forbidden in attributes".into(),
+                        ));
+                    }
+                    if root.is_none() {
                         let name: &str = attribute.key.as_ref();
-                        let value: &str = attribute.value.as_ref();
                         if name == policy.namespace_attribute {
+                            let binding = match element.name().prefix() {
+                                None => PrefixDeclaration::Default,
+                                Some(prefix) if !prefix.into_inner().is_empty() => {
+                                    PrefixDeclaration::Named(prefix.into_inner())
+                                }
+                                Some(_) => {
+                                    return Err(IntelligentPcbExchangeError::Xml(
+                                        "empty root prefix".into(),
+                                    ));
+                                }
+                            };
+                            if attribute.key.as_namespace_binding() != Some(binding) {
+                                return Err(IntelligentPcbExchangeError::Xml(
+                                    "namespace declaration does not bind the root".into(),
+                                ));
+                            }
                             namespace = Some(value.to_owned());
                         }
                         if name == policy.revision_attribute {
                             revision = Some(value.to_owned());
                         }
                     }
+                }
+                if root.is_none() {
+                    let local = element.local_name().as_ref().to_owned();
                     let namespace = namespace.ok_or_else(|| {
                         IntelligentPcbExchangeError::Xml(
                             "root namespace attribute is missing".into(),
@@ -492,6 +603,11 @@ pub fn inspect_ipc2581_xml(
                     root_closed = true;
                 }
             }
+            Event::CData(_) if depth == 0 => {
+                return Err(IntelligentPcbExchangeError::Xml(
+                    "CDATA outside the root element".into(),
+                ));
+            }
             Event::Text(text) => {
                 let text: &str = text.as_ref();
                 let bytes = text.as_bytes();
@@ -526,47 +642,110 @@ pub fn inspect_ipc2581_xml(
 /// Typed adapter, protocol, process, or secure-XML failure.
 #[derive(Debug)]
 pub enum IntelligentPcbExchangeError {
-    ArtifactPath(crate::ArtifactCatalogError),
+    /// A file name failed portable path admission.
+    ArtifactPath(
+        /// Underlying catalog diagnostic including the rejected spelling.
+        crate::ArtifactCatalogError,
+    ),
+    /// The schema name or wire revision is unsupported.
     ProtocolVersion,
-    Protocol(String),
-    InvalidManifest(String),
+    /// A JSON message could not be encoded or decoded.
+    Protocol(
+        /// JSON codec diagnostic.
+        String,
+    ),
+    /// Manifest metadata violates the package construction rules.
+    InvalidManifest(
+        /// Metadata rule that failed.
+        String,
+    ),
+    /// Format, producer identity or source release differs from the required value.
     FormatMismatch,
-    DuplicateFile(String),
-    MissingFile(String),
-    UnexpectedFile(String),
-    DigestMismatch(String),
-    Process(String),
-    Crashed { status: Option<i32>, stderr: String },
+    /// Two descriptors claim one path.
+    DuplicateFile(
+        /// Repeated portable path.
+        String,
+    ),
+    /// A listed file has no payload.
+    MissingFile(
+        /// Path named by the manifest.
+        String,
+    ),
+    /// A payload has no corresponding descriptor.
+    UnexpectedFile(
+        /// Unlisted payload key.
+        String,
+    ),
+    /// A payload differs from its descriptor in length or SHA-256.
+    DigestMismatch(
+        /// Path of the changed file.
+        String,
+    ),
+    /// Launching the child, polling its status or communicating over a pipe failed.
+    Process(
+        /// Operating system or pipe worker diagnostic.
+        String,
+    ),
+    /// The child exited unsuccessfully.
+    Crashed {
+        /// Exit code when the operating system supplies one.
+        status: Option<i32>,
+        /// Lossy UTF-8 from at most the first 65,537 standard error bytes.
+        stderr: String,
+    },
+    /// The child was still running when the polling deadline elapsed.
     Timeout,
+    /// Standard output exceeded the configured JSON byte allowance.
     ResponseLimit,
-    Xml(String),
-    XmlLimit(String),
+    /// XML parsing or a document policy check failed.
+    Xml(
+        /// Parser or inspection diagnostic.
+        String,
+    ),
+    /// A byte, depth or event allowance was exceeded.
+    XmlLimit(
+        /// Resource that exceeded its limit.
+        String,
+    ),
 }
 
 impl From<crate::ArtifactCatalogError> for IntelligentPcbExchangeError {
+    /// Retain the typed portable-path refusal at the exchange boundary.
     fn from(value: crate::ArtifactCatalogError) -> Self {
         Self::ArtifactPath(value)
     }
 }
 
 impl Display for IntelligentPcbExchangeError {
+    /// Display the variant and its diagnostic fields using their debug representation.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
-impl std::error::Error for IntelligentPcbExchangeError {}
+impl std::error::Error for IntelligentPcbExchangeError {
+    /// Preserve the catalog error returned by portable path admission.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::ArtifactPath(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
-/// Returns whether a configured adapter executable exists as a regular file.
+/// Check whether the path resolves to a regular file. This neither searches
+/// the command path nor checks execution permissions or protocol compatibility.
 pub fn intelligent_exchange_adapter_available(program: &Path) -> bool {
     program.is_file()
 }
 
+/// Exercise byte integrity, adapter failures and bounded XML inspection on synthetic inputs.
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Use version one of the fixture producer for the requested output family.
     fn identity(format: IntelligentPcbExchangeFormat) -> IntelligentPcbExchangeAdapterIdentity {
         IntelligentPcbExchangeAdapterIdentity {
             name: "fixture-adapter".into(),
@@ -575,6 +754,7 @@ mod tests {
         }
     }
 
+    /// Wrap an empty JSON object with a stable release identity for adapter requests.
     fn source_package() -> IntelligentPcbExchangePackage {
         IntelligentPcbExchangePackage::new(
             IntelligentPcbExchangeFormat::ContractTest,
@@ -590,6 +770,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Flip one payload byte without changing its length, restore it and independently reject
+    /// a newer protocol revision.
     #[test]
     fn content_addressed_package_rejects_tampering_and_version_drift() {
         let mut package = IntelligentPcbExchangePackage::new(
@@ -607,6 +789,10 @@ mod tests {
         package.verify().unwrap();
         package.files.get_mut("output/package.bin").unwrap()[0] ^= 1;
         assert!(matches!(
+            package.digest(),
+            Err(IntelligentPcbExchangeError::DigestMismatch(_))
+        ));
+        assert!(matches!(
             package.verify(),
             Err(IntelligentPcbExchangeError::DigestMismatch(_))
         ));
@@ -618,9 +804,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn ipc_xml_inspection_rejects_entities_and_depth_bombs() {
-        let policy = Ipc2581XmlPolicy {
+    /// Bind the fixture root to revision C with room for a single layer of children.
+    fn xml_policy() -> Ipc2581XmlPolicy {
+        Ipc2581XmlPolicy {
             schema_uri: "fixture://licensed-schema.xsd".into(),
             schema_digest: PackageDigest::sha256(b"schema"),
             root_local_name: "IPC-2581".into(),
@@ -631,7 +817,138 @@ mod tests {
             maximum_bytes: 1024,
             maximum_depth: 2,
             maximum_events: 32,
-        };
+        }
+    }
+
+    /// Require replay to enforce the same media rule as construction even after a JSON trip.
+    #[test]
+    fn exchange_replay_rejects_blank_media() {
+        let mut package = source_package();
+        package.manifest.files[0].media_type = " \t".into();
+        let bytes = serde_json::to_vec(&package).unwrap();
+        let replay: IntelligentPcbExchangePackage = serde_json::from_slice(&bytes).unwrap();
+        assert!(matches!(
+            IntelligentPcbExchangeRequest::new(IntelligentPcbExchangeFormat::OdbDesign, replay),
+            Err(IntelligentPcbExchangeError::InvalidManifest(_))
+        ));
+    }
+
+    /// Construction orders paths independently of insertion. A reordered manifest would
+    /// identify the same payloads by a second digest, so refuse it on replay.
+    #[test]
+    fn exchange_replay_requires_canonical_path_order() {
+        let mut package = IntelligentPcbExchangePackage::new(
+            IntelligentPcbExchangeFormat::ContractTest,
+            identity(IntelligentPcbExchangeFormat::ContractTest),
+            PackageDigest::sha256(b"release"),
+            ["z", "a"].map(|path| (path.into(), "text/plain".into(), path.as_bytes().to_vec())),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(package.manifest.files[0].path.as_str(), "a");
+        package.verify().unwrap();
+        assert_eq!(
+            package.digest().unwrap(),
+            PackageDigest::sha256(&serde_json::to_vec(&package.manifest).unwrap())
+        );
+        package.manifest.files.reverse();
+        assert!(matches!(
+            package.verify(),
+            Err(IntelligentPcbExchangeError::InvalidManifest(_))
+        ));
+    }
+
+    /// Keep the catalog's original invalid path available to error-chain consumers.
+    #[test]
+    fn exchange_error_exposes_path_source() {
+        let error = IntelligentPcbExchangePackage::new(
+            IntelligentPcbExchangeFormat::ContractTest,
+            identity(IntelligentPcbExchangeFormat::ContractTest),
+            PackageDigest::sha256(b"release"),
+            [("../a".into(), "text/plain".into(), vec![])],
+            vec![],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            std::error::Error::source(&error).and_then(|cause| cause.downcast_ref::<crate::ArtifactCatalogError>()),
+            Some(crate::ArtifactCatalogError::InvalidPath(path)) if path == "../a"
+        ));
+    }
+
+    /// A public field edit can invalidate a release identity before manifest serialization.
+    #[test]
+    fn exchange_digest_refuses_invalid_release_identity() {
+        let mut package = source_package();
+        package.manifest.source_release_digest.value.clear();
+        assert!(matches!(
+            package.digest(),
+            Err(IntelligentPcbExchangeError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            package.verify(),
+            Err(IntelligentPcbExchangeError::InvalidManifest(_))
+        ));
+    }
+
+    /// Only the declaration for the root's actual prefix supplies its namespace.
+    #[test]
+    fn ipc_namespace_belongs_to_the_root() {
+        let mut policy = xml_policy();
+        let wrong =
+            br#"<p:IPC-2581 xmlns="urn:fixture:ipc2581" xmlns:p="urn:other" revision="C"/>"#;
+        assert!(matches!(
+            inspect_ipc2581_xml(wrong, &policy),
+            Err(IntelligentPcbExchangeError::Xml(_))
+        ));
+        policy.namespace_attribute = "xmlns:p".into();
+        let valid = br#"<p:IPC-2581 xmlns:p="urn:fixture:ipc2581" revision="C"/>"#;
+        let result = inspect_ipc2581_xml(valid, &policy).unwrap();
+        assert_eq!(result.namespace, policy.namespace);
+        assert_eq!(result.maximum_depth, 1);
+        assert_eq!(result.events, 2);
+        let unused = br#"<IPC-2581 xmlns:p="urn:fixture:ipc2581" revision="C"/>"#;
+        assert!(matches!(
+            inspect_ipc2581_xml(unused, &policy),
+            Err(IntelligentPcbExchangeError::Xml(_))
+        ));
+    }
+
+    /// References in attributes must meet the same restriction as references in text.
+    #[test]
+    fn ipc_attributes_refuse_references_at_every_depth() {
+        for xml in [
+            r#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C" label="&amp;"/>"#,
+            r#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C"><a label="&#65;"/></IPC-2581>"#,
+            r#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C"><a label="&name;"/></IPC-2581>"#,
+        ] {
+            assert!(
+                matches!(
+                    inspect_ipc2581_xml(xml.as_bytes(), &xml_policy()),
+                    Err(IntelligentPcbExchangeError::Xml(_))
+                ),
+                "{xml}"
+            );
+        }
+    }
+
+    /// Literal ampersands in character data are harmless inside the root only.
+    #[test]
+    fn ipc_cdata_stays_inside_the_root() {
+        let valid =
+            br#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C"><![CDATA[&]]></IPC-2581>"#;
+        inspect_ipc2581_xml(valid, &xml_policy()).unwrap();
+        let trailing = br#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C"/><![CDATA[extra]]>"#;
+        assert!(matches!(
+            inspect_ipc2581_xml(trailing, &xml_policy()),
+            Err(IntelligentPcbExchangeError::Xml(_))
+        ));
+    }
+
+    /// Accept the fixture revision and schema locator, then reject a DTD, an over-depth empty
+    /// element, multiple roots and invalid UTF-8 in names or attributes.
+    #[test]
+    fn ipc_xml_inspection_rejects_entities_and_depth_bombs() {
+        let policy = xml_policy();
         let valid = br#"<IPC-2581 xmlns="urn:fixture:ipc2581" revision="C"><Content/></IPC-2581>"#;
         let inspection = inspect_ipc2581_xml(valid, &policy).unwrap();
         assert_eq!(inspection.revision, "C");
@@ -669,26 +986,24 @@ mod tests {
     }
 
     proptest! {
+        /// Exercise arbitrary inputs shorter than 2048 bytes with bounded depth and event
+        /// counts. Both inspection and typed rejection are valid outcomes.
         #[test]
         fn bounded_arbitrary_ipc2581_xml_never_panics(
             bytes in proptest::collection::vec(any::<u8>(), 0..2048)
         ) {
             let policy = Ipc2581XmlPolicy {
-                schema_uri: "fixture://licensed-schema.xsd".into(),
-                schema_digest: PackageDigest::sha256(b"schema"),
-                root_local_name: "IPC-2581".into(),
-                namespace_attribute: "xmlns".into(),
-                namespace: "urn:fixture:ipc2581".into(),
-                revision_attribute: "revision".into(),
-                revision: "C".into(),
                 maximum_bytes: 2048,
                 maximum_depth: 16,
                 maximum_events: 256,
+                ..xml_policy()
             };
             let _ = inspect_ipc2581_xml(&bytes, &policy);
         }
     }
 
+    /// Distinguish a shell exiting with status seven, a busy child exceeding its deadline,
+    /// invalid JSON, a six-byte reply under a three-byte limit and a stale request.
     #[cfg(unix)]
     #[test]
     fn subprocess_boundary_reports_crash_timeout_malformed_output_and_version_drift() {
@@ -720,7 +1035,10 @@ mod tests {
 
         let malformed =
             SubprocessIntelligentPcbExchangeAdapter::new(adapter_identity.clone(), "/bin/sh")
-                .with_arguments(vec!["-c".into(), "printf not-json".into()]);
+                .with_arguments(vec![
+                    "-c".into(),
+                    "cat >/dev/null && printf not-json".into(),
+                ]);
         assert!(matches!(
             malformed.export(&request),
             Err(IntelligentPcbExchangeError::Protocol(_))
@@ -728,7 +1046,7 @@ mod tests {
 
         let oversized =
             SubprocessIntelligentPcbExchangeAdapter::new(adapter_identity.clone(), "/bin/sh")
-                .with_arguments(vec!["-c".into(), "printf 123456".into()])
+                .with_arguments(vec!["-c".into(), "cat >/dev/null && printf 123456".into()])
                 .with_maximum_response_bytes(3);
         assert!(matches!(
             oversized.export(&request),

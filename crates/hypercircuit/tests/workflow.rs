@@ -530,6 +530,47 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
     assert!(role_finding.evidence_id.starts_with("sha256:"));
 }
 
+/// A broken digest in a publicly editable release core must fail verification and inspection.
+#[cfg(feature = "interchange")]
+#[test]
+fn malformed_release_digest_survives_the_bundle_boundary() {
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    let mut bundle = document
+        .build_manufacturing_release(
+            ManufacturingReleaseOptions::for_document(&document),
+            ReleaseOptions::default(),
+        )
+        .unwrap();
+    use hypercircuit::{ArtifactCatalogError, ManufacturingReleaseError};
+    let original = bundle.manifest.core.assembly_digest.clone();
+    bundle.manifest.core.assembly_digest.value.clear();
+    let error = bundle.verify().unwrap_err();
+    assert!(matches!(error, ManufacturingReleaseError::ManifestJson(_)));
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<serde_json::Error>()
+    );
+    assert!(matches!(
+        bundle.manifest_json_pretty(),
+        Err(ManufacturingReleaseError::ManifestJson(_))
+    ));
+    bundle.manifest.core.assembly_digest = original;
+    bundle.verify().unwrap();
+
+    let entry = &mut bundle.manifest.core.artifacts.artifacts[0];
+    let path = entry.path.as_str().to_owned();
+    entry.digest.value.clear();
+    assert!(matches!(
+        bundle.verify(),
+        Err(ManufacturingReleaseError::Catalog(ArtifactCatalogError::InvalidDigest(name))) if name == path
+    ));
+}
+
 /// Check repeatable bundle bytes, the pinned ZIP, catalog ordering, integrity failures and signature policies.
 #[cfg(feature = "interchange")]
 #[test]

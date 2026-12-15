@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit release identity and test coverage (2026-12-15)
+
+Handle the new `Result` from `IntelligentPcbExchangePackage::digest`,
+`ManufacturingReleaseBundle::manifest_json_pretty` and the
+`canonical_bytes` and `digest` methods on both `ArtifactCatalog` and
+`ManufacturingReleaseCore`. Propagate failures with `?` before publishing
+an identity. Handle `ArtifactCatalogError::InvalidDigest(path)` for
+a descriptor without a canonical SHA-256 digest. Bundle verification
+retains that error through `Catalog` and reports core encoding failures
+through `ManifestJson`. Valid catalog and release encodings are unchanged.
+
+Exchange digests now verify the package, including each payload. Use
+`IntelligentPcbExchangePackage::new` to order descriptors by path.
+Supply nonblank media labels and a valid source release digest.
+For IPC-2581 inspection, set `namespace_attribute` to `xmlns` on an
+unprefixed root or to the declaration for its actual prefix, such as
+`xmlns:ipc` for `ipc:IPC-2581`. The reference ban also applies to
+attribute values at every depth. Keep CDATA inside the document element.
+Official schema validation remains a separate step.
+
+Regenerate stored HyperDRC test target IDs and boundary-scan claim IDs
+from authored names. In circuit, instance and chain components, encode
+`%` as `%25` and `/` as `%2F` in that order. Keep the trailing net or
+pin verbatim. For example, circuit `board/net:A` and net `B` produce
+`circuit:board%2Fnet:A/net:B`. The old spelling could also identify net
+`A/net:B` in circuit `board`. Recheck coverage using the original intent
+because the old combined string alone cannot resolve that ambiguity.
+
 ## Hypercircuit grid and keepout decisions (2026-12-14)
 
 Recompute cached route proposals and placement access scores. A short

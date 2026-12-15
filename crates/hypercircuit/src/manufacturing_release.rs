@@ -311,14 +311,18 @@ pub struct ManufacturingReleaseCore {
 }
 
 impl ManufacturingReleaseCore {
-    /// Serialize the current fields as compact JSON, preserving their stored order.
-    pub fn canonical_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("release core is infallibly serializable")
+    /// Check the artifact catalog and encode compact JSON in the stored order.
+    /// An invalid public digest can fail serialization. This operation leaves
+    /// payload and evidence checks to [`ManufacturingReleaseBundle::verify`].
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, ManufacturingReleaseError> {
+        self.artifacts.validate()?;
+        serde_json::to_vec(self).map_err(ManufacturingReleaseError::ManifestJson)
     }
 
-    /// Stable identity unaffected by detached signature envelopes.
-    pub fn digest(&self) -> PackageDigest {
-        PackageDigest::sha256(&self.canonical_bytes())
+    /// Hash the canonical core bytes, excluding detached signatures. Propagate any
+    /// catalog or serialization error before issuing a release identity.
+    pub fn digest(&self) -> Result<PackageDigest, ManufacturingReleaseError> {
+        Ok(PackageDigest::sha256(&self.canonical_bytes()?))
     }
 }
 
@@ -366,7 +370,7 @@ pub enum ManufacturingReleaseError {
         /// Source stage and its original evidence.
         ReleaseError,
     ),
-    /// The artifact inventory violates a naming or ordering rule.
+    /// The artifact inventory violates a naming, ordering or digest rule.
     Catalog(
         /// Catalog diagnostic identifying the path.
         ArtifactCatalogError,
@@ -424,7 +428,7 @@ pub enum ManufacturingReleaseError {
     ),
     /// Manifest encoding or decoding failed.
     ManifestJson(
-        /// Parser category and input location.
+        /// JSON codec diagnostic with an input location when available.
         serde_json::Error,
     ),
     /// The release uses an unrecognized schema or version.
@@ -896,12 +900,12 @@ impl ManufacturingReleaseBundle {
             artifacts,
         };
         let manifest = ManufacturingReleaseManifest {
-            core_digest: core.digest(),
+            core_digest: core.digest()?,
             core,
             signatures: Vec::new(),
         };
-        let manifest_bytes =
-            serde_json::to_vec_pretty(&manifest).expect("manifest is infallibly serializable");
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+            .map_err(ManufacturingReleaseError::ManifestJson)?;
         files.insert(MANUFACTURING_RELEASE_MANIFEST_PATH.into(), manifest_bytes);
         let bundle = Self { manifest, files };
         bundle.verify()?;
@@ -942,7 +946,7 @@ impl ManufacturingReleaseBundle {
         self.manifest.signatures.sort_by(|left, right| {
             (&left.algorithm, &left.key_id).cmp(&(&right.algorithm, &right.key_id))
         });
-        self.refresh_manifest_file();
+        self.refresh_manifest_file()?;
         self.verify_integrity()
     }
 
@@ -1277,8 +1281,7 @@ impl ManufacturingReleaseBundle {
 
     /// Check the core digest, catalog ordering, file contents and serialized manifest.
     fn verify_integrity(&self) -> Result<(), ManufacturingReleaseError> {
-        self.manifest.core.artifacts.validate()?;
-        if self.manifest.core.digest() != self.manifest.core_digest {
+        if self.manifest.core.digest()? != self.manifest.core_digest {
             return Err(ManufacturingReleaseError::ManifestMismatch);
         }
         let expected = self
@@ -1304,8 +1307,8 @@ impl ManufacturingReleaseBundle {
                 return Err(ManufacturingReleaseError::UnexpectedArtifact(path.clone()));
             }
         }
-        let expected_manifest =
-            serde_json::to_vec_pretty(&self.manifest).expect("manifest is serializable");
+        let expected_manifest = serde_json::to_vec_pretty(&self.manifest)
+            .map_err(ManufacturingReleaseError::ManifestJson)?;
         let actual_manifest = self
             .files
             .get(MANUFACTURING_RELEASE_MANIFEST_PATH)
@@ -1321,11 +1324,12 @@ impl ManufacturingReleaseBundle {
     }
 
     /// Replace only the manifest file with pretty JSON for the current envelope.
-    fn refresh_manifest_file(&mut self) {
-        let manifest_bytes =
-            serde_json::to_vec_pretty(&self.manifest).expect("manifest is serializable");
+    fn refresh_manifest_file(&mut self) -> Result<(), ManufacturingReleaseError> {
+        let manifest_bytes = serde_json::to_vec_pretty(&self.manifest)
+            .map_err(ManufacturingReleaseError::ManifestJson)?;
         self.files
             .insert(MANUFACTURING_RELEASE_MANIFEST_PATH.into(), manifest_bytes);
+        Ok(())
     }
 
     /// Compare verified bundles by exact contents, retained core digest, design-intent
@@ -1346,10 +1350,11 @@ impl ManufacturingReleaseBundle {
         }
     }
 
-    /// Deterministic human/JSON inspection representation.
-    pub fn manifest_json_pretty(&self) -> String {
+    /// Render the current envelope for inspection without verifying payloads.
+    /// Return the JSON error if a public edit prevents serialization.
+    pub fn manifest_json_pretty(&self) -> Result<String, ManufacturingReleaseError> {
         serde_json::to_string_pretty(&self.manifest)
-            .expect("manufacturing release manifest is infallibly serializable")
+            .map_err(ManufacturingReleaseError::ManifestJson)
     }
 
     /// Serializes a byte-identical ZIP after verifying core and artifact integrity.

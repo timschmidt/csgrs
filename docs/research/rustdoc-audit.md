@@ -39276,6 +39276,100 @@ digest in `docs/research/rustdoc-integration-status.json` after checking
 the previous digest against the base. Full CI remains waived for this
 session.
 
+## Hypercircuit exchange, release identities and test access (2026-12-15)
+
+### Authored review and failures
+
+Read all of `crates/hypercircuit/src/intelligent_exchange.rs` and
+`crates/hypercircuit/src/test_intent.rs`. Reviewed the remaining library
+test bodies in `crates/hypercircuit/src/materialize.rs`,
+`crates/hypercircuit/src/drc.rs`, `crates/hypercircuit/src/fabrication.rs`
+and `crates/hypercircuit/src/kicad_import.rs` against the participating
+constructors, policy receipts, geometry operations, handoff and token
+conversions. The physical access fixture now checks a blank frame ID and
+recovery at the origin in addition to the missing position.
+
+Kept eleven new regressions under P6, P19, P30 and P35. The original
+66 library and 54 autoroute tests passed on `9eb4b6b30`. Seven new
+exchange cases failed before changing the adapter, two more panicked
+before changing the catalog and release code, and the two target tests
+failed before changing qualified identities.
+
+- Exchange verification admitted blank media labels and reversed
+  descriptors. A publicly edited release digest could pass verification
+  and panic in manifest hashing. Verify canonical order, metadata and
+  exact payloads before issuing a digest. Reuse the field validation in
+  `crates/hypercircuit/src/package.rs`. Preserve the portable path cause
+  for error-chain consumers.
+- The IPC-2581 inspector accepted an unused default namespace on a root
+  bound to a different namespace, references in attribute values and
+  trailing CDATA. Check the actual declaration and inspect attributes at
+  every depth. The inspection copies the caller’s schema identity. XSD
+  validation and process isolation remain caller responsibilities.
+  The subprocess timeout covers direct child polling. Descendants that
+  retain pipes can delay worker joins after the child exits.
+- Rechecked `crates/hypercircuit/src/release_artifact.rs` and the core,
+  envelope, signing and integrity paths in
+  `crates/hypercircuit/src/manufacturing_release.rs`. Clearing a digest
+  value panicked in both catalog hashing and bundle verification. Check
+  catalog ordering and SHA-256 syntax before encoding and preserve the
+  artifact path. Core encoding failures retain the JSON error. Checked
+  propagation through `crates/hypercircuit/src/bin/hypercircuit.rs`,
+  `crates/hypercircuit/tests/cli.rs` and
+  `crates/hypercircuit/tests/workflow.rs`, including repair and replay.
+- HyperDRC reported physical access to net `A/net:B` on `board` from a
+  claim for net `B` on `board/net:A`. Pin identities had the same
+  ambiguity. Moved the nonterminal component encoding from
+  `crates/hypercircuit/src/panel.rs` into
+  `crates/hypercircuit/src/identity.rs`. Reuse it for circuit, instance
+  and scan chain names. Ordinary segments borrow their original text.
+  The colliding claim now gives Missing with no claim ID, and the
+  corrected target gives Accessible with TP1. This checks matching
+  independently of circuit-library resolution and fault coverage.
+
+Checked `crates/hypercircuit/CHANGELOG.md` and `docs/MIGRATIONS.md`
+against the caller changes. Verified the previous migration digest
+before updating `docs/research/rustdoc-integration-status.json`.
+
+### Verification and cost
+
+With drc, interchange and lceda, expanded library test bodies have
+documentation on 76/76, up from 43/66. Layout has 27/27, up from 24/26.
+Private HTML and JSON with warnings denied show 107/107 named items
+in intelligent exchange, 95/95 in test intent, 48/48 in release
+artifact, 189/189 in manufacturing release, 167/167 in package,
+193/193 in identity and 139/139 in panel, excluding derived trait
+members. Inspected rendered package, subprocess, target, catalog and
+core contracts. Remaining partial counts include 283/412 in materialize,
+127/172 in drc, 162/214 in fabrication and 61/136 in KiCad import.
+These counts measure attached prose separately from the reading above.
+
+On x86_64 Linux with rustc 1.100.0, identical combined-feature dev
+dependencies, no incremental compilation and no debuginfo, summed
+rlib object text grew from 23,381,970 to 23,392,114 bytes. The archive
+grew from 140,145,824 to 140,319,262 bytes. Digest issuance now checks
+the exchange payloads again. This is additional work proportional to
+the file bytes. These observations establish no speed or shipped binary
+size claim.
+
+The combined build passed 208 tests across the library and the
+autoroute, CLI, fabrication, intent, interchange, layout, lceda,
+materialize, package, release workflow and workflow targets. This
+includes the pinned ZIP and signature replay. Layout passed 27 library
+tests and interchange passed 43 with 43/43 documented expanded bodies.
+A standalone Rust consumer linked against the local combined build
+round-tripped the catalog and package identity through a child process,
+rejected a blank label on reply and checked the escaped target spelling.
+It did not exercise published packages or an official manufacturing adapter.
+
+Workspace formatting, private Cargo docs and focused Clippy passed.
+Clippy included the combined library, binary and eleven integration
+targets. Clippy and Rustdoc denied warnings. Verbose Cargo builds
+reported third-party warnings. The scope and field suites passed 14
+and seven tests, and the repository budget passed. The inventory
+finds 284 of 3,254 Rust sources without an exact ledger reference.
+Full CI remains waived for this session.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39284,9 +39378,11 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Review the 23 remaining Hypercircuit library test bodies under drc,
-interchange and lceda in materialization, DRC, intelligent exchange,
-fabrication, KiCad import and test intent. Trace line-length refusals
+Continue Hypercircuit with the remaining production items in
+materialization, DRC, fabrication and KiCad import. Trace qualified
+claim IDs against authored access names, test frame conversion at the
+handoff, undecided probe diameter signs and subprocess pipe lifetimes
+after child exit. Trace line-length refusals
 through the TSCircuit projection boundary. Check empty copper layer
 lists against the DRC interpretation, pair and via clearance between
 provisional paths, the refusal of unresolved placement probe dimensions

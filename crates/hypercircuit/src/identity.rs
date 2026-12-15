@@ -13,6 +13,18 @@ fn identity_text(text: String) -> CircuitResult<String> {
     }
 }
 
+/// Encode a nonterminal name in a slash-delimited output identity. Escape
+/// percent first so a literal escape sequence stays distinct from a delimiter.
+/// The final field can retain its full original spelling.
+#[cfg(feature = "layout")]
+pub(crate) fn identity_segment(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(['%', '/']) {
+        name.replace('%', "%25").replace('/', "%2F").into()
+    } else {
+        name.into()
+    }
+}
+
 /// Read the string field of an identity newtype and apply its constructor's admission rule.
 #[cfg(feature = "interchange")]
 fn deserialize_identity_text<'de, D: serde::Deserializer<'de>>(

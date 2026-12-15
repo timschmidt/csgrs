@@ -1680,6 +1680,8 @@ impl Importer {
         self.number_token(token, field)
     }
 
+    /// Parse an exact real and retain both its source spelling and canonical value. On
+    /// failure return the field and token without adding a numeric record.
     fn number_token(&mut self, token: &str, field: &str) -> Result<Real, KiCadImportError> {
         let value = token
             .parse::<Real>()
@@ -1982,10 +1984,13 @@ fn exact_arc_through(start: Point2, mid: Point2, end: Point2) -> Option<Explicit
     .ok()
 }
 
+/// Check numeric provenance as KiCad tokens enter the exact model.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A negative scientific exponent must yield the exact decimal value. Keep the original
+    /// token and reduced rational spelling together in the import record.
     #[test]
     fn kicad_number_tokens_use_hyperreal_scientific_parsing() {
         let root = sexp::parse("(kicad_pcb)").unwrap();

@@ -392,11 +392,12 @@ impl PanelDefinition {
     /// character in both nonterminal names so the remaining component or access ID
     /// can contain arbitrary text and still be recovered as one trailing field.
     pub(crate) fn child_output_prefix(&self, child: &str) -> String {
-        /// Percent-encode the two reserved characters without altering ordinary labels.
-        fn segment(name: &str) -> String {
-            name.replace('%', "%25").replace('/', "%2F")
-        }
-        format!("panel:{}/child:{}", segment(&self.id), segment(child))
+        use crate::identity::identity_segment;
+        format!(
+            "panel:{}/child:{}",
+            identity_segment(&self.id),
+            identity_segment(child)
+        )
     }
 
     /// Apply the named child’s placement to exact board coordinates in the placement's

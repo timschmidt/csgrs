@@ -4052,6 +4052,8 @@ fn half(value: &Real) -> Result<Real, GeometryMaterializationError> {
     (value.clone() / Real::from(2_u8)).map_err(|_| GeometryMaterializationError::Arithmetic)
 }
 
+/// Check placement, exact region composition, projection and the certainty consumed while
+/// lowering PCB features.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -4094,6 +4096,9 @@ mod tests {
         zero
     }
 
+    /// A zero width must leave a negative height visible through the error chain. Retry an
+    /// undecided width under strict policy after translating, reflecting and rotating the
+    /// qualified empty result, then check an independent certified area.
     #[test]
     fn rectangle_materialization_preserves_errors_and_consumed_certainty() {
         use csgrs::errors::ValidationError;
@@ -4134,6 +4139,8 @@ mod tests {
         assert_eq!(strict.certainty(), GeometryCertainty::Certified);
     }
 
+    /// Under both policies, clipping four spokes to empty clearance yields a certified empty
+    /// mask. Its union with a unit square must preserve the square’s bounds.
     #[test]
     fn thermal_spoke_bounds_preserve_empty_clearance() {
         let boundary = [(-5, -5), (5, -5), (5, 5), (-5, 5)]
@@ -4162,6 +4169,8 @@ mod tests {
         }
     }
 
+    /// Make a plated, undrilled 6 by 12 pad with radius-two corners on layer zero. The local
+    /// profile still needs translation to its declared x coordinate.
     fn rounded_pad(id: &str, center_x: i32) -> LandPatternPad {
         LandPatternPad {
             id: PadId::new(id).unwrap(),
@@ -4180,6 +4189,8 @@ mod tests {
         }
     }
 
+    /// A straight cubic spanning both finite binary64 extremes needs just its endpoint even
+    /// though direct subtraction of the endpoint coordinates overflows.
     #[test]
     fn cubic_projection_handles_finite_coordinates_whose_raw_chord_overflows() {
         let maximum = Real::try_from(f64::MAX).unwrap();
@@ -4196,6 +4207,8 @@ mod tests {
         assert_eq!(projected, vec![curve.end().clone()]);
     }
 
+    /// Find a circular arc or rational quadratic in the rounded boundary and consume the pad
+    /// in a strict union with a copy displaced by one unit.
     #[test]
     fn rounded_pads_retain_exact_arcs_and_union_without_boolean_blockers() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
@@ -4225,6 +4238,8 @@ mod tests {
         assert!(!union.is_empty());
     }
 
+    /// Stroke a translated segment of length 1/10 at width 1/2. Require a certified capsule
+    /// and empty symmetric difference against the general round-cap construction.
     #[test]
     fn short_translated_line_stroke_remains_strictly_certified() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
@@ -4272,6 +4287,8 @@ mod tests {
         assert!(difference.is_empty());
     }
 
+    /// An unresolved zero separates equal obround dimensions symbolically. Strict ordering
+    /// must decline and the successful 512-bit decision must qualify the resulting pad.
     #[test]
     fn approximate_materialization_marks_consumed_terminal_pad_ordering() {
         let mut pad = rounded_pad("terminal", 0);
@@ -4295,6 +4312,8 @@ mod tests {
         );
     }
 
+    /// Probe material and cut points on overlapping rounded pads. A repeated negative loop
+    /// must still remove material where an extra positive strip crosses the cut.
     #[test]
     fn exact_compound_regions_replay_positive_and_negative_curve_loops() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
@@ -4350,6 +4369,8 @@ mod tests {
         );
     }
 
+    /// Recover two separate hole-free profiles from a translated circle and a disjoint
+    /// rectangle.
     #[test]
     fn disjoint_additive_compound_does_not_invent_coincident_holes() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
@@ -4373,6 +4394,8 @@ mod tests {
         assert!(profiles.iter().all(|profile| profile.holes().is_empty()));
     }
 
+    /// A via land of radius 3/2 overlapping a unit-width trace must form one hole-free
+    /// profile with material at the selected point on the land.
     #[test]
     fn overlapping_additive_union_does_not_reclassify_material_as_a_hole() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
@@ -4402,6 +4425,9 @@ mod tests {
         );
     }
 
+    /// Under both policies, compare a ring, island, bridge, duplicate ring and empty operand
+    /// with sequential union by symmetric difference and membership. Include the certified
+    /// empty aggregate.
     #[test]
     fn additive_composition_preserves_holes_islands_and_duplicate_profiles() {
         for context in [
@@ -4465,6 +4491,8 @@ mod tests {
         }
     }
 
+    /// With identity board placement, a pad-local quarter turn precedes translation to (10,
+    /// 10). Check the projected rectangle bounds and both exact slot endpoints.
     #[test]
     fn pad_local_rotation_precedes_translation_and_board_placement() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);

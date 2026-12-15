@@ -57,6 +57,11 @@ pub enum ArtifactCatalogError {
         /// Original input.
         String,
     ),
+    /// A descriptor lacks the canonical SHA-256 identity required by the release schema.
+    InvalidDigest(
+        /// Path of the descriptor with the malformed or unsupported digest.
+        String,
+    ),
     /// The same path occurs twice, regardless of artifact role.
     DuplicatePath(
         /// Repeated path.
@@ -74,6 +79,9 @@ impl Display for ArtifactCatalogError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPath(path) => write!(formatter, "invalid portable artifact path {path:?}"),
+            Self::InvalidDigest(path) => {
+                write!(formatter, "invalid SHA-256 digest for artifact {path:?}")
+            }
             Self::OutOfOrderPath(path) => {
                 write!(formatter, "artifact path {path:?} is out of order")
             }
@@ -183,7 +191,7 @@ pub struct ArtifactCatalog {
 }
 
 impl ArtifactCatalog {
-    /// Sorts descriptors by path/role and rejects duplicate paths.
+    /// Sort descriptors by path and role, then check uniqueness and digest syntax.
     pub fn new(
         mut artifacts: Vec<ReleaseArtifactDescriptor>,
     ) -> Result<Self, ArtifactCatalogError> {
@@ -193,7 +201,8 @@ impl ArtifactCatalog {
         Ok(catalog)
     }
 
-    /// Require strictly increasing paths. An empty or singleton catalog is valid.
+    /// Require strictly increasing paths and a canonical SHA-256 digest on every entry.
+    /// The empty catalog is valid.
     /// File contents are verified separately by [`ReleaseArtifactDescriptor::verifies`].
     pub fn validate(&self) -> Result<(), ArtifactCatalogError> {
         for pair in self.artifacts.windows(2) {
@@ -206,6 +215,13 @@ impl ArtifactCatalog {
                 Ordering::Greater => {
                     return Err(ArtifactCatalogError::OutOfOrderPath(path.as_str().into()));
                 }
+            }
+        }
+        for descriptor in &self.artifacts {
+            if descriptor.digest.algorithm != "sha256" || descriptor.digest.validate().is_err() {
+                return Err(ArtifactCatalogError::InvalidDigest(
+                    descriptor.path.as_str().into(),
+                ));
             }
         }
         Ok(())
@@ -225,15 +241,18 @@ impl ArtifactCatalog {
         Ok(catalog.artifacts)
     }
 
-    /// Encode compact manifest JSON in the current entry order. After direct mutation
-    /// the caller must validate the list to establish that these bytes are canonical.
-    pub fn canonical_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("artifact catalogs are infallibly serializable")
+    /// Recheck ordering and digest syntax before encoding the compact JSON inventory.
+    /// File contents are outside this check.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, ArtifactCatalogError> {
+        self.validate()?;
+        // Digest validation covers the only fallible field serializer. The remaining
+        // fields are strings, u64 lengths and role labels with optional string data.
+        Ok(serde_json::to_vec(self).expect("validated artifact catalog is serializable"))
     }
 
-    /// Hash the current serialized descriptor list with SHA-256.
-    pub fn digest(&self) -> PackageDigest {
-        PackageDigest::sha256(&self.canonical_bytes())
+    /// Return SHA-256 of the validated inventory, propagating any catalog error.
+    pub fn digest(&self) -> Result<PackageDigest, ArtifactCatalogError> {
+        Ok(PackageDigest::sha256(&self.canonical_bytes()?))
     }
 }
 
@@ -253,7 +272,7 @@ mod tests {
                 .unwrap();
         let catalog = ArtifactCatalog::new(vec![second.clone(), first.clone()]).unwrap();
         assert_eq!(
-            serde_json::from_slice::<ArtifactCatalog>(&catalog.canonical_bytes()).unwrap(),
+            serde_json::from_slice::<ArtifactCatalog>(&catalog.canonical_bytes().unwrap()).unwrap(),
             catalog
         );
         for entries in [[&second, &first], [&first, &first]] {
@@ -280,8 +299,37 @@ mod tests {
         let a = ArtifactCatalog::new(vec![left.clone(), right.clone()]).unwrap();
         let b = ArtifactCatalog::new(vec![right, left]).unwrap();
 
-        assert_eq!(a.canonical_bytes(), b.canonical_bytes());
-        assert_eq!(a.digest(), b.digest());
+        assert_eq!(a.canonical_bytes().unwrap(), b.canonical_bytes().unwrap());
+        assert_eq!(a.digest().unwrap(), b.digest().unwrap());
+    }
+
+    /// Recheck a public digest edit before publishing canonical catalog bytes or identity.
+    #[test]
+    fn malformed_release_digest_is_rejected_by_the_catalog() {
+        let descriptor = ReleaseArtifactDescriptor::from_bytes(
+            "fab/top.gbr",
+            ReleaseArtifactRole::Gerber,
+            b"top",
+        )
+        .unwrap();
+        let mut catalog = ArtifactCatalog::new(vec![descriptor]).unwrap();
+        catalog.artifacts[0].digest.value.clear();
+        let expected = ArtifactCatalogError::InvalidDigest("fab/top.gbr".into());
+        assert_eq!(catalog.validate().unwrap_err(), expected);
+        assert_eq!(catalog.canonical_bytes().unwrap_err(), expected);
+        assert_eq!(catalog.digest().unwrap_err(), expected);
+        catalog.artifacts[0].digest = PackageDigest::new("other", "opaque").unwrap();
+        assert_eq!(
+            ArtifactCatalog::new(catalog.artifacts.clone()).unwrap_err(),
+            expected
+        );
+        let bytes = serde_json::to_vec(&catalog).unwrap();
+        assert!(serde_json::from_slice::<ArtifactCatalog>(&bytes).is_err());
+        catalog.artifacts[0].digest = PackageDigest::sha256(b"top");
+        assert_eq!(
+            catalog.digest().unwrap(),
+            PackageDigest::sha256(&serde_json::to_vec(&catalog).unwrap())
+        );
     }
 
     /// Exercise path admission, normalized Unicode spelling, changed bytes and repeated names.

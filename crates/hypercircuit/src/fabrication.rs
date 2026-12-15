@@ -1597,7 +1597,10 @@ fn ipc356(points: &[FabricationTestPoint]) -> String {
     output
 }
 
+/// Escape leading slashes, whitespace and reserved-prefix collisions as lowercase hexadecimal
+/// UTF-8 bytes. Preserve other net names verbatim.
 fn ipc356_net_token(net: &str) -> String {
+    /// Marks tokens whose suffix encodes the entire original net name.
     const ESCAPE_PREFIX: &str = "HYPERHEX_";
     if !net.starts_with('/')
         && !net.starts_with(ESCAPE_PREFIX)
@@ -1865,10 +1868,13 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
+/// Check net identity at the IPC-356 text boundary.
 #[cfg(test)]
 mod tests {
     use super::ipc356_net_token;
 
+    /// Keep GND readable and distinguish an escaped slash-prefixed name from an authored name
+    /// beginning with the escape marker.
     #[test]
     fn ipc356_net_tokens_escape_delimiters_without_identity_loss() {
         assert_eq!(ipc356_net_token("GND"), "GND");
