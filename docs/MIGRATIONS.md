@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit native process checks (2026-12-15)
+
+Build `HyperDrcHandoff` from a matching layout and materialization.
+Callers constructing it directly must populate `required_process_layers`
+from the roles of all source features and supplied images, including
+failed unions. Preserve `predicate_policy` and `predicate_certainty`
+from the source on the handoff and `HyperDrcReadinessReport`.
+A clean selected check describes the supplied geometry. Inspect the
+inherited qualification and the original process omissions separately.
+
+Request layer aggregation for mask, paste and legend checks. When a
+populated role has no usable image, the dependent checks now report
+`Uncertain` even if another face produced findings. A missing outline
+blocks edge checks for populated roles. Legend overlap needs a mask and
+legend on the same face. Paste overhang and mask expansion require the
+corresponding surface copper. Standalone images with no feature
+inventory can yield diagnostic findings but lack coverage evidence.
+Regenerate feature-only snapshots and inspect coverage alongside the
+handoff omissions. Intentionally disabled aggregation adds no union
+failure to the omission list.
+
 ## Hypercircuit zone, projection and 3D review corrections (2026-12-15)
 
 Regenerate materialized layers, manufacturing files and 3D previews from

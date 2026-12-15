@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- Native DRC now reports uncertainty when a selected check lacks a
+  required image. Preserve the new source policy, certainty and
+  process role fields described in the [migration notes](../../docs/MIGRATIONS.md).
 - Regenerate zone pours and stackup previews for corrected hatch,
   thermal and Z coordinates. Check the new missing-pattern omission
   and projection behavior in the [migration notes](../../docs/MIGRATIONS.md).

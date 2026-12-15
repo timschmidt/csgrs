@@ -90,7 +90,12 @@ def check(inventory, root):
             "GERBER_JOB_SCHEMA_REVISION", "GERBER_LAYER_FORMAT_REVISION",
         })
     if "drc" in modules:
+        files.add(str(source.with_name("drc.rs")))
         required.update({
+            "DrcCopperLayerImage", "DrcDielectricMaterialEvidence", "DrcHandoffOmission",
+            "DrcProcessLayer", "DrcReadinessPolicy", "HyperDrcHandoff", "HyperDrcReadinessReport",
+            "ImpedanceTargetPolicy", "PCB_LOSS_TANGENT_PROPERTY", "PCB_RELATIVE_PERMITTIVITY_PROPERTY",
+            "PcbDielectricProperty", "PcbMaterialPropertyIssue", "PcbMaterialPropertyLibrary",
             "FabricationCamRoundTripIssue", "FabricationCamRoundTripReport",
             "FabricationExcellonRoundTripEvidence", "FabricationGerberRoundTripEvidence",
             "FabricationIpc356RoundTripEvidence",

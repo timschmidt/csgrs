@@ -123,7 +123,8 @@
         "finding_count": 0,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-        "status": "passed",
+        "reason": "unique process image unavailable for F.Paste",
+        "status": "uncertain",
         "tool": "hyperdrc",
         "tool_version": "0.3.0"
       },
@@ -287,7 +288,8 @@
         "finding_count": 0,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-        "status": "passed",
+        "reason": "unique process image unavailable for F.Mask",
+        "status": "uncertain",
         "tool": "hyperdrc",
         "tool_version": "0.3.0"
       },
@@ -308,7 +310,8 @@
         "finding_count": 0,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-        "status": "passed",
+        "reason": "unique process image unavailable for F.Mask",
+        "status": "uncertain",
         "tool": "hyperdrc",
         "tool_version": "0.3.0"
       },
@@ -458,7 +461,8 @@
         "finding_count": 0,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-        "status": "passed",
+        "reason": "unique process image unavailable for F.Mask",
+        "status": "uncertain",
         "tool": "hyperdrc",
         "tool_version": "0.3.0"
       },
@@ -468,7 +472,8 @@
         "finding_count": 0,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-        "status": "passed",
+        "reason": "unique process image unavailable for F.Mask",
+        "status": "uncertain",
         "tool": "hyperdrc",
         "tool_version": "0.3.0"
       },

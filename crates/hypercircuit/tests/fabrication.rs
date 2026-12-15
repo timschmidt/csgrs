@@ -1296,3 +1296,135 @@ fn thermal_restore_respects_board_cutouts() {
         }
     }
 }
+
+#[cfg(feature = "drc")]
+/// Exercise the native DRC handoff with a materialized via and a single front opening.
+mod readiness {
+    use super::*;
+    use hypercircuit::{DrcReadinessPolicy, HyperDrcHandoff};
+    use hyperdrc::{Check, CheckExecutionStatus};
+
+    /// A requested opening check needs a unique, complete union even without a finding.
+    #[test]
+    fn missing_mask_cannot_pass() {
+        let (circuit, layout, valid) = via_board();
+        let policy = DrcReadinessPolicy::default();
+        let run = |report: &hypercircuit::PcbMaterializationReport| {
+            HyperDrcHandoff::from_materialization(&layout, report)
+                .run_readiness_selected(&policy, [Check::MinimumMaskOpening])
+        };
+        assert_eq!(valid.process_features.len(), 1);
+        assert!(run(&valid).is_release_clean());
+        for fault in [
+            "disabled",
+            "missing",
+            "blocked",
+            "absent",
+            "count",
+            "duplicate",
+            "contradiction",
+        ] {
+            let mut report = valid.clone();
+            match fault {
+                "disabled" => {
+                    report = layout
+                        .materialize(
+                            &circuit,
+                            &hypercircuit::MaterializationContext::STRICT,
+                            MaterializationOptions {
+                                aggregate_layer_images: false,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap()
+                }
+                "missing" => report.process_layers.clear(),
+                "blocked" => {
+                    report.process_layers[0].image = None;
+                    report.process_layers[0].blocker = Some("refused".into());
+                }
+                "absent" => report.process_layers[0].image = None,
+                "count" => report.process_layers[0].source_feature_count += 1,
+                "duplicate" => report.process_layers.push(valid.process_layers[0].clone()),
+                _ => report.process_layers[0].blocker = Some("refused".into()),
+            }
+            let outcome = run(&report);
+            assert!(!outcome.is_release_clean(), "{fault}");
+            let record = &outcome.coverage.checks[0];
+            assert_eq!(record.status, CheckExecutionStatus::Uncertain, "{fault}");
+            assert!(
+                record.reason.as_deref().unwrap().contains("F.Mask"),
+                "{fault}"
+            );
+            assert!(outcome.violations.is_empty());
+        }
+    }
+
+    /// A missing face cannot suppress an independent undersized opening on the other face.
+    #[test]
+    fn partial_mask_preserves_findings() {
+        let (circuit, mut layout, _) = via_board();
+        layout.vias[0].mask.back = hypercircuit::ViaMaskDisposition::Open {
+            margin: Real::one(),
+        };
+        let mut report = layout
+            .materialize(
+                &circuit,
+                &hypercircuit::MaterializationContext::STRICT,
+                MaterializationOptions::default(),
+            )
+            .unwrap();
+        report
+            .process_layers
+            .retain(|i| i.role == ProcessLayerRole::BackSolderMask);
+        let policy = DrcReadinessPolicy {
+            minimum_mask_opening: Real::from(7),
+            ..Default::default()
+        };
+        let outcome = HyperDrcHandoff::from_materialization(&layout, &report)
+            .run_readiness_selected(&policy, [Check::MinimumMaskOpening]);
+        assert_eq!(outcome.violations.len(), 1);
+        assert_eq!(outcome.violations[0].layers, ["B.Mask"]);
+        assert_eq!(outcome.coverage.checks[0].finding_count, 1);
+        assert_eq!(outcome.coverage.blocking_count(), 1);
+        assert!(!outcome.is_release_clean());
+    }
+
+    /// Corrupt copper aggregates cannot support mask expansion. The opening itself
+    /// remains available, so its minimum size is still decidable.
+    #[test]
+    fn copper_evidence_is_check_specific() {
+        let (_, layout, valid) = via_board();
+        for fault in ["count", "duplicate", "contradiction"] {
+            let mut report = valid.clone();
+            let front = report
+                .copper_layers
+                .iter_mut()
+                .find(|i| i.layer == TraceLayer(0))
+                .unwrap();
+            match fault {
+                "count" => front.source_feature_count += 1,
+                "duplicate" => {
+                    let duplicate = front.clone();
+                    report.copper_layers.push(duplicate);
+                }
+                _ => front.blocker = Some("refused".into()),
+            }
+            let result = HyperDrcHandoff::from_materialization(&layout, &report)
+                .run_readiness_selected(
+                    &DrcReadinessPolicy::default(),
+                    [Check::MinimumMaskOpening, Check::SolderMaskExpansion],
+                );
+            assert_eq!(
+                result.coverage.checks[0].status,
+                CheckExecutionStatus::Passed
+            );
+            assert_eq!(
+                result.coverage.checks[1].status,
+                CheckExecutionStatus::Uncertain,
+                "{fault}"
+            );
+            assert!(result.violations.is_empty());
+        }
+    }
+}

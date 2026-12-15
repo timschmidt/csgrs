@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit process image coverage (15 December 2026)
+
+Keep the populated roles and source receipts in the native handoff.
+Compare `5eb487945` with the corrected all-feature development build
+on x86_64 Linux. The warmed via fixture includes materialization,
+handoff, minimum mask opening, coverage serialization and drop.
+Each cell gives allocation requests including reallocations and
+requested bytes. Two processes per build agreed on all counts.
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| Feature-only, either policy | 2,076 / 333,750 | 2,079 / 333,849 |
+| Aggregated, STRICT | 98,833 / 6,195,888 | 98,837 / 6,196,154 |
+| Aggregated, APPROXIMATE_512 | 98,783 / 6,187,088 | 98,787 / 6,187,354 |
+
+The aggregated cases retained their coverage bytes. Elapsed time
+ranged from 142.0–144.1 ms before and 146.5–147.5 ms after across
+the four runs per build. The feature-only case now reports uncertainty.
+Development rlib bytes grew from 220,103,496 to 221,951,788, summed
+object text from 24,755,422 to 24,855,274 and probe text from
+35,800,796 to 36,058,116. Revisit map storage and repeated scans
+at the next coordinated release. These samples leave peak memory,
+shipped size and release performance open. The [audit](rustdoc-audit.md)
+records the matched dispatch counts and fixture results.
+
 ### Hypercircuit zone fill and stackup review (15 December 2026)
 
 Keep centered hatch strips and board-clipped radial spokes. The earlier

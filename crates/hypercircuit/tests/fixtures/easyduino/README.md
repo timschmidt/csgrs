@@ -67,6 +67,14 @@ time the fabrication, CAM and assembly path after materialization. In
 registered check slug, or use `none` to measure the other stages without DRC.
 Invalid selections fail before board processing.
 
+The fast runs deliberately disable layer aggregation. All six boards
+have mask openings on both faces and front paste apertures. The
+2026-12-15 native handoff correction changes four mask checks and
+paste overhang from passed to uncertain on each board. The reasons
+name the first unavailable face. All 862 findings and all 228 handoff
+omissions retain their identities and order. Keep the ordinary release
+snapshots separate because those runs request aggregate images.
+
 The routine registry test checks that both snapshots cover the same
 ordered check versions, tool and policy. It also compares the sum of
 the ordinary per-check counts with the number of reported findings.

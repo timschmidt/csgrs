@@ -2,8 +2,10 @@
 //!
 //! Build a [`HyperDrcHandoff`] from the same layout and materialization, then
 //! run the selected readiness checks. Inspect omissions separately from check
-//! coverage and violations. The source report retains materialization certainty,
-//! and the test plan retains fixture limits and probe dimensions.
+//! coverage and violations. The handoff and readiness report carry the source
+//! predicate policy and certainty. Consult the source report for process intent
+//! omitted before image construction and the test plan for fixture limits and
+//! probe dimensions.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,18 +185,18 @@ pub enum DrcHandoffOmission {
         /// Source of the round hole or routed slot whose plating was unspecified.
         String,
     ),
-    /// An exact per-layer copper union was blocked; individual features remain present.
+    /// A requested copper union is unavailable or inconsistent with the source inventory.
     BlockedLayerUnion {
         /// Routing layer number, independent of the conductor’s stackup position.
         layer: u16,
-        /// Original union failure text.
+        /// Union failure or inventory diagnostic.
         blocker: String,
     },
-    /// An exact mask, paste, or legend union was blocked.
+    /// A requested mask, paste or legend union is unavailable or inconsistent.
     BlockedProcessLayer {
-        /// Side and process for which no image could be handed off.
+        /// Side and process lacking a complete, source-backed image.
         role: ProcessLayerRole,
-        /// Diagnostic retained from process image construction.
+        /// Union failure or inventory diagnostic.
         blocker: String,
     },
     /// Authored keepout could not become a certified profile.
@@ -281,7 +283,7 @@ pub enum DrcHandoffOmission {
     },
 }
 
-/// One certified mask, paste, or legend image handed directly to HyperDRC.
+/// One mask, paste or legend image handed directly to HyperDRC.
 #[derive(Clone, Debug)]
 pub struct DrcProcessLayer {
     /// Side/process role.
@@ -292,7 +294,7 @@ pub struct DrcProcessLayer {
     pub region: PcbRegion,
 }
 
-/// One certified copper-layer union used for process-to-copper checks.
+/// One copper-layer union used for process-to-copper checks.
 #[derive(Clone, Debug)]
 pub struct DrcCopperLayerImage {
     /// Retained routing layer.
@@ -306,6 +308,11 @@ pub struct DrcCopperLayerImage {
 /// Typed `hyperdrc` inputs plus an audit of non-representable retained intent.
 #[derive(Clone, Debug)]
 pub struct HyperDrcHandoff {
+    /// Policy selected when constructing the source geometry.
+    pub predicate_policy: hyperlimit::PredicatePolicy,
+    /// Weakest predicate result consumed during materialization. Subsequent
+    /// readiness checks cannot upgrade this inherited qualification.
+    pub predicate_certainty: csgrs::GeometryCertainty,
     /// Source-addressable geometry in hyperdrc's stable parsed-board model.
     pub board: BoardModel,
     /// Physical stackup readiness input.
@@ -316,9 +323,14 @@ pub struct HyperDrcHandoff {
     pub dielectric_material_evidence: Vec<DrcDielectricMaterialEvidence>,
     /// Available copper unions for process checks, including an exact empty
     /// cover for a bare surface when layer aggregation was requested. Use the
-    /// stackup for physical order.
+    /// stackup for physical order. A standalone aggregate without source
+    /// features supports diagnostics only.
     pub copper_layers: Vec<DrcCopperLayerImage>,
-    /// Certified mask, paste, and legend unions.
+    /// Populated mask, paste and legend roles, including those whose unions
+    /// were disabled or failed. Preserve this set when filtering images.
+    pub required_process_layers: BTreeSet<ProcessLayerRole>,
+    /// Available process unions. An aggregate supplied without a source
+    /// inventory may yield diagnostic findings but cannot certify coverage.
     pub process_layers: Vec<DrcProcessLayer>,
     /// Source-addressable authored keepouts retained beyond parsed-board formats.
     pub authored_keepouts: Vec<AuthoredKeepout>,
@@ -424,6 +436,11 @@ impl Default for DrcReadinessPolicy {
 /// HyperDRC findings produced directly from a native hypercircuit handoff.
 #[derive(Debug)]
 pub struct HyperDrcReadinessReport {
+    /// Policy selected when constructing the source geometry.
+    pub predicate_policy: hyperlimit::PredicatePolicy,
+    /// Weakest predicate result consumed during materialization. Subsequent
+    /// readiness checks cannot upgrade this inherited qualification.
+    pub predicate_certainty: csgrs::GeometryCertainty,
     /// Source-addressable active findings from stackup, net and authoring checks.
     pub violations: Vec<Violation>,
     /// Disposition of each selected check in execution order.
@@ -444,7 +461,9 @@ pub struct HyperDrcReadinessReport {
 
 impl HyperDrcReadinessReport {
     /// Require both zero error findings and zero blocking coverage records.
-    /// The caller still needs to inspect handoff omissions and the selected registry.
+    /// The caller still needs to inspect handoff omissions, the selected
+    /// registry and inherited [certainty](Self::predicate_certainty).
+    /// A clean result concerns the represented geometry only.
     pub fn is_release_clean(&self) -> bool {
         self.coverage.blocking_count() == 0
             && !self
@@ -452,6 +471,52 @@ impl HyperDrcReadinessReport {
                 .iter()
                 .any(|violation| violation.severity == Severity::Error)
     }
+}
+
+/// Preserve image order and report failed unions or inventory mismatches.
+/// Feature-only mode deliberately produces no images. With no source
+/// inventory, keep a unique, unblocked aggregate for diagnostic comparisons
+/// while retaining its mismatch as a blocking omission.
+fn handoff_images<'a, K: Copy + Ord>(
+    aggregated: bool,
+    no_sources: bool,
+    inventory: impl FnOnce() -> BTreeMap<K, String>,
+    images: impl Iterator<Item = (K, Option<&'a CurveRegion2>, Option<&'a str>)> + Clone,
+    mut omit: impl FnMut(K, String),
+) -> impl Iterator<Item = (K, &'a CurveRegion2)> {
+    let mut issues = if aggregated || images.clone().next().is_some() {
+        inventory()
+    } else {
+        BTreeMap::new()
+    };
+    let mut standalone = BTreeMap::new();
+    for (key, profile, blocker) in images.clone() {
+        if let Some(reason) = blocker {
+            issues.insert(key, reason.to_owned());
+        } else if profile.is_none() {
+            issues
+                .entry(key)
+                .or_insert_with(|| "missing layer union".into());
+        }
+        if no_sources {
+            standalone
+                .entry(key)
+                .and_modify(|unique| *unique = false)
+                .or_insert(true);
+        }
+    }
+    for (&key, reason) in &issues {
+        omit(key, reason.clone());
+    }
+    images.filter_map(move |(key, profile, blocker)| {
+        if !aggregated
+            || blocker.is_some()
+            || (issues.contains_key(&key) && standalone.get(&key) != Some(&true))
+        {
+            return None;
+        }
+        Some((key, profile?))
+    })
 }
 
 impl HyperDrcHandoff {
@@ -471,6 +536,12 @@ impl HyperDrcHandoff {
     /// from source-attributed HyperPhysics graphs. Inspect [`Self::omissions`]
     /// for unresolved class inheritance, unspecified plating and failed profiles.
     /// Empty copper selections still undergo polygon admission and add no rule.
+    ///
+    /// Feature-only materialization intentionally omits aggregates. Track
+    /// populated process roles even then so that checks requiring those
+    /// images record uncertainty. Requested images must match source counts.
+    /// This checks inventory consistency, not geometric equivalence. Supply
+    /// the original report and layout together without editing either.
     pub fn from_materialization_with_materials(
         layout: &PcbLayout,
         materialized: &PcbMaterializationReport,
@@ -539,31 +610,30 @@ impl HyperDrcHandoff {
             });
         }
 
-        for image in &materialized.copper_layers {
-            if let Some(blocker) = &image.blocker {
+        let mut copper_layers = handoff_images(
+            materialized.layer_images_aggregated,
+            materialized.copper_features.is_empty(),
+            || materialized.copper_image_issues(),
+            materialized
+                .copper_layers
+                .iter()
+                .map(|i| (i.layer, i.copper.as_ref(), i.blocker.as_deref())),
+            |layer, blocker| {
                 omissions.push(DrcHandoffOmission::BlockedLayerUnion {
-                    layer: image.layer.0,
-                    blocker: blocker.clone(),
-                });
-            }
-        }
-        let mut copper_layers = materialized
-            .copper_layers
-            .iter()
-            .filter_map(|image| {
-                image.copper.as_ref().map(|copper| {
-                    let name = routing_layer_name(layout, image.layer.0);
-                    DrcCopperLayerImage {
-                        layer: image.layer,
-                        region: PcbRegion::new(
-                            copper.clone(),
-                            Some(LayerMetadata { name: name.clone() }),
-                        ),
-                        name,
-                    }
+                    layer: layer.0,
+                    blocker,
                 })
-            })
-            .collect::<Vec<_>>();
+            },
+        )
+        .map(|(layer, copper)| {
+            let name = routing_layer_name(layout, layer.0);
+            DrcCopperLayerImage {
+                layer,
+                region: PcbRegion::new(copper.clone(), Some(LayerMetadata { name: name.clone() })),
+                name,
+            }
+        })
+        .collect::<Vec<_>>();
         // Materialization emits unions only for populated layers. Supply an
         // exact empty cover for a genuinely bare surface. A failed union or a
         // missing image for a populated layer cannot establish emptiness.
@@ -600,32 +670,33 @@ impl HyperDrcHandoff {
                 }
             }
         }
-        let process_layers = materialized
-            .process_layers
+        let required_process_layers = materialized
+            .process_features
             .iter()
-            .filter_map(|image| match &image.image {
-                Some(profile) => {
-                    let name = process_role_name(image.role).to_owned();
-                    Some(DrcProcessLayer {
-                        role: image.role,
-                        region: PcbRegion::new(
-                            profile.clone(),
-                            Some(LayerMetadata { name: name.clone() }),
-                        ),
-                        name,
-                    })
-                }
-                None => {
-                    if let Some(blocker) = &image.blocker {
-                        omissions.push(DrcHandoffOmission::BlockedProcessLayer {
-                            role: image.role,
-                            blocker: blocker.clone(),
-                        });
-                    }
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
+            .map(|feature| feature.role)
+            .chain(materialized.process_layers.iter().map(|image| image.role))
+            .collect();
+        let process_layers = handoff_images(
+            materialized.layer_images_aggregated,
+            materialized.process_features.is_empty(),
+            || materialized.process_image_issues(),
+            materialized
+                .process_layers
+                .iter()
+                .map(|i| (i.role, i.image.as_ref(), i.blocker.as_deref())),
+            |role, blocker| {
+                omissions.push(DrcHandoffOmission::BlockedProcessLayer { role, blocker })
+            },
+        )
+        .map(|(role, profile)| {
+            let name = process_role_name(role).to_owned();
+            DrcProcessLayer {
+                role,
+                region: PcbRegion::new(profile.clone(), Some(LayerMetadata { name: name.clone() })),
+                name,
+            }
+        })
+        .collect();
         let authored_keepouts = layout
             .keepouts
             .iter()
@@ -761,6 +832,9 @@ impl HyperDrcHandoff {
             &mut dielectric_material_evidence,
         );
         Self {
+            predicate_policy: materialized.predicate_policy,
+            predicate_certainty: materialized.predicate_certainty,
+            required_process_layers,
             board: BoardModel {
                 source: layout.id.as_str().to_owned(),
                 copper,
@@ -974,8 +1048,12 @@ impl HyperDrcHandoff {
     /// This is primarily useful for profiling and fault isolation. Production
     /// release code should normally use [`Self::run_readiness`], which always
     /// selects the complete default registry. Unimplemented checks record a
-    /// skip reason. Paste and mask expansion checks report uncertain coverage
-    /// if a required surface image cannot be identified.
+    /// skip reason. Missing or inconsistent images block the checks that
+    /// require them. Legend overlap needs both roles on the same face.
+    /// Edge clearance needs an outline when there is artwork to check.
+    /// Findings on available faces survive an uncertain result elsewhere.
+    /// This covers materialized features only. Review process omissions
+    /// in the source report for intent that never reached materialization.
     pub fn run_readiness_selected(
         &self,
         policy: &DrcReadinessPolicy,
@@ -1196,6 +1274,9 @@ impl HyperDrcHandoff {
                         ));
                     }
                 }
+                if let Some(reason) = self.process_coverage_gap(check) {
+                    return Ok(CheckRunDisposition::Uncertain(reason));
+                }
                 Ok(CheckRunDisposition::Executed)
             })
             .expect("native readiness check adapter is infallible");
@@ -1218,6 +1299,8 @@ impl HyperDrcHandoff {
             }
         }
         HyperDrcReadinessReport {
+            predicate_policy: self.predicate_policy,
+            predicate_certainty: self.predicate_certainty,
             violations,
             coverage,
             test_coverage,
@@ -1227,6 +1310,72 @@ impl HyperDrcHandoff {
             impedance_target_policy: policy.impedance_target_policy,
             promoted_impedance_findings,
         }
+    }
+
+    /// Identify the first missing prerequisite in role order after evaluating
+    /// the available images. An absent role with no materialized features is
+    /// empty. A missing aggregate for a populated role is inconclusive.
+    fn process_coverage_gap(&self, check: Check) -> Option<String> {
+        use ProcessLayerRole::*;
+        for &role in &self.required_process_layers {
+            let required = match check {
+                Check::MinimumMaskOpening
+                | Check::SolderMaskOpeningSpacing
+                | Check::SolderMaskBoardEdgeClearance
+                | Check::SolderMaskExpansion => matches!(role, FrontSolderMask | BackSolderMask),
+                Check::PasteOverhang => matches!(role, FrontPaste | BackPaste),
+                Check::SilkscreenMinWidth | Check::SilkscreenBoardEdgeClearance => {
+                    matches!(role, FrontSilkscreen | BackSilkscreen)
+                }
+                Check::SilkscreenOverlap => match role {
+                    FrontSolderMask => self.required_process_layers.contains(&FrontSilkscreen),
+                    BackSolderMask => self.required_process_layers.contains(&BackSilkscreen),
+                    FrontSilkscreen => self.required_process_layers.contains(&FrontSolderMask),
+                    BackSilkscreen => self.required_process_layers.contains(&BackSolderMask),
+                    _ => false,
+                },
+                _ => return None,
+            };
+            if !required {
+                continue;
+            }
+            let name = process_role_name(role);
+            if let Some(reason) = self.omissions.iter().find_map(|issue| match issue {
+                DrcHandoffOmission::BlockedProcessLayer {
+                    role: blocked,
+                    blocker,
+                } if *blocked == role => Some(blocker),
+                _ => None,
+            }) {
+                return Some(format!("{name} unavailable ({reason})"));
+            }
+            if self
+                .process_layers
+                .iter()
+                .filter(|image| image.role == role)
+                .count()
+                != 1
+            {
+                return Some(format!("unique process image unavailable for {name}"));
+            }
+            if matches!(
+                check,
+                Check::SolderMaskBoardEdgeClearance | Check::SilkscreenBoardEdgeClearance
+            ) && self.board.board_outline.is_none()
+            {
+                return Some(format!("board outline unavailable for {name}"));
+            }
+            if matches!(check, Check::PasteOverhang | Check::SolderMaskExpansion)
+                && let Some(copper) = self.surface_copper(role)
+                && self.omissions.iter().any(|issue| match issue {
+                    DrcHandoffOmission::BlockedLayerUnion { layer, .. } => *layer == copper.layer.0,
+                    _ => false,
+                })
+            {
+                return Some(format!("surface copper lacks source evidence for {name}"));
+            }
+        }
+        None
     }
 
     /// Select available front and back solder-mask opening images in handoff order.
@@ -1278,9 +1427,12 @@ impl HyperDrcHandoff {
         if conductors.any(|other| other.name == side.name) {
             return None;
         }
-        self.copper_layers
+        let mut images = self
+            .copper_layers
             .iter()
-            .find(|image| image.name == side.name)
+            .filter(|image| image.name == side.name);
+        let image = images.next()?;
+        images.next().is_none().then_some(image)
     }
 
     /// Find the first mask opening image on the same face as the supplied process.
@@ -2268,6 +2420,9 @@ mod tests {
         assert_eq!(stackup.material_loss_tangent, Some(exact_ratio(18, 1_000)));
 
         let handoff = HyperDrcHandoff {
+            predicate_policy: hyperlimit::PredicatePolicy::STRICT,
+            predicate_certainty: csgrs::GeometryCertainty::Certified,
+            required_process_layers: BTreeSet::new(),
             board: BoardModel {
                 source: "impedance-board".into(),
                 copper: vec![CopperFeature {
@@ -2784,6 +2939,149 @@ mod tests {
         assert_eq!(repaired.net_classes[0].name, "rf");
     }
 
+    /// Selecting a permissive policy and consuming its terminal are distinct.
+    /// Neither an empty check plan nor a local pass may change that receipt.
+    #[test]
+    fn handoff_retains_materialization_receipts() {
+        let (_, layout, mut report) = handoff_fixture();
+        for (policy, certainty) in [
+            (
+                hyperlimit::PredicatePolicy::STRICT,
+                csgrs::GeometryCertainty::Certified,
+            ),
+            (
+                hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                csgrs::GeometryCertainty::Certified,
+            ),
+            (
+                hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                csgrs::GeometryCertainty::Approximate512Consumed,
+            ),
+        ] {
+            report.predicate_policy = policy;
+            report.predicate_certainty = certainty;
+            let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+            assert_eq!(
+                (handoff.predicate_policy, handoff.predicate_certainty),
+                (policy, certainty)
+            );
+            for checks in [vec![], vec![Check::MinimumMaskOpening]] {
+                let result = handoff.run_readiness_selected(&DrcReadinessPolicy::default(), checks);
+                assert!(result.is_release_clean());
+                assert_eq!(
+                    (result.predicate_policy, result.predicate_certainty),
+                    (policy, certainty)
+                );
+            }
+        }
+    }
+
+    /// Exercise missing images on both sides. A mask matters to legend overlap
+    /// only on the same face. Empty roles do not require synthetic artwork.
+    #[test]
+    fn handoff_missing_process_coverage_follows_role_and_face() {
+        use ProcessLayerRole::*;
+        let (_, layout, empty) = handoff_fixture();
+        let mask = [
+            Check::MinimumMaskOpening,
+            Check::SolderMaskOpeningSpacing,
+            Check::SolderMaskBoardEdgeClearance,
+            Check::SolderMaskExpansion,
+        ];
+        let legend = [
+            Check::SilkscreenBoardEdgeClearance,
+            Check::SilkscreenMinWidth,
+        ];
+        let both = [mask.as_slice(), &legend].concat();
+        let same_face = [both.as_slice(), &[Check::SilkscreenOverlap]].concat();
+        let checks = [
+            same_face.as_slice(),
+            &[Check::PasteOverhang, Check::AuthoredRoutedSlotReadiness],
+        ]
+        .concat();
+        let policy = DrcReadinessPolicy::default();
+        for (roles, blocked) in [
+            (vec![], &[][..]),
+            (vec![FrontSolderMask], mask.as_slice()),
+            (vec![BackSolderMask], &mask),
+            (vec![FrontPaste, BackPaste], &[Check::PasteOverhang]),
+            (vec![FrontSilkscreen], &legend),
+            (vec![BackSilkscreen, FrontSolderMask], both.as_slice()),
+            (vec![BackSilkscreen, BackSolderMask], same_face.as_slice()),
+            (vec![FrontSilkscreen, FrontSolderMask], &same_face),
+        ] {
+            let mut report = empty.clone();
+            for &role in &roles {
+                report
+                    .process_features
+                    .push(crate::MaterializedProcessFeature {
+                        source: process_role_name(role).into(),
+                        role,
+                        kind: crate::ProcessFeatureKind::Artwork,
+                        profile: curve::square(Real::one()).unwrap(),
+                    });
+            }
+            let result = HyperDrcHandoff::from_materialization(&layout, &report)
+                .run_readiness_selected(&policy, checks.iter().copied());
+            assert_eq!(result.coverage.checks.len(), checks.len());
+            for (check, record) in checks.iter().zip(&result.coverage.checks) {
+                assert_eq!(
+                    record.status,
+                    if blocked.contains(check) {
+                        hyperdrc::CheckExecutionStatus::Uncertain
+                    } else {
+                        hyperdrc::CheckExecutionStatus::Passed
+                    },
+                    "{roles:?} {record:?}"
+                );
+            }
+        }
+    }
+
+    /// Neither a missing outline nor a removed aggregate can certify a board-edge check.
+    #[test]
+    fn handoff_edge_clearance_requires_both_inputs() {
+        let (_, layout, mut report) = handoff_fixture();
+        for role in [
+            ProcessLayerRole::FrontSilkscreen,
+            ProcessLayerRole::BackSolderMask,
+        ] {
+            let profile = curve::square(Real::one()).unwrap();
+            report
+                .process_features
+                .push(crate::MaterializedProcessFeature {
+                    source: process_role_name(role).into(),
+                    role,
+                    kind: crate::ProcessFeatureKind::Artwork,
+                    profile: profile.clone(),
+                });
+            report.process_layers.push(crate::ProcessLayerImage {
+                role,
+                image: Some(profile),
+                source_feature_count: 1,
+                blocker: None,
+            });
+        }
+        let original = HyperDrcHandoff::from_materialization(&layout, &report);
+        for outline_missing in [false, true] {
+            let mut handoff = original.clone();
+            if outline_missing {
+                handoff.board.board_outline = None;
+            } else {
+                handoff.process_layers.clear();
+            }
+            let result = handoff.run_readiness_selected(
+                &DrcReadinessPolicy::default(),
+                [
+                    Check::SilkscreenBoardEdgeClearance,
+                    Check::SolderMaskBoardEdgeClearance,
+                ],
+            );
+            assert_eq!(result.coverage.blocking_count(), 2);
+            assert!(result.violations.is_empty());
+        }
+    }
+
     /// Front and back follow conductor order even when layer numbers run backwards.
     /// A failed front union must never borrow the successful back image.
     #[test]
@@ -2856,6 +3154,10 @@ mod tests {
         let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
         let result =
             handoff.run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang]);
+        // The synthetic paste has no source inventory. Keep the finding
+        // while refusing to certify complete coverage.
+        assert_eq!(result.coverage.blocking_count(), 1);
+        assert!(!result.is_release_clean());
         assert!(
             result
                 .violations

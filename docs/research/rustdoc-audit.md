@@ -41672,6 +41672,84 @@ Verified 54 files (213,015 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `28e1fc27d6b07c09ac6dabffd0f50e60a27b75fd4b0d73820ce308d9fe258b95`.
 
+## Hypercircuit process coverage and inherited certainty (15 December 2026)
+
+Reproduced the false clean opening check at `5eb487945` with a
+single front via opening. Rechecked the handoff, readiness runner
+and release consumers in `crates/hypercircuit/src/drc.rs`,
+`crates/hyperdrc/src/readiness.rs`, `crates/hypercircuit/src/workflow.rs`
+and `crates/hypercircuit/src/manufacturing_release.rs`. The adapter
+owns the distinction between absent intent and missing aggregates
+for a matching layout and materialization (P6, P8–9, P19, P30,
+P35–37).
+
+- Preserve populated roles across feature-only materialization. Reuse
+  the image inventory checks in `crates/hypercircuit/src/materialize.rs`.
+  Exclude blocked or conflicting unions. A standalone aggregate with
+  no source inventory can still yield a diagnostic finding. Its mismatch
+  blocks certification. Source counts alone cannot prove equal images.
+- Evaluate available faces before reporting an unavailable prerequisite.
+  A missing mask does not prevent checking the size of an opening on
+  the other face. A missing copper surface affects paste overhang and
+  mask expansion. Overlap needs both process roles on the same face.
+  An edge check with artwork needs the board outline.
+- Keep policy permission and consumed certainty separate on both public
+  carriers. A synthetic qualified input retains its receipt even through
+  an empty selection. This exercises receipt transport only. Review
+  source process omissions separately for intent that produced no feature.
+- Five red tests in the handoff and `crates/hypercircuit/tests/fabrication.rs`
+  now pass. Added a sixth for receipt transport and strengthened the
+  existing bare-surface paste case. See [migration notes](../MIGRATIONS.md)
+  for struct literals and changed results.
+
+Replayed the six feature-only boards in `crates/hypercircuit/tests/easyduino.rs`
+at both revisions. Counted features by role independently of the adapter.
+All boards have front and back openings and front paste. None has legend
+features. In each of the six `fast-drc` snapshots, starting from the
+previous bytes, changed only four mask dispositions and paste overhang
+from passed to uncertain and added their reasons. Verified the resulting
+bytes against regenerated output. All 862 findings and 228 omissions
+matched in order. The ordinary release snapshots and manifest are unchanged.
+
+### Checks and open findings
+
+Passed 121 selected tests with `drc`, 215 with all features and
+11 additional Easyduino tests, including the six snapshots with updates
+disabled. Excluded the full Nano pour. Passed one doctest per build,
+the curved fabrication example, workspace formatting, focused Clippy
+and private Rustdoc with warnings denied, field and scope fixtures,
+repository budget and archive tests. Full CI was waived. The separate
+release HyperDRC worker timing failure remains open.
+
+The private HTML and JSON checks covered 181/181 handoff items and
+188/188 in test builds, with docs on all 22 expanded handoff tests
+and 24 expanded fabrication tests per configuration. Added the module
+and 13 public paths to `scripts/test-hypercircuit-rustdoc.py`. Checked
+668 and 773 root re-exports. Four rendered pages were inspected and
+all nine negative controls detected removed documentation. The
+all-feature library inventory reports 10,174/10,422 authored items.
+All 248 remaining gaps are in `authoring.rs`.
+
+On the via fixture, feature-only dispatch stayed at 10,864 under
+both policies. Aggregated STRICT stayed at 200,216 events and
+APPROXIMATE_512 at 200,206. The full dispatch summaries matched.
+See [tradeoff measurements](feature-tradeoffs.md) for development
+costs and limits.
+
+A separate probe of `crates/hyperdrc/src/capability.rs` found that
+the native adapter accepted a blank profile ID or notice, wrong schema,
+zero mask dam and absent enforcement map despite validation failures.
+All five serialized and passed the spacing check. The profile validator
+itself accepted empty and blank enforcement entries and the unresolved
+zero `ln(e) + ln(pi) - ln(e*pi)` as a positive mask dam. The strict
+comparison requested real refinement. No digest encoding failure was
+reproduced. Profile admission and digest error handling remain open.
+
+Verified 41 files (172,578 bytes) on local evidence branch
+`rustdoc-drc-process-20261215` at `8da5be815d5f2284a077392e46aa37e2cfa8d489`.
+The digest in `docs/evidence-archive.tsv` is
+`54099cb54459ead2e5b8d6fa351defe4da936d549f9088a70b8c1cffaaa68092`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41680,9 +41758,9 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with authoring and the DRC handoff.
-Trace process coverage when aggregation is disabled or blocked,
-inherited materialization certainty and capability profile digest failures.
+Continue Hypercircuit with authoring and manufacturing profile admission.
+Trace invalid or undecidable capability limits, missing enforcement and
+digest failures through readiness, release reports and bundle creation.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
 Check structural admission of pad geometry and pad and keepout layers.
