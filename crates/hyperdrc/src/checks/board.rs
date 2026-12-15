@@ -2229,7 +2229,8 @@ pub(super) fn looks_high_voltage_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_rf_or_antenna_net(net: &str) -> bool {
+/// Recognize RF feeds and radio or antenna hints by ASCII substring.
+pub(super) fn looks_rf_or_antenna_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "RF", "ANT", "ANTENNA", "GNSS", "GPS", "WIFI", "BT_", "BLE", "LTE",
@@ -2288,7 +2289,8 @@ pub(super) fn looks_connector_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_connector_edge_rate_net(net: &str) -> bool {
+/// Include connector, fast signal and RF names in exposed-interface review.
+pub(super) fn looks_connector_edge_rate_net(net: &str) -> bool {
     looks_connector_net(net) || looks_high_speed_net(net) || looks_rf_or_antenna_net(net)
 }
 
@@ -2776,6 +2778,17 @@ fn copper_features_touch_scalar(
         return Ok(false);
     }
 
+    copper_contact(left, right, tolerance, requested_check)
+}
+
+/// Test scheduled copper for a filled intersection or a closed boundary
+/// gap. Keep either failure attributed to the left layer and calling rule.
+pub(super) fn copper_contact(
+    left: &CopperFeature,
+    right: &CopperFeature,
+    tolerance: &Scalar,
+    requested_check: &str,
+) -> Result<bool, Box<Violation>> {
     let overlap = intersection_for_check(
         &left.region,
         &right.region,

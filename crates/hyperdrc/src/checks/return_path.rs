@@ -8,326 +8,195 @@
 //! default readiness sweeps, but suspect for waiver-quality decisions until the
 //! stackup, adjacent reference layer, and source CAD constraints are reviewed.
 
-use super::difference_for_check;
-use super::distance::{minimum_metric, region_boundary_distance};
-use super::spatial::native_radius_upper;
-
-use super::spatial::CopperSpatialIndex;
-use crate::geometry::Rect;
-use crate::geometry::{multipolygon_to_shapes_scalar, polygons_to_profile};
+use super::board::{looks_high_speed_net, selected_copper_features};
+use super::copper_pairs::NearbyCopper;
+use super::distance::region_boundaries_within;
+use super::measurements::any_match;
+use super::{
+    combine_regions, difference_for_check, geometry_result_for_check, record_result, review_board,
+    review_finding,
+};
+use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegionExt, Scalar};
+use crate::{PcbGeometryUncertainty, PcbRegionExt, Scalar};
 
-/// Warn when a likely high-speed segment crosses separated ground-zone islands.
-///
-/// A trace crossing a reference-plane split forces return current to detour and
-/// increases loop area. IPC-2221B treats return-path control as part of high-
-/// speed routing practice. An indexed broad phase rejects distant candidates
-/// before exact geometry work.
+/// Review fast segments against same-layer ground zones. Empty layer selection
+/// includes all. Select zones with a boundary gap at most `search_distance`.
+/// Require two selected boundaries farther apart than that limit, subtract the
+/// native union of all selected zones, and mark uncovered components strictly
+/// above `min_area`. This proxy cannot establish disconnected ground islands.
+/// An incomplete zone selection, failed operation or missing report blocks
+/// the segment. Shared work denial invalidates the entire review.
 pub fn split_plane_crossing_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     search_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("split-plane-crossing-readiness", &[&board.source], || {
+    const CHECK: &str = "split-plane-crossing-readiness";
+    review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let ground_features = features
-            .iter()
-            .copied()
-            .filter(|feature| {
-                feature.kind == CopperKind::Zone
-                    && feature.net.as_deref().is_some_and(looks_ground_net)
-            })
-            .collect::<Vec<_>>();
-        let mut ground_zones = Vec::new();
-        for feature in &ground_features {
-            if let Some(bounds) = feature.region.try_to_multipolygon()?.bounding_rect() {
-                ground_zones.push(GroundZone { feature, bounds });
+        let zones = NearbyCopper::new(&features, search_distance, |f| {
+            f.kind == CopperKind::Zone && f.net.as_deref().is_some_and(looks_ground_net)
+        });
+        let mut segments = 0;
+        for feature in features {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-        }
-        let indexed_ground_features = ground_zones
-            .iter()
-            .map(|zone| zone.feature)
-            .collect::<Vec<_>>();
-        let broad_phase_distance = native_radius_upper(search_distance);
-        let ground_index = CopperSpatialIndex::new(&indexed_ground_features, broad_phase_distance);
-
-        let mut candidate_segments = 0usize;
-        let mut candidate_ground_zones = 0usize;
-        let mut exact_ground_zones = 0usize;
-        let mut violations = Vec::new();
-        for feature in &features {
             if feature.kind != CopperKind::Segment {
                 continue;
             }
-            let Some(net) = &feature.net else {
+            let Some(net) = feature
+                .net
+                .as_deref()
+                .filter(|net| looks_high_speed_net(net))
+            else {
                 continue;
             };
-            if !looks_high_speed_net(net) {
-                continue;
-            }
-            candidate_segments += 1;
-            let Some(segment_bounds) = feature.region.try_to_multipolygon()?.bounding_rect() else {
+            segments += 1;
+            let Some(Some((ground, count))) = geometry_result_for_check(
+                split_ground(&zones, feature, search_distance),
+                CHECK,
+                &[&feature.layer],
+                findings,
+            ) else {
                 continue;
             };
-
-            let candidates = ground_index.same_layer_near_feature(feature, broad_phase_distance);
-            candidate_ground_zones += candidates.len();
-            let nearby = candidates
-                .into_iter()
-                .filter_map(|ground_index| ground_zones.get(ground_index))
-                .filter(|zone| {
-                    expanded_rects_overlap(&segment_bounds, &zone.bounds, broad_phase_distance)
-                })
-                .filter(|zone| {
-                    exact_ground_zones += 1;
-                    crate::checks::boundaries_within_for_check(
-                        &feature.region,
-                        &zone.feature.region,
-                        search_distance,
-                        "split-plane-crossing-readiness",
-                        &[&feature.layer],
-                        &mut violations,
-                    ) == Some(true)
-                })
-                .collect::<Vec<_>>();
-            if nearby.len() < 2
-                || !has_separated_ground_islands(
-                    &nearby,
-                    search_distance,
-                    broad_phase_distance,
-                    &mut violations,
-                )
-            {
+            let layers = vec![feature.layer.clone(), "nearby KiCad ground zones".into()];
+            let Some(uncovered) = record_result(
+                findings,
+                difference_for_check(&feature.region, &ground, CHECK, layers.clone()),
+            ) else {
                 continue;
-            }
-
-            let mut ground_polygons = Vec::new();
-            for zone in &nearby {
-                ground_polygons.extend(zone.feature.region.try_to_multipolygon()?.0);
-            }
-            let ground = polygons_to_profile(
-                ground_polygons,
-                Some(LayerMetadata {
-                    name: "nearby KiCad ground zones".to_string(),
-                }),
-            );
-            let uncovered = match difference_for_check(
-                &feature.region,
-                &ground,
-                "split-plane-crossing-readiness",
-                vec![feature.layer.clone(), "nearby KiCad ground zones".into()],
-            ) {
-                Ok(uncovered) => uncovered,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
             };
-            let shapes =
-                multipolygon_to_shapes_scalar(&uncovered.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "split-plane-crossing-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone(), "nearby KiCad ground zones".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "likely high-speed net {net} crosses between {} separated same-layer ground-zone islands; review reference-plane continuity, stitching, or route placement",
-                nearby.len()
-            )),
-        ));
+            review_finding(board, CHECK, findings, || {
+                let shapes =
+                    multipolygon_to_shapes_scalar(&uncovered.try_to_multipolygon()?, min_area)?;
+                if shapes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    layers,
+                    None,
+                    shapes,
+                    vec![feature.try_location_f64()?],
+                    Some(format!(
+                        "likely high-speed net {net} has uncovered copper near {count} same-layer ground zones with a separated boundary pair; review reference-plane continuity, stitching, or route placement"
+                    )),
+                )))
+            });
         }
-
         log::trace!(
-            "split plane crossing readiness: source={} candidate_segments={} ground_zones={} ground_buckets={} candidate_ground_zones={} exact_ground_zones={} selected_layers={} search_distance={:.6} violations={}",
+            "{CHECK}: source={} segments={segments} search_distance={:#.6} violations={}",
             board.source,
-            candidate_segments,
-            ground_zones.len(),
-            ground_index.bucket_count(),
-            candidate_ground_zones,
-            exact_ground_zones,
-            selected_layers.len(),
-            search_distance,
-            violations.len()
+            search_distance.diagnostic_decimal(-256),
+            findings.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-/// Warn when likely high-speed copper has no nearby same-layer ground return.
-///
-/// This is a loop-area readiness proxy rather than a field solve: it looks for
-/// high-speed segment or pad copper whose nearest parsed same-layer ground
-/// copper exceeds the review distance. IPC-2221B frames high-speed return-path
-/// control as layout intent. This is a readiness proxy: AABB and grid culling
-/// reject distant ground candidates before exact polygon-distance review.
+/// All nearby zones contribute to coverage, so an unknown membership blocks
+/// subtraction. In contrast, any one certified separated pair is sufficient.
+fn split_ground(
+    zones: &NearbyCopper<'_>,
+    feature: &CopperFeature,
+    radius: &Scalar,
+) -> Result<Option<(crate::PcbRegion, usize)>, PcbGeometryUncertainty> {
+    let mut nearby = Vec::new();
+    for (_, zone) in zones.near(feature) {
+        if region_boundaries_within(&feature.region, &zone.region, radius)? {
+            nearby.push(&zone.region);
+        }
+    }
+    let pairs = nearby
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &left)| nearby[i + 1..].iter().map(move |&right| (left, right)));
+    if !any_match(pairs, |(left, right)| {
+        region_boundaries_within(left, right, radius).map(|close| !close)
+    })? {
+        return Ok(None);
+    }
+    let count = nearby.len();
+    Ok(Some((
+        combine_regions(nearby.into_iter().cloned().collect())?,
+        count,
+    )))
+}
+
+/// Warn on fast non-via, non-ground features without a same-layer return
+/// boundary at or within `maximum_return_distance`. Empty selection includes
+/// every layer. Ground includes shield and chassis hints. Boundary proximity
+/// ignores containment alone and makes no connectivity or impedance claim.
+/// A proved match settles the query. Otherwise failed comparisons or marker
+/// projections block that feature, subject to shared exhaustion.
 pub fn return_path_proximity_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     maximum_return_distance: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("return-path-proximity-readiness", &[&board.source], || {
+    const CHECK: &str = "return-path-proximity-readiness";
+    review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let ground_features = features
-            .iter()
-            .copied()
-            .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-            .collect::<Vec<_>>();
-        let broad_phase_distance = native_radius_upper(maximum_return_distance);
-        let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_distance);
-
-        let mut candidate_features = 0usize;
-        let mut exact_pairs = 0usize;
-        let mut violations = Vec::new();
-        for feature in &features {
+        let grounds = NearbyCopper::new(&features, maximum_return_distance, |f| {
+            f.net.as_deref().is_some_and(looks_ground_net)
+        });
+        let mut pairs = 0;
+        for feature in features {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
             if feature.kind == CopperKind::Via {
                 continue;
             }
-            let Some(net) = &feature.net else {
+            let Some(net) = feature
+                .net
+                .as_deref()
+                .filter(|net| !looks_ground_net(net) && looks_high_speed_net(net))
+            else {
                 continue;
             };
-            if looks_ground_net(net) || !looks_high_speed_net(net) {
-                continue;
-            }
-            candidate_features += 1;
-            let candidate_ground_indexes =
-                ground_index.same_layer_near_feature(feature, broad_phase_distance);
-            if candidate_ground_indexes.is_empty() {
-                violations.push(return_path_proximity_violation(
-                    feature,
-                    net,
-                    maximum_return_distance,
-                    None,
-                )?);
-                continue;
-            };
-
-            let nearest = crate::checks::geometry_result_for_check(
-                minimum_metric(candidate_ground_indexes.into_iter().map(|ground_index| {
-                    exact_pairs += 1;
-                    region_boundary_distance(&feature.region, &ground_features[ground_index].region)
-                        .map(|distance| distance.map(|distance| ((), distance)))
-                })),
-                "return-path-proximity-readiness",
-                &[&feature.layer],
-                &mut violations,
-            );
-            let Some(nearest) = nearest else { continue };
-            let nearest_distance = nearest.map(|(_, distance)| distance);
-            if let Some(distance) = &nearest_distance {
-                let Some(order) = crate::checks::metric_cmp_for_check(
-                    distance,
-                    maximum_return_distance,
-                    "return-path-proximity-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if !order.is_gt() {
-                    continue;
+            review_finding(board, CHECK, findings, || {
+                if any_match(grounds.near(feature), |(_, ground)| {
+                    pairs += 1;
+                    region_boundaries_within(
+                        &feature.region,
+                        &ground.region,
+                        maximum_return_distance,
+                    )
+                })? {
+                    return Ok(None);
                 }
-            }
-
-            violations.push(return_path_proximity_violation(
-                feature,
-                net,
-                maximum_return_distance,
-                nearest_distance,
-            )?);
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![feature.layer.clone()],
+                    None,
+                    Vec::new(),
+                    vec![feature.try_location_f64()?],
+                    Some(format!(
+                        "likely high-speed net {net} has {:?} copper without a same-layer ground boundary within review distance {:.6}",
+                        feature.kind, maximum_return_distance
+                    )),
+                )))
+            });
         }
-
         log::trace!(
-            "return path proximity readiness: source={} candidate_features={} ground_features={} ground_buckets={} exact_pairs={} selected_layers={} max_distance={:.6} violations={}",
+            "{CHECK}: source={} exact_pairs={pairs} max_distance={:#.6} violations={}",
             board.source,
-            candidate_features,
-            ground_features.len(),
-            ground_index.bucket_count(),
-            exact_pairs,
-            selected_layers.len(),
-            maximum_return_distance,
-            violations.len()
+            maximum_return_distance.diagnostic_decimal(-256),
+            findings.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-fn return_path_proximity_violation(
-    feature: &CopperFeature,
-    net: &str,
-    maximum_return_distance: &Scalar,
-    nearest_distance: Option<Scalar>,
-) -> Result<Violation, crate::PcbGeometryUncertainty> {
-    let distance_detail = nearest_distance
-        .map(|distance| format!("nearest parsed ground is {distance:.6} away"))
-        .unwrap_or_else(|| "no parsed same-layer ground candidate was found".to_string());
-
-    Ok(Violation::new(
-        "return-path-proximity-readiness",
-        Severity::Warning,
-        vec![feature.layer.clone()],
-        None,
-        Vec::new(),
-        vec![feature.try_location_f64()?],
-        Some(format!(
-            "likely high-speed net {net} has {:?} copper without nearby same-layer ground return; {distance_detail}, above review distance {maximum_return_distance:.6}",
-            feature.kind
-        )),
-    ))
-}
-
-#[derive(Clone, Copy)]
-struct GroundZone<'a> {
-    feature: &'a CopperFeature,
-    bounds: Rect<f64>,
-}
-
-fn has_separated_ground_islands(
-    zones: &[&GroundZone<'_>],
-    search_distance: &Scalar,
-    broad_phase_distance: f64,
-    violations: &mut Vec<Violation>,
-) -> bool {
-    for (index, left) in zones.iter().enumerate() {
-        for right in zones.iter().skip(index + 1) {
-            if !expanded_rects_overlap(&left.bounds, &right.bounds, broad_phase_distance) {
-                return true;
-            }
-            if crate::checks::boundaries_within_for_check(
-                &left.feature.region,
-                &right.feature.region,
-                search_distance,
-                "split-plane-crossing-readiness",
-                &[&left.feature.layer],
-                violations,
-            ) == Some(false)
-            {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
+/// Use GND prefixes and analog, digital, power, shield or chassis substrings.
 fn looks_ground_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     normalized == "GND"
@@ -341,30 +210,16 @@ fn looks_ground_net(net: &str) -> bool {
         || normalized.contains("CHASSIS")
 }
 
-fn looks_high_speed_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "USB", "D+", "D-", "DP", "DM", "CLK", "CLOCK", "TX", "RX", "SERDES", "PCIE", "PCI", "MIPI",
-        "LVDS", "HDMI", "ETH", "RGMII", "SGMII", "SATA", "CAN",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn expanded_rects_overlap(left: &Rect<f64>, right: &Rect<f64>, expansion: f64) -> bool {
-    left.min().x - expansion <= right.max().x
-        && left.max().x + expansion >= right.min().x
-        && left.min().y - expansion <= right.max().y
-        && left.max().y + expansion >= right.min().y
-}
-
+/// Check name selection, geometry and layer isolation on parsed-style boards.
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
     use super::*;
     use crate::geometry::{line_polygon, rect_polygon};
+    use crate::{LayerMetadata, geometry::polygons_to_profile};
 
+    /// Keep supplied feature order with no outline or drill data.
     fn board(copper: Vec<CopperFeature>) -> BoardModel {
         BoardModel {
             source: "unit".to_string(),
@@ -375,6 +230,7 @@ mod tests {
         }
     }
 
+    /// Place a front segment at its endpoint midpoint with the supplied width.
     fn segment(net: &str, start: [f64; 2], end: [f64; 2], width: f64) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -393,6 +249,7 @@ mod tests {
         }
     }
 
+    /// Center a rectangular front ground candidate on its authored anchor.
     fn zone(net: &str, center: [f64; 2], size: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -412,6 +269,7 @@ mod tests {
     }
 
     #[test]
+    /// Require uncovered report geometry across a gap under the fast trace.
     fn split_plane_crossing_reports_high_speed_segment_across_gap() {
         let board = board(vec![
             zone("GND", [-1.25, 0.0], [1.5, 1.0]),
@@ -432,6 +290,7 @@ mod tests {
     }
 
     #[test]
+    /// Reject a split claim over a single continuous zone.
     fn split_plane_crossing_allows_continuous_ground_zone() {
         let board = board(vec![
             zone("GND", [0.0, 0.0], [4.5, 1.0]),
@@ -449,6 +308,7 @@ mod tests {
     }
 
     #[test]
+    /// Ignore the same ground gap under a low-speed segment.
     fn split_plane_crossing_ignores_low_speed_segment() {
         let board = board(vec![
             zone("GND", [-1.25, 0.0], [1.5, 1.0]),
@@ -467,6 +327,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude the front trace when reviewing only the opposite layer.
     fn split_plane_crossing_respects_selected_layers() {
         let board = board(vec![
             zone("GND", [-1.25, 0.0], [1.5, 1.0]),
@@ -485,6 +346,7 @@ mod tests {
     }
 
     #[test]
+    /// Reject remote zones within the sparse fixture time bound.
     fn split_plane_crossing_culls_sparse_large_cases() {
         let mut copper = vec![segment("USB_DP", [-2.0, 0.0], [2.0, 0.0], 0.10)];
         for index in 0..2_000 {
@@ -515,6 +377,7 @@ mod tests {
     }
 
     #[test]
+    /// Warn on fast copper without local return evidence.
     fn return_path_proximity_reports_high_speed_segment_without_ground() {
         let board = board(vec![
             segment("USB_DP", [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -529,6 +392,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept ground inside the boundary review distance.
     fn return_path_proximity_allows_nearby_ground() {
         let board = board(vec![
             segment("USB_DP", [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -542,6 +406,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude vias, reference conductors and slow signals as sources.
     fn return_path_proximity_ignores_vias_ground_and_low_speed_nets() {
         let board = board(vec![
             segment("GPIO_LED", [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -567,6 +432,7 @@ mod tests {
     }
 
     #[test]
+    /// Skip a fast segment on an unselected layer.
     fn return_path_proximity_respects_selected_layers() {
         let board = board(vec![segment("USB_DP", [0.0, 0.0], [1.0, 0.0], 0.10)]);
 
@@ -580,6 +446,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep the missing-return warning within the sparse fixture time bound.
     fn return_path_proximity_culls_sparse_large_cases() {
         let mut copper = vec![segment("USB_DP", [0.0, 0.0], [1.0, 0.0], 0.10)];
         for index in 0..2_000 {

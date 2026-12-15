@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC copper spacing and return evidence (15 December 2026)
+
+Retain local failure reporting and native copper selection. The earlier
+checks could discard both neighbors of a failed pair, report an absent
+protector after a refused comparison or project a distant input zone
+before deciding whether the zone was needed. Seven spacing checks now
+reuse one expansion per eligible source. See the [audit](rustdoc-audit.md)
+for the failure cases and local archive reference.
+
+Against `b1fcdf3e7`, seven alternating release pairs used the same
+dependencies and compiler. The probe placed 900 remote GPIO pads on
+a five-unit grid and four neighbors around each of six sources. The
+signal group exercised both RF spacing rules, sensitive spacing and
+mixed partition. The safety group exercised voltage, protective earth
+and surge spacing. After adding 900 ground pads, the last group ran
+RF fence, sensitive return, ESD return and high-speed return proximity.
+All 24 findings matched byte for byte across the 11,187 bytes of JSON.
+These times include finding construction. Peak RSS includes setup,
+adding the ground field and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Four signal checks (ms) | 27.306 | 28.064 |
+| Three safety checks (ms) | 16.586 | 17.166 |
+| Four fence and return checks (ms) | 6.353 | 6.614 |
+| Probe peak RSS (KiB) | 25,912 | 26,440 |
+| Development probe (bytes) | 27,425,728 | 27,409,456 |
+| Release CLI (bytes) | 46,635,360 | 46,557,992 |
+| CLI linked text (bytes) | 35,991,353 | 35,908,365 |
+
+Another 21 pairs on CPU 17 gave medians of 25.676 to 26.040 ms for
+signal, 15.771 to 16.293 ms for safety and 6.027 to 6.052 ms for
+returns. Median peak RSS rose from 25,932 to 26,452 KiB. Both series
+shared the host with other work. The release CLI shrank by 77,368
+bytes. Recheck indexing costs, temporary candidate storage and peak
+memory on larger crowded boards at release. The probe does not
+measure split-plane subtraction or edge reviews.
+
 ### HyperDRC fixture access and dense pads (15 December 2026)
 
 Keep independent findings for separate layers, vias, drills, probe

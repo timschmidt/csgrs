@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- RF, signal, safety and return-path checks retain independent copper
+  findings after a local geometry failure. ESD reviews distinguish an
+  undecided distance from a missing protector. Split-plane review keeps
+  native ground geometry through subtraction. Recompute past reports to
+  include these corrections.
 - Fixture and dense-pad checks retain independent findings when an
   individual probe, drill, pad group or via cannot be certified. A
   zero-distance offset in a check now validates the source and shared

@@ -42996,6 +42996,94 @@ Verified 50 files (420,392 bytes) on local evidence branch
 The record digest is
 `6e49efff0c2942a96e5ecb135ab5081e179816d28993324b06957b757161cd61`.
 
+## HyperDRC copper spacing, guards and returns (15 December 2026)
+
+Reviewed all 14 public checks and their private implementations,
+fixtures and tests in these sources. The relevant properties were
+P4–P6, P8–P11, P13, P16, P19, P30 and P35–P37. Rechecked the shared
+gateways and the previous dense-pad and fixture cases.
+
+- `crates/hyperdrc/src/checks/rf.rs`
+- `crates/hyperdrc/src/checks/rf/fence.rs`
+- `crates/hyperdrc/src/checks/signal.rs`
+- `crates/hyperdrc/src/checks/safety.rs`
+- `crates/hyperdrc/src/checks/return_path.rs`
+- `crates/hyperdrc/src/checks/copper_pairs.rs`
+- `crates/hyperdrc/src/checks/copper_fixtures.rs`
+- `crates/hyperdrc/src/checks/mod.rs`
+- `crates/hyperdrc/src/checks/dense_pad/spacing.rs`
+- `crates/hyperdrc/src/checks/fixture_access_regressions.rs`
+- `crates/hyperdrc/src/checks/fixture_access_regressions/copper.rs`
+- `crates/hyperdrc/tests/copper_review.rs`
+
+Focused checks included role selection and contact in
+`crates/hyperdrc/src/checks/board.rs` and `crates/hyperdrc/src/checks/assembly.rs`,
+the native grids in `crates/hyperdrc/src/checks/spatial.rs`, thresholds
+in `crates/hyperdrc/src/checks/distance/native.rs` and
+`crates/hyperdrc/src/checks/measurements.rs`, and reporting through
+`crates/hyperdrc/src/geometry/violations.rs`, `crates/hyperdrc/src/app.rs`
+and `crates/hyperdrc/src/readiness.rs`. The broader review of these
+consumers continues.
+
+On `b1fcdf3e7` all 62 prior cases passed. Ten new cases failed.
+The old scan missed a nested direct intersection. It now descends
+through check modules, restricts set exceptions to reviewed calls
+and paths and keeps the root gateways separate. This lexical check
+cannot establish error propagation. A refused area comparison inside
+the dense-pad callback now has an independent test with two surviving
+via warnings. Seven rules share the checked overlap report, retain
+the closed boundary fallback and expand once per eligible source.
+RF and high-voltage checks retain pair ordering. Antenna review remains
+directional and requires proof before disabling a nonpositive limit.
+
+An unresolved ESD radius comparison had produced a missing-protection
+warning. A ground or protection witness can settle the placement
+review even after an undecided candidate. The predicate uses the
+authored anchors, excludes self and retains an unresolved result if
+no witness succeeds. Shared denial invalidates even an empty review.
+The CLI regression places the second RF feed at `1e400`. The earlier
+report contained one projection error. Both finite warnings now
+survive in order with the identical error and uncertain receipt.
+
+Split-plane review tried to project a distant input zone and could
+omit undecided ground coverage. Selection and subtraction
+now retain native regions. The regression exercises an uncovered
+half-unit area, a remote native circle and an incomplete zone set
+on one of two layers. Separation of two boundaries cannot certify
+disconnected islands. Proximity review no longer labels a distance
+from a pruned set as a global minimum. Public paths and shared runner
+version 22 are unchanged. Recompute previous reports after updating.
+
+A paired comparison caught an intermediate change to fixed decimal
+thresholds. The regression includes a positive sub-micro radius.
+The [final measurements](feature-tradeoffs.md) matched 24 ordinary
+findings byte for byte across 28 pairs. Both series measured higher
+median times and peak RSS on the shared host. The release CLI shrank
+by 77,368 bytes.
+
+The suite adds 17 unit tests and one CLI regression. The first release
+run lost the library artifact during a concurrent rebuild and two
+doctests failed to compile. The final all-feature release run passed
+1,900 tests including mandatory complex fixtures and doctests.
+Also passed 841 selected debug tests, five integration cases, three
+warning-denied doctests, public and private Rustdoc, all-target Clippy,
+workspace formatting and seven downstream Hypercircuit tests. The
+owner waived full workspace validation.
+
+The first private inventory caught the undocumented fence re-export.
+Including hidden items and excluding derived trait members, the final
+library inventory was 2,853/4,196 and unit inventory 3,136/4,669.
+All selected items had documentation. Verified 97 expanded unit
+tests, the CLI regression and two README tests. Checked 14 public and
+eight private rendered passages and 213 single-comment removal controls.
+These counts describe this review and do not establish repository
+coverage.
+
+Verified 46 files (407,451 bytes) on local evidence branch
+`rustdoc-hyperdrc-copper-20261215` at `eb3c48f8ef21b1b9c88d7e0ce91ffb2607c695bd`.
+The record digest is
+`40e09fb3e3e000d97693afc553ad5eacbe6c03cb6f61d00cb44fb84a913bf7d6`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43010,10 +43098,9 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Extend the top-level Boolean gateway guard to nested check modules.
-Account for the dense-pad intersection inside the checked finding
-callback and test failure reporting across that boundary.
-Check independent pair failures in RF, signal, voltage and return-path reviews.
+Check same-net connectivity, stencil and power-stage consumers for
+required and optional distance evidence. Review the remaining board
+and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board

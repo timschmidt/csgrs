@@ -2,13 +2,13 @@
 
 use super::cluster::{dense_cluster_context, select_below};
 use super::dense_pad_inputs;
+use crate::Scalar;
 use crate::checks::distance::region_boundary_distance;
+use crate::checks::intersection_shapes;
 use crate::checks::spatial::{NativePointSpatialIndex, NativeRegionSpatialIndex};
 use crate::checks::{geometry_result_for_check, measurements, review_board, review_finding};
-use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::BoardModel;
 use crate::report::{Severity, Violation};
-use crate::{PcbRegionExt, Scalar};
 
 /// Review native via/pad copper clearance in dense authored-center clusters.
 /// A positive pitch limit must admit a pair among at least sixteen pads
@@ -126,9 +126,7 @@ pub(super) fn dense_pad_via_spacing_readiness_with_stats(
                     };
                     let pad = pads[nearest.item];
                     let keepout = via.region.offset(min_via_clearance.clone())?;
-                    let overlap = keepout.try_intersection(&pad.region)?;
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
+                    let shapes = intersection_shapes(&keepout, &pad.region, min_area)?;
                     Ok(Some(Violation::new(
                         CHECK,
                         Severity::Warning,

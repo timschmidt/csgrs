@@ -8,785 +8,294 @@
 //! isolated domains, chassis strategies, and untranslated safety rules. Verify
 //! against creepage/clearance standards and the system grounding design.
 
-use super::spatial::native_radius_upper;
-use crate::PcbRegionExt;
-use crate::Scalar;
-
-use crate::checks::offset_for_check;
-use crate::checks::spatial::CopperSpatialIndex;
-use crate::geometry::multipolygon_to_shapes_scalar;
-use crate::kicad::{BoardModel, CopperFeature};
-use crate::report::{Severity, Violation};
-
+use super::board::{
+    looks_chassis_net, looks_connector_edge_rate_net, looks_ground_net, looks_high_voltage_net,
+    selected_copper_features,
+};
+use super::copper_pairs::PairRule;
+use super::distance::region_boundary_distance;
+use super::measurements::{any_match, points_within_radius};
 use super::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect_margin};
-use super::{difference_for_check, intersection_for_check};
+use super::spatial::{NativePointSpatialIndex, native_radius_upper};
+use super::{difference_for_check, offset_for_check, record_result, review_board, review_finding};
+use crate::geometry::multipolygon_to_shapes_scalar;
+use crate::kicad::BoardModel;
+use crate::report::{Severity, Violation};
+use crate::{PcbRegionExt, Scalar};
 
-/// Warn when likely high-voltage copper enters the board-edge review band.
-///
-/// This is a heuristic readiness check over parsed KiCad copper. It uses
-/// net-name intent and the parsed board outline to make edge creepage and
-/// clearance review visible before release documentation is assembled. On the
-/// common rectangular-board path, it first applies the shared strict edge-band
-/// bounds predicate, then keeps exact CSG as the reporting decision.
+/// Report high-voltage copper outside the outline inset by `edge_clearance`.
+/// Empty selection includes every layer. Missing outline skips review. For
+/// rectangular outlines a certified interior box skips subtraction. Otherwise
+/// report only components strictly above `min_area`, with a finite marker.
+/// Failed inset or shared denial blocks the review. A failed subtraction or
+/// report affects its own feature. This measures planar intrusion, not creepage.
 pub fn high_voltage_edge_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     edge_clearance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("high-voltage-edge-readiness", &[&board.source], || {
+    const CHECK: &str = "high-voltage-edge-readiness";
+    review_board(board, CHECK, |findings| {
         let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
+            return Ok(());
         };
-        let outline_rect = axis_aligned_outline_rect(outline);
-        let broad_phase_clearance = native_radius_upper(edge_clearance);
-        let allowed = match offset_for_check(
-            outline,
-            -edge_clearance.clone(),
-            "high-voltage-edge-readiness",
-            vec!["KiCad Edge.Cuts".into()],
-        ) {
-            Ok(allowed) => allowed,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
+        let rect = axis_aligned_outline_rect(outline);
+        let margin = native_radius_upper(edge_clearance);
+        let Some(allowed) = record_result(
+            findings,
+            offset_for_check(
+                outline,
+                -edge_clearance.clone(),
+                CHECK,
+                vec!["KiCad Edge.Cuts".into()],
+            ),
+        ) else {
+            return Ok(());
         };
-        let mut violations = Vec::new();
-        let mut skipped_rect_inside = 0_usize;
-        let mut exact_difference_count = 0_usize;
-
+        let mut differences = 0;
         for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            let Some(net) = feature
+                .net
+                .as_deref()
+                .filter(|net| looks_high_voltage_net(net))
+            else {
                 continue;
             };
-            if !looks_high_voltage_net(net) {
+            if rect
+                .as_ref()
+                .is_some_and(|rect| feature_bounds_inside_rect_margin(feature, rect, margin))
+            {
                 continue;
             }
-            if outline_rect.as_ref().is_some_and(|rect| {
-                feature_bounds_inside_rect_margin(feature, rect, broad_phase_clearance)
-            }) {
-                skipped_rect_inside += 1;
+            differences += 1;
+            let layers = vec![feature.layer.clone(), "KiCad Edge.Cuts".into()];
+            let Some(intrusion) = record_result(
+                findings,
+                difference_for_check(&feature.region, &allowed, CHECK, layers.clone()),
+            ) else {
                 continue;
-            }
-
-            exact_difference_count += 1;
-            let intrusion = match difference_for_check(
-                &feature.region,
-                &allowed,
-                "high-voltage-edge-readiness",
-                vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-            ) {
-                Ok(intrusion) => intrusion,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
             };
-            let shapes =
-                multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "high-voltage-edge-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone(), "KiCad Edge.Cuts".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "likely high-voltage net {net} is within {edge_clearance:.6} of the board edge; review edge creepage, clearance, and routed-slot barrier intent"
-            )),
-        ));
+            review_finding(board, CHECK, findings, || {
+                let shapes =
+                    multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
+                if shapes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    layers,
+                    None,
+                    shapes,
+                    vec![feature.try_location_f64()?],
+                    Some(format!(
+                        "likely high-voltage net {net} is within {:.6} of the board edge; review edge creepage, clearance, and routed-slot barrier intent",
+                        edge_clearance
+                    )),
+                )))
+            });
         }
-
         log::trace!(
-            "high-voltage edge readiness: source={} selected_layers={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} edge_clearance={edge_clearance:.6} violations={}",
+            "{CHECK}: source={} differences={differences} edge_clearance={:#.6} violations={}",
             board.source,
-            selected_layers.len(),
-            outline_rect.is_some(),
-            skipped_rect_inside,
-            exact_difference_count,
-            violations.len()
+            edge_clearance.diagnostic_decimal(-256),
+            findings.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-/// Warn when likely high-voltage copper is close to unrelated copper.
-///
-/// The check expands likely high-voltage features by `clearance` and compares
-/// them to different-net copper on the same selected layer. Boundary-distance
-/// fallback keeps thin features visible even when polygon intersections produce
-/// no reportable area.
+/// High-voltage copper against other nets, once per high-voltage pair.
+/// Empty selection includes every layer. Name hints select same-layer pairs
+/// with unequal net labels. Expand the source by `clearance` and report overlap
+/// components strictly above `min_area`. If none survive, a boundary gap at
+/// most `clearance` requires two finite markers. Failed geometry blocks only
+/// dependent findings unless the shared budget is exhausted.
 pub fn voltage_clearance_readiness(
     board: &BoardModel,
     clearance: &Scalar,
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("voltage-clearance-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let broad_phase_clearance = native_radius_upper(clearance);
-        let feature_index = CopperSpatialIndex::new(&features, broad_phase_clearance);
-        let high_voltage_indices = features
-            .iter()
-            .enumerate()
-            .filter_map(|(index, feature)| {
-                feature
-                    .net
-                    .as_deref()
-                    .is_some_and(looks_high_voltage_net)
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "voltage-clearance readiness: source={} features={} high_voltage_features={} buckets={} clearance={clearance:.6}",
-            board.source,
-            features.len(),
-            high_voltage_indices.len(),
-            feature_index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-        let mut exact_pair_count = 0_usize;
-
-        for &left_index in &high_voltage_indices {
-            let left = features[left_index];
-            for right_index in feature_index.same_layer_near_feature(left, broad_phase_clearance) {
-                candidate_count += 1;
-                let right = features[right_index];
-                if left_index == right_index {
-                    continue;
-                }
-                if left.net.is_none() || left.net == right.net {
-                    continue;
-                }
-                let left_high_voltage = left.net.as_deref().is_some_and(looks_high_voltage_net);
-                let right_high_voltage = right.net.as_deref().is_some_and(looks_high_voltage_net);
-                if !left_high_voltage && !right_high_voltage {
-                    continue;
-                }
-                if right_high_voltage && right_index < left_index {
-                    continue;
-                }
-                if !regiones_within_clearance(&left.region, &right.region, broad_phase_clearance) {
-                    continue;
-                }
-                exact_pair_count += 1;
-
-                let expanded = match offset_for_check(
-                    &left.region,
-                    clearance.clone(),
-                    "voltage-clearance-readiness",
-                    vec![left.layer.clone()],
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let overlap = match intersection_for_check(
-                    &expanded,
-                    &right.region,
-                    "voltage-clearance-readiness",
-                    vec![left.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let locations = if shapes.is_empty()
-                    && crate::checks::boundaries_within_for_check(
-                        &left.region,
-                        &right.region,
-                        clearance,
-                        "voltage-clearance-readiness",
-                        &[&left.layer],
-                        &mut violations,
-                    ) == Some(true)
-                {
-                    vec![left.try_location_f64()?, right.try_location_f64()?]
-                } else {
-                    Vec::new()
-                };
-                if shapes.is_empty() && locations.is_empty() {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "voltage-clearance-readiness",
-                Severity::Warning,
-                vec![left.layer.clone()],
-                None,
-                shapes,
-                locations,
-                Some(format!(
-                    "likely high-voltage net {:?} is within {clearance:.6} of net {:?}; review voltage-class creepage and clearance",
-                    if left_high_voltage { &left.net } else { &right.net },
-                    if left_high_voltage { &right.net } else { &left.net }
-                )),
-            ));
-            }
-        }
-
-        log::trace!(
-            "voltage-clearance readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_count);
-
-        Ok(violations)
-    })
+    PairRule::Voltage.review(board, selected_layers, clearance, min_area)
 }
 
-/// Warn when likely high-voltage copper is close to protective earth/chassis.
-///
-/// General voltage spacing already reports high-voltage proximity to unrelated
-/// copper. This companion gives PE/chassis boundaries their own review item so
-/// safety intent does not get lost among ordinary spacing findings. IPC-2221B
-/// frames electrical clearance as a board-design constraint. Cheap bounding-
-/// box rejection precedes exact offset/intersection or boundary distance.
+/// High-voltage copper against protective earth, shield or chassis nets.
+/// Empty selection includes every layer. Name hints select same-layer pairs
+/// with unequal net labels. Expand the source by `clearance` and report overlap
+/// components strictly above `min_area`. If none survive, a boundary gap at
+/// most `clearance` requires two finite markers. Failed geometry blocks only
+/// dependent findings unless the shared budget is exhausted.
 pub fn protective_earth_spacing_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     clearance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "protective-earth-spacing-readiness",
-        &[&board.source],
-        || {
-            let features = selected_copper_features(board, selected_layers);
-            let high_voltage = features
-                .iter()
-                .copied()
-                .filter(|feature| feature.net.as_deref().is_some_and(looks_high_voltage_net))
-                .collect::<Vec<_>>();
-            let protective = features
-                .iter()
-                .copied()
-                .filter(|feature| {
-                    feature
-                        .net
-                        .as_deref()
-                        .is_some_and(looks_protective_earth_net)
-                })
-                .collect::<Vec<_>>();
-            let broad_phase_clearance = native_radius_upper(clearance);
-            let protective_index = CopperSpatialIndex::new(&protective, broad_phase_clearance);
-            log::trace!(
-                "protective-earth spacing readiness: source={} high_voltage={} protective={} buckets={} clearance={clearance:.6}",
-                board.source,
-                high_voltage.len(),
-                protective.len(),
-                protective_index.bucket_count()
-            );
-
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-            for hv in high_voltage {
-                for pe_index in protective_index.same_layer_near_feature(hv, broad_phase_clearance)
-                {
-                    candidate_count += 1;
-                    let pe = protective[pe_index];
-                    if hv.net == pe.net {
-                        continue;
-                    }
-                    if !regiones_within_clearance(&hv.region, &pe.region, broad_phase_clearance) {
-                        continue;
-                    }
-                    exact_pair_count += 1;
-
-                    let expanded = match offset_for_check(
-                        &hv.region,
-                        clearance.clone(),
-                        "protective-earth-spacing-readiness",
-                        vec![hv.layer.clone()],
-                    ) {
-                        Ok(expanded) => expanded,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let overlap = match intersection_for_check(
-                        &expanded,
-                        &pe.region,
-                        "protective-earth-spacing-readiness",
-                        vec![hv.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && crate::checks::boundaries_within_for_check(
-                            &hv.region,
-                            &pe.region,
-                            clearance,
-                            "protective-earth-spacing-readiness",
-                            &[&hv.layer],
-                            &mut violations,
-                        ) == Some(true);
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "protective-earth-spacing-readiness",
-                Severity::Warning,
-                vec![hv.layer.clone()],
-                None,
-                shapes,
-                if fallback_hit {
-                    vec![
-                        hv.try_location_f64()?,
-                        pe.try_location_f64()?,
-                    ]
-                } else {
-                    Vec::new()
-                },
-                Some(format!(
-                    "likely high-voltage net {:?} is within {clearance:.6} of protective/chassis net {:?}; review protective-earth clearance, creepage, slots, coating, and safety documentation",
-                    hv.net, pe.net
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "protective-earth spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
+    PairRule::Earth.review(board, selected_layers, clearance, min_area)
 }
 
-/// Warn when ordinary copper crowds likely surge/fuse/MOV protection copper.
-///
-/// Surge protection devices deliberately connect to hazardous or chassis domains,
-/// so this check does not flag high-voltage, ground, PE/chassis, same-net, or
-/// other surge-protection copper. It reports unrelated ordinary copper inside
-/// the local keepout band around likely MOV, GDT, spark-gap, TVS, or fuse nets.
-/// IEC 61000-4-5 defines the surge-immunity context behind this review.
+/// Surge and fuse copper against unrelated nets outside the protection group.
+/// The protection group includes high voltage, ground, earth and surge names.
+/// Empty selection includes every layer. Name hints select same-layer pairs
+/// with unequal net labels. Expand the source by `keepout` and report overlap
+/// components strictly above `min_area`. If none survive, a boundary gap at
+/// most `keepout` requires two finite markers. Failed geometry blocks only
+/// dependent findings unless the shared budget is exhausted.
 pub fn surge_protection_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "surge-protection-keepout-readiness",
-        &[&board.source],
-        || {
-            let features = selected_copper_features(board, selected_layers);
-            let surge = features
-                .iter()
-                .copied()
-                .filter(|feature| {
-                    feature
-                        .net
-                        .as_deref()
-                        .is_some_and(looks_surge_protection_net)
-                })
-                .collect::<Vec<_>>();
-            let broad_phase_keepout = native_radius_upper(keepout);
-            let feature_index = CopperSpatialIndex::new(&features, broad_phase_keepout);
-            log::trace!(
-                "surge protection keepout readiness: source={} features={} surge_features={} buckets={} keepout={keepout:.6}",
-                board.source,
-                features.len(),
-                surge.len(),
-                feature_index.bucket_count()
-            );
-
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-            for source in surge {
-                for neighbor_index in
-                    feature_index.same_layer_near_feature(source, broad_phase_keepout)
-                {
-                    candidate_count += 1;
-                    let neighbor = features[neighbor_index];
-                    if std::ptr::eq(source, neighbor) {
-                        continue;
-                    }
-                    if source.net == neighbor.net
-                        || neighbor
-                            .net
-                            .as_deref()
-                            .is_some_and(allowed_surge_neighbor_net)
-                    {
-                        continue;
-                    }
-                    if !regiones_within_clearance(
-                        &source.region,
-                        &neighbor.region,
-                        broad_phase_keepout,
-                    ) {
-                        continue;
-                    }
-                    exact_pair_count += 1;
-
-                    let expanded = match offset_for_check(
-                        &source.region,
-                        keepout.clone(),
-                        "surge-protection-keepout-readiness",
-                        vec![source.layer.clone()],
-                    ) {
-                        Ok(expanded) => expanded,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let overlap = match intersection_for_check(
-                        &expanded,
-                        &neighbor.region,
-                        "surge-protection-keepout-readiness",
-                        vec![source.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && crate::checks::boundaries_within_for_check(
-                            &source.region,
-                            &neighbor.region,
-                            keepout,
-                            "surge-protection-keepout-readiness",
-                            &[&source.layer],
-                            &mut violations,
-                        ) == Some(true);
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "surge-protection-keepout-readiness",
-                Severity::Warning,
-                vec![source.layer.clone()],
-                None,
-                shapes,
-                if fallback_hit {
-                    vec![
-                        source.try_location_f64()?,
-                        neighbor.try_location_f64()?,
-                    ]
-                } else {
-                    Vec::new()
-                },
-                Some(format!(
-                    "likely surge/fuse protection net {:?} has unrelated copper from net {:?} inside keepout {keepout:.6}; review MOV, GDT, spark-gap, fuse, and surge-current isolation geometry",
-                    source.net, neighbor.net
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "surge protection keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
+    PairRule::Surge.review(board, selected_layers, keepout, min_area)
 }
 
-fn regiones_within_clearance(
-    left: &crate::PcbRegion,
-    right: &crate::PcbRegion,
-    clearance: f64,
-) -> bool {
-    let Some(left_bounds) = left.conservative_bounds() else {
-        return true;
-    };
-    let Some(right_bounds) = right.conservative_bounds() else {
-        return true;
-    };
-
-    // Cheap AABB broad phase before exact offset/intersection work.
-    left_bounds.min().x - clearance <= right_bounds.max().x
-        && left_bounds.max().x + clearance >= right_bounds.min().x
-        && left_bounds.min().y - clearance <= right_bounds.max().y
-        && left_bounds.max().y + clearance >= right_bounds.min().y
-}
-
-fn exact_point_distance_scalar(left: &[Scalar; 2], right: &[Scalar; 2]) -> Option<Scalar> {
-    let dx = &left[0] - &right[0];
-    let dy = &left[1] - &right[1];
-    (&dx * &dx + &dy * &dy).sqrt().ok()
-}
-
-/// Warn when exposed connector-like nets lack nearby ESD protection copper.
-///
-/// Nets that look like connector, RF, or high-speed interfaces and sit near the
-/// board edge should usually have nearby ESD, chassis, shield, or ground copper.
-/// This check reports those entry points for system-level ESD review.
+/// Select connector, fast signal and RF names without a clamp hint whose
+/// copper boundary lies within `edge_distance` of the outline boundary.
+/// Missing outline or empty boundaries supply no edge candidates. Empty layer
+/// selection includes all. A different ESD, chassis or ground feature on the
+/// same layer qualifies by authored center within the closed search radius.
+/// A refused comparison blocks a claim of absence unless another center
+/// qualifies. Failed markers remain local unless shared work is denied.
 pub fn esd_protection_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     edge_distance: &Scalar,
     protection_search_radius: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("esd-protection-readiness", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
-        };
-
-        let features = selected_copper_features(board, selected_layers);
-        let protection_features = features
-            .iter()
-            .copied()
-            .filter(|feature| {
-                feature.net.as_deref().is_some_and(|net| {
-                    looks_esd_protection_net(net) || looks_chassis_net(net) || looks_ground_net(net)
-                })
-            })
-            .collect::<Vec<_>>();
-        let broad_phase_radius = native_radius_upper(protection_search_radius);
-        let protection_index = CopperSpatialIndex::new(&protection_features, broad_phase_radius);
-        log::trace!(
-            "ESD protection readiness: source={} features={} protection_features={} buckets={} edge_distance={edge_distance:#.6} protection_radius={protection_search_radius:#.6}",
-            board.source,
-            features.len(),
-            protection_features.len(),
-            protection_index.bucket_count(),
-            edge_distance = edge_distance.diagnostic_decimal(-256),
-            protection_search_radius = protection_search_radius.diagnostic_decimal(-256),
-        );
-        let mut violations = Vec::new();
-        let mut edge_candidate_count = 0_usize;
-        let mut protection_candidate_count = 0_usize;
-        let mut exact_protection_checks = 0_usize;
-
-        for feature in features {
-            let Some(net) = feature.net.as_deref() else {
-                continue;
-            };
-            if !looks_connector_edge_rate_net(net) || looks_esd_protection_net(net) {
-                continue;
-            }
-
-            let Some(edge_gap) = crate::checks::boundary_distance_for_check(
-                &feature.region,
-                outline,
-                "esd-protection-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::checks::metric_cmp_for_check(
-                &edge_gap,
-                edge_distance,
-                "esd-protection-readiness",
-                &[&feature.layer],
-                &mut violations,
-            )
-            .is_none_or(|order| order.is_gt())
-            {
-                continue;
-            }
-            edge_candidate_count += 1;
-
-            let protection_candidates =
-                protection_index.same_layer_near_feature(feature, broad_phase_radius);
-            protection_candidate_count += protection_candidates.len();
-            let has_protection = protection_candidates.into_iter().any(|protection_index| {
-                exact_protection_checks += 1;
-                let protection = protection_features[protection_index];
-                !std::ptr::eq(protection, feature)
-                    && exact_point_distance_scalar(&feature.location, &protection.location)
-                        .is_some_and(|distance| {
-                            crate::scalar::le(&distance, protection_search_radius)
-                        })
-            });
-            if has_protection {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "esd-protection-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely edge connector net {net:?} is {edge_gap:#.6} from board edge without parsed ESD/chassis/ground protection copper within {protection_search_radius:#.6}",
-                    edge_gap = edge_gap.diagnostic_decimal(-256),
-                    protection_search_radius = protection_search_radius.diagnostic_decimal(-256),
-                )),
-            ));
-        }
-
-        log::trace!(
-            "ESD protection readiness: source={} edge_candidates={} protection_candidates={} exact_protection_checks={} violations={}",
-            board.source,
-            edge_candidate_count,
-            protection_candidate_count,
-            exact_protection_checks,
-            violations.len()
-        );
-        debug_assert!(exact_protection_checks <= protection_candidate_count);
-
-        Ok(violations)
-    })
+    esd_review(
+        board,
+        selected_layers,
+        Some(edge_distance),
+        protection_search_radius,
+    )
 }
 
-/// Warn when parsed TVS/ESD clamp copper lacks a nearby low-impedance return.
-///
-/// System-level ESD pulses are fast enough that parasitic inductance in the
-/// clamp path can dominate protection behavior. This check reports likely
-/// ESD/TVS/protection nets that do not have nearby same-layer ground or chassis
-/// copper. ESD surge `di/dt` across PCB parasitic inductance can add substantial
-/// voltage at the protected device; IEC 61000-4-2 defines the standardized ESD
-/// waveform that makes clamp-path inductance relevant.
+/// Review clamp-like names for a distinct same-layer ground or chassis anchor
+/// within the closed radius. Empty selection includes every layer. This
+/// placement proxy does not establish a connected, low-inductance path.
+/// Unresolved candidates require a proved alternative or a blocking finding.
+/// A failed marker affects one source unless shared work is denied.
 pub fn esd_return_path_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     return_search_radius: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("esd-return-path-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let return_features = features
+    esd_review(board, selected_layers, None, return_search_radius)
+}
+
+/// With an edge threshold, review exposed inputs for protection. Otherwise
+/// review the protectors themselves for returns. Index the tested anchors
+/// independently of the copper outlines and exclude the source by identity.
+fn esd_review(
+    board: &BoardModel,
+    layers: &[String],
+    edge: Option<&Scalar>,
+    radius: &Scalar,
+) -> Vec<Violation> {
+    let check = if edge.is_some() {
+        "esd-protection-readiness"
+    } else {
+        "esd-return-path-readiness"
+    };
+    review_board(board, check, |findings| {
+        if edge.is_some() && board.board_outline.is_none() {
+            return Ok(());
+        }
+        let features = selected_copper_features(board, layers);
+        let targets = features
             .iter()
             .copied()
-            .filter(|feature| {
-                feature
-                    .net
-                    .as_deref()
-                    .is_some_and(|net| looks_ground_net(net) || looks_chassis_net(net))
+            .filter(|f| {
+                f.net.as_deref().is_some_and(|net| {
+                    looks_chassis_net(net)
+                        || looks_ground_net(net)
+                        || (edge.is_some() && looks_esd_protection_net(net))
+                })
             })
             .collect::<Vec<_>>();
-        let broad_phase_radius = native_radius_upper(return_search_radius);
-        let return_index = CopperSpatialIndex::new(&return_features, broad_phase_radius);
-        log::trace!(
-            "ESD return-path readiness: source={} features={} return_features={} buckets={} radius={return_search_radius:#.6}",
-            board.source,
-            features.len(),
-            return_features.len(),
-            return_index.bucket_count(),
-            return_search_radius = return_search_radius.diagnostic_decimal(-256),
-        );
-        let mut violations = Vec::new();
-        let mut esd_count = 0_usize;
-        let mut return_candidate_count = 0_usize;
-        let mut exact_return_checks = 0_usize;
-
+        let index = NativePointSpatialIndex::new(targets.iter().map(|f| &f.location), radius);
+        let mut comparisons = 0;
+        let mut candidates = 0;
         for feature in features {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
             let Some(net) = feature.net.as_deref() else {
                 continue;
             };
-            if !looks_esd_protection_net(net) {
+            let clamp = looks_esd_protection_net(net);
+            if edge.is_some() && (clamp || !looks_connector_edge_rate_net(net))
+                || edge.is_none() && !clamp
+            {
                 continue;
             }
-            esd_count += 1;
-
-            let return_candidates =
-                return_index.same_layer_near_feature(feature, broad_phase_radius);
-            return_candidate_count += return_candidates.len();
-            let has_return = return_candidates.into_iter().any(|return_index| {
-                exact_return_checks += 1;
-                let return_feature = return_features[return_index];
-                !std::ptr::eq(return_feature, feature)
-                    && exact_point_distance_scalar(&feature.location, &return_feature.location)
-                        .is_some_and(|distance| crate::scalar::le(&distance, return_search_radius))
+            review_finding(board, check, findings, || {
+                let gap = if let Some((limit, outline)) = edge.zip(board.board_outline.as_ref()) {
+                    let Some(gap) = region_boundary_distance(&feature.region, outline)? else {
+                        return Ok(None);
+                    };
+                    if crate::scalar::try_compare(&gap, limit)?.is_gt() {
+                        return Ok(None);
+                    }
+                    Some(gap)
+                } else {
+                    None
+                };
+                let nearby = index.candidates_near(&feature.location);
+                candidates += nearby.len();
+                let found = any_match(nearby, |i| {
+                    let target = targets[i];
+                    if target.layer != feature.layer || std::ptr::eq(feature, target) {
+                        return Ok(false);
+                    }
+                    comparisons += 1;
+                    points_within_radius(&feature.location, &target.location, radius)
+                })?;
+                if found {
+                    return Ok(None);
+                }
+                let radius = radius.diagnostic_decimal(-256);
+                let message = if let Some(gap) = gap {
+                    format!(
+                        "likely edge connector net {net:?} is {:#.6} from board edge without parsed ESD/chassis/ground protection copper within {radius:#.6}",
+                        gap.diagnostic_decimal(-256)
+                    )
+                } else {
+                    format!(
+                        "likely ESD protection net {net:?} has no parsed same-layer ground or chassis return copper within {radius:#.6}; review TVS clamp loop inductance and discharge path"
+                    )
+                };
+                Ok(Some(Violation::new(
+                    check,
+                    Severity::Warning,
+                    vec![feature.layer.clone()],
+                    None,
+                    Vec::new(),
+                    vec![feature.try_location_f64()?],
+                    Some(message),
+                )))
             });
-            if has_return {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "esd-return-path-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely ESD protection net {net:?} has no parsed same-layer ground or chassis return copper within {return_search_radius:#.6}; review TVS clamp loop inductance and discharge path",
-                    return_search_radius = return_search_radius.diagnostic_decimal(-256),
-                )),
-            ));
         }
-
         log::trace!(
-            "ESD return-path readiness: source={} esd_features={} return_candidates={} exact_return_checks={} violations={}",
+            "{check}: source={} targets={} buckets={} radius={:#.6} candidates={candidates} comparisons={comparisons} violations={}",
             board.source,
-            esd_count,
-            return_candidate_count,
-            exact_return_checks,
-            violations.len()
+            targets.len(),
+            index.bucket_count(),
+            radius.diagnostic_decimal(-256),
+            findings.len()
         );
-        debug_assert!(exact_return_checks <= return_candidate_count);
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
-fn looks_high_voltage_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "HV", "HIGHV", "MAINS", "LINE", "NEUTRAL", "LIVE", "VAC", "AC_L", "AC_N", "RECT", "BULK",
-        "400V", "240V", "230V", "120V", "48V",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn looks_high_speed_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "USB", "D+", "D-", "DP", "DM", "CLK", "CLOCK", "TX", "RX", "SERDES", "PCIE", "PCI", "MIPI",
-        "LVDS", "HDMI", "ETH", "RGMII", "SGMII", "SATA", "CAN",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn looks_rf_or_antenna_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "RF", "ANT", "ANTENNA", "GNSS", "GPS", "WIFI", "BT_", "BLE", "LTE",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn looks_chassis_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "CHASSIS" | "SHIELD" | "EARTH" | "PE" | "PROTECTIVE_EARTH"
-    ) || normalized.ends_with("_SHIELD")
-        || normalized.ends_with("-SHIELD")
-        || normalized.contains("CHASSIS")
-}
-
-fn looks_protective_earth_net(net: &str) -> bool {
+/// Include safety-ground, earth, chassis, shield and PE suffix conventions.
+pub(super) fn looks_protective_earth_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     matches!(
         normalized.as_str(),
@@ -798,39 +307,7 @@ fn looks_protective_earth_net(net: &str) -> bool {
         || normalized.contains("EARTH")
 }
 
-fn looks_ground_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "GND" | "GROUND" | "PGND" | "AGND" | "DGND"
-    ) || normalized.ends_with("_GND")
-        || normalized.ends_with("-GND")
-}
-
-fn looks_connector_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "CONN",
-        "CONNECTOR",
-        "USB",
-        "JACK",
-        "SOCKET",
-        "PLUG",
-        "HEADER",
-        "VBUS",
-        "SHIELD",
-        "CHASSIS",
-        "CARD_EDGE",
-        "EDGE_CONN",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn looks_connector_edge_rate_net(net: &str) -> bool {
-    looks_connector_net(net) || looks_high_speed_net(net) || looks_rf_or_antenna_net(net)
-}
-
+/// Match clamp and transient protection substrings without inferring a device type.
 fn looks_esd_protection_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
@@ -847,7 +324,8 @@ fn looks_esd_protection_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_surge_protection_net(net: &str) -> bool {
+/// Match arrester, fuse and transient suppression hints after ASCII case folding.
+pub(super) fn looks_surge_protection_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "MOV", "VARISTOR", "GDT", "SPARK", "SPARKGAP", "SURGE", "FUSE", "FUSED", "TVS", "PTC",
@@ -856,19 +334,22 @@ fn looks_surge_protection_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn allowed_surge_neighbor_net(net: &str) -> bool {
+/// Exempt likely supply, return, earth and protection conductors from surge review.
+pub(super) fn allowed_surge_neighbor_net(net: &str) -> bool {
     looks_high_voltage_net(net)
         || looks_ground_net(net)
         || looks_protective_earth_net(net)
         || looks_surge_protection_net(net)
 }
 
+/// Check name selection, geometry and layer isolation on parsed-style boards.
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
     use crate::LayerMetadata;
-    use crate::geometry::{circle_polygon, polygons_to_profile, rect_polygon};
+    use crate::checks::copper_fixtures::{board_with_copper, copper_disc, copper_disc_on_layer};
+    use crate::geometry::{polygons_to_profile, rect_polygon};
     use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 
     use super::{
@@ -878,6 +359,7 @@ mod tests {
     };
 
     #[test]
+    /// Warn when a clamp has no local discharge return.
     fn esd_return_path_readiness_reports_clamp_without_ground_or_chassis() {
         let board = board_with_copper(vec![copper_disc(
             "USB_ESD_CLAMP",
@@ -893,6 +375,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept a nearby chassis anchor and skip an unselected clamp.
     fn esd_return_path_readiness_accepts_nearby_return_or_selected_out_layer() {
         let board = board_with_copper(vec![
             copper_disc_on_layer("USB_ESD_CLAMP", CopperKind::Pad, "B.Cu", [0.0, 0.0], 0.20),
@@ -911,6 +394,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the voltage warning for adjacent HV and ground copper.
     fn voltage_clearance_readiness_reports_likely_high_voltage_proximity() {
         let board = board_with_copper(vec![
             copper_rect("HV_BUS", CopperKind::Segment, "F.Cu", 0.0, 0.0, 1.0, 0.2),
@@ -929,6 +413,7 @@ mod tests {
     }
 
     #[test]
+    /// Retain only the near same-layer ground among a large field.
     fn voltage_clearance_readiness_culls_sparse_copper_fields() {
         let mut copper = sparse_rects("GPIO", 2_000, 100.0);
         copper.push(copper_rect(
@@ -974,6 +459,7 @@ mod tests {
     }
 
     #[test]
+    /// Flag a protective-earth neighbor inside the HV clearance.
     fn protective_earth_spacing_readiness_reports_hv_near_chassis() {
         let board = board_with_copper(vec![
             copper_rect("HV_BUS", CopperKind::Segment, "F.Cu", 0.0, 0.0, 1.0, 0.2),
@@ -992,6 +478,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude distant earth and nearby ordinary signal copper.
     fn protective_earth_spacing_readiness_allows_distant_or_non_protective_copper() {
         let distant = board_with_copper(vec![
             copper_rect("HV_BUS", CopperKind::Segment, "F.Cu", 0.0, 0.0, 1.0, 0.2),
@@ -1023,6 +510,7 @@ mod tests {
     }
 
     #[test]
+    /// Review the back-side chassis pair only when that layer is selected.
     fn protective_earth_spacing_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
             copper_rect("HV_BUS", CopperKind::Segment, "B.Cu", 0.0, 0.0, 1.0, 0.2),
@@ -1051,6 +539,7 @@ mod tests {
     }
 
     #[test]
+    /// Reject a distant chassis field without a spacing warning.
     fn protective_earth_spacing_readiness_culls_sparse_large_cases() {
         let mut copper = vec![copper_rect(
             "HV_BUS",
@@ -1086,6 +575,7 @@ mod tests {
     }
 
     #[test]
+    /// Flag unrelated GPIO in the MOV keepout.
     fn surge_protection_keepout_readiness_reports_unrelated_copper() {
         let board = board_with_copper(vec![
             copper_rect("MOV_LINE", CopperKind::Pad, "F.Cu", 0.0, 0.0, 0.5, 0.5),
@@ -1104,6 +594,7 @@ mod tests {
     }
 
     #[test]
+    /// Permit supply, earth and ground connections around the protector.
     fn surge_protection_keepout_readiness_allows_expected_surge_neighbors() {
         let board = board_with_copper(vec![
             copper_rect("MOV_LINE", CopperKind::Pad, "F.Cu", 0.0, 0.0, 0.5, 0.5),
@@ -1123,6 +614,7 @@ mod tests {
     }
 
     #[test]
+    /// Require selection of the fuse layer before reporting its neighbor.
     fn surge_protection_keepout_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
             copper_rect("FUSE_IN", CopperKind::Pad, "B.Cu", 0.0, 0.0, 0.5, 0.5),
@@ -1151,6 +643,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep remote neighbors out of surge review.
     fn surge_protection_keepout_readiness_culls_sparse_large_cases() {
         let mut copper = vec![copper_rect(
             "MOV_LINE",
@@ -1186,6 +679,7 @@ mod tests {
     }
 
     #[test]
+    /// Report high-voltage intrusion into the board-edge band.
     fn high_voltage_edge_readiness_reports_hv_copper_near_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
         board.copper = vec![copper_rect(
@@ -1210,6 +704,7 @@ mod tests {
     }
 
     #[test]
+    /// Require one edge finding within the time bound despite many interior boxes.
     fn high_voltage_edge_readiness_culls_rectangular_interior_copper_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 100.0, 100.0));
         board.copper = (0..2_000)
@@ -1253,6 +748,7 @@ mod tests {
     }
 
     #[test]
+    /// Require a protection warning for an exposed unprotected interface.
     fn esd_protection_readiness_reports_unprotected_edge_connector_net() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
         board.copper = vec![copper_rect(
@@ -1277,6 +773,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept one local TVS among distant protective pads.
     fn esd_protection_readiness_culls_sparse_protection_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
         board.copper = sparse_rects("USB_TVS", 2_000, 100.0);
@@ -1311,6 +808,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept a local chassis anchor despite remote labeled copper.
     fn esd_return_path_readiness_culls_sparse_return_fields() {
         let mut copper = sparse_rects("GND", 2_000, 100.0);
         copper.push(copper_disc(
@@ -1325,16 +823,7 @@ mod tests {
         assert!(esd_return_path_readiness(&board, &[], &crate::scalar::scalar("0.50")).is_empty());
     }
 
-    fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
-        BoardModel {
-            source: "test".to_string(),
-            copper,
-            drills: Vec::new(),
-            board_outline: None,
-            panel_features: None,
-        }
-    }
-
+    /// Attach a named polygonal outline to an otherwise empty board.
     fn board_with_outline(outline: crate::geometry::Polygon<f64>) -> BoardModel {
         BoardModel {
             source: "test".to_string(),
@@ -1350,6 +839,7 @@ mod tests {
         }
     }
 
+    /// Construct an axis-aligned rectangle from opposite corners.
     fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> crate::geometry::Polygon<f64> {
         rect_polygon(
             [(min_x + max_x) / 2.0, (min_y + max_y) / 2.0],
@@ -1358,6 +848,7 @@ mod tests {
         )
     }
 
+    /// Place rectangular copper and its midpoint on a specified layer.
     fn copper_rect(
         net: &str,
         kind: CopperKind,
@@ -1388,39 +879,7 @@ mod tests {
         }
     }
 
-    fn copper_disc(
-        net: &str,
-        kind: CopperKind,
-        location: [f64; 2],
-        diameter: f64,
-    ) -> CopperFeature {
-        copper_disc_on_layer(net, kind, "F.Cu", location, diameter)
-    }
-
-    fn copper_disc_on_layer(
-        net: &str,
-        kind: CopperKind,
-        layer: &str,
-        location: [f64; 2],
-        diameter: f64,
-    ) -> CopperFeature {
-        CopperFeature {
-            layer: layer.to_string(),
-            net: Some(net.to_string()),
-            kind,
-            location: [
-                crate::geometry::exact_real(location[0]),
-                crate::geometry::exact_real(location[1]),
-            ],
-            region: polygons_to_profile(
-                vec![circle_polygon(location, diameter / 2.0, 32)],
-                Some(LayerMetadata {
-                    name: "test disc".to_string(),
-                }),
-            ),
-        }
-    }
-
+    /// Distribute labeled front segments on a three-unit grid.
     fn sparse_rects(prefix: &str, count: usize, offset_x: f64) -> Vec<CopperFeature> {
         (0..count)
             .map(|index| {

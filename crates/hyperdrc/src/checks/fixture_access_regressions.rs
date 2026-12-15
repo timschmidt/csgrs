@@ -1,5 +1,7 @@
 //! Native fixture and thermal checks with independent anchors and report limits.
 
+mod copper;
+
 use super::*;
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::ipc356::{Ipc356AccessSide, Ipc356FeatureType, Ipc356Point, Ipc356Soldermask};

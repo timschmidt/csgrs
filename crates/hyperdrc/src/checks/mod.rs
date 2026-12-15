@@ -29,6 +29,9 @@ pub mod board;
 mod constraints;
 pub mod continuity;
 #[cfg(test)]
+mod copper_fixtures;
+mod copper_pairs;
+#[cfg(test)]
 mod dense_cluster_regressions;
 pub mod dense_pad;
 pub mod differential;
@@ -324,6 +327,18 @@ pub(crate) fn offset_for_check(
     required_geometry_for_check(result, requested_check, layers)
 }
 
+/// Intersect native copper before projecting just the overlap for reporting.
+/// The caller must record construction, projection and area failures together.
+fn intersection_shapes(
+    left: &PcbRegion,
+    right: &PcbRegion,
+    min_area: &Scalar,
+) -> Result<Vec<crate::report::ViolationPolygon>, PcbGeometryUncertainty> {
+    use crate::PcbRegionExt;
+    let overlap = left.try_intersection(right)?;
+    crate::geometry::multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)
+}
+
 /// Compute a strict intersection, attributing failure to the requested
 /// check and layers so independent pairs can still be reviewed.
 pub(crate) fn intersection_for_check(
@@ -510,70 +525,92 @@ mod exact_math_audit_tests {
         );
     }
 
-    /// Scan top-level check sources and authoring intent for direct Boolean
-    /// calls outside the reporting gateways. This lexical guard does not
-    /// inspect nested modules or prove that a caller forwards the finding.
+    /// Allow only reviewed set operations in the files that own them.
+    /// Ignore whitespace so wrapping a method call cannot evade the scan.
+    fn direct_boolean(path: &Path, source: &str) -> bool {
+        let mut code = source.split_whitespace().collect::<String>();
+        let sets: &[&str] = if path == Path::new("artifacts.rs") {
+            &[
+                "bom_refs.difference(&centroid_refs)",
+                "bom_refs.union(&bom_not_populated_refs)",
+                "centroid_refs.difference(&bom_known_refs)",
+                "bom_not_populated_refs.intersection(&centroid_refs)",
+                "netlist_refs.difference(&bom_refs)",
+                "bom_refs.difference(&netlist_refs)",
+                "centroid_refs.difference(&netlist_refs)",
+            ]
+        } else if path == Path::new("constraints.rs") {
+            &[
+                "pair_use.positive.layers.union(&pair_use.negative.layers)",
+                "usage.positive.layers.union(&usage.negative.layers)",
+            ]
+        } else if path == Path::new("differential/vias.rs") {
+            &["self.positive.layers.union(&self.negative.layers)"]
+        } else {
+            &[]
+        };
+        for set in sets {
+            code = code.replace(set, "");
+        }
+        ["union", "intersection", "difference", "xor"]
+            .iter()
+            .any(|op| code.contains(&format!(".{op}(")) || code.contains(&format!(".try_{op}(")))
+    }
+
+    /// Visit Rust sources recursively without following directory symlinks.
+    fn scan_checks(root: &Path, dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                scan_checks(root, &path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let relative = path.strip_prefix(root).unwrap();
+                if relative != Path::new("mod.rs") {
+                    assert!(
+                        !direct_boolean(relative, &fs::read_to_string(&path).unwrap()),
+                        "{} bypasses a Boolean gateway",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Nested modules cannot inherit a root file's exceptions by basename.
+    #[test]
+    fn nested_boolean_exceptions_are_path_specific() {
+        for path in [
+            "nested/mod.rs",
+            "nested/constraints.rs",
+            "nested/artifacts.rs",
+        ] {
+            for call in [
+                "a.try_intersection (b)",
+                "a. union(b)",
+                "bom_refs.difference(&centroid_refs)",
+            ] {
+                assert!(direct_boolean(Path::new(path), call));
+            }
+        }
+        assert!(direct_boolean(
+            Path::new("artifacts.rs"),
+            "region.difference(&other)"
+        ));
+    }
+
+    /// Guard direct method syntax outside the root gateways. This lexical
+    /// check cannot establish type identity or propagation of the result.
     #[test]
     fn production_geometry_uses_fallible_boolean_gateways() {
-        let checks_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/checks");
-        for entry in fs::read_dir(&checks_dir).expect("read check modules") {
-            let entry = entry.expect("read check module entry");
-            let path = entry.path();
-            if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
-                continue;
-            }
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("");
-            let source = fs::read_to_string(&path).expect("read check module source");
-            if file_name != "mod.rs" {
-                for forbidden in [
-                    ".try_union(",
-                    ".try_difference(",
-                    ".try_intersection(",
-                    ".try_xor(",
-                ] {
-                    assert!(
-                        !source.contains(forbidden),
-                        "{} bypasses the typed geometry-uncertainty gateway with {forbidden}",
-                        path.display()
-                    );
-                }
-            }
-            for forbidden in [".union(", ".difference(", ".intersection(", ".xor("] {
-                if source.contains(forbidden) {
-                    assert!(
-                        matches!(
-                            file_name,
-                            "artifacts.rs" | "constraints.rs" | "differential.rs" | "mod.rs"
-                        ),
-                        "{} contains an infallible geometry Boolean call {forbidden}",
-                        path.display()
-                    );
-                }
-            }
-        }
-
-        let authoring = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/authoring_intent.rs"),
-        )
-        .expect("read authoring intent source");
-        for forbidden in [
-            ".try_union(",
-            ".try_difference(",
-            ".try_intersection(",
-            ".try_xor(",
-            ".union(",
-            ".difference(",
-            ".intersection(",
-            ".xor(",
-        ] {
-            assert!(
-                !authoring.contains(forbidden),
-                "authoring intent bypasses the typed geometry-uncertainty gateway with {forbidden}"
-            );
-        }
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let root = src.join("checks");
+        scan_checks(&root, &root);
+        let path = Path::new("authoring_intent.rs");
+        assert!(!direct_boolean(
+            path,
+            &fs::read_to_string(src.join(path)).unwrap()
+        ));
     }
 }
 

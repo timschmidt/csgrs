@@ -653,20 +653,29 @@ the question even after an undecided candidate. Without a witness, a required
 query failure produces uncertainty for that pad or via.
 Switch-node and inductor copper keepout traces expose broad candidates and exact
 offset/intersection pairs for power-stage EMI triage.
-`split-plane-crossing-readiness` reports likely high-speed segments that cross
-between separated same-layer ground-zone islands, returning the uncovered trace
-region as the review shape. `return-path-proximity-readiness` reports likely
-high-speed segment or pad copper whose nearest same-layer ground copper exceeds
-the return-distance review threshold, using the shared copper spatial index to
-select same-layer ground candidates before exact distance review.
+`split-plane-crossing-readiness` selects ground zones by native boundary
+distance to a fast segment. If two selected zone boundaries are farther apart
+than the search distance, the check subtracts the exact union of all selected
+zones. An unresolved selection blocks the segment because the missing zone
+could cover the gap. The report shows uncovered components above the area
+threshold. Separation alone cannot establish disconnected ground islands.
+`return-path-proximity-readiness` checks for a same-layer ground boundary
+within the closed distance of fast non-via copper. Containment alone provides
+no such witness. The grid may exclude remote conductors, so the report makes
+no global nearest-distance claim.
 `return-path-readiness` uses a point spatial index for parsed ground stitching
 via centers before exact center-distance review, keeping sparse via fields
 bounded.
 RF keepout, antenna copper keepout, RF via fence, sensitive-net spacing,
 sensitive return, mixed-signal partition, voltage clearance, protective-earth
-spacing, surge keepout, ESD protection, and ESD return checks now separate broad
-candidate counts from exact spacing, guard, distance, or protection checks in
-trace output.
+spacing, surge keepout, ESD protection, and ESD return traces distinguish
+candidate visits from exact checks. The spacing reviews share one signed
+offset per eligible source. When no displayed overlap survives the area
+filter, a closed boundary-gap test can still require two finite markers.
+RF fences and ESD checks index authored anchors. One certified match suffices
+even after an unresolved candidate. Without a witness, a required failed
+comparison produces uncertainty. Independent findings survive a local
+failure, while shared exhaustion invalidates the review.
 `same-net-island-readiness` reports disconnected same-net copper components on
 one selected layer. Connectivity candidate edges use the shared copper spatial
 index before exact overlap/distance review.

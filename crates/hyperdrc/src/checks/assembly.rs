@@ -308,7 +308,7 @@ fn looks_testpoint_required_net(net: &str) -> bool {
 }
 
 /// Include RF, audio, analog, sensing and oscillator name fragments.
-fn looks_sensitive_net(net: &str) -> bool {
+pub(super) fn looks_sensitive_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     [
         "RF", "ANT", "AUDIO", "MIC", "ADC", "DAC", "AIN", "AOUT", "ANALOG", "SENSE", "SNS", "XTAL",
