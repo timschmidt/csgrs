@@ -38881,10 +38881,91 @@ Clippy, detached all-bin check and Clippy, scope, field and repository
 budget checks passed. Clippy and Rustdoc denied warnings. Verbose Cargo
 logs included third-party dependency warnings. The owner waived full CI.
 
+## Hyperpath benchmark acceptance and primitive derivatives (2026-12-14)
+
+Reviewed all 194 closures and their inputs in
+`crates/hyperpath/benches/path_predicates.rs` at `2d13ac7af`.
+P8–P9 and P35–P37 apply at the measurement boundary. The original
+Criterion smoke run passed 194 cases. A separate run that captured each
+return value found no outer error but did find two violated PH endpoint
+rows, a rejected via and partial algebraic decisions. A Criterion success
+alone could not distinguish those cases from certified completion.
+
+The runner now checks one result per selected label outside the timing
+loop. It keeps setup and output projections in their respective original
+locations. The checks can warm caches. A timing does not prove that every
+subsequent iteration would pass its check. The shared registration and
+exact fixture constructors live in
+`crates/hyperpath/benches/path_predicates/mod.rs`. The measured integer
+constructor still goes through `Rational::new`, including for zero and one.
+Reviewed the Criterion macros and replaced their entry points with a
+documented main that uses the configured runner for the final summary.
+`crates/hyperpath/tests/path_benchmarks.rs` replays every closure, checks
+label uniqueness and requires the expected workload count.
+
+| Reviewed workload file | Checks on the selected fixtures |
+| --- | --- |
+| `crates/hyperpath/benches/path_predicates/lines.rs` | Crossing and overlap pairs, retained edges, two doubled triangle areas, line and arc cells and oriented tangent constraints |
+| `crates/hyperpath/benches/path_predicates/bezier.rs` | Exact midpoints and derivatives, tangent contacts, analytic conic face classes, material and hole depth, reversed spans, algebraic images, order, extrema, promotion, PH lengths and smoothing |
+| `crates/hyperpath/benches/path_predicates/arcs.rs` | Sweep class, trimmed contacts, support-circle relation, nested loop roles, tangents, length bounds and outward offset |
+| `crates/hyperpath/benches/path_predicates/pcb.rs` | Clear and shorted copper, board containment, overlapping layer spans, drill and fabrication reports |
+| `crates/hyperpath/benches/path_predicates/routing.rs` | Length and time constraints, profile selection, schedule and ramp certificates, selected sides and emitted detour lengths |
+| `crates/hyperpath/benches/path_predicates/specctra.rs` | Exact grid scaling, mixed and batched round trips, session envelope records and scoped width and clearance audits |
+| `crates/hyperpath/benches/path_predicates/cam.rs` | Offset coordinates, termination reasons, links, support and intersection bounds, removed and remaining area |
+
+The PH generator 1 + t gives terminal point (7/3, 0). Preserved the
+old (7, 3) case and require exactly the two endpoint violations. Added
+the correct endpoint and require eight certified rows. Restoring the
+bad endpoint in a scratch copy failed the new acceptance assertion.
+The plated drill from layer zero to two was blind on four layers and
+the thickness exceeded six diameters. The three-layer control reaches
+both surfaces and meets the thickness bound exactly. Recorded both label
+changes and the command lines in `crates/hyperpath/PERFORMANCE.md`.
+Reviewed the historical measurements as context without repeating those
+performance trials.
+
+Several labels replay the same whole arrangement. The retraced conic
+has four ordered parameter visits and two blocked ties on the line.
+The monotone cubic has three inverse roots per boundary, one in range.
+The three-crossing cubic promotes 1/5, 1/2 and 4/5 on both sources.
+Check the opposite interior extrema and two bounded cells. These checks
+preserve the evidence contract even where the direct class is unknown.
+They do not prove a universal split algorithm or isolate a stage cost.
+
+Reviewed 19 fixed and ten generated tests in
+`crates/hyperpath/tests/path_primitives.rs` for Bézier interpolation,
+hodographs, constant controls, parameter and weight errors, polynomial
+PH integration, inverse-length constraints, feed replay and G1 smoothing.
+Included zero middle weight in the conic derivative generator, the final
+quartic derivative and both endpoints and derivatives of a quintic.
+The constant PH smoothing generator now requires eight rows. Expanded
+source has prose on 100/444 tests, up from 71. This file remains partial.
+
+Default and all-feature private HTML and JSON passed with warnings denied.
+Using the Cargo compiler arguments for the benchmark and integration
+targets, the respective named counts were 36/36 for the benchmark,
+37/37 for the replay and 11/11 for the primitive harness. Counts repeat
+the shared module. Both runner impls and their methods carry prose. Checked
+the rendered conic replay and the expanded benchmark main and test bodies
+separately. The library documentation regression passed on private builds
+in both configurations and on public all-feature HTML.
+
+Hyperpath passed 614 default and 618 all-feature tests including doctests,
+plus 196 dev-profile Criterion smoke cases per configuration. Separate
+local captures under the default configuration matched types and debug
+output on every original input. With the same unoptimized dependency
+artifacts and stripped debug information, the local benchmark executable
+grew from 32,552,224 to 35,105,392 bytes. This development cost covers
+validation and two additional cases. No production code, release size or
+statistical timing claim. Workspace formatting, all-feature all-target
+Hyperpath Clippy with warnings denied, scope, field and repository budget
+checks passed. Verbose Cargo logs included dependency warnings. Full CI
+remains waived for this session.
+
 ## Next work
 
-Continue the Hyperpath audit with the remaining 373 expanded path
-primitive tests and the path predicate benchmark.
+Continue the Hyperpath audit with the remaining 344 expanded path
+primitive tests, including the line, arc and mixed scheduling cases.
 Check repeated order comparisons in the larger schedulers, endpoint
 parity at mixed vertices, tied tangents, omitted area walks, traversal of
 coincident supports and transport of represented visits into later operations.

@@ -1,9 +1,37 @@
 # Reference and performance audit
 
-This audit maps every academic paper and interchange specification in the
-README reference section to HyperPath's exact path, routing, motion, and import
-boundaries. Code changes were retained only when their behavior was covered and
-their target benchmark improved statistically.
+This audit relates the references in the README to Hyperpath’s exact path,
+routing, motion and import boundaries. The measurements below describe the
+revisions and workloads used in the original trials. Some API migrations
+preserved performance within the reported noise threshold.
+
+## Checking benchmark outcomes
+
+From the repository root, replay every workload as an integration test or
+run the Criterion smoke suite.
+
+```sh
+cargo test --locked -p hyperpath --test path_benchmarks
+cargo bench --locked -p hyperpath --bench path_predicates --profile dev -- --test
+```
+
+The two runners share [fixtures and acceptance checks](benches/path_predicates/mod.rs).
+The [Criterion runner](benches/path_predicates.rs) checks each selected
+operation once before timing it. Setup outside the closure is reused, so a
+measurement can benefit from cached proofs. The smoke command exercises the
+checks without collecting statistical samples.
+
+| Historical label | Retained input | New positive control |
+| --- | --- | --- |
+| `quintic_ph_g1_smoothing_certification` | `quintic_ph_g1_smoothing_endpoint_violation` supplies (7, 3). Both endpoint residuals fail. | `quintic_ph_g1_smoothing_certified_join` supplies (7/3, 0), the endpoint obtained by integrating (1 + t)² along x. |
+| `via_fabrication_policy_certification` | `via_fabrication_policy_rejected_blind_via` fails the transition and aspect ratio rules. | `via_fabrication_policy_accepted_through_via` spans three layers and meets the aspect ratio limit at equality. |
+
+Compare positive controls only with runs of the same accepted workload.
+The algebraic order, sequence, span and envelope labels each time a whole
+arrangement. For a retraced conic the curve visits are ordered while two
+pairs coincide on the line. The replay checks that ambiguity explicitly.
+These timings cannot establish the isolated cost of each field or the
+completion of every possible split.
 
 ## Retained result
 
@@ -181,9 +209,9 @@ lifting, 889 ns for axis clearance, 25.2 microseconds for meander placement,
 eight references without making every optimization trial run the entire large
 benchmark suite.
 
-## Validation
+## Historical validation
 
-The retained changes are checked by the full 422-test default suite, the
+The original trials used the then-current 422-test default suite, the
 all-feature dispatch test, all benchmark smoke targets, generated property
 tests, formatting, Clippy with warnings denied, all-target checking, rustdoc
 with warnings denied, examples, doc tests, and focused Criterion measurements.

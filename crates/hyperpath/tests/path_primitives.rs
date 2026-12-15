@@ -4670,6 +4670,8 @@ fn tangent_span_constructors_retain_primitive_endpoint_hodographs() {
     assert_eq!(conic_span.end_tangent, p(8, -16));
 }
 
+/// A symmetric arch interpolates its endpoints and passes through (2, 2) at half time.
+/// Check the squared chord and rational control facts separately.
 #[test]
 fn quadratic_bezier_evaluates_exact_rational_parameters() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -4682,6 +4684,8 @@ fn quadratic_bezier_evaluates_exact_rational_parameters() {
     assert!(!curve.facts().known_degenerate);
 }
 
+/// For x = 4t and y = 8t(1 − t), the vertical derivative changes sign at the midpoint. The
+/// horizontal derivative stays four.
 #[test]
 fn quadratic_bezier_evaluates_exact_hodograph() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -4704,6 +4708,8 @@ fn quadratic_bezier_evaluates_exact_hodograph() {
     );
 }
 
+/// Coincident controls identify a constant curve. Distinguish a zero parameter denominator
+/// from a fraction outside the closed unit interval.
 #[test]
 fn quadratic_bezier_rejects_invalid_parameters_and_detects_degenerate_curve() {
     let curve = QuadraticBezier::new(p(1, 1), p(1, 1), p(1, 1));
@@ -4723,6 +4729,8 @@ fn quadratic_bezier_rejects_invalid_parameters_and_detects_degenerate_curve() {
     );
 }
 
+/// Weight two retains the two endpoints and lifts the midpoint ordinate from two to 8/3
+/// without changing the chord.
 #[test]
 fn rational_quadratic_bezier_evaluates_exact_conic_parameters() {
     let curve = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(2)).unwrap();
@@ -4743,6 +4751,8 @@ fn rational_quadratic_bezier_evaluates_exact_conic_parameters() {
     assert!(curve.facts().exact.all_exact_rational);
 }
 
+/// The rational quotient rule doubles both endpoint derivatives at weight two. At the
+/// middle it gives horizontal speed 8/3.
 #[test]
 fn rational_quadratic_bezier_evaluates_exact_hodograph() {
     let curve = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(2)).unwrap();
@@ -4773,6 +4783,7 @@ fn rational_quadratic_bezier_evaluates_exact_hodograph() {
     );
 }
 
+/// Reject a negative middle weight at construction under the strict policy.
 #[test]
 fn rational_quadratic_bezier_rejects_negative_weight() {
     let error = strict_new!(RationalQuadraticBezier; p(0, 0), p(1, 1), p(2, 0), r(-1))
@@ -4781,6 +4792,8 @@ fn rational_quadratic_bezier_rejects_negative_weight() {
     assert_eq!(error, RationalQuadraticBezierError::NegativeWeight);
 }
 
+/// Symmetric ordinates and evenly spaced abscissas give (9/2, 9/2) at the midpoint. Check
+/// the endpoints and squared chord independently.
 #[test]
 fn cubic_bezier_evaluates_exact_rational_parameters() {
     let curve = CubicBezier::new(p(0, 0), p(3, 6), p(6, 6), p(9, 0));
@@ -4799,6 +4812,8 @@ fn cubic_bezier_evaluates_exact_rational_parameters() {
     assert!(!curve.facts().known_degenerate);
 }
 
+/// Three times each outer control difference gives the endpoint derivative. The horizontal
+/// midpoint derivative has squared length 81.
 #[test]
 fn cubic_bezier_evaluates_exact_hodograph() {
     let curve = CubicBezier::new(p(0, 0), p(3, 6), p(6, 6), p(9, 0));
@@ -4821,6 +4836,7 @@ fn cubic_bezier_evaluates_exact_hodograph() {
     );
 }
 
+/// Four coincident controls make the cubic constant across the whole parameter domain.
 #[test]
 fn cubic_bezier_detects_degenerate_curve() {
     let curve = CubicBezier::new(p(1, 1), p(1, 1), p(1, 1), p(1, 1));
@@ -4828,6 +4844,8 @@ fn cubic_bezier_detects_degenerate_curve() {
     assert!(curve.facts().known_degenerate);
 }
 
+/// Uniform horizontal control spacing reproduces linear motion. Check the degree, midpoint
+/// and derivative on both supported higher degrees.
 #[test]
 fn higher_order_bezier_evaluates_quartic_and_quintic_exactly() {
     let quartic = HigherOrderBezier::quartic(p(0, 0), p(4, 0), p(8, 0), p(12, 0), p(16, 0));
@@ -4851,6 +4869,8 @@ fn higher_order_bezier_evaluates_quartic_and_quintic_exactly() {
     );
 }
 
+/// Integrate the square of (1 − t) + it. The cubic ends at (0, 1/3) with total length 2/3.
+/// At t = 1/2 certify length 1/3 and disprove 1/2.
 #[test]
 fn cubic_ph_retains_exact_length_endpoint_and_inverse_length() {
     let curve =
@@ -4887,6 +4907,8 @@ fn cubic_ph_retains_exact_length_endpoint_and_inverse_length() {
     assert!(wrong.certification.has_certified_violation());
 }
 
+/// Reject an identically zero hodograph. On a valid constant-speed curve reject a negative
+/// length before certifying the proposed parameter.
 #[test]
 fn cubic_ph_rejects_degenerate_and_negative_inverse_length_inputs() {
     assert_eq!(
@@ -4917,6 +4939,8 @@ fn cubic_ph_rejects_degenerate_and_negative_inverse_length_inputs() {
     );
 }
 
+/// Append a vertical segment of length 1/3 at the native cubic endpoint. The two exact
+/// lengths yield one time unit at unit feed.
 #[test]
 fn mixed_path_feed_replay_accepts_native_cubic_ph_length() {
     let ph =
@@ -4936,6 +4960,8 @@ fn mixed_path_feed_replay_accepts_native_cubic_ph_length() {
     assert!(report.certification.all_satisfied());
 }
 
+/// The generator 1 + t has speed (1 + t)². Check the endpoint and integral 7/3, then
+/// accept 19/24 and reject one as the half-parameter length.
 #[test]
 fn quintic_ph_retains_exact_length_endpoint_and_inverse_length() {
     let curve = strict_new!(QuinticPythagoreanHodograph;
@@ -4978,6 +5004,8 @@ fn quintic_ph_retains_exact_length_endpoint_and_inverse_length() {
     assert!(wrong.certification.has_certified_violation());
 }
 
+/// A constant unit generator ends at (1, 0). Positive multiples of its two endpoint
+/// derivatives preserve the selected tangent directions.
 #[test]
 fn quintic_ph_g1_smoothing_certifies_endpoint_and_tangent_branch() {
     let curve = strict_new!(QuinticPythagoreanHodograph;
@@ -5008,6 +5036,8 @@ fn quintic_ph_g1_smoothing_certifies_endpoint_and_tangent_branch() {
     assert_eq!(report.curve_end_derivative, p(1, 0));
 }
 
+/// Bridge two horizontal spans using the incoming end and outgoing start as the smoothing
+/// constraints. Check both retained points.
 #[test]
 fn quintic_ph_g1_smoothing_between_spans_uses_retained_join_endpoints() {
     let incoming = TangentSpan::from_line_segment(&strict_segment!(p(-2, 0), p(0, 0)));
@@ -5036,6 +5066,8 @@ fn quintic_ph_g1_smoothing_between_spans_uses_retained_join_endpoints() {
     assert_eq!(report.end, p(1, 0));
 }
 
+/// Endpoint mismatch and reversed direction each produce a proved violation. A zero
+/// tangent prevents construction of the replay problem.
 #[test]
 fn quintic_ph_g1_smoothing_rejects_wrong_endpoint_or_reversed_branch() {
     let curve = strict_new!(QuinticPythagoreanHodograph;
@@ -5085,6 +5117,8 @@ fn quintic_ph_g1_smoothing_rejects_wrong_endpoint_or_reversed_branch() {
     );
 }
 
+/// Continue the length-7/3 PH span to x = 3 with a straight segment. Check the summed
+/// length and unit-feed time certificate.
 #[test]
 fn mixed_path_feed_replay_accepts_native_quintic_ph_length() {
     let ph = strict_new!(QuinticPythagoreanHodograph;
@@ -5111,6 +5145,8 @@ fn mixed_path_feed_replay_accepts_native_quintic_ph_length() {
     assert!(report.certification.all_satisfied());
 }
 
+/// Reject quadratic control count in the higher-order carrier. A constant quartic still
+/// has a complete set of exact rational control facts.
 #[test]
 fn higher_order_bezier_rejects_unsupported_degrees_and_detects_degenerate_curve() {
     assert_eq!(
@@ -12283,6 +12319,8 @@ proptest! {
         );
     }
 
+    /// For signed integer controls, evaluation at zero and one returns the two authored
+    /// endpoints, even for a collapsed quadratic.
     #[test]
     fn quadratic_bezier_generated_endpoints_evaluate_exactly(
         x0 in -100_i16..=100,
@@ -12301,6 +12339,8 @@ proptest! {
         prop_assert_eq!(curve.eval(BezierParameter::new(1, 1).unwrap()), end);
     }
 
+    /// Both quadratic endpoint derivatives equal twice the adjacent directed control
+    /// difference, including zero vectors.
     #[test]
     fn quadratic_bezier_generated_endpoint_hodographs_are_exact(
         x0 in -100_i16..=100,
@@ -12331,6 +12371,8 @@ proptest! {
         );
     }
 
+    /// Check interpolation at both endpoints for integer middle weights from zero through
+    /// 100. The outer weights remain one.
     #[test]
     fn rational_quadratic_bezier_generated_endpoints_evaluate_exactly(
         x0 in -100_i16..=100,
@@ -12350,6 +12392,8 @@ proptest! {
         prop_assert_eq!(curve.eval(BezierParameter::new(1, 1).unwrap()).unwrap(), end);
     }
 
+    /// With unit outer weights the rational endpoint derivatives scale the quadratic
+    /// differences by twice the middle weight. Zero weight gives two stationary endpoints.
     #[test]
     fn rational_quadratic_bezier_generated_endpoint_hodographs_are_exact(
         x0 in -100_i16..=100,
@@ -12358,7 +12402,7 @@ proptest! {
         y1 in -100_i16..=100,
         x2 in -100_i16..=100,
         y2 in -100_i16..=100,
-        weight in 1_i16..=100,
+        weight in 0_i16..=100,
     ) {
         let start = p(i64::from(x0), i64::from(y0));
         let control = p(i64::from(x1), i64::from(y1));
@@ -12387,6 +12431,8 @@ proptest! {
         );
     }
 
+    /// Vary both interior controls independently and require the cubic to interpolate its
+    /// endpoints on the signed grid.
     #[test]
     fn cubic_bezier_generated_endpoints_evaluate_exactly(
         x0 in -100_i16..=100,
@@ -12408,6 +12454,8 @@ proptest! {
         prop_assert_eq!(curve.eval(BezierParameter::new(1, 1).unwrap()), end);
     }
 
+    /// Check both cubic endpoint derivatives against three times the directed outer
+    /// control edges, including repeated controls.
     #[test]
     fn cubic_bezier_generated_endpoint_hodographs_are_exact(
         x0 in -100_i16..=100,
@@ -12441,6 +12489,8 @@ proptest! {
         );
     }
 
+    /// Verify endpoint interpolation and degree-scaled boundary derivatives on quartic and
+    /// quintic control polygons.
     #[test]
     fn higher_order_bezier_generated_endpoints_and_hodographs_are_exact(
         x0 in -50_i16..=50,
@@ -12453,6 +12503,8 @@ proptest! {
         y3 in -50_i16..=50,
         x4 in -50_i16..=50,
         y4 in -50_i16..=50,
+        x5 in -50_i16..=50,
+        y5 in -50_i16..=50,
     ) {
         let start = p(i64::from(x0), i64::from(y0));
         let control0 = p(i64::from(x1), i64::from(y1));
@@ -12462,19 +12514,41 @@ proptest! {
         let curve = HigherOrderBezier::quartic(
             start.clone(),
             control0.clone(),
-            control1,
-            control2,
+            control1.clone(),
+            control2.clone(),
             end.clone(),
         );
 
         prop_assert_eq!(curve.eval(BezierParameter::new(0, 1).unwrap()), start.clone());
-        prop_assert_eq!(curve.eval(BezierParameter::new(1, 1).unwrap()), end);
+        prop_assert_eq!(curve.eval(BezierParameter::new(1, 1).unwrap()), end.clone());
         prop_assert_eq!(
             curve.derivative(BezierParameter::new(0, 1).unwrap()),
             Point2::new(
                 (control0.x.clone() - start.x.clone()) * r(4),
                 (control0.y.clone() - start.y.clone()) * r(4),
             )
+        );
+        prop_assert_eq!(
+            curve.derivative(BezierParameter::new(1, 1).unwrap()),
+            Point2::new(
+                (end.x.clone() - control2.x.clone()) * r(4),
+                (end.y.clone() - control2.y.clone()) * r(4),
+            )
+        );
+
+        let quintic = HigherOrderBezier::quintic(
+            start.clone(), control0.clone(), control1,
+            p(i64::from(x5), i64::from(y5)), control2.clone(), end.clone(),
+        );
+        prop_assert_eq!(quintic.eval(BezierParameter::new(0, 1).unwrap()), start.clone());
+        prop_assert_eq!(quintic.eval(BezierParameter::new(1, 1).unwrap()), end.clone());
+        prop_assert_eq!(
+            quintic.derivative(BezierParameter::new(0, 1).unwrap()),
+            Point2::new((control0.x - start.x) * r(5), (control0.y - start.y) * r(5))
+        );
+        prop_assert_eq!(
+            quintic.derivative(BezierParameter::new(1, 1).unwrap()),
+            Point2::new((end.x - control2.x) * r(5), (end.y - control2.y) * r(5))
         );
     }
 
@@ -13256,6 +13330,8 @@ proptest! {
         prop_assert!(planned.all_satisfied());
     }
 
+    /// Duplicate the linear generator endpoints. At a sixteenth-grid parameter the cubic
+    /// length equals the squared generator times that parameter.
     #[test]
     fn cubic_ph_generated_constant_hodograph_inverse_length_certifies(
         speed_root in 1_i16..=20,
@@ -13280,6 +13356,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// A constant real power coefficient and five zeros give constant speed. Check the
+    /// full length and inverse replay at sixteenths including both ends.
     #[test]
     fn quintic_ph_generated_constant_hodograph_inverse_length_certifies(
         speed_root in 1_i16..=20,
@@ -13306,6 +13384,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// Square a positive integer generator to get both the displacement and endpoint
+    /// derivatives. Require all eight smoothing constraints to pass.
     #[test]
     fn quintic_ph_generated_constant_hodograph_g1_smoothing_certifies(
         speed_root in 1_i16..=20,
@@ -13333,6 +13413,7 @@ proptest! {
         .unwrap();
 
         prop_assert_eq!(curve.exact_length(), r(speed));
+        prop_assert_eq!(report.certification.rows.len(), 8);
         prop_assert!(report.all_satisfied());
     }
 
