@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- Regenerate zone pours and stackup previews for corrected hatch,
+  thermal and Z coordinates. Check the new missing-pattern omission
+  and projection behavior in the [migration notes](../../docs/MIGRATIONS.md).
 - Regenerate fabrication files for checked six-place rounding and
   projected tool numbering. Handle the new inventory and projection
   errors and review the stricter CAM replay requirements in the

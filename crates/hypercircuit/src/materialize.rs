@@ -1,4 +1,13 @@
-//! Exact-aware lowering of declarative PCB intent into `csgrs` geometry.
+//! Lower a validated circuit and layout into board-space features, optional
+//! layer images and a separate 3D review assembly.
+//!
+//! Keep [`PcbMaterializationReport::predicate_certainty`] with the result.
+//! It describes decisions consumed under the selected predicate policy.
+//! Inspect [`PcbMaterializationReport::projections`] separately. A certified
+//! predicate on a projected path says nothing about the error in the path.
+//! Curved routes use binary64 centerlines and polygonal strokes. Zone thermal
+//! spokes terminate at clearance bounds. Mesh and glTF output add their own
+//! discretization. None of those artifacts can restore an exact source.
 //!
 //! The retained layout remains authoritative. Materialized profiles are output
 //! products with source ids and net identities, so a boolean union never
@@ -38,11 +47,12 @@ use crate::{
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct MaterializationContext {
+    /// Policy forwarded to the operation’s scalar and curve decisions.
     predicates: PredicatePolicy,
 }
 
 impl MaterializationContext {
-    /// Strict materialization: every topology decision must be certified.
+    /// Require certified predicate decisions. Explicit finite projections still apply.
     pub const STRICT: Self = Self::new(PredicatePolicy::STRICT);
 
     /// Materialization may consume Hyperlimit's terminal 512-bit interpretation.
@@ -64,12 +74,17 @@ impl MaterializationContext {
     }
 }
 
+/// Track the weakest decision consumed across one lowering or assembly operation.
 struct MaterializationDecisions {
+    /// Policy shared by scalar comparisons and context-aware kernel calls.
     predicates: PredicatePolicy,
+    /// Sticky terminal flag, including any qualification inherited by a preview.
     certainty: Cell<GeometryCertainty>,
 }
 
 impl MaterializationDecisions {
+    /// Start with certified decisions under the requested policy. A consumer
+    /// of prior geometry must separately observe its inherited certainty.
     fn new(context: &MaterializationContext) -> Self {
         Self {
             predicates: context.predicate_policy(),
@@ -77,14 +92,17 @@ impl MaterializationDecisions {
         }
     }
 
+    /// Pass the same predicate policy to csgrs constructors and transforms.
     fn geometry_context(&self) -> GeometryContext {
         GeometryContext::new(self.predicates)
     }
 
+    /// Read the weakest predicate receipt accumulated so far.
     fn certainty(&self) -> GeometryCertainty {
         self.certainty.get()
     }
 
+    /// Latch an approximate terminal. Later certified decisions cannot clear it.
     fn observe(&self, certainty: GeometryCertainty) {
         if certainty == GeometryCertainty::Approximate512Consumed {
             self.certainty
@@ -92,6 +110,7 @@ impl MaterializationDecisions {
         }
     }
 
+    /// Transfer Hypercurve’s terminal qualification into the board receipt.
     fn observe_curve(&self, certainty: CurveCertainty) {
         if certainty == CurveCertainty::Approximate512Consumed {
             self.observe(GeometryCertainty::Approximate512Consumed);
@@ -107,6 +126,7 @@ impl MaterializationDecisions {
         provisional.into_unverified()
     }
 
+    /// Observe successful geometry before returning the value. Pass errors through unchanged.
     fn consume_geometry<T, E>(&self, result: Result<GeometryOutcome<T>, E>) -> Result<T, E> {
         result.map(|outcome| {
             self.observe(outcome.certainty);
@@ -114,6 +134,7 @@ impl MaterializationDecisions {
         })
     }
 
+    /// Build a lower-left-origin rectangle, preserving dimension checks and empty results.
     fn rectangle(
         &self,
         width: Real,
@@ -127,6 +148,7 @@ impl MaterializationDecisions {
         .map_err(GeometryMaterializationError::Construction)
     }
 
+    /// Shift the planar region without discarding transform validation or certainty.
     fn translated(
         &self,
         input: &CurveRegion2,
@@ -142,6 +164,7 @@ impl MaterializationDecisions {
         .map_err(GeometryMaterializationError::Construction)
     }
 
+    /// Apply signed axis factors, including rear-side reflection, with the selected policy.
     fn scaled(
         &self,
         input: &CurveRegion2,
@@ -157,6 +180,7 @@ impl MaterializationDecisions {
         .map_err(GeometryMaterializationError::Construction)
     }
 
+    /// Rotate around the local origin in degrees and retain the consumed decision receipt.
     fn rotated(
         &self,
         input: &CurveRegion2,
@@ -170,6 +194,7 @@ impl MaterializationDecisions {
         .map_err(GeometryMaterializationError::Construction)
     }
 
+    /// Record a consumed terminal and return the selected order, or None for an undecided comparison.
     fn compare_reals(&self, left: &Real, right: &Real) -> Option<Ordering> {
         match hyperlimit::compare_reals(left, right, self.predicates) {
             PredicateOutcome::Decided {
@@ -186,15 +211,16 @@ impl MaterializationDecisions {
     }
 }
 
-/// Options controlling finite display approximations at materialization boundaries.
+/// Source-unit process margins, layer aggregation, font selection and route projection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterializationOptions {
-    /// Segment count used for circles and rounded pad display geometry.
+    /// Preview setting, validated as at least eight and retained in the report.
+    /// Exact circular lands and drill cutters use arcs regardless of this value.
     pub circular_segments: usize,
     /// Build boolean-unioned copper and process-layer images.
     ///
     /// DRC consumers that inspect source-addressable features can disable this
-    /// expensive CAM-only aggregation while retaining every individual exact
+    /// aggregation while retaining each source-addressable
     /// pad, route, via, drill, and process feature.
     pub aggregate_layer_images: bool,
     /// Default exact expansion applied to pad solder-mask openings when the pad delegates policy.
@@ -203,13 +229,15 @@ pub struct MaterializationOptions {
     pub default_paste_margin: Real,
     /// Caller-selected font bytes and stable identity for production text lowering.
     pub production_text: Option<ProductionTextPolicy>,
-    /// Maximum finite chord error used only when curved routes cross into polygonal manufacturing geometry.
+    /// Finite positive sagitta target for route arc centerlines in source units.
     pub route_arc_chord_error: f64,
-    /// Maximum finite flatness error for cubic-Bezier manufacturing projection.
+    /// Finite positive cubic flatness target in source units, before stroke construction.
     pub route_bezier_chord_error: f64,
 }
 
 impl Default for MaterializationOptions {
+    /// Enable layer unions, use zero delegated margins, request 0.001 source
+    /// units for curved routes and retain text without selecting a font.
     fn default() -> Self {
         Self {
             circular_segments: 64,
@@ -287,7 +315,7 @@ pub struct ZoneMaterializationEvidence {
     pub fill: String,
     /// `solid`, `isolated`, or `thermal-relief`.
     pub connection: String,
-    /// Exact foreign-net clearance as retained display text.
+    /// Diagnostic rendering of the clearance. Retain the layout for the exact value.
     pub clearance: String,
     /// Foreign-net copper features cleared from this zone.
     pub cleared_foreign_features: usize,
@@ -341,11 +369,20 @@ pub enum MaterializedCopperIdentity {
         pin: Option<PinRef>,
     },
     /// Authored route identity.
-    Route(RouteId),
+    Route(
+        /// Stable route ID, shared by all segments in its stroke.
+        RouteId,
+    ),
     /// Authored or deterministically generated via identity.
-    Via(ViaId),
+    Via(
+        /// Identity of the via whose land occupies this layer.
+        ViaId,
+    ),
     /// Authored copper-zone identity.
-    Zone(ZoneId),
+    Zone(
+        /// Pour identity from the source layout.
+        ZoneId,
+    ),
     /// Copper artwork attached to a placed land pattern.
     Artwork {
         /// Placed circuit instance.
@@ -450,17 +487,37 @@ pub struct ProcessLayerImage {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ProcessMaterializationOmission {
     /// A stroked primitive omitted the required exact stroke width.
-    MissingArtworkStroke { source: String },
+    MissingArtworkStroke {
+        /// Graphic missing its line width.
+        source: String,
+    },
     /// Text remains retained because no production-font policy was selected.
-    TextArtwork { source: String },
+    TextArtwork {
+        /// Graphic retained for later font selection.
+        source: String,
+    },
     /// A valid selected font produced an empty outline for non-whitespace text.
-    TextFontRejected { source: String },
+    TextFontRejected {
+        /// Graphic with no usable glyph outline.
+        source: String,
+    },
     /// Package-local edge-cut artwork was not merged with the authoritative board contour.
-    PackageEdgeCuts { source: String },
+    PackageEdgeCuts {
+        /// Graphic outside the board outline authority.
+        source: String,
+    },
     /// A custom layer has no declared production-file role.
-    CustomArtworkLayer { source: String, layer: String },
+    CustomArtworkLayer {
+        /// Graphic with an unmapped layer.
+        source: String,
+        /// Authored layer name.
+        layer: String,
+    },
     /// One or more vias have no retained mask-tenting/opening policy on an applicable surface.
-    ViaMaskIntentUnavailable { count: usize },
+    ViaMaskIntentUnavailable {
+        /// Vias counted once even when both faces lack intent.
+        count: usize,
+    },
     /// Legend geometry has not been clipped away from mask openings.
     SilkscreenNotClippedToMask,
 }
@@ -489,7 +546,7 @@ pub struct PcbMaterializationReport {
     pub predicate_certainty: GeometryCertainty,
     /// Whether CAM-oriented copper and process layer images were aggregated.
     ///
-    /// Individual exact source features remain complete when this is false,
+    /// Individual source features remain available when this is false,
     /// but fabrication consumers must reject the report as intentionally
     /// incomplete.
     pub layer_images_aggregated: bool,
@@ -499,13 +556,13 @@ pub struct PcbMaterializationReport {
     pub copper_layers: Vec<LayerImage>,
     /// Individually source-addressable mask, paste, and legend features.
     pub process_features: Vec<MaterializedProcessFeature>,
-    /// Certified per-side non-copper production images.
+    /// Per-side aggregates or their explicit union blockers.
     pub process_layers: Vec<ProcessLayerImage>,
     /// Explicitly retained production details not materialized.
     pub process_omissions: Vec<ProcessMaterializationOmission>,
     /// Exact font-byte identity when a production text policy was selected.
     pub production_text: Option<ProductionTextEvidence>,
-    /// Every lossy finite geometry projection used to produce this report.
+    /// Curved-route centerline projections. Thermal bounds use separate zone counters.
     pub projections: Vec<MaterializationProjection>,
     /// Audited copper-zone fill/clearance/connection realizations.
     pub zone_realizations: Vec<ZoneMaterializationEvidence>,
@@ -523,13 +580,19 @@ pub struct PcbMaterializationReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Pcb3dLayerKind {
     /// Conductive image from a decided per-layer copper union.
-    Copper { routing_layer: TraceLayer },
+    Copper {
+        /// Physical conductor carrying this union.
+        routing_layer: TraceLayer,
+    },
     /// Uniform dielectric board planform.
     Dielectric,
     /// Solder-mask material with decided side-specific openings subtracted.
     SolderMask,
     /// Source-specific uniform board-planform layer.
-    Custom(String),
+    Custom(
+        /// Authored custom stackup role.
+        String,
+    ),
 }
 
 /// Metadata attached to every triangle of one stackup preview solid.
@@ -539,7 +602,7 @@ pub struct Pcb3dLayerMetadata {
     pub name: String,
     /// Physical layer role.
     pub kind: Pcb3dLayerKind,
-    /// Exact lower Z coordinate in stack order.
+    /// Exact elevation above the back surface, counting omitted layers too.
     pub z_start: Real,
     /// Exact layer thickness.
     pub thickness: Real,
@@ -589,6 +652,7 @@ impl<F> Pcb3dModelResolver for F
 where
     F: FnMut(&Pcb3dModelReference) -> Result<Vec<u8>, String>,
 {
+    /// Delegate one request directly to the caller's mutable closure.
     fn resolve(&mut self, reference: &Pcb3dModelReference) -> Result<Vec<u8>, String> {
         self(reference)
     }
@@ -659,7 +723,7 @@ pub enum Pcb3dSubtractionKind {
         /// Retained fabrication plating intent.
         plating: Plating,
     },
-    /// One certified side-specific union of solder-mask openings.
+    /// One decided side-specific union of solder-mask openings.
     SolderMaskOpenings {
         /// Surface process image that supplied the opening geometry.
         role: ProcessLayerRole,
@@ -677,29 +741,68 @@ pub struct Pcb3dSubtractionEvidence {
     pub kind: Pcb3dSubtractionKind,
 }
 
-/// Deliberately unmodeled detail in a stackup preview assembly.
+/// Unmodeled detail or failed construction in a partial stackup review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Pcb3dAssemblyOmission {
-    /// A copper union was unresolved, so no authoritative layer solid was made.
-    BlockedCopperLayer { layer: u16, blocker: String },
-    /// A declared conductor had no retained copper image.
-    EmptyCopperLayer { layer: u16 },
+    /// The supplied layout no longer contains a placed pattern.
+    MissingLandPattern {
+        /// Instance whose envelope and models could not be placed.
+        instance: CircuitInstanceId,
+        /// Unresolved library key retained by the placement.
+        land_pattern: LandPatternId,
+    },
+    /// A populated copper image was unavailable, ambiguous or blocked. Skip this solid.
+    BlockedCopperLayer {
+        /// Physical routing ID.
+        layer: u16,
+        /// Union or aggregate inventory diagnostic.
+        blocker: String,
+    },
+    /// No source features or image were supplied for this conductor.
+    EmptyCopperLayer {
+        /// Bare physical routing ID.
+        layer: u16,
+    },
     /// A retained drill/slot could not produce a certified planar cutter.
-    InvalidDrillGeometry { source: String, detail: String },
+    InvalidDrillGeometry {
+        /// Drill source identity.
+        source: String,
+        /// Reason no cutter could be built.
+        detail: String,
+    },
     /// A valid drill/slot cutter could not be subtracted from one physical layer.
     DrillSubtractionFailed {
+        /// Drill source identity.
         source: String,
+        /// Affected physical layer.
         layer: String,
+        /// Aggregate and any per-feature replay failure.
         detail: String,
     },
     /// An ordered solder-mask layer was not outside the conductor stack.
-    SolderMaskSideIndeterminate(String),
-    /// The required side-specific mask-opening union was already blocked.
-    SolderMaskImageBlocked { layer: String, blocker: String },
+    SolderMaskSideIndeterminate(
+        /// Name of the layer whose outer face could not be inferred.
+        String,
+    ),
+    /// A required mask union was blocked, missing or inconsistent. Skip this solid.
+    SolderMaskImageBlocked {
+        /// Affected physical mask layer.
+        layer: String,
+        /// Union or aggregate inventory diagnostic.
+        blocker: String,
+    },
     /// A decided mask-opening image could not be subtracted from its physical layer.
-    SolderMaskSubtractionFailed { layer: String, detail: String },
+    SolderMaskSubtractionFailed {
+        /// Affected physical mask layer.
+        layer: String,
+        /// Planar difference failure.
+        detail: String,
+    },
     /// A custom physical layer used the board planform because no shape policy exists.
-    CustomLayerUsesBoardPlanform(String),
+    CustomLayerUsesBoardPlanform(
+        /// Name of the layer modeled using the substrate outline.
+        String,
+    ),
     /// A decided physical-layer profile could not be extruded without losing geometry.
     LayerExtrusionFailed {
         /// Authored stackup layer.
@@ -709,18 +812,27 @@ pub enum Pcb3dAssemblyOmission {
     },
     /// An extruded layer could not be positioned; no layer solid was published.
     LayerTransformFailed {
+        /// Layer that could not be positioned.
         layer: String,
+        /// Stable validation category.
         kind: csgrs::errors::ValidationErrorKind,
+        /// Rendered transform error.
         detail: String,
     },
     /// A package body could not be positioned; no body solid was published.
     ComponentBodyTransformFailed {
+        /// Placed instance.
         instance: String,
+        /// Stable validation category.
         kind: csgrs::errors::ValidationErrorKind,
+        /// Rendered transform error.
         detail: String,
     },
     /// A declared package body outline could not produce material topology.
-    InvalidComponentBody(String),
+    InvalidComponentBody(
+        /// Placed instance whose envelope failed polygon construction.
+        String,
+    ),
     /// A valid package body profile could not be extruded without losing geometry.
     ComponentBodyExtrusionFailed {
         /// Logical placed instance.
@@ -772,10 +884,15 @@ pub enum Pcb3dAssemblyOmission {
     },
     /// A parsed model could not be transformed; no placed model was published.
     ExternalPackageModelTransformFailed {
+        /// Placed instance.
         instance: String,
+        /// Zero-based model index in the pattern.
         model_index: usize,
+        /// Retained source reference.
         uri: String,
+        /// Stable validation category.
         kind: csgrs::errors::ValidationErrorKind,
+        /// Rendered transform error.
         detail: String,
     },
 }
@@ -789,7 +906,7 @@ pub struct Pcb3dAssemblyReport {
     pub predicate_certainty: GeometryCertainty,
     /// Independently inspectable physical layers in front-to-back order.
     pub layers: Vec<Pcb3dLayer>,
-    /// Placed component body envelopes in logical-instance order.
+    /// Successfully extruded body envelopes in placement order.
     pub component_bodies: Vec<Pcb3dComponentBody>,
     /// Successfully resolved and placed external component meshes.
     pub component_models: Vec<Pcb3dComponentModel>,
@@ -876,10 +993,14 @@ pub enum Pcb3dGltfError {
     /// No layer or component solid was available.
     EmptyAssembly,
     /// The geometry-format adapter rejected a named object or finite coordinate.
-    Geometry(String),
+    Geometry(
+        /// Diagnostic from object construction or scene serialization.
+        String,
+    ),
 }
 
 impl Display for Pcb3dGltfError {
+    /// Distinguish an empty assembly from a scene adapter failure.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyAssembly => formatter.write_str("3D review assembly has no scene objects"),
@@ -910,22 +1031,44 @@ pub enum GeometryMaterializationError {
         BoardBoundaryGeometryError,
     ),
     /// A polygon failed to produce material topology.
-    InvalidPolygon(String),
+    InvalidPolygon(
+        /// Source label or invalid contour description.
+        String,
+    ),
     /// Route centerline construction failed.
-    InvalidRoute(String),
+    InvalidRoute(
+        /// Route or stroked primitive whose centerline is invalid.
+        String,
+    ),
     /// Exact route outlining was uncertain or unsupported.
-    RouteOutline(String),
+    RouteOutline(
+        /// Stroke, subdivision or coordinate projection diagnostic.
+        String,
+    ),
     /// A profile boolean failed.
-    Boolean(String),
+    Boolean(
+        /// Operation and failing source when available.
+        String,
+    ),
     /// Exact zone-island classification or area comparison was indeterminate.
-    ZoneIsland(String),
+    ZoneIsland(
+        /// Component or classification diagnostic.
+        String,
+    ),
     /// Native bounds could not be established; retain the curve diagnostic.
-    Bounds(ExactCurveError),
+    Bounds(
+        /// Original curve bounds error.
+        ExactCurveError,
+    ),
     /// A modeling constructor failed; no replacement profile was published.
-    Construction(csgrs::errors::ValidationError),
+    Construction(
+        /// Original constructor or transform validation failure.
+        csgrs::errors::ValidationError,
+    ),
 }
 
 impl Display for GeometryMaterializationError {
+    /// Identify the failing stage and include the retained source diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
@@ -956,6 +1099,7 @@ impl Display for GeometryMaterializationError {
 }
 
 impl std::error::Error for GeometryMaterializationError {
+    /// Expose original stitching, boundary, bounds and modeling failures when retained.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Stitching(error) => Some(error),
@@ -975,7 +1119,11 @@ impl PcbLayout {
     ///
     /// Inspect the report for projection, omission and certainty records.
     /// Aggregation is optional. A blocked aggregate can retain a diagnostic
-    /// alongside successful source features.
+    /// alongside successful source features. Invalid options, failed feature
+    /// construction or undecidable required zone operations abort the pass.
+    /// Process zones in descending priority, breaking ties by ascending ID.
+    /// Line-only routes use exact strokes. A curved segment selects the
+    /// finite stroke for the entire route, including adjacent lines.
     pub fn materialize(
         &self,
         circuit: &Circuit,
@@ -1123,8 +1271,14 @@ impl PcbLayout {
                 .then_with(|| left.id.as_str().cmp(right.id.as_str()))
         });
         for zone in zones {
-            let (profile, evidence) =
-                materialize_zone(self, zone, &substrate, &copper_features, &decisions)?;
+            let (profile, evidence) = materialize_zone(
+                self,
+                zone,
+                &substrate,
+                &copper_features,
+                &stitching.vias,
+                &decisions,
+            )?;
             copper_features.push(MaterializedCopperFeature {
                 source: format!("zone:{}", zone.id.as_str()),
                 net: Some(zone.net.clone()),
@@ -1181,11 +1335,14 @@ impl PcbLayout {
     }
 }
 
+/// Clip to substrate, apply fill, cut gaps and restore clipped spokes before
+/// hard keepout and foreign-net cuts. Earlier zones participate as existing copper.
 fn materialize_zone(
     layout: &PcbLayout,
     zone: &CopperZone,
     substrate: &CurveRegion2,
     existing: &[MaterializedCopperFeature],
+    generated_vias: &[crate::PcbVia],
     decisions: &MaterializationDecisions,
 ) -> Result<(CurveRegion2, ZoneMaterializationEvidence), GeometryMaterializationError> {
     let source = format!("zone:{}", zone.id.as_str());
@@ -1213,7 +1370,7 @@ fn materialize_zone(
             decisions,
         )?,
     };
-    let mut keepout_profiles = Vec::new();
+    let mut applied_keepouts = 0;
     let mut hard_negative_profiles = Vec::new();
     let mut thermal_gap_profiles = Vec::new();
     let mut positive_additions = Vec::new();
@@ -1231,8 +1388,8 @@ fn materialize_zone(
             &format!("zone {} keepout {}", zone.id.as_str(), keepout.id.as_str()),
             decisions,
         )?;
-        hard_negative_profiles.push(keepout_profile.clone());
-        keepout_profiles.push((keepout.id.as_str(), keepout_profile));
+        hard_negative_profiles.push(keepout_profile);
+        applied_keepouts += 1;
     }
     let mut cleared_foreign_features = 0;
     let mut treated_same_net_lands = 0;
@@ -1286,28 +1443,29 @@ fn materialize_zone(
                 )?;
                 thermal_gap_profiles.push(clearance.clone());
                 let spokes = thermal_spoke_mask(
-                    &zone.boundary,
                     &feature.anchor,
                     spoke_width,
                     *spoke_count,
                     &clearance,
                     decisions,
                 )?;
-                let mut spokes =
-                    if axis_aligned_rectangle_contains_region(&zone.boundary, &spokes, decisions) {
-                        spokes
-                    } else {
-                        zone_boolean(
-                            &source,
-                            &format!("clip thermal spokes to boundary for {}", feature.source),
-                            decisions.exact_curve(|| {
-                                spokes
-                                    .boolean_region(&boundary, hypercurve::BooleanOp::Intersection)
-                            }),
-                        )?
-                    };
+                // The authored boundary alone does not account for substrate cutouts.
+                let mut spokes = zone_boolean(
+                    &source,
+                    &format!(
+                        "clip thermal spokes to board and zone for {}",
+                        feature.source
+                    ),
+                    decisions.exact_curve(|| {
+                        spokes.boolean_region(&boundary, hypercurve::BooleanOp::Intersection)
+                    }),
+                )?;
                 if let MaterializedCopperIdentity::Via(via_id) = &feature.identity
-                    && let Some(via) = layout.vias.iter().find(|via| &via.id == via_id)
+                    && let Some(via) = layout
+                        .vias
+                        .iter()
+                        .chain(generated_vias)
+                        .find(|via| &via.id == via_id)
                 {
                     let drill = DrillHit {
                         source: format!("via:{}", via.id.as_str()),
@@ -1392,7 +1550,7 @@ fn materialize_zone(
             cleared_foreign_features,
             treated_same_net_lands,
             thermal_bounding_box_projections,
-            applied_keepouts: keepout_profiles.len(),
+            applied_keepouts,
             initial_islands: islands.initial,
             retained_islands: islands.retained,
             pruned_unconnected_islands: islands.pruned_unconnected,
@@ -1401,14 +1559,22 @@ fn materialize_zone(
     ))
 }
 
+/// Local component accounting before copying counts into zone evidence.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct ZoneIslandRealization {
+    /// Material loops before pruning, or normalized components when pruning.
     initial: usize,
+    /// Components or loops surviving the policy.
     retained: usize,
+    /// Discarded components with no same-net material intersection.
     pruned_unconnected: usize,
+    /// Discarded components also subject to a strict area threshold.
     pruned_below_area: usize,
 }
 
+/// Count material loops when retaining everything. For pruning, require
+/// regularized same-net intersection on this layer and discard disconnected
+/// components only below the optional strict area threshold.
 fn apply_zone_island_policy(
     source: &str,
     zone: &CopperZone,
@@ -1530,6 +1696,9 @@ fn apply_zone_island_policy(
     Ok((retained.unwrap_or_else(CurveRegion2::empty), realization))
 }
 
+/// Center horizontal strips at pitch intervals starting at the negative sum
+/// of the bounding-box spans in local coordinates. Rotate about the zone center and
+/// intersect their union with the board-clipped boundary.
 fn hatch_zone(
     source: &str,
     boundary: &CurveRegion2,
@@ -1542,6 +1711,8 @@ fn hatch_zone(
     let (center, extent) = zone_center_extent(points, decisions)?;
     let pitch = line_width.clone() + gap.clone();
     let mut offset = -extent.clone();
+    let stripe = decisions.rectangle(extent.clone() + extent.clone(), line_width.clone())?;
+    let stripe = decisions.translated(&stripe, -extent.clone(), -half(line_width)?)?;
     let mut stripes: Option<CurveRegion2> = None;
     loop {
         match decisions.compare_reals(&offset, &extent) {
@@ -1549,11 +1720,7 @@ fn hatch_zone(
             Some(Ordering::Greater) => break,
             None => return Err(GeometryMaterializationError::Arithmetic),
         }
-        let stripe = decisions.translated(
-            &decisions.rectangle(extent.clone() + extent.clone(), line_width.clone())?,
-            Real::zero(),
-            offset.clone(),
-        )?;
+        let stripe = decisions.translated(&stripe, Real::zero(), offset.clone())?;
         let stripe = match decisions.compare_reals(angle_degrees, &Real::zero()) {
             Some(Ordering::Equal) => stripe,
             Some(_) => decisions.rotated(&stripe, angle_degrees.clone())?,
@@ -1582,82 +1749,81 @@ fn hatch_zone(
     )
 }
 
+/// Intersect equally spaced radial strips with the clearance bounding box.
+/// Even counts pair opposite rays. Empty clearance produces no spokes.
+/// The caller clips to the board and cuts via drills.
 fn thermal_spoke_mask(
-    zone_boundary: &[Point2],
     center: &Point2,
     width: &Real,
     count: u8,
     clearance: &CurveRegion2,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
-    let (_, extent) = zone_center_extent(zone_boundary, decisions)?;
-    let span = extent.clone() + extent.clone();
-    let spokes = if count == 4 {
-        let horizontal = decisions.translated(
-            &decisions.rectangle(span.clone(), width.clone())?,
-            center.x.clone(),
-            center.y.clone(),
-        )?;
-        let vertical = decisions.translated(
-            &decisions.rectangle(width.clone(), span)?,
-            center.x.clone(),
-            center.y.clone(),
-        )?;
-        zone_boolean(
-            "thermal-spokes",
-            "merge exact orthogonal spoke masks",
-            decisions
-                .exact_curve(|| horizontal.boolean_region(&vertical, hypercurve::BooleanOp::Union)),
-        )?
-    } else {
-        let step = (Real::from(360) / Real::from(count))
-            .map_err(|_| GeometryMaterializationError::Arithmetic)?;
-        let mut spokes: Option<CurveRegion2> = None;
-        for index in 0..count {
-            let angle = step.clone() * Real::from(index);
-            let spoke =
-                decisions.rotated(&decisions.rectangle(span.clone(), width.clone())?, angle)?;
-            let spoke = decisions.translated(&spoke, center.x.clone(), center.y.clone())?;
-            spokes = Some(match spokes {
-                None => spoke,
-                Some(existing) => zone_boolean(
-                    "thermal-spokes",
-                    "merge spoke masks",
-                    decisions.exact_curve(|| {
-                        existing.boolean_region(&spoke, hypercurve::BooleanOp::Union)
-                    }),
-                )?,
-            });
-        }
-        spokes.ok_or(GeometryMaterializationError::Arithmetic)?
-    };
     let Some(bounds) = decisions
         .exact_curve(|| clearance.bounds())
         .map_err(GeometryMaterializationError::Bounds)?
     else {
         return Ok(CurveRegion2::empty());
     };
-    let width = bounds.max_x() - bounds.min_x();
-    let height = bounds.max_y() - bounds.min_y();
-    let two = Real::from(2);
-    let clip_center = Point2::new(
-        ((bounds.min_x() + bounds.max_x()) / two.clone())
-            .map_err(|_| GeometryMaterializationError::Arithmetic)?,
-        ((bounds.min_y() + bounds.max_y()) / two)
-            .map_err(|_| GeometryMaterializationError::Arithmetic)?,
-    );
+    let box_width = bounds.max_x() - bounds.min_x();
+    let box_height = bounds.max_y() - bounds.min_y();
     let clip = decisions.translated(
-        &decisions.rectangle(width, height)?,
-        clip_center.x,
-        clip_center.y,
+        &decisions.rectangle(box_width.clone(), box_height.clone())?,
+        bounds.min_x().clone(),
+        bounds.min_y().clone(),
     )?;
-    zone_boolean(
-        "thermal-spokes",
-        "clip spoke masks to land clearance bounds",
-        decisions.exact_curve(|| spokes.boolean_region(&clip, hypercurve::BooleanOp::Intersection)),
-    )
+    let half_width = half(width)?;
+    // Opposite rays share a bar only for even counts. For odd counts the
+    // local strip starts at x = 0 so it cannot add an unrequested antipode.
+    let paired = count.is_multiple_of(2);
+    let strips = if paired { count / 2 } else { count };
+    let step = (Real::from(360) / Real::from(count))
+        .map_err(|_| GeometryMaterializationError::Arithmetic)?;
+    // An L1 upper bound reaches every corner even for an off-center pad.
+    let reach = box_width
+        + box_height
+        + (&center.x - bounds.min_x()).abs()
+        + (&center.y - bounds.min_y()).abs();
+    let (start, length) = if paired {
+        (-reach.clone(), &reach + &reach)
+    } else {
+        (Real::zero(), reach)
+    };
+    let strip = decisions.translated(
+        &decisions.rectangle(length, width.clone())?,
+        start,
+        -half_width,
+    )?;
+    let mut spokes = None::<CurveRegion2>;
+    for index in 0..strips {
+        let rotated = if index == 0 {
+            strip.clone()
+        } else {
+            decisions.rotated(&strip, step.clone() * Real::from(index))?
+        };
+        let placed = decisions.translated(&rotated, center.x.clone(), center.y.clone())?;
+        let clipped = zone_boolean(
+            "thermal-spokes",
+            "clip to clearance bounds",
+            decisions
+                .exact_curve(|| placed.boolean_region(&clip, hypercurve::BooleanOp::Intersection)),
+        )?;
+        spokes = Some(match spokes {
+            None => clipped,
+            Some(existing) => zone_boolean(
+                "thermal-spokes",
+                "merge spoke masks",
+                decisions.exact_curve(|| {
+                    existing.boolean_region(&clipped, hypercurve::BooleanOp::Union)
+                }),
+            )?,
+        });
+    }
+    spokes.ok_or(GeometryMaterializationError::Arithmetic)
 }
 
+/// Return the bounding-box center and the sum of its spans as a conservative
+/// hatch reach. Reject empty input or undecided extrema.
 fn zone_center_extent(
     points: &[Point2],
     decisions: &MaterializationDecisions,
@@ -1702,76 +1868,8 @@ fn zone_center_extent(
     Ok((center, extent))
 }
 
-fn axis_aligned_rectangle_contains_region(
-    points: &[Point2],
-    region: &CurveRegion2,
-    decisions: &MaterializationDecisions,
-) -> bool {
-    let points = if points.len() == 5 && points.first() == points.last() {
-        &points[..4]
-    } else {
-        points
-    };
-    if points.len() != 4 {
-        return false;
-    }
-
-    let mut xs = Vec::<&Real>::with_capacity(2);
-    let mut ys = Vec::<&Real>::with_capacity(2);
-    for point in points {
-        if !xs.contains(&&point.x) {
-            xs.push(&point.x);
-        }
-        if !ys.contains(&&point.y) {
-            ys.push(&point.y);
-        }
-    }
-    if xs.len() != 2 || ys.len() != 2 {
-        return false;
-    }
-    let (min_x, max_x) = match decisions.compare_reals(xs[0], xs[1]) {
-        Some(Ordering::Less) => (xs[0], xs[1]),
-        Some(Ordering::Greater) => (xs[1], xs[0]),
-        Some(Ordering::Equal) | None => return false,
-    };
-    let (min_y, max_y) = match decisions.compare_reals(ys[0], ys[1]) {
-        Some(Ordering::Less) => (ys[0], ys[1]),
-        Some(Ordering::Greater) => (ys[1], ys[0]),
-        Some(Ordering::Equal) | None => return false,
-    };
-    if xs.iter().any(|x| {
-        ys.iter().any(|y| {
-            points
-                .iter()
-                .filter(|point| {
-                    decisions.compare_reals(&point.x, x) == Some(Ordering::Equal)
-                        && decisions.compare_reals(&point.y, y) == Some(Ordering::Equal)
-                })
-                .count()
-                != 1
-        })
-    }) {
-        return false;
-    }
-
-    let Ok(Some(bounds)) = decisions.exact_curve(|| region.bounds()) else {
-        return false;
-    };
-    matches!(
-        decisions.compare_reals(bounds.min_x(), min_x),
-        Some(Ordering::Equal | Ordering::Greater)
-    ) && matches!(
-        decisions.compare_reals(bounds.max_x(), max_x),
-        Some(Ordering::Equal | Ordering::Less)
-    ) && matches!(
-        decisions.compare_reals(bounds.min_y(), min_y),
-        Some(Ordering::Equal | Ordering::Greater)
-    ) && matches!(
-        decisions.compare_reals(bounds.max_y(), max_y),
-        Some(Ordering::Equal | Ordering::Less)
-    )
-}
-
+/// Drop a cutter only after a decided empty regularized intersection.
+/// Keep it for the full composition if the precheck fails.
 fn profiles_may_intersect(
     left: &CurveRegion2,
     right: &CurveRegion2,
@@ -1783,6 +1881,7 @@ fn profiles_may_intersect(
         .unwrap_or(true)
 }
 
+/// Offset a copper feature with round corners and attach zone and operation context to failures.
 fn zone_offset(
     source: &str,
     operation: &str,
@@ -1797,6 +1896,7 @@ fn zone_offset(
         })
 }
 
+/// Retain the zone identity and operation when a required Boolean fails.
 fn zone_boolean(
     source: &str,
     operation: &str,
@@ -1807,6 +1907,7 @@ fn zone_boolean(
     })
 }
 
+/// Compose signed loop roles for a solid pour and label any aggregate failure.
 fn zone_compound(
     source: &str,
     operation: &str,
@@ -1819,6 +1920,8 @@ fn zone_compound(
     })
 }
 
+/// Cut thermal gaps, add spokes, then subtract hard exclusions in order.
+/// Abort on the first unresolved Boolean before publishing a partial fill.
 fn regularized_zone_composition(
     source: &str,
     mut profile: CurveRegion2,
@@ -1856,8 +1959,63 @@ fn regularized_zone_composition(
     Ok(profile)
 }
 
+/// Match aggregate multiplicities to source features. Collect all mismatches so
+/// a partial preview can omit just the affected layers. Fabrication rejects
+/// the whole inventory on any mismatch.
+fn image_issues<K: Copy + Ord + std::fmt::Debug>(
+    aggregated: bool,
+    sources: impl Iterator<Item = K>,
+    images: impl Iterator<Item = (K, usize)>,
+) -> BTreeMap<K, String> {
+    let mut counts = BTreeMap::new();
+    let mut issues = BTreeMap::new();
+    for key in sources {
+        *counts.entry(key).or_insert(0usize) += 1;
+    }
+    for (key, count) in images {
+        if !aggregated || counts.remove(&key) != Some(count) {
+            issues.insert(key, format!("unexpected image or source count for {key:?}"));
+        }
+    }
+    for key in counts.into_keys() {
+        let reason = if aggregated {
+            "missing image"
+        } else {
+            "aggregation disabled"
+        };
+        issues.insert(key, format!("{reason} for {key:?}"));
+    }
+    issues
+}
+
 impl PcbMaterializationReport {
-    /// Extrudes decided materialized images into an exact-Z stackup preview.
+    /// Identify missing, repeated or miscounted copper aggregates by routing layer.
+    pub(crate) fn copper_image_issues(&self) -> BTreeMap<TraceLayer, String> {
+        image_issues(
+            self.layer_images_aggregated,
+            self.copper_features.iter().map(|f| f.layer),
+            self.copper_layers
+                .iter()
+                .map(|i| (i.layer, i.source_feature_count)),
+        )
+    }
+
+    /// Identify unavailable or inconsistent process images by side and purpose.
+    pub(crate) fn process_image_issues(&self) -> BTreeMap<ProcessLayerRole, String> {
+        image_issues(
+            self.layer_images_aggregated,
+            self.process_features.iter().map(|f| f.role),
+            self.process_layers
+                .iter()
+                .map(|i| (i.role, i.source_feature_count)),
+        )
+    }
+
+    /// Build a partial preview from this report and its matching layout.
+    /// Stack order runs from the front at total thickness to the back at
+    /// zero. Omitted layers still contribute thickness. A failed opening
+    /// union or subtraction suppresses the affected mask solid. A failed
+    /// drill can leave a layer visible with an omission.
     ///
     /// Layer solids remain separate so metadata and unresolved copper never
     /// disappear into a boolean assembly. Retained drills, routed slots, and
@@ -1882,6 +2040,9 @@ impl PcbMaterializationReport {
         self.stackup_3d_internal(layout, Some(resolver))
     }
 
+    /// Start at the back plane, then present layers in authored order. Carry forward
+    /// predicate qualification and report unavailable images, failed drill cuts,
+    /// extrusions and missing placement references individually.
     fn stackup_3d_internal(
         &self,
         layout: &PcbLayout,
@@ -1893,7 +2054,22 @@ impl PcbMaterializationReport {
         let mut layers = Vec::new();
         let mut omissions = Vec::new();
         let mut subtractions = Vec::new();
-        let mut z_start = Real::zero();
+        let copper_issues = self.copper_image_issues();
+        let process_issues = self.process_image_issues();
+        // Back is Z=0 and the component mounting plane on the front is
+        // Z=total_thickness. Keep the authored presentation and decision order.
+        let mut total_thickness = Real::zero();
+        let elevations = layout
+            .stackup
+            .layers
+            .iter()
+            .rev()
+            .map(|layer| {
+                let base = total_thickness.clone();
+                total_thickness += layer.thickness.clone();
+                base
+            })
+            .collect::<Vec<_>>();
         let first_conductor = layout
             .stackup
             .layers
@@ -1915,7 +2091,13 @@ impl PcbMaterializationReport {
             }
         }
 
-        for (layer_index, layer) in layout.stackup.layers.iter().enumerate() {
+        for ((layer_index, layer), z_start) in layout
+            .stackup
+            .layers
+            .iter()
+            .enumerate()
+            .zip(elevations.into_iter().rev())
+        {
             let kind = match &layer.kind {
                 crate::StackupLayerKind::Conductor(routing_layer) => Pcb3dLayerKind::Copper {
                     routing_layer: *routing_layer,
@@ -1929,125 +2111,133 @@ impl PcbMaterializationReport {
                     Pcb3dLayerKind::Custom(name.clone())
                 }
             };
-            let profile = match &kind {
+            let mut profile = match &kind {
                 Pcb3dLayerKind::Copper { routing_layer } => {
-                    match self
+                    let layer = routing_layer.0;
+                    if let Some(blocker) = copper_issues.get(routing_layer) {
+                        omissions.push(Pcb3dAssemblyOmission::BlockedCopperLayer {
+                            layer,
+                            blocker: blocker.clone(),
+                        });
+                        continue;
+                    }
+                    let Some(image) = self
                         .copper_layers
                         .iter()
-                        .find(|image| image.layer == *routing_layer)
-                    {
-                        Some(image) => {
-                            if let Some(blocker) = &image.blocker {
-                                omissions.push(Pcb3dAssemblyOmission::BlockedCopperLayer {
-                                    layer: routing_layer.0,
-                                    blocker: blocker.clone(),
-                                });
-                                None
-                            } else if let Some(copper) = &image.copper {
-                                Some(copper.clone())
-                            } else {
-                                omissions.push(Pcb3dAssemblyOmission::EmptyCopperLayer {
-                                    layer: routing_layer.0,
-                                });
-                                None
-                            }
-                        }
-                        None => {
-                            omissions.push(Pcb3dAssemblyOmission::EmptyCopperLayer {
-                                layer: routing_layer.0,
-                            });
-                            None
-                        }
-                    }
+                        .find(|i| i.layer == *routing_layer)
+                    else {
+                        omissions.push(Pcb3dAssemblyOmission::EmptyCopperLayer { layer });
+                        continue;
+                    };
+                    let (Some(copper), None) = (&image.copper, &image.blocker) else {
+                        omissions.push(Pcb3dAssemblyOmission::BlockedCopperLayer {
+                            layer,
+                            blocker: image
+                                .blocker
+                                .clone()
+                                .unwrap_or_else(|| "missing copper union".into()),
+                        });
+                        continue;
+                    };
+                    copper.clone()
                 }
-                Pcb3dLayerKind::Dielectric
-                | Pcb3dLayerKind::SolderMask
-                | Pcb3dLayerKind::Custom(_) => Some(self.substrate.clone()),
-            };
-            if let Some(mut profile) = profile {
-                if matches!(kind, Pcb3dLayerKind::SolderMask) {
+                Pcb3dLayerKind::SolderMask => {
                     let role = match (first_conductor, last_conductor) {
                         (Some(first), _) if layer_index < first => {
-                            Some(ProcessLayerRole::FrontSolderMask)
+                            ProcessLayerRole::FrontSolderMask
                         }
-                        (_, Some(last)) if layer_index > last => {
-                            Some(ProcessLayerRole::BackSolderMask)
-                        }
+                        (_, Some(last)) if layer_index > last => ProcessLayerRole::BackSolderMask,
                         _ => {
                             omissions.push(Pcb3dAssemblyOmission::SolderMaskSideIndeterminate(
                                 layer.name.clone(),
                             ));
-                            None
+                            continue;
                         }
                     };
-                    if let Some(role) = role
-                        && let Some(image) =
-                            self.process_layers.iter().find(|image| image.role == role)
-                    {
-                        if let Some(blocker) = &image.blocker {
+                    if let Some(blocker) = process_issues.get(&role) {
+                        omissions.push(Pcb3dAssemblyOmission::SolderMaskImageBlocked {
+                            layer: layer.name.clone(),
+                            blocker: blocker.clone(),
+                        });
+                        continue;
+                    }
+                    if let Some(image) = self.process_layers.iter().find(|i| i.role == role) {
+                        let (Some(openings), None) = (&image.image, &image.blocker) else {
                             omissions.push(Pcb3dAssemblyOmission::SolderMaskImageBlocked {
                                 layer: layer.name.clone(),
-                                blocker: blocker.clone(),
+                                blocker: image
+                                    .blocker
+                                    .clone()
+                                    .unwrap_or_else(|| "missing mask union".into()),
                             });
-                        } else if let Some(openings) = &image.image {
-                            match decisions.exact_curve(|| {
-                                profile.boolean_region(openings, hypercurve::BooleanOp::Difference)
-                            }) {
-                                Ok(realized) => {
-                                    profile = realized;
-                                    subtractions.push(Pcb3dSubtractionEvidence {
-                                        layer: layer.name.clone(),
-                                        kind: Pcb3dSubtractionKind::SolderMaskOpenings {
-                                            role,
-                                            source_feature_count: image.source_feature_count,
-                                        },
-                                    });
-                                }
-                                Err(error) => omissions.push(
+                            continue;
+                        };
+                        match decisions.exact_curve(|| {
+                            self.substrate
+                                .boolean_region(openings, hypercurve::BooleanOp::Difference)
+                        }) {
+                            Ok(realized) => {
+                                subtractions.push(Pcb3dSubtractionEvidence {
+                                    layer: layer.name.clone(),
+                                    kind: Pcb3dSubtractionKind::SolderMaskOpenings {
+                                        role,
+                                        source_feature_count: image.source_feature_count,
+                                    },
+                                });
+                                realized
+                            }
+                            Err(error) => {
+                                omissions.push(
                                     Pcb3dAssemblyOmission::SolderMaskSubtractionFailed {
                                         layer: layer.name.clone(),
                                         detail: format!("{error:?}"),
                                     },
-                                ),
+                                );
+                                continue;
                             }
                         }
+                    } else {
+                        self.substrate.clone()
                     }
                 }
-                for (drill_index, (drill, cutter)) in drill_profiles.iter().enumerate() {
-                    match subtract_drill_exact(&profile, drill, cutter, &decisions) {
-                        Ok(realized) => {
-                            profile = realized;
-                            subtractions.push(Pcb3dSubtractionEvidence {
-                                layer: layer.name.clone(),
-                                kind: Pcb3dSubtractionKind::Drill {
-                                    source: drill.source.clone(),
-                                    plating: drill.plating,
-                                },
-                            });
-                        }
-                        Err(error) => {
-                            // Aggregated copper retains exact signed loop
-                            // composition so large layers need not be
-                            // regularized eagerly. If a later drill encounters
-                            // coincident aggregate carriers, rebuild just this
-                            // layer by distributing the reached drill cuts
-                            // over its source features and unioning the exact
-                            // results. This is the set identity
-                            // `(A ∪ B) \ D = (A \ D) ∪ (B \ D)`; no projection
-                            // or approximation is introduced.
-                            let rebuilt = match kind {
-                                Pcb3dLayerKind::Copper { routing_layer } => {
-                                    let features = self
-                                        .copper_features
-                                        .iter()
-                                        .filter(|feature| feature.layer == routing_layer);
-                                    let mut rebuilt = Ok(None::<CurveRegion2>);
-                                    for feature in features {
-                                        let mut drilled = Ok(feature.profile.clone());
-                                        for (replay_drill, replay_cutter) in
-                                            drill_profiles.iter().take(drill_index + 1)
-                                        {
-                                            drilled = drilled.and_then(|current| {
+                Pcb3dLayerKind::Dielectric | Pcb3dLayerKind::Custom(_) => self.substrate.clone(),
+            };
+            for (drill_index, (drill, cutter)) in drill_profiles.iter().enumerate() {
+                match subtract_drill_exact(&profile, drill, cutter, &decisions) {
+                    Ok(realized) => {
+                        profile = realized;
+                        subtractions.push(Pcb3dSubtractionEvidence {
+                            layer: layer.name.clone(),
+                            kind: Pcb3dSubtractionKind::Drill {
+                                source: drill.source.clone(),
+                                plating: drill.plating,
+                            },
+                        });
+                    }
+                    Err(error) => {
+                        // Aggregated copper retains exact signed loop
+                        // composition so large layers need not be
+                        // regularized eagerly. If a later drill encounters
+                        // coincident aggregate carriers, rebuild just this
+                        // layer by distributing the reached drill cuts
+                        // over its source features and unioning the exact
+                        // results. This is the set identity
+                        // `(A ∪ B) \ D = (A \ D) ∪ (B \ D)`; no projection
+                        // or approximation is introduced.
+                        let rebuilt = match kind {
+                            Pcb3dLayerKind::Copper { routing_layer } => {
+                                let features = self
+                                    .copper_features
+                                    .iter()
+                                    .filter(|feature| feature.layer == routing_layer);
+                                let mut rebuilt = Ok(None::<CurveRegion2>);
+                                for feature in features {
+                                    let mut drilled = Ok(feature.profile.clone());
+                                    for (replay_drill, replay_cutter) in
+                                        drill_profiles.iter().take(drill_index + 1)
+                                    {
+                                        drilled =
+                                            drilled.and_then(|current| {
                                                 subtract_drill_exact(
                                                     &current,
                                                     replay_drill,
@@ -2058,105 +2248,105 @@ impl PcbMaterializationReport {
                                                     format!("feature {}: {error}", feature.source)
                                                 })
                                             });
-                                        }
-                                        rebuilt = rebuilt.and_then(|aggregate| {
-                                            drilled.and_then(|drilled| match aggregate {
-                                                Some(aggregate) => decisions
-                                                    .exact_curve(|| {
-                                                        aggregate.boolean_region(
-                                                            &drilled,
-                                                            hypercurve::BooleanOp::Union,
-                                                        )
-                                                    })
-                                                    .map(Some)
-                                                    .map_err(|error| format!("{error:?}")),
-                                                None => Ok(Some(drilled)),
-                                            })
-                                        });
                                     }
-                                    match rebuilt {
-                                        Ok(Some(rebuilt)) => Ok(rebuilt),
-                                        Ok(None) => Err(error.clone()),
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                _ => Err(error.clone()),
-                            };
-                            match rebuilt {
-                                Ok(realized) => {
-                                    profile = realized;
-                                    subtractions.push(Pcb3dSubtractionEvidence {
-                                        layer: layer.name.clone(),
-                                        kind: Pcb3dSubtractionKind::Drill {
-                                            source: drill.source.clone(),
-                                            plating: drill.plating,
-                                        },
+                                    rebuilt = rebuilt.and_then(|aggregate| {
+                                        drilled.and_then(|drilled| match aggregate {
+                                            Some(aggregate) => decisions
+                                                .exact_curve(|| {
+                                                    aggregate.boolean_region(
+                                                        &drilled,
+                                                        hypercurve::BooleanOp::Union,
+                                                    )
+                                                })
+                                                .map(Some)
+                                                .map_err(|error| format!("{error:?}")),
+                                            None => Ok(Some(drilled)),
+                                        })
                                     });
                                 }
-                                Err(rebuild_error) => {
-                                    omissions.push(Pcb3dAssemblyOmission::DrillSubtractionFailed {
-                                        source: drill.source.clone(),
-                                        layer: layer.name.clone(),
-                                        detail: format!(
-                                            "aggregate: {error}; exact layer replay: \
-                                             {rebuild_error}"
-                                        ),
-                                    })
+                                match rebuilt {
+                                    Ok(Some(rebuilt)) => Ok(rebuilt),
+                                    Ok(None) => Err(error.clone()),
+                                    Err(error) => Err(error),
                                 }
                             }
-                        }
-                    }
-                }
-                if profile.is_empty() {
-                    z_start += layer.thickness.clone();
-                    continue;
-                }
-                let metadata = Pcb3dLayerMetadata {
-                    name: layer.name.clone(),
-                    kind,
-                    z_start: z_start.clone(),
-                    thickness: layer.thickness.clone(),
-                };
-                match decisions.consume_geometry(curve::try_extrude(
-                    &profile,
-                    layer.thickness.clone(),
-                    decisions.geometry_context(),
-                )) {
-                    Ok(geometry) => {
-                        match geometry.translated(Real::zero(), Real::zero(), z_start.clone()) {
-                            Ok(geometry) => {
-                                let solid =
-                                    AttributedMesh::from_uniform(geometry, metadata.clone());
-                                layers.push(Pcb3dLayer { metadata, solid });
-                            }
-                            Err(error) => {
-                                omissions.push(Pcb3dAssemblyOmission::LayerTransformFailed {
+                            _ => Err(error.clone()),
+                        };
+                        match rebuilt {
+                            Ok(realized) => {
+                                profile = realized;
+                                subtractions.push(Pcb3dSubtractionEvidence {
                                     layer: layer.name.clone(),
-                                    kind: error.kind(),
-                                    detail: error.to_string(),
+                                    kind: Pcb3dSubtractionKind::Drill {
+                                        source: drill.source.clone(),
+                                        plating: drill.plating,
+                                    },
+                                });
+                            }
+                            Err(rebuild_error) => {
+                                omissions.push(Pcb3dAssemblyOmission::DrillSubtractionFailed {
+                                    source: drill.source.clone(),
+                                    layer: layer.name.clone(),
+                                    detail: format!(
+                                        "aggregate: {error}; exact layer replay: \
+                                             {rebuild_error}"
+                                    ),
                                 })
                             }
                         }
                     }
-                    Err(error) => {
-                        omissions.push(Pcb3dAssemblyOmission::LayerExtrusionFailed {
-                            layer: layer.name.clone(),
-                            detail: error.to_string(),
-                        });
-                    }
                 }
             }
-            z_start += layer.thickness.clone();
+            if profile.is_empty() {
+                continue;
+            }
+            let metadata = Pcb3dLayerMetadata {
+                name: layer.name.clone(),
+                kind,
+                z_start: z_start.clone(),
+                thickness: layer.thickness.clone(),
+            };
+            match decisions.consume_geometry(curve::try_extrude(
+                &profile,
+                layer.thickness.clone(),
+                decisions.geometry_context(),
+            )) {
+                Ok(geometry) => {
+                    match geometry.translated(Real::zero(), Real::zero(), z_start.clone()) {
+                        Ok(geometry) => {
+                            let solid = AttributedMesh::from_uniform(geometry, metadata.clone());
+                            layers.push(Pcb3dLayer { metadata, solid });
+                        }
+                        Err(error) => omissions.push(Pcb3dAssemblyOmission::LayerTransformFailed {
+                            layer: layer.name.clone(),
+                            kind: error.kind(),
+                            detail: error.to_string(),
+                        }),
+                    }
+                }
+                Err(error) => {
+                    omissions.push(Pcb3dAssemblyOmission::LayerExtrusionFailed {
+                        layer: layer.name.clone(),
+                        detail: error.to_string(),
+                    });
+                }
+            }
         }
         let mut component_bodies = Vec::new();
         let mut component_models = Vec::new();
         let mut model_resolutions = Vec::new();
         for placement in &layout.placements {
-            let pattern = layout
+            let Some(pattern) = layout
                 .land_patterns
                 .iter()
                 .find(|pattern| pattern.id == placement.land_pattern)
-                .expect("validated placement pattern exists");
+            else {
+                omissions.push(Pcb3dAssemblyOmission::MissingLandPattern {
+                    instance: placement.instance.clone(),
+                    land_pattern: placement.land_pattern.clone(),
+                });
+                continue;
+            };
             if let Some(body) = &pattern.body {
                 let outline = body
                     .outline
@@ -2166,7 +2356,7 @@ impl PcbMaterializationReport {
                 match polygon_profile(&outline, placement.instance.as_str(), &decisions) {
                     Ok(profile) => {
                         let body_z = match placement.side {
-                            BoardSide::Front => z_start.clone() + body.standoff.clone(),
+                            BoardSide::Front => total_thickness.clone() + body.standoff.clone(),
                             BoardSide::Back => -body.standoff.clone() - body.height.clone(),
                         };
                         let metadata = Pcb3dComponentBodyMetadata {
@@ -2227,7 +2417,7 @@ impl PcbMaterializationReport {
                     placement,
                     &pattern.id,
                     model_index,
-                    &z_start,
+                    &total_thickness,
                 ) {
                     Ok((model, evidence)) => {
                         component_models.push(model);
@@ -2244,13 +2434,17 @@ impl PcbMaterializationReport {
             component_bodies,
             component_models,
             model_resolutions,
-            total_thickness: z_start,
+            total_thickness,
             subtractions,
             omissions,
         }
     }
 }
 
+/// Fetch, hash and parse one supported external mesh. Apply model scale,
+/// rotation and offset, reflect X and Z on the back, then apply board
+/// rotation and mounting translation. Report unsupported, empty, malformed
+/// and unplaceable inputs separately.
 fn resolve_component_model(
     resolver: &mut dyn Pcb3dModelResolver,
     reference: &Pcb3dModelReference,
@@ -2423,10 +2617,12 @@ fn resolve_component_model(
 }
 
 impl Pcb3dAssemblyReport {
-    /// Serializes every independently named layer and component body into one
-    /// self-contained glTF 2.0 review scene.
+    /// Serialize realized layers and external models into a self-contained
+    /// glTF 2.0 scene. A native body is included only when no external
+    /// model resolved for that instance. Reject empty assemblies, invalid
+    /// names and geometry the scene adapter cannot encode.
     ///
-    /// Exact source geometry remains in this report. The returned artifact
+    /// Source meshes remain in this report. The returned artifact
     /// explicitly records glTF's finite binary32 coordinate projection and
     /// carries the assembly omissions alongside stable semantic node identity.
     pub fn to_gltf(&self, scene_name: &str) -> Result<Pcb3dGltfReport, Pcb3dGltfError> {
@@ -2510,6 +2706,7 @@ impl Pcb3dAssemblyReport {
     }
 }
 
+/// Construct a centered circular cutter or round-ended swept slot from board coordinates.
 fn preview_drill_profile(
     drill: &DrillHit,
     circular_segments: usize,
@@ -2537,6 +2734,8 @@ fn preview_drill_profile(
     }
 }
 
+/// Try the complete cutter first. On round-hole failure retry from the
+/// original region with four exact sectors and return only a complete cut.
 fn subtract_drill_exact(
     profile: &CurveRegion2,
     drill: &DrillHit,
@@ -2569,6 +2768,8 @@ fn subtract_drill_exact(
     }
 }
 
+/// Partition a round drill at diagonal radii into four quarter disks.
+/// Reject a slot or any failed radial, arc or region construction.
 fn exact_round_drill_sectors(
     drill: &DrillHit,
     decisions: &MaterializationDecisions,
@@ -2946,6 +3147,8 @@ fn placed_process_role(role: &LayerRole, side: BoardSide) -> Option<ProcessLayer
     })
 }
 
+/// Lower local strokes, rings, polygons and text. Record missing stroke or
+/// font intent, skip whitespace and propagate errors from selected font bytes.
 fn graphic_profile(
     graphic: &LandPatternGraphic,
     options: &MaterializationOptions,
@@ -3075,6 +3278,8 @@ fn graphic_profile(
     }
 }
 
+/// Build an optional closed line chain and request a round-cap, round-join stroke.
+/// Only a blocked single open segment may retry as a transformed capsule.
 fn stroked_path_profile(
     points: &[Point2],
     closed: bool,
@@ -3143,6 +3348,8 @@ fn stroked_path_profile(
         .map_err(|error| GeometryMaterializationError::RouteOutline(format!("{source}: {error}")))
 }
 
+/// Align a centered capsule to a segment with an exact unit direction and midpoint.
+/// Require a proved positive squared length under the operation policy.
 fn exact_line_stroke_profile(
     start: &Point2,
     end: &Point2,
@@ -3185,6 +3392,7 @@ fn exact_line_stroke_profile(
         .map_err(|error| GeometryMaterializationError::RouteOutline(format!("{source}: {error}")))
 }
 
+/// Union the round-ended strokes of all edges, including the closing edge.
 fn stroked_polygon_profile(
     points: &[Point2],
     width: &Real,
@@ -3222,6 +3430,8 @@ fn stroked_polygon_profile(
     outline.ok_or_else(|| GeometryMaterializationError::InvalidPolygon(source.to_owned()))
 }
 
+/// Build centered primitive lands or use authored local polygon vertices.
+/// For an obround, compare spans before selecting the semicircle radius.
 fn pad_profile(
     pad: &LandPatternPad,
     _options: &MaterializationOptions,
@@ -3278,6 +3488,8 @@ fn pad_profile(
     }
 }
 
+/// Build four quarter arcs linked by noncollapsed tangent runs, then center
+/// the region. Equal spans with half-span radius give a disk.
 fn exact_rounded_rectangle_profile(
     width: &Real,
     height: &Real,
@@ -3346,6 +3558,7 @@ fn exact_rounded_rectangle_profile(
     center_pad_profile(region, width, height, decisions)
 }
 
+/// Specialize the rounded rectangle to a disk with the given radius.
 fn exact_circle_profile(
     radius: &Real,
     source: &str,
@@ -3355,6 +3568,7 @@ fn exact_circle_profile(
     exact_rounded_rectangle_profile(&diameter, &diameter, radius, source, decisions)
 }
 
+/// Append a validated tangent run only for distinct endpoints. Refuse undecided equality.
 fn push_exact_line(
     curves: &mut Vec<Curve2>,
     start: &CurvePoint2,
@@ -3373,6 +3587,7 @@ fn push_exact_line(
     Ok(())
 }
 
+/// Compare X before Y under the operation policy, stopping on uncertainty or a mismatch.
 fn curve_points_equal(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -3384,6 +3599,7 @@ fn curve_points_equal(
     )
 }
 
+/// Move a lower-left-origin profile so the midpoint of the given dimensions is local zero.
 fn center_pad_profile(
     profile: CurveRegion2,
     width: &Real,
@@ -3393,6 +3609,7 @@ fn center_pad_profile(
     decisions.translated(&profile, -half(width)?, -half(height)?)
 }
 
+/// Rotate in pad coordinates, translate to its pattern center, then place on the board.
 fn transform_pad_profile(
     profile: CurveRegion2,
     pad: &LandPatternPad,
@@ -3404,6 +3621,7 @@ fn transform_pad_profile(
     transform_local_profile(local, placement, decisions)
 }
 
+/// Reflect rear artwork in local X before board rotation and translation.
 fn transform_local_profile(
     profile: CurveRegion2,
     placement: &PcbPlacement,
@@ -3421,6 +3639,7 @@ fn transform_local_profile(
     )
 }
 
+/// Map the pad center and any slot endpoints to board space, preserving width and plating.
 fn transform_drill(pad: &LandPatternPad, drill: &DrillShape, placement: &PcbPlacement) -> DrillHit {
     let center = transform_point(&pad.center, placement);
     let shape = match drill {
@@ -3451,6 +3670,7 @@ fn transform_drill(pad: &LandPatternPad, drill: &DrillShape, placement: &PcbPlac
     }
 }
 
+/// Rotate a slot endpoint about the pad origin by its local angle in degrees.
 fn rotate_pad_point(point: &Point2, pad: &LandPatternPad) -> Point2 {
     let radians = pad.rotation_degrees.clone().to_radians();
     let sin = radians.clone().sin();
@@ -3461,6 +3681,7 @@ fn rotate_pad_point(point: &Point2, pad: &LandPatternPad) -> Point2 {
     )
 }
 
+/// Add the pad center to a rotated local endpoint in pattern coordinates.
 fn translate_pad_point(point: Point2, pad: &LandPatternPad) -> Point2 {
     Point2::new(
         point.x + pad.center.x.clone(),
@@ -3468,10 +3689,14 @@ fn translate_pad_point(point: Point2, pad: &LandPatternPad) -> Point2 {
     )
 }
 
+/// Apply the same side, orientation and origin used for the placed pattern.
 fn transform_point(point: &Point2, placement: &PcbPlacement) -> Point2 {
     placement.transform_point(point)
 }
 
+/// Union round strokes for line-only routes. A mixed route projects every
+/// segment into one binary64 stroke, recording each curved family present.
+/// Reject unresolved arc steps, unavailable coordinates and invalid outlines.
 fn route_profile(
     route: &crate::layout::PcbRoute,
     options: &MaterializationOptions,
@@ -3559,11 +3784,21 @@ fn route_profile(
                 }
                 let chord_error = options.route_arc_chord_error.min(radius);
                 let maximum_step = 2.0 * (1.0 - chord_error / radius).clamp(-1.0, 1.0).acos();
-                let steps = if maximum_step.is_finite() && maximum_step > 0.0 {
-                    (sweep / maximum_step).ceil().max(1.0) as usize
-                } else {
-                    1
-                };
+                if !maximum_step.is_finite()
+                    || maximum_step <= 0.0
+                    || !sweep.is_finite()
+                    || sweep <= 0.0
+                {
+                    return Err(GeometryMaterializationError::RouteOutline(format!(
+                        "{source} arc sweep or chord step cannot be resolved in binary64"
+                    )));
+                }
+                let steps = (sweep / maximum_step).ceil().max(1.0) as usize;
+                points.try_reserve(steps).map_err(|_| {
+                    GeometryMaterializationError::RouteOutline(format!(
+                        "{source} arc projection exceeds addressable memory"
+                    ))
+                })?;
                 for step in 1..=steps {
                     let fraction = step as f64 / steps as f64;
                     let angle = if arc.direction() == hyperpath::ArcDirection::Ccw {
@@ -3609,6 +3844,7 @@ fn route_profile(
     Ok((profile, projections))
 }
 
+/// Append projected subdivision endpoints without repeating the start already in the route.
 fn sample_cubic_bezier(
     bezier: &hyperpath::CubicBezier,
     chord_error: f64,
@@ -3619,6 +3855,9 @@ fn sample_cubic_bezier(
     Ok(())
 }
 
+/// Lower finite binary64 controls with a positive source-unit flatness target.
+/// Return successive endpoints excluding the start, restoring the exact end.
+/// Reject failed conversions, stalled subdivision or failed scratch reservation.
 pub(crate) fn project_cubic_bezier(
     bezier: &hyperpath::CubicBezier,
     chord_error: f64,
@@ -3670,6 +3909,8 @@ pub(crate) fn project_cubic_bezier(
     Ok(points)
 }
 
+/// Visit de Casteljau halves left first using an explicit stack. Append only
+/// accepted chord ends. Work and memory depend on the requested tolerance.
 #[allow(clippy::too_many_arguments)]
 fn flatten_cubic(
     start: [f64; 2],
@@ -3680,6 +3921,7 @@ fn flatten_cubic(
     source: &str,
     output: &mut Vec<[f64; 2]>,
 ) -> Result<(), GeometryMaterializationError> {
+    /// Start, two controls and end of a pending subdivision.
     type Cubic = [[f64; 2]; 4];
 
     let midpoint = |left: [f64; 2], right: [f64; 2]| {
@@ -3724,6 +3966,9 @@ fn flatten_cubic(
     Ok(())
 }
 
+/// Compare both controls to the finite chord segment, including excursions
+/// past either end. Normalize coordinates before subtracting to avoid overflow.
+/// The test is a binary64 flatness estimate, without an exact error certificate.
 fn cubic_within_chord_error(
     start: [f64; 2],
     control0: [f64; 2],
@@ -3752,13 +3997,25 @@ fn cubic_within_chord_error(
             .max((control1[0] - start[0]).hypot(control1[1] - start[1]))
     } else {
         let distance = |point: [f64; 2]| {
-            (dy * (point[0] - start[0]) - dx * (point[1] - start[1])).abs() / chord
+            let x = point[0] - start[0];
+            let y = point[1] - start[1];
+            let along = x * (dx / chord) + y * (dy / chord);
+            if along <= 0.0 {
+                x.hypot(y)
+            } else if along >= chord {
+                (point[0] - end[0]).hypot(point[1] - end[1])
+            } else {
+                (dy * x - dx * y).abs() / chord
+            }
         };
         distance(control0).max(distance(control1))
     };
     flatness <= chord_error / scale
 }
 
+/// Build a binary64 outline with miter lengths capped at four half-widths
+/// and twelve steps per semicircle. Refuse collapsed segments and retry
+/// invalid outlines as unions of projected rectangles and joints.
 fn finite_stroked_polyline_profile(
     points: &[Point2],
     width: &Real,
@@ -3858,6 +4115,7 @@ fn finite_stroked_polyline_profile(
     }
 }
 
+/// Union one projected rectangle per segment and one regular 16-gon per vertex.
 fn finite_swept_polyline_profile(
     points: &[[f64; 2]],
     half_width: f64,
@@ -3905,6 +4163,7 @@ fn finite_swept_polyline_profile(
         )?;
     }
 
+    /// Vertex count for the fallback joint polygon.
     const ROUND_STEPS: usize = 16;
     for (index, point) in points.iter().enumerate() {
         let joint = (0..ROUND_STEPS)
@@ -3925,6 +4184,7 @@ fn finite_swept_polyline_profile(
     swept.ok_or_else(|| GeometryMaterializationError::InvalidRoute(source.to_owned()))
 }
 
+/// Adopt two finite binary64 values as coordinates of the projected model.
 fn finite_profile_point(point: [f64; 2]) -> Result<Point2, GeometryMaterializationError> {
     Ok(Point2::new(
         Real::try_from(point[0]).map_err(|_| GeometryMaterializationError::Arithmetic)?,
@@ -3932,6 +4192,7 @@ fn finite_profile_point(point: [f64; 2]) -> Result<Point2, GeometryMaterializati
     ))
 }
 
+/// Require at least three vertices and admit the resulting native ring as material.
 fn polygon_profile(
     vertices: &[Point2],
     source: &str,
@@ -3953,10 +4214,13 @@ fn polygon_profile(
         .map_err(|_| GeometryMaterializationError::InvalidPolygon(source.to_owned()))
 }
 
+/// Copy both coordinates into the curve kernel without a floating conversion.
 fn curve_point(point: &Point2) -> CurvePoint2 {
     CurvePoint2::new(point.x.clone(), point.y.clone())
 }
 
+/// Group copper by physical conductor in key order. Keep the source count
+/// and a blocker when a signed aggregate cannot be constructed.
 fn union_layer_images(
     features: &[MaterializedCopperFeature],
     decisions: &MaterializationDecisions,
@@ -3986,6 +4250,7 @@ fn union_layer_images(
         .collect()
 }
 
+/// Group by side and process, retaining blocked images for downstream diagnostics.
 fn union_process_images(
     features: &[MaterializedProcessFeature],
     decisions: &MaterializationDecisions,
@@ -4015,6 +4280,9 @@ fn union_process_images(
         .collect()
 }
 
+/// Transfer each profile’s boundary paths and loop roles, reversing material
+/// and hole roles for negative inputs. Require matching counts, then ask
+/// Hypercurve to assemble the signed loops under the selected policy.
 fn exact_compound_composition(
     positive: &[CurveRegion2],
     negative: &[CurveRegion2],
@@ -4062,6 +4330,7 @@ fn exact_compound_composition(
     Ok(region)
 }
 
+/// Divide exactly by two and surface a scalar failure as board arithmetic failure.
 fn half(value: &Real) -> Result<Real, GeometryMaterializationError> {
     (value.clone() / Real::from(2_u8)).map_err(|_| GeometryMaterializationError::Arithmetic)
 }
@@ -4157,15 +4426,12 @@ mod tests {
     /// mask. Its union with a unit square must preserve the square’s bounds.
     #[test]
     fn thermal_spoke_bounds_preserve_empty_clearance() {
-        let boundary = [(-5, -5), (5, -5), (5, 5), (-5, 5)]
-            .map(|(x, y)| Point2::new(Real::from(x), Real::from(y)));
         for context in [
             MaterializationContext::STRICT,
             MaterializationContext::APPROXIMATE_512,
         ] {
             let decisions = MaterializationDecisions::new(&context);
             let mask = thermal_spoke_mask(
-                &boundary,
                 &Point2::origin(),
                 &Real::one(),
                 4,
@@ -4570,5 +4836,164 @@ mod tests {
         };
         assert_eq!(start, Point2::new(Real::from(12), Real::from(10)));
         assert_eq!(end, Point2::new(Real::from(8), Real::from(10)));
+    }
+
+    /// Compare the full clipped stripe against a separately constructed rectangle.
+    #[test]
+    fn hatch_spans_the_zone_on_both_sides_of_its_center() {
+        let points = [(0, 0), (8, 0), (8, 4), (0, 4)]
+            .map(|(x, y)| Point2::new(Real::from(x), Real::from(y)));
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let board = curve::rectangle(Real::from(8), Real::from(4)).unwrap();
+            let expected = curve::translated(
+                &curve::rectangle(Real::from(8), Real::from(2)).unwrap(),
+                Real::zero(),
+                Real::one(),
+            )
+            .unwrap();
+            let fill = super::hatch_zone(
+                "stripe",
+                &board,
+                &points,
+                &Real::from(2),
+                &Real::from(2),
+                &Real::zero(),
+                &decisions,
+            )
+            .unwrap();
+            assert!(
+                fill.boolean_region(&expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
+    }
+
+    /// A translated six-unit clearance box admits two full bars, each two units wide.
+    #[test]
+    fn thermal_spokes_are_centered_and_opposed() {
+        let rectangle = |x: i32, y: i32, w: i32, h: i32| {
+            curve::translated(
+                &curve::rectangle(Real::from(w), Real::from(h)).unwrap(),
+                Real::from(x),
+                Real::from(y),
+            )
+            .unwrap()
+        };
+        let clearance = rectangle(2, 4, 6, 6);
+        let horizontal = rectangle(2, 6, 6, 2);
+        let vertical = rectangle(4, 4, 2, 6);
+        let cross = horizontal
+            .boolean_region(&vertical, BooleanOp::Union)
+            .unwrap();
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            for (count, expected) in [(4, &cross), (2, &horizontal)] {
+                let mask = thermal_spoke_mask(
+                    &Point2::new(Real::from(5), Real::from(7)),
+                    &Real::from(2),
+                    count,
+                    &clearance,
+                    &decisions,
+                )
+                .unwrap();
+                assert!(
+                    mask.boolean_region(expected, BooleanOp::Xor)
+                        .unwrap()
+                        .is_empty(),
+                    "{count}"
+                );
+                assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+            }
+        }
+    }
+
+    /// A cubic may double back along its supporting line beyond both chord endpoints.
+    #[test]
+    fn cubic_projection_preserves_collinear_excursions() {
+        let point = |x: i32| Point2::new(Real::from(x), Real::zero());
+        let cubic = CubicBezier::new(point(0), point(12), point(-12), point(1));
+        let projected = project_cubic_bezier(&cubic, 0.01, "overshoot").unwrap();
+        assert_eq!(projected.last(), Some(cubic.end()));
+        // At one quarter and three quarters the curve reaches beyond +3 and -2.
+        assert!(projected.iter().any(|p| p.x.to_f64_lossy().unwrap() > 3.0));
+        assert!(projected.iter().any(|p| p.x.to_f64_lossy().unwrap() < -2.0));
+    }
+
+    /// A vanishing binary64 angular step cannot justify a single chord for a quarter turn.
+    #[test]
+    fn arc_projection_refuses_an_unresolved_step() {
+        let arc = hyperpath::ExplicitCircularArc::new(
+            Point2::origin(),
+            Real::from(5),
+            Point2::new(Real::from(5), Real::zero()),
+            Point2::new(Real::zero(), Real::from(5)),
+            hyperpath::ArcDirection::Ccw,
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        let route = crate::PcbRoute {
+            id: crate::RouteId::new("quarter").unwrap(),
+            net: crate::NetId::new("N").unwrap(),
+            layer: TraceLayer(0),
+            width: Real::one(),
+            segments: vec![arc.into()],
+        };
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let options = MaterializationOptions {
+            route_arc_chord_error: f64::MIN_POSITIVE,
+            ..Default::default()
+        };
+        assert!(matches!(
+            super::route_profile(&route, &options, &decisions),
+            Err(super::GeometryMaterializationError::RouteOutline(_))
+        ));
+        assert!(
+            super::route_profile(
+                &route,
+                &MaterializationOptions {
+                    route_arc_chord_error: 0.2,
+                    ..Default::default()
+                },
+                &decisions
+            )
+            .is_ok()
+        );
+    }
+
+    /// Three spokes have no west ray. The opposite of the east ray must remain clear.
+    #[test]
+    fn odd_spoke_counts_have_no_opposite_ray() {
+        let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
+        let clearance = curve::translated(
+            &curve::square(Real::from(10)).unwrap(),
+            Real::from(-5),
+            Real::from(-5),
+        )
+        .unwrap();
+        let mask =
+            thermal_spoke_mask(&Point2::origin(), &Real::one(), 3, &clearance, &decisions).unwrap();
+        for (x, y, inside) in [
+            (4, 0, true),
+            (-4, 0, false),
+            (-2, 3, true),
+            (-2, -3, true),
+            (2, 3, false),
+            (2, -3, false),
+        ] {
+            assert_eq!(
+                curve::contains_xy(&mask, Real::from(x), Real::from(y)).unwrap(),
+                Some(inside)
+            );
+        }
+        assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
     }
 }

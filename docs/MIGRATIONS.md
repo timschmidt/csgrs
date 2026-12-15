@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit zone, projection and 3D review corrections (2026-12-15)
+
+Regenerate materialized layers, manufacturing files and 3D previews from
+the retained layout. Recheck zone clearances, connectivity and drill
+registration. Earlier hatched pours could miss one side of a boundary.
+Hatch strips now span the zone center and rotate about it. Spokes radiate
+from the land center at equal intervals starting along positive X. Each
+spoke stops at the clearance bounds and is clipped to the intersection
+of the zone and substrate, including board cutouts. Spokes on generated
+stitching vias now receive the same drill cut as authored vias.
+
+Cubic projection checks both control points against the finite chord
+segment. Collinear reversals can add subdivisions. A route arc whose
+sweep or angular step cannot be resolved in binary64 now returns
+`GeometryMaterializationError::RouteOutline`. Review the requested
+chord error and retain the original curve for exact work.
+
+The assembly still lists layers from front to back. Their Z coordinates
+now agree with the mounting planes. The back surface is zero and the
+front is at total stack thickness. Remove any downstream layer reversal
+used to compensate. Missing or inconsistent populated images now cause
+explicit copper or mask omissions. The preview skips an indeterminate
+mask or failed mask cut. Match `Pcb3dAssemblyOmission::MissingLandPattern`
+for a placement with a stale library reference. Inspect omissions even
+when the remaining layers serialize successfully.
+
 ## Hypercircuit fabrication inventories and rounding (2026-12-15)
 
 Regenerate fabrication packages and their digests together. Board profiles,

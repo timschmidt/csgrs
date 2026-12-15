@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit zone fill and stackup review (15 December 2026)
+
+Keep centered hatch strips and board-clipped radial spokes. The earlier
+hatched fixture missed material and therefore measured a different workload.
+One development run per build on x86_64 Linux with `geometry` gave these
+elapsed times for `declarative_board_materializes_source_addressable_copper_and_drills`.
+
+| Phase | `a462e21e3` | Corrected |
+| --- | ---: | ---: |
+| Materialize | 0.81 s | 2.54 s |
+| Stackup | 9.41 s | 31.49 s |
+| Stackup with slot | 9.53 s | 31.48 s |
+
+A separate instrumented run took 31.43 s for the first stackup. The
+rear copper drill took 0.86 s. About 27 s elapsed from the start of
+rear copper extrusion through assembly return, including positioning.
+Revisit triangulation and mesh validation at the next coordinated release.
+Compare identical corrected profiles and preserve every represented cut.
+
+The allocation probe used a separate two-layer via fixture. Each cell gives
+requests including reallocations and requested bytes after warm-up. Two
+processes per build repeated each measurement. The full case includes
+materialization, aggregation, stackup, glTF serialization and drop.
+
+| Case | `a462e21e3` | Corrected |
+| --- | ---: | ---: |
+| Feature-only, either policy | 1,871 / 306,441 | 1,871 / 306,441 |
+| Full, STRICT | 512,777 / 39,107,162 | 509,764 / 38,988,306 |
+| Full, APPROXIMATE_512 | 512,813 / 39,108,986 | 509,800 / 38,990,130 |
+
+The development rlib grew from 103,933,496 to 104,134,562 bytes, summed
+object text from 12,269,243 to 12,310,328 bytes and linked probe text
+from 34,898,179 to 35,032,199 bytes. The changed layer elevations affect
+scene bytes. These probes leave release performance, peak memory and
+shipped size open. See the [audit](rustdoc-audit.md) for dispatch counts.
+
 ### Hypercircuit fabrication export and replay (15 December 2026)
 
 Keep checked rounding, aggregate validation and unique inventory paths.

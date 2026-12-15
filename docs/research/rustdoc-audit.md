@@ -41600,6 +41600,78 @@ Verified 37 files (180,723 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `6ae62890a668e96ac1665a78539c4f0e5796b299eef07c28480e72b7f14c17c2`.
 
+## Hypercircuit materialization and stackup review (15 December 2026)
+
+Audited `crates/hypercircuit/src/materialize.rs` through its test module
+from `a462e21e3`. Followed the changed aggregate checks into
+`crates/hypercircuit/src/fabrication.rs` and the changed fixtures in
+`crates/hypercircuit/tests/fabrication.rs`. The domain is a validated
+circuit and matching PCB layout, an explicit predicate policy, and the
+resulting board-space profiles and review meshes. Reproduced failures
+before retaining the corrections (P6, P8–9, P19, P29–30 and P35–37).
+
+- csgrs rectangles start at their minimum corner. The old hatch placement
+  left half a zone uncovered and the thermal clip displaced the spokes.
+  Center each strip before applying its transform. Pair opposite rays
+  only for even counts. Check complete two- and four-spoke regions and a
+  stripe by exact symmetric difference. Check three-spoke direction and
+  gaps separately. Clip against the substrate intersection even when
+  the authored zone contains the spoke bounds. The smaller cutout case
+  already passed. The larger one reproduced copper inside the cutout.
+  Retain both. Include stitching vias in the thermal drill lookup.
+- Use distances to a finite chord segment for cubic subdivision. Preserve
+  the original extreme-coordinate test and add a collinear reversal.
+  Reject a binary64 arc step that previously became a single chord and
+  check recovery with a representable request. Chord targets do not bound
+  stroke, tessellation or file encoding error.
+- Collect per-layer count mismatches once per image family. Reject them
+  for fabrication. Skip affected copper or mask solids in the preview
+  with explicit omissions. Preserve predicate qualification through
+  glTF. A dangling placement now reports a missing pattern instead of
+  panicking. Keep layer order and compute elevations from the back plane
+  so mounted models agree with physical faces. Check both mesh planes
+  for each layer and verify omitted layers still occupy their thickness.
+
+A separate DRC probe with one front opening found `MinimumMaskOpening`
+reported clean, zero blocking coverage for a disabled, removed or
+blocked process image. Only the blocked case recorded a handoff omission.
+This remains open in `crates/hypercircuit/src/drc.rs`. The fabrication
+and 3D checks above do not establish DRC coverage.
+
+### Checks and limits
+
+The `geometry` and all-feature runs passed 127 and 310 selected tests
+before the last added cases. Both new thermal cases passed in each
+configuration. The final fabrication suites passed 17 and 21 tests.
+The curved fabrication and review bundle examples ran. An independent
+binary32 decoder checked every vertex elevation and all six triangle
+counts in the review scene, including two resolved OBJ models. The bare
+rear conductor produced the expected omission. Both configurations
+passed warnings-denied Clippy and private Rustdoc, plus one doctest
+each. Workspace formatting, field and scope fixtures, budget and
+archive tests passed.
+
+Private HTML and JSON checked 416/416 materialization items under each
+configuration. Test builds covered 419/419, plus all 16 expanded test
+functions. The paired guard checked 646 and 773 root re-exports. Seven
+single-item documentation deletions failed and six rendered items were
+inspected. The all-feature library now documents 10,167 of 10,415
+authored items. All 248 remaining gaps are in `authoring.rs`.
+
+On a separate via board the all-feature dispatch totals for feature-only
+materialization stayed at 10,741 under both policies. Including layer
+aggregation, stackup and glTF, STRICT moved from 2,818,067 to 2,821,108
+and APPROXIMATE_512 from 2,818,723 to 2,821,764. The [tradeoff
+ledger](feature-tradeoffs.md) records size, allocation and timing costs.
+Earlier missing copper made the old hatched extrusion cheaper. These
+development runs establish no release performance envelope. Full CI
+was waived. The unrelated release HyperDRC timing failure remains open.
+
+Verified 54 files (213,015 bytes) on local evidence branch
+`rustdoc-materialize-20261215` at `7423079166f35b7590560350518a7172457c3a9d`.
+The digest in `docs/evidence-archive.tsv` is
+`28e1fc27d6b07c09ac6dabffd0f50e60a27b75fd4b0d73820ce308d9fe258b95`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41608,7 +41680,7 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with materialization and authoring.
+Continue Hypercircuit with authoring and the DRC handoff.
 Trace process coverage when aggregation is disabled or blocked,
 inherited materialization certainty and capability profile digest failures.
 Check direct native claim ID duplication and role subject names containing

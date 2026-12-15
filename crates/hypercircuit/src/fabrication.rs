@@ -867,31 +867,6 @@ impl std::error::Error for FabricationPackageError {
     }
 }
 
-/// Require exactly one aggregate with the original multiplicity per populated
-/// layer or process role. Empty stackup layers have no aggregate.
-fn check_images<K: Ord + std::fmt::Debug>(
-    sources: impl Iterator<Item = K>,
-    images: impl Iterator<Item = (K, usize)>,
-) -> Result<(), FabricationPackageError> {
-    let mut counts = BTreeMap::new();
-    for key in sources {
-        *counts.entry(key).or_insert(0usize) += 1;
-    }
-    for (key, count) in images {
-        if counts.remove(&key) != Some(count) {
-            return Err(FabricationPackageError::LayerInventory(format!(
-                "unexpected image or source count for {key:?}"
-            )));
-        }
-    }
-    if let Some(key) = counts.keys().next() {
-        return Err(FabricationPackageError::LayerInventory(format!(
-            "missing image for {key:?}"
-        )));
-    }
-    Ok(())
-}
-
 impl FabricationPackage {
     /// Export a millimetre-authored layout with cubic profile projection disabled.
     pub fn from_materialization(
@@ -945,20 +920,14 @@ impl FabricationPackage {
                 "missing or ambiguous conductor".into(),
             ));
         }
-        check_images(
-            materialized.copper_features.iter().map(|f| f.layer),
-            materialized
-                .copper_layers
-                .iter()
-                .map(|image| (image.layer, image.source_feature_count)),
-        )?;
-        check_images(
-            materialized.process_features.iter().map(|f| f.role),
-            materialized
-                .process_layers
-                .iter()
-                .map(|image| (image.role, image.source_feature_count)),
-        )?;
+        if let Some(detail) = materialized
+            .copper_image_issues()
+            .into_values()
+            .next()
+            .or_else(|| materialized.process_image_issues().into_values().next())
+        {
+            return Err(FabricationPackageError::LayerInventory(detail));
+        }
         for (position, (layer, name)) in conductor_layers.iter().enumerate() {
             let Some(image) = materialized
                 .copper_layers

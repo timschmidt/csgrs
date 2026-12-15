@@ -1099,3 +1099,200 @@ fn drill_projection_retains_the_scalar_cause() {
     let retry = FabricationPackage::from_materialization(&layout, &report).unwrap();
     assert!(retry.verify_integrity().is_empty());
 }
+
+/// Add an asymmetric core and a front mask to the via fixture for stack-order checks.
+fn review_stack() -> (PcbLayout, hypercircuit::PcbMaterializationReport) {
+    let (_, mut layout, mut report) = via_board();
+    layout.stackup.layers.insert(
+        1,
+        StackupLayer {
+            name: "Core".into(),
+            kind: StackupLayerKind::Dielectric,
+            thickness: Real::from(3),
+            material: None,
+        },
+    );
+    layout.stackup.layers.insert(
+        0,
+        StackupLayer {
+            name: "F.Mask".into(),
+            kind: StackupLayerKind::SolderMask,
+            thickness: Real::one(),
+            material: None,
+        },
+    );
+    report.drills.clear();
+    (layout, report)
+}
+
+/// The front face meets the component plane at total thickness. The back face starts at zero.
+#[test]
+fn layer_elevations_follow_the_mounting_faces() {
+    let (layout, report) = review_stack();
+    let assembly = report.stackup_3d(&layout);
+    assert_eq!(assembly.total_thickness, Real::from(6));
+    assert_eq!(assembly.layers.len(), 4, "{:?}", assembly.omissions);
+    for (layer, (name, z)) in
+        assembly
+            .layers
+            .iter()
+            .zip([("F.Mask", 5), ("F.Cu", 4), ("Core", 1), ("B.Cu", 0)])
+    {
+        assert_eq!(layer.metadata.name, name);
+        let lower = Real::from(z);
+        let upper = Real::from(z + if name == "Core" { 3 } else { 1 });
+        assert_eq!(layer.metadata.z_start, lower);
+        let positions = &layer.solid.geometry().positions;
+        assert!(
+            positions
+                .iter()
+                .all(|point| point.z == lower || point.z == upper)
+        );
+        assert!(positions.iter().any(|point| point.z == lower));
+        assert!(positions.iter().any(|point| point.z == upper));
+    }
+}
+
+/// A populated but unavailable aggregate must survive as an omission in the scene.
+#[test]
+fn missing_images_do_not_imply_bare_copper_or_unbroken_mask() {
+    use hypercircuit::Pcb3dAssemblyOmission as Omission;
+    let (layout, report) = review_stack();
+    for change in 0..6 {
+        let mut changed = report.clone();
+        match change {
+            0 | 1 => {
+                changed.layer_images_aggregated = change == 1;
+                changed.copper_layers.clear();
+                changed.process_layers.clear();
+            }
+            2 => {
+                changed.copper_layers[0].source_feature_count += 1;
+                changed.process_layers[0].source_feature_count += 1;
+            }
+            3 => {
+                changed.copper_layers.push(report.copper_layers[0].clone());
+                changed
+                    .process_layers
+                    .push(report.process_layers[0].clone());
+            }
+            4 => {
+                changed.copper_layers[0].copper = None;
+                changed.process_layers[0].image = None;
+            }
+            _ => {
+                changed.copper_layers[0].blocker = Some("unresolved".into());
+                changed.process_layers[0].blocker = Some("unresolved".into());
+            }
+        }
+        changed.predicate_certainty = csgrs::GeometryCertainty::Approximate512Consumed;
+        changed.predicate_policy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
+        let assembly = changed.stackup_3d(&layout);
+        assert!(
+            assembly
+                .omissions
+                .iter()
+                .any(|item| matches!(item, Omission::BlockedCopperLayer { layer: 0, .. })),
+            "{change}"
+        );
+        assert!(
+            assembly.omissions.iter().any(
+                |item| matches!(item, Omission::SolderMaskImageBlocked { layer, .. } if layer == "F.Mask")
+            ),
+            "{change}"
+        );
+        assert!(
+            !assembly
+                .layers
+                .iter()
+                .any(|layer| matches!(layer.metadata.name.as_str(), "F.Mask" | "F.Cu"))
+        );
+        assert_eq!(assembly.total_thickness, Real::from(6));
+        let scene = assembly.to_gltf("partial").unwrap();
+        assert_eq!(scene.assembly_omissions, assembly.omissions);
+        assert_eq!(scene.predicate_policy, changed.predicate_policy);
+        assert_eq!(scene.predicate_certainty, changed.predicate_certainty);
+    }
+}
+
+/// A stale layout may refer to a pattern absent from the current library.
+#[test]
+fn review_reports_a_missing_pattern_without_panicking() {
+    let (mut layout, report) = review_stack();
+    layout.placements.push(PcbPlacement {
+        instance: CircuitInstanceId::new("R1").unwrap(),
+        land_pattern: LandPatternId::new("missing").unwrap(),
+        position: p(1, 1),
+        rotation_degrees: Real::zero(),
+        side: BoardSide::Front,
+    });
+    let assembly = report.stackup_3d(&layout);
+    assert!(assembly.omissions.iter().any(|issue| matches!(
+        issue,
+        hypercircuit::Pcb3dAssemblyOmission::MissingLandPattern { instance, land_pattern }
+            if instance.as_str() == "R1" && land_pattern.as_str() == "missing"
+    )));
+    assert!(assembly.component_bodies.is_empty());
+}
+
+/// A rectangular pour is clipped by the board before spokes are restored.
+/// The east spoke must leave no copper inside a cutout through its interior.
+#[test]
+fn thermal_restore_respects_board_cutouts() {
+    for (top, zone_top) in [(10, 9), (14, 13)] {
+        let (circuit, mut layout, _) = via_board();
+        layout.outline.exterior = vec![p(0, 0), p(20, 0), p(20, top), p(0, top)]
+            .try_into()
+            .unwrap();
+        layout.outline.cutouts.push(
+            vec![p(11, 4), p(13, 4), p(13, 6), p(11, 6)]
+                .try_into()
+                .unwrap(),
+        );
+        layout.zones.push(hypercircuit::CopperZone {
+            id: hypercircuit::ZoneId::new("pour").unwrap(),
+            net: layout.vias[0].net.clone(),
+            layer: TraceLayer(0),
+            boundary: vec![p(1, 1), p(19, 1), p(19, zone_top), p(1, zone_top)],
+            clearance: Real::one(),
+            fill: hypercircuit::CopperZoneFill::Solid,
+            connection: hypercircuit::CopperZoneConnection::ThermalRelief {
+                air_gap: Real::one(),
+                spoke_width: Real::one(),
+                spoke_count: 4,
+            },
+            islands: hypercircuit::CopperZoneIslandPolicy::retain_all(),
+            stitching: None,
+            priority: 0,
+        });
+        let cutout = csgrs::curve::translated(
+            &csgrs::curve::square(Real::from(2)).unwrap(),
+            Real::from(11),
+            Real::from(4),
+        )
+        .unwrap();
+        for context in [
+            hypercircuit::MaterializationContext::STRICT,
+            hypercircuit::MaterializationContext::APPROXIMATE_512,
+        ] {
+            let report = layout
+                .materialize(&circuit, &context, MaterializationOptions::default())
+                .unwrap();
+            let zone = report
+                .copper_features
+                .iter()
+                .find(|f| f.kind == CopperFeatureKind::Zone)
+                .unwrap();
+            assert!(
+                zone.profile
+                    .boolean_region(&cutout, hypercurve::BooleanOp::Intersection)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                report.predicate_certainty,
+                csgrs::GeometryCertainty::Certified
+            );
+        }
+    }
+}

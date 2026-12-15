@@ -62,6 +62,22 @@ def check(inventory, root):
             "KiCadExportError", "KiCadExportOmission", "KiCadExportOptions", "KiCadExportReport",
             "KiCadNumericProjection", "KiCadProjectNetClassProjection",
         })
+    if "materialize" in modules:
+        files.add(str(source.with_name("materialize.rs")))
+        required.update({
+            "CopperFeatureKind", "DrillHit", "GeometryMaterializationError", "LayerImage",
+            "MaterializationContext", "MaterializationOptions", "MaterializationProjection",
+            "MaterializedCopperFeature", "MaterializedCopperIdentity",
+            "MaterializedProcessFeature", "Pcb3dAssemblyOmission", "Pcb3dAssemblyReport",
+            "Pcb3dComponentBody", "Pcb3dComponentBodyMetadata", "Pcb3dComponentModel",
+            "Pcb3dComponentModelMetadata", "Pcb3dCoordinateEncoding", "Pcb3dGltfError",
+            "Pcb3dGltfReport", "Pcb3dLayer", "Pcb3dLayerKind", "Pcb3dLayerMetadata",
+            "Pcb3dModelResolutionEvidence", "Pcb3dModelResolver", "Pcb3dSceneObject",
+            "Pcb3dSceneObjectKind", "Pcb3dSubtractionEvidence", "Pcb3dSubtractionKind",
+            "PcbMaterializationReport", "ProcessFeatureKind", "ProcessLayerImage",
+            "ProcessLayerRole", "ProcessMaterializationOmission", "ProductionTextEvidence",
+            "ProductionTextPolicy", "ZoneMaterializationEvidence",
+        })
     if "fabrication" in modules:
         files.add(str(source.with_name("fabrication.rs")))
         required.update({
