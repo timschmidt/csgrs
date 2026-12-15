@@ -128,9 +128,21 @@ pub struct LinearSolveReport {
 impl LinearMnaSystem {
     /// Allocate a square dense system with the supplied nets first and voltage-source
     /// branches in stamp order. Ground terminals contribute no row or column.
+    /// Only `None` denotes ground here. Use [`crate::Circuit::linear_mna_system`]
+    /// to resolve a circuit’s named ground.
     /// Duplicate net or branch IDs and terminals missing from the supplied nets are errors.
     /// Assembly uses quadratic matrix storage and does not require a nonsingular system.
     pub fn from_stamps(nets: Vec<NetId>, stamps: &[LinearStamp]) -> CircuitResult<Self> {
+        Self::assemble(nets, stamps, None)
+    }
+
+    /// Resolve an optional circuit reference in every terminal position.
+    /// Its name must be disjoint from the voltage unknowns.
+    pub(crate) fn assemble(
+        nets: Vec<NetId>,
+        stamps: &[LinearStamp],
+        ground: Option<&NetId>,
+    ) -> CircuitResult<Self> {
         let branch_count = stamps
             .iter()
             .filter(|stamp| matches!(stamp, LinearStamp::VoltageSource { .. }))
@@ -148,7 +160,7 @@ impl LinearMnaSystem {
         for (slot, unknown) in unknowns.iter().enumerate() {
             match unknown {
                 MnaUnknown::NetVoltage(net) => {
-                    if net_indices.insert(net, slot).is_some() {
+                    if Some(net) == ground || net_indices.insert(net, slot).is_some() {
                         return Err(CircuitError::DuplicateUnknown);
                     }
                 }
@@ -172,13 +184,13 @@ impl LinearMnaSystem {
                     conductance,
                     ..
                 } => {
-                    let (pos, neg) = net_pair(&net_indices, pos, neg)?;
+                    let (pos, neg) = net_pair(&net_indices, ground, pos, neg)?;
                     stamp_conductance(&mut matrix, pos, neg, conductance);
                 }
                 LinearStamp::CurrentSource {
                     pos, neg, current, ..
                 } => {
-                    let (pos, neg) = net_pair(&net_indices, pos, neg)?;
+                    let (pos, neg) = net_pair(&net_indices, ground, pos, neg)?;
                     stamp_current(&mut rhs, pos, neg, current);
                 }
                 LinearStamp::VoltageSource {
@@ -188,7 +200,7 @@ impl LinearMnaSystem {
                     voltage,
                     ..
                 } => {
-                    let (pos, neg) = net_pair(&net_indices, pos, neg)?;
+                    let (pos, neg) = net_pair(&net_indices, ground, pos, neg)?;
                     let branch = branch_indices
                         .get(branch)
                         .copied()
@@ -203,8 +215,8 @@ impl LinearMnaSystem {
                     transconductance,
                     ..
                 } => {
-                    let (pos, neg) = net_pair(&net_indices, pos, neg)?;
-                    let (ctrl_pos, ctrl_neg) = net_pair(&net_indices, ctrl_pos, ctrl_neg)?;
+                    let (pos, neg) = net_pair(&net_indices, ground, pos, neg)?;
+                    let (ctrl_pos, ctrl_neg) = net_pair(&net_indices, ground, ctrl_pos, ctrl_neg)?;
                     stamp_vccs(&mut matrix, pos, neg, ctrl_pos, ctrl_neg, transconductance);
                 }
                 LinearStamp::Companion {
@@ -214,7 +226,7 @@ impl LinearMnaSystem {
                     history_current,
                     ..
                 } => {
-                    let (pos, neg) = net_pair(&net_indices, pos, neg)?;
+                    let (pos, neg) = net_pair(&net_indices, ground, pos, neg)?;
                     stamp_conductance(&mut matrix, pos, neg, conductance);
                     stamp_current(&mut rhs, pos, neg, history_current);
                 }
@@ -344,8 +356,13 @@ pub(crate) fn validate_mna_shape<T>(
 }
 
 /// Map a grounded terminal to no index and a named terminal to its declared voltage column.
-fn net_index(index: &BTreeMap<&NetId, usize>, net: &Option<NetId>) -> CircuitResult<Option<usize>> {
+fn net_index(
+    index: &BTreeMap<&NetId, usize>,
+    ground: Option<&NetId>,
+    net: &Option<NetId>,
+) -> CircuitResult<Option<usize>> {
     net.as_ref()
+        .filter(|name| Some(*name) != ground)
         .map(|net| index.get(net).copied().ok_or(CircuitError::MissingNet))
         .transpose()
 }
@@ -353,10 +370,14 @@ fn net_index(index: &BTreeMap<&NetId, usize>, net: &Option<NetId>) -> CircuitRes
 /// Resolve positive then negative terminal, returning the first missing-net error.
 fn net_pair(
     index: &BTreeMap<&NetId, usize>,
+    ground: Option<&NetId>,
     pos: &Option<NetId>,
     neg: &Option<NetId>,
 ) -> CircuitResult<(Option<usize>, Option<usize>)> {
-    Ok((net_index(index, pos)?, net_index(index, neg)?))
+    Ok((
+        net_index(index, ground, pos)?,
+        net_index(index, ground, neg)?,
+    ))
 }
 
 /// Add the two-terminal conductance to each non-ground diagonal and subtract it at mutual entries.

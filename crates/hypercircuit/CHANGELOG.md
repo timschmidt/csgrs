@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Waveform, rail, passive-device and transient checks distinguish undecided
+  predicates from invalid inputs. Update diagnostic matches and handle
+  missing models after direct edits. Manual circuit stamps accept the
+  declared ground by name. See the [migration notes](../../docs/MIGRATIONS.md).
 - Incremental sessions retain pending events at a delivery limit and report
   unfinished work as `TransientRunStatus::InProgress`. Handle session work
   denial and agenda drift, and inspect `first_behavior_failure` on audit

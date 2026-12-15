@@ -21,13 +21,13 @@ use crate::{
     SubcircuitInstance, SubcircuitInstanceId,
 };
 
-/// Circuit net record.
+/// One electrical connection shared by every terminal bound to this identity.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Net {
-    /// Net id.
+    /// Circuit-local key for pin bindings, ports, bus members and stamps.
     pub id: NetId,
-    /// True when this net is the reference/ground net.
+    /// Mark the reference potential. Device lowering omits it from the voltage unknowns.
     pub is_ground: bool,
 }
 
@@ -35,7 +35,7 @@ pub struct Net {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Bus {
-    /// Stable bus id.
+    /// Circuit-local key used by named slices.
     pub id: BusId,
     /// Ordered member nets. Order is part of the authored interface.
     pub nets: Vec<NetId>,
@@ -68,7 +68,9 @@ pub struct BusSlice {
 }
 
 impl BusSlice {
-    /// Resolves selected nets without duplicating them in retained storage.
+    /// Copy the selected range in exposure order. Return `None` for a different
+    /// bus ID, zero width, index overflow or an out-of-bounds range. The
+    /// caller supplies the bus and is responsible for validating its nets.
     pub fn members(&self, bus: &Bus) -> Option<Vec<NetId>> {
         if self.bus != bus.id || self.width == 0 {
             return None;
@@ -95,18 +97,21 @@ pub enum RailKind {
     /// Bias rail used by analog circuitry.
     AnalogBias,
     /// Source-specific rail role.
-    Custom(String),
+    Custom(
+        /// Caller-defined role label retained without interpreting its contents.
+        String,
+    ),
 }
 
 /// Exact voltage/current intent attached to one retained net.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RailIntent {
-    /// Rail net.
+    /// Declared net carrying the supply or reference.
     pub net: NetId,
     /// Nominal voltage relative to circuit ground/reference.
     pub nominal_voltage: Option<Real>,
-    /// Maximum expected sourced or carried current magnitude.
+    /// Optional current limit. Validation requires a proved positive sign.
     pub max_current: Option<Real>,
     /// Authored electrical role.
     pub kind: RailKind,
@@ -124,7 +129,7 @@ pub enum PortDirection {
     Bidirectional,
     /// Passive terminal with no asserted signal direction.
     Passive,
-    /// Power source terminal.
+    /// Terminal that receives power from its peer.
     PowerInput,
     /// Power-producing terminal.
     PowerOutput,
@@ -170,11 +175,14 @@ pub enum PortSignalType {
     /// Digital scalar signal.
     Logic,
     /// Packed signal collection. `None` retains an intentionally open width.
-    Bus { width: Option<u32> },
+    Bus {
+        /// Optional bit count. Local compatibility compares widths literally.
+        width: Option<u32>,
+    },
 }
 
 impl PortSignalType {
-    /// True when this signal shape has a usable logical width.
+    /// Reject only an explicitly zero bus width. Open widths remain valid.
     pub const fn is_valid(&self) -> bool {
         !matches!(self, Self::Bus { width: Some(0) })
     }
@@ -218,9 +226,9 @@ pub struct PinBinding {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitInstance {
-    /// Instance id.
+    /// Local instance key, also used by schematic and placement references.
     pub id: CircuitInstanceId,
-    /// Component id used by stamps.
+    /// Identity for stamps, stimulus lookup and reactive history.
     pub component: ComponentId,
     /// Optional part-library reference.
     pub part: Option<PartRef>,
@@ -236,13 +244,13 @@ pub struct CircuitInstance {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitParameter {
-    /// Parameter name.
+    /// Exact lookup key used by the device model.
     pub name: String,
-    /// Exact parameter value.
+    /// Model coefficient before any module substitution.
     pub value: Real,
     /// Unit label.
     pub unit: String,
-    /// Source/provenance label.
+    /// Caller-provided provenance, without authentication.
     pub source: String,
 }
 
@@ -323,7 +331,10 @@ pub struct SourceWaveformPoint {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceWaveform {
     /// A retained constant source, useful when no scalar model parameter exists.
-    Constant(Real),
+    Constant(
+        /// Value at every time, without any scheduled transition.
+        Real,
+    ),
     /// An ideal discontinuous step: `initial` before `at`, then `final_value`.
     Step {
         /// Value strictly before the transition.
@@ -412,17 +423,17 @@ pub enum MosfetPolarity {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceModelKind {
-    /// Resistor model.
+    /// Linear conductance or reciprocal of a positive resistance.
     Resistor,
-    /// Capacitor model.
+    /// DC open circuit or a positive-capacitance transient companion.
     Capacitor,
-    /// Inductor model.
+    /// DC short or a positive-inductance transient companion.
     Inductor,
     /// Independent current source.
     CurrentSource,
     /// Independent voltage source.
     VoltageSource,
-    /// Controlled source.
+    /// Voltage-controlled current source with two output and two control pins.
     ControlledSource,
     /// Two-terminal Shockley diode.
     Diode,
@@ -440,7 +451,10 @@ pub enum DeviceModelKind {
     /// Explicit placeholder for nonlinear devices.
     NonlinearPlaceholder,
     /// Source-specific model kind.
-    Custom(String),
+    Custom(
+        /// Caller-defined role label retained without interpreting its contents.
+        String,
+    ),
 }
 
 /// Electrical class of a modeled device pin for pre-layout ERC.
@@ -483,22 +497,22 @@ pub struct DevicePin {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceModel {
-    /// Model id.
+    /// Key selected by each instance of this reusable device.
     pub id: DeviceModelId,
     /// Model kind.
     pub kind: DeviceModelKind,
-    /// Declared electrical interface.
+    /// Declared pin order, used for terminal orientation during lowering.
     pub pins: Vec<DevicePin>,
-    /// Exact model parameters.
+    /// Defaults consulted when a matching instance parameter is absent.
     pub parameters: Vec<CircuitParameter>,
 }
 
 /// Exact circuit state value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitState {
-    /// State name.
+    /// Caller-selected label for a reported scalar state.
     pub name: String,
-    /// Exact state value.
+    /// Scalar retained before any display conversion.
     pub value: Real,
     /// Unit label.
     pub unit: String,
@@ -512,18 +526,22 @@ pub enum TransientPolicy {
     Static,
     /// Trapezoidal companion model.
     Trapezoidal,
-    /// Gear/BDF companion model.
-    GearBdf { order: u8 },
+    /// Retained Gear/BDF request. The native companion solver supports order one.
+    GearBdf {
+        /// Requested integration order. Other orders are retained for adapters.
+        order: u8,
+    },
     /// IDA-style DAE adapter boundary.
     IdaDaeAdapter,
 }
 
-/// Circuit-level certification report.
+/// Producer-specific summary. Inspect the underlying report for proof
+/// scope, unresolved predicates and resource limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CircuitCertificationReport {
-    /// Report status.
+    /// Producer's textual outcome, without an enforced vocabulary.
     pub status: String,
-    /// Evidence labels.
+    /// Ordered diagnostic labels selected by the producer.
     pub evidence: Vec<String>,
 }
 
@@ -531,142 +549,302 @@ pub struct CircuitCertificationReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitValidationIssue {
     /// Two nets share one stable id.
-    DuplicateNet(NetId),
+    DuplicateNet(
+        /// Net key repeated in the local declaration list.
+        NetId,
+    ),
     /// More than one net was marked as the reference ground.
     MultipleGroundNets,
     /// Two buses share one stable id.
-    DuplicateBus(BusId),
+    DuplicateBus(
+        /// Repeated bus identity.
+        BusId,
+    ),
     /// A bus has no member nets.
-    EmptyBus(BusId),
+    EmptyBus(
+        /// Bus requiring at least one member.
+        BusId,
+    ),
     /// A bus references a net absent from the circuit.
-    UnknownBusNet { bus: BusId, net: NetId },
+    UnknownBusNet {
+        /// Bus containing the unresolved reference.
+        bus: BusId,
+        /// Missing member identity.
+        net: NetId,
+    },
     /// A bus contains the same member net more than once.
-    DuplicateBusNet { bus: BusId, net: NetId },
+    DuplicateBusNet {
+        /// Bus containing the repetition.
+        bus: BusId,
+        /// Member selected more than once.
+        net: NetId,
+    },
     /// Two named slices share one identity.
-    DuplicateBusSlice(BusSliceId),
+    DuplicateBusSlice(
+        /// Repeated local slice name.
+        BusSliceId,
+    ),
     /// A slice references a bus absent from the circuit.
-    UnknownBusSliceBus { slice: BusSliceId, bus: BusId },
+    UnknownBusSliceBus {
+        /// Slice being resolved.
+        slice: BusSliceId,
+        /// Missing source bus identity.
+        bus: BusId,
+    },
     /// A slice is empty, overflows, or extends beyond its source bus.
-    InvalidBusSliceRange(BusSliceId),
+    InvalidBusSliceRange(
+        /// Slice whose selected range cannot be resolved.
+        BusSliceId,
+    ),
     /// More than one rail-intent record targets the same net.
-    DuplicateRailIntent(NetId),
+    DuplicateRailIntent(
+        /// Net with conflicting rail declarations.
+        NetId,
+    ),
     /// A rail-intent record references an absent net.
-    UnknownRailNet(NetId),
+    UnknownRailNet(
+        /// Missing net named by the rail.
+        NetId,
+    ),
     /// A ground rail and the net's ground marker disagree.
-    GroundRailMismatch(NetId),
-    /// Maximum rail current is nonpositive or indeterminate.
-    InvalidRailCurrent(NetId),
+    GroundRailMismatch(
+        /// Net whose ground marker and role disagree.
+        NetId,
+    ),
+    /// Maximum rail current was proved nonpositive.
+    InvalidRailCurrent(
+        /// Net with a zero or negative current limit.
+        NetId,
+    ),
+    /// Strict predicates could not establish the sign of the maximum current.
+    IndeterminateRailCurrent(
+        /// Net whose limit still needs a sign proof.
+        NetId,
+    ),
     /// Two boundary ports share one stable id.
-    DuplicatePort(PortId),
+    DuplicatePort(
+        /// Repeated local boundary identifier.
+        PortId,
+    ),
     /// A boundary port references a net absent from the circuit.
-    UnknownPortNet { port: PortId, net: NetId },
+    UnknownPortNet {
+        /// Port exposing the missing net.
+        port: PortId,
+        /// Unresolved net identity.
+        net: NetId,
+    },
     /// A port-type declaration references no boundary port.
-    UnknownPortTypeDeclaration(PortId),
+    UnknownPortTypeDeclaration(
+        /// Absent port named by the type declaration.
+        PortId,
+    ),
     /// A boundary port has more than one type declaration.
-    DuplicatePortTypeDeclaration(PortId),
+    DuplicatePortTypeDeclaration(
+        /// Port with multiple explicit signal types.
+        PortId,
+    ),
     /// A packed-bus declaration has an explicit zero width.
-    InvalidPortSignalType(PortId),
+    InvalidPortSignalType(
+        /// Port declaring a zero-width bus.
+        PortId,
+    ),
     /// Two boundary ports exposing one net declare incompatible logical types.
     IncompatiblePortSignalTypes {
+        /// Net shared by the boundary ports.
         net: NetId,
+        /// Signal type on the first port exposing the net.
         first: PortSignalType,
+        /// Conflicting type on the later port.
         second: PortSignalType,
     },
     /// Two device models share one stable id.
-    DuplicateDeviceModel(DeviceModelId),
+    DuplicateDeviceModel(
+        /// Repeated model identifier.
+        DeviceModelId,
+    ),
     /// A MOSFET's D/G/S roles are duplicated or absent from its model pins.
-    InvalidMosfetTerminals(DeviceModelId),
+    InvalidMosfetTerminals(
+        /// Model requiring three distinct declared terminals.
+        DeviceModelId,
+    ),
     /// A device model declares one pin more than once.
-    DuplicateDeviceModelPin { model: DeviceModelId, pin: PinRef },
+    DuplicateDeviceModelPin {
+        /// Device declaring the repeated pin.
+        model: DeviceModelId,
+        /// Duplicated logical terminal.
+        pin: PinRef,
+    },
     /// Two instances share one stable instance id.
-    DuplicateInstance(CircuitInstanceId),
+    DuplicateInstance(
+        /// Repeated local instance name.
+        CircuitInstanceId,
+    ),
     /// Two instances share one component identity used by simulation stamps.
-    DuplicateComponent(ComponentId),
+    DuplicateComponent(
+        /// Repeated key for simulation stamps and source lookup.
+        ComponentId,
+    ),
     /// Two child circuit instances share one identity in a circuit scope.
-    DuplicateSubcircuitInstance(SubcircuitInstanceId),
+    DuplicateSubcircuitInstance(
+        /// Repeated local child instance name.
+        SubcircuitInstanceId,
+    ),
     /// A child circuit binding references a parent net absent from the circuit.
     UnknownSubcircuitParentNet {
+        /// Child whose binding escapes the parent scope.
         instance: SubcircuitInstanceId,
+        /// Missing parent-side net.
         net: NetId,
     },
     /// A child circuit port is bound more than once.
     DuplicateSubcircuitPortBinding {
+        /// Local child reference.
         instance: SubcircuitInstanceId,
+        /// Child port bound more than once.
         port: PortId,
     },
     /// A simulation stamp references a net absent from its circuit scope.
-    UnknownStampNet { component: ComponentId, net: NetId },
+    UnknownStampNet {
+        /// Stamp owner.
+        component: ComponentId,
+        /// Explicit terminal absent from the local net list.
+        net: NetId,
+    },
     /// Two voltage-source stamps declare one branch-current identity.
-    DuplicateStampBranch(BranchId),
+    DuplicateStampBranch(
+        /// Branch unknown introduced by more than one stamp.
+        BranchId,
+    ),
     /// An instance references a device model absent from the circuit.
     UnknownInstanceModel {
+        /// Instance requiring the missing definition.
         instance: CircuitInstanceId,
+        /// Requested model key.
         model: DeviceModelId,
     },
     /// An instance binds a pin absent from its device model.
     UnknownInstancePin {
+        /// Instance with an extra binding.
         instance: CircuitInstanceId,
+        /// Bound pin missing from its model.
         pin: PinRef,
     },
     /// An instance omits a required device-model pin.
     MissingRequiredInstancePin {
+        /// Instance with an incomplete interface.
         instance: CircuitInstanceId,
+        /// Required model terminal without a binding.
         pin: PinRef,
     },
     /// An instance binds one physical/logical pin more than once.
     DuplicateInstancePin {
+        /// Instance containing the repeated binding.
         instance: CircuitInstanceId,
+        /// Terminal assigned more than once.
         pin: PinRef,
     },
     /// An instance pin references a net absent from the circuit.
     UnknownInstanceNet {
+        /// Instance containing the dangling binding.
         instance: CircuitInstanceId,
+        /// Bound terminal.
         pin: PinRef,
+        /// Missing net at that terminal.
         net: NetId,
     },
     /// More than one retained source stimulus targets the same component.
-    DuplicateSourceStimulus(ComponentId),
+    DuplicateSourceStimulus(
+        /// Component receiving multiple waveforms.
+        ComponentId,
+    ),
     /// A source stimulus targets no circuit instance.
-    UnknownSourceStimulusComponent(ComponentId),
+    UnknownSourceStimulusComponent(
+        /// Waveform target with no local instance.
+        ComponentId,
+    ),
     /// A source stimulus targets a device other than an independent source.
-    InvalidSourceStimulusTarget(ComponentId),
+    InvalidSourceStimulusTarget(
+        /// Target whose model cannot supply independent stimulus.
+        ComponentId,
+    ),
     /// A piecewise-linear source stimulus has no points.
-    EmptySourceWaveform(ComponentId),
+    EmptySourceWaveform(
+        /// Component missing its piecewise-linear knots.
+        ComponentId,
+    ),
     /// Piecewise-linear source times are not exactly and strictly increasing.
-    NonIncreasingSourceWaveformTime(ComponentId),
-    /// A pulse source has negative/indeterminate timing, a nonpositive period,
+    NonIncreasingSourceWaveformTime(
+        /// Source with a proved knot tie or reversal.
+        ComponentId,
+    ),
+    /// A pulse source has negative timing, a nonpositive period,
     /// or active durations longer than its period.
-    InvalidPulseSourceWaveform(ComponentId),
-    /// A sine source has negative or indeterminate frequency, delay, or damping.
-    InvalidSineSourceWaveform(ComponentId),
+    InvalidPulseSourceWaveform(
+        /// Source whose durations or period violate the pulse contract.
+        ComponentId,
+    ),
+    /// A sine source has negative frequency, delay, or damping.
+    InvalidSineSourceWaveform(
+        /// Source with a negative oscillation or envelope parameter.
+        ComponentId,
+    ),
     /// An exponential source has invalid delay ordering or nonpositive time constants.
-    InvalidExponentialSourceWaveform(ComponentId),
+    InvalidExponentialSourceWaveform(
+        /// Source with invalid onsets or time constants.
+        ComponentId,
+    ),
+    /// No decision was available for a waveform constraint.
+    UnresolvedSourceTiming {
+        /// Component addressed by the retained stimulus.
+        component: ComponentId,
+        /// Waveform diagnostic from the same check used by sampling and breakpoints.
+        error: crate::SourceWaveformEvaluationError,
+    },
     /// Two module-interface parameters share one name.
-    DuplicateModuleParameter(String),
+    DuplicateModuleParameter(
+        /// Repeated name on this definition.
+        String,
+    ),
     /// A module parameter has blank metadata or no targets.
-    InvalidModuleParameter(String),
-    /// Two module parameters attempt to control one retained target.
-    DuplicateModuleParameterTarget(CircuitModuleParameterTarget),
+    InvalidModuleParameter(
+        /// Authored name, possibly blank.
+        String,
+    ),
+    /// A target occurs more than once, even within a single declaration.
+    DuplicateModuleParameterTarget(
+        /// Parameter destination selected more than once.
+        CircuitModuleParameterTarget,
+    ),
     /// A module parameter references an absent local object or parameter.
     UnknownModuleParameterTarget {
+        /// Module interface requesting substitution.
         parameter: String,
+        /// Missing local object or parameter.
         target: CircuitModuleParameterTarget,
     },
     /// A direct target's existing unit disagrees with its module interface.
     ModuleParameterUnitMismatch {
+        /// Module parameter requesting substitution.
         parameter: String,
+        /// Direct destination of the value.
         target: CircuitModuleParameterTarget,
+        /// Unit required by the interface.
         expected: String,
+        /// Unit found at the destination.
         actual: String,
     },
     /// One child instance overrides the same parameter more than once.
     DuplicateSubcircuitParameterOverride {
+        /// Child receiving the overrides.
         instance: SubcircuitInstanceId,
+        /// Child parameter supplied more than once.
         parameter: String,
     },
     /// A child parameter override has a blank name or provenance label.
     InvalidSubcircuitParameterOverride {
+        /// Child with incomplete override metadata.
         instance: SubcircuitInstanceId,
+        /// Authored parameter name, possibly blank.
         parameter: String,
     },
     /// Authored manual stamps could become stale after module parameter substitution.
@@ -676,12 +854,13 @@ pub enum CircuitValidationIssue {
 /// Replayable structural validation of a declarative circuit graph.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CircuitValidationReport {
-    /// Every discovered issue in deterministic source order.
+    /// Issues grouped by validation pass, in declaration order within each pass.
     pub issues: Vec<CircuitValidationIssue>,
 }
 
 impl CircuitValidationReport {
-    /// True when the retained graph has no structural issues.
+    /// True when the checks found neither a violation nor an unresolved bound.
+    /// This snapshot cannot validate later edits or guarantee a solvable system.
     pub fn is_valid(&self) -> bool {
         self.issues.is_empty()
     }
@@ -690,19 +869,22 @@ impl CircuitValidationReport {
 /// Exact MNA problem package.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MnaProblem {
-    /// Nets included in the MNA system.
+    /// Non-ground nets in voltage-unknown order. Stamps use `None` for ground.
     pub nets: Vec<NetId>,
     /// Exact linear stamps.
     pub stamps: Vec<LinearStamp>,
 }
 
-/// Circuit graph before solver lowering.
+/// Circuit graph before solver lowering. Builders append in order without
+/// checking uniqueness, references or numerical domains. Validate again
+/// after public-field edits or deserialization. Manual stamps remain
+/// independent of device bindings and generated stamps.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Circuit {
-    /// Circuit id.
+    /// Local definition key used by hierarchical references.
     pub id: CircuitId,
-    /// Nets.
+    /// Declared connections in assembly order, including any ground.
     pub nets: Vec<Net>,
     /// Ordered named buses over retained nets.
     pub buses: Vec<Bus>,
@@ -723,18 +905,18 @@ pub struct Circuit {
     /// Exact public parameters for reusable circuit instantiation.
     #[cfg_attr(feature = "interchange", serde(default))]
     pub module_parameters: Vec<CircuitModuleParameter>,
-    /// Device models.
+    /// Reusable local models addressed by instance model IDs.
     pub device_models: Vec<DeviceModel>,
-    /// Instances.
+    /// Local parts with ordered bindings and parameter overrides.
     pub instances: Vec<CircuitInstance>,
     /// Time-dependent intent for independent voltage and current sources.
     #[cfg_attr(feature = "interchange", serde(default))]
     pub source_stimuli: Vec<SourceStimulus>,
     /// Reusable child-circuit instances in this circuit scope.
     pub subcircuits: Vec<SubcircuitInstance>,
-    /// Linear stamps prepared for MNA.
+    /// Manual equations consumed by [`Self::linear_mna_system`].
     pub stamps: Vec<LinearStamp>,
-    /// Transient policy.
+    /// Selected discretization or external solver boundary.
     pub transient_policy: TransientPolicy,
     /// Adapter family selected or proposed for this circuit.
     pub adapter_policy: AdapterKind,
@@ -766,37 +948,37 @@ impl Circuit {
         }
     }
 
-    /// Adds one net.
+    /// Append a connection. Validation permits at most one marked ground.
     pub fn with_net(mut self, net: Net) -> Self {
         self.nets.push(net);
         self
     }
 
-    /// Adds one ordered bus.
+    /// Append a bus. Validation requires distinct declared nets and a nonempty list.
     pub fn with_bus(mut self, bus: Bus) -> Self {
         self.buses.push(bus);
         self
     }
 
-    /// Adds one named bus slice.
+    /// Store a slice by range and source ID, without copying member nets.
     pub fn with_bus_slice(mut self, slice: BusSlice) -> Self {
         self.bus_slices.push(slice);
         self
     }
 
-    /// Adds exact voltage/current intent for one rail net.
+    /// Append a rail record. Voltage is intent and does not stamp a voltage source.
     pub fn with_rail(mut self, rail: RailIntent) -> Self {
         self.rails.push(rail);
         self
     }
 
-    /// Adds one circuit-boundary port.
+    /// Expose a net to parent circuits using a local port identity.
     pub fn with_port(mut self, port: CircuitPort) -> Self {
         self.ports.push(port);
         self
     }
 
-    /// Declares the logical signal type of one boundary port.
+    /// Append an explicit signal type. Two declarations for one port fail validation.
     pub fn with_port_type(mut self, port_type: CircuitPortType) -> Self {
         self.port_types.push(port_type);
         self
@@ -804,8 +986,8 @@ impl Circuit {
 
     /// Returns one boundary port's logical type.
     ///
-    /// Continuous real is the compatibility default for ports with no
-    /// explicit declaration.
+    /// Use the first explicit declaration. Return continuous real when
+    /// none exists, even for an unknown port. Check membership separately.
     pub fn port_signal_type(&self, port: &PortId) -> PortSignalType {
         self.port_types
             .iter()
@@ -814,31 +996,33 @@ impl Circuit {
             .unwrap_or_default()
     }
 
-    /// Declares one exact, unit-checked reusable-module parameter.
+    /// Append a module parameter. Validation checks direct target units.
+    /// Library validation checks forwarded parameters in child definitions.
     pub fn with_module_parameter(mut self, parameter: CircuitModuleParameter) -> Self {
         self.module_parameters.push(parameter);
         self
     }
 
-    /// Adds one device model.
+    /// Append a reusable model without resolving instances or checking parameters.
     pub fn with_device_model(mut self, model: DeviceModel) -> Self {
         self.device_models.push(model);
         self
     }
 
-    /// Adds one instance.
+    /// Append a local instance. Model and pin references are checked by [`Self::validate`].
     pub fn with_instance(mut self, instance: CircuitInstance) -> Self {
         self.instances.push(instance);
         self
     }
 
-    /// Adds a retained waveform for one independent-source component.
+    /// Append a stimulus. A validated component accepts at most one such
+    /// waveform and its values override the scalar source parameter.
     pub fn with_source_stimulus(mut self, stimulus: SourceStimulus) -> Self {
         self.source_stimuli.push(stimulus);
         self
     }
 
-    /// Instantiates one reusable child circuit.
+    /// Append a child reference. A circuit library must resolve its definition.
     pub fn with_subcircuit(mut self, instance: SubcircuitInstance) -> Self {
         self.subcircuits.push(instance);
         self
@@ -846,9 +1030,10 @@ impl Circuit {
 
     /// Connects an instance pin to a retained circuit net.
     ///
-    /// The method changes only declarative topology. Simulation stamps remain a
-    /// separate lowering product so editing connectivity cannot silently leave
-    /// an accepted numerical equation behind.
+    /// Check the net first, then the first matching instance and any prior
+    /// binding. On failure leave the circuit unchanged. The model need not
+    /// exist yet. [`Self::validate`] checks pin declarations. This operation
+    /// leaves manual stamps untouched, even if they now describe stale wiring.
     pub fn connect_pin(
         &mut self,
         instance: &CircuitInstanceId,
@@ -873,7 +1058,11 @@ impl Circuit {
         Ok(())
     }
 
-    /// Validates retained circuit identity, hierarchy boundaries, and connectivity.
+    /// Check local IDs, connectivity, bus ranges, port shapes, model pins,
+    /// rail limits, stimulus domains, parent bindings and manual stamp references.
+    /// Unresolved scalar predicates block admission. Validation does not expand
+    /// the hierarchy, solve equations or establish device parameter sufficiency.
+    /// Working sets and issue lists grow with the input without a byte cap.
     pub fn validate(&self) -> CircuitValidationReport {
         let mut issues = Vec::new();
         let mut net_ids = BTreeSet::new();
@@ -957,12 +1146,16 @@ impl Circuit {
             if declares_ground != is_ground {
                 issues.push(CircuitValidationIssue::GroundRailMismatch(rail.net.clone()));
             }
-            if rail
-                .max_current
-                .as_ref()
-                .is_some_and(|current| current.predicate_sign() != Some(RealSign::Positive))
-            {
-                issues.push(CircuitValidationIssue::InvalidRailCurrent(rail.net.clone()));
+            if let Some(current) = &rail.max_current {
+                match current.predicate_sign() {
+                    Some(RealSign::Positive) => {}
+                    Some(_) => {
+                        issues.push(CircuitValidationIssue::InvalidRailCurrent(rail.net.clone()))
+                    }
+                    None => issues.push(CircuitValidationIssue::IndeterminateRailCurrent(
+                        rail.net.clone(),
+                    )),
+                }
             }
         }
 
@@ -1122,96 +1315,25 @@ impl Circuit {
                     stimulus.component.clone(),
                 ));
             }
-            if let SourceWaveform::PiecewiseLinear { points } = &stimulus.waveform {
-                if points.is_empty() {
-                    issues.push(CircuitValidationIssue::EmptySourceWaveform(
-                        stimulus.component.clone(),
-                    ));
-                }
-                if points.windows(2).any(|pair| {
-                    pair[0].time.predicate_cmp(&pair[1].time) != Some(std::cmp::Ordering::Less)
-                }) {
-                    issues.push(CircuitValidationIssue::NonIncreasingSourceWaveformTime(
-                        stimulus.component.clone(),
-                    ));
-                }
-            }
-            if let SourceWaveform::Pulse {
-                delay,
-                rise_time,
-                high_time,
-                fall_time,
-                period,
-                ..
-            } = &stimulus.waveform
-            {
-                let nonnegative = |value: &Real| {
-                    matches!(
-                        value.predicate_sign(),
-                        Some(RealSign::Zero | RealSign::Positive)
-                    )
-                };
-                let active_time = rise_time.clone() + high_time.clone() + fall_time.clone();
-                if !nonnegative(delay)
-                    || !nonnegative(rise_time)
-                    || !nonnegative(high_time)
-                    || !nonnegative(fall_time)
-                    || period.predicate_sign() != Some(RealSign::Positive)
-                    || !matches!(
-                        active_time.predicate_cmp(period),
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    )
-                {
-                    issues.push(CircuitValidationIssue::InvalidPulseSourceWaveform(
-                        stimulus.component.clone(),
-                    ));
-                }
-            }
-            if let SourceWaveform::Sine {
-                frequency,
-                delay,
-                damping,
-                ..
-            } = &stimulus.waveform
-            {
-                let nonnegative = |value: &Real| {
-                    matches!(
-                        value.predicate_sign(),
-                        Some(RealSign::Zero | RealSign::Positive)
-                    )
-                };
-                if !nonnegative(frequency) || !nonnegative(delay) || !nonnegative(damping) {
-                    issues.push(CircuitValidationIssue::InvalidSineSourceWaveform(
-                        stimulus.component.clone(),
-                    ));
-                }
-            }
-            if let SourceWaveform::Exponential {
-                rise_delay,
-                rise_time_constant,
-                fall_delay,
-                fall_time_constant,
-                ..
-            } = &stimulus.waveform
-            {
-                let nonnegative = |value: &Real| {
-                    matches!(
-                        value.predicate_sign(),
-                        Some(RealSign::Zero | RealSign::Positive)
-                    )
-                };
-                if !nonnegative(rise_delay)
-                    || rise_time_constant.predicate_sign() != Some(RealSign::Positive)
-                    || !matches!(
-                        rise_delay.predicate_cmp(fall_delay),
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    )
-                    || fall_time_constant.predicate_sign() != Some(RealSign::Positive)
-                {
-                    issues.push(CircuitValidationIssue::InvalidExponentialSourceWaveform(
-                        stimulus.component.clone(),
-                    ));
-                }
+            if let Err(error) = stimulus.waveform.validate_timing() {
+                use crate::SourceWaveformEvaluationError as Error;
+                let component = stimulus.component.clone();
+                issues.push(match error {
+                    Error::Empty => CircuitValidationIssue::EmptySourceWaveform(component),
+                    Error::NonIncreasingTimes => {
+                        CircuitValidationIssue::NonIncreasingSourceWaveformTime(component)
+                    }
+                    Error::InvalidPulseTiming => {
+                        CircuitValidationIssue::InvalidPulseSourceWaveform(component)
+                    }
+                    Error::InvalidSineTiming => {
+                        CircuitValidationIssue::InvalidSineSourceWaveform(component)
+                    }
+                    Error::InvalidExponentialTiming => {
+                        CircuitValidationIssue::InvalidExponentialSourceWaveform(component)
+                    }
+                    error => CircuitValidationIssue::UnresolvedSourceTiming { component, error },
+                });
             }
             let Some(instance) = self
                 .instances
@@ -1415,26 +1537,36 @@ impl Circuit {
         CircuitValidationReport { issues }
     }
 
-    /// Adds one exact linear stamp.
+    /// Append a manual equation independently of the device model list.
     pub fn with_stamp(mut self, stamp: LinearStamp) -> Self {
         self.stamps.push(stamp);
         self
     }
 
-    /// Builds the exact dense MNA system for non-ground nets and linear stamps.
+    /// Assemble manual stamps with non-ground voltage unknowns in net order.
+    /// Both `None` and the unique marked ground refer to zero volts. Reject
+    /// multiple grounds, duplicate unknowns, ground names reused as voltage
+    /// unknowns and missing terminals. Other graph validation is skipped.
     pub fn linear_mna_system(&self) -> crate::CircuitResult<LinearMnaSystem> {
-        let nets = self
-            .nets
-            .iter()
-            .filter(|net| !net.is_ground)
-            .map(|net| net.id.clone())
-            .collect::<Vec<_>>();
-        LinearMnaSystem::from_stamps(nets, &self.stamps)
+        let mut ground = None;
+        let mut nets = Vec::with_capacity(self.nets.len());
+        for net in &self.nets {
+            if net.is_ground {
+                if ground.replace(&net.id).is_some() {
+                    return Err(CircuitError::MultipleGroundNets);
+                }
+            } else {
+                nets.push(net.id.clone());
+            }
+        }
+        LinearMnaSystem::assemble(nets, &self.stamps, ground)
     }
 }
 
 impl MnaProblem {
-    /// Lowers this exact problem package to a dense MNA system.
+    /// Clone the net order and assemble the supplied equations. Dense matrix
+    /// storage grows quadratically in the number of voltage and branch
+    /// unknowns. Duplicate unknowns or unknown terminals fail assembly.
     pub fn to_linear_system(&self) -> crate::CircuitResult<LinearMnaSystem> {
         LinearMnaSystem::from_stamps(self.nets.clone(), &self.stamps)
     }

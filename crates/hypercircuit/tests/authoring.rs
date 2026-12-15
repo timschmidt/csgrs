@@ -1,3 +1,5 @@
+//! Exercise typed design edits through retained circuit, schematic and board consumers.
+
 #![cfg(feature = "layout")]
 
 use std::collections::BTreeMap;
@@ -19,10 +21,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Lift integral board coordinates without a floating-point conversion.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Share one model, symbol and footprint while lowering each resistor’s own conductance.
 #[test]
 fn reusable_part_definition_lowers_library_records_once_for_many_instances() {
     let mut design = Design::new(
@@ -152,13 +156,22 @@ fn reusable_part_definition_lowers_library_records_once_for_many_instances() {
             document
         );
     }
+    let lowered = checked.circuit.lower_linear_devices();
+    assert!(lowered.issues.is_empty());
     assert_eq!(
-        checked.circuit.lower_linear_devices().stamps.len(),
+        lowered.stamps.len(),
         2,
         "instance parameters override one shared executable model"
     );
+    for (stamp, resistance) in lowered.stamps.iter().zip([1_000, 2_000]) {
+        let hypercircuit::LinearStamp::Conductance { conductance, .. } = stamp else {
+            panic!("expected resistor conductance");
+        };
+        assert_eq!(conductance.clone() * Real::from(resistance), Real::one());
+    }
 }
 
+/// Follow a five-volt design through simulation, schematic rendering, copper and KiCad export.
 #[test]
 fn fluent_design_lowers_to_checked_simulation_and_layout_intent() {
     let mut design = Design::new(
@@ -271,6 +284,7 @@ fn fluent_design_lowers_to_checked_simulation_and_layout_intent() {
     assert!(kicad.board.contains("(property \"Reference\" \"R1\")"));
 }
 
+/// Reject a duplicate pin batch without partial wiring and diagnose missing physical declarations.
 #[test]
 fn connection_batches_are_atomic_and_part_physical_requirements_fail_early() {
     let mut design = Design::new(
@@ -331,6 +345,7 @@ fn connection_batches_are_atomic_and_part_physical_requirements_fail_early() {
     );
 }
 
+/// Reject handles from an independent design even when local names agree.
 #[test]
 fn typed_handles_cannot_cross_design_boundaries() {
     let mut left = Design::new(
@@ -363,6 +378,7 @@ fn typed_handles_cannot_cross_design_boundaries() {
     assert!(left.circuit().instances[0].pins.is_empty());
 }
 
+/// Attribute missing connections to the original declaration and subsequent direct edits.
 #[test]
 fn structural_diagnostics_point_back_to_part_and_escape_hatch_call_sites() {
     let mut design = Design::new(
@@ -412,6 +428,7 @@ fn structural_diagnostics_point_back_to_part_and_escape_hatch_call_sites() {
 }
 
 #[cfg(feature = "interchange")]
+/// Round-trip declaration locations as JSON independently of the circuit document.
 #[test]
 fn authoring_source_map_round_trips_independently_of_semantic_ir() {
     let design = Design::new(
@@ -426,6 +443,7 @@ fn authoring_source_map_round_trips_independently_of_semantic_ir() {
     assert_eq!(&decoded, design.source_map());
 }
 
+/// Chain visible pins across successive edits and locate the edit that invalidated the symbol.
 #[test]
 fn incremental_connections_chain_visible_symbols_and_report_schematic_mutations() {
     let mut design = Design::new(
@@ -483,6 +501,7 @@ fn incremental_connections_chain_visible_symbols_and_report_schematic_mutations(
     }));
 }
 
+/// Check retained diode replay and the exact transistor operating point after fluent lowering.
 #[test]
 fn fluent_nonlinear_parts_extract_and_execute_retained_device_laws() {
     let mut diode_design = Design::new(
@@ -600,6 +619,7 @@ fn fluent_nonlinear_parts_extract_and_execute_retained_device_laws() {
     );
 }
 
+/// Check piecewise-linear samples at unequal steps and attribute malformed source timing.
 #[test]
 fn fluent_source_waveforms_drive_exact_transient_runs_and_reject_misuse() {
     let mut design = Design::new(
@@ -737,6 +757,7 @@ fn fluent_source_waveforms_drive_exact_transient_runs_and_reject_misuse() {
     );
 }
 
+/// Resolve a reversed slice in port order and reject duplicate, foreign and stale references.
 #[test]
 fn typed_buses_slices_and_ports_preserve_order_and_scope() {
     let mut design = Design::new(
@@ -834,6 +855,7 @@ fn typed_buses_slices_and_ports_preserve_order_and_scope() {
     );
 }
 
+/// Exercise copper declarations, atomic geometry rejection and attribution of a later width edit.
 #[test]
 fn fluent_routing_vias_zones_and_keepouts_lower_atomically_with_sources() {
     let mut design = Design::new(
@@ -1045,6 +1067,7 @@ fn fluent_routing_vias_zones_and_keepouts_lower_atomically_with_sources() {
     }
 }
 
+/// Resolve placement constraints against physical anchors and reject conflicting declarations.
 #[test]
 fn typed_placement_rules_cover_every_retained_constraint_family_atomically() {
     let mut design = Design::new(
@@ -1235,6 +1258,7 @@ fn typed_placement_rules_cover_every_retained_constraint_family_atomically() {
     }));
 }
 
+/// Check inherited routing rules, neckdowns, via spans and pair declarations before commit.
 #[test]
 fn typed_routing_policy_builders_retain_inheritance_vias_and_pairs_atomically() {
     let mut design = Design::new(
@@ -1407,6 +1431,7 @@ fn typed_routing_policy_builders_retain_inheritance_vias_and_pairs_atomically() 
     }));
 }
 
+/// Apply both tuning patterns as one group and verify zero realized skew.
 #[test]
 fn typed_phase_tuning_builders_retain_and_realize_one_atomic_pair() {
     let mut design = Design::new(
@@ -1493,4 +1518,142 @@ fn typed_phase_tuning_builders_retain_and_realize_one_atomic_pair() {
         )
     }));
     assert!(design.finish().is_ok());
+}
+
+/// Remove the source model through the public editor after creating handles.
+fn edited_model_design() -> (Design, hypercircuit::InstanceHandle, NetHandle) {
+    let mut design = Design::new(
+        "removed-model",
+        BoardOutline::rectangle(Real::from(10), Real::from(10)).unwrap(),
+        PcbStackup::single_layer(Real::one(), None),
+    )
+    .unwrap();
+    let net = design.signal("OUT").unwrap();
+    let source = design
+        .add(parts::voltage_source("V1", Real::zero()))
+        .unwrap();
+    design.circuit_mut().device_models.clear();
+    (design, source, net)
+}
+
+/// Looking up a waveform target must fail before recording a new stimulus.
+#[test]
+fn waveform_guard_removed_stimulus_model_is_a_typed_error() {
+    let (mut design, source, _) = edited_model_design();
+    let before = design.circuit().clone();
+    let sources = design.source_map().clone();
+    let schematic = design.schematic().clone();
+    let result = design.stimulus(&source, SourceWaveform::Constant(Real::one()));
+    assert_eq!(
+        result,
+        Err(DesignBuildError::MissingDeviceModel {
+            instance: source.id().clone(),
+            model: before.instances[0].model.clone()
+        })
+    );
+    assert_eq!(design.circuit(), &before);
+    assert_eq!(design.source_map(), &sources);
+    assert_eq!(design.schematic(), &schematic);
+}
+
+/// A stale pin must not panic or leave a partially connected net.
+#[test]
+fn waveform_guard_removed_connection_model_is_a_typed_error() {
+    let (mut design, source, net) = edited_model_design();
+    let other = design.add(parts::resistor("R1", Real::one())).unwrap();
+    let before = design.circuit().clone();
+    let sources = design.source_map().clone();
+    let schematic = design.schematic().clone();
+    let result = design.connect(&net, [other.pin("1").unwrap(), source.pin("pos").unwrap()]);
+    assert_eq!(
+        result,
+        Err(DesignBuildError::MissingDeviceModel {
+            instance: source.id().clone(),
+            model: before.instances[0].model.clone()
+        })
+    );
+    assert_eq!(design.circuit(), &before);
+    assert_eq!(design.source_map(), &sources);
+    assert_eq!(design.schematic(), &schematic);
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Attribute both unresolved inputs to their own calls, even when the
+/// source also has dangling pins and the circuit has other diagnostics.
+#[test]
+fn waveform_guard_preserves_declaration_sites_for_undecided_inputs() {
+    let mut design = Design::new(
+        "source-span",
+        BoardOutline::rectangle(Real::from(10), Real::from(10)).unwrap(),
+        PcbStackup::single_layer(Real::one(), None),
+    )
+    .unwrap();
+    let source = design
+        .add(parts::voltage_source("V1", Real::zero()))
+        .unwrap();
+    let timing = SourceWaveform::Sine {
+        frequency: symbolic::symbolic_zero(),
+        delay: Real::zero(),
+        damping: Real::zero(),
+        phase_degrees: Real::zero(),
+        offset: Real::zero(),
+        amplitude: Real::one(),
+    };
+    let source_line = line!() + 1;
+    design.stimulus(&source, timing).unwrap();
+    let limit = Some(symbolic::symbolic_zero());
+    let rail_line = line!() + 1;
+    design.rail("VCC", None, limit, RailKind::Power).unwrap();
+    let report = design.check();
+    for (issue, line) in [
+        (
+            CircuitValidationIssue::IndeterminateRailCurrent(NetId::new("VCC").unwrap()),
+            rail_line,
+        ),
+        (
+            CircuitValidationIssue::UnresolvedSourceTiming {
+                component: hypercircuit::ComponentId::new("V1").unwrap(),
+                error: hypercircuit::SourceWaveformEvaluationError::IndeterminateTime,
+            },
+            source_line,
+        ),
+    ] {
+        let target = DesignValidationIssue::Circuit(issue);
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|d| d.issue == target)
+            .unwrap();
+        assert!(
+            diagnostic
+                .sources
+                .iter()
+                .any(|loc| loc.file.ends_with("tests/authoring.rs") && loc.line == line)
+        );
+    }
+}
+
+/// Preserve native causes when a fluent call delegates to a lower layer.
+#[test]
+fn waveform_guard_exposes_wrapped_build_errors() {
+    use std::error::Error;
+    let cause = hypercircuit::CircuitError::MissingInstance;
+    assert_eq!(
+        DesignBuildError::from(cause.clone())
+            .source()
+            .and_then(|e| e.downcast_ref()),
+        Some(&cause)
+    );
+    #[cfg(feature = "interchange")]
+    {
+        let cause = hypercircuit::PackageResolutionError::InvalidDigest;
+        assert_eq!(
+            DesignBuildError::from(cause.clone())
+                .source()
+                .and_then(|e| e.downcast_ref()),
+            Some(&cause)
+        );
+    }
 }

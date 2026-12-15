@@ -224,115 +224,295 @@ pub enum DesignBuildError {
     /// A typed identity could not be constructed.
     InvalidIdentifier,
     /// A logical net already exists.
-    DuplicateNet(String),
+    DuplicateNet(
+        /// Existing signal or rail name.
+        String,
+    ),
     /// An ordered bus has no members.
-    EmptyBus(String),
+    EmptyBus(
+        /// Proposed bus lacking a first member.
+        String,
+    ),
     /// A bus repeats one logical net.
-    DuplicateBusNet { bus: String, net: String },
+    DuplicateBusNet {
+        /// Bus whose order would repeat a connection.
+        bus: String,
+        /// Net appearing at two or more positions.
+        net: String,
+    },
     /// A bus identity already exists.
-    DuplicateBus(String),
+    DuplicateBus(
+        /// Existing name in the ordered bus collection.
+        String,
+    ),
     /// A typed bus handle no longer addresses a retained bus.
-    UnknownBus(String),
+    UnknownBus(
+        /// Source name retained by the stale bus handle.
+        String,
+    ),
     /// A named bus slice identity already exists.
-    DuplicateBusSlice(String),
+    DuplicateBusSlice(
+        /// Name already assigned to a selection of bus members.
+        String,
+    ),
     /// A bus slice is empty, overflows, or exceeds its source bus.
-    InvalidBusSlice(String),
+    InvalidBusSlice(
+        /// Rejected slice name, independent of its source bus name.
+        String,
+    ),
     /// A circuit boundary port identity already exists.
-    DuplicatePort(String),
+    DuplicatePort(
+        /// Name already exposed at the circuit boundary.
+        String,
+    ),
     /// A component reference already exists.
-    DuplicateInstance(String),
+    DuplicateInstance(
+        /// Reference already in use by another component.
+        String,
+    ),
     /// A reusable part definition already exists.
-    DuplicatePartDefinition(String),
+    DuplicatePartDefinition(
+        /// Part name whose model, symbol or footprint identity conflicts.
+        String,
+    ),
     /// A part declares one logical pin more than once.
-    DuplicatePin { instance: String, pin: String },
-    /// A footprint declares one physical pad more than once.
-    DuplicatePad { instance: String, pad: String },
-    /// A schematic symbol declares one logical pin more than once.
-    DuplicateSymbolPin { instance: String, pin: String },
-    /// A schematic symbol names a pin absent from the part declaration.
-    UnknownSymbolPin { instance: String, pin: String },
-    /// A reusable symbol definition repeats one unit number.
-    DuplicatePartSymbolUnit { definition: String, unit: u16 },
-    /// A reusable symbol placement repeats one unit number.
-    DuplicateSymbolPlacement { instance: String, unit: u16 },
-    /// A reusable part instance places a symbol unit it does not define.
-    UnknownPartSymbolUnit { definition: String, unit: u16 },
-    /// A reusable part instance requests a symbol without a symbol definition.
-    MissingPartSymbolDefinition(String),
-    /// A required part pin is absent from its attached schematic symbol.
-    MissingSymbolPin { instance: String, pin: String },
-    /// Exact schematic symbol geometry could not be constructed.
-    InvalidSymbolGeometry(String),
-    /// More than one waveform was attached to an independent source.
-    DuplicateStimulus(String),
-    /// A waveform was attached to a part other than an independent source.
-    InvalidStimulusTarget(String),
-    /// A placed part or pin-to-pad map has no footprint.
-    MissingFootprint(String),
-    /// A part with a footprint has no authored placement.
-    MissingPlacement(String),
-    /// A pin mapping names a pad absent from the footprint.
-    UnknownPad {
+    DuplicatePin {
+        /// Part definition or instance being added.
         instance: String,
+        /// Repeated logical terminal name.
         pin: String,
+    },
+    /// A footprint declares one physical pad more than once.
+    DuplicatePad {
+        /// Part definition or instance supplying the footprint.
+        instance: String,
+        /// Physical pad name repeated in that footprint.
         pad: String,
     },
-    /// A typed instance handle does not contain the requested pin.
-    UnknownPin { instance: String, pin: String },
+    /// A schematic symbol declares one logical pin more than once.
+    DuplicateSymbolPin {
+        /// Part definition or instance supplying the symbol.
+        instance: String,
+        /// Logical pin represented more than once.
+        pin: String,
+    },
+    /// A schematic symbol names a pin absent from the part declaration.
+    UnknownSymbolPin {
+        /// Part definition or instance supplying the symbol.
+        instance: String,
+        /// Symbol terminal with no corresponding model pin.
+        pin: String,
+    },
+    /// A reusable symbol definition repeats one unit number.
+    DuplicatePartSymbolUnit {
+        /// Reusable part declaring the symbol.
+        definition: String,
+        /// Unit number already declared for that part.
+        unit: u16,
+    },
+    /// A reusable symbol placement repeats one unit number.
+    DuplicateSymbolPlacement {
+        /// Instance receiving the placements.
+        instance: String,
+        /// Unit number placed twice on that instance.
+        unit: u16,
+    },
+    /// A reusable part instance places a symbol unit it does not define.
+    UnknownPartSymbolUnit {
+        /// Reusable part selected for placement.
+        definition: String,
+        /// Requested unit number missing from its definition.
+        unit: u16,
+    },
+    /// A reusable part instance requests a symbol without a symbol definition.
+    MissingPartSymbolDefinition(
+        /// Instance requesting a symbol placement.
+        String,
+    ),
+    /// A required part pin is absent from its attached schematic symbol.
+    MissingSymbolPin {
+        /// Part definition or instance supplying the symbol.
+        instance: String,
+        /// Required terminal without a symbol pin.
+        pin: String,
+    },
+    /// Exact schematic symbol geometry could not be constructed.
+    InvalidSymbolGeometry(
+        /// Instance reference or unit label for the rejected shape.
+        String,
+    ),
+    /// More than one waveform was attached to an independent source.
+    DuplicateStimulus(
+        /// Source instance whose waveform is already set.
+        String,
+    ),
+    /// A retained instance still refers to a model removed during editing.
+    MissingDeviceModel {
+        /// Instance addressed through the handle.
+        instance: CircuitInstanceId,
+        /// Model required to check pins or source support.
+        model: DeviceModelId,
+    },
+    /// A waveform was attached to a part other than an independent source.
+    InvalidStimulusTarget(
+        /// Instance whose model cannot consume an independent waveform.
+        String,
+    ),
+    /// A placed part or pin-to-pad map has no footprint.
+    MissingFootprint(
+        /// Part definition or instance requiring a physical pattern.
+        String,
+    ),
+    /// A part with a footprint has no authored placement.
+    MissingPlacement(
+        /// Instance needing a board position for its footprint.
+        String,
+    ),
+    /// A pin mapping names a pad absent from the footprint.
+    UnknownPad {
+        /// Part definition or instance supplying the mapping.
+        instance: String,
+        /// Logical terminal being mapped.
+        pin: String,
+        /// Target absent from the footprint.
+        pad: String,
+    },
+    /// Pin selection or connection could not find the requested terminal.
+    UnknownPin {
+        /// Instance selected by the handle.
+        instance: String,
+        /// Name absent from the snapshot or current model.
+        pin: String,
+    },
     /// A connection was requested more than once.
-    DuplicateConnection { instance: String, pin: String },
+    DuplicateConnection {
+        /// Instance addressed by the connection batch.
+        instance: String,
+        /// Terminal already bound or repeated within this batch.
+        pin: String,
+    },
     /// A routed-copper identity already exists.
-    DuplicateRoute(String),
+    DuplicateRoute(
+        /// Name already assigned to a copper path.
+        String,
+    ),
     /// A route declaration is structurally invalid.
-    InvalidRoute(String),
+    InvalidRoute(
+        /// Route name associated with the rejected geometry or layer.
+        String,
+    ),
     /// A via identity already exists.
-    DuplicateVia(String),
+    DuplicateVia(
+        /// Name already assigned to an interlayer connection.
+        String,
+    ),
     /// A via declaration is structurally invalid.
-    InvalidVia(String),
+    InvalidVia(
+        /// Via name associated with the rejected dimensions or span.
+        String,
+    ),
     /// A copper-zone identity already exists.
-    DuplicateZone(String),
+    DuplicateZone(
+        /// Name already assigned to a copper region.
+        String,
+    ),
     /// A copper-zone declaration is structurally invalid.
-    InvalidZone(String),
+    InvalidZone(
+        /// Zone name associated with the rejected region or layer.
+        String,
+    ),
     /// A keepout identity already exists.
-    DuplicateKeepout(String),
+    DuplicateKeepout(
+        /// Name already used for a restricted region.
+        String,
+    ),
     /// A keepout declaration is structurally invalid.
-    InvalidKeepout(String),
+    InvalidKeepout(
+        /// Keepout name associated with the rejected boundary or scope.
+        String,
+    ),
     /// A placement-constraint identity already exists.
-    DuplicatePlacementConstraint(String),
+    DuplicatePlacementConstraint(
+        /// Name already in use by a board placement rule.
+        String,
+    ),
     /// A placement-constraint declaration is structurally invalid.
-    InvalidPlacementConstraint(String),
+    InvalidPlacementConstraint(
+        /// Rejected rule name or the instance missing a placement.
+        String,
+    ),
     /// A named via-style identity already exists.
-    DuplicateViaStyle(String),
+    DuplicateViaStyle(
+        /// Name already used by a via construction rule.
+        String,
+    ),
     /// A via-style declaration is structurally invalid.
-    InvalidViaStyle(String),
+    InvalidViaStyle(
+        /// Style with rejected dimensions or permitted layer spans.
+        String,
+    ),
     /// A net-class identity already exists.
-    DuplicateNetClass(String),
+    DuplicateNetClass(
+        /// Name already assigned to a set of routing rules.
+        String,
+    ),
     /// A net-class declaration is structurally invalid.
-    InvalidNetClass(String),
+    InvalidNetClass(
+        /// Class rejected by the routing rule checks.
+        String,
+    ),
     /// A differential-pair identity already exists.
-    DuplicateDifferentialPair(String),
+    DuplicateDifferentialPair(
+        /// Name already in use for paired signals.
+        String,
+    ),
     /// A differential-pair declaration is structurally invalid.
-    InvalidDifferentialPair(String),
+    InvalidDifferentialPair(
+        /// Pair whose nets or routing requirements failed validation.
+        String,
+    ),
     /// A route-length tuning identity already exists.
-    DuplicateLengthTuningPattern(String),
+    DuplicateLengthTuningPattern(
+        /// Name already assigned to a length adjustment.
+        String,
+    ),
     /// A route-length tuning declaration is structurally invalid.
-    InvalidLengthTuningPattern(String),
+    InvalidLengthTuningPattern(
+        /// Pattern with an invalid target or tuning parameters.
+        String,
+    ),
     /// A phase-tuning group identity already exists.
-    DuplicatePhaseTuningGroup(String),
+    DuplicatePhaseTuningGroup(
+        /// Name already assigned to a synchronized tuning group.
+        String,
+    ),
     /// A phase-tuning group declaration is structurally invalid.
-    InvalidPhaseTuningGroup(String),
-    /// A typed net or pin handle belongs to another design.
+    InvalidPhaseTuningGroup(
+        /// Group with invalid members, target or constraints.
+        String,
+    ),
+    /// A typed handle belongs to another design.
     ForeignHandle,
     /// Existing circuit mutation rejected the request.
-    Circuit(CircuitError),
+    Circuit(
+        /// Original identifier, connectivity or mutation failure.
+        CircuitError,
+    ),
     /// Portable package artifact rejected the request.
     #[cfg(feature = "interchange")]
-    Package(PackageResolutionError),
+    Package(
+        /// Original failure resolving a portable part definition.
+        PackageResolutionError,
+    ),
     /// Final retained circuit or layout validation rejected the design.
-    InvalidDesign(DesignCheckReport),
+    InvalidDesign(
+        /// Collected validation results for the retained design.
+        DesignCheckReport,
+    ),
 }
 
 impl Display for DesignBuildError {
+    /// Format the affected identities, wrapped error or validation summary.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidIdentifier => formatter.write_str("authoring identifier is empty"),
@@ -422,6 +602,12 @@ impl Display for DesignBuildError {
                     "instance {instance} already has a source waveform"
                 )
             }
+            Self::MissingDeviceModel { instance, model } => write!(
+                formatter,
+                "instance {} references missing device model {}",
+                instance.as_str(),
+                model.as_str()
+            ),
             Self::InvalidStimulusTarget(instance) => {
                 write!(
                     formatter,
@@ -529,9 +715,21 @@ impl Display for DesignBuildError {
     }
 }
 
-impl std::error::Error for DesignBuildError {}
+impl std::error::Error for DesignBuildError {
+    /// Expose the original circuit or package error. Other cases carry
+    /// identifiers or the combined validation report directly.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Circuit(error) => Some(error),
+            #[cfg(feature = "interchange")]
+            Self::Package(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<CircuitError> for DesignBuildError {
+    /// Keep the original circuit mutation error available through the error chain.
     fn from(error: CircuitError) -> Self {
         Self::Circuit(error)
     }
@@ -539,6 +737,7 @@ impl From<CircuitError> for DesignBuildError {
 
 #[cfg(feature = "interchange")]
 impl From<PackageResolutionError> for DesignBuildError {
+    /// Keep the original package resolution error available through the error chain.
     fn from(error: PackageResolutionError) -> Self {
         Self::Package(error)
     }
@@ -547,7 +746,9 @@ impl From<PackageResolutionError> for DesignBuildError {
 /// Typed handle to one net owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetHandle {
+    /// Design identity checked before using this net.
     owner: u64,
+    /// Local connection name retained across edits.
     id: NetId,
 }
 
@@ -557,6 +758,7 @@ impl NetHandle {
         &self.id
     }
 
+    /// Identify the owning design without looking up a mutable net record.
     pub(crate) fn owner(&self) -> u64 {
         self.owner
     }
@@ -836,8 +1038,11 @@ impl PhaseTuningGroupHandle {
 /// Typed handle to one declared instance pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PinHandle {
+    /// Design identity checked before wiring.
     owner: u64,
+    /// Instance to resolve against the current circuit.
     instance: CircuitInstanceId,
+    /// Local terminal to check against the current model.
     pin: PinRef,
 }
 
@@ -856,8 +1061,11 @@ impl PinHandle {
 /// Typed handle returned after adding a part.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstanceHandle {
+    /// Design identity shared with handles for its pins.
     owner: u64,
+    /// Local identity used to look up the current instance.
     id: CircuitInstanceId,
+    /// Declaration-time pin names, unaffected by subsequent direct edits.
     pins: BTreeSet<PinRef>,
 }
 
@@ -867,7 +1075,8 @@ impl InstanceHandle {
         &self.id
     }
 
-    /// Selects one declared pin without deferring a string lookup to validation.
+    /// Select a pin from the declaration snapshot. Empty and unknown names fail
+    /// here. Connecting the pin checks its instance and model again after edits.
     pub fn pin(&self, pin: impl Into<String>) -> Result<PinHandle, DesignBuildError> {
         let pin = PinRef::new(pin.into()).map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if !self.pins.contains(&pin) {
@@ -2486,10 +2695,15 @@ impl CheckedDesign {
 /// Fluent authoring surface that writes directly into retained circuit/layout intent.
 #[derive(Debug, PartialEq)]
 pub struct Design {
+    /// Identity used to detect handles from another design.
     owner: u64,
+    /// Editable models, instances, connections and simulation intent.
     circuit: Circuit,
+    /// Symbols and wires referring to the retained circuit.
     schematic: SchematicLayout,
+    /// Physical declarations and board rules awaiting validation.
     layout: PcbLayout,
+    /// Declaration and mutation sites associated with retained identities.
     source_map: DesignSourceMap,
 }
 
@@ -4428,6 +4642,8 @@ impl Design {
         )
     }
 
+    /// Resolve a local placement anchor. If no placement exists, the
+    /// diagnostic carries the instance name before the rule is inserted.
     fn checked_placement_instance(
         &self,
         instance: &InstanceHandle,
@@ -4448,6 +4664,7 @@ impl Design {
         Ok(instance.id.clone())
     }
 
+    /// Reject handles from other designs and local nets removed by direct edits.
     fn checked_net_id(&self, net: &NetHandle) -> Result<NetId, DesignBuildError> {
         if net.owner != self.owner {
             return Err(DesignBuildError::ForeignHandle);
@@ -4465,7 +4682,21 @@ impl Design {
         Ok(net.id.clone())
     }
 
-    /// Attaches or overrides scalar source parameters with retained time dependence.
+    /// Resolve the live model after any direct edits to the circuit graph.
+    fn instance_model(&self, instance: &CircuitInstance) -> Result<&DeviceModel, DesignBuildError> {
+        self.circuit
+            .device_models
+            .iter()
+            .find(|model| model.id == instance.model)
+            .ok_or_else(|| DesignBuildError::MissingDeviceModel {
+                instance: instance.id.clone(),
+                model: instance.model.clone(),
+            })
+    }
+
+    /// Attach an independent-source waveform. Reject duplicate stimuli,
+    /// missing models and unsupported targets before recording the edit.
+    /// [`Self::check`] validates timing and reports its declaration site.
     #[track_caller]
     pub fn stimulus(
         &mut self,
@@ -4493,12 +4724,7 @@ impl Design {
                 source.id.as_str().into(),
             ));
         }
-        let model = self
-            .circuit
-            .device_models
-            .iter()
-            .find(|model| model.id == instance.model)
-            .expect("authoring-created instance model is retained");
+        let model = self.instance_model(instance)?;
         if !matches!(
             &model.kind,
             DeviceModelKind::VoltageSource | DeviceModelKind::CurrentSource
@@ -4520,7 +4746,8 @@ impl Design {
         Ok(())
     }
 
-    /// Connects one or more typed pins to a retained net as one atomic request.
+    /// Connect typed pins to a retained net as one atomic request. Check
+    /// each live instance, model and pin before committing any bindings or wires.
     #[track_caller]
     pub fn connect(
         &mut self,
@@ -4567,12 +4794,7 @@ impl Design {
                     pin: pin.pin.as_str().into(),
                 });
             }
-            let model = self
-                .circuit
-                .device_models
-                .iter()
-                .find(|model| model.id == instance.model)
-                .expect("authoring-created instance model is retained");
+            let model = self.instance_model(instance)?;
             if !model.pins.iter().any(|declared| declared.pin == pin.pin) {
                 return Err(DesignBuildError::UnknownPin {
                     instance: pin.instance.as_str().into(),
@@ -4703,6 +4925,7 @@ impl Design {
         sources
     }
 
+    /// Include every matching instance when malformed input repeats a component ID.
     fn instance_targets_for_component(&self, component: &ComponentId) -> Vec<AuthoringTarget> {
         self.circuit
             .instances
@@ -4712,12 +4935,15 @@ impl Design {
             .collect()
     }
 
+    /// Attribute structural failures to their declarations and relevant
+    /// direct edits. Fall back to the circuit when no narrower target is known.
     fn circuit_issue_sources(&self, issue: &CircuitValidationIssue) -> Vec<SourceLocation> {
         let mut targets = match issue {
             CircuitValidationIssue::DuplicateNet(net)
             | CircuitValidationIssue::DuplicateRailIntent(net)
             | CircuitValidationIssue::UnknownRailNet(net)
             | CircuitValidationIssue::GroundRailMismatch(net)
+            | CircuitValidationIssue::IndeterminateRailCurrent(net)
             | CircuitValidationIssue::InvalidRailCurrent(net) => {
                 vec![AuthoringTarget::Net(net.clone())]
             }
@@ -4793,6 +5019,7 @@ impl Design {
             CircuitValidationIssue::DuplicateSourceStimulus(component)
             | CircuitValidationIssue::UnknownSourceStimulusComponent(component)
             | CircuitValidationIssue::InvalidSourceStimulusTarget(component)
+            | CircuitValidationIssue::UnresolvedSourceTiming { component, .. }
             | CircuitValidationIssue::EmptySourceWaveform(component)
             | CircuitValidationIssue::NonIncreasingSourceWaveformTime(component)
             | CircuitValidationIssue::InvalidPulseSourceWaveform(component)

@@ -1528,3 +1528,387 @@ fn session_admits_new_stop_time_events_and_detects_external_delivery() {
     assert_eq!(session.agenda_mut().peek().unwrap().time, Real::from(2));
     assert_eq!(session.report().samples.len(), 1);
 }
+
+/// Exercise a strict timing refusal at a PWL knot, a pulse boundary,
+/// an oscillation frequency and an exponential onset. No ordering of
+/// these symbolic identities is certified by the current strict policy.
+fn unresolved_waveforms() -> [SourceWaveform; 4] {
+    let zero = symbolic::symbolic_zero();
+    [
+        SourceWaveform::PiecewiseLinear {
+            points: vec![
+                SourceWaveformPoint {
+                    time: Real::zero(),
+                    value: Real::zero(),
+                },
+                SourceWaveformPoint {
+                    time: zero.clone(),
+                    value: Real::one(),
+                },
+            ],
+        },
+        SourceWaveform::Pulse {
+            low_value: Real::zero(),
+            high_value: Real::one(),
+            delay: Real::zero(),
+            rise_time: Real::zero(),
+            high_time: Real::one(),
+            fall_time: Real::zero(),
+            period: Real::one() + zero.clone(),
+        },
+        SourceWaveform::Sine {
+            offset: Real::zero(),
+            amplitude: Real::one(),
+            frequency: zero.clone(),
+            delay: Real::zero(),
+            damping: Real::zero(),
+            phase_degrees: Real::zero(),
+        },
+        SourceWaveform::Exponential {
+            initial: Real::zero(),
+            pulsed: Real::one(),
+            rise_delay: Real::zero(),
+            rise_time_constant: Real::one(),
+            fall_delay: zero,
+            fall_time_constant: Real::one(),
+        },
+    ]
+}
+
+/// An undecided bound is not proof of an invalid waveform, even for a
+/// query outside the active segment. Recheck the same warmed input.
+#[test]
+fn waveform_guard_preserves_undecided_timing_across_operations() {
+    use hypercircuit::SourceWaveformEvaluationError::IndeterminateTime;
+    for waveform in unresolved_waveforms() {
+        for _ in 0..2 {
+            assert_eq!(waveform.value_at(&Real::from(-1)), Err(IndeterminateTime));
+            assert_eq!(
+                waveform.next_breakpoint_after(&Real::zero()),
+                Err(IndeterminateTime)
+            );
+        }
+    }
+}
+
+/// Keep the original timing diagnosis during structural checks and lowerings.
+#[test]
+fn waveform_guard_structural_validation_preserves_an_unordered_knot() {
+    let mut circuit = driven_capacitor();
+    use hypercircuit::{
+        CircuitValidationIssue, DeviceLoweringIssue, DiodeTransientStepError,
+        SourceWaveformEvaluationError, TransientStepError,
+    };
+    let error = SourceWaveformEvaluationError::IndeterminateTime;
+    let component = ComponentId::new("S1").unwrap();
+    for waveform in unresolved_waveforms() {
+        circuit.source_stimuli[0].waveform = waveform;
+        let report = circuit.validate();
+        assert_eq!(
+            report.issues,
+            [CircuitValidationIssue::UnresolvedSourceTiming {
+                component: component.clone(),
+                error
+            }]
+        );
+        let issues = vec![DeviceLoweringIssue::UnresolvedCircuit(report)];
+        assert_eq!(circuit.lower_linear_devices().issues, issues);
+        assert_eq!(
+            circuit.transient_step(Real::one(), &Default::default()),
+            Err(TransientStepError::Incomplete(issues.clone()))
+        );
+        assert_eq!(
+            circuit.diode_transient_step_at(
+                Real::one(),
+                Real::one(),
+                &Default::default(),
+                &Default::default(),
+                &Default::default()
+            ),
+            Err(DiodeTransientStepError::Incomplete(issues))
+        );
+        assert_eq!(
+            circuit.transient_run(&Default::default(), Default::default()),
+            Err(TransientRunError::SourceBreakpoint {
+                component: component.clone(),
+                error
+            })
+        );
+    }
+    circuit.source_stimuli[0].waveform = SourceWaveform::Constant(Real::one());
+    assert!(circuit.validate().is_valid());
+    assert!(
+        circuit
+            .transient_step(Real::one(), &Default::default())
+            .is_ok()
+    );
+}
+
+/// A valid step source fails at a query time with an unresolved
+/// comparison. A competing scalar must not replace that source.
+#[test]
+fn waveform_guard_keeps_the_evaluation_cause_on_lowering() {
+    let mut circuit = driven_capacitor();
+    circuit.instances[0]
+        .parameters
+        .push(parameter("current", 7, "ampere"));
+    circuit.source_stimuli[0].waveform = SourceWaveform::Step {
+        initial: Real::zero(),
+        final_value: Real::one(),
+        at: Real::zero(),
+    };
+    let time = symbolic::symbolic_zero();
+    let report = circuit.lower_linear_devices_at(&time);
+    assert!(!report.is_complete());
+    assert!(report.source_values.is_empty());
+    let issues = vec![hypercircuit::DeviceLoweringIssue::Waveform {
+        component: ComponentId::new("S1").unwrap(),
+        error: hypercircuit::SourceWaveformEvaluationError::IndeterminateTime,
+    }];
+    assert_eq!(report.issues, issues);
+    assert!(
+        report
+            .stamps
+            .iter()
+            .all(|stamp| !matches!(stamp, hypercircuit::LinearStamp::CurrentSource { .. }))
+    );
+    assert_eq!(
+        circuit.transient_step_at(time, Real::one(), &Default::default()),
+        Err(hypercircuit::TransientStepError::Incomplete(issues))
+    );
+    assert_eq!(
+        circuit.lower_linear_devices_at(&Real::one()).source_values
+            [&ComponentId::new("S1").unwrap()],
+        Real::one()
+    );
+}
+
+/// No strict proof of the time interval exists at this boundary.
+#[test]
+fn waveform_guard_unordered_policy_is_distinct_from_a_proved_bad_interval() {
+    use hypercircuit::{DiodeTransientRunError, TransientSessionError};
+    let circuit = driven_capacitor();
+    let mut controls = TransientRunPolicy::default();
+    if let TransientAdaptation::StepDoubling {
+        relative_tolerance, ..
+    } = &mut controls.adaptation
+    {
+        *relative_tolerance = symbolic::symbolic_zero();
+    }
+    for policy in [
+        TransientRunPolicy {
+            stop_time: symbolic::symbolic_zero(),
+            ..Default::default()
+        },
+        TransientRunPolicy {
+            initial_timestep: Real::one(),
+            maximum_timestep: Real::one() + symbolic::symbolic_zero(),
+            ..Default::default()
+        },
+        controls,
+    ] {
+        assert_eq!(
+            policy.validate(),
+            Err(TransientRunError::IndeterminatePolicy)
+        );
+        assert_eq!(
+            circuit.transient_run(&policy, Default::default()),
+            Err(TransientRunError::IndeterminatePolicy)
+        );
+        assert_eq!(
+            circuit.diode_transient_run(
+                &policy,
+                &Default::default(),
+                Default::default(),
+                Default::default()
+            ),
+            Err(DiodeTransientRunError::IndeterminatePolicy)
+        );
+        assert_eq!(
+            TransientSession::new(
+                &circuit,
+                policy,
+                Default::default(),
+                CircuitEventAgenda::new(Real::zero())
+            ),
+            Err(TransientSessionError::Run(
+                TransientRunError::IndeterminatePolicy
+            ))
+        );
+    }
+    let invalid = TransientRunPolicy {
+        stop_time: Real::zero(),
+        initial_timestep: symbolic::symbolic_zero(),
+        ..Default::default()
+    };
+    assert_eq!(invalid.validate(), Err(TransientRunError::InvalidPolicy));
+}
+
+/// An uncertified integer cycle must preserve the scalar refusal.
+#[test]
+fn waveform_guard_unresolved_cycle_keeps_floor_failure() {
+    use std::error::Error;
+    let pulse = SourceWaveform::Pulse {
+        low_value: Real::zero(),
+        high_value: Real::one(),
+        delay: Real::zero(),
+        rise_time: Real::zero(),
+        high_time: Real::one(),
+        fall_time: Real::zero(),
+        period: Real::one(),
+    };
+    let time = Real::one() + symbolic::symbolic_zero();
+    let error = pulse.value_at(&time).unwrap_err();
+    assert_eq!(
+        error,
+        hypercircuit::SourceWaveformEvaluationError::Scalar(hyperreal::Problem::Exhausted)
+    );
+    assert_eq!(pulse.next_breakpoint_after(&time), Err(error));
+    let mut circuit = driven_capacitor();
+    circuit.source_stimuli[0].waveform = pulse;
+    let policy = TransientRunPolicy {
+        start_time: time,
+        stop_time: Real::from(2),
+        adaptation: TransientAdaptation::Fixed,
+        ..Default::default()
+    };
+    let failure = circuit
+        .transient_run(&policy, Default::default())
+        .unwrap_err();
+    assert_eq!(
+        failure,
+        TransientRunError::SourceBreakpoint {
+            component: ComponentId::new("S1").unwrap(),
+            error
+        }
+    );
+    assert_eq!(
+        failure
+            .source()
+            .and_then(Error::source)
+            .and_then(|e| e.downcast_ref::<hyperreal::Problem>()),
+        Some(&hyperreal::Problem::Exhausted)
+    );
+    assert_eq!(
+        error
+            .source()
+            .and_then(|e| e.downcast_ref::<hyperreal::Problem>()),
+        Some(&hyperreal::Problem::Exhausted)
+    );
+}
+
+/// A direct width has three outcomes. Only a proved positive width may solve.
+#[test]
+fn waveform_guard_separates_zero_and_unresolved_timestep() {
+    use hypercircuit::{DiodeTransientStepError, TransientStepError};
+    let circuit = driven_capacitor();
+    for (width, linear, mixed) in [
+        (
+            Real::zero(),
+            TransientStepError::InvalidTimestep,
+            DiodeTransientStepError::InvalidTimestep,
+        ),
+        (
+            symbolic::symbolic_zero(),
+            TransientStepError::IndeterminateTimestep,
+            DiodeTransientStepError::IndeterminateTimestep,
+        ),
+    ] {
+        assert_eq!(
+            circuit.transient_step(width.clone(), &Default::default()),
+            Err(linear)
+        );
+        assert_eq!(
+            circuit.diode_transient_step_at(
+                Real::one(),
+                width,
+                &Default::default(),
+                &Default::default(),
+                &Default::default()
+            ),
+            Err(mixed)
+        );
+    }
+}
+
+/// Controls with proved bad timing keep their original family diagnostics.
+#[test]
+fn waveform_guard_proved_violations_still_identify_the_waveform() {
+    use hypercircuit::SourceWaveformEvaluationError as Error;
+    let mut waveforms = unresolved_waveforms();
+    let [
+        SourceWaveform::PiecewiseLinear { points },
+        SourceWaveform::Pulse { period, .. },
+        SourceWaveform::Sine { frequency, .. },
+        SourceWaveform::Exponential { fall_delay, .. },
+    ] = &mut waveforms
+    else {
+        panic!("unexpected timing fixture")
+    };
+    points[1].time = Real::zero();
+    *period = Real::zero();
+    *frequency = Real::from(-1);
+    *fall_delay = Real::from(-1);
+    for (waveform, expected) in waveforms.into_iter().zip([
+        Error::NonIncreasingTimes,
+        Error::InvalidPulseTiming,
+        Error::InvalidSineTiming,
+        Error::InvalidExponentialTiming,
+    ]) {
+        assert_eq!(waveform.value_at(&Real::one()), Err(expected));
+        assert_eq!(waveform.next_breakpoint_after(&Real::one()), Err(expected));
+    }
+}
+
+/// A missing sign certificate is not a proof of nonpositive capacitance,
+/// inductance or resistance. Keep the affected component in each case.
+#[test]
+fn device_sign_refusals_are_distinct_from_zero_coefficients() {
+    use hypercircuit::{DeviceLoweringIssue, TransientStepError};
+    for kind in [DeviceModelKind::Capacitor, DeviceModelKind::Inductor] {
+        let mut circuit = reactive_fixture(kind, TransientPolicy::Trapezoidal);
+        circuit.device_models[1].parameters[0].value = symbolic::symbolic_zero();
+        let err = circuit
+            .transient_step(Real::one(), &Default::default())
+            .unwrap_err();
+        let parameter = circuit.device_models[1].parameters[0].name.clone();
+        let component = ComponentId::new("X1").unwrap();
+        assert_eq!(
+            err,
+            TransientStepError::Incomplete(vec![DeviceLoweringIssue::IndeterminateParameter {
+                component: component.clone(),
+                parameter: parameter.clone()
+            }])
+        );
+        circuit.device_models[1].parameters[0].value = Real::zero();
+        assert_eq!(
+            circuit.transient_step(Real::one(), &Default::default()),
+            Err(TransientStepError::InvalidReactiveParameter {
+                component,
+                parameter
+            })
+        );
+    }
+    let mut circuit = driven_capacitor();
+    circuit.device_models[1].kind = DeviceModelKind::Resistor;
+    circuit.device_models[1].parameters = vec![exact_parameter(
+        "resistance",
+        symbolic::symbolic_zero(),
+        "ohm",
+    )];
+    let report = circuit.lower_linear_devices();
+    assert!(!report.is_complete());
+    let component = ComponentId::new("X1").unwrap();
+    assert_eq!(
+        report.issues,
+        [DeviceLoweringIssue::IndeterminateParameter {
+            component: component.clone(),
+            parameter: "resistance".into()
+        }]
+    );
+    circuit.device_models[1].parameters[0].value = Real::zero();
+    assert_eq!(
+        circuit.lower_linear_devices().issues,
+        [DeviceLoweringIssue::InvalidResistance(component)]
+    );
+}

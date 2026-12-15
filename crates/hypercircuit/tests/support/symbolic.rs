@@ -1,4 +1,4 @@
-//! Strict and approximate predicate fixtures shared by board integration tests.
+//! Strict and approximate predicate fixtures shared by circuit and board tests.
 
 use hypercircuit::Real;
 

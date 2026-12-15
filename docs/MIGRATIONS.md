@@ -5,6 +5,47 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit admission and manual stamps (2026-12-15)
+
+Update exhaustive matches for the following changes in 0.3.0.
+
+- Handle `CircuitValidationIssue::UnresolvedSourceTiming` and
+  `IndeterminateRailCurrent` when the strict predicate cannot decide a
+  timing condition or current limit. Sampling and breakpoint lookup share
+  the timing checks and report undecided comparisons as
+  `SourceWaveformEvaluationError::IndeterminateTime`.
+- In `DeviceLoweringIssue`, inspect `UnresolvedCircuit` for the complete
+  validation report, including any independent structural failures.
+  `IndeterminateParameter` identifies a passive coefficient with unresolved
+  sign. `ResistanceReciprocal` carries the failed division. For a waveform
+  evaluation failure inspect `Waveform { component, error }`. A scalar
+  source parameter cannot replace a failed waveform.
+- Match `SourceWaveformEvaluationError::Scalar` for the original
+  `hyperreal::Problem`. Exhaustion while finding the pulse cycle applies
+  to the floor decision schedule. The former `Arithmetic` and
+  `DeviceLoweringIssue::SourceEvaluation` variants remain deprecated for
+  one release. New evaluations emit the detailed diagnostics.
+- Handle `IndeterminateTimestep` and inspect `Incomplete` on both
+  `TransientStepError` and `DiodeTransientStepError`. A missing non-ground
+  voltage in a diode endpoint now produces `DiodeTransientStepError::MissingVoltage`.
+  A candidate of the wrong size fails with `CandidateLengthMismatch` through
+  `DiodeNewtonSolveError::Mna`.
+- Both `TransientRunError` and `DiodeTransientRunError` expose
+  `IndeterminatePolicy`. Session setup wraps an undecided run policy in
+  `TransientSessionError::Run`. Handle `TransientRunError::IndeterminateTime`
+  for unresolved run-time ordering.
+- With `layout`, connecting a pin or attaching a stimulus after model
+  removal can return `DesignBuildError::MissingDeviceModel`. Restore the
+  referenced model before retrying. Pin handles retain a declaration
+  snapshot. A successful pin edit leaves manual equations unchanged.
+
+`Circuit::linear_mna_system` treats the marked reference name and `None`
+as ground on all stamp terminals. Handle `CircuitError::MultipleGroundNets`
+for conflicting markers and `DuplicateUnknown` when a voltage unknown
+reuses the ground name. When calling `LinearMnaSystem::from_stamps`
+directly, use `None` for every grounded terminal. That constructor has
+no circuit declaration to consult.
+
 ## Hypercircuit transient sessions (2026-12-15)
 
 Match `TransientRunStatus::InProgress` for a running session. Only a

@@ -39935,6 +39935,99 @@ local evidence branch `rustdoc-transient-20261215` at commit
 `docs/evidence-archive.tsv` is
 `52493c3a93aa499a570365e544cd520a33d00733d70a56d053520b4f3b01f310`.
 
+## Hypercircuit model, waveform and manual stamp admission (2026-12-15)
+
+Read the entire declarations, validation and assembly surface in
+`crates/hypercircuit/src/model.rs` and the complete fixtures in
+`crates/hypercircuit/tests/declarative.rs` and
+`crates/hypercircuit/tests/authoring.rs`. Rechecked affected paths in
+`crates/hypercircuit/src/simulation.rs`,
+`crates/hypercircuit/src/mna.rs`, `crates/hypercircuit/src/error.rs`,
+`crates/hypercircuit/tests/simulation.rs` and the shared identity in
+`crates/hypercircuit/tests/support/symbolic.rs`. Reviewed builder
+diagnostics, typed handles, live lookups, connection preflight and
+source attribution in `crates/hypercircuit/src/authoring.rs`. This is
+partial coverage of the builder. Checked consumers in hierarchy,
+nonlinear solving, replay and scalar floor decisions. Updated the crate
+changelog, migration instructions and migration review digest.
+
+P6, P8, P11, P19, P30 and P35 apply to exact timing, passive signs,
+retained connectivity and the cause exposed by each consumer. On
+`cf2b56c0c` eight initial regressions failed. A strict refusal could
+become invalid timing, an invalid rail limit or an invalid run policy.
+Source lowering omitted the evaluation cause and pulse cycle failure
+lost the scalar problem. Removing the live model after obtaining a
+handle made both wiring and stimulus attachment panic. Further fixtures
+exposed missing error chaining, an undecided reactive coefficient
+classified as invalid and a missing nonlinear voltage read as zero.
+
+Structural admission, direct evaluation and breakpoint lookup now share
+timing checks. Preserved the distinction between a proved violation,
+an undecided comparison and failure of a checked scalar operation. The
+pulse floor case exhausts its decision schedule. The symbolic sine
+identity exercises strict refusal even though the mathematical value
+is zero. Controls cover four waveform families, competing scalar source
+values, repaired inputs, linear and diode steps, policy bounds, sessions,
+rail and passive signs, declaration locations and unchanged state after
+failed edits. Direct nonlinear terminal lookup distinguishes an absent
+node from ground and a present zero. The candidate shape guard uses
+the existing MNA error. No claim that a public Newton run produced a
+malformed candidate.
+
+Named ground passed graph validation but failed manual assembly with
+`MissingNet`. Exercised all five stamp families together. The controlled
+source draws no input current, the supply imposes four volts and the
+output satisfies `5 Vout + 4 = 15 - 1`. Checked two volts, four volts,
+zero branch current and accepted residual replay. Missing references in
+standalone assembly, conflicting ground markers, a repeated ground name
+as a voltage unknown and duplicate pin edits still fail explicitly.
+Checked the independence of manual stamps from pin bindings and both
+resistor conductances under a shared part definition.
+
+Focused locked tests passed 127 by default, 174 with `layout` and 223
+with `interchange,behavior-async,dispatch-trace`. Included library tests,
+simulation, behavior, event simulation, MNA and replay shape, nonlinear,
+AC, MOSFET, declarative, hierarchy, interface and README. Added authoring
+with layout, dispatch and both interchange suites in the combined run.
+Focused Clippy with warnings denied passed in all three configurations
+including mixed-signal and diode examples and the layout performance
+example where applicable. Both default examples ran. The four diode
+samples replayed and only the first had exact-zero residuals. Formatting,
+diff checks, scope and field regressions and repository budget checks
+passed. Full workflow verification remains waived.
+
+Private Cargo documentation passed with warnings denied in the combined
+build. Direct private HTML and JSON with Cargo flags gave 342/342 model,
+58/58 MNA and 21/21 circuit error items across all three configurations.
+Simulation gave 337/337 by default and with layout, 339/339 combined.
+Builder coverage reached 435/684 with layout and 440/689 combined.
+Excluded derived trait members. Checked rendered ground, pin, timing,
+lowering, migration and builder diagnostics and inspected generated
+circuit, waveform and stamp serialization fields. Ordinary items in
+simulation, declarative and enabled authoring test targets gave 14/14,
+2/2 and 3/3 respectively. Expanded test functions had comments on all
+38, six and 17 with layout, 39, six and 18 combined, and 38 and six
+by default. Checked the new expanded library test in each build.
+
+For P36 and P37, two fresh processes per revision checked 100 iterations
+per waveform family of validation, sampling, breakpoint and run policy
+checks plus the mixed-signal example through audit construction. Both
+revisions requested 19,151 allocations or reallocations and 1,514,661
+bytes with session fingerprint `28104ea32a9194761ce0e2fb62b4829f`.
+On x86_64 Linux, Xeon E5-2680 v2, rustc 1.100.0, default dev builds
+without incremental compilation or debuginfo, `DeviceLoweringIssue`
+grew from 48 to 56 bytes. Validation issue and linear step error stayed
+at 128 and 48. Summed object text went from 4,844,709 to 4,867,300
+bytes, rlib from 26,679,084 to 26,769,276 and probe text from 4,787,371
+to 4,814,111. These figures do not establish peak memory, timing or
+shipped size.
+
+Verified 25 files (85,407 bytes) with `scripts/evidence_archive.py`
+on local evidence branch `rustdoc-waveform-20261215` at
+`e3573e67fb573f9bf747df6b604320d37922de01`. The digest recorded in
+`docs/evidence-archive.tsv` is
+`6269a745d0658adbd0a0fb3709123f764ca94e99481083624504ae1b08bd5f98`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39959,10 +40052,10 @@ on report application and the distinction between undecided alignment
 and unsupported geometry during length measurement. Check pair and via
 clearance between provisional paths. Check the cost of rescheduling
 with long histories and bounded traversal of shared scalar graphs in
-diagnostic formatting. Trace unresolved waveform timing through model
-validation and direct evaluation, undecided run-policy inequalities,
-omitted source evaluation causes in device lowering, missing nonlinear
-voltage keys and the scope of address validation in event application. Follow ts-circuit intake through repeated
+diagnostic formatting. Trace the scope of address validation in event
+application. Continue the remaining builder review and trace how AC,
+MOSFET and nonlinear consumers classify an unresolved graph report.
+Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 the interaction of back-side pad layer mapping with nonconsecutive conductor
 IDs across import, placement, routing and materialization.

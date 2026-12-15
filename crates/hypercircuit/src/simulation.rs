@@ -44,20 +44,52 @@ pub enum DeviceLoweringIssue {
         /// Required parameter name or accepted alternatives.
         parameter: String,
     },
-    /// Resistance was nonpositive or could not be certified positive.
+    /// A passive device requires a positive coefficient whose sign could
+    /// not be decided under the strict circuit policy.
+    IndeterminateParameter {
+        /// Component that cannot yet be stamped.
+        component: ComponentId,
+        /// Resistor, capacitor or inductor parameter selected for this stamp.
+        parameter: String,
+    },
+    /// Resistance was proved nonpositive.
     InvalidResistance(
-        /// Component whose resistance could not be inverted as a positive value.
+        /// Resistor whose supplied value is zero or negative.
         ComponentId,
     ),
+    /// Computing conductance from a positive resistance failed.
+    ResistanceReciprocal {
+        /// Component omitted from the generated conductance stamps.
+        component: ComponentId,
+        /// Cause returned by the exact scalar division.
+        error: hyperreal::Problem,
+    },
     /// The model family is not linearized by this path.
     UnsupportedModel(
         /// Component omitted from the generated stamp list.
         ComponentId,
     ),
-    /// An independent-source waveform could not be evaluated exactly.
+    /// Original component-only diagnostic retained for migration.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use Waveform for the component and evaluation cause"
+    )]
     SourceEvaluation(
         /// Independent source with no admitted waveform value at this time.
         ComponentId,
+    ),
+    /// Evaluation failed after structural admission. No scalar fallback was used.
+    Waveform {
+        /// Independent source being sampled.
+        component: ComponentId,
+        /// Original timing or scalar failure.
+        error: SourceWaveformEvaluationError,
+    },
+    /// At least one admission predicate remained undecided. The report
+    /// retains all other structural issues from the same validation pass.
+    UnresolvedCircuit(
+        /// Full report, including the affected rail or stimulus.
+        crate::CircuitValidationReport,
     ),
 }
 
@@ -127,10 +159,20 @@ pub enum SourceWaveformEvaluationError {
     Empty,
     /// Piecewise-linear point times were not exactly and strictly increasing.
     NonIncreasingTimes,
-    /// The queried time could not be exactly ordered against a transition.
+    /// A timing parameter, knot order or query relative to a transition was undecided.
     IndeterminateTime,
-    /// Exact interpolation arithmetic could not be completed.
+    /// Original unqualified arithmetic failure retained for migration.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use Scalar for the underlying Hyperreal problem"
+    )]
     Arithmetic,
+    /// A checked scalar operation failed, including certification of the
+    /// pulse cycle index. Floor exhaustion describes its decision schedule.
+    Scalar(
+        /// Original cause, also available through the error source chain.
+        hyperreal::Problem,
+    ),
     /// A pulse train's exact timing contract is invalid.
     InvalidPulseTiming,
     /// A sine source's frequency, delay, or damping is invalid.
@@ -149,7 +191,9 @@ impl Display for SourceWaveformEvaluationError {
             Self::IndeterminateTime => {
                 formatter.write_str("source waveform time ordering is indeterminate")
             }
+            #[expect(deprecated, reason = "display the legacy error during its migration release")]
             Self::Arithmetic => formatter.write_str("exact source waveform interpolation failed"),
+            Self::Scalar(error)=>write!(formatter,"source waveform arithmetic failed: {error}"),
             Self::InvalidPulseTiming => formatter.write_str(
                 "pulse timing must be nonnegative, fit within a strictly positive period, and be exactly ordered",
             ),
@@ -163,15 +207,103 @@ impl Display for SourceWaveformEvaluationError {
     }
 }
 
-impl std::error::Error for SourceWaveformEvaluationError {}
+impl std::error::Error for SourceWaveformEvaluationError {
+    /// Keep scalar evaluation errors available for downcasting.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Scalar(cause) => Some(cause),
+            _ => None,
+        }
+    }
+}
 
 impl SourceWaveform {
+    /// Check the authored domain before structural admission, sampling or
+    /// breakpoint lookup. Stop at the first violated or undecided condition.
+    /// Neither amplitude nor the absolute time of a step is restricted.
+    pub(crate) fn validate_timing(&self) -> Result<(), SourceWaveformEvaluationError> {
+        use SourceWaveformEvaluationError as Error;
+        let sign = |value: &Real| value.predicate_sign().ok_or(Error::IndeterminateTime);
+        match self {
+            Self::Constant(_) | Self::Step { .. } => {}
+            Self::PiecewiseLinear { points } => {
+                if points.is_empty() {
+                    return Err(Error::Empty);
+                }
+                for pair in points.windows(2) {
+                    if !pair[0]
+                        .time
+                        .predicate_lt(&pair[1].time)
+                        .ok_or(Error::IndeterminateTime)?
+                    {
+                        return Err(Error::NonIncreasingTimes);
+                    }
+                }
+            }
+            Self::Pulse {
+                delay,
+                rise_time,
+                high_time,
+                fall_time,
+                period,
+                ..
+            } => {
+                let active_time = rise_time.clone() + high_time.clone() + fall_time.clone();
+                if sign(delay)? == RealSign::Negative
+                    || sign(rise_time)? == RealSign::Negative
+                    || sign(high_time)? == RealSign::Negative
+                    || sign(fall_time)? == RealSign::Negative
+                    || sign(period)? != RealSign::Positive
+                    || active_time
+                        .predicate_cmp(period)
+                        .ok_or(Error::IndeterminateTime)?
+                        == Ordering::Greater
+                {
+                    return Err(Error::InvalidPulseTiming);
+                }
+            }
+            Self::Sine {
+                frequency,
+                delay,
+                damping,
+                ..
+            } => {
+                if sign(frequency)? == RealSign::Negative
+                    || sign(delay)? == RealSign::Negative
+                    || sign(damping)? == RealSign::Negative
+                {
+                    return Err(Error::InvalidSineTiming);
+                }
+            }
+            Self::Exponential {
+                rise_delay,
+                rise_time_constant,
+                fall_delay,
+                fall_time_constant,
+                ..
+            } => {
+                if sign(rise_delay)? == RealSign::Negative
+                    || sign(rise_time_constant)? != RealSign::Positive
+                    || rise_delay
+                        .predicate_cmp(fall_delay)
+                        .ok_or(Error::IndeterminateTime)?
+                        == Ordering::Greater
+                    || sign(fall_time_constant)? != RealSign::Positive
+                {
+                    return Err(Error::InvalidExponentialTiming);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate with strict time comparisons. Steps take their new value at
     /// the edge. Piecewise-linear endpoints hold outside the knot range.
     /// Pulse phases use a certified floor. Before the sine delay the phase
     /// stays at its authored angle and damping has yet to start. Reject bad
     /// timing, unresolved ordering and failed arithmetic.
     pub fn value_at(&self, time: &Real) -> Result<Real, SourceWaveformEvaluationError> {
+        self.validate_timing()?;
         match self {
             Self::Constant(value) => Ok(value.clone()),
             Self::Step {
@@ -184,10 +316,7 @@ impl SourceWaveform {
                 None => Err(SourceWaveformEvaluationError::IndeterminateTime),
             },
             Self::PiecewiseLinear { points } => {
-                let Some(first) = points.first() else {
-                    return Err(SourceWaveformEvaluationError::Empty);
-                };
-                validate_pwl_times(points)?;
+                let first = &points[0]; // Timing admission requires a nonempty series.
                 match time.predicate_cmp(&first.time) {
                     Some(Ordering::Less | Ordering::Equal) => return Ok(first.value.clone()),
                     Some(Ordering::Greater) => {}
@@ -200,7 +329,7 @@ impl SourceWaveform {
                             let elapsed = time.clone() - pair[0].time.clone();
                             let duration = end.time.clone() - pair[0].time.clone();
                             let fraction = (elapsed / duration)
-                                .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+                                .map_err(SourceWaveformEvaluationError::Scalar)?;
                             return Ok(pair[0].value.clone()
                                 + (end.value.clone() - pair[0].value.clone()) * fraction);
                         }
@@ -224,7 +353,6 @@ impl SourceWaveform {
                 fall_time,
                 period,
             } => {
-                validate_pulse_timing(delay, rise_time, high_time, fall_time, period)?;
                 let Some((_, phase)) = pulse_cycle_position(time, delay, period)? else {
                     return Ok(low_value.clone());
                 };
@@ -232,7 +360,7 @@ impl SourceWaveform {
                 match phase.predicate_cmp(&rise_end) {
                     Some(Ordering::Less) => {
                         let fraction = (phase / rise_time.clone())
-                            .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+                            .map_err(SourceWaveformEvaluationError::Scalar)?;
                         return Ok(
                             low_value.clone() + (high_value.clone() - low_value.clone()) * fraction
                         );
@@ -251,7 +379,7 @@ impl SourceWaveform {
                     Some(Ordering::Less) => {
                         let elapsed = phase - high_end;
                         let fraction = (elapsed / fall_time.clone())
-                            .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+                            .map_err(SourceWaveformEvaluationError::Scalar)?;
                         Ok(
                             high_value.clone()
                                 + (low_value.clone() - high_value.clone()) * fraction,
@@ -269,18 +397,17 @@ impl SourceWaveform {
                 damping,
                 phase_degrees,
             } => {
-                validate_sine_timing(frequency, delay, damping)?;
                 let elapsed = match time.predicate_cmp(delay) {
                     Some(Ordering::Less) => Real::zero(),
                     Some(Ordering::Equal | Ordering::Greater) => time.clone() - delay.clone(),
                     None => return Err(SourceWaveformEvaluationError::IndeterminateTime),
                 };
                 let phase = (phase_degrees.clone() / Real::from(180))
-                    .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+                    .map_err(SourceWaveformEvaluationError::Scalar)?;
                 let angle = Real::from(2) * frequency.clone() * elapsed.clone() + phase;
                 let envelope = (-damping.clone() * elapsed)
                     .exp()
-                    .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+                    .map_err(SourceWaveformEvaluationError::Scalar)?;
                 Ok(offset.clone() + amplitude.clone() * envelope * angle.sin_pi())
             }
             Self::Exponential {
@@ -291,12 +418,6 @@ impl SourceWaveform {
                 fall_delay,
                 fall_time_constant,
             } => {
-                validate_exponential_timing(
-                    rise_delay,
-                    rise_time_constant,
-                    fall_delay,
-                    fall_time_constant,
-                )?;
                 match time.predicate_cmp(rise_delay) {
                     Some(Ordering::Less) => return Ok(initial.clone()),
                     Some(Ordering::Equal | Ordering::Greater) => {}
@@ -331,6 +452,7 @@ impl SourceWaveform {
         &self,
         time: &Real,
     ) -> Result<Option<Real>, SourceWaveformEvaluationError> {
+        self.validate_timing()?;
         match self {
             Self::Constant(_) => Ok(None),
             Self::Step { at, .. } => match time.predicate_cmp(at) {
@@ -339,10 +461,6 @@ impl SourceWaveform {
                 None => Err(SourceWaveformEvaluationError::IndeterminateTime),
             },
             Self::PiecewiseLinear { points } => {
-                if points.is_empty() {
-                    return Err(SourceWaveformEvaluationError::Empty);
-                }
-                validate_pwl_times(points)?;
                 for point in points {
                     match time.predicate_cmp(&point.time) {
                         Some(Ordering::Less) => return Ok(Some(point.time.clone())),
@@ -360,7 +478,6 @@ impl SourceWaveform {
                 period,
                 ..
             } => {
-                validate_pulse_timing(delay, rise_time, high_time, fall_time, period)?;
                 let Some((cycle_start, _)) = pulse_cycle_position(time, delay, period)? else {
                     return Ok(Some(delay.clone()));
                 };
@@ -380,32 +497,16 @@ impl SourceWaveform {
                 }
                 Ok(Some(cycle_start + period.clone()))
             }
-            Self::Sine {
-                frequency,
-                delay,
-                damping,
-                ..
-            } => {
-                validate_sine_timing(frequency, delay, damping)?;
-                match time.predicate_cmp(delay) {
-                    Some(Ordering::Less) => Ok(Some(delay.clone())),
-                    Some(Ordering::Equal | Ordering::Greater) => Ok(None),
-                    None => Err(SourceWaveformEvaluationError::IndeterminateTime),
-                }
-            }
+            Self::Sine { delay, .. } => match time.predicate_cmp(delay) {
+                Some(Ordering::Less) => Ok(Some(delay.clone())),
+                Some(Ordering::Equal | Ordering::Greater) => Ok(None),
+                None => Err(SourceWaveformEvaluationError::IndeterminateTime),
+            },
             Self::Exponential {
                 rise_delay,
-                rise_time_constant,
                 fall_delay,
-                fall_time_constant,
                 ..
             } => {
-                validate_exponential_timing(
-                    rise_delay,
-                    rise_time_constant,
-                    fall_delay,
-                    fall_time_constant,
-                )?;
                 for breakpoint in [rise_delay, fall_delay] {
                     match time.predicate_cmp(breakpoint) {
                         Some(Ordering::Less) => return Ok(Some(breakpoint.clone())),
@@ -417,53 +518,6 @@ impl SourceWaveform {
             }
         }
     }
-}
-
-/// Reject a tied or reversed adjacent pair separately from unresolved ordering.
-fn validate_pwl_times(
-    points: &[crate::SourceWaveformPoint],
-) -> Result<(), SourceWaveformEvaluationError> {
-    for pair in points.windows(2) {
-        match pair[0].time.predicate_cmp(&pair[1].time) {
-            Some(Ordering::Less) => {}
-            Some(Ordering::Equal | Ordering::Greater) => {
-                return Err(SourceWaveformEvaluationError::NonIncreasingTimes);
-            }
-            None => return Err(SourceWaveformEvaluationError::IndeterminateTime),
-        }
-    }
-    Ok(())
-}
-
-/// Require nonnegative delay and phase widths with a proved positive period
-/// covering their sum. Unproved bounds also fail timing admission.
-fn validate_pulse_timing(
-    delay: &Real,
-    rise_time: &Real,
-    high_time: &Real,
-    fall_time: &Real,
-    period: &Real,
-) -> Result<(), SourceWaveformEvaluationError> {
-    let nonnegative = |value: &Real| {
-        matches!(
-            value.predicate_sign(),
-            Some(RealSign::Zero | RealSign::Positive)
-        )
-    };
-    let active_time = rise_time.clone() + high_time.clone() + fall_time.clone();
-    if !nonnegative(delay)
-        || !nonnegative(rise_time)
-        || !nonnegative(high_time)
-        || !nonnegative(fall_time)
-        || period.predicate_sign() != Some(RealSign::Positive)
-        || !matches!(
-            active_time.predicate_cmp(period),
-            Some(Ordering::Less | Ordering::Equal)
-        )
-    {
-        return Err(SourceWaveformEvaluationError::InvalidPulseTiming);
-    }
-    Ok(())
 }
 
 /// Before the delay return no phase. Otherwise use a certified cycle index
@@ -480,52 +534,12 @@ fn pulse_cycle_position(
     }
     let elapsed = time.clone() - delay.clone();
     let cycles = (elapsed.clone() / period.clone())
-        .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?
+        .map_err(SourceWaveformEvaluationError::Scalar)?
         .floor_certified()
-        .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+        .map_err(SourceWaveformEvaluationError::Scalar)?;
     let cycle_start = delay.clone() + period.clone() * Real::integer(cycles);
     let phase = time.clone() - cycle_start.clone();
     Ok(Some((cycle_start, phase)))
-}
-
-/// Require certified nonnegative frequency, delay and damping, including zero.
-fn validate_sine_timing(
-    frequency: &Real,
-    delay: &Real,
-    damping: &Real,
-) -> Result<(), SourceWaveformEvaluationError> {
-    let nonnegative = |value: &Real| {
-        matches!(
-            value.predicate_sign(),
-            Some(RealSign::Zero | RealSign::Positive)
-        )
-    };
-    if !nonnegative(frequency) || !nonnegative(delay) || !nonnegative(damping) {
-        return Err(SourceWaveformEvaluationError::InvalidSineTiming);
-    }
-    Ok(())
-}
-
-/// Check ordered, nonnegative onsets and strictly positive time constants.
-fn validate_exponential_timing(
-    rise_delay: &Real,
-    rise_time_constant: &Real,
-    fall_delay: &Real,
-    fall_time_constant: &Real,
-) -> Result<(), SourceWaveformEvaluationError> {
-    if !matches!(
-        rise_delay.predicate_sign(),
-        Some(RealSign::Zero | RealSign::Positive)
-    ) || rise_time_constant.predicate_sign() != Some(RealSign::Positive)
-        || !matches!(
-            rise_delay.predicate_cmp(fall_delay),
-            Some(Ordering::Less | Ordering::Equal)
-        )
-        || fall_time_constant.predicate_sign() != Some(RealSign::Positive)
-    {
-        return Err(SourceWaveformEvaluationError::InvalidExponentialTiming);
-    }
-    Ok(())
 }
 
 /// Evaluate one normalized rise as `1 - exp(-elapsed / time_constant)`
@@ -535,10 +549,10 @@ fn exponential_transition(
     time_constant: &Real,
 ) -> Result<Real, SourceWaveformEvaluationError> {
     let exponent = (-elapsed.clone() / time_constant.clone())
-        .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+        .map_err(SourceWaveformEvaluationError::Scalar)?;
     let decay = exponent
         .exp()
-        .map_err(|_| SourceWaveformEvaluationError::Arithmetic)?;
+        .map_err(SourceWaveformEvaluationError::Scalar)?;
     Ok(Real::one() - decay)
 }
 
@@ -611,6 +625,8 @@ pub enum DiodeTransientStepError {
     InvalidCircuit,
     /// A strictly positive timestep is required.
     InvalidTimestep,
+    /// The strict sign check could not classify the step width.
+    IndeterminateTimestep,
     /// The circuit selected a non-executable transient policy.
     UnsupportedPolicy(
         /// Authored policy outside trapezoidal and first-order backward Euler.
@@ -631,6 +647,11 @@ pub enum DiodeTransientStepError {
         /// Underlying device or Newton failure.
         DiodeNewtonSolveError,
     ),
+    /// The converged candidate omitted an expected non-ground node.
+    MissingVoltage(
+        /// Net whose potential is required by a reactive companion.
+        NetId,
+    ),
     /// Newton reached its explicit iteration bound without convergence.
     IterationLimit(
         /// Partial iteration and replay history, without an accepted endpoint.
@@ -643,6 +664,9 @@ impl Display for DiodeTransientStepError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("invalid mixed diode transient circuit"),
+            Self::IndeterminateTimestep => {
+                formatter.write_str("transient timestep sign is indeterminate")
+            }
             Self::InvalidTimestep => {
                 formatter.write_str("mixed diode transient timestep must be positive")
             }
@@ -656,6 +680,11 @@ impl Display for DiodeTransientStepError {
             ),
             Self::Reactive(error) => write!(formatter, "reactive companion failed: {error}"),
             Self::Nonlinear(error) => write!(formatter, "diode Newton failed: {error}"),
+            Self::MissingVoltage(net) => write!(
+                formatter,
+                "diode solution omits voltage for {}",
+                net.as_str()
+            ),
             Self::IterationLimit(report) => write!(
                 formatter,
                 "diode Newton reached {} iterations without convergence",
@@ -683,6 +712,8 @@ pub enum TransientStepError {
     InvalidCircuit,
     /// A strictly positive timestep is required.
     InvalidTimestep,
+    /// The strict sign check could not classify the step width.
+    IndeterminateTimestep,
     /// The circuit selected a non-executable transient policy.
     UnsupportedPolicy(
         /// Authored policy outside trapezoidal and first-order backward Euler.
@@ -693,7 +724,7 @@ pub enum TransientStepError {
         /// Lowering issues collected before assembly stopped.
         Vec<DeviceLoweringIssue>,
     ),
-    /// A reactive value was absent or not certified positive.
+    /// A reactive value was absent or proved nonpositive.
     InvalidReactiveParameter {
         /// Capacitor or inductor that could not supply a positive coefficient.
         component: ComponentId,
@@ -714,6 +745,9 @@ impl Display for TransientStepError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("cannot step an invalid circuit"),
+            Self::IndeterminateTimestep => {
+                formatter.write_str("transient timestep sign is indeterminate")
+            }
             Self::InvalidTimestep => formatter.write_str("transient timestep must be positive"),
             Self::UnsupportedPolicy(policy) => {
                 write!(
@@ -723,7 +757,7 @@ impl Display for TransientStepError {
             }
             Self::Incomplete(issues) => write!(
                 formatter,
-                "{} non-reactive device(s) could not be lowered",
+                "{} issue(s) prevented transient device lowering",
                 issues.len()
             ),
             Self::InvalidReactiveParameter {
@@ -829,7 +863,11 @@ impl TransientRunPolicy {
     /// nonzero count limits. Also check tolerances and factors for adaptive
     /// runs. Validation requires strict proofs of the selected inequalities.
     pub fn validate(&self) -> Result<(), TransientRunError> {
-        validate_run_policy(self)
+        match run_policy_is_valid(self) {
+            Some(true) => Ok(()),
+            Some(false) => Err(TransientRunError::InvalidPolicy),
+            None => Err(TransientRunError::IndeterminatePolicy),
+        }
     }
 }
 
@@ -1229,7 +1267,10 @@ impl TransientSession {
         initial_history: TransientHistory,
         agenda: CircuitEventAgenda,
     ) -> Result<Self, TransientSessionError> {
-        validate_run_policy(&policy).map_err(|_| TransientSessionError::InvalidPolicy)?;
+        policy.validate().map_err(|error| match error {
+            TransientRunError::InvalidPolicy => TransientSessionError::InvalidPolicy,
+            other => TransientSessionError::Run(other),
+        })?;
         match agenda.time().predicate_cmp(&policy.start_time) {
             Some(Ordering::Equal) => {}
             Some(Ordering::Less | Ordering::Greater) => {
@@ -1798,6 +1839,8 @@ impl DiodeTransientRunReport {
 pub enum DiodeTransientRunError {
     /// Time bounds or fixed-step limits are invalid.
     InvalidPolicy,
+    /// A required run-policy inequality could not be decided.
+    IndeterminatePolicy,
     /// Step doubling is not yet supported for nonlinear endpoints.
     UnsupportedAdaptation,
     /// One endpoint failed or did not converge.
@@ -1826,6 +1869,9 @@ impl Display for DiodeTransientRunError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPolicy => formatter.write_str("invalid mixed diode transient run policy"),
+            Self::IndeterminatePolicy => {
+                formatter.write_str("mixed diode transient policy ordering is indeterminate")
+            }
             Self::UnsupportedAdaptation => {
                 formatter.write_str("mixed diode transient run currently requires fixed steps")
             }
@@ -1860,6 +1906,10 @@ impl std::error::Error for DiodeTransientRunError {
 pub enum TransientRunError {
     /// Time bounds, step bounds, adaptation factors, or tolerances were invalid.
     InvalidPolicy,
+    /// A required run-policy inequality could not be decided.
+    IndeterminatePolicy,
+    /// An endpoint, remaining interval or step width could not be ordered.
+    IndeterminateTime,
     /// The exact companion-step kernel failed.
     Step(
         /// Rejected companion step, including the solver cause when present.
@@ -1888,6 +1938,12 @@ impl Display for TransientRunError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPolicy => formatter.write_str("invalid transient run policy"),
+            Self::IndeterminatePolicy => {
+                formatter.write_str("transient policy ordering is indeterminate")
+            }
+            Self::IndeterminateTime => {
+                formatter.write_str("transient time ordering is indeterminate")
+            }
             Self::Step(error) => write!(formatter, "transient step failed: {error}"),
             Self::IncompatibleStepState => {
                 formatter.write_str("step-doubling states have incompatible identities")
@@ -1934,6 +1990,25 @@ struct ReactiveCompanion {
 }
 
 impl Circuit {
+    /// Preserve a failed proof alongside concurrent validation issues. A
+    /// wholly decided invalid graph keeps the original structural diagnostic.
+    fn validate_for_lowering(&self) -> Result<(), DeviceLoweringIssue> {
+        let report = self.validate();
+        if report.is_valid() {
+            Ok(())
+        } else if report.issues.iter().any(|issue| {
+            matches!(
+                issue,
+                crate::CircuitValidationIssue::IndeterminateRailCurrent(_)
+                    | crate::CircuitValidationIssue::UnresolvedSourceTiming { .. }
+            )
+        }) {
+            Err(DeviceLoweringIssue::UnresolvedCircuit(report))
+        } else {
+            Err(DeviceLoweringIssue::InvalidCircuit)
+        }
+    }
+
     /// Lowers supported primitive models at DC time zero.
     pub fn lower_linear_devices(&self) -> LinearDeviceLoweringReport {
         self.lower_linear_devices_at(&Real::zero())
@@ -1945,10 +2020,10 @@ impl Circuit {
     /// `voltage` parameter of its target independent source. Evaluated values
     /// remain in the report as replay evidence.
     pub fn lower_linear_devices_at(&self, time: &Real) -> LinearDeviceLoweringReport {
-        if !self.validate().is_valid() {
+        if let Err(issue) = self.validate_for_lowering() {
             return LinearDeviceLoweringReport {
                 stamps: Vec::new(),
-                issues: vec![DeviceLoweringIssue::InvalidCircuit],
+                issues: vec![issue],
                 notes: Vec::new(),
                 source_values: BTreeMap::new(),
             };
@@ -2012,11 +2087,14 @@ impl Circuit {
         timestep: Real,
         history: &TransientHistory,
     ) -> Result<TransientStepReport, TransientStepError> {
-        if !self.validate().is_valid() {
-            return Err(TransientStepError::InvalidCircuit);
-        }
-        if timestep.predicate_sign() != Some(RealSign::Positive) {
-            return Err(TransientStepError::InvalidTimestep);
+        self.validate_for_lowering().map_err(|issue| match issue {
+            DeviceLoweringIssue::InvalidCircuit => TransientStepError::InvalidCircuit,
+            other => TransientStepError::Incomplete(vec![other]),
+        })?;
+        match timestep.predicate_sign() {
+            Some(RealSign::Positive) => {}
+            Some(_) => return Err(TransientStepError::InvalidTimestep),
+            None => return Err(TransientStepError::IndeterminateTimestep),
         }
         if !matches!(
             self.transient_policy,
@@ -2104,11 +2182,14 @@ impl Circuit {
         newton: &DiodeNewtonPolicy,
         initial_voltages: &BTreeMap<NetId, Real>,
     ) -> Result<DiodeTransientStepReport, DiodeTransientStepError> {
-        if !self.validate().is_valid() {
-            return Err(DiodeTransientStepError::InvalidCircuit);
-        }
-        if timestep.predicate_sign() != Some(RealSign::Positive) {
-            return Err(DiodeTransientStepError::InvalidTimestep);
+        self.validate_for_lowering().map_err(|issue| match issue {
+            DeviceLoweringIssue::InvalidCircuit => DiodeTransientStepError::InvalidCircuit,
+            other => DiodeTransientStepError::Incomplete(vec![other]),
+        })?;
+        match timestep.predicate_sign() {
+            Some(RealSign::Positive) => {}
+            Some(_) => return Err(DiodeTransientStepError::InvalidTimestep),
+            None => return Err(DiodeTransientStepError::IndeterminateTimestep),
         }
         if !matches!(
             self.transient_policy,
@@ -2173,6 +2254,11 @@ impl Circuit {
         if nonlinear.status != DiodeNewtonStatus::Converged {
             return Err(DiodeTransientStepError::IterationLimit(Box::new(nonlinear)));
         }
+        if nonlinear.unknowns.len() != nonlinear.candidate.len() {
+            return Err(DiodeTransientStepError::Nonlinear(
+                DiodeNewtonSolveError::Mna(crate::CircuitError::CandidateLengthMismatch),
+            ));
+        }
         let values = nonlinear
             .unknowns
             .iter()
@@ -2181,8 +2267,8 @@ impl Circuit {
             .collect::<BTreeMap<_, _>>();
         let mut next_history = TransientHistory::default();
         for companion in reactive {
-            let voltage = nonlinear_terminal_voltage(&values, &companion.pos)
-                - nonlinear_terminal_voltage(&values, &companion.neg);
+            let voltage = nonlinear_terminal_voltage(&values, &companion.pos)?
+                - nonlinear_terminal_voltage(&values, &companion.neg)?;
             let current = companion.conductance * voltage.clone() + companion.history_current;
             next_history
                 .reactive
@@ -2227,7 +2313,11 @@ impl Circuit {
         initial_voltages: BTreeMap<NetId, Real>,
         breakpoint_providers: &[&dyn ExactBreakpointProvider],
     ) -> Result<DiodeTransientRunReport, DiodeTransientRunError> {
-        validate_run_policy(policy).map_err(|_| DiodeTransientRunError::InvalidPolicy)?;
+        match run_policy_is_valid(policy) {
+            Some(true) => {}
+            Some(false) => return Err(DiodeTransientRunError::InvalidPolicy),
+            None => return Err(DiodeTransientRunError::IndeterminatePolicy),
+        }
         if !matches!(policy.adaptation, TransientAdaptation::Fixed) {
             return Err(DiodeTransientRunError::UnsupportedAdaptation);
         }
@@ -2347,7 +2437,7 @@ impl Circuit {
         initial_history: TransientHistory,
         breakpoint_providers: &[&dyn ExactBreakpointProvider],
     ) -> Result<(TransientRunReport, Real), TransientRunError> {
-        validate_run_policy(policy)?;
+        policy.validate()?;
         let mut time = policy.start_time.clone();
         let mut timestep = policy.initial_timestep.clone();
         let mut history = initial_history.clone();
@@ -2358,14 +2448,15 @@ impl Circuit {
             match time.predicate_cmp(&policy.stop_time) {
                 Some(Ordering::Equal) => break TransientRunStatus::Complete,
                 Some(Ordering::Less) => {}
-                _ => return Err(TransientRunError::InvalidPolicy),
+                Some(Ordering::Greater) => return Err(TransientRunError::InvalidPolicy),
+                None => return Err(TransientRunError::IndeterminateTime),
             }
             if samples.len() >= policy.maximum_accepted_steps {
                 break TransientRunStatus::AcceptedStepLimit;
             }
             let remaining = policy.stop_time.clone() - time.clone();
-            let proposed = exact_min(&timestep, &remaining)
-                .ok_or(TransientRunError::IndeterminateErrorEstimate)?;
+            let proposed =
+                exact_min(&timestep, &remaining).ok_or(TransientRunError::IndeterminateTime)?;
             let attempted = self.event_limited_timestep(&time, &proposed, breakpoint_providers)?;
             let attempt = decisions.len();
             match &policy.adaptation {
@@ -2524,11 +2615,22 @@ impl Circuit {
                 parameter: parameter_name.into(),
             });
         };
-        if value.predicate_sign() != Some(RealSign::Positive) {
-            return Err(TransientStepError::InvalidReactiveParameter {
-                component: instance.component.clone(),
-                parameter: parameter_name.into(),
-            });
+        match value.predicate_sign() {
+            Some(RealSign::Positive) => {}
+            Some(_) => {
+                return Err(TransientStepError::InvalidReactiveParameter {
+                    component: instance.component.clone(),
+                    parameter: parameter_name.into(),
+                });
+            }
+            None => {
+                return Err(TransientStepError::Incomplete(vec![
+                    DeviceLoweringIssue::IndeterminateParameter {
+                        component: instance.component.clone(),
+                        parameter: parameter_name.into(),
+                    },
+                ]));
+            }
         }
         let (conductance, history_current) = match (&model.kind, &self.transient_policy) {
             (DeviceModelKind::Capacitor, TransientPolicy::GearBdf { order: 1 }) => {
@@ -2646,67 +2748,57 @@ fn terminal_voltage(
         .expect("assembled non-ground terminal must have a voltage unknown")
 }
 
-/// Read a converged node voltage. Ground and absent keys yield zero. The
-/// solver must include every non-ground node in its candidate.
+/// Supply the reference potential only for ground. A missing non-ground
+/// voltage stops the step before it can publish an invented history.
 fn nonlinear_terminal_voltage(
     values: &BTreeMap<MnaUnknown, Real>,
     terminal: &Option<NetId>,
-) -> Real {
-    terminal
-        .as_ref()
-        .and_then(|net| values.get(&MnaUnknown::NetVoltage(net.clone())))
+) -> Result<Real, DiodeTransientStepError> {
+    let Some(net) = terminal else {
+        return Ok(Real::zero());
+    };
+    values
+        .get(&MnaUnknown::NetVoltage(net.clone()))
         .cloned()
-        .unwrap_or_else(Real::zero)
+        .ok_or_else(|| DiodeTransientStepError::MissingVoltage(net.clone()))
 }
 
-/// Prove an increasing interval, valid initial proposal, positive attempt caps
-/// and any adaptive controls. Unproved inequalities also fail admission.
-fn validate_run_policy(policy: &TransientRunPolicy) -> Result<(), TransientRunError> {
-    let positive = |value: &Real| value.predicate_sign() == Some(RealSign::Positive);
-    let nonnegative = |value: &Real| {
-        matches!(
-            value.predicate_sign(),
-            Some(RealSign::Positive | RealSign::Zero)
-        )
-    };
-    if policy.start_time.predicate_cmp(&policy.stop_time) != Some(Ordering::Less)
-        || !positive(&policy.initial_timestep)
-        || !positive(&policy.minimum_timestep)
-        || !positive(&policy.maximum_timestep)
-        || !matches!(
-            policy
-                .minimum_timestep
-                .predicate_cmp(&policy.initial_timestep),
-            Some(Ordering::Less | Ordering::Equal)
-        )
-        || !matches!(
-            policy
-                .initial_timestep
-                .predicate_cmp(&policy.maximum_timestep),
-            Some(Ordering::Less | Ordering::Equal)
-        )
+/// Check controls in declaration order, stopping at the first failing
+/// condition. Return `None` only for an undecided strict predicate.
+fn run_policy_is_valid(policy: &TransientRunPolicy) -> Option<bool> {
+    if !policy.start_time.predicate_lt(&policy.stop_time)?
+        || policy.initial_timestep.predicate_sign()? != RealSign::Positive
+        || policy.minimum_timestep.predicate_sign()? != RealSign::Positive
+        || policy.maximum_timestep.predicate_sign()? != RealSign::Positive
+        || policy
+            .minimum_timestep
+            .predicate_cmp(&policy.initial_timestep)?
+            == Ordering::Greater
+        || policy
+            .initial_timestep
+            .predicate_cmp(&policy.maximum_timestep)?
+            == Ordering::Greater
         || policy.maximum_accepted_steps == 0
         || policy.maximum_rejected_steps == 0
     {
-        return Err(TransientRunError::InvalidPolicy);
+        return Some(false);
     }
-    match &policy.adaptation {
-        TransientAdaptation::StepDoubling {
-            absolute_tolerance,
-            relative_tolerance,
-            shrink_factor,
-            growth_factor,
-        } if !positive(absolute_tolerance)
-            || !nonnegative(relative_tolerance)
-            || !positive(shrink_factor)
-            || shrink_factor.predicate_cmp(&Real::one()) != Some(Ordering::Less)
-            || growth_factor.predicate_cmp(&Real::one()) != Some(Ordering::Greater) =>
-        {
-            return Err(TransientRunError::InvalidPolicy);
-        }
-        TransientAdaptation::Fixed | TransientAdaptation::StepDoubling { .. } => {}
+    if let TransientAdaptation::StepDoubling {
+        absolute_tolerance,
+        relative_tolerance,
+        shrink_factor,
+        growth_factor,
+    } = &policy.adaptation
+    {
+        return Some(
+            absolute_tolerance.predicate_sign()? == RealSign::Positive
+                && relative_tolerance.predicate_sign()? != RealSign::Negative
+                && shrink_factor.predicate_sign()? == RealSign::Positive
+                && shrink_factor.predicate_lt(&Real::one())?
+                && growth_factor.predicate_cmp(&Real::one())? == Ordering::Greater,
+        );
     }
-    Ok(())
+    Some(true)
 }
 
 /// Pair ordered unknowns and candidates only at equal length. Retain the
@@ -2870,10 +2962,11 @@ fn lower_instance_at(
                     .insert(instance.component.clone(), value.clone());
                 Some(value)
             }
-            Err(_) => {
-                report.issues.push(DeviceLoweringIssue::SourceEvaluation(
-                    instance.component.clone(),
-                ));
+            Err(error) => {
+                report.issues.push(DeviceLoweringIssue::Waveform {
+                    component: instance.component.clone(),
+                    error,
+                });
                 return;
             }
         }
@@ -2933,19 +3026,36 @@ fn lower_instance(
             let conductance = if let Some(value) = parameter(instance, model, "conductance") {
                 value.clone()
             } else if let Some(resistance) = parameter(instance, model, "resistance") {
-                if resistance.predicate_sign() != Some(RealSign::Positive) {
-                    report.issues.push(DeviceLoweringIssue::InvalidResistance(
-                        instance.component.clone(),
-                    ));
-                    return;
+                match resistance.predicate_sign() {
+                    Some(RealSign::Positive) => {}
+                    Some(_) => {
+                        report.issues.push(DeviceLoweringIssue::InvalidResistance(
+                            instance.component.clone(),
+                        ));
+                        return;
+                    }
+                    None => {
+                        report
+                            .issues
+                            .push(DeviceLoweringIssue::IndeterminateParameter {
+                                component: instance.component.clone(),
+                                parameter: "resistance".into(),
+                            });
+                        return;
+                    }
                 }
-                let Ok(conductance) = Real::one() / resistance.clone() else {
-                    report.issues.push(DeviceLoweringIssue::InvalidResistance(
-                        instance.component.clone(),
-                    ));
-                    return;
-                };
-                conductance
+                match Real::one() / resistance.clone() {
+                    Ok(conductance) => conductance,
+                    Err(error) => {
+                        report
+                            .issues
+                            .push(DeviceLoweringIssue::ResistanceReciprocal {
+                                component: instance.component.clone(),
+                                error,
+                            });
+                        return;
+                    }
+                }
             } else {
                 missing_parameter(report, instance, "resistance or conductance");
                 return;
@@ -3063,4 +3173,21 @@ fn missing_parameter(
 fn branch(instance: &CircuitInstance, suffix: &str) -> BranchId {
     BranchId::new(format!("{}:{suffix}", instance.id.as_str()))
         .expect("branch generated from nonempty instance id is nonempty")
+}
+
+/// Only ground can supply zero without a corresponding Newton unknown.
+#[test]
+fn nonlinear_terminal_requires_a_voltage_for_every_non_ground_net() {
+    let empty = BTreeMap::new();
+    let net = NetId::new("OUT").unwrap();
+    assert_eq!(nonlinear_terminal_voltage(&empty, &None), Ok(Real::zero()));
+    assert_eq!(
+        nonlinear_terminal_voltage(&empty, &Some(net.clone())),
+        Err(DiodeTransientStepError::MissingVoltage(net.clone()))
+    );
+    let grounded = BTreeMap::from([(MnaUnknown::NetVoltage(net.clone()), Real::zero())]);
+    assert_eq!(
+        nonlinear_terminal_voltage(&grounded, &Some(net)),
+        Ok(Real::zero())
+    );
 }

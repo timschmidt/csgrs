@@ -17,7 +17,9 @@ pub enum CircuitError {
     EmptyIdentifier,
     /// A stamp referenced an unknown net.
     MissingNet,
-    /// A net-voltage or branch-current unknown was declared more than once.
+    /// Manual assembly requires at most one marked reference net.
+    MultipleGroundNets,
+    /// Repeated voltage or branch unknown, or a voltage unknown sharing the reference name.
     DuplicateUnknown,
     /// Candidate or equation dimensions disagree with the ordered MNA unknowns.
     CandidateLengthMismatch,
@@ -48,6 +50,7 @@ impl Display for CircuitError {
             Self::WorkDenied(error) => return Display::fmt(error, formatter),
             Self::EmptyIdentifier => "circuit identifier is empty",
             Self::MissingNet => "circuit stamp references a missing net",
+            Self::MultipleGroundNets => "multiple circuit nets are marked as ground",
             Self::DuplicateUnknown => "MNA unknown is declared more than once",
             Self::CandidateLengthMismatch => {
                 "MNA candidate or equation dimensions disagree with the unknown count"
