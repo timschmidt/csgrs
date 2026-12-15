@@ -43242,6 +43242,71 @@ Verified 62 files (778,895 bytes) on local evidence branch
 The record digest is
 `432df75599e7a1ffbd16d2875d9c1896dcb5eddd6c23461f04b330db901fc0a1`.
 
+## HyperDRC paste and mask coverage (15 December 2026)
+
+Reviewed the seven public entry points, helper types, native subtraction,
+report assembly and ten new regressions in these files under P4–P6,
+P8–P11, P13, P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/layer/coverage.rs`
+- `crates/hyperdrc/src/checks/layer/coverage_regressions.rs`
+
+Reviewed the old component and indexed difference paths, re-exports,
+19 original coverage tests and their region fixtures in
+`crates/hyperdrc/src/checks/layer.rs`. Traced the callers in
+`crates/hyperdrc/src/app.rs` and `crates/hypercircuit/src/drc.rs`
+through the shared gateways, source aggregation, projection, area
+and native spatial index. Updated `crates/hyperdrc/src/checks/README.md`
+and `crates/hyperdrc/docs/design-readiness-plan.md`. These targeted
+reads leave the rest of the layer module and consumers in scope.
+
+The 97 prior cases passed on `0017a7bd0`. Five of six initial controls
+failed. Eroding touching lands separately created a false gap across
+their seam. A refused sign comparison could act as zero tolerance.
+A covered disk at `1e400` still required projection. An ineligible
+disk could block a report and a required projection failure suppressed
+both independent shapes. The shared budget and retry control already
+passed. The first implementation did not compile until the closure
+borrowed a separate copy of the layer references.
+
+Require a certified margin direction. The feature forms continue to
+use just the supplied features, including the empty list. Join them
+before erosion since the offset disk may straddle a seam.
+Dilation distributes
+over unions, so cache only the offsets actually needed. Keep unknown
+boxes eligible. Subtract covers from each regularized subject component
+and measure its individual remaining pieces. Removing material cannot
+join distinct components. Record local failures beside the grouped
+finding and invalidate the batch on shared exhaustion. Additional
+controls check the area-seven frame and hole, per-piece equality,
+invalid covers with empty subjects and feature selection.
+
+All 134 original inline test bodies and seven public signatures matched
+the base apart from the unused parameter prefix. The five CLI checks
+on shifted four-by-one flashes yielded four warnings and one error.
+With a negative quarter-unit tolerance the unsupported area was
+`4 − 2.75 × 0.5 = 2.625`. Both reports matched the base byte for byte.
+The [sparse release comparison](feature-tradeoffs.md) matched all
+seven findings across 28 pairs. The release CLI grew by 28,272 bytes.
+Check version 22 remains unchanged. Recompute affected earlier reports.
+
+Passed 1,951 HyperDRC all-feature release cases with required complex
+fixtures, 1,043 selected debug tests, eight integration cases, three
+warning-denied doctests, seven downstream Hypercircuit cases, all-target
+Clippy, public and private Rustdoc and workspace formatting. The owner
+waived full workspace validation.
+
+Including hidden items and excluding derived trait members, library
+coverage was 2,936/4,247 and unit coverage 3,257/4,732. The two selected
+files had documentation on all 21 library and 24 unit declarations.
+Checked 29 expanded test functions separately, 45 individual comment
+removals and seven public and four private rendered passages.
+
+Verified 48 files (400,455 bytes) on local evidence branch
+`rustdoc-hyperdrc-margins-20261215` at `5e2b1e6b4397c84e38e0aa2acf99327d9d7fffe3`.
+The record digest is
+`e9fbada8da48912b0e0075097dc6e726d2da06042edbe3bbe3a9adcac2b8e2d4`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43256,9 +43321,11 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Trace the remaining paste and mask checks in the layer module through
-native profile enumeration, area thresholds and independent failure
-handling. Check source-grid provenance for exponents and large decimal
+Trace minimum aperture and opening dimensions, ratios, annular rings,
+spacing, mask keepout and sliver checks through native profile
+enumeration and independent failure handling. Review mask clearance,
+exposed copper and silkscreen intersections before
+projecting results. Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.

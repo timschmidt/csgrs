@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC paste and mask coverage (15 December 2026)
+
+Seven checks now subtract native material components. Joining copper
+before erosion preserves interior seams. Filtering each remainder by
+native area before projection allows checks beyond the display range.
+The index uses outward enclosures and retains candidates with unknown
+bounds. See the [audit](rustdoc-audit.md) for the separate failure
+cases and local evidence.
+
+Seven alternating release pairs against `0017a7bd0` used the same
+compiler, flags and dependencies. The cover consisted of a distant
+30 by 30 grid of unit squares at five-unit pitch and eight local
+unit squares centered on two-by-one subjects. Each rule reported
+16 remaining strips. All runs returned identical 12,630-byte JSON.
+The first group measured paste and mask coverage and paste alignment.
+The second used the aggregate with zero margin for overhang and mask
+expansion. The third used the feature APIs with one multi-component
+cover and a positive margin of one eighth. The groups ran in order
+on shared inputs, so later timings include cache reuse.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Coverage and alignment (ms) | 22.260 | 20.344 |
+| Zero margins (ms) | 24.250 | 10.747 |
+| Positive margins (ms) | 33.442 | 25.274 |
+| Probe peak RSS (KiB) | 34,660 | 34,148 |
+| Development probe (bytes) | 27,282,640 | 27,247,688 |
+| Release CLI (bytes) | 46,652,288 | 46,680,560 |
+| CLI linked text (bytes) | 35,957,897 | 35,991,093 |
+
+In 21 more pairs on CPU 17, median times changed from 19.443 to
+19.206 ms, 22.123 to 10.069 ms and 31.715 to 24.145 ms respectively.
+Median process peak RSS changed from 34,668 to 34,440 KiB. Timings
+include finding construction. Peak RSS includes input construction and
+serialization. Both series used a shared host. The CLI grew by 28,272
+bytes. Recheck linked size and measure multi-feature erosion and dense
+overlap separately at release.
+
 ### HyperDRC native stencil profiles and drill placement (15 December 2026)
 
 Retain the native profile walk to avoid projecting unrelated copper

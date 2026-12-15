@@ -79,12 +79,16 @@ should not become primitive-float geometry decisions.
 - `board-outline-nesting-readiness`: flag nested board-outline contours where
   one contour is fully contained by another, which can indicate malformed profile
   structure.
-- `paste-overhang`: subtract paired copper, optionally expanded by a tolerance,
-  from paste apertures. Copper candidates use a layer polygon spatial index
-  before exact expanded-copper subtraction.
-- `paste-aperture-coverage`: subtract paste apertures from paired copper and
-  report copper that does not have paste coverage. Paste candidates use the
-  layer polygon spatial index before exact copper/paste subtraction.
+- `paste-overhang` warns where paste extends beyond the paired copper
+  after applying the signed tolerance. The finding name is
+  `paste-aperture-overhang`. Positive margins expand copper with round
+  corners. Negative margins erode the joined copper so adjacent lands
+  retain their common interior.
+- `paste-aperture-coverage` warns where copper extends beyond the combined
+  paste apertures. The [coverage checks](../src/checks/layer/coverage.rs)
+  use native component bounds to select candidates for exact subtraction.
+  Each residual component must exceed the minimum area before it needs a
+  finite report. Independent failures remain visible alongside findings.
 - `paste-aperture-ratio`: compare paste area over each paired copper island
   against configured minimum and maximum paste-to-copper ratios. Candidate paste
   apertures use a layer polygon spatial index before exact copper/paste
@@ -111,16 +115,14 @@ should not become primitive-float geometry decisions.
   closer than the configured minimum width, catching stencil bridge risk.
   Aperture-neighbor selection uses a layer polygon spatial index before exact
   offset/intersection review.
-- `paste-mask-alignment`: join explicit paste/copper and copper/mask pairs by
-  their shared copper layer and warn when paste extends outside the matching
-  solder mask opening. Mask-opening candidates use the layer polygon spatial
-  index before exact paste-minus-mask subtraction.
+- `paste-mask-alignment` joins paste/copper and copper/mask pairs by
+  their shared copper layer and warns where paste extends beyond the
+  combined mask openings.
 - `exposed-copper`: intersect paired copper and solder mask opening geometry.
   Mask-opening candidates use the layer polygon spatial index before exact
   intersection review.
-- `solder-mask-opening-coverage`: subtract solder mask openings from paired
-  copper and report copper that would remain covered by mask. Mask-opening
-  candidates use the layer polygon spatial index before exact subtraction.
+- `solder-mask-opening-coverage` reports an error for paired copper that
+  would remain covered by mask after subtracting the openings.
 - `solder-mask-opening-ratio-readiness`: compare paired solder-mask opening
   area against each copper island and warn when the opening-to-copper ratio is
   outside the configured range, giving NSMD/SMD and BGA mask-opening growth a
@@ -129,10 +131,9 @@ should not become primitive-float geometry decisions.
   configured mask annular-ring relief and warn when nearby solder-mask openings
   do not cover that process allowance. Mask-opening candidates use the layer
   polygon spatial index before exact expanded-copper subtraction.
-- `solder-mask-expansion`: subtract copper expanded by the configured clearance
-  from paired solder mask openings and warn on excessive opening growth. Copper
-  candidates use the layer polygon spatial index before exact expanded-copper
-  subtraction.
+- `solder-mask-expansion` warns where mask openings extend beyond the paired
+  copper after applying the configured clearance. The native feature check
+  uses the same signed copper margin convention as paste overhang.
 - `solder-mask-overlap-clearance`: expand paired solder mask openings by the
   configured clearance, subtract the intentional opening, and warn on covered
   copper in that vulnerable band. Mask-opening candidates use the layer polygon

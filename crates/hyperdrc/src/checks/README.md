@@ -26,7 +26,9 @@ signoff. They should be deterministic, explainable, and conservative:
 - [`mod.rs`](mod.rs) exposes the check modules and documents the broad grouping.
 - [`layer.rs`](layer.rs) contains checks over already-flattened 2D layer
   geometry, whether that geometry came from Gerber or from KiCad copper
-  aggregation.
+  aggregation. [Coverage checks](layer/coverage.rs) compare paste and mask
+  openings with copper and each other. Signed inward margins apply to
+  joined copper so touching lands share an interior.
 - [`drill.rs`](drill.rs) contains hole, slot, castellation, drill-spacing,
   drill-to-copper, annular-ring, aspect-ratio, and drill-table checks across
   KiCad, Excellon, and IPC-D-356 sources.

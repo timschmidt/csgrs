@@ -8,18 +8,26 @@
 //! data. Double-check suspect results against CAM tooling when geometry is
 //! self-touching, highly fragmented, or near rule thresholds.
 
+mod coverage;
+/// Review paired layer coverage and signed copper margins.
+pub use coverage::{
+    paste_aperture_coverage, paste_mask_alignment, paste_overhang, paste_overhang_from_features,
+    solder_mask_expansion, solder_mask_expansion_from_features, solder_mask_opening_coverage,
+};
+
+/// Check retained copper margins, native area gates and failure scope.
+#[cfg(test)]
+mod coverage_regressions;
 mod width;
 use width::convex_polygon_width_at_least;
 
-use hypercurve::{CurveRegion2, LineLineIntersection, LineSeg2};
+use hypercurve::{LineLineIntersection, LineSeg2};
 use hyperlimit::{Point2, SegmentIntersection, Sign, compare_reals};
 
 use crate::PREDICATE_POLICY;
 
 use crate::checks::spatial::LayerPolygonSpatialIndex;
-use crate::checks::{
-    difference_for_check, intersection_for_check, offset_for_check, union_for_check,
-};
+use crate::checks::{difference_for_check, intersection_for_check, offset_for_check};
 use crate::geometry::{
     Coord, LineString, MultiPolygon, Polygon, RuleGeometryProvenance, SourceGridFacts,
     multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
@@ -565,180 +573,6 @@ pub fn solder_mask_board_edge_clearance(
     )
 }
 
-/// Run the `paste_overhang` design-readiness check or report helper.
-///
-/// Paste apertures are differenced against only nearby copper candidates before
-/// exact CSG subtraction. Conservative spatial partitioning keeps sparse
-/// copper/paste layers bounded without
-/// reporting bbox-only approximations.
-pub fn paste_overhang(
-    paste_name: &str,
-    paste: &PcbRegion,
-    copper_name: &str,
-    copper: &PcbRegion,
-    tolerance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let overhang = if crate::scalar::eq(tolerance, &Scalar::zero()) {
-        // Split the authoritative retained regions into exact material
-        // components and subtract only exact-AABB candidates. This avoids one
-        // all-to-all Boolean without projecting a topology decision to f64.
-        exact_componentwise_difference(
-            "paste-aperture-overhang",
-            paste_name,
-            paste,
-            copper_name,
-            copper,
-            None,
-        )
-        .unwrap_or_else(|| {
-            difference_for_check(
-                paste,
-                copper,
-                "paste-aperture-overhang",
-                vec![paste_name.to_string(), copper_name.to_string()],
-            )
-        })
-    } else {
-        exact_componentwise_difference(
-            "paste-aperture-overhang",
-            paste_name,
-            paste,
-            copper_name,
-            copper,
-            Some(tolerance),
-        )
-        .unwrap_or_else(|| {
-            indexed_difference(
-                "paste-aperture-overhang",
-                paste_name,
-                paste,
-                copper_name,
-                copper,
-                scalar_broad_phase_radius(tolerance),
-                IndexedDifferenceMode::CoverOffset(tolerance.clone()),
-            )
-        })
-    };
-    let overhang = match overhang {
-        Ok(overhang) => overhang,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation(
-        "paste-aperture-overhang",
-        Severity::Warning,
-        vec![paste_name.to_string(), copper_name.to_string()],
-        overhang,
-        min_area,
-        format!("paste extends outside copper expanded by tolerance {tolerance}"),
-    )
-}
-
-/// Run paste overhang against retained per-feature copper geometry.
-///
-/// Native callers that retain authored copper should prefer this form over an
-/// overlapping aggregate image. Candidate pruning remains conservative and
-/// every retained subtraction uses exact HyperCurve topology.
-pub fn paste_overhang_from_features(
-    paste_name: &str,
-    paste: &PcbRegion,
-    copper_name: &str,
-    aggregate_copper: &PcbRegion,
-    copper_features: &[&PcbRegion],
-    tolerance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let subjects = match exact_region_components(paste) {
-        Ok(components) => components,
-        Err(error) => {
-            return vec![crate::checks::geometry_uncertainty_violation(
-                "paste-aperture-overhang",
-                vec![paste_name.to_owned(), copper_name.to_owned()],
-                error,
-            )];
-        }
-    };
-    let mut covers = Vec::new();
-    for feature in copper_features {
-        let mut components = match exact_region_components(feature) {
-            Ok(components) => components,
-            Err(error) => {
-                return vec![crate::checks::geometry_uncertainty_violation(
-                    "paste-aperture-overhang",
-                    vec![paste_name.to_owned(), copper_name.to_owned()],
-                    error,
-                )];
-            }
-        };
-        covers.append(&mut components);
-    }
-    let cover_offset = crate::scalar::ne(tolerance, &Scalar::zero()).then_some(tolerance);
-    let overhang = match exact_componentwise_difference_from_components(
-        "paste-aperture-overhang",
-        paste_name,
-        paste.metadata(),
-        subjects,
-        copper_name,
-        covers,
-        cover_offset,
-    ) {
-        Some(Ok(overhang)) => overhang,
-        Some(Err(uncertainty)) => return vec![*uncertainty],
-        None => {
-            return paste_overhang(
-                paste_name,
-                paste,
-                copper_name,
-                aggregate_copper,
-                tolerance,
-                min_area,
-            );
-        }
-    };
-    shapes_violation(
-        "paste-aperture-overhang",
-        Severity::Warning,
-        vec![paste_name.to_string(), copper_name.to_string()],
-        overhang,
-        min_area,
-        format!("paste extends outside copper expanded by tolerance {tolerance}"),
-    )
-}
-
-/// Run the `paste_aperture_coverage` design-readiness check or report helper.
-///
-/// Coverage is checked per copper island against indexed nearby paste apertures.
-/// The private layer-polygon index is a broad phase; exact CSG subtraction decides
-/// whether uncovered copper exists.
-pub fn paste_aperture_coverage(
-    paste_name: &str,
-    paste: &PcbRegion,
-    copper_name: &str,
-    copper: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let uncovered_copper = match indexed_difference(
-        "paste-aperture-coverage",
-        copper_name,
-        copper,
-        paste_name,
-        paste,
-        0.0,
-        IndexedDifferenceMode::CoverAsIs,
-    ) {
-        Ok(uncovered) => uncovered,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "paste-aperture-coverage",
-        Severity::Warning,
-        vec![paste_name.to_string(), copper_name.to_string()],
-        uncovered_copper,
-        min_area,
-        "copper is not covered by a paste aperture".to_string(),
-    )
-}
-
 /// Run the `solder_mask_overlap_clearance` design-readiness check or report helper.
 ///
 /// Mask opening clearance bands are built from indexed nearby openings before
@@ -1009,40 +843,6 @@ pub fn paste_aperture_spacing(
     })
 }
 
-/// Run the `paste_mask_alignment` design-readiness check or report helper.
-///
-/// Paste islands are differenced against only indexed nearby solder-mask
-/// openings before exact CSG subtraction. Bounding-box proximity is never a
-/// finding by itself.
-pub fn paste_mask_alignment(
-    paste_name: &str,
-    paste: &PcbRegion,
-    mask_name: &str,
-    mask: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let outside_mask_opening = match indexed_difference(
-        "paste-mask-alignment",
-        paste_name,
-        paste,
-        mask_name,
-        mask,
-        0.0,
-        IndexedDifferenceMode::CoverAsIs,
-    ) {
-        Ok(outside) => outside,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "paste-mask-alignment",
-        Severity::Warning,
-        vec![paste_name.to_string(), mask_name.to_string()],
-        outside_mask_opening,
-        min_area,
-        "paste aperture extends outside the paired solder mask opening".to_string(),
-    )
-}
-
 /// Run the `exposed_copper` design-readiness check or report helper.
 ///
 /// Copper islands are intersected only with indexed nearby mask openings before
@@ -1073,41 +873,6 @@ pub fn exposed_copper(
         overlap,
         min_area,
         "copper intersects solder mask openings".to_string(),
-    )
-}
-
-/// Run the `solder_mask_opening_coverage` design-readiness check or report helper.
-///
-/// Copper islands are differenced against indexed nearby solder-mask openings,
-/// then exact CSG decides the uncovered shape. This avoids whole-layer boolean
-/// work on sparse mask-opening exports while preserving the existing rule
-/// semantics.
-pub fn solder_mask_opening_coverage(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let covered_copper = match indexed_difference(
-        "solder-mask-opening-coverage",
-        copper_name,
-        copper,
-        mask_name,
-        mask_openings,
-        0.0,
-        IndexedDifferenceMode::CoverAsIs,
-    ) {
-        Ok(covered) => covered,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "solder-mask-opening-coverage",
-        Severity::Error,
-        vec![copper_name.to_string(), mask_name.to_string()],
-        covered_copper,
-        min_area,
-        "copper is not covered by a solder mask opening".to_string(),
     )
 }
 
@@ -1323,122 +1088,6 @@ pub fn solder_mask_annular_ring_readiness(
 
             Ok(violations)
         },
-    )
-}
-
-/// Run the `solder_mask_expansion` design-readiness check or report helper.
-///
-/// Mask openings are compared to indexed nearby copper, expanded only for exact
-/// candidate subtraction. The conservative index lets large sparse fields avoid
-/// global copper offsets.
-pub fn solder_mask_expansion(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    max_expansion: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let excessive_opening = match exact_componentwise_difference(
-        "solder-mask-expansion",
-        mask_name,
-        mask_openings,
-        copper_name,
-        copper,
-        Some(max_expansion),
-    )
-    .unwrap_or_else(|| {
-        indexed_difference(
-            "solder-mask-expansion",
-            mask_name,
-            mask_openings,
-            copper_name,
-            copper,
-            scalar_broad_phase_radius(max_expansion),
-            IndexedDifferenceMode::CoverOffset(max_expansion.clone()),
-        )
-    }) {
-        Ok(excessive) => excessive,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation(
-        "solder-mask-expansion",
-        Severity::Warning,
-        vec![copper_name.to_string(), mask_name.to_string()],
-        excessive_opening,
-        min_area,
-        format!("solder mask opening exceeds copper expansion {max_expansion}"),
-    )
-}
-
-/// Run solder-mask expansion against retained per-feature copper geometry.
-///
-/// Native callers should prefer this form when they retain authored pads,
-/// routes, vias, and zones. Small exact land patterns are considered before
-/// large planes, avoiding a lossy aggregate decomposition and repeated offsets
-/// while producing the same set difference as the aggregate-layer check.
-pub fn solder_mask_expansion_from_features(
-    copper_name: &str,
-    aggregate_copper: &PcbRegion,
-    copper_features: &[&PcbRegion],
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    max_expansion: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let subjects = match exact_region_components(mask_openings) {
-        Ok(components) => components,
-        Err(error) => {
-            return vec![crate::checks::geometry_uncertainty_violation(
-                "solder-mask-expansion",
-                vec![mask_name.to_owned(), copper_name.to_owned()],
-                error,
-            )];
-        }
-    };
-    let mut covers = Vec::new();
-    for feature in copper_features {
-        let mut components = match exact_region_components(feature) {
-            Ok(components) => components,
-            Err(error) => {
-                return vec![crate::checks::geometry_uncertainty_violation(
-                    "solder-mask-expansion",
-                    vec![mask_name.to_owned(), copper_name.to_owned()],
-                    error,
-                )];
-            }
-        };
-        covers.append(&mut components);
-    }
-    let excessive_opening = match exact_componentwise_difference_from_components(
-        "solder-mask-expansion",
-        mask_name,
-        mask_openings.metadata(),
-        subjects,
-        copper_name,
-        covers,
-        Some(max_expansion),
-    ) {
-        Some(Ok(excessive)) => excessive,
-        Some(Err(uncertainty)) => return vec![*uncertainty],
-        None => {
-            return solder_mask_expansion(
-                copper_name,
-                aggregate_copper,
-                mask_name,
-                mask_openings,
-                max_expansion,
-                min_area,
-            );
-        }
-    };
-    shapes_violation(
-        "solder-mask-expansion",
-        Severity::Warning,
-        vec![copper_name.to_string(), mask_name.to_string()],
-        excessive_opening,
-        min_area,
-        format!("solder mask opening exceeds copper expansion {max_expansion}"),
     )
 }
 
@@ -3926,385 +3575,10 @@ fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
 }
 
 #[derive(Clone)]
-enum IndexedDifferenceMode {
-    CoverAsIs,
-    CoverOffset(Scalar),
-}
-
-#[derive(Clone)]
 enum IndexedCoverMode {
     AsIs,
     Offset(Scalar),
     OffsetRing(Scalar),
-}
-
-struct ExactRegionComponent {
-    region: PcbRegion,
-    conservative_finite_bounds: Option<[f64; 4]>,
-}
-
-fn exact_region_components(
-    region: &PcbRegion,
-) -> Result<Vec<ExactRegionComponent>, crate::PcbGeometryUncertainty> {
-    Ok(region
-        .exact_component_regions()?
-        .iter()
-        .cloned()
-        .map(|component_region| {
-            let component = PcbRegion::new_shared(component_region, region.metadata().clone());
-            ExactRegionComponent {
-                conservative_finite_bounds: conservative_exact_region_bounds(&component),
-                region: component,
-            }
-        })
-        .collect())
-}
-
-/// Optional native enclosure. Unknown bounds retain every candidate.
-fn conservative_exact_region_bounds(region: &PcbRegion) -> Option<[f64; 4]> {
-    let bounds = region.conservative_bounds()?;
-    Some([
-        bounds.min().x,
-        bounds.min().y,
-        bounds.max().x,
-        bounds.max().y,
-    ])
-}
-
-fn conservative_finite_bounds_are_disjoint(left: [f64; 4], right: [f64; 4]) -> bool {
-    left[2] < right[0] || right[2] < left[0] || left[3] < right[1] || right[3] < left[1]
-}
-
-/// Compute a difference by exact retained-region component.
-///
-/// Certified projection envelopes only reject provably disjoint component
-/// pairs. All candidates flow through the regularized HyperCurve Boolean, and
-/// all output loops remain authoritative retained curves.
-fn exact_componentwise_difference(
-    requested_check: &str,
-    subject_name: &str,
-    subject: &PcbRegion,
-    cover_name: &str,
-    cover: &PcbRegion,
-    cover_offset: Option<&Scalar>,
-) -> Option<Result<PcbRegion, Box<Violation>>> {
-    let components = exact_region_components(subject)
-        .and_then(|subjects| exact_region_components(cover).map(|covers| (subjects, covers)));
-    let (subjects, covers) = match components {
-        Ok(components) => components,
-        Err(error) => {
-            return Some(Err(Box::new(
-                crate::checks::geometry_uncertainty_violation(
-                    requested_check,
-                    vec![subject_name.to_owned(), cover_name.to_owned()],
-                    error,
-                ),
-            )));
-        }
-    };
-    exact_componentwise_difference_from_components(
-        requested_check,
-        subject_name,
-        subject.metadata(),
-        subjects,
-        cover_name,
-        covers,
-        cover_offset,
-    )
-}
-
-fn exact_componentwise_difference_from_components(
-    requested_check: &str,
-    subject_name: &str,
-    subject_metadata: &Option<LayerMetadata>,
-    subjects: Vec<ExactRegionComponent>,
-    cover_name: &str,
-    mut covers: Vec<ExactRegionComponent>,
-    cover_offset: Option<&Scalar>,
-) -> Option<Result<PcbRegion, Box<Violation>>> {
-    // Small local land patterns usually decide an aperture before a plane or
-    // zone spanning most of the board. Preserve exact subtraction semantics
-    // while deferring expensive large-component offsets until they are
-    // genuinely needed.
-    let projected_area = |component: &ExactRegionComponent| {
-        component
-            .conservative_finite_bounds
-            .map(|b| (b[2] - b[0]) * (b[3] - b[1]))
-    };
-    covers.sort_by(
-        |left, right| match (projected_area(left), projected_area(right)) {
-            (Some(left), Some(right)) => left.total_cmp(&right),
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, None) => std::cmp::Ordering::Equal,
-        },
-    );
-    let offset_covers = cover_offset
-        .map(|_| {
-            (0..covers.len())
-                .map(|_| std::cell::OnceCell::<PcbRegion>::new())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if let Some(distance) = cover_offset {
-        let radius = crate::projection::finite_enclosure(distance)
-            .map(|bounds| bounds[0].abs().max(bounds[1].abs()));
-        for component in &mut covers {
-            component.conservative_finite_bounds = component
-                .conservative_finite_bounds
-                .zip(radius)
-                .map(|(b, radius)| {
-                    [
-                        (b[0] - radius).next_down(),
-                        (b[1] - radius).next_down(),
-                        (b[2] + radius).next_up(),
-                        (b[3] + radius).next_up(),
-                    ]
-                });
-        }
-    }
-    let mut combined_remainder: Option<PcbRegion> = None;
-
-    for component in subjects {
-        let mut remainder = Some(component.region);
-        for (cover_index, cover) in covers.iter().enumerate() {
-            if component
-                .conservative_finite_bounds
-                .zip(cover.conservative_finite_bounds)
-                .is_some_and(|(left, right)| conservative_finite_bounds_are_disjoint(left, right))
-            {
-                continue;
-            }
-            let cover_region = if let Some(distance) = cover_offset {
-                let offset = &offset_covers[cover_index];
-                if offset.get().is_none() {
-                    let region = match offset_for_check(
-                        &cover.region,
-                        distance.clone(),
-                        requested_check,
-                        vec![subject_name.to_string(), cover_name.to_string()],
-                    ) {
-                        Ok(region) => region,
-                        Err(uncertainty) => return Some(Err(uncertainty)),
-                    };
-                    let _ = offset.set(region);
-                }
-                offset
-                    .get()
-                    .expect("candidate cover offset was initialized")
-            } else {
-                &cover.region
-            };
-            let current = remainder
-                .as_ref()
-                .expect("nonempty exact component remainder is available");
-            let next = match difference_for_check(
-                current,
-                cover_region,
-                requested_check,
-                vec![subject_name.to_string(), cover_name.to_string()],
-            ) {
-                Ok(remainder) => remainder,
-                Err(uncertainty) => return Some(Err(uncertainty)),
-            };
-            let empty = match crate::checks::is_empty_for_check(
-                &next,
-                requested_check,
-                vec![subject_name.to_string(), cover_name.to_string()],
-            ) {
-                Ok(empty) => empty,
-                Err(uncertainty) => return Some(Err(uncertainty)),
-            };
-            if empty {
-                remainder = None;
-                break;
-            }
-            remainder = Some(next);
-        }
-        if let Some(remainder) = remainder {
-            combined_remainder = Some(match combined_remainder {
-                Some(combined) => match union_for_check(
-                    &combined,
-                    &remainder,
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                ) {
-                    Ok(union) => union,
-                    Err(uncertainty) => return Some(Err(uncertainty)),
-                },
-                None => remainder,
-            });
-        }
-    }
-
-    Some(Ok(combined_remainder.unwrap_or_else(|| {
-        PcbRegion::new(CurveRegion2::empty(), subject_metadata.clone())
-    })))
-}
-
-fn indexed_difference(
-    requested_check: &str,
-    subject_name: &str,
-    subject: &PcbRegion,
-    cover_name: &str,
-    cover: &PcbRegion,
-    search_radius: f64,
-    mode: IndexedDifferenceMode,
-) -> Result<PcbRegion, Box<Violation>> {
-    let subject_polygons = subject
-        .try_to_multipolygon()
-        .map_err(|uncertainty| {
-            Box::new(crate::checks::geometry_uncertainty_violation(
-                requested_check,
-                vec![subject_name.to_owned(), cover_name.to_owned()],
-                uncertainty,
-            ))
-        })?
-        .0;
-    let subject_count = subject_polygons.len();
-    let cover_polygons = cover
-        .try_to_multipolygon()
-        .map_err(|uncertainty| {
-            Box::new(crate::checks::geometry_uncertainty_violation(
-                requested_check,
-                vec![subject_name.to_owned(), cover_name.to_owned()],
-                uncertainty,
-            ))
-        })?
-        .0;
-    let cover_index = LayerPolygonSpatialIndex::new(&cover_polygons, search_radius);
-    let cover_cache = (0..cover_polygons.len())
-        .map(|_| std::cell::OnceCell::<PcbRegion>::new())
-        .collect::<Vec<_>>();
-    let distributes_over_candidates = match &mode {
-        IndexedDifferenceMode::CoverAsIs => true,
-        IndexedDifferenceMode::CoverOffset(distance) => {
-            crate::scalar::ge(distance, &Scalar::zero())
-        }
-    };
-    let mut remainder_polygons = Vec::new();
-    let mut candidate_polygons = 0usize;
-
-    for subject_polygon in subject_polygons {
-        let candidates = cover_index.candidates_near_polygon(&subject_polygon, search_radius);
-        candidate_polygons += candidates.len();
-        let subject_island =
-            polygon_to_profile(subject_polygon.clone(), Some(metadata(subject_name)));
-
-        if candidates.is_empty() {
-            remainder_polygons.push(subject_polygon);
-            continue;
-        }
-
-        let mut candidates = candidates;
-        candidates.sort_by(|left, right| {
-            let area = |index: usize| {
-                cover_polygons[index]
-                    .bounding_rect()
-                    .map_or(f64::INFINITY, |bounds| {
-                        bounds.width().abs() * bounds.height().abs()
-                    })
-            };
-            area(*left).total_cmp(&area(*right))
-        });
-        let remainder = if distributes_over_candidates {
-            let mut remainder = subject_island;
-            for candidate in candidates {
-                let cached = &cover_cache[candidate];
-                if cached.get().is_none() {
-                    let mut candidate_region = polygon_to_profile(
-                        cover_polygons[candidate].clone(),
-                        Some(metadata(cover_name)),
-                    );
-                    if let IndexedDifferenceMode::CoverOffset(distance) = &mode {
-                        candidate_region = offset_for_check(
-                            &candidate_region,
-                            distance.clone(),
-                            requested_check,
-                            vec![subject_name.to_string(), cover_name.to_string()],
-                        )?;
-                    }
-                    let _ = cached.set(candidate_region);
-                }
-                remainder = difference_for_check(
-                    &remainder,
-                    cached
-                        .get()
-                        .expect("indexed cover candidate was initialized"),
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                )?;
-                if crate::checks::is_empty_for_check(
-                    &remainder,
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                )? {
-                    break;
-                }
-            }
-            remainder
-        } else {
-            let mut candidates = candidates.into_iter();
-            let Some(first) = candidates.next() else {
-                remainder_polygons.push(subject_polygon);
-                continue;
-            };
-            let mut combined =
-                polygon_to_profile(cover_polygons[first].clone(), Some(metadata(cover_name)));
-            for candidate in candidates {
-                let candidate = polygon_to_profile(
-                    cover_polygons[candidate].clone(),
-                    Some(metadata(cover_name)),
-                );
-                combined = union_for_check(
-                    &combined,
-                    &candidate,
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                )?;
-            }
-            let IndexedDifferenceMode::CoverOffset(distance) = &mode else {
-                unreachable!("only inward offsets require combined candidate geometry");
-            };
-            let combined = offset_for_check(
-                &combined,
-                distance.clone(),
-                requested_check,
-                vec![subject_name.to_string(), cover_name.to_string()],
-            )?;
-            difference_for_check(
-                &subject_island,
-                &combined,
-                requested_check,
-                vec![subject_name.to_string(), cover_name.to_string()],
-            )?
-        };
-        remainder_polygons.extend(
-            remainder
-                .try_to_multipolygon()
-                .map_err(|uncertainty| {
-                    Box::new(crate::checks::geometry_uncertainty_violation(
-                        requested_check,
-                        vec![subject_name.to_owned(), cover_name.to_owned()],
-                        uncertainty,
-                    ))
-                })?
-                .0,
-        );
-    }
-
-    log::trace!(
-        "indexed layer difference: subject={subject_name} subject_islands={} cover={cover_name} cover_islands={} cover_buckets={} candidate_polygons={} search_radius={search_radius:.6}",
-        subject_count,
-        cover_polygons.len(),
-        cover_index.bucket_count(),
-        candidate_polygons
-    );
-
-    Ok(polygons_to_profile(
-        remainder_polygons,
-        Some(metadata(subject_name)),
-    ))
 }
 
 fn indexed_intersection(
@@ -4972,6 +4246,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A strip of paste outside the left edge survives zero tolerance.
     #[test]
     fn paste_overhang_reports_paste_outside_copper() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -4989,6 +4264,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// The union of overlapping lands covers the aperture across their overlap.
     #[test]
     fn paste_overhang_regularizes_overlapping_exact_cover_candidates() {
         let copper = region(
@@ -5008,6 +4284,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty(), "{violations:#?}");
     }
 
+    /// Keep the nearby uncovered strip among two thousand distant copper lands within the time limit.
     #[test]
     fn paste_overhang_culls_sparse_copper_fields() {
         let copper = region(
@@ -5039,6 +4316,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// One plane covers a ten-by-ten aperture array within the zero-margin time limit.
     #[test]
     fn paste_overhang_zero_tolerance_scales_across_many_apertures() {
         let copper = region("top", vec![square(0.0, 0.0, 20.0, 20.0)]);
@@ -5072,6 +4350,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Retained local and distant lands leave the right side of the aperture unsupported.
     #[test]
     fn paste_overhang_uses_retained_feature_covers() {
         let local = region("pad", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5099,6 +4378,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "paste-aperture-overhang");
     }
 
+    /// Group a residual frame and an entirely missing aperture into one warning.
     #[test]
     fn paste_aperture_coverage_reports_undersized_or_missing_apertures() {
         let copper = region(
@@ -5119,6 +4399,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "paste-aperture-coverage");
     }
 
+    /// Preserve the uncovered strip while pruning two thousand distant paste apertures.
     #[test]
     fn paste_aperture_coverage_culls_sparse_paste_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5149,6 +4430,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A larger centered aperture leaves no copper to report.
     #[test]
     fn paste_aperture_coverage_allows_full_apertures() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5342,6 +4624,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// An opening shifted in from the left leaves a paste strip outside it.
     #[test]
     fn paste_mask_alignment_reports_paste_outside_mask_opening() {
         let paste = region("paste", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5359,6 +4642,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "paste-mask-alignment");
     }
 
+    /// A nearby mask edge still clips the paste among two thousand distant openings.
     #[test]
     fn paste_mask_alignment_culls_sparse_mask_fields() {
         let paste = region("paste", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5389,6 +4673,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Containment in the opening satisfies alignment without an area warning.
     #[test]
     fn paste_mask_alignment_allows_paste_inside_mask_opening() {
         let paste = region("paste", vec![square(0.1, 0.1, 0.9, 0.9)]);
@@ -6408,6 +5693,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Group a partial opening and a missing opening under one mask coverage error.
     #[test]
     fn solder_mask_opening_coverage_reports_undersized_or_missing_openings() {
         let copper = region(
@@ -6428,6 +5714,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "solder-mask-opening-coverage");
     }
 
+    /// An oversize opening exposes the entire land.
     #[test]
     fn solder_mask_opening_coverage_allows_full_openings() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -6607,6 +5894,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep the nearby uncovered copper while pruning two thousand distant openings.
     #[test]
     fn solder_mask_opening_coverage_culls_sparse_mask_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -6637,6 +5925,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// An opening extending twice the permitted margin triggers expansion review.
     #[test]
     fn solder_mask_expansion_reports_oversized_opening() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -6655,6 +5944,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "solder-mask-expansion");
     }
 
+    /// A distant retained feature cannot cover the local opening beyond its margin.
     #[test]
     fn solder_mask_expansion_uses_retained_feature_covers() {
         let local = region("pad", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -6682,6 +5972,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "solder-mask-expansion");
     }
 
+    /// Both separated residual frames must remain reportable after signed offset and subtraction.
     #[test]
     fn solder_mask_feature_difference_unions_exact_component_remainders() {
         let left = region("pad-left", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -6714,6 +6005,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Check the local expansion limit within the sparse two-thousand-land time budget.
     #[test]
     fn solder_mask_expansion_culls_sparse_copper_fields() {
         let copper = region(
@@ -6745,6 +6037,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// The smaller opening growth stays within the round offset even at its corners.
     #[test]
     fn solder_mask_expansion_allows_configured_opening_growth() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -7608,6 +6901,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Promote test polygons to one native fill while preserving the layer label.
     fn region(name: &str, polygons: Vec<Polygon<f64>>) -> crate::PcbRegion {
         polygons_to_profile(
             polygons,
