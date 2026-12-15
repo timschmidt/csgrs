@@ -687,11 +687,16 @@ pub struct LineCubicBezierArrangementReport {
 }
 
 /// Arrange retained line segments against retained cubic Beziers.
+///
+/// Ordering and topology require certified comparisons even under a
+/// permissive policy. Inspect pair events and algebraic promotions to
+/// distinguish represented candidates from actual fragment boundaries.
 pub fn arrange_line_segments_with_cubic_beziers(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
     policy: PredicatePolicy,
 ) -> Result<LineCubicBezierArrangementReport, LineCubicBezierArrangementError> {
+    let policy = policy.certified_only();
     reject_degenerate_lines(lines, policy)?;
     let mut line_breakpoints = seed_line_breakpoints(lines);
     let mut cubic_breakpoints = seed_cubic_breakpoints(curves);

@@ -1,20 +1,11 @@
-//! Bounded mixed line/arc/Bezier/conic arrangement scheduling.
-//!
-//! This module closes the first mixed-family gap left by the pairwise
-//! line/arc, line/quadratic, line/cubic, and line/conic schedulers: one retained line can
-//! now receive exact breakpoints from all four curve families before the
-//! shared cell graph is built. It deliberately does **not** claim a general
-//! curve-curve arrangement. Non-line fragments are admitted together only when
-//! their exact convex-hull boxes are strictly separated, so any possible
-//! curve-curve intersection remains an explicit unsupported state instead of
-//! sampled topology.
-//!
-//! Numerical proposal and exact object
-//! construction are separated from topology acceptance. The polynomial
-//! Bezier hodograph/convex-hull facts are the standard curve-carrier
-//! discipline described by Farouki, *Pythagorean Hodograph Curves* (2008).
-//! Explicit circular arcs use the same exact curve-object/predicate split as
-//! circular-arc arrangement packages such as CGAL Arrangement_on_surface_2.
+//! Merge line breakpoints across explicit arcs, quadratic and cubic Béziers
+//! and rational conics. Non-line fragment pairs must be siblings of the
+//! same source, have strictly separated coordinate envelopes, or pass the
+//! shared corner and endpoint tangent tests. Other interactions return
+//! an indexed refusal. Callers must supply any required curve-curve splits.
+//! A line/quadratic event that remains unknown suppresses the shared
+//! graph. Other family reports can include algebraic candidates awaiting
+//! promotion. Inspect those records before relying on connectivity.
 
 use std::cmp::Ordering;
 
@@ -28,6 +19,7 @@ use crate::arrangement::{
     arrange_line_segments_with_explicit_arcs,
 };
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
+use crate::bezier_arrangement::eval_quadratic_at_real;
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, build_line_mixed_bezier_cell_graph,
 };
@@ -358,7 +350,9 @@ pub struct LineMixedBezierArrangementReport {
     pub fragment_envelopes: Vec<MixedCurveFragmentEnvelope>,
     /// Certificates for every accepted non-line fragment pair.
     pub fragment_separations: Vec<MixedCurveFragmentSeparation>,
-    /// Shared retained topology graph over merged line and separated curve fragments.
+    /// Shared graph over merged lines and separated curve fragments. An
+    /// unresolved line/quadratic pair suppresses the graph. Inspect the
+    /// per-family events and promotion records before consuming topology.
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineMixedBezierArrangementFacts,
@@ -382,7 +376,10 @@ pub fn arrange_line_segments_with_mixed_beziers(
     )
 }
 
-/// Arrange retained line segments against separated explicit arcs and Bezier/conic families.
+/// Arrange retained lines against arcs, polynomial Béziers and conics using
+/// certified comparisons under either policy. A line/quadratic `Unknown`
+/// preserves the partial split records and excludes the shared graph.
+/// Other families retain their own events and algebraic promotion evidence.
 pub fn arrange_line_segments_with_mixed_curves(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -391,6 +388,7 @@ pub fn arrange_line_segments_with_mixed_curves(
     rational_quadratic_curves: &[RationalQuadraticBezier],
     policy: PredicatePolicy,
 ) -> Result<LineMixedBezierArrangementReport, LineMixedBezierArrangementError> {
+    let policy = policy.certified_only();
     let arc_report = arrange_line_segments_with_explicit_arcs(lines, arcs, policy)
         .map_err(LineMixedBezierArrangementError::Arc)?;
     let quadratic_report =
@@ -437,15 +435,25 @@ pub fn arrange_line_segments_with_mixed_curves(
         .map(MixedCurveFragmentEnvelope::from_box)
         .collect::<Vec<_>>();
     let fragment_separations = validate_curve_fragment_separation(&fragment_boxes, policy)?;
-    let cell_graph = build_line_mixed_bezier_cell_graph(
-        &line_fragments,
-        &arc_report.arc_fragments,
-        &quadratic_report.bezier_fragments,
-        &cubic_report.cubic_fragments,
-        &rational_quadratic_report.conic_fragments,
-        policy,
-    )
-    .map_err(mixed_error_from_curve_cell_error)?;
+    // An unresolved quadratic pair excludes topology in its owning
+    // scheduler. Merging line breakpoints cannot supply the missing proof.
+    let cell_graph = if quadratic_report
+        .events
+        .iter()
+        .any(|e| e.class == crate::LineQuadraticBezierIntersectionClass::Unknown)
+    {
+        CurveArrangementCellGraph::empty()
+    } else {
+        build_line_mixed_bezier_cell_graph(
+            &line_fragments,
+            &arc_report.arc_fragments,
+            &quadratic_report.bezier_fragments,
+            &cubic_report.cubic_fragments,
+            &rational_quadratic_report.conic_fragments,
+            policy,
+        )
+        .map_err(mixed_error_from_curve_cell_error)?
+    };
     let facts = LineMixedBezierArrangementFacts {
         input_exact: input_exact_facts(
             lines,
@@ -945,10 +953,10 @@ fn box_from_quadratic_fragment(
     let curve = &fragment.curve;
     let mut hull = box_from_points([curve.start(), curve.end()], policy)?;
     for root in quadratic_coordinate_extrema_parameters(curve, Coordinate::X, policy)? {
-        update_box_with_point(&mut hull, &eval_quadratic_real(curve, &root), policy)?;
+        update_box_with_point(&mut hull, &eval_quadratic_at_real(curve, &root), policy)?;
     }
     for root in quadratic_coordinate_extrema_parameters(curve, Coordinate::Y, policy)? {
-        update_box_with_point(&mut hull, &eval_quadratic_real(curve, &root), policy)?;
+        update_box_with_point(&mut hull, &eval_quadratic_at_real(curve, &root), policy)?;
     }
     Ok(hull.with_tangents(
         quadratic_start_tangent(fragment),
@@ -1241,21 +1249,6 @@ fn homogeneous_coordinate(
         Coordinate::X => point.x.clone(),
         Coordinate::Y => point.y.clone(),
     }
-}
-
-fn eval_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
-    let one_minus_t = Real::one() - parameter.clone();
-    let start_weight = one_minus_t.clone() * one_minus_t.clone();
-    let control_weight = Real::from(2) * one_minus_t * parameter.clone();
-    let end_weight = parameter.clone() * parameter.clone();
-    Point2::new(
-        curve.start().x.clone() * start_weight.clone()
-            + curve.control().x.clone() * control_weight.clone()
-            + curve.end().x.clone() * end_weight.clone(),
-        curve.start().y.clone() * start_weight
-            + curve.control().y.clone() * control_weight
-            + curve.end().y.clone() * end_weight,
-    )
 }
 
 fn eval_conic_fragment_real(

@@ -425,12 +425,17 @@ pub struct LineRationalQuadraticBezierArrangementReport {
 }
 
 /// Arrange retained line segments against retained rational quadratic conics.
+///
+/// Ordering and topology require certified comparisons even under a
+/// permissive policy. Inspect pair events and algebraic promotions to
+/// distinguish represented candidates from actual fragment boundaries.
 pub fn arrange_line_segments_with_rational_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
     policy: PredicatePolicy,
 ) -> Result<LineRationalQuadraticBezierArrangementReport, LineRationalQuadraticBezierArrangementError>
 {
+    let policy = policy.certified_only();
     reject_degenerate_lines(lines, policy)?;
     let mut line_breakpoints = seed_line_breakpoints(lines);
     let mut conic_breakpoints = seed_conic_breakpoints(curves);

@@ -38544,10 +38544,104 @@ All 14 scope checks passed, including a mid-scan replacement. The repository
 budget script passed on the staged split. Moving a record grants no new
 semantic review credit.
 
+## Hyperpath Bézier contacts, cell walks and ray parity (2026-12-14)
+
+P6, P8, P9, P16–P19 and P35 apply to finite line contacts and the
+fragment graph. The 124 existing Bézier cases selected in
+`path_primitives` passed on `226f7ae13`. All ten new initial cases in
+`crates/hyperpath/tests/bezier_cells.rs` failed on that source.
+The [migration guide](../MIGRATIONS.md) records caller-visible changes.
+
+Read `crates/hyperpath/src/mixed_bezier_arrangement.rs` in full. Reviewed
+point and parameter deduplication, overlap replay, error indices, source
+restrictions and graph publication. A quadratic with ordinate 4(2t−1)²
+meets y = 1 twice at one point when x is constant. Previously the first
+visit erased the other. The line now has one interior breakpoint and the
+curve retains both quarter visits. Unit weights and degree elevation
+preserve the same distinction. An unresolved coefficient previously
+permitted a false overlap, and an unresolved discriminant yielded false
+separation. The axial fallback must prove all three Bernstein controls
+are on the support. Both policies require certified comparisons. A
+line/quadratic unknown excludes the shared graph even after line merging.
+
+Reviewed incidence, duplicate edges, direction order, face walks,
+representatives, ray decisions and area replay in
+`crates/hyperpath/src/curve_cell.rs`. The doubled integral coefficients
+for a quadratic in control-pair order (01, 02, 12) are (2, 1, 2)/3.
+Integrating the homogeneous determinant over W² also gives doubled area
+directly. The old formula could cancel a translated cap entirely. Checked
+the exact cap integral 128/3, both traversals, translations, lens subdivision
+and replay, and strict triangle bounds on the atan and log branches.
+A closed cubic with independent control displacements u and v has signed
+double area 3 det(u,v)/10. The unsplit graph lost that loop. A stationary
+cubic with coincident first three controls now departs along the final
+difference. Bridges still cancel in the integral.
+
+Reproduced an outer lens classified as a hole because its interior probe
+fell in a large child. For simple disjoint or nested walks, an enclosing
+walk must both contain the probe and have greater area. Tests cover both
+input orders and a probe on the child's boundary. Three private regressions
+also reproduced lost full-circle seam parity, hidden line-boundary incidence
+and the coincident ordinate equation reported as root-free. The ray path
+now distinguishes unresolved and coincident cases from misses. A fourth
+case checks ownership and boundary refusal at a tangent.
+
+Completed the fixed and input-dependent checks in
+`crates/hyperpath/fuzz/fuzz_targets/bezier_arrangement.rs`, including the
+nine fixed fixture groups, and read the new integration target and
+`crates/hyperpath/tests/support/bezier_inputs.rs`. The original all-zero
+seed passed. A closed cubic disproved the unconditional empty-face check.
+A returning conic disproved the two-edge assumption and a stationary
+inflection failed outgoing order. Retained those bytes plus a prefix loop
+under `crates/hyperpath/fuzz/seeds/bezier_arrangement`. The checker uses
+integer Bernstein evaluation, homogeneous endpoint equality and the cubic
+determinant identity. The integration target replays the seeds and sweeps
+72 directed splits. A temporary probe passed 700 generated inputs. Direct
+debug execution of the complete fuzz binary passed the five seeds and
+two additional retracing fixtures. No sustained sanitizer run was made.
+
+Private HTML and both default and all-feature JSON builds with warnings
+denied covered 69/69 mixed quadratic and 189/189 cell declarations. The
+69 derived members in these modules lack separate prose. Inspected the
+rendered area, role, direction, root and arrangement entries. The following
+reviews remain partial. Counts are documented declarations over declarations
+in each of the two JSON builds.
+
+| Source | Reviewed paths | Count |
+| --- | --- | --- |
+| `crates/hyperpath/src/bezier_arrangement.rs` | Public policy boundaries, direct contact roots, support fallback and distinct images | 180/285 |
+| `crates/hyperpath/src/mixed_conic_arrangement.rs` | Pair dispatch, visits and promotion handoff | 119/191 |
+| `crates/hyperpath/src/mixed_cubic_arrangement.rs` | Pair dispatch, overlap and support-root handoff | 182/290 |
+| `crates/hyperpath/src/mixed_curve_arrangement.rs` | Merged line, quadratic extrema, envelope and graph handoff | 112/187 |
+
+Direct private builds covered 16/16 declarations in the new integration
+target, 23/23 in the fuzz binary and 11/11 in
+`crates/hyperpath/tests/path_primitives.rs`. Reviewed the latter's macros,
+fixture helpers and affected area tests. Expansion showed comments on all
+14 new tests and only 14 of 444 path primitive tests. Review the other 430
+and generated cases individually. The fuzz expansion retains the documented
+initializer and two dependency-generated functions without individual prose.
+
+Locked native Hyperpath tests passed 584 default and 588 all-feature cases.
+The dev-profile `path_predicates` bench passed 194 smoke cases. Hypercircuit
+with layout passed 19 layout tests and the routing corpus. Workspace and
+detached formatting, all-feature all-target Hyperpath Clippy, detached
+all-bin check and Clippy passed with Clippy warnings denied. The scope,
+field and repository budget checks passed. No timing, storage bound, WASI
+or general curve-arrangement completeness claim follows from these checks.
+
+The staged ledger references 2,938 of 3,234 tracked Rust files including
+partial reviews. The 296 unreferenced files span Hyperpath (8), Hyperdrc
+(131), Hyperbrep (63), Hypercircuit (49) and Hypercurve (45).
+
 ## Next work
 
-Finish the Hyperpath Bézier arrangement fuzz body review and trace the
-remaining arrangement targets through their exact contact checks.
+Finish the four partial Hyperpath arrangement sources above. Check when a
+represented cubic or conic event can authorize connectivity and how omitted
+area walks affect consumers. Check repeated order comparisons after preflight,
+endpoint parity at mixed vertices and tied tangent directions. Reconcile
+the path primitive expansion with individual tests. Continue with the
+remaining pad, via and representation fuzz targets, crate root and benchmark.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

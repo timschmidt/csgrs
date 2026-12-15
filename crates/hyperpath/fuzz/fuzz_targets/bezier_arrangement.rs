@@ -9,11 +9,10 @@ use std::cmp::Ordering;
 
 use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperpath::{
-    ArcDirection, BezierParameter, CubicBezier, CurveArrangementCellFaceClass,
-    CurveArrangementLoopRoleBlocker, CurveArrangementLoopRoleClass, ExplicitCircularArc,
-    LineCubicAlgebraicPointDomain, LineCubicAlgebraicRootDomain,
-    LineCubicBezierAlgebraicBreakpointDomain, LineCubicBezierAlgebraicBreakpointOrderClass,
-    LineCubicBezierAlgebraicBreakpointSequenceClass,
+    ArcDirection, CubicBezier, CurveArrangementCellFaceClass, CurveArrangementLoopRoleBlocker,
+    CurveArrangementLoopRoleClass, ExplicitCircularArc, LineCubicAlgebraicPointDomain,
+    LineCubicAlgebraicRootDomain, LineCubicBezierAlgebraicBreakpointDomain,
+    LineCubicBezierAlgebraicBreakpointOrderClass, LineCubicBezierAlgebraicBreakpointSequenceClass,
     LineCubicBezierAlgebraicOverlapBreakpointDomain,
     LineCubicBezierAlgebraicOverlapBreakpointSequenceClass,
     LineCubicBezierAlgebraicOverlapBreakpointSequenceSource, LineCubicBezierIntersectionClass,
@@ -32,127 +31,42 @@ use hyperpath::{
     arrange_line_segments_with_mixed_curves, arrange_line_segments_with_quadratic_beziers,
     arrange_line_segments_with_rational_quadratic_beziers, arrange_quadratic_beziers,
     arrange_rational_quadratic_beziers, intersect_axis_aligned_line_cubic_bezier,
-    intersect_axis_aligned_line_quadratic_bezier,
-    intersect_axis_aligned_line_rational_quadratic_bezier, intersect_line_cubic_bezier,
-    intersect_line_quadratic_bezier, intersect_line_rational_quadratic_bezier,
+    intersect_line_cubic_bezier, intersect_line_quadratic_bezier,
+    intersect_line_rational_quadratic_bezier,
 };
 use hyperreal::{Rational, Real};
 use hypersolve::AlgebraicRootPolynomialImageStatus;
 use libfuzzer_sys::fuzz_target;
 
-/// Promote a signed integer coordinate or weight exactly.
-fn r(value: i64) -> Real {
-    Real::new(Rational::new(value))
-}
+#[path = "../../tests/support/bezier_inputs.rs"]
+mod bezier_inputs;
+#[path = "../../tests/support/routing_inputs.rs"]
+mod routing_inputs;
+use routing_inputs::{p, r, rq};
 
-/// Construct a rational fixture value with a known nonzero denominator.
-fn rq(numerator: i64, denominator: i64) -> Real {
-    Real::new(Rational::new(numerator) / Rational::new(denominator))
-}
-
-/// Pair two exact integer coordinates in the XY plane.
-fn p(x: i64, y: i64) -> hyperlimit::Point2 {
-    hyperlimit::Point2::new(r(x), r(y))
-}
-
-/// Lift independently specified rational coordinates with nonzero denominators.
+/// Lift two rational coordinates with positive denominators.
 fn pq(x_num: i64, x_den: i64, y_num: i64, y_den: i64) -> hyperlimit::Point2 {
-    hyperlimit::Point2::new(
-        Real::new(Rational::new(x_num) / Rational::new(x_den)),
-        Real::new(Rational::new(y_num) / Rational::new(y_den)),
-    )
-}
-
-/// Interpret the input byte as a signed two’s-complement grid coordinate.
-fn signed(byte: u8) -> i64 {
-    i64::from(i8::from_ne_bytes([byte]))
-}
-
-/// Choose a strict interior split from one through nine tenths.
-fn parameter(byte: u8) -> BezierParameter {
-    BezierParameter::new(i64::from(byte % 9) + 1, 10).unwrap()
+    hyperlimit::Point2::new(rq(x_num, x_den), rq(y_num, y_den))
 }
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 18 {
         return;
     }
+    bezier_inputs::check(data);
+    quadratic_contacts();
+    cubic_contacts();
+    loop_roles();
+    mixed_envelopes();
+    mixed_evidence();
+    arc_contacts();
+    cubic_overlaps();
+    cubic_roots();
+    conic_contacts();
+});
 
-    let t = parameter(data[0]);
-    let quadratic = QuadraticBezier::new(
-        p(signed(data[1]), signed(data[2])),
-        p(signed(data[3]), signed(data[4])),
-        p(signed(data[5]), signed(data[6])),
-    );
-    let q_report = arrange_quadratic_beziers(
-        std::slice::from_ref(&quadratic),
-        &[vec![t]],
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(q_report.fragments.len(), 2);
-    assert_eq!(q_report.fragments[0].curve.start(), quadratic.start());
-    assert_eq!(q_report.fragments[0].curve.end(), &quadratic.eval(t));
-    assert_eq!(q_report.fragments[1].curve.start(), &quadratic.eval(t));
-    assert_eq!(q_report.fragments[1].curve.end(), quadratic.end());
-    assert_eq!(
-        q_report.cell_graph.half_edges.len(),
-        q_report.cell_graph.edges.len() * 2
-    );
-    assert!(q_report.cell_graph.faces.is_empty());
-
-    let horizontal = LinePathSegment::new(
-        p(signed(data[1]), signed(data[2])),
-        p(signed(data[5]), signed(data[2])),
-        PredicatePolicy::STRICT,
-    )
-    .expect("strict fuzz segment");
-    let intersection_report = intersect_axis_aligned_line_quadratic_bezier(
-        &horizontal,
-        &quadratic,
-        PredicatePolicy::STRICT,
-    );
-    for event in &intersection_report.intersections {
-        assert_eq!(
-            compare_reals(
-                &event.point.y,
-                &horizontal.start().y,
-                PredicatePolicy::STRICT
-            )
-            .value(),
-            Some(Ordering::Equal)
-        );
-    }
-    let mixed_report = arrange_line_segments_with_quadratic_beziers(
-        std::slice::from_ref(&horizontal),
-        std::slice::from_ref(&quadratic),
-        PredicatePolicy::STRICT,
-    );
-    if data[1] == data[5] {
-        assert_eq!(
-            mixed_report.unwrap_err(),
-            hyperpath::LineQuadraticBezierArrangementError::DegenerateLine { line: 0 }
-        );
-    } else {
-        let mixed_report = mixed_report.unwrap();
-        assert_eq!(mixed_report.events.len(), 1);
-        assert_eq!(
-            mixed_report.cell_graph.half_edges.len(),
-            mixed_report.cell_graph.edges.len() * 2
-        );
-        for window in mixed_report.bezier_breakpoints[0].windows(2) {
-            assert!(
-                compare_reals(
-                    &window[0].parameter,
-                    &window[1].parameter,
-                    PredicatePolicy::STRICT
-                )
-                .value()
-                .is_some()
-            );
-        }
-    }
-
+/// Check linear and nonlinear overlap inverses, retracing, a cap and a diagonal secant.
+fn quadratic_contacts() {
     let overlap_curve = QuadraticBezier::new(p(0, 0), p(4, 0), p(8, 0));
     let overlap_line = LinePathSegment::new(p(2, 0), p(6, 0), PredicatePolicy::STRICT)
         .expect("strict fuzz segment");
@@ -182,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
     .unwrap();
     assert!(closed_report.cell_graph.faces.iter().any(|face| {
         face.class == CurveArrangementCellFaceClass::Bounded
-            && face.signed_area_twice == Real::new(Rational::new(64) / Rational::new(3))
+            && face.signed_area_twice == Real::new(Rational::new(128) / Rational::new(3))
     }));
     let nonlinear_overlap_curve = QuadraticBezier::new(p(0, 0), p(2, 0), p(8, 0));
     let nonlinear_overlap_line = LinePathSegment::new(p(2, 0), p(6, 0), PredicatePolicy::STRICT)
@@ -281,30 +195,10 @@ fuzz_target!(|data: &[u8]| {
     );
     assert_eq!(diagonal_report.line_breakpoints[0].len(), 4);
     assert_eq!(diagonal_report.bezier_breakpoints[0].len(), 4);
+}
 
-    let cubic = CubicBezier::new(
-        p(signed(data[1]), signed(data[2])),
-        p(signed(data[7]), signed(data[8])),
-        p(signed(data[9]), signed(data[10])),
-        p(signed(data[5]), signed(data[6])),
-    );
-    let c_report = arrange_cubic_beziers(
-        std::slice::from_ref(&cubic),
-        &[vec![t]],
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(c_report.fragments.len(), 2);
-    assert_eq!(c_report.fragments[0].curve.start(), cubic.start());
-    assert_eq!(c_report.fragments[0].curve.end(), &cubic.eval(t));
-    assert_eq!(c_report.fragments[1].curve.start(), &cubic.eval(t));
-    assert_eq!(c_report.fragments[1].curve.end(), cubic.end());
-    assert_eq!(
-        c_report.cell_graph.half_edges.len(),
-        c_report.cell_graph.edges.len() * 2
-    );
-    assert!(c_report.cell_graph.faces.is_empty());
-
+/// Verify reducible cubic secants and an unreduced polynomial cap integral.
+fn cubic_contacts() {
     let reducible_cubic = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
     let cubic_secant_line =
         LinePathSegment::new(pq(0, 1, 9, 4), pq(8, 1, 9, 4), PredicatePolicy::STRICT)
@@ -378,7 +272,10 @@ fuzz_target!(|data: &[u8]| {
         face.class == CurveArrangementCellFaceClass::Bounded
             && face.signed_area_twice == Real::new(Rational::new(192) / Rational::new(5))
     }));
+}
 
+/// Check nested loops, reversed duplicates, tangencies and a triple ray root.
+fn loop_roles() {
     let q_upper = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
     let q_lower = QuadraticBezier::new(p(8, 0), p(4, -8), p(0, 0));
     let q_loop_report = arrange_quadratic_beziers(
@@ -598,7 +495,10 @@ fuzz_target!(|data: &[u8]| {
                 )
             })
     );
+}
 
+/// Check interval separation, extremal ordinates and endpoint tangent orientation.
+fn mixed_envelopes() {
     let mixed_line = LinePathSegment::new(p(0, 0), p(20, 0), PredicatePolicy::STRICT)
         .expect("strict fuzz segment");
     let mixed_quadratic = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -829,7 +729,10 @@ fuzz_target!(|data: &[u8]| {
         mixed_curve_report.cell_graph.half_edges.len(),
         mixed_curve_report.cell_graph.edges.len() * 2
     );
+}
 
+/// Keep algebraic overlap records and distinguish promoted same-source fragments.
+fn mixed_evidence() {
     let mixed_cubic_evidence_report = arrange_line_segments_with_mixed_beziers(
         &[
             LinePathSegment::new(p(2, 0), p(6, 0), PredicatePolicy::STRICT)
@@ -947,7 +850,10 @@ fuzz_target!(|data: &[u8]| {
             .all(|separation| separation.class
                 == MixedCurveFragmentSeparationClass::SameSourceSibling)
     );
+}
 
+/// Check partial sweeps, a full circle secant and unsupported curve contacts.
+fn arc_contacts() {
     let overlapping_arc_error = arrange_line_segments_with_mixed_curves(
         &[
             LinePathSegment::new(p(0, 0), p(8, 0), PredicatePolicy::STRICT)
@@ -1053,7 +959,10 @@ fuzz_target!(|data: &[u8]| {
             right: MixedCurveFragmentRef::Quadratic(0),
         }
     );
+}
 
+/// Check certified inverses and represented boundaries for nonlinear cubic overlaps.
+fn cubic_overlaps() {
     let cubic_overlap_curve = CubicBezier::new(p(0, 0), pq(8, 3, 0, 1), pq(16, 3, 0, 1), p(8, 0));
     let cubic_overlap_line = LinePathSegment::new(p(2, 0), p(6, 0), PredicatePolicy::STRICT)
         .expect("strict fuzz segment");
@@ -1232,6 +1141,10 @@ fuzz_target!(|data: &[u8]| {
             .algebraic_overlap_source_spans
             .len()
     );
+}
+
+/// Replay support roots, parameter domains, promotions, span orders and envelopes.
+fn cubic_roots() {
     let algebraic_cubic = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
     let algebraic_line =
         LinePathSegment::new(pq(0, 1, 1, 8), pq(1, 1, 1, 8), PredicatePolicy::STRICT)
@@ -1436,38 +1349,10 @@ fuzz_target!(|data: &[u8]| {
                     == Some(std::cmp::Ordering::Less)
             })
     );
+}
 
-    let weight = r(i64::from(data[11] % 16));
-    let conic = RationalQuadraticBezier::new(
-        p(signed(data[12]), signed(data[13])),
-        p(signed(data[14]), signed(data[15])),
-        p(signed(data[16]), signed(data[17])),
-        weight,
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    let conic_horizontal = LinePathSegment::new(
-        p(signed(data[12]), signed(data[13])),
-        p(signed(data[16]), signed(data[13])),
-        PredicatePolicy::STRICT,
-    )
-    .expect("strict fuzz segment");
-    let conic_intersection_report = intersect_axis_aligned_line_rational_quadratic_bezier(
-        &conic_horizontal,
-        &conic,
-        PredicatePolicy::STRICT,
-    );
-    for event in &conic_intersection_report.intersections {
-        assert_eq!(
-            compare_reals(
-                &event.point.y,
-                &conic_horizontal.start().y,
-                PredicatePolicy::STRICT
-            )
-            .value(),
-            Some(Ordering::Equal)
-        );
-    }
+/// Check conic secants, tangencies, overlap inverses and nested curved faces.
+fn conic_contacts() {
     let diagonal_conic =
         RationalQuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0), r(1), PredicatePolicy::STRICT)
             .unwrap();
@@ -1725,25 +1610,6 @@ fuzz_target!(|data: &[u8]| {
             .any(|promotion| promotion.parameter == Real::new(Rational::new(1) / Rational::new(4)))
     );
     assert_eq!(exact_root_report.conic_breakpoints[0].len(), 4);
-
-    let constant_conic = conic.start() == conic.end()
-        && (conic.control_weight() == &Real::zero() || conic.control() == conic.start());
-    let r_report =
-        arrange_rational_quadratic_beziers(&[conic], &[vec![t]], PredicatePolicy::STRICT).unwrap();
-    assert_eq!(r_report.fragments.len(), 2);
-    assert_eq!(
-        r_report.cell_graph.edges.len(),
-        if constant_conic { 0 } else { 2 }
-    );
-    assert_eq!(
-        r_report.cell_graph.half_edges.len(),
-        r_report.cell_graph.edges.len() * 2
-    );
-    assert_eq!(
-        r_report.fragments[0].end_control,
-        r_report.fragments[1].start_control
-    );
-
     let lower_conic =
         RationalQuadraticBezier::new(p(8, 0), p(4, -8), p(0, 0), r(2), PredicatePolicy::STRICT)
             .unwrap();
@@ -1789,4 +1655,4 @@ fuzz_target!(|data: &[u8]| {
                 && role.containment_depth == Some(1)
                 && role.representative.is_some())
     );
-});
+}

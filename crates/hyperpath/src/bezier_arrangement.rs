@@ -1,8 +1,11 @@
-//! Exact rational-parameter Bezier/conic split scheduling.
+//! Exact-parameter subdivision and finite line contacts for polynomial and
+//! rational Béziers. These reports have no approximate certainty receipt,
+//! so both public policies require certified decisions. Point classes count
+//! distinct images. Witness lists preserve separate parameter visits.
+//! The subdivision APIs use caller-supplied events and do not discover
+//! missing curve-curve intersections.
 //!
-//! This module is an arrangement cleanup layer, not an intersection finder.
-//! It accepts already-certified rational event parameters and emits retained
-//! exact fragments. Polynomial Beziers become native sub-curves; rational
+//! Polynomial Béziers become native subcurves. Rational
 //! quadratic conics become homogeneous sub-curve records because restricting a
 //! rational Bezier interval does not generally preserve the endpoint-weight
 //! normalization used by [`crate::bezier::RationalQuadraticBezier`].
@@ -48,7 +51,7 @@ pub enum LineQuadraticBezierIntersectionClass {
     Disjoint,
     /// The line is tangent to the curve at one certified point.
     Tangent,
-    /// The line crosses the curve at one certified point inside the segment bounds.
+    /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
     /// The line crosses the curve at two certified points inside the segment bounds.
     TwoPoints,
@@ -81,7 +84,8 @@ pub struct LineQuadraticBezierIntersection {
 pub struct LineQuadraticBezierIntersectionReport {
     /// Certified intersection class.
     pub class: LineQuadraticBezierIntersectionClass,
-    /// Certified witnesses in increasing Bezier-parameter order.
+    /// Witnesses in increasing source parameter order. Two visits to
+    /// the same point have separate entries even for `OnePoint`.
     pub intersections: Vec<LineQuadraticBezierIntersection>,
 }
 
@@ -92,7 +96,7 @@ pub enum LineCubicBezierIntersectionClass {
     Disjoint,
     /// The line is tangent to the curve at one certified point.
     Tangent,
-    /// The line crosses the curve at one certified point inside the segment bounds.
+    /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
     /// The line crosses the curve at two certified points inside the segment bounds.
     TwoPoints,
@@ -272,7 +276,8 @@ pub struct LineCubicBezierSupportOverlap {
 pub struct LineCubicBezierIntersectionReport {
     /// Certified intersection class.
     pub class: LineCubicBezierIntersectionClass,
-    /// Certified witnesses in increasing cubic-parameter order.
+    /// Witnesses in increasing cubic-parameter order, including separate
+    /// visits to a single point.
     pub intersections: Vec<LineCubicBezierIntersection>,
     /// Represented algebraic support roots for true cubic equations.
     pub algebraic_support_roots: Vec<LineCubicBezierAlgebraicSupportRoot>,
@@ -287,7 +292,7 @@ pub enum LineRationalQuadraticBezierIntersectionClass {
     Disjoint,
     /// The line is tangent to the conic at one certified point.
     Tangent,
-    /// The line crosses the conic at one certified point inside the segment bounds.
+    /// One distinct point on the segment, possibly visited twice by the conic.
     OnePoint,
     /// The line crosses the conic at two certified points inside the segment bounds.
     TwoPoints,
@@ -420,7 +425,8 @@ pub struct LineRationalQuadraticBezierIntersection {
 pub struct LineRationalQuadraticBezierIntersectionReport {
     /// Certified intersection class.
     pub class: LineRationalQuadraticBezierIntersectionClass,
-    /// Certified witnesses in increasing conic-parameter order.
+    /// Witnesses in increasing conic-parameter order, including separate
+    /// visits to a single point.
     pub intersections: Vec<LineRationalQuadraticBezierIntersection>,
     /// Retained support-overlap evidence when the conic lies on the line support.
     pub support_overlap: Option<LineRationalQuadraticBezierSupportOverlap>,
@@ -509,7 +515,7 @@ pub struct QuadraticBezierArrangementReport {
     pub curves: Vec<QuadraticBezier>,
     /// Sorted breakpoints per source curve.
     pub breakpoints: Vec<Vec<BezierArrangementBreakpoint>>,
-    /// Positive-length exact fragments.
+    /// Restrictions on positive-width parameter intervals, including constant images.
     pub fragments: Vec<QuadraticBezierArrangementFragment>,
     /// Exact-set facts across emitted fragment control points.
     pub fragment_exact: RealExactSetFacts,
@@ -529,7 +535,7 @@ pub struct CubicBezierArrangementReport {
     pub curves: Vec<CubicBezier>,
     /// Sorted breakpoints per source curve.
     pub breakpoints: Vec<Vec<BezierArrangementBreakpoint>>,
-    /// Positive-length exact fragments.
+    /// Restrictions on positive-width parameter intervals, including constant images.
     pub fragments: Vec<CubicBezierArrangementFragment>,
     /// Exact-set facts across emitted fragment control points.
     pub fragment_exact: RealExactSetFacts,
@@ -558,7 +564,7 @@ pub struct RationalQuadraticBezierArrangementReport {
     pub curves: Vec<RationalQuadraticBezier>,
     /// Sorted breakpoints per source curve.
     pub breakpoints: Vec<Vec<BezierArrangementBreakpoint>>,
-    /// Positive-length exact homogeneous fragments.
+    /// Homogeneous restrictions on positive-width parameter intervals.
     pub fragments: Vec<RationalQuadraticBezierArrangementFragment>,
     /// Exact-set facts across emitted homogeneous controls.
     pub fragment_exact: RealExactSetFacts,
@@ -568,8 +574,8 @@ pub struct RationalQuadraticBezierArrangementReport {
     /// retain fragment identity, half-edges are sorted by exact homogeneous
     /// endpoint tangents, and nonzero faces replay the same rational conic
     /// Green-integral evidence used by mixed line/conic cell scheduling.
-    /// Topology and exact predicates remain retained evidence rather than
-    /// flattening conics into sampled polylines.
+    /// A walk whose area or sign cannot be certified is omitted from
+    /// the face list. Its edges remain available for examination.
     pub cell_graph: CurveArrangementCellGraph,
 }
 
@@ -579,6 +585,7 @@ pub fn arrange_quadratic_beziers(
     events: &[Vec<BezierParameter>],
     policy: PredicatePolicy,
 ) -> Result<QuadraticBezierArrangementReport, BezierArrangementError> {
+    let policy = policy.certified_only();
     validate_inputs(curves.len(), events.len())?;
     let breakpoints = sorted_breakpoints(events, policy)?;
     let fragments = build_quadratic_fragments(curves, &breakpoints, policy)?;
@@ -600,6 +607,7 @@ pub fn arrange_cubic_beziers(
     events: &[Vec<BezierParameter>],
     policy: PredicatePolicy,
 ) -> Result<CubicBezierArrangementReport, BezierArrangementError> {
+    let policy = policy.certified_only();
     validate_inputs(curves.len(), events.len())?;
     let breakpoints = sorted_breakpoints(events, policy)?;
     let fragments = build_cubic_fragments(curves, &breakpoints, policy)?;
@@ -621,6 +629,7 @@ pub fn arrange_rational_quadratic_beziers(
     events: &[Vec<BezierParameter>],
     policy: PredicatePolicy,
 ) -> Result<RationalQuadraticBezierArrangementReport, BezierArrangementError> {
+    let policy = policy.certified_only();
     validate_inputs(curves.len(), events.len())?;
     let breakpoints = sorted_breakpoints(events, policy)?;
     let fragments = build_rational_quadratic_fragments(curves, &breakpoints, policy)?;
@@ -674,6 +683,7 @@ pub fn intersect_line_quadratic_bezier(
     curve: &QuadraticBezier,
     policy: PredicatePolicy,
 ) -> LineQuadraticBezierIntersectionReport {
+    let policy = policy.certified_only();
     if let Some(axis) = segment.facts().axis_aligned {
         return intersect_axis_aligned_line_quadratic_bezier_with_axis(
             segment, curve, axis, policy,
@@ -700,14 +710,16 @@ pub fn intersect_line_quadratic_bezier(
             Some(false) => continue,
             None => return line_quadratic_unknown_report(),
         }
-        if push_unique_intersection(&mut intersections, parameter, point, policy).is_none() {
-            return line_quadratic_unknown_report();
-        }
+        intersections.push(LineQuadraticBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_quadratic_unknown_report();
+    };
     if sort_line_quadratic_intersections(&mut intersections, policy).is_none() {
         return line_quadratic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineQuadraticBezierIntersectionClass::Disjoint,
         1 => match implicit_line_quadratic_roots_are_tangent(segment, curve, policy) {
             Some(true) => LineQuadraticBezierIntersectionClass::Tangent,
@@ -743,12 +755,15 @@ pub fn intersect_axis_aligned_line_quadratic_bezier(
     curve: &QuadraticBezier,
     policy: PredicatePolicy,
 ) -> LineQuadraticBezierIntersectionReport {
+    let policy = policy.certified_only();
     let Some(axis) = segment.facts().axis_aligned else {
         return line_quadratic_unknown_report();
     };
     intersect_axis_aligned_line_quadratic_bezier_with_axis(segment, curve, axis, policy)
 }
 
+/// Substitute the certified fixed coordinate. Clip roots to the closed
+/// parameter and segment domains and keep each visit to a point.
 fn intersect_axis_aligned_line_quadratic_bezier_with_axis(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -779,14 +794,16 @@ fn intersect_axis_aligned_line_quadratic_bezier_with_axis(
             Some(false) => continue,
             None => return line_quadratic_unknown_report(),
         }
-        if push_unique_intersection(&mut intersections, parameter, point, policy).is_none() {
-            return line_quadratic_unknown_report();
-        }
+        intersections.push(LineQuadraticBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_quadratic_unknown_report();
+    };
     if sort_line_quadratic_intersections(&mut intersections, policy).is_none() {
         return line_quadratic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineQuadraticBezierIntersectionClass::Disjoint,
         1 => match roots_are_tangent(curve, axis, segment, policy) {
             Some(true) => LineQuadraticBezierIntersectionClass::Tangent,
@@ -823,6 +840,7 @@ pub fn intersect_line_cubic_bezier(
     curve: &CubicBezier,
     policy: PredicatePolicy,
 ) -> LineCubicBezierIntersectionReport {
+    let policy = policy.certified_only();
     if let Some(axis) = segment.facts().axis_aligned {
         return intersect_axis_aligned_line_cubic_bezier_with_axis(segment, curve, axis, policy);
     }
@@ -848,14 +866,16 @@ pub fn intersect_line_cubic_bezier(
             Some(false) => continue,
             None => return line_cubic_unknown_report(),
         }
-        if push_unique_cubic_intersection(&mut intersections, parameter, point, policy).is_none() {
-            return line_cubic_unknown_report();
-        }
+        intersections.push(LineCubicBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_cubic_unknown_report();
+    };
     if sort_cubic_intersections(&mut intersections, policy).is_none() {
         return line_cubic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineCubicBezierIntersectionClass::Disjoint,
         1 => match implicit_line_cubic_roots_are_tangent_up_to_quadratic(segment, curve, policy) {
             Some(true) => LineCubicBezierIntersectionClass::Tangent,
@@ -881,12 +901,15 @@ pub fn intersect_axis_aligned_line_cubic_bezier(
     curve: &CubicBezier,
     policy: PredicatePolicy,
 ) -> LineCubicBezierIntersectionReport {
+    let policy = policy.certified_only();
     let Some(axis) = segment.facts().axis_aligned else {
         return line_cubic_unknown_report();
     };
     intersect_axis_aligned_line_cubic_bezier_with_axis(segment, curve, axis, policy)
 }
 
+/// Use concrete roots for a degree-lowered support equation. Keep overlap or
+/// represented root evidence when direct subdivision is unavailable.
 fn intersect_axis_aligned_line_cubic_bezier_with_axis(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -920,14 +943,16 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
             Some(false) => continue,
             None => return line_cubic_unknown_report(),
         }
-        if push_unique_cubic_intersection(&mut intersections, parameter, point, policy).is_none() {
-            return line_cubic_unknown_report();
-        }
+        intersections.push(LineCubicBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_cubic_unknown_report();
+    };
     if sort_cubic_intersections(&mut intersections, policy).is_none() {
         return line_cubic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineCubicBezierIntersectionClass::Disjoint,
         1 => match cubic_roots_are_tangent_up_to_quadratic(curve, axis, segment, policy) {
             Some(true) => LineCubicBezierIntersectionClass::Tangent,
@@ -970,6 +995,7 @@ pub fn intersect_line_rational_quadratic_bezier(
     curve: &RationalQuadraticBezier,
     policy: PredicatePolicy,
 ) -> LineRationalQuadraticBezierIntersectionReport {
+    let policy = policy.certified_only();
     if let Some(axis) = segment.facts().axis_aligned {
         return intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(
             segment, curve, axis, policy,
@@ -998,16 +1024,16 @@ pub fn intersect_line_rational_quadratic_bezier(
             Some(false) => continue,
             None => return line_rational_quadratic_unknown_report(),
         }
-        if push_unique_rational_quadratic_intersection(&mut intersections, parameter, point, policy)
-            .is_none()
-        {
-            return line_rational_quadratic_unknown_report();
-        }
+        intersections.push(LineRationalQuadraticBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_rational_quadratic_unknown_report();
+    };
     if sort_rational_quadratic_intersections(&mut intersections, policy).is_none() {
         return line_rational_quadratic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineRationalQuadraticBezierIntersectionClass::Disjoint,
         1 => match implicit_line_rational_quadratic_roots_are_tangent(segment, curve, policy) {
             Some(true) => LineRationalQuadraticBezierIntersectionClass::Tangent,
@@ -1030,12 +1056,15 @@ pub fn intersect_axis_aligned_line_rational_quadratic_bezier(
     curve: &RationalQuadraticBezier,
     policy: PredicatePolicy,
 ) -> LineRationalQuadraticBezierIntersectionReport {
+    let policy = policy.certified_only();
     let Some(axis) = segment.facts().axis_aligned else {
         return line_rational_quadratic_unknown_report();
     };
     intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(segment, curve, axis, policy)
 }
 
+/// Solve the homogeneous coordinate equation and retain only finite projected contacts
+/// inside the segment.
 fn intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -1069,16 +1098,16 @@ fn intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(
             Some(false) => continue,
             None => return line_rational_quadratic_unknown_report(),
         }
-        if push_unique_rational_quadratic_intersection(&mut intersections, parameter, point, policy)
-            .is_none()
-        {
-            return line_rational_quadratic_unknown_report();
-        }
+        intersections.push(LineRationalQuadraticBezierIntersection { parameter, point });
     }
+    let Some(point_count) = distinct_contact_points(&intersections, |event| &event.point, policy)
+    else {
+        return line_rational_quadratic_unknown_report();
+    };
     if sort_rational_quadratic_intersections(&mut intersections, policy).is_none() {
         return line_rational_quadratic_unknown_report();
     }
-    let class = match intersections.len() {
+    let class = match point_count {
         0 => LineRationalQuadraticBezierIntersectionClass::Disjoint,
         1 => match rational_quadratic_roots_are_tangent(curve, axis, segment, policy) {
             Some(true) => LineRationalQuadraticBezierIntersectionClass::Tangent,
@@ -1413,6 +1442,9 @@ fn div_real(numerator: Real, denominator: Real) -> Result<Real, BezierArrangemen
     (numerator / denominator).map_err(|_| BezierArrangementError::HomogeneousDenominatorFailure)
 }
 
+/// Solve the fixed-coordinate Bernstein equation in power form. An empty
+/// list proves no real roots. Both an identity and a failed decision yield
+/// `None`, so the overlap branch must independently certify support.
 fn solve_quadratic_coordinate_roots(
     curve: &QuadraticBezier,
     axis: Axis,
@@ -1431,6 +1463,8 @@ fn solve_quadratic_coordinate_roots(
     }
 }
 
+/// Solve the line determinant in the polynomial parameter. Check finite
+/// segment bounds later, including for a root exactly at an endpoint.
 fn solve_quadratic_implicit_line_roots(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -1920,7 +1954,9 @@ fn implicit_line_support_coefficient(segment: &LinePathSegment, point: &Point2) 
     dx * py - dy * px
 }
 
-fn solve_linear_root(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
+/// Solve b t + c = 0. A nonzero constant has no roots. An identity,
+/// undecided sign or failed division leaves the root list unavailable.
+pub(crate) fn solve_linear_root(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
     match compare_reals(&b, &Real::zero(), policy).value()? {
         Ordering::Equal => match compare_reals(&c, &Real::zero(), policy).value()? {
             Ordering::Equal => None,
@@ -1930,6 +1966,9 @@ fn solve_linear_root(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Re
     }
 }
 
+/// Solve a t² + b t + c = 0 for certified nonzero a. Return a double
+/// root once. Distinct roots follow the minus and plus signs, so their
+/// order depends on a. Failed decisions or arithmetic return `None`.
 pub(crate) fn solve_quadratic_roots(
     a: Real,
     b: Real,
@@ -1950,6 +1989,9 @@ pub(crate) fn solve_quadratic_roots(
     }
 }
 
+/// Prove all three axial support coordinates before clipping a monotone
+/// image. Unknown degree or discriminant alone cannot prove coincidence.
+/// Return no report if support, monotonicity or an inverse cannot be proved.
 fn quadratic_line_overlap_report(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -1957,15 +1999,15 @@ fn quadratic_line_overlap_report(
     fixed: Real,
     policy: PredicatePolicy,
 ) -> Option<LineQuadraticBezierIntersectionReport> {
-    if compare_reals(&support_coordinate(curve.start(), axis), &fixed, policy).value()?
-        != Ordering::Equal
-        || compare_reals(&support_coordinate(curve.end(), axis), &fixed, policy).value()?
+    // The solver can decline either an identity or an undecided
+    // coefficient, discriminant or division. Only three certified
+    // Bernstein zeros prove that the full curve lies on this support.
+    for control in [curve.start(), curve.end(), curve.control()] {
+        if compare_reals(&support_coordinate(control, axis), &fixed, policy).value()?
             != Ordering::Equal
-    {
-        return Some(LineQuadraticBezierIntersectionReport {
-            class: LineQuadraticBezierIntersectionClass::Disjoint,
-            intersections: Vec::new(),
-        });
+        {
+            return None;
+        }
     }
     if !quadratic_line_image_monotone(curve, axis, policy)? {
         return None;
@@ -3549,21 +3591,27 @@ fn max_real(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<Real
     }
 }
 
-fn push_unique_intersection(
-    intersections: &mut Vec<LineQuadraticBezierIntersection>,
-    parameter: Real,
-    point: Point2,
+/// Count point images without discarding visits at distinct parameters.
+/// The direct solvers produce at most two distinct roots. A double root
+/// already has one witness. Genuine cubic roots use the algebraic reports.
+fn distinct_contact_points<T>(
+    events: &[T],
+    point: impl Fn(&T) -> &Point2,
     policy: PredicatePolicy,
-) -> Option<()> {
-    for existing in intersections.iter() {
-        if point2_equal(&existing.point, &point, policy).value()? {
-            return Some(());
-        }
+) -> Option<usize> {
+    match events {
+        [] | [_] => Some(events.len()),
+        [a, b] => Some(if point2_equal(point(a), point(b), policy).value()? {
+            1
+        } else {
+            2
+        }),
+        _ => None,
     }
-    intersections.push(LineQuadraticBezierIntersection { parameter, point });
-    Some(())
 }
 
+/// Check parameter order before sorting the admitted quadratic visits. A tie in point
+/// space does not merge parameters.
 fn sort_line_quadratic_intersections(
     intersections: &mut [LineQuadraticBezierIntersection],
     policy: PredicatePolicy,
@@ -3586,7 +3634,9 @@ fn sort_line_quadratic_intersections(
     Some(())
 }
 
-fn eval_quadratic_at_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
+/// Evaluate the Bernstein polynomial at a retained real parameter.
+/// Callers check the parameter domain and any segment restrictions.
+pub(crate) fn eval_quadratic_at_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let start_weight = one_minus_t.clone() * one_minus_t.clone();
     let control_weight = Real::from(2) * one_minus_t * parameter.clone();
@@ -3601,6 +3651,7 @@ fn eval_quadratic_at_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
     )
 }
 
+/// Use the four Bernstein weights at a retained real root after parameter clipping.
 fn eval_cubic_at_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let omt2 = one_minus_t.clone() * one_minus_t.clone();
@@ -3621,6 +3672,7 @@ fn eval_cubic_at_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     )
 }
 
+/// Project the weighted Bernstein sum only after a nonzero denominator decision.
 fn eval_rational_quadratic_at_real(
     curve: &RationalQuadraticBezier,
     parameter: &Real,
@@ -3647,21 +3699,8 @@ fn eval_rational_quadratic_at_real(
     ))
 }
 
-fn push_unique_rational_quadratic_intersection(
-    intersections: &mut Vec<LineRationalQuadraticBezierIntersection>,
-    parameter: Real,
-    point: Point2,
-    policy: PredicatePolicy,
-) -> Option<()> {
-    for existing in intersections.iter() {
-        if point2_equal(&existing.point, &point, policy).value()? {
-            return Some(());
-        }
-    }
-    intersections.push(LineRationalQuadraticBezierIntersection { parameter, point });
-    Some(())
-}
-
+/// Order conic visits by parameter after checking every pair. A failed comparison
+/// blocks the direct report.
 fn sort_rational_quadratic_intersections(
     intersections: &mut [LineRationalQuadraticBezierIntersection],
     policy: PredicatePolicy,
@@ -3684,21 +3723,8 @@ fn sort_rational_quadratic_intersections(
     Some(())
 }
 
-fn push_unique_cubic_intersection(
-    intersections: &mut Vec<LineCubicBezierIntersection>,
-    parameter: Real,
-    point: Point2,
-    policy: PredicatePolicy,
-) -> Option<()> {
-    for existing in intersections.iter() {
-        if point2_equal(&existing.point, &point, policy).value()? {
-            return Some(());
-        }
-    }
-    intersections.push(LineCubicBezierIntersection { parameter, point });
-    Some(())
-}
-
+/// Order concrete cubic visits only. Represented support roots retain separate order
+/// evidence.
 fn sort_cubic_intersections(
     intersections: &mut [LineCubicBezierIntersection],
     policy: PredicatePolicy,
@@ -3746,6 +3772,7 @@ fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     }
 }
 
+/// Return an unresolved relation without any accepted split visits.
 fn line_quadratic_unknown_report() -> LineQuadraticBezierIntersectionReport {
     LineQuadraticBezierIntersectionReport {
         class: LineQuadraticBezierIntersectionClass::Unknown,
@@ -3753,6 +3780,8 @@ fn line_quadratic_unknown_report() -> LineQuadraticBezierIntersectionReport {
     }
 }
 
+/// Report an unresolved direct cubic comparison with no retained root or overlap
+/// evidence.
 fn line_cubic_unknown_report() -> LineCubicBezierIntersectionReport {
     LineCubicBezierIntersectionReport {
         class: LineCubicBezierIntersectionClass::Unknown,
@@ -3762,6 +3791,7 @@ fn line_cubic_unknown_report() -> LineCubicBezierIntersectionReport {
     }
 }
 
+/// Decline a direct conic decision without supplying overlap or point witnesses.
 fn line_rational_quadratic_unknown_report() -> LineRationalQuadraticBezierIntersectionReport {
     LineRationalQuadraticBezierIntersectionReport {
         class: LineRationalQuadraticBezierIntersectionClass::Unknown,

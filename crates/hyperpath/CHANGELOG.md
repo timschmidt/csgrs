@@ -2,6 +2,17 @@
 
 ## [0.3.0] - Unreleased
 
+Quadratic and conic edges now contribute the full oriented Green integral
+to doubled face area. Closed cubic loops survive without a split, and a
+stationary cubic can use its third difference for outgoing order. The
+nesting check excludes smaller loops that cover the parent's test point.
+Horizontal ray tests retain unresolved incidence and count the seam of a
+full circle once.
+
+Direct line contacts keep separate Bézier parameter visits to one point.
+Both policies require certified arrangement decisions. An unresolved
+line/quadratic event suppresses the mixed graph while retaining split records.
+
 Zero-extension detours check the retained segment for contact with closed
 keepouts. An undecided rectangle order now reports `ObstacleDecisionUnknown`.
 Orthogonal pads and keepouts can certify distinct symbolic endpoints even

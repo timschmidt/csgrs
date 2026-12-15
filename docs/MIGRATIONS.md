@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath Bézier arrangements and loop roles (2026-12-14)
+
+Recompute cached cell graphs and all areas derived from quadratic or conic
+fragments. `CurveArrangementCellFace::signed_area_twice` sums the oriented
+integral of `x dy − y dx` over the walk. For the quadratic with controls
+(0, 0), (4, 8), (8, 0) and its chord, the bounded face now reports 128/3.
+Divide the final walk value by two for signed area. A translated edge also
+contributes an endpoint term, so rescaling old reports cannot repair them.
+An unsplit closed cubic can now contribute an edge whose two vertex indices
+are equal. Use the half-edge and twin indices to distinguish its directions.
+
+For simple, fully split walks with disjoint or nested interiors,
+`CurveArrangementLoopRoleReport::containers` records enclosing walks.
+A smaller child can cover the parent's interior witness. It no longer
+counts toward the parent's depth. Handle `Uncertain` if a required
+comparison or ray decision fails. An unresolved role can have a partial
+container list.
+
+Direct line contacts with polynomial quadratics, degree-lowered cubics
+and rational quadratics count distinct points in the intersection class.
+Iterate the entire witness list even for `OnePoint`. Separate parameters
+can visit the same point. Both policies require certified comparisons.
+If a line/quadratic relation remains `Unknown`, its pair and mixed
+arrangements withhold the cell graph. Check events before interpreting an
+empty graph. For cubics and conics, also check the algebraic promotion
+records before using fragment boundaries.
+
 ## Hyperpath detour checks and length reports (2026-12-14)
 
 `obstacle_aware_detour_meander` and `keepout_aware_detour_meander` now

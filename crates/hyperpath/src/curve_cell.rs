@@ -1,14 +1,12 @@
-//! Retained exact cell scheduling for mixed curve arrangements.
-//!
-//! This module is a topology report layer, not a polygonizer. It stores exact
-//! curve fragments as vertices, edges, angular half-edge order, and face walks
-//! only after exact predicate replay. Constructed objects and certified
-//! predicates are retained, while
-//! unproved topology is reported as an error instead of being sampled.
+//! Assemble half-edge walks from exact source fragments and replay their
+//! signed areas and nesting. Callers supply the splits at all required
+//! intersections. A graph does not certify that these splits were complete.
+//! The conic and mixed builders can omit walks whose area is unavailable.
+//! Separate loop-role blockers record undecided containment of retained faces.
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
+use hyperlimit::{Point2, PredicatePolicy, Sign, compare_reals, orient2, point2_equal};
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
@@ -24,7 +22,8 @@ use crate::arrangement::direction_upper_half;
 use crate::arrangement::{ExplicitArcArrangementFragment, LineArrangementFragment};
 use crate::bezier_arrangement::{
     CubicBezierArrangementFragment, HomogeneousPoint2, QuadraticBezierArrangementFragment,
-    RationalQuadraticBezierArrangementFragment,
+    RationalQuadraticBezierArrangementFragment, eval_quadratic_at_real, solve_linear_root,
+    solve_quadratic_roots,
 };
 use crate::mixed_bezier_arrangement::{
     MixedLineArrangementFragment, QuadraticBezierRealBreakpoint, QuadraticBezierRealFragment,
@@ -42,9 +41,15 @@ pub enum CurveArrangementCellError {
     /// The same geometric endpoint could not be de-duplicated exactly.
     UndecidablePointEquality,
     /// Exact tangent ordering around a retained cell vertex was undecidable.
-    UndecidableCellOrder { vertex: usize },
+    UndecidableCellOrder {
+        /// Vertex whose local order or closed walk could not be certified.
+        vertex: usize,
+    },
     /// Exact Green-integral face-area replay was unavailable for a retained edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellArea {
+        /// Starting edge of the walk whose integral could not be completed.
+        edge: usize,
+    },
 }
 
 /// Exact vertex in a retained mixed curve cell graph.
@@ -85,7 +90,9 @@ pub enum CurveArrangementCellEdgeKind {
 /// [`crate::mixed_cubic_arrangement::LineCubicBezierArrangementReport::cubic_fragments`].
 /// A rational-quadratic edge indexes
 /// [`crate::mixed_conic_arrangement::LineRationalQuadraticBezierArrangementReport::conic_fragments`].
-/// For curved edges, `start` and `end` follow the retained curve direction.
+/// For curved edges, `start` and `end` follow the first retained fragment.
+/// A full circle or a closed cubic with noncollinear controls has the same
+/// vertex at both ends and still contributes two directed half-edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CurveArrangementCellEdge {
     /// Source curve family.
@@ -133,10 +140,11 @@ pub enum CurveArrangementCellFaceClass {
 
 /// Exact containment role for a retained native curve face.
 ///
-/// The role report is deliberately narrower than a general curve boolean
-/// materializer. It is emitted only for nonzero-area native faces whose
-/// representative point can be certified by exact horizontal-ray predicates
-/// against every other native face. Isolated nonzero native faces are a
+/// For simple bounded walks with disjoint or nested interiors, a strict
+/// container must have greater area and contain the interior witness.
+/// The area comparison excludes children that also contain that witness.
+/// Callers must supply all required intersections before using these roles.
+/// An isolated nonzero native face is a
 /// special depth-zero case: their retained Green-area face already proves a
 /// material loop and no containment ray is needed. Boundary hits, tangent ray
 /// contacts, and genuinely cubic ray equations whose represented roots cannot
@@ -169,7 +177,8 @@ pub enum CurveArrangementLoopRoleBlocker {
     Area,
     /// No representative point was certified strictly inside the face.
     Representative,
-    /// A horizontal ray hit a boundary point of the tested loop.
+    /// The witness lies on a potential container or in an equal-area
+    /// walk whose boundary cannot be distinguished by strict nesting.
     BoundaryContact,
     /// A horizontal ray was tangent to the tested loop.
     TangentContact,
@@ -190,9 +199,11 @@ pub struct CurveArrangementLoopRoleReport {
     pub class: CurveArrangementLoopRoleClass,
     /// Exact representative point when one was certified.
     pub representative: Option<Point2>,
-    /// Number of other bounded faces that contain `representative`.
+    /// Number of strictly enclosing bounded walks when the role is decided.
     pub containment_depth: Option<usize>,
-    /// Face indices whose boundaries contain `representative`.
+    /// Enclosing face indices. On uncertainty, only the containers proved
+    /// before the first blocker are present. A smaller child can contain
+    /// the representative without containing this face.
     pub containers: Vec<usize>,
     /// Explicit blocker when `class == Uncertain`.
     pub blocker: Option<CurveArrangementLoopRoleBlocker>,
@@ -206,7 +217,7 @@ pub struct CurveArrangementLoopRoleReport {
 /// translation term plus the signed retained circular sweep `r^2 theta`,
 /// represented as `radius * certified_sweep_length()`. Polynomial quadratic
 /// Beziers contribute the exact Bernstein Green integral
-/// `(cross(P0,P1) + cross(P0,P2) + cross(P1,P2)) / 3`; cubic Beziers are
+/// `(2 cross(P0,P1) + cross(P0,P2) + 2 cross(P1,P2)) / 3`. Cubic Beziers are
 /// integrated exactly after Bernstein-to-power-basis conversion. These are
 /// exact curved-arrangement area formulas, kept inside Yap's retained-object
 /// model.
@@ -248,7 +259,9 @@ pub struct CurveArrangementCellGraph {
     pub edges: Vec<CurveArrangementCellEdge>,
     /// Directed half-edges, two per retained edge.
     pub half_edges: Vec<CurveArrangementHalfEdge>,
-    /// Nonzero-area face walks.
+    /// Walks with certified nonzero area. Conic and mixed-family graphs
+    /// can omit walks with unresolved area or sign, so an empty list
+    /// alone cannot establish that no closed walks exist.
     pub faces: Vec<CurveArrangementCellFace>,
     /// Exact native loop containment/material role reports for retained faces.
     pub loop_roles: Vec<CurveArrangementLoopRoleReport>,
@@ -268,6 +281,7 @@ impl CurveArrangementCellGraph {
     }
 }
 
+/// Schedule already split lines and arcs and require every nontrivial walk's integral.
 pub(crate) fn build_line_arc_cell_graph(
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -276,6 +290,8 @@ pub(crate) fn build_line_arc_cell_graph(
     build_curve_cell_graph(line_fragments, arc_fragments, &[], policy)
 }
 
+/// Carry line projections into the common graph alongside real-parameter quadratic
+/// restrictions.
 pub(crate) fn build_line_quadratic_cell_graph(
     line_fragments: &[MixedLineArrangementFragment],
     bezier_fragments: &[QuadraticBezierRealFragment],
@@ -303,6 +319,8 @@ pub(crate) fn build_line_quadratic_cell_graph(
     build_curve_cell_graph(&converted_lines, &[], bezier_fragments, policy)
 }
 
+/// Lift rational parameter endpoints to exact reals without changing the restricted
+/// controls or source indices.
 pub(crate) fn build_quadratic_cell_graph(
     bezier_fragments: &[QuadraticBezierArrangementFragment],
     policy: PredicatePolicy,
@@ -327,6 +345,8 @@ pub(crate) fn build_quadratic_cell_graph(
     build_curve_cell_graph(&[], &[], &converted_beziers, policy)
 }
 
+/// Convert line witnesses for joint ordering with cubic fragments and require signed-
+/// area decisions.
 pub(crate) fn build_line_cubic_cell_graph(
     line_fragments: &[MixedCubicLineArrangementFragment],
     cubic_fragments: &[CubicBezierRealFragment],
@@ -354,6 +374,9 @@ pub(crate) fn build_line_cubic_cell_graph(
     build_curve_cell_graph_with_cubics(&converted_lines, &[], &[], cubic_fragments, policy)
 }
 
+/// Preserve line, arc and polynomial fragments and homogeneous conic controls in one
+/// graph. Omit walks with unavailable areas, even when the particular walk contains no
+/// conic.
 pub(crate) fn build_line_mixed_bezier_cell_graph(
     line_fragments: &[MixedLineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -403,6 +426,8 @@ pub(crate) fn build_line_mixed_bezier_cell_graph(
     )
 }
 
+/// Lift rational breakpoints and retain each restricted cubic for exact endpoint
+/// ordering and integration.
 pub(crate) fn build_cubic_cell_graph(
     cubic_fragments: &[CubicBezierArrangementFragment],
     policy: PredicatePolicy,
@@ -427,6 +452,8 @@ pub(crate) fn build_cubic_cell_graph(
     build_curve_cell_graph_with_cubics(&[], &[], &[], &converted_cubics, policy)
 }
 
+/// Adapt projected line visits and restricted conics using their already certified
+/// affine endpoints.
 pub(crate) fn build_line_rational_quadratic_cell_graph(
     line_fragments: &[MixedConicLineArrangementFragment],
     conic_fragments: &[RationalQuadraticBezierRealFragment],
@@ -473,6 +500,8 @@ pub(crate) fn build_line_rational_quadratic_cell_graph(
     )
 }
 
+/// Project both endpoints of each homogeneous restriction before vertex matching.
+/// Refuse a failed projection but allow unavailable face areas.
 pub(crate) fn build_rational_quadratic_cell_graph(
     conic_fragments: &[RationalQuadraticBezierArrangementFragment],
     policy: PredicatePolicy,
@@ -492,6 +521,8 @@ pub(crate) fn build_rational_quadratic_cell_graph(
     )
 }
 
+/// Send retained circular fragments, including complete turns, to the required-area
+/// path.
 pub(crate) fn build_explicit_arc_cell_graph(
     arc_fragments: &[ExplicitArcArrangementFragment],
     policy: PredicatePolicy,
@@ -499,6 +530,7 @@ pub(crate) fn build_explicit_arc_cell_graph(
     build_curve_cell_graph(&[], arc_fragments, &[], policy)
 }
 
+/// Assemble lines, arcs and quadratic fragments with no cubic or conic sources.
 fn build_curve_cell_graph(
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -508,6 +540,7 @@ fn build_curve_cell_graph(
     build_curve_cell_graph_with_cubics(line_fragments, arc_fragments, bezier_fragments, &[], policy)
 }
 
+/// Require a signed-area decision for walks over lines, arcs and polynomial fragments.
 fn build_curve_cell_graph_with_cubics(
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -526,22 +559,37 @@ fn build_curve_cell_graph_with_cubics(
     )
 }
 
+/// How to handle a walk when a signed area or its sign is unavailable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FaceAreaMode {
+    /// Propagate unavailable integrals or signs as graph construction errors.
     RequireAvailable,
+    /// Keep connectivity but omit walks with unresolved area or sign.
     SkipUnavailable,
 }
 
+/// Retain affine endpoints for incidence and the restricted homogeneous polynomial for
+/// ray, tangent and area queries.
 #[derive(Clone, Debug, PartialEq)]
 struct RationalQuadraticCellFragment {
+    /// Original conic index used to distinguish sibling fragments.
     source_curve: usize,
+    /// Affine start for vertex matching.
     start_point: Point2,
+    /// Affine end for vertex matching.
     end_point: Point2,
+    /// Initial weighted coordinates and denominator after restriction.
     start_control: HomogeneousPoint2,
+    /// Middle homogeneous coefficient, which can have zero weight.
     control: HomogeneousPoint2,
+    /// Final weighted coordinates and denominator after restriction.
     end_control: HomogeneousPoint2,
 }
 
+/// Match endpoints, group duplicate native edges, order outgoing twins, then trace and
+/// classify walks. Preserve fragment indices even for a shared edge. Vertex and
+/// duplicate searches can take quadratic work. The predicate policy supplies no
+/// aggregate storage limit.
 fn build_curve_cell_graph_full(
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -640,7 +688,24 @@ fn build_curve_cell_graph_full(
         let start = curve_vertex_index(&mut vertices, fragment.curve.start(), policy)?;
         let end = curve_vertex_index(&mut vertices, fragment.curve.end(), policy)?;
         if start == end {
-            continue;
+            // A closed cubic based at P has doubled area
+            // 3 cross(C0 - P, C1 - P) / 10. Only collinear controls
+            // retrace a line. Otherwise both directions of this loop
+            // belong in the same vertex's outgoing list.
+            match orient2(
+                fragment.curve.start(),
+                fragment.curve.control0(),
+                fragment.curve.control1(),
+                policy,
+            )
+            .value()
+            {
+                Some(Sign::Zero) => continue,
+                Some(Sign::Positive | Sign::Negative) => {}
+                None => {
+                    return Err(CurveArrangementCellError::UndecidableCellOrder { vertex: start });
+                }
+            }
         }
         if let Some(edge) = find_duplicate_curve_edge(
             &mut edges,
@@ -759,6 +824,8 @@ fn build_curve_cell_graph_full(
     })
 }
 
+/// Reuse the first equal endpoint or append a new vertex. Refuse an unresolved
+/// comparison before choosing connectivity.
 fn curve_vertex_index(
     vertices: &mut Vec<CurveArrangementCellVertex>,
     point: &Point2,
@@ -805,14 +872,18 @@ fn find_duplicate_curve_edge(
     })
 }
 
+/// Accept scalar equality for duplicate recognition only on a decided tie.
 fn real_equal(left: &Real, right: &Real, policy: PredicatePolicy) -> bool {
     compare_reals(left, right, policy).value() == Some(Ordering::Equal)
 }
 
+/// Require decided coordinate equality before combining two native edges.
 fn point_equal(left: &Point2, right: &Point2, policy: PredicatePolicy) -> bool {
     point2_equal(left, right, policy).value() == Some(true)
 }
 
+/// Compare all three stored components. Proportional triples alone do not qualify for
+/// this duplicate test.
 fn homogeneous_point_equal(
     left: &HomogeneousPoint2,
     right: &HomogeneousPoint2,
@@ -823,6 +894,8 @@ fn homogeneous_point_equal(
         && real_equal(&left.w, &right.w, policy)
 }
 
+/// Match separate sources by circle, endpoint order and sweep direction, including
+/// reversal.
 fn explicit_arc_fragments_same_image(
     left: &ExplicitArcArrangementFragment,
     right: &ExplicitArcArrangementFragment,
@@ -845,6 +918,8 @@ fn explicit_arc_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
+/// Merge equal or reversed controls across distinct sources. Keep separate visits of
+/// one source distinct.
 fn quadratic_fragments_same_image(
     left: &QuadraticBezierRealFragment,
     right: &QuadraticBezierRealFragment,
@@ -862,6 +937,8 @@ fn quadratic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
+/// Compare all four controls across different sources, swapping the interior pair for
+/// reverse traversal.
 fn cubic_fragments_same_image(
     left: &CubicBezierRealFragment,
     right: &CubicBezierRealFragment,
@@ -881,6 +958,8 @@ fn cubic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
+/// Compare restricted homogeneous triples across different sources in either traversal
+/// direction.
 fn conic_fragments_same_image(
     left: &RationalQuadraticCellFragment,
     right: &RationalQuadraticCellFragment,
@@ -900,6 +979,8 @@ fn conic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
+/// Preflight every pair of departures before stable angle sorting. A missing direction
+/// or comparison reports the incident vertex.
 #[allow(clippy::too_many_arguments)]
 fn sort_curve_outgoing_half_edges(
     vertex: usize,
@@ -950,6 +1031,8 @@ fn sort_curve_outgoing_half_edges(
     Ok(())
 }
 
+/// Compare half-planes and then the determinant of outgoing directions. Coincident
+/// directions tie without a curvature test.
 #[allow(clippy::too_many_arguments)]
 fn compare_curve_half_edge_angle(
     left: usize,
@@ -1008,9 +1091,10 @@ fn compare_curve_half_edge_angle(
 /// A Bezier or conic fragment that starts at a turning point of its source
 /// curve has a vanishing first derivative there. Its outgoing direction is
 /// then the first nonvanishing Bernstein difference: with `P1 = P0` the
-/// curve leaves along `P2 - P0` (homogeneously for a conic, whose weights
-/// are positive). Returns `None` when the direction is still zero or the
-/// predicates are undecided.
+/// curve leaves along `P2 - P0` (using homogeneous differences for a
+/// conic). A cubic with three coincident initial controls leaves along
+/// `P3 - P0`. Apply the same rule in reverse at the opposite endpoint.
+/// Decline an undecided comparison or a fully stationary fragment.
 #[allow(clippy::too_many_arguments)]
 fn curve_half_edge_direction(
     half_edge: usize,
@@ -1054,14 +1138,21 @@ fn curve_half_edge_direction(
         }
         CurveArrangementCellEdgeKind::CubicBezier => {
             let curve = &cubic_fragments[edge.fragments[0]].curve;
-            let (from, next) = if forward {
-                (curve.start(), curve.control1())
+            let (from, next, last) = if forward {
+                (curve.start(), curve.control1(), curve.end())
             } else {
-                (curve.end(), curve.control0())
+                (curve.end(), curve.control0(), curve.start())
             };
-            Point2::new(
+            let second = Point2::new(
                 next.x.clone() - from.x.clone(),
                 next.y.clone() - from.y.clone(),
+            );
+            if !vector_is_zero(&second, policy)? {
+                return Some(second);
+            }
+            Point2::new(
+                last.x.clone() - from.x.clone(),
+                last.y.clone() - from.y.clone(),
             )
         }
         CurveArrangementCellEdgeKind::RationalQuadraticBezier => {
@@ -1080,6 +1171,8 @@ fn curve_half_edge_direction(
     }
 }
 
+/// Take the first fragment's endpoint derivative, reversing the terminal direction for
+/// the twin. A stationary endpoint can give zero.
 #[allow(clippy::too_many_arguments)]
 fn curve_half_edge_tangent(
     half_edge: usize,
@@ -1147,6 +1240,7 @@ fn curve_half_edge_tangent(
     }
 }
 
+/// Test both vector components, short-circuiting on a nonzero x component.
 fn vector_is_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
     Some(
         compare_reals(&vector.x, &Real::zero(), policy).value()? == Ordering::Equal
@@ -1154,6 +1248,8 @@ fn vector_is_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
     )
 }
 
+/// At the destination take the cyclic predecessor of the arriving edge's twin. A
+/// missing twin leaves the successor unset.
 fn assign_curve_half_edge_successors(
     vertices: &[CurveArrangementCellVertex],
     half_edges: &mut [CurveArrangementHalfEdge],
@@ -1174,6 +1270,8 @@ fn assign_curve_half_edge_successors(
     }
 }
 
+/// Walk unvisited successors. Ignore open chains, cancel bridge pairs for integration
+/// and classify closed walks by the sign of doubled area.
 #[allow(clippy::too_many_arguments)]
 fn curve_cell_faces(
     vertices: &[CurveArrangementCellVertex],
@@ -1259,6 +1357,8 @@ fn curve_cell_faces(
     Ok(faces)
 }
 
+/// Classify simple nested or disjoint walks by the parity of strictly enclosing loops.
+/// A lone bounded face has depth zero even if no representative is available.
 #[allow(clippy::too_many_arguments)]
 fn curve_loop_role_reports(
     vertices: &[CurveArrangementCellVertex],
@@ -1360,12 +1460,34 @@ fn curve_loop_role_reports(
                 conic_fragments,
                 policy,
             ) {
-                NativePointFaceClassification::Inside => containers.push(other_index),
-                NativePointFaceClassification::Outside => {}
-                NativePointFaceClassification::Boundary => {
-                    blocker = Some(CurveArrangementLoopRoleBlocker::BoundaryContact);
-                    break;
+                contact @ (NativePointFaceClassification::Inside
+                | NativePointFaceClassification::Boundary) => {
+                    // The witness is inside this walk, but it can also fall
+                    // inside a nested child or on that child's boundary.
+                    match compare_reals(
+                        &other_face.signed_area_twice,
+                        &face.signed_area_twice,
+                        policy,
+                    )
+                    .value()
+                    {
+                        Some(Ordering::Less) => continue,
+                        Some(Ordering::Greater)
+                            if contact == NativePointFaceClassification::Inside =>
+                        {
+                            containers.push(other_index)
+                        }
+                        Some(Ordering::Equal | Ordering::Greater) => {
+                            blocker = Some(CurveArrangementLoopRoleBlocker::BoundaryContact);
+                            break;
+                        }
+                        None => {
+                            blocker = Some(CurveArrangementLoopRoleBlocker::UndecidablePredicate);
+                            break;
+                        }
+                    }
                 }
+                NativePointFaceClassification::Outside => {}
                 NativePointFaceClassification::Unknown(reason) => {
                     blocker = Some(reason);
                     break;
@@ -1402,6 +1524,8 @@ fn curve_loop_role_reports(
     reports
 }
 
+/// Record a failed representative search without inventing a point or containment
+/// depth.
 fn uncertain_loop_role(
     face: usize,
     blocker: CurveArrangementLoopRoleBlocker,
@@ -1416,6 +1540,9 @@ fn uncertain_loop_role(
     }
 }
 
+/// Try points halfway from the vertex average to edge witnesses, then the average
+/// itself. Require a certified interior classification and decline failed
+/// constructions.
 #[allow(clippy::too_many_arguments)]
 fn native_face_representative(
     face: &CurveArrangementCellFace,
@@ -1492,6 +1619,8 @@ fn native_face_representative(
     None
 }
 
+/// Average unique origin vertices exactly. Repeated visits carry no extra weight. An
+/// empty walk has no candidate.
 fn average_cycle_vertices(
     cycle: &[usize],
     vertices: &[CurveArrangementCellVertex],
@@ -1520,6 +1649,7 @@ fn average_cycle_vertices(
     ))
 }
 
+/// Average each coordinate independently for a line or interior probe.
 fn midpoint_between(left: &Point2, right: &Point2) -> Option<Point2> {
     Some(Point2::new(
         div_real(left.x.clone() + right.x.clone(), Real::from(2))?,
@@ -1620,6 +1750,8 @@ fn arc_midpoint_candidate(
     None
 }
 
+/// Choose an exact edge witness using a line midpoint, a circular sweep witness or the
+/// local Bézier parameter one half. A failed projection gives no candidate.
 #[allow(clippy::too_many_arguments)]
 fn half_edge_midpoint(
     half_edge: usize,
@@ -1659,14 +1791,24 @@ fn half_edge_midpoint(
     Some(midpoint)
 }
 
+/// Horizontal-ray result for a face after removal of canceling bridge traversals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NativePointFaceClassification {
+    /// An odd number of rightward crossings.
     Inside,
+    /// An even number of rightward crossings.
     Outside,
+    /// The query lies on an edge of the reduced walk.
     Boundary,
-    Unknown(CurveArrangementLoopRoleBlocker),
+    /// At least one edge prevented a parity decision.
+    Unknown(
+        /// The first unresolved incidence or crossing.
+        CurveArrangementLoopRoleBlocker,
+    ),
 }
 
+/// Add crossings after removing bridges. Boundary or unresolved incidence ends the
+/// query before the parity test.
 #[allow(clippy::too_many_arguments)]
 fn classify_point_against_native_face(
     point: &Point2,
@@ -1711,13 +1853,24 @@ fn classify_point_against_native_face(
     }
 }
 
+/// Contribution of one oriented edge to a rightward ray query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RayCrossingResult {
-    Crossings(usize),
+    /// The edge supplies a finite parity contribution.
+    Crossings(
+        /// Number of admitted crossings strictly to the right.
+        usize,
+    ),
+    /// The query lies on the edge.
     Boundary,
-    Unknown(CurveArrangementLoopRoleBlocker),
+    /// The edge cannot supply certified parity.
+    Unknown(
+        /// The predicate or representation blocking this edge.
+        CurveArrangementLoopRoleBlocker,
+    ),
 }
 
+/// Dispatch by native edge family and orient parameter ownership by the selected twin.
 #[allow(clippy::too_many_arguments)]
 fn horizontal_ray_crossings(
     point: &Point2,
@@ -1760,6 +1913,8 @@ fn horizontal_ray_crossings(
     }
 }
 
+/// Remove opposite traversals of a bridge from the integration or ray query. The stored
+/// face still includes both.
 fn cycle_without_canceling_twins(
     cycle: &[usize],
     half_edges: &[CurveArrangementHalfEdge],
@@ -1775,6 +1930,8 @@ fn cycle_without_canceling_twins(
         .collect()
 }
 
+/// Sum oriented Green integrals in walk order. A single unavailable contribution
+/// prevents a complete area.
 #[allow(clippy::too_many_arguments)]
 fn signed_curve_face_area_twice(
     cycle: &[usize],
@@ -1806,14 +1963,22 @@ fn signed_curve_face_area_twice(
     Some(area)
 }
 
+/// Check boundary membership before counting a line crossing. A nonhorizontal segment
+/// owns the upper endpoint ordinate and excludes the lower.
 fn line_ray_crossing(
     point: &Point2,
     start: &Point2,
     end: &Point2,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
-    if point_on_segment(point, start, end, policy) == Some(true) {
-        return RayCrossingResult::Boundary;
+    match point_on_segment(point, start, end, policy) {
+        Some(true) => return RayCrossingResult::Boundary,
+        Some(false) => {}
+        None => {
+            return RayCrossingResult::Unknown(
+                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
+            );
+        }
     }
     let start_above = match compare_reals(&start.y, &point.y, policy).value() {
         Some(order) => matches!(order, Ordering::Greater | Ordering::Equal),
@@ -1842,6 +2007,8 @@ fn line_ray_crossing(
     ray_x_crossing(point, &x, policy)
 }
 
+/// Require a zero determinant and both closed coordinate bounds. Propagate unresolved
+/// incidence.
 fn point_on_segment(
     point: &Point2,
     start: &Point2,
@@ -1958,12 +2125,19 @@ fn explicit_arc_ray_crossing(
     }
 }
 
+/// Exclude the terminal visit of a proper arc. A full circle enumerates each candidate
+/// once, including its seam.
 fn arc_endpoint_owned_by_half_open_traversal(
     arc: &ExplicitCircularArc,
     candidate: &Point2,
     forward: bool,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    if arc.facts().sweep_class == ExplicitArcSweepClass::FullCircle {
+        // A circle candidate is enumerated once. The start owns the
+        // seam even though the terminal visit has the same coordinates.
+        return Some(true);
+    }
     let is_start = point2_equal(candidate, arc.start(), policy).value()?;
     let is_end = point2_equal(candidate, arc.end(), policy).value()?;
     if forward && is_end {
@@ -1975,6 +2149,8 @@ fn arc_endpoint_owned_by_half_open_traversal(
     Some(true)
 }
 
+/// Solve the quadratic ordinate equation and replay each finite root against the
+/// directed fragment. An identity has no finite root list.
 fn quadratic_ray_crossing(
     point: &Point2,
     fragment: &QuadraticBezierRealFragment,
@@ -2276,6 +2452,8 @@ fn cubic_triple_root(
     (-b.clone() / (Real::from(3) * a.clone())).ok()
 }
 
+/// Match a proved triple root by its exact witness or inclusion in the closed isolating
+/// interval.
 fn algebraic_root_interval_contains_real(
     root: &AlgebraicRootRepresentation,
     value: &Real,
@@ -2289,6 +2467,8 @@ fn algebraic_root_interval_contains_real(
     Some(lower != Ordering::Greater && upper != Ordering::Less)
 }
 
+/// Admit the initial endpoint and exclude the terminal visit for an exact witness. An
+/// isolator touching either endpoint needs more evidence.
 fn algebraic_parameter_in_half_open_unit(
     root: &AlgebraicRootRepresentation,
     forward: bool,
@@ -2322,6 +2502,8 @@ fn algebraic_parameter_in_half_open_unit(
     }
 }
 
+/// Use an exact transformed witness or strict separation of its interval. An
+/// overlapping enclosure alone cannot prove equality.
 fn compare_algebraic_image_to_real(
     image: &AlgebraicRootPolynomialImageReport,
     value: &Real,
@@ -2367,6 +2549,7 @@ fn compare_algebraic_root_polynomial_to_real(
     compare_algebraic_image_to_real(&image, value, policy)
 }
 
+/// Apply Horner evaluation to coefficients stored in ascending degree.
 fn eval_power_polynomial(coefficients: &[Real], parameter: &Real) -> Real {
     let mut image = Real::zero();
     for coefficient in coefficients.iter().rev() {
@@ -2375,6 +2558,8 @@ fn eval_power_polynomial(coefficients: &[Real], parameter: &Real) -> Real {
     image
 }
 
+/// Convert one cubic Bernstein coordinate to ascending powers for the root-image
+/// solver.
 fn cubic_coordinate_image_coefficients(p0: Real, p1: Real, p2: Real, p3: Real) -> Vec<Real> {
     let a = -p0.clone() + Real::from(3) * p1.clone() - Real::from(3) * p2.clone() + p3;
     let b = Real::from(3) * p0.clone() - Real::from(6) * p1.clone() + Real::from(3) * p2;
@@ -2382,6 +2567,8 @@ fn cubic_coordinate_image_coefficients(p0: Real, p1: Real, p2: Real, p3: Real) -
     vec![p0, c, b, a]
 }
 
+/// Differentiate the power-basis ordinate for simple-root detection at a represented
+/// parameter.
 fn cubic_y_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> Vec<Real> {
     let coefficients = cubic_coordinate_image_coefficients(
         fragment.curve.start().y.clone(),
@@ -2396,6 +2583,8 @@ fn cubic_y_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> 
     ]
 }
 
+/// Form the linear second derivative used to distinguish a double root from a triple
+/// root.
 fn cubic_y_second_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> Vec<Real> {
     let coefficients = cubic_coordinate_image_coefficients(
         fragment.curve.start().y.clone(),
@@ -2409,6 +2598,7 @@ fn cubic_y_second_derivative_image_coefficients(fragment: &CubicBezierRealFragme
     ]
 }
 
+/// Multiply the leading ordinate coefficient by six to certify a triple crossing.
 fn cubic_y_third_derivative(fragment: &CubicBezierRealFragment) -> Real {
     let coefficients = cubic_coordinate_image_coefficients(
         fragment.curve.start().y.clone(),
@@ -2419,6 +2609,8 @@ fn cubic_y_third_derivative(fragment: &CubicBezierRealFragment) -> Real {
     Real::from(6) * coefficients[3].clone()
 }
 
+/// Solve Y − yW in homogeneous coordinates. Project each admitted root and use
+/// numerator derivatives for multiplicity.
 fn conic_ray_crossing(
     point: &Point2,
     fragment: &RationalQuadraticCellFragment,
@@ -2487,16 +2679,28 @@ where
                 );
             }
         }
-        if !traversal_half_open_parameter(&root, forward, policy) {
-            continue;
+        match traversal_half_open_parameter(&root, forward, policy) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                return RayCrossingResult::Unknown(
+                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
+                );
+            }
         }
         let Some(curve_point) = eval(&root) else {
             return RayCrossingResult::Unknown(
                 CurveArrangementLoopRoleBlocker::UndecidablePredicate,
             );
         };
-        if compare_reals(&curve_point.x, &point.x, policy).value() == Some(Ordering::Equal) {
-            return RayCrossingResult::Boundary;
+        match compare_reals(&curve_point.x, &point.x, policy).value() {
+            Some(Ordering::Equal) => return RayCrossingResult::Boundary,
+            Some(Ordering::Less | Ordering::Greater) => {}
+            None => {
+                return RayCrossingResult::Unknown(
+                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
+                );
+            }
         }
         let Some(derivative) = y_derivative(&root) else {
             return RayCrossingResult::Unknown(
@@ -2539,6 +2743,8 @@ where
     RayCrossingResult::Crossings(crossings)
 }
 
+/// Count an intersection strictly right of the query. Equal x at the given ordinate
+/// establishes boundary incidence.
 fn ray_x_crossing(point: &Point2, x: &Real, policy: PredicatePolicy) -> RayCrossingResult {
     match compare_reals(x, &point.x, policy).value() {
         Some(Ordering::Greater) => RayCrossingResult::Crossings(1),
@@ -2548,14 +2754,19 @@ fn ray_x_crossing(point: &Point2, x: &Real, policy: PredicatePolicy) -> RayCross
     }
 }
 
-fn traversal_half_open_parameter(parameter: &Real, forward: bool, policy: PredicatePolicy) -> bool {
-    if forward {
-        compare_reals(parameter, &Real::one(), policy).value() != Some(Ordering::Equal)
-    } else {
-        compare_reals(parameter, &Real::zero(), policy).value() != Some(Ordering::Equal)
-    }
+/// Given a closed-domain parameter, exclude one on forward traversal and zero on
+/// reverse traversal. Preserve an undecided endpoint test.
+fn traversal_half_open_parameter(
+    parameter: &Real,
+    forward: bool,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    let excluded = if forward { Real::one() } else { Real::zero() };
+    Some(compare_reals(parameter, &excluded, policy).value()? != Ordering::Equal)
 }
 
+/// Integrate the first retained fragment in the traversed direction. Twin indices
+/// determine orientation even for a single-vertex loop.
 #[allow(clippy::too_many_arguments)]
 fn signed_curve_half_edge_area_twice(
     half_edge: usize,
@@ -2613,6 +2824,8 @@ fn signed_curve_half_edge_area_twice(
     }
 }
 
+/// Add the center translation to the signed radius times certified sweep length. A
+/// missing sweep length blocks integration.
 fn explicit_arc_area_twice(
     fragment: &ExplicitArcArrangementFragment,
     forward: bool,
@@ -2630,6 +2843,8 @@ fn explicit_arc_area_twice(
     Some(center_term + signed_sweep)
 }
 
+/// Recover affine endpoints for a rational split while retaining all three original
+/// homogeneous controls.
 fn rational_quadratic_cell_fragment_from_arrangement(
     fragment: &RationalQuadraticBezierArrangementFragment,
     policy: PredicatePolicy,
@@ -2644,6 +2859,8 @@ fn rational_quadratic_cell_fragment_from_arrangement(
     })
 }
 
+/// Divide both weighted coordinates by a certified nonzero weight. A failed decision or
+/// division blocks vertex matching.
 fn affine_point_from_homogeneous(
     point: &HomogeneousPoint2,
     policy: PredicatePolicy,
@@ -2659,6 +2876,7 @@ fn affine_point_from_homogeneous(
     }
 }
 
+/// Double the first control difference for the forward departure.
 fn quadratic_start_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
     Point2::new(
         Real::from(2) * (fragment.curve.control().x.clone() - fragment.curve.start().x.clone()),
@@ -2666,6 +2884,7 @@ fn quadratic_start_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
     )
 }
 
+/// Double the last control difference before reversing it for the twin.
 fn quadratic_end_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
     Point2::new(
         Real::from(2) * (fragment.curve.end().x.clone() - fragment.curve.control().x.clone()),
@@ -2673,36 +2892,32 @@ fn quadratic_end_tangent(fragment: &QuadraticBezierRealFragment) -> Point2 {
     )
 }
 
+/// Integrate cross(B,B') from zero to one. The Bernstein pairs
+/// (0,1), (0,2) and (1,2) have coefficients 2/3, 1/3 and 2/3.
+/// Keeping the chord term gives the correct translation of an open edge.
 fn quadratic_bezier_area_twice(fragment: &QuadraticBezierRealFragment) -> Real {
     let p0 = fragment.curve.start();
     let p1 = fragment.curve.control();
     let p2 = fragment.curve.end();
-    ((cross(p0, p1) + cross(p0, p2) + cross(p1, p2)) / Real::from(3))
+    ((Real::from(2) * (cross(p0, p1) + cross(p1, p2)) + cross(p0, p2)) / Real::from(3))
         .expect("nonzero Green-integral denominator")
 }
 
+/// Evaluate at local parameter one half to propose a face witness.
 fn eval_quadratic_fragment_half(fragment: &QuadraticBezierRealFragment) -> Point2 {
     eval_quadratic_cell_fragment(fragment, &div_real(Real::one(), Real::from(2)).unwrap()).unwrap()
 }
 
+/// Adapt polynomial evaluation to the optional point interface used by all ray
+/// families. The caller clips the parameter.
 fn eval_quadratic_cell_fragment(
     fragment: &QuadraticBezierRealFragment,
     parameter: &Real,
 ) -> Option<Point2> {
-    let one_minus_t = Real::one() - parameter.clone();
-    let start_weight = one_minus_t.clone() * one_minus_t.clone();
-    let control_weight = Real::from(2) * one_minus_t * parameter.clone();
-    let end_weight = parameter.clone() * parameter.clone();
-    Some(Point2::new(
-        fragment.curve.start().x.clone() * start_weight.clone()
-            + fragment.curve.control().x.clone() * control_weight.clone()
-            + fragment.curve.end().x.clone() * end_weight.clone(),
-        fragment.curve.start().y.clone() * start_weight
-            + fragment.curve.control().y.clone() * control_weight
-            + fragment.curve.end().y.clone() * end_weight,
-    ))
+    Some(eval_quadratic_at_real(&fragment.curve, parameter))
 }
 
+/// Interpolate the doubled vertical control differences for the ray crossing test.
 fn quadratic_y_derivative(
     fragment: &QuadraticBezierRealFragment,
     parameter: &Real,
@@ -2716,6 +2931,8 @@ fn quadratic_y_derivative(
     )
 }
 
+/// The constant second derivative distinguishes an even tangency from a coincident
+/// ordinate.
 fn quadratic_y_second_derivative(
     fragment: &QuadraticBezierRealFragment,
     _parameter: &Real,
@@ -2728,6 +2945,7 @@ fn quadratic_y_second_derivative(
     )
 }
 
+/// Triple the first control difference. A zero departure requires higher differences.
 fn cubic_start_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
     Point2::new(
         Real::from(3) * (fragment.curve.control0().x.clone() - fragment.curve.start().x.clone()),
@@ -2735,6 +2953,7 @@ fn cubic_start_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
     )
 }
 
+/// Triple the terminal control difference in increasing parameter order.
 fn cubic_end_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
     Point2::new(
         Real::from(3) * (fragment.curve.end().x.clone() - fragment.curve.control1().x.clone()),
@@ -2742,10 +2961,13 @@ fn cubic_end_tangent(fragment: &CubicBezierRealFragment) -> Point2 {
     )
 }
 
+/// Construct a representative candidate on a cubic using its local midpoint parameter.
 fn eval_cubic_fragment_half(fragment: &CubicBezierRealFragment) -> Point2 {
     eval_cubic_cell_fragment(fragment, &div_real(Real::one(), Real::from(2)).unwrap()).unwrap()
 }
 
+/// Evaluate both Bernstein cubics at a parameter already checked by the ray or midpoint
+/// caller.
 fn eval_cubic_cell_fragment(
     fragment: &CubicBezierRealFragment,
     parameter: &Real,
@@ -2768,6 +2990,7 @@ fn eval_cubic_cell_fragment(
     ))
 }
 
+/// Evaluate the quadratic vertical hodograph to test whether a root is simple.
 fn cubic_y_derivative(fragment: &CubicBezierRealFragment, parameter: &Real) -> Option<Real> {
     let one_minus_t = Real::one() - parameter.clone();
     Some(
@@ -2785,6 +3008,7 @@ fn cubic_y_derivative(fragment: &CubicBezierRealFragment, parameter: &Real) -> O
     )
 }
 
+/// Interpolate the two scaled second differences to test a stationary ray contact.
 fn cubic_y_second_derivative(fragment: &CubicBezierRealFragment, parameter: &Real) -> Option<Real> {
     Some(
         Real::from(6)
@@ -2799,14 +3023,18 @@ fn cubic_y_second_derivative(fragment: &CubicBezierRealFragment, parameter: &Rea
     )
 }
 
+/// Use the initial homogeneous control pair to recover the forward tangent direction.
 fn rational_quadratic_start_tangent(fragment: &RationalQuadraticCellFragment) -> Point2 {
     homogeneous_endpoint_tangent(&fragment.start_control, &fragment.control)
 }
 
+/// Use the final homogeneous control pair before reversing direction for the twin.
 fn rational_quadratic_end_tangent(fragment: &RationalQuadraticCellFragment) -> Point2 {
     homogeneous_endpoint_tangent(&fragment.control, &fragment.end_control)
 }
 
+/// Compute the quotient derivative direction up to positive scale. A vanishing
+/// numerator requires another control difference.
 fn homogeneous_endpoint_tangent(from: &HomogeneousPoint2, to: &HomogeneousPoint2) -> Point2 {
     Point2::new(
         from.w.clone() * to.x.clone() - to.w.clone() * from.x.clone(),
@@ -2814,6 +3042,8 @@ fn homogeneous_endpoint_tangent(from: &HomogeneousPoint2, to: &HomogeneousPoint2
     )
 }
 
+/// Project the homogeneous midpoint for an interior probe, declining an unavailable
+/// denominator.
 fn eval_conic_fragment_half(
     fragment: &RationalQuadraticCellFragment,
     policy: PredicatePolicy,
@@ -2821,6 +3051,8 @@ fn eval_conic_fragment_half(
     eval_conic_cell_fragment(fragment, &div_real(Real::one(), Real::from(2))?, policy)
 }
 
+/// Evaluate the restricted homogeneous quadratic and divide by a certified nonzero
+/// weight.
 fn eval_conic_cell_fragment(
     fragment: &RationalQuadraticCellFragment,
     parameter: &Real,
@@ -2845,6 +3077,7 @@ fn eval_conic_cell_fragment(
     Some(Point2::new(div_real(x, w.clone())?, div_real(y, w)?))
 }
 
+/// Differentiate the ordinate equation Y − yW at a candidate ray hit.
 fn conic_y_derivative_numerator(
     fragment: &RationalQuadraticCellFragment,
     parameter: &Real,
@@ -2858,6 +3091,7 @@ fn conic_y_derivative_numerator(
     quadratic_y_derivative_from_controls(&y, parameter)
 }
 
+/// Test whether a stationary root of Y − yW has multiplicity two.
 fn conic_y_second_derivative_numerator(
     fragment: &RationalQuadraticCellFragment,
     _parameter: &Real,
@@ -2871,6 +3105,7 @@ fn conic_y_second_derivative_numerator(
     quadratic_y_second_derivative_from_controls(&y)
 }
 
+/// Interpolate the doubled differences of three scalar Bernstein controls.
 fn quadratic_y_derivative_from_controls(controls: &[Real; 3], parameter: &Real) -> Option<Real> {
     Some(
         Real::from(2)
@@ -2879,6 +3114,7 @@ fn quadratic_y_derivative_from_controls(controls: &[Real; 3], parameter: &Real) 
     )
 }
 
+/// Return twice the scalar second difference, independent of the parameter.
 fn quadratic_y_second_derivative_from_controls(controls: &[Real; 3]) -> Option<Real> {
     Some(
         Real::from(2)
@@ -2886,6 +3122,9 @@ fn quadratic_y_second_derivative_from_controls(controls: &[Real; 3]) -> Option<R
     )
 }
 
+/// Integrate the homogeneous determinant over the squared weight.
+/// This already gives doubled signed area. Decline when the denominator
+/// or the required antiderivative branch cannot be certified.
 fn rational_quadratic_bezier_area_twice(
     fragment: &RationalQuadraticCellFragment,
     policy: PredicatePolicy,
@@ -2921,12 +3160,11 @@ fn rational_quadratic_bezier_area_twice(
         return Some(Real::zero());
     }
 
-    div_real(
-        integrate_quadratic_over_weight_square(&numerator, &w, policy)?,
-        Real::from(2),
-    )
+    integrate_quadratic_over_weight_square(&numerator, &w, policy)
 }
 
+/// Convert a weighted coordinate or denominator to constant, linear and quadratic
+/// coefficients.
 fn homogeneous_quadratic_power_coefficients(p0: &Real, p1: &Real, p2: &Real) -> [Real; 3] {
     [
         p0.clone(),
@@ -2935,6 +3173,8 @@ fn homogeneous_quadratic_power_coefficients(p0: &Real, p1: &Real, p2: &Real) -> 
     ]
 }
 
+/// Require all three coefficients to be decided before using the zero-integrand
+/// shortcut.
 fn quadratic_coefficients_are_zero(
     coefficients: &[Real; 3],
     policy: PredicatePolicy,
@@ -2949,6 +3189,8 @@ fn quadratic_coefficients_are_zero(
     )
 }
 
+/// Compare the denominator at both endpoints and any interior extremum. Decline zero,
+/// differing signs or undecided order.
 fn certify_quadratic_weight_nonzero_sign(
     weight_power: &[Real; 3],
     policy: PredicatePolicy,
@@ -2988,6 +3230,8 @@ fn certify_quadratic_weight_nonzero_sign(
     None
 }
 
+/// Reduce the integrand to a rational derivative and a multiple of 1/W. A repeated
+/// quadratic weight root is unsupported here even outside the interval.
 fn integrate_quadratic_over_weight_square(
     numerator: &[Real; 3],
     weight: &[Real; 3],
@@ -3027,6 +3271,8 @@ fn integrate_quadratic_over_weight_square(
     Some(rational_delta + lambda * reciprocal_delta)
 }
 
+/// Integrate a polynomial directly for constant weight. Otherwise substitute the linear
+/// weight as the integration variable.
 fn integrate_quadratic_over_linear_weight_square(
     numerator: &[Real; 3],
     c0: &Real,
@@ -3072,6 +3318,8 @@ fn integrate_quadratic_over_linear_weight_square(
     div_real(primitive1 - primitive0, c1.clone())
 }
 
+/// Evaluate the primitive of the inverse-square, reciprocal and constant terms in the
+/// weight variable.
 fn linear_weight_square_primitive(
     weight: &Real,
     transformed_a: &Real,
@@ -3087,6 +3335,8 @@ fn linear_weight_square_primitive(
     )
 }
 
+/// Evaluate the reciprocal-weight integral with arctangent, logarithm or the repeated-
+/// root primitive according to the discriminant.
 fn integrate_reciprocal_quadratic_0_1(
     c1: &Real,
     c2: &Real,
@@ -3119,10 +3369,12 @@ fn integrate_reciprocal_quadratic_0_1(
     }
 }
 
+/// Evaluate the rational part of the reduced antiderivative at the initial weight.
 fn rational_over_quadratic_at_zero(beta: &Real, c0: &Real) -> Option<Real> {
     div_real(beta.clone(), c0.clone())
 }
 
+/// Subtract two logarithms of absolute factors, avoiding a quotient of nested radicals.
 fn reciprocal_quadratic_log_abs_argument(
     linear_term: &Real,
     scale: &Real,
@@ -3134,6 +3386,8 @@ fn reciprocal_quadratic_log_abs_argument(
     )
 }
 
+/// Evaluate the rational term at the terminal weight before taking the endpoint
+/// difference.
 fn rational_over_quadratic_at_one(
     alpha: &Real,
     beta: &Real,
@@ -3147,6 +3401,8 @@ fn rational_over_quadratic_at_one(
     )
 }
 
+/// Select the positive magnitude by certified sign. A zero or unresolved argument gives
+/// no logarithm.
 fn ln_abs_real(value: Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(&value, &Real::zero(), policy).value()? {
         Ordering::Greater => value.ln().ok(),
@@ -3155,6 +3411,8 @@ fn ln_abs_real(value: Real, policy: PredicatePolicy) -> Option<Real> {
     }
 }
 
+/// Lower degree only after proving the leading coefficient zero. Distinguish an empty
+/// real root set from an identity or an unavailable decision.
 fn solve_quadratic_or_linear_real(
     a: Real,
     b: Real,
@@ -3162,34 +3420,12 @@ fn solve_quadratic_or_linear_real(
     policy: PredicatePolicy,
 ) -> Option<Vec<Real>> {
     match compare_reals(&a, &Real::zero(), policy).value()? {
-        Ordering::Equal => solve_linear_real(b, c, policy),
-        Ordering::Less | Ordering::Greater => solve_quadratic_real(a, b, c, policy),
+        Ordering::Equal => solve_linear_root(b, c, policy),
+        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, c, policy),
     }
 }
 
-fn solve_linear_real(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
-    match compare_reals(&b, &Real::zero(), policy).value()? {
-        Ordering::Equal => Some(Vec::new()),
-        Ordering::Less | Ordering::Greater => Some(vec![div_real(-c, b)?]),
-    }
-}
-
-fn solve_quadratic_real(a: Real, b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
-    let discriminant = b.clone() * b.clone() - Real::from(4) * a.clone() * c;
-    match compare_reals(&discriminant, &Real::zero(), policy).value()? {
-        Ordering::Less => Some(Vec::new()),
-        Ordering::Equal => Some(vec![div_real(-b, Real::from(2) * a)?]),
-        Ordering::Greater => {
-            let root = discriminant.sqrt().ok()?;
-            let denominator = Real::from(2) * a;
-            Some(vec![
-                div_real(-b.clone() - root.clone(), denominator.clone())?,
-                div_real(-b + root, denominator)?,
-            ])
-        }
-    }
-}
-
+/// Order the endpoints first and require both inclusive inequalities.
 fn real_between_closed(
     value: &Real,
     left: &Real,
@@ -3208,6 +3444,7 @@ fn real_between_closed(
     )
 }
 
+/// Certify a local parameter against zero and one before applying endpoint ownership.
 fn real_in_unit_interval_closed(value: &Real, policy: PredicatePolicy) -> Option<bool> {
     let lower = compare_reals(value, &Real::zero(), policy).value()?;
     let upper = compare_reals(value, &Real::one(), policy).value()?;
@@ -3217,10 +3454,13 @@ fn real_in_unit_interval_closed(value: &Real, policy: PredicatePolicy) -> Option
     )
 }
 
+/// Map a failed exact division to the caller's unavailable-witness path.
 fn div_real(numerator: Real, denominator: Real) -> Option<Real> {
     (numerator / denominator).ok()
 }
 
+/// Integrate each coefficient of x y′ − y x′ over the unit interval. A degree-k
+/// monomial contributes its coefficient divided by k + 1.
 fn cubic_bezier_area_twice(fragment: &CubicBezierRealFragment) -> Real {
     let p0 = fragment.curve.start();
     let p1 = fragment.curve.control0();
@@ -3249,6 +3489,7 @@ fn cubic_bezier_area_twice(fragment: &CubicBezierRealFragment) -> Real {
     area
 }
 
+/// Express a cubic Bernstein coordinate in ascending powers for integration.
 fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real) -> [Real; 4] {
     [
         p0.clone(),
@@ -3258,11 +3499,12 @@ fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real) -> [Real
     ]
 }
 
+/// Return the oriented parallelogram area used in the quadratic Green integral.
 fn cross(first: &Point2, second: &Point2) -> Real {
     first.x.clone() * second.y.clone() - first.y.clone() * second.x.clone()
 }
 
-/// Exact root-set and multiplicity controls for horizontal cubic rays.
+/// Horizontal ray incidence, root sets and multiplicity controls.
 #[cfg(test)]
 mod cubic_ray_tests {
     use super::*;
@@ -3294,5 +3536,83 @@ mod cubic_ray_tests {
             );
             assert!(cubic_triple_root(&coefficients(hidden_positive()), policy).is_none());
         }
+    }
+
+    /// A coincident quadratic has infinitely many roots, even after two
+    /// reductions of degree. A constant strictly above the ray has none.
+    #[test]
+    fn reduced_ray_roots_distinguish_coincidence_from_empty() {
+        let roots = |c| {
+            solve_quadratic_or_linear_real(Real::zero(), Real::zero(), c, PredicatePolicy::STRICT)
+        };
+        assert!(roots(Real::zero()).is_none());
+        assert_eq!(roots(Real::one()), Some(vec![]));
+        assert!(roots(hidden_positive()).is_none());
+    }
+
+    /// Failure to establish the projected x interval cannot discard an
+    /// actual boundary point on a horizontal edge.
+    #[test]
+    fn horizontal_edge_preserves_an_unresolved_boundary() {
+        let query = Point2::new(hidden_positive(), Real::zero());
+        assert_eq!(
+            line_ray_crossing(
+                &query,
+                &Point2::new(Real::zero(), Real::zero()),
+                &Point2::new(Real::one(), Real::zero()),
+                PredicatePolicy::STRICT
+            ),
+            RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate)
+        );
+    }
+
+    /// The seam of a full circle has one visit per traversal. A ray
+    /// from the center crosses its rightmost point in both directions.
+    #[test]
+    fn full_circle_seam_toggles_ray_parity() {
+        let policy = PredicatePolicy::STRICT;
+        let center = Point2::new(Real::zero(), Real::zero());
+        let seam = Point2::new(Real::one(), Real::zero());
+        let arc = ExplicitCircularArc::new(
+            center.clone(),
+            Real::one(),
+            seam.clone(),
+            seam,
+            ArcDirection::Ccw,
+            policy,
+        )
+        .unwrap();
+        let report = crate::arrange_explicit_arcs(&[arc], policy).unwrap();
+        assert_eq!(report.fragments.len(), 1);
+        for forward in [true, false] {
+            assert_eq!(
+                explicit_arc_ray_crossing(&center, &report.fragments[0], forward, policy),
+                RayCrossingResult::Crossings(1)
+            );
+        }
+    }
+
+    /// Unresolved ownership and x equality must survive even if the
+    /// derivative would otherwise discard an even-multiplicity root.
+    #[test]
+    fn undecided_tangent_boundary_is_not_a_miss() {
+        let policy = PredicatePolicy::STRICT;
+        assert_eq!(
+            traversal_half_open_parameter(&hidden_positive(), false, policy),
+            None
+        );
+        let point = Point2::new(Real::zero(), Real::zero());
+        assert_eq!(
+            ray_crossings_from_roots(
+                &point,
+                vec![Real::zero()],
+                true,
+                |_| Some(Point2::new(hidden_positive(), Real::zero())),
+                |_| Some(Real::zero()),
+                |_| Some(Real::one()),
+                policy
+            ),
+            RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate)
+        );
     }
 }

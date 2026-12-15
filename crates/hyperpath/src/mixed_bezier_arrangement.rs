@@ -1,13 +1,10 @@
-//! Mixed exact arrangement cleanup for retained lines and quadratic Beziers.
+//! Split lines and quadratic Béziers at certified cross-family contacts.
 //!
-//! This module schedules the first retained mixed line/Bezier split set. It is
-//! not a planar-cell extractor and it does not perform a boolean operation.
-//! Its job is to promote certified line/quadratic-Bezier events into exact
-//! breakpoints on both source families, including events whose Bezier
-//! parameters are algebraic `Real` roots rather than rational
-//! [`crate::bezier::BezierParameter`] values. Axis-aligned overlaps still use
-//! the specialized inverse-coordinate path, while ordinary point events use
-//! exact implicit-line substitution for any nondegenerate retained line.
+//! Parameters can be arbitrary retained real roots. A line has one
+//! breakpoint per point, while a curve can revisit that same point at
+//! different parameters. The cell graph schedules only the resulting
+//! fragments. Callers supply any required splits between two lines or
+//! between two curves. This layer selects no filled region.
 
 use std::cmp::Ordering;
 
@@ -17,7 +14,7 @@ use hyperreal::{Real, RealExactSetFacts};
 use crate::bezier::QuadraticBezier;
 use crate::bezier_arrangement::{
     LineQuadraticBezierIntersection, LineQuadraticBezierIntersectionClass,
-    LineQuadraticBezierIntersectionReport, intersect_line_quadratic_bezier,
+    LineQuadraticBezierIntersectionReport, eval_quadratic_at_real, intersect_line_quadratic_bezier,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, build_line_quadratic_cell_graph,
@@ -28,29 +25,45 @@ use crate::segment::LinePathSegment;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineQuadraticBezierArrangementError {
     /// A retained line segment is degenerate and cannot carry an ordered split set.
-    DegenerateLine { line: usize },
+    DegenerateLine {
+        /// Index of the collapsed input segment.
+        line: usize,
+    },
     /// Exact comparison of line split parameters was undecidable.
-    UndecidableLineOrder { line: usize },
+    UndecidableLineOrder {
+        /// Input segment whose projected parameters could not be ordered.
+        line: usize,
+    },
     /// Exact comparison of Bezier split parameters was undecidable.
-    UndecidableBezierOrder { curve: usize },
+    UndecidableBezierOrder {
+        /// Input curve whose source parameters could not be ordered.
+        curve: usize,
+    },
     /// The same geometric point could not be de-duplicated exactly.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident mixed line/quadratic fragments was undecidable.
-    UndecidableCellOrder { vertex: usize },
+    UndecidableCellOrder {
+        /// Index in the partially assembled vertex list.
+        vertex: usize,
+    },
     /// Exact polynomial Green-integral area replay was unavailable for a retained cell edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellArea {
+        /// Graph edge at the start of the affected walk.
+        edge: usize,
+    },
 }
 
-/// Exact event between one retained line segment and one quadratic Bezier.
+/// One line/curve decision, including disjoint and unresolved pairs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineQuadraticBezierArrangementEvent {
     /// Line segment index.
     pub line: usize,
     /// Quadratic Bezier index.
     pub curve: usize,
-    /// Certified intersection class.
+    /// Class after the scheduler has checked overlap connectivity and order.
     pub class: LineQuadraticBezierIntersectionClass,
-    /// Raw exact line/quadratic-Bezier predicate report.
+    /// The scheduler can downgrade the class to `Unknown` while retaining
+    /// candidate witnesses. Such candidates supply no new breakpoints.
     pub intersection: LineQuadraticBezierIntersectionReport,
 }
 
@@ -144,20 +157,33 @@ pub struct LineQuadraticBezierArrangementReport {
     pub bezier_breakpoints: Vec<Vec<QuadraticBezierRealBreakpoint>>,
     /// Positive-length line fragments.
     pub line_fragments: Vec<MixedLineArrangementFragment>,
-    /// Positive-length quadratic Bezier fragments.
+    /// Restrictions with positive parameter width. A constant curve can
+    /// still have zero geometric length and a retracing piece can have
+    /// coincident endpoints.
     pub bezier_fragments: Vec<QuadraticBezierRealFragment>,
-    /// Exact retained curve cell graph induced by split line and quadratic fragments.
+    /// Graph of the split fragments. Any `Unknown` pair suppresses the
+    /// entire graph. Check the events before interpreting an empty graph.
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineQuadraticBezierArrangementFacts,
 }
 
-/// Arrange retained line segments against retained quadratic Beziers.
+/// Test every line against every quadratic in line-major order.
+/// Both policies require certified decisions. Empty slices are valid.
+/// With one family absent the other keeps just its endpoint breakpoints.
+///
+/// A collapsed line is an error even with no curves. An undecided
+/// intersection or failed overlap replay contributes an `Unknown` event
+/// and suppresses the graph. Other failed insertions, ordering or cell
+/// construction return an indexed error where available. Each source
+/// checks all pairs of breakpoints before sorting. The policy limits
+/// predicate precision and imposes no aggregate work or storage quota.
 pub fn arrange_line_segments_with_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[QuadraticBezier],
     policy: PredicatePolicy,
 ) -> Result<LineQuadraticBezierArrangementReport, LineQuadraticBezierArrangementError> {
+    let policy = policy.certified_only();
     reject_degenerate_lines(lines, policy)?;
     let mut line_breakpoints = seed_line_breakpoints(lines);
     let mut bezier_breakpoints = seed_bezier_breakpoints(curves);
@@ -214,7 +240,7 @@ pub fn arrange_line_segments_with_quadratic_beziers(
                     == LineQuadraticBezierIntersectionClass::Overlap
                     && intersection.intersections.iter().any(|event| {
                         point2_equal(
-                            &eval_quadratic_real(curve, &event.parameter),
+                            &eval_quadratic_at_real(curve, &event.parameter),
                             &event.point,
                             policy,
                         )
@@ -275,6 +301,7 @@ pub fn arrange_line_segments_with_quadratic_beziers(
     })
 }
 
+/// Preserve the failing graph index when translating cell assembly errors.
 fn line_quadratic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineQuadraticBezierArrangementError {
@@ -291,6 +318,8 @@ fn line_quadratic_error_from_curve_cell_error(
     }
 }
 
+/// Reject the first segment with a structural collapse or a proved zero
+/// squared length. An unresolved length still faces the parameter order checks.
 fn reject_degenerate_lines(
     lines: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -306,6 +335,7 @@ fn reject_degenerate_lines(
     Ok(())
 }
 
+/// Project both endpoints of each segment in its original traversal.
 fn seed_line_breakpoints(lines: &[LinePathSegment]) -> Vec<Vec<MixedLineArrangementBreakpoint>> {
     lines
         .iter()
@@ -319,6 +349,7 @@ fn seed_line_breakpoints(lines: &[LinePathSegment]) -> Vec<Vec<MixedLineArrangem
         .collect()
 }
 
+/// Keep parameters zero and one even when both endpoints have the same image.
 fn seed_bezier_breakpoints(curves: &[QuadraticBezier]) -> Vec<Vec<QuadraticBezierRealBreakpoint>> {
     curves
         .iter()
@@ -340,6 +371,8 @@ fn seed_bezier_breakpoints(curves: &[QuadraticBezier]) -> Vec<Vec<QuadraticBezie
         .collect()
 }
 
+/// Insert one projected point unless it already occurs on this line.
+/// Refuse undecided equality before adding a new breakpoint.
 fn insert_line_breakpoint(
     breakpoints: &mut Vec<MixedLineArrangementBreakpoint>,
     line_index: usize,
@@ -358,6 +391,8 @@ fn insert_line_breakpoint(
     Ok(())
 }
 
+/// Deduplicate by source parameter so two visits to one point survive.
+/// An unresolved parameter comparison blocks this insertion.
 fn insert_bezier_breakpoint(
     breakpoints: &mut Vec<QuadraticBezierRealBreakpoint>,
     curve_index: usize,
@@ -385,6 +420,8 @@ fn insert_bezier_breakpoint(
     Ok(())
 }
 
+/// Store the unnormalized dot product and squared segment length.
+/// The caller establishes incidence before projection.
 fn line_breakpoint(
     line_index: usize,
     line: &LinePathSegment,
@@ -404,6 +441,8 @@ fn line_breakpoint(
     }
 }
 
+/// Order projected positions within each line and keep the first witness
+/// for each equal parameter. The preflight checks all pairs before sorting.
 fn sort_and_dedup_line_breakpoints(
     breakpoints: &mut [Vec<MixedLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -430,6 +469,8 @@ fn sort_and_dedup_line_breakpoints(
     Ok(())
 }
 
+/// Require a decision on every pair of positions, including equal positions.
+/// Return the source index of the first line with an unresolved pair.
 fn certify_line_orders(
     points: &[MixedLineArrangementBreakpoint],
     line_index: usize,
@@ -445,6 +486,8 @@ fn certify_line_orders(
     Ok(())
 }
 
+/// Compare two projected parameters by cross multiplication. Both
+/// segments must be nondegenerate so the denominators are positive.
 pub(crate) fn compare_line_parameters(
     left: &MixedLineArrangementBreakpoint,
     right: &MixedLineArrangementBreakpoint,
@@ -458,6 +501,8 @@ pub(crate) fn compare_line_parameters(
     .value()
 }
 
+/// Order curve visits in increasing source parameter and retain the first
+/// witness of each tie. Repeated point images can remain distinct.
 fn sort_and_dedup_bezier_breakpoints(
     breakpoints: &mut [Vec<QuadraticBezierRealBreakpoint>],
     policy: PredicatePolicy,
@@ -491,6 +536,8 @@ fn sort_and_dedup_bezier_breakpoints(
     Ok(())
 }
 
+/// Check all parameter pairs before sorting and identify the affected
+/// source curve if any ordering remains undecided.
 fn certify_bezier_orders(
     points: &[QuadraticBezierRealBreakpoint],
     curve_index: usize,
@@ -510,6 +557,8 @@ fn certify_bezier_orders(
     Ok(())
 }
 
+/// Join adjacent distinct projections. Rebuild certified bounds for each
+/// segment and surface an undecided coordinate order as a point failure.
 fn build_line_fragments(
     breakpoints: &[Vec<MixedLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -536,6 +585,8 @@ fn build_line_fragments(
     Ok(fragments)
 }
 
+/// Restrict each original curve to successive distinct parameter visits.
+/// An undecided comparison identifies the source curve and stops assembly.
 fn build_bezier_fragments(
     breakpoints: &[Vec<QuadraticBezierRealBreakpoint>],
     curves: &[QuadraticBezier],
@@ -567,9 +618,12 @@ fn build_bezier_fragments(
     Ok(fragments)
 }
 
+/// Restrict B to B(start + u (end − start)) on the unit interval.
+/// The first derivative fixes the new control as B(start) plus half
+/// the scaled derivative. Both limits are already ordered and in range.
 fn quadratic_subcurve_real(curve: &QuadraticBezier, start: &Real, end: &Real) -> QuadraticBezier {
-    let start_point = eval_quadratic_real(curve, start);
-    let end_point = eval_quadratic_real(curve, end);
+    let start_point = eval_quadratic_at_real(curve, start);
+    let end_point = eval_quadratic_at_real(curve, end);
     let delta = end.clone() - start.clone();
     let derivative = derivative_quadratic_real(curve, start);
     let half = Real::from(2);
@@ -580,21 +634,7 @@ fn quadratic_subcurve_real(curve: &QuadraticBezier, start: &Real, end: &Real) ->
     QuadraticBezier::new(start_point, control, end_point)
 }
 
-fn eval_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
-    let one_minus_t = Real::one() - parameter.clone();
-    let start_weight = one_minus_t.clone() * one_minus_t.clone();
-    let control_weight = Real::from(2) * one_minus_t * parameter.clone();
-    let end_weight = parameter.clone() * parameter.clone();
-    Point2::new(
-        curve.start().x.clone() * start_weight.clone()
-            + curve.control().x.clone() * control_weight.clone()
-            + curve.end().x.clone() * end_weight.clone(),
-        curve.start().y.clone() * start_weight
-            + curve.control().y.clone() * control_weight
-            + curve.end().y.clone() * end_weight,
-    )
-}
-
+/// Interpolate the two doubled control differences at the source parameter.
 fn derivative_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let start_weight = Real::from(2) * one_minus_t;
@@ -607,6 +647,7 @@ fn derivative_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point
     )
 }
 
+/// Aggregate scalar representation facts for all authored endpoints and controls.
 fn input_exact_facts(lines: &[LinePathSegment], curves: &[QuadraticBezier]) -> RealExactSetFacts {
     let mut values = Vec::new();
     for line in lines {
@@ -630,6 +671,8 @@ fn input_exact_facts(lines: &[LinePathSegment], curves: &[QuadraticBezier]) -> R
     Real::exact_set_facts(values)
 }
 
+/// Aggregate emitted coordinates separately because algebraic splitting
+/// can change the scalar representations even for rational inputs.
 fn fragment_exact_facts(
     lines: &[MixedLineArrangementFragment],
     curves: &[QuadraticBezierRealFragment],

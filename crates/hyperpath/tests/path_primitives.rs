@@ -1,3 +1,8 @@
+//! Public geometry, routing, PCB and interchange examples and generated
+//! cases. Shared fixture constructors default to strict predicates.
+
+/// Require a valid strict segment for two arguments. With an explicit policy,
+/// return the constructor result so failure cases can inspect the error.
 macro_rules! strict_segment {
     ($start:expr, $end:expr $(,)?) => {
         LinePathSegment::new($start, $end, hyperlimit::PredicatePolicy::STRICT)
@@ -8,6 +13,7 @@ macro_rules! strict_segment {
     };
 }
 
+/// Append strict policy to a typed constructor while preserving its return type.
 macro_rules! strict_new {
     ($type:ty; $($argument:expr),+ $(,)?) => {
         <$type>::new(
@@ -17,6 +23,7 @@ macro_rules! strict_new {
     };
 }
 
+/// Forward the supplied drill geometry and span to the strict via constructor.
 macro_rules! strict_drilled_via {
     ($($argument:expr),+ $(,)?) => {
         PcbViaStack::with_drill(
@@ -26,6 +33,7 @@ macro_rules! strict_drilled_via {
     };
 }
 
+/// Pass explicit fabrication intent to the strict via constructor for validation.
 macro_rules! strict_intent_via {
     ($($argument:expr),+ $(,)?) => {
         PcbViaStack::with_drill_intent(
@@ -152,22 +160,27 @@ use hyperreal::{Rational, Real};
 use hypersolve::AlgebraicRootPolynomialImageStatus;
 use proptest::prelude::*;
 
+/// Embed an integer as an exact rational scalar.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Form a rational fixture value. Callers supply nonzero denominators.
 fn rq(numerator: i64, denominator: i64) -> Real {
     Real::new(Rational::new(numerator) / Rational::new(denominator))
 }
 
+/// Pair two signed integer grid coordinates without rounding.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Allow independent rational denominators for fractional contact coordinates.
 fn pq(x_num: i64, x_den: i64, y_num: i64, y_den: i64) -> Point2 {
     Point2::new(rq(x_num, x_den), rq(y_num, y_den))
 }
 
+/// Check both inclusive bounds under strict comparison. An unresolved order fails the assertion.
 fn assert_interval_contains(value: Real, lower: &Real, upper: &Real) {
     assert!(
         matches!(
@@ -185,6 +198,7 @@ fn assert_interval_contains(value: Real, lower: &Real, upper: &Real) {
     );
 }
 
+/// Build a trace with a strictly admitted swept centerline and integral width.
 fn trace(net: u32, layer: u16, start: Point2, end: Point2, width: i64) -> PcbTrace {
     strict_new!(PcbTrace;
         NetId(net),
@@ -916,6 +930,7 @@ fn cubic_bezier_arrangement_sorts_and_dedups_parameters() {
     }));
 }
 
+/// The two caps each contribute a doubled area of 128/3. Check both directed walks.
 #[test]
 fn quadratic_bezier_arrangement_cell_graph_schedules_closed_loop() {
     let upper = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -934,7 +949,7 @@ fn quadratic_bezier_arrangement_cell_graph_schedules_closed_loop() {
         face.class == CurveArrangementCellFaceClass::Bounded
             && compare_reals(
                 &face.signed_area_twice,
-                &Real::new(Rational::new(128) / Rational::new(3)),
+                &Real::new(Rational::new(256) / Rational::new(3)),
                 PredicatePolicy::STRICT,
             )
             .value()
@@ -944,7 +959,7 @@ fn quadratic_bezier_arrangement_cell_graph_schedules_closed_loop() {
         face.class == CurveArrangementCellFaceClass::Exterior
             && compare_reals(
                 &face.signed_area_twice,
-                &Real::new(-(Rational::new(128) / Rational::new(3))),
+                &Real::new(-(Rational::new(256) / Rational::new(3))),
                 PredicatePolicy::STRICT,
             )
             .value()
@@ -964,6 +979,7 @@ fn quadratic_bezier_arrangement_cell_graph_schedules_closed_loop() {
     );
 }
 
+/// Nesting depth distinguishes two lenses even when their authored windings agree.
 #[test]
 fn quadratic_bezier_arrangement_reports_nested_same_orientation_hole_role() {
     let outer_upper = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -1600,6 +1616,7 @@ fn line_quadratic_bezier_intersection_promotes_general_nonlinear_overlap() {
     assert_eq!(report.intersections[1].point, pq(33, 16, 33, 16));
 }
 
+/// The horizontal at height three meets both quarter visits. Check source intervals and graph counts.
 #[test]
 fn line_quadratic_bezier_arrangement_splits_certified_secant_roots() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -1634,6 +1651,7 @@ fn line_quadratic_bezier_arrangement_splits_certified_secant_roots() {
     assert_eq!(report.cell_graph.half_edges.len(), 12);
 }
 
+/// Check the diagonal meets at one quarter and one half and splits each operand into three.
 #[test]
 fn line_quadratic_bezier_arrangement_splits_general_diagonal_secant_roots() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -1661,6 +1679,7 @@ fn line_quadratic_bezier_arrangement_splits_general_diagonal_secant_roots() {
     );
 }
 
+/// The parabolic cap has height 16t(1−t) over x = 8t. Its doubled area is 128/3.
 #[test]
 fn line_quadratic_bezier_cell_graph_schedules_parabolic_face() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -1681,11 +1700,11 @@ fn line_quadratic_bezier_cell_graph_schedules_parabolic_face() {
     assert_eq!(report.cell_graph.half_edges.len(), 4);
     assert_eq!(report.cell_graph.faces.len(), 2);
     assert!(report.cell_graph.faces.iter().any(|face| {
-        face.class == CurveArrangementCellFaceClass::Bounded && face.signed_area_twice == rq(64, 3)
+        face.class == CurveArrangementCellFaceClass::Bounded && face.signed_area_twice == rq(128, 3)
     }));
     assert!(report.cell_graph.faces.iter().any(|face| {
         face.class == CurveArrangementCellFaceClass::Exterior
-            && face.signed_area_twice == -rq(64, 3)
+            && face.signed_area_twice == -rq(128, 3)
     }));
 }
 
@@ -2397,6 +2416,7 @@ fn line_cubic_bezier_arrangement_splits_general_diagonal_quadratic_events() {
     );
 }
 
+/// Replay the two opposite arch walks with signed double areas ±192/5.
 #[test]
 fn line_cubic_bezier_cell_graph_schedules_cubic_arch_face() {
     let curve = CubicBezier::new(p(0, 0), p(0, 4), p(8, 4), p(8, 0));
@@ -3222,6 +3242,7 @@ fn line_rational_quadratic_bezier_arrangement_splits_general_diagonal_secant() {
     );
 }
 
+/// The unit-weight conic has the same height 16t(1−t) and doubled area 128/3.
 #[test]
 fn line_rational_quadratic_bezier_cell_graph_integrates_polynomial_weight_conic_area() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), r(1)).unwrap();
@@ -3249,14 +3270,15 @@ fn line_rational_quadratic_bezier_cell_graph_integrates_polynomial_weight_conic_
         CurveArrangementCellEdgeKind::RationalQuadraticBezier
     );
     assert!(report.cell_graph.faces.iter().any(|face| {
-        face.class == CurveArrangementCellFaceClass::Bounded && face.signed_area_twice == rq(64, 3)
+        face.class == CurveArrangementCellFaceClass::Bounded && face.signed_area_twice == rq(128, 3)
     }));
     assert!(report.cell_graph.faces.iter().any(|face| {
         face.class == CurveArrangementCellFaceClass::Exterior
-            && face.signed_area_twice == -rq(64, 3)
+            && face.signed_area_twice == -rq(128, 3)
     }));
 }
 
+/// Weight one half produces a negative denominator discriminant. Check both walk signs.
 #[test]
 fn line_rational_quadratic_bezier_cell_graph_integrates_atan_branch_conic_area() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), rq(1, 2)).unwrap();
@@ -3311,6 +3333,7 @@ fn line_rational_quadratic_bezier_cell_graph_integrates_atan_branch_conic_area()
     );
 }
 
+/// Weight two gives real denominator roots outside the interval. Both signed walks must survive.
 #[test]
 fn line_rational_quadratic_bezier_cell_graph_integrates_log_branch_conic_area() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), r(2)).unwrap();

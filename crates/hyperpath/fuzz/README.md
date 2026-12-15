@@ -45,7 +45,16 @@ RUSTFLAGS="-C link-arg=-Wl,--compress-debug-sections=zlib" \
   fuzz/corpus/schedule_equivalence fuzz/seeds/schedule_equivalence -- -max_len=15 -runs=10000
 ```
 
-From the Hyperpath directory, replay the retained all-zero Bézier fixture with
-`cargo +nightly fuzz run --fuzz-dir fuzz bezier_arrangement fuzz/seeds/bezier_arrangement/collapsed_line_and_conic`.
-It checks the indexed refusal for a point line and the empty edge set of a
-constant conic after an interior split.
+From the Hyperpath directory, run `cargo test --locked -p hyperpath --test bezier_cells`
+to replay the Bézier inputs and the exact area, incidence and nesting tests.
+Run the complete fuzz target on the retained inputs with
+`cargo +nightly fuzz run --fuzz-dir fuzz bezier_arrangement fuzz/seeds/bezier_arrangement/*`.
+
+The first 18 bytes choose a split in tenths, signed grid controls and a conic
+weight from 0 through 15. The original all-zero input checks rejection of a
+point line and an empty edge set for a constant conic. Other inputs close a
+cubic at the end or at the split, start a conic return at an endpoint, and
+split a cubic where its first two derivatives vanish. The integration
+tests also sweep all nine splits in both directions. Each fuzz invocation
+with enough input adds fixed overlap, represented-root, contact and
+loop-role checks.
