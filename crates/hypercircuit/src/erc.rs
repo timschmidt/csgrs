@@ -491,6 +491,7 @@ impl CircuitLibrary {
     }
 }
 
+/// Resolve root aliases once and child-local identities once per occurrence.
 fn flattened_nets_for(
     library: &CircuitLibrary,
     flattening: &crate::CircuitFlatteningReport,
@@ -498,7 +499,7 @@ fn flattened_nets_for(
     net: &NetId,
 ) -> Vec<NetId> {
     if &library.root == circuit {
-        return vec![net.clone()];
+        return flattening.root_nets.get(net).cloned().into_iter().collect();
     }
     flattening
         .scopes

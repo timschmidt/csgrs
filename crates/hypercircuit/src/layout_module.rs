@@ -6,6 +6,7 @@
 //! [`PcbLayout`]. Geometry remains owned by hyperpath/csgrs after this semantic
 //! composition boundary.
 
+use crate::hierarchy::path_text;
 use crate::predicate::RealPredicateExt as _;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -831,18 +832,12 @@ fn remap_net(scope: &FlattenedCircuitScope, net: &NetId) -> NetId {
         .clone()
 }
 
-fn path_text(path: &[SubcircuitInstanceId]) -> String {
-    path.iter()
-        .map(SubcircuitInstanceId::as_str)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
+/// Match circuit flattening's path encoding for layout-local references.
 fn namespaced_id<T>(path: &str, local: &str) -> T
 where
     T: StableId,
 {
-    T::from_text(format!("{path}/{local}"))
+    T::from_text(crate::hierarchy::qualified_name(path, local))
 }
 
 trait StableId {

@@ -53,7 +53,7 @@ pub struct FlattenedCircuitScope {
     pub path: Vec<SubcircuitInstanceId>,
     /// Reusable circuit definition instantiated at this path.
     pub circuit: CircuitId,
-    /// Local net ids mapped to flattened parent or path-qualified ids.
+    /// Local nets mapped to their parent, global or private flat identities.
     pub nets: BTreeMap<NetId, NetId>,
     /// Local component-instance ids mapped to path-qualified ids.
     pub instances: BTreeMap<CircuitInstanceId, CircuitInstanceId>,
@@ -64,6 +64,8 @@ pub struct FlattenedCircuitScope {
 pub struct CircuitFlatteningReport {
     /// Validated flat circuit.
     pub circuit: Circuit,
+    /// Authored root IDs mapped to their retained flat representatives, including aliases.
+    pub root_nets: BTreeMap<NetId, NetId>,
     /// Child scopes in deterministic preorder.
     pub scopes: Vec<FlattenedCircuitScope>,
 }
@@ -72,70 +74,118 @@ pub struct CircuitFlatteningReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitLibraryValidationIssue {
     /// Two definitions share one stable circuit id.
-    DuplicateCircuit(CircuitId),
+    DuplicateCircuit(
+        /// Referenced circuit definition.
+        CircuitId,
+    ),
     /// The designated root definition is absent.
-    UnknownRoot(CircuitId),
-    /// One definition has local structural errors.
-    InvalidCircuit {
+    UnknownRoot(
+        /// Referenced circuit definition.
+        CircuitId,
+    ),
+    /// One or more strict proofs were refused. Keep concurrent structural issues.
+    UnresolvedCircuit {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// All local diagnostics, including any unresolved scalar proofs.
+        issues: Vec<CircuitValidationIssue>,
+    },
+    /// A definition has locally established violations.
+    InvalidCircuit {
+        /// Definition in which the local identity is resolved.
+        circuit: CircuitId,
+        /// Local structural and numerical violations.
         issues: Vec<CircuitValidationIssue>,
     },
     /// A child instance references an absent circuit definition.
     UnknownChildCircuit {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Requested definition of the child.
         child: CircuitId,
     },
     /// A binding names a port absent from the child definition.
     UnknownChildPort {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Port of the selected child instance.
         port: PortId,
     },
     /// A required child port has no parent-net binding.
     MissingChildPort {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Port of the selected child instance.
         port: PortId,
     },
     /// Two ports exposing one child net were bound to different parent nets.
     ConflictingChildNetBindings {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Child-local net exposed through several ports.
         child_net: NetId,
     },
     /// A child instance overrides no declared parameter on its child definition.
     UnknownChildParameter {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Parameter requested on the child definition.
         parameter: String,
     },
     /// A parent module parameter forwards to no declared child parameter.
     UnknownForwardedParameter {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Public parameter on the forwarding definition.
         module_parameter: String,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Parameter requested on the child definition.
         parameter: String,
     },
     /// A forwarded parent/child parameter pair has incompatible units.
     ForwardedParameterUnitMismatch {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Public parameter on the forwarding definition.
         module_parameter: String,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Parameter requested on the child definition.
         parameter: String,
+        /// Unit of the forwarding parameter.
         parent_unit: String,
+        /// Unit required by the selected child parameter.
         child_unit: String,
     },
     /// A child port and the other typed boundaries on its parent net disagree.
     PortSignalTypeMismatch {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Port of the selected child instance.
         port: PortId,
+        /// First signal shape established on the parent net.
         expected: crate::PortSignalType,
+        /// Conflicting shape exposed by the child.
         actual: crate::PortSignalType,
     },
     /// Circuit definitions contain a recursive instantiation cycle.
-    RecursiveCycle(Vec<CircuitId>),
+    RecursiveCycle(
+        /// Active path from the repeated definition through its next occurrence.
+        Vec<CircuitId>,
+    ),
 }
 
 /// Deterministic result of validating all hierarchy references.
@@ -146,7 +196,7 @@ pub struct CircuitLibraryValidationReport {
 }
 
 impl CircuitLibraryValidationReport {
-    /// True when definitions can be deterministically elaborated.
+    /// True when definition checks pass. Joins can still fail during flattening.
     pub fn is_valid(&self) -> bool {
         self.issues.is_empty()
     }
@@ -155,29 +205,56 @@ impl CircuitLibraryValidationReport {
 /// Failure to elaborate a circuit hierarchy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HierarchyError {
+    /// A cancelled or exhausted solver scope prevented publication.
+    WorkDenied(
+        /// Circuit failure carrying the ambient work receipt.
+        crate::CircuitError,
+    ),
+    /// Two rails share a flat net but strict equality was undecided.
+    IndeterminateRailAgreement(
+        /// Flattened net where the two claims meet.
+        NetId,
+    ),
     /// Library validation failed before elaboration.
-    InvalidLibrary(CircuitLibraryValidationReport),
-    /// Namespaced elaboration unexpectedly produced an invalid flat circuit.
-    InvalidFlattenedCircuit(Vec<CircuitValidationIssue>),
+    InvalidLibrary(
+        /// Local and cross-definition issues in validation order.
+        CircuitLibraryValidationReport,
+    ),
+    /// Mapped boundaries, owners or completed flat circuit failed validation.
+    InvalidFlattenedCircuit(
+        /// Local failures of the assembled graph or its mapped boundaries.
+        Vec<CircuitValidationIssue>,
+    ),
 }
 
 /// Failure to elaborate hierarchy while applying retained authored net scope.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IntentHierarchyError {
     /// Ordinary hierarchy validation or flattening failed.
-    Hierarchy(HierarchyError),
-    /// Authored design intent is invalid or stale.
-    InvalidIntent(crate::DesignIntentValidationReport),
+    Hierarchy(
+        /// Underlying elaboration failure.
+        HierarchyError,
+    ),
+    /// Authored intent has an invalid reference, inconsistent metadata or unresolved value.
+    InvalidIntent(
+        /// Retained reference, metadata and equality diagnostics.
+        crate::DesignIntentValidationReport,
+    ),
     /// A global child net was explicitly bound to a different/local parent net.
     ConflictingGlobalPortBinding {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Port of the selected child instance.
         port: PortId,
+        /// Global key required by the child net.
         global: String,
     },
 }
 
 impl std::fmt::Display for IntentHierarchyError {
+    /// Summarize the failure for display while retaining typed details on the variant.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Hierarchy(error) => error.fmt(formatter),
@@ -202,11 +279,26 @@ impl std::fmt::Display for IntentHierarchyError {
     }
 }
 
-impl std::error::Error for IntentHierarchyError {}
+impl std::error::Error for IntentHierarchyError {
+    /// Preserve the lower-level cause for callers traversing error chains.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Hierarchy(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl std::fmt::Display for HierarchyError {
+    /// Summarize the failure for display while retaining typed details on the variant.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::WorkDenied(error) => error.fmt(formatter),
+            Self::IndeterminateRailAgreement(net) => write!(
+                formatter,
+                "cannot establish rail agreement on {}",
+                net.as_str()
+            ),
             Self::InvalidLibrary(report) => write!(
                 formatter,
                 "circuit hierarchy has {} validation issue(s)",
@@ -221,10 +313,20 @@ impl std::fmt::Display for HierarchyError {
     }
 }
 
-impl std::error::Error for HierarchyError {}
+impl std::error::Error for HierarchyError {
+    /// Expose a denied work receipt through the owning circuit error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl CircuitLibrary {
-    /// Validates local circuit graphs, child interfaces, and recursion.
+    /// Check every local graph, child interface, forwarded parameter and cycle.
+    /// Unused definitions are checked too. Validation uses heap storage for
+    /// active paths and issues and does not expand repeated instances.
     pub fn validate(&self) -> CircuitLibraryValidationReport {
         let mut issues = Vec::new();
         let mut definitions = BTreeMap::new();
@@ -235,7 +337,12 @@ impl CircuitLibrary {
                 ));
             }
             let local = circuit.validate();
-            if !local.is_valid() {
+            if local.has_unresolved() {
+                issues.push(CircuitLibraryValidationIssue::UnresolvedCircuit {
+                    circuit: circuit.id.clone(),
+                    issues: local.issues,
+                });
+            } else if !local.is_valid() {
                 issues.push(CircuitLibraryValidationIssue::InvalidCircuit {
                     circuit: circuit.id.clone(),
                     issues: local.issues,
@@ -264,48 +371,14 @@ impl CircuitLibrary {
                     });
                     continue;
                 };
-                let child_ports = child
-                    .ports
-                    .iter()
-                    .map(|port| (port.id.clone(), port))
-                    .collect::<BTreeMap<_, _>>();
-                let mut child_net_bindings = BTreeMap::<NetId, NetId>::new();
-                for binding in &instance.ports {
-                    let Some(port) = child_ports.get(&binding.port) else {
-                        issues.push(CircuitLibraryValidationIssue::UnknownChildPort {
-                            parent: parent.id.clone(),
-                            instance: instance.id.clone(),
-                            port: binding.port.clone(),
-                        });
-                        continue;
-                    };
-                    if child_net_bindings
-                        .insert(port.net.clone(), binding.net.clone())
-                        .is_some_and(|previous| previous != binding.net)
-                    {
-                        issues.push(CircuitLibraryValidationIssue::ConflictingChildNetBindings {
-                            parent: parent.id.clone(),
-                            instance: instance.id.clone(),
-                            child_net: port.net.clone(),
-                        });
-                    }
-                    let child_type = child.port_signal_type(&port.id);
-                    match parent_net_types.get(&binding.net) {
-                        Some(expected) if expected != &child_type => {
-                            issues.push(CircuitLibraryValidationIssue::PortSignalTypeMismatch {
-                                parent: parent.id.clone(),
-                                instance: instance.id.clone(),
-                                port: binding.port.clone(),
-                                expected: expected.clone(),
-                                actual: child_type,
-                            });
-                        }
-                        Some(_) => {}
-                        None => {
-                            parent_net_types.insert(binding.net.clone(), child_type);
-                        }
-                    }
-                }
+                validate_bindings(
+                    &parent.id,
+                    &instance.id,
+                    child,
+                    &instance.ports,
+                    &mut parent_net_types,
+                    &mut issues,
+                );
                 let bound = instance
                     .ports
                     .iter()
@@ -343,11 +416,14 @@ impl CircuitLibrary {
                     else {
                         continue;
                     };
-                    let child_instance = parent
+                    let Some(child_instance) = parent
                         .subcircuits
                         .iter()
                         .find(|candidate| candidate.id == *instance)
-                        .expect("local circuit validation checked subcircuit parameter target");
+                    else {
+                        // Local validation already recorded the missing target.
+                        continue;
+                    };
                     let Some(child) = definitions.get(&child_instance.circuit).copied() else {
                         continue;
                     };
@@ -380,21 +456,21 @@ impl CircuitLibrary {
             }
         }
 
-        let mut finished = BTreeSet::new();
-        let mut active = Vec::new();
-        let definition_ids = definitions.keys().cloned().collect::<Vec<_>>();
-        for id in definition_ids {
-            find_cycles(&id, &definitions, &mut active, &mut finished, &mut issues);
-        }
+        find_cycles(&definitions, &mut issues);
         CircuitLibraryValidationReport { issues }
     }
 
-    /// Elaborates the root into one flat circuit with stable path-qualified ids.
+    /// Apply defaults and overrides, then return the validated flat circuit.
+    /// Shares the failure and expansion costs of [`Self::flatten_with_scopes`].
     pub fn flatten(&self) -> Result<Circuit, HierarchyError> {
         self.flatten_with_scopes().map(|report| report.circuit)
     }
 
-    /// Elaborates hierarchy and retains local-to-flat maps for every child scope.
+    /// Materialize the root and every descendant in preorder. Preserve raw
+    /// path segments in the maps and escape `%` and `/` in generated names.
+    /// Conflicting wiring, unresolved rail proofs and denied work fail the
+    /// entire operation. Heap use grows with expanded occurrences and full
+    /// paths. No fixed bound limits depth or the number of instances.
     pub fn flatten_with_scopes(&self) -> Result<CircuitFlatteningReport, HierarchyError> {
         self.flatten_with_scopes_internal(None)
             .map_err(|error| match error {
@@ -405,9 +481,12 @@ impl CircuitLibrary {
 
     /// Elaborates hierarchy while joining nets declared with one global key.
     ///
-    /// Ordinary local nets retain the existing path-qualified behavior. Global
-    /// declarations are canonicalized before child expansion so nested scopes
-    /// connect without synthetic source-language ports.
+    /// Check intent for all definitions. The first root net in circuit order
+    /// represents a global key, otherwise its first occurrence allocates a
+    /// fresh identity. Unused definitions contribute no nets or ground flags.
+    /// Consult [`CircuitFlatteningReport::root_nets`] and child maps for names.
+    /// A conflicting explicit connection or an undecided proof stops the
+    /// operation. Expansion costs match [`Self::flatten_with_scopes`].
     pub fn flatten_with_intent(
         &self,
         intent: &DesignIntent,
@@ -415,10 +494,14 @@ impl CircuitLibrary {
         self.flatten_with_scopes_internal(Some(intent))
     }
 
+    /// Validate the entire library, then materialize only the root and its descendants.
+    /// Work and heap storage scale with expanded occurrences and their full paths.
+    /// Cancellation is checked between scopes. There is no hard expansion or byte cap.
     fn flatten_with_scopes_internal(
         &self,
         intent: Option<&DesignIntent>,
     ) -> Result<CircuitFlatteningReport, IntentHierarchyError> {
+        check_expansion()?;
         let validation = self.validate();
         if !validation.is_valid() {
             return Err(IntentHierarchyError::Hierarchy(
@@ -439,15 +522,8 @@ impl CircuitLibrary {
         let root = definitions
             .get(&self.root)
             .expect("validated root circuit must exist");
-        let instantiated_root = instantiate_parameters(root, &[]);
-        let mut flattened = instantiated_root.clone();
+        let mut flattened = instantiate_parameters(root, &[]);
         flattened.module_parameters.clear();
-        flattened.subcircuits.clear();
-        let mut root_net_map = instantiated_root
-            .nets
-            .iter()
-            .map(|net| (net.id.clone(), net.id.clone()))
-            .collect::<BTreeMap<_, _>>();
         let global_declarations = intent.map_or_else(BTreeMap::new, |intent| {
             intent
                 .nets
@@ -460,74 +536,31 @@ impl CircuitLibrary {
                 })
                 .collect::<BTreeMap<_, _>>()
         });
-        let mut global_nets = BTreeMap::<String, NetId>::new();
-        for net in &instantiated_root.nets {
-            if let Some(key) =
-                global_declarations.get(&(instantiated_root.id.clone(), net.id.clone()))
-            {
-                global_nets.insert(key.clone(), net.id.clone());
-            }
-        }
-        if let Some(intent) = intent {
-            for net_intent in &intent.nets {
-                let NetScope::Global(key) = &net_intent.scope else {
-                    continue;
-                };
-                if global_nets.contains_key(key) {
-                    continue;
-                }
-                let mut id = NetId::new(key.clone())
-                    .expect("validated nonempty global name is a valid net identity");
-                if flattened.nets.iter().any(|net| net.id == id) {
-                    id = NetId::new(format!("@global/{key}"))
-                        .expect("prefixed global identity is nonempty");
-                }
-                let is_ground = intent.nets.iter().any(|candidate| {
-                    candidate.scope == NetScope::Global(key.clone())
-                        && definitions
-                            .get(&candidate.circuit)
-                            .and_then(|circuit| {
-                                circuit.nets.iter().find(|net| net.id == candidate.net)
-                            })
-                            .is_some_and(|net| net.is_ground)
-                });
-                flattened.nets.push(Net {
-                    id: id.clone(),
-                    is_ground,
-                });
-                global_nets.insert(key.clone(), id);
-            }
-        }
-        for net in &instantiated_root.nets {
-            if let Some(key) =
-                global_declarations.get(&(instantiated_root.id.clone(), net.id.clone()))
-            {
-                root_net_map.insert(
-                    net.id.clone(),
-                    global_nets
-                        .get(key)
-                        .expect("root global was canonicalized")
-                        .clone(),
-                );
-            }
-        }
         validate_global_port_bindings(self, &definitions, &global_declarations)?;
-        let mut scopes = Vec::new();
-        expand_children(
-            &instantiated_root,
-            "",
-            &[],
-            &root_net_map,
-            &definitions,
-            &global_declarations,
-            &global_nets,
-            &mut flattened,
-            &mut scopes,
-        );
+        let mut nets = FlatNets {
+            used: root.nets.iter().map(|net| net.id.clone()).collect(),
+            declarations: global_declarations,
+            ..Default::default()
+        };
+        let mut root_nets = BTreeMap::new();
+        for net in &root.nets {
+            let id = nets.resolve(&root.id, net, "", &mut flattened.nets);
+            root_nets.insert(net.id.clone(), id);
+        }
+        if root_nets.iter().any(|(local, flat)| local != flat) {
+            remap_root(&mut flattened, &root_nets).map_err(IntentHierarchyError::Hierarchy)?;
+        }
+        let scopes = expand_children(&root_nets, &definitions, &mut nets, &mut flattened)
+            .map_err(IntentHierarchyError::Hierarchy)?;
+        for net in &mut flattened.nets {
+            net.is_ground = nets.grounded.contains(&net.id);
+        }
         let report = flattened.validate();
+        check_expansion()?;
         if report.is_valid() {
             Ok(CircuitFlatteningReport {
                 circuit: flattened,
+                root_nets,
                 scopes,
             })
         } else {
@@ -538,65 +571,247 @@ impl CircuitLibrary {
     }
 }
 
-fn find_cycles(
-    id: &CircuitId,
-    definitions: &BTreeMap<CircuitId, &Circuit>,
-    active: &mut Vec<CircuitId>,
-    finished: &mut BTreeSet<CircuitId>,
+/// Check known connections without demanding every required port yet.
+/// Parent net types accumulate in sibling order during full validation.
+pub(crate) fn validate_bindings<'a>(
+    parent: &CircuitId,
+    instance: &SubcircuitInstanceId,
+    child: &Circuit,
+    bindings: impl IntoIterator<Item = &'a SubcircuitPortBinding>,
+    parent_net_types: &mut BTreeMap<NetId, crate::PortSignalType>,
     issues: &mut Vec<CircuitLibraryValidationIssue>,
 ) {
-    if finished.contains(id) {
-        return;
-    }
-    if let Some(start) = active.iter().position(|candidate| candidate == id) {
-        let mut cycle = active[start..].to_vec();
-        cycle.push(id.clone());
-        if !issues
-            .iter()
-            .any(|issue| matches!(issue, CircuitLibraryValidationIssue::RecursiveCycle(found) if found == &cycle))
+    let child_ports = child
+        .ports
+        .iter()
+        .map(|port| (port.id.clone(), port))
+        .collect::<BTreeMap<_, _>>();
+    let mut child_net_bindings = BTreeMap::<NetId, NetId>::new();
+    for binding in bindings {
+        let Some(port) = child_ports.get(&binding.port) else {
+            issues.push(CircuitLibraryValidationIssue::UnknownChildPort {
+                parent: parent.clone(),
+                instance: instance.clone(),
+                port: binding.port.clone(),
+            });
+            continue;
+        };
+        if child_net_bindings
+            .insert(port.net.clone(), binding.net.clone())
+            .is_some_and(|previous| previous != binding.net)
         {
-            issues.push(CircuitLibraryValidationIssue::RecursiveCycle(cycle));
+            issues.push(CircuitLibraryValidationIssue::ConflictingChildNetBindings {
+                parent: parent.clone(),
+                instance: instance.clone(),
+                child_net: port.net.clone(),
+            });
         }
-        return;
-    }
-    active.push(id.clone());
-    if let Some(circuit) = definitions.get(id) {
-        for child in &circuit.subcircuits {
-            if definitions.contains_key(&child.circuit) {
-                find_cycles(&child.circuit, definitions, active, finished, issues);
+        let child_type = child.port_signal_type(&port.id);
+        match parent_net_types.get(&binding.net) {
+            Some(expected) if expected != &child_type => {
+                issues.push(CircuitLibraryValidationIssue::PortSignalTypeMismatch {
+                    parent: parent.clone(),
+                    instance: instance.clone(),
+                    port: binding.port.clone(),
+                    expected: expected.clone(),
+                    actual: child_type,
+                });
+            }
+            Some(_) => {}
+            None => {
+                parent_net_types.insert(binding.net.clone(), child_type);
             }
         }
     }
-    active.pop();
-    finished.insert(id.clone());
 }
 
-#[allow(clippy::too_many_arguments)]
-fn expand_children(
-    parent: &Circuit,
-    parent_path: &str,
-    parent_segments: &[SubcircuitInstanceId],
-    parent_net_map: &BTreeMap<NetId, NetId>,
+/// Report each distinct back edge with its closed path of circuit definitions.
+fn find_cycles(
     definitions: &BTreeMap<CircuitId, &Circuit>,
-    global_declarations: &BTreeMap<(CircuitId, NetId), String>,
-    global_nets: &BTreeMap<String, NetId>,
-    output: &mut Circuit,
-    scopes: &mut Vec<FlattenedCircuitScope>,
+    issues: &mut Vec<CircuitLibraryValidationIssue>,
 ) {
-    for child_instance in &parent.subcircuits {
+    let mut finished = BTreeSet::new();
+    let mut active = BTreeMap::new();
+    for root in definitions.keys() {
+        if finished.contains(root) {
+            continue;
+        }
+        let mut stack = vec![(root, definitions[root].subcircuits.iter())];
+        active.insert(root, 0);
+        while let Some((id, children)) = stack.last_mut() {
+            let Some(edge) = children.next() else {
+                active.remove(*id);
+                finished.insert(*id);
+                stack.pop();
+                continue;
+            };
+            let next = &edge.circuit;
+            if let Some(&start) = active.get(next) {
+                let mut cycle = stack[start..]
+                    .iter()
+                    .map(|(id, _)| (*id).clone())
+                    .collect::<Vec<_>>();
+                cycle.push(next.clone());
+                let issue = CircuitLibraryValidationIssue::RecursiveCycle(cycle);
+                if !issues.contains(&issue) {
+                    issues.push(issue);
+                }
+            } else if !finished.contains(next)
+                && let Some(child) = definitions.get(next)
+            {
+                active.insert(next, stack.len());
+                stack.push((next, child.subcircuits.iter()));
+            }
+        }
+    }
+}
+
+/// Abort without publishing a partial result when the ambient work scope refuses.
+fn check_expansion() -> Result<(), IntentHierarchyError> {
+    crate::predicate::check_solver_work()
+        .map_err(|error| IntentHierarchyError::Hierarchy(HierarchyError::WorkDenied(error)))
+}
+
+/// Identity state shared by all occurrences of a definition during one flattening.
+#[derive(Default)]
+struct FlatNets {
+    /// Reserve authored root names even when one becomes an alias.
+    used: BTreeSet<NetId>,
+    /// Authored global keys indexed by definition and local name.
+    declarations: BTreeMap<(CircuitId, NetId), String>,
+    /// First encountered representative for each instantiated global.
+    globals: BTreeMap<String, NetId>,
+    /// Representatives with an explicit ground marker in any connected scope.
+    grounded: BTreeSet<NetId>,
+}
+
+impl FlatNets {
+    /// Preserve preferred spelling when free. A reserved prefix can itself
+    /// occur in authored names, so probe until insertion succeeds.
+    fn reserve(&mut self, preferred: NetId, kind: &str) -> NetId {
+        if self.used.insert(preferred.clone()) {
+            return preferred;
+        }
+        let stem = format!("@{kind}/{}", preferred.as_str());
+        let mut id = NetId::new(stem.clone()).expect("nonempty prefix");
+        let mut suffix = 0usize;
+        while !self.used.insert(id.clone()) {
+            suffix += 1;
+            id = NetId::new(format!("{stem}/{suffix}")).expect("nonempty prefix");
+        }
+        id
+    }
+
+    /// Select an unbound net. Root order fixes aliases. Only a global key
+    /// permits reusing an existing identity outside explicit port bindings.
+    fn resolve(
+        &mut self,
+        circuit: &CircuitId,
+        net: &Net,
+        path: &str,
+        output: &mut Vec<Net>,
+    ) -> NetId {
+        let key = self
+            .declarations
+            .get(&(circuit.clone(), net.id.clone()))
+            .cloned();
+        let id = if let Some(id) = key.as_ref().and_then(|key| self.globals.get(key)) {
+            id.clone()
+        } else {
+            let id = if path.is_empty() {
+                net.id.clone()
+            } else {
+                let id = if let Some(key) = &key {
+                    self.reserve(
+                        NetId::new(key.clone()).expect("validated global key"),
+                        "global",
+                    )
+                } else {
+                    self.reserve(namespaced_net(path, &net.id), "local")
+                };
+                output.push(Net {
+                    id: id.clone(),
+                    is_ground: net.is_ground,
+                });
+                id
+            };
+            if let Some(key) = key {
+                self.globals.insert(key, id.clone());
+            }
+            id
+        };
+        if net.is_ground {
+            self.grounded.insert(id.clone());
+        }
+        id
+    }
+}
+
+/// Redirect every root terminal to the first declaration of its global
+/// without changing root component or branch identities.
+fn remap_root(root: &mut Circuit, nets: &BTreeMap<NetId, NetId>) -> Result<(), HierarchyError> {
+    root.nets.retain(|net| nets[&net.id] == net.id);
+    for port in &mut root.ports {
+        port.net = nets[&port.net].clone();
+    }
+    for bus in &mut root.buses {
+        for net in &mut bus.nets {
+            *net = nets[net].clone();
+        }
+    }
+    for instance in &mut root.instances {
+        for pin in &mut instance.pins {
+            pin.net = nets[&pin.net].clone();
+        }
+    }
+    for stamp in &mut root.stamps {
+        *stamp = remap_stamp(stamp, "", nets);
+    }
+    for rail in std::mem::take(&mut root.rails) {
+        merge_rail(root, rail, nets)?;
+    }
+    Ok(())
+}
+
+/// Expand in preorder on an explicit stack. Parent scope indices remain
+/// stable while the result grows and retain the original segment spellings.
+fn expand_children(
+    root_nets: &BTreeMap<NetId, NetId>,
+    definitions: &BTreeMap<CircuitId, &Circuit>,
+    nets: &mut FlatNets,
+    output: &mut Circuit,
+) -> Result<Vec<FlattenedCircuitScope>, HierarchyError> {
+    let mut scopes = Vec::<FlattenedCircuitScope>::new();
+    let root_owners = output
+        .instances
+        .iter()
+        .map(|instance| &instance.component)
+        .chain(output.stamps.iter().map(stamp_owner))
+        .filter(|owner| owner.as_str().contains('/'))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut types = BTreeMap::new();
+    let mut issues = Vec::new();
+    output.check_port_types(|net| net, &mut types, &mut issues);
+    let mut pending = std::mem::take(&mut output.subcircuits)
+        .into_iter()
+        .rev()
+        .map(|instance| (None::<usize>, instance))
+        .collect::<Vec<_>>();
+    while let Some((parent, child_instance)) = pending.pop() {
+        crate::predicate::check_solver_work().map_err(HierarchyError::WorkDenied)?;
+        let (mut path_segments, parent_net_map) = match parent {
+            Some(index) => (scopes[index].path.clone(), &scopes[index].nets),
+            None => (Vec::new(), root_nets),
+        };
         let child_definition = definitions
             .get(&child_instance.circuit)
             .expect("validated child circuit must exist");
         let instantiated_child =
             instantiate_parameters(child_definition, &child_instance.parameter_overrides);
         let child = &instantiated_child;
-        let path = if parent_path.is_empty() {
-            child_instance.id.as_str().to_owned()
-        } else {
-            format!("{parent_path}/{}", child_instance.id.as_str())
-        };
-        let mut path_segments = parent_segments.to_vec();
-        path_segments.push(child_instance.id.clone());
+        path_segments.push(child_instance.id);
+        let path = path_text(&path_segments);
         let mut child_net_map = BTreeMap::new();
         for binding in &child_instance.ports {
             let port = child
@@ -613,21 +828,19 @@ fn expand_children(
             );
         }
         for net in &child.nets {
-            if child_net_map.contains_key(&net.id) {
-                continue;
+            if let Some(id) = child_net_map.get(&net.id) {
+                if net.is_ground {
+                    nets.grounded.insert(id.clone());
+                }
+            } else {
+                let id = nets.resolve(&child.id, net, &path, &mut output.nets);
+                child_net_map.insert(net.id.clone(), id);
             }
-            let id = global_declarations
-                .get(&(child.id.clone(), net.id.clone()))
-                .and_then(|key| global_nets.get(key))
-                .cloned()
-                .unwrap_or_else(|| namespaced_net(&path, &net.id));
-            child_net_map.insert(net.id.clone(), id.clone());
-            if !output.nets.iter().any(|existing| existing.id == id) {
-                output.nets.push(Net {
-                    id,
-                    is_ground: net.is_ground,
-                });
-            }
+        }
+
+        child.check_port_types(|net| &child_net_map[net], &mut types, &mut issues);
+        if !issues.is_empty() {
+            return Err(HierarchyError::InvalidFlattenedCircuit(issues));
         }
 
         let bus_map = child
@@ -663,18 +876,7 @@ fn expand_children(
                 slice
             }));
         for rail in &child.rails {
-            let mut rail = rail.clone();
-            rail.net = child_net_map
-                .get(&rail.net)
-                .expect("validated child rail net must exist")
-                .clone();
-            if !output
-                .rails
-                .iter()
-                .any(|existing| rail_intents_equal(existing, &rail) == Some(true))
-            {
-                output.rails.push(rail);
-            }
+            merge_rail(output, rail.clone(), &child_net_map)?;
         }
 
         let model_map = child
@@ -696,6 +898,7 @@ fn expand_children(
             instance.id = namespaced_instance(&path, &instance.id);
             instance_map.insert(local_id, instance.id.clone());
             instance.component = namespaced_component(&path, &instance.component);
+            check_owner(&root_owners, &instance.component)?;
             instance.model = model_map
                 .get(&instance.model)
                 .expect("validated child model must exist")
@@ -719,32 +922,72 @@ fn expand_children(
                 stimulus.component = namespaced_component(&path, &stimulus.component);
                 stimulus
             }));
-        output.stamps.extend(
-            child
-                .stamps
-                .iter()
-                .map(|stamp| remap_stamp(stamp, &path, &child_net_map)),
-        );
+        for stamp in &child.stamps {
+            let mapped = remap_stamp(stamp, &path, &child_net_map);
+            check_owner(&root_owners, stamp_owner(&mapped))?;
+            output.stamps.push(mapped);
+        }
+        let index = scopes.len();
         scopes.push(FlattenedCircuitScope {
-            path: path_segments.clone(),
+            path: path_segments,
             circuit: child.id.clone(),
-            nets: child_net_map.clone(),
+            nets: child_net_map,
             instances: instance_map,
         });
-        expand_children(
-            child,
-            &path,
-            &path_segments,
-            &child_net_map,
-            definitions,
-            global_declarations,
-            global_nets,
-            output,
-            scopes,
+        pending.extend(
+            instantiated_child
+                .subcircuits
+                .into_iter()
+                .rev()
+                .map(|instance| (Some(index), instance)),
         );
+    }
+    Ok(scopes)
+}
+
+/// Multiple stamps may legitimately share a component within a scope.
+/// Root spellings must never capture owners from a different scope.
+fn check_owner(roots: &BTreeSet<ComponentId>, owner: &ComponentId) -> Result<(), HierarchyError> {
+    if roots.contains(owner) {
+        Err(HierarchyError::InvalidFlattenedCircuit(vec![
+            CircuitValidationIssue::DuplicateComponent(owner.clone()),
+        ]))
+    } else {
+        Ok(())
     }
 }
 
+/// Identify a manual stamp even if the author supplied no matching device instance.
+fn stamp_owner(stamp: &LinearStamp) -> &ComponentId {
+    match stamp {
+        LinearStamp::Conductance { component, .. }
+        | LinearStamp::CurrentSource { component, .. }
+        | LinearStamp::VoltageSource { component, .. }
+        | LinearStamp::Vccs { component, .. }
+        | LinearStamp::Companion { component, .. } => component,
+    }
+}
+
+/// Coalesce only proven agreements. Leave conflicting claims together for
+/// the existing duplicate-rail diagnostic and preserve a refusal separately.
+fn merge_rail(
+    output: &mut Circuit,
+    mut rail: crate::RailIntent,
+    nets: &BTreeMap<NetId, NetId>,
+) -> Result<(), HierarchyError> {
+    rail.net = nets[&rail.net].clone();
+    for existing in &output.rails {
+        match rail_intents_equal(existing, &rail) {
+            Some(true) => return Ok(()),
+            Some(false) => {}
+            None => return Err(HierarchyError::IndeterminateRailAgreement(rail.net)),
+        }
+    }
+    output.rails.push(rail);
+    Ok(())
+}
+
+/// Compare net and role first, then exact voltage and current in that order.
 fn rail_intents_equal(first: &crate::RailIntent, second: &crate::RailIntent) -> Option<bool> {
     if first.net != second.net || first.kind != second.kind {
         return Some(false);
@@ -755,6 +998,7 @@ fn rail_intents_equal(first: &crate::RailIntent, second: &crate::RailIntent) -> 
     )
 }
 
+/// Missing limits agree only with absence. A refused comparison stays undecided.
 fn optional_reals_equal(first: &Option<crate::Real>, second: &Option<crate::Real>) -> Option<bool> {
     match (first, second) {
         (Some(first), Some(second)) => first.predicate_eq(second),
@@ -763,6 +1007,7 @@ fn optional_reals_equal(first: &Option<crate::Real>, second: &Option<crate::Real
     }
 }
 
+/// Reject explicit edges from a global child to a parent outside the same global.
 fn validate_global_port_bindings(
     library: &CircuitLibrary,
     definitions: &BTreeMap<CircuitId, &Circuit>,
@@ -796,6 +1041,8 @@ fn validate_global_port_bindings(
     Ok(())
 }
 
+/// Apply defaults and per-occurrence overrides on a copy before descending,
+/// retaining the supplying source on each parameter assignment.
 fn instantiate_parameters(
     definition: &Circuit,
     parameter_overrides: &[CircuitModuleParameterOverride],
@@ -875,11 +1122,14 @@ fn instantiate_parameters(
     circuit
 }
 
+/// Replace a validated target value and its provenance together, retaining units.
 fn assign_parameter(parameter: &mut CircuitParameter, value: &hyperreal::Real, source: &str) {
     parameter.value = value.clone();
     parameter.source = source.to_owned();
 }
 
+/// Rewrite all terminals including control pins, keeping implicit ground,
+/// exact values, part references and the original stamp variant.
 fn remap_stamp(stamp: &LinearStamp, path: &str, nets: &BTreeMap<NetId, NetId>) -> LinearStamp {
     let net = |source: &Option<NetId>| {
         source.as_ref().map(|source| {
@@ -957,32 +1207,58 @@ fn remap_stamp(stamp: &LinearStamp, path: &str, nets: &BTreeMap<NetId, NetId>) -
     }
 }
 
+/// Encode each authored segment independently so delimiters cannot create a new scope.
+pub(crate) fn path_text(path: &[SubcircuitInstanceId]) -> String {
+    path.iter()
+        .map(|segment| crate::identity::identity_segment(segment.as_str()))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Append an escaped leaf to a variable-depth path shared by circuit and layout IDs.
+pub(crate) fn qualified_name(path: &str, local: &str) -> String {
+    format!("{path}/{}", crate::identity::identity_segment(local))
+}
+
+/// Form the preferred net name before collision checks.
 fn namespaced_net(path: &str, id: &NetId) -> NetId {
-    NetId::new(format!("{path}/{}", id.as_str())).expect("namespaced net id is nonempty")
+    NetId::new(qualified_name(path, id.as_str())).expect("namespaced net id is nonempty")
 }
 
+/// Form the device model key reused by instance references.
 fn namespaced_model(path: &str, id: &DeviceModelId) -> DeviceModelId {
-    DeviceModelId::new(format!("{path}/{}", id.as_str())).expect("namespaced model id is nonempty")
+    DeviceModelId::new(qualified_name(path, id.as_str())).expect("namespaced model id is nonempty")
 }
 
+/// Form the bus key reused by its slices.
 fn namespaced_bus(path: &str, id: &BusId) -> BusId {
-    BusId::new(format!("{path}/{}", id.as_str())).expect("namespaced bus id is nonempty")
+    BusId::new(qualified_name(path, id.as_str())).expect("namespaced bus id is nonempty")
 }
 
+/// Form the slice key without altering bit order.
 fn namespaced_bus_slice(path: &str, id: &BusSliceId) -> BusSliceId {
-    BusSliceId::new(format!("{path}/{}", id.as_str())).expect("namespaced bus-slice id is nonempty")
+    BusSliceId::new(qualified_name(path, id.as_str())).expect("namespaced bus-slice id is nonempty")
 }
 
+/// Form the instance key recorded in the scope map.
 fn namespaced_instance(path: &str, id: &CircuitInstanceId) -> CircuitInstanceId {
-    CircuitInstanceId::new(format!("{path}/{}", id.as_str()))
+    CircuitInstanceId::new(qualified_name(path, id.as_str()))
         .expect("namespaced instance id is nonempty")
 }
 
+/// Form the component key shared by instances, stimuli and stamps.
 fn namespaced_component(path: &str, id: &ComponentId) -> ComponentId {
-    ComponentId::new(format!("{path}/{}", id.as_str()))
+    if path.is_empty() {
+        return id.clone();
+    }
+    ComponentId::new(qualified_name(path, id.as_str()))
         .expect("namespaced component id is nonempty")
 }
 
+/// Form the branch current identity of a voltage source.
 fn namespaced_branch(path: &str, id: &BranchId) -> BranchId {
-    BranchId::new(format!("{path}/{}", id.as_str())).expect("namespaced branch id is nonempty")
+    if path.is_empty() {
+        return id.clone();
+    }
+    BranchId::new(qualified_name(path, id.as_str())).expect("namespaced branch id is nonempty")
 }

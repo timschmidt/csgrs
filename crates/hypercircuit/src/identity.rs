@@ -15,8 +15,7 @@ fn identity_text(text: String) -> CircuitResult<String> {
 
 /// Encode a nonterminal name in a slash-delimited output identity. Escape
 /// percent first so a literal escape sequence stays distinct from a delimiter.
-/// The final field can retain its full original spelling.
-#[cfg(feature = "layout")]
+/// Escape the final field too when paths have variable depth.
 pub(crate) fn identity_segment(name: &str) -> std::borrow::Cow<'_, str> {
     if name.contains(['%', '/']) {
         name.replace('%', "%25").replace('/', "%2F").into()

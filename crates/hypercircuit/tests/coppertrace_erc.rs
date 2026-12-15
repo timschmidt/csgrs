@@ -1,3 +1,5 @@
+//! CopperTrace supply source counts and functional role diagnostics.
+
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitInstance, CircuitInstanceId, CircuitLibrary,
     ComponentId, CopperTraceErcIssue, DesignIntent, DeviceModel, DeviceModelId, DeviceModelKind,
@@ -7,6 +9,7 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Create a static definition with no predeclared nets or instances.
 fn empty(id: &str) -> Circuit {
     Circuit::new(
         CircuitId::new(id).unwrap(),
@@ -15,6 +18,7 @@ fn empty(id: &str) -> Circuit {
     )
 }
 
+/// Connect the requested number of independent regulator occurrences to the global supply.
 fn global_source_library(source_instances: usize) -> (CircuitLibrary, DesignIntent) {
     let source_net = NetId::new("OUT").unwrap();
     let source_model = DeviceModelId::new("regulator").unwrap();
@@ -85,6 +89,7 @@ fn global_source_library(source_instances: usize) -> (CircuitLibrary, DesignInte
     (library, intent)
 }
 
+/// Accept a single power-output pin and distinguish missing and competing sources.
 #[test]
 fn global_power_supply_requires_exactly_one_elaborated_source() {
     let (one, one_intent) = global_source_library(1);
@@ -115,6 +120,7 @@ fn global_power_supply_requires_exactly_one_elaborated_source() {
     );
 }
 
+/// Reject a low-pass contract that omits the reference terminal.
 #[test]
 fn seed_function_contracts_require_their_declared_interface() {
     let input = NetId::new("IN").unwrap();
@@ -186,4 +192,18 @@ fn seed_function_contracts_require_their_declared_interface() {
                     if binding == "reference"
             ))
     );
+}
+
+/// Count an elaborated supply once when two root declarations name it.
+#[test]
+fn root_aliases_share_the_same_source_count() {
+    let (mut library, mut intent) = global_source_library(1);
+    let mut alias = intent.nets[0].clone();
+    alias.net = NetId::new("supply-alias").unwrap();
+    library.circuits[0].nets.push(Net {
+        id: alias.net.clone(),
+        is_ground: false,
+    });
+    intent.nets.push(alias);
+    assert!(library.coppertrace_erc(&intent).is_valid());
 }

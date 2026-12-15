@@ -35,7 +35,7 @@ pub struct Modport {
 }
 
 impl Modport {
-    /// Creates a directional view.
+    /// Store the supplied order. Bundle validation checks coverage and uniqueness.
     pub fn new(id: ModportId, members: Vec<ModportMember>) -> Self {
         Self { id, members }
     }
@@ -55,7 +55,7 @@ impl Modport {
         }
     }
 
-    /// Returns the direction assigned to a named member.
+    /// Return the first declared direction, or `None` for an absent member.
     pub fn direction(&self, member: &BundleMemberId) -> Option<PortDirection> {
         self.members
             .iter()
@@ -75,7 +75,7 @@ pub struct SignalBundleMember {
 }
 
 impl SignalBundleMember {
-    /// Creates a typed bundle member.
+    /// Pair a name with its shape. Bundle validation rejects zero bus width.
     pub fn new(id: BundleMemberId, signal_type: PortSignalType) -> Self {
         Self { id, signal_type }
     }
@@ -115,13 +115,13 @@ impl SignalBundle {
         }
     }
 
-    /// Adds one allowed directional view.
+    /// Append a view without replacing a duplicate. Validate before binding.
     pub fn with_modport(mut self, modport: Modport) -> Self {
         self.modports.push(modport);
         self
     }
 
-    /// Finds a directional view by its bundle-local identity.
+    /// Borrow the first matching view, or `None` if this bundle has no such view.
     pub fn modport(&self, id: &ModportId) -> Option<&Modport> {
         self.modports.iter().find(|candidate| &candidate.id == id)
     }
@@ -154,7 +154,7 @@ pub struct SignalBundleEndpoint {
 }
 
 impl SignalBundleEndpoint {
-    /// Creates a circuit endpoint over existing boundary ports.
+    /// Record an endpoint. The library resolves its ports and checks the view during validation.
     pub fn new(
         id: BundleEndpointId,
         circuit: CircuitId,
@@ -175,111 +175,181 @@ impl SignalBundleEndpoint {
 /// Structural issue in bundle definitions or circuit endpoint declarations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SignalBundleValidationIssue {
+    /// Multiple definitions could supply the ports of an endpoint.
+    AmbiguousEndpointCircuit(
+        /// Referenced circuit definition.
+        CircuitId,
+    ),
+    /// The referenced boundary has ambiguous names, invalid types or missing nets.
+    InvalidEndpointSurface {
+        /// Definition in which the local identity is resolved.
+        circuit: CircuitId,
+        /// Local net and boundary validation diagnostics.
+        issues: Vec<crate::CircuitValidationIssue>,
+    },
     /// Two nominal bundle definitions share an identity.
-    DuplicateBundle(SignalBundleId),
+    DuplicateBundle(
+        /// Bundle identity in the library.
+        SignalBundleId,
+    ),
     /// A nominal bundle has no members.
-    EmptyBundle(SignalBundleId),
+    EmptyBundle(
+        /// Bundle identity in the library.
+        SignalBundleId,
+    ),
     /// A nominal bundle declares one member more than once.
     DuplicateBundleMember {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// A packed bundle member has an explicit zero width.
     InvalidBundleMemberSignalType {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// Two views in one bundle share an identity.
     DuplicateModport {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Directional view selected within the bundle.
         modport: ModportId,
     },
     /// A view references a member absent from its bundle.
     UnknownModportMember {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Directional view selected within the bundle.
         modport: ModportId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// A view assigns one member more than once.
     DuplicateModportMember {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Directional view selected within the bundle.
         modport: ModportId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// A view omits a member from its containing bundle.
     MissingModportMember {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Directional view selected within the bundle.
         modport: ModportId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// Two endpoints in one circuit share an identity.
     DuplicateEndpoint {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
     },
     /// An endpoint names no circuit in the hierarchy.
     UnknownEndpointCircuit {
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
     },
     /// An endpoint names no nominal bundle definition.
     UnknownEndpointBundle {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
     },
     /// An endpoint selects no view in its nominal bundle.
     UnknownEndpointModport {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Directional view selected within the bundle.
         modport: ModportId,
     },
     /// An endpoint references a member absent from its nominal bundle.
     UnknownEndpointMember {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// An endpoint binds one member more than once.
     DuplicateEndpointMember {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// An endpoint omits a member required by its nominal bundle.
     MissingEndpointMember {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
     },
     /// An endpoint binds one circuit port to multiple bundle members.
     DuplicateEndpointPort {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Boundary port addressed in this definition.
         port: PortId,
     },
     /// An endpoint references no boundary port in its circuit.
     UnknownEndpointPort {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Boundary port addressed in this definition.
         port: PortId,
     },
     /// A retained port direction does not implement its selected modport view.
     EndpointPortDirectionMismatch {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
+        /// Boundary port addressed in this definition.
         port: PortId,
+        /// Value required by the member or its selected view.
         expected: PortDirection,
+        /// Value exposed by the bound circuit port.
         actual: PortDirection,
     },
     /// A retained port's logical type disagrees with its bundle member.
     EndpointPortSignalTypeMismatch {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
+        /// Boundary port addressed in this definition.
         port: PortId,
+        /// Value required by the member or its selected view.
         expected: PortSignalType,
+        /// Value exposed by the bound circuit port.
         actual: PortSignalType,
     },
 }
@@ -326,7 +396,9 @@ impl SignalBundleLibrary {
         self
     }
 
-    /// Validates nominal definitions and their lowering onto circuit ports.
+    /// Check complete views, endpoint membership and each referenced circuit's
+    /// net and port declarations. Unfinished child wiring and unrelated device
+    /// models are outside this pass. Storage grows with declarations and issues.
     pub fn validate(&self, circuits: &CircuitLibrary) -> SignalBundleValidationReport {
         let mut issues = Vec::new();
         let mut bundles = BTreeMap::new();
@@ -389,11 +461,31 @@ impl SignalBundleLibrary {
             }
         }
 
-        let circuit_by_id = circuits
-            .circuits
+        let referenced = self
+            .endpoints
             .iter()
-            .map(|circuit| (circuit.id.clone(), circuit))
-            .collect::<BTreeMap<_, _>>();
+            .map(|endpoint| &endpoint.circuit)
+            .collect::<BTreeSet<_>>();
+        let mut circuit_by_id = BTreeMap::new();
+        for circuit in &circuits.circuits {
+            if !referenced.contains(&circuit.id) {
+                continue;
+            }
+            if circuit_by_id.insert(circuit.id.clone(), circuit).is_some() {
+                issues.push(SignalBundleValidationIssue::AmbiguousEndpointCircuit(
+                    circuit.id.clone(),
+                ));
+            }
+            let mut local = Vec::new();
+            let nets = circuit.validate_nets(&mut local);
+            circuit.validate_ports(&nets, &mut local);
+            if !local.is_empty() {
+                issues.push(SignalBundleValidationIssue::InvalidEndpointSurface {
+                    circuit: circuit.id.clone(),
+                    issues: local,
+                });
+            }
+        }
         let mut endpoint_ids = BTreeSet::new();
         for endpoint in &self.endpoints {
             if !endpoint_ids.insert((endpoint.circuit.clone(), endpoint.id.clone())) {
@@ -435,7 +527,9 @@ impl SignalBundleLibrary {
     /// The returned bindings are also appended to the selected
     /// [`crate::SubcircuitInstance`]. Bundle identity and member names are
     /// resolved away; existing hierarchy validation, ERC, and flattening then
-    /// operate on the ordinary per-port bindings.
+    /// operate on the ordinary per-port bindings. No mutation occurs on error.
+    /// Other required ports may still be unbound. Validate the entire library
+    /// after wiring to check sibling interactions and completeness.
     pub fn bind_subcircuit(
         &self,
         circuits: &mut CircuitLibrary,
@@ -460,16 +554,25 @@ impl SignalBundleLibrary {
             .iter()
             .position(|circuit| &circuit.id == parent)
             .ok_or_else(|| SignalBundleBindingError::UnknownParentCircuit(parent.clone()))?;
-        let child_id = circuits.circuits[parent_index]
+        let parent_circuit = &circuits.circuits[parent_index];
+        let mut candidates = parent_circuit
             .subcircuits
             .iter()
-            .find(|candidate| &candidate.id == instance)
-            .map(|candidate| candidate.circuit.clone())
-            .ok_or_else(|| SignalBundleBindingError::UnknownSubcircuitInstance {
+            .enumerate()
+            .filter(|(_, candidate)| &candidate.id == instance);
+        let (index, target) = candidates.next().ok_or_else(|| {
+            SignalBundleBindingError::UnknownSubcircuitInstance {
                 parent: parent.clone(),
                 instance: instance.clone(),
-            })?;
-        let child_endpoint = self.endpoint(&child_id, child_endpoint).ok_or_else(|| {
+            }
+        })?;
+        if candidates.next().is_some() {
+            return Err(SignalBundleBindingError::InvalidInstance(Box::new(
+                crate::CircuitValidationIssue::DuplicateSubcircuitInstance(instance.clone()),
+            )));
+        }
+        let child_id = &target.circuit;
+        let child_endpoint = self.endpoint(child_id, child_endpoint).ok_or_else(|| {
             SignalBundleBindingError::UnknownChildEndpoint {
                 circuit: child_id.clone(),
                 endpoint: child_endpoint.clone(),
@@ -493,7 +596,6 @@ impl SignalBundleLibrary {
         let child_view = bundle
             .modport(&child_endpoint.modport)
             .expect("validated child modport must exist");
-        let parent_circuit = &circuits.circuits[parent_index];
         let mut generated = Vec::with_capacity(bundle.members.len());
         for member in &bundle.members {
             let member = &member.id;
@@ -525,11 +627,25 @@ impl SignalBundleLibrary {
             });
         }
 
-        let target = circuits.circuits[parent_index]
-            .subcircuits
-            .iter_mut()
-            .find(|candidate| &candidate.id == instance)
-            .expect("selected subcircuit instance must still exist");
+        let mut bound = BTreeSet::new();
+        for binding in &target.ports {
+            if !bound.insert(&binding.port) {
+                return Err(SignalBundleBindingError::InvalidInstance(Box::new(
+                    crate::CircuitValidationIssue::DuplicateSubcircuitPortBinding {
+                        instance: instance.clone(),
+                        port: binding.port.clone(),
+                    },
+                )));
+            }
+            if !parent_circuit.nets.iter().any(|net| net.id == binding.net) {
+                return Err(SignalBundleBindingError::InvalidInstance(Box::new(
+                    crate::CircuitValidationIssue::UnknownSubcircuitParentNet {
+                        instance: instance.clone(),
+                        net: binding.net.clone(),
+                    },
+                )));
+            }
+        }
         for binding in &generated {
             if let Some(existing) = target
                 .ports
@@ -548,18 +664,38 @@ impl SignalBundleLibrary {
         }
         let unbound = generated
             .iter()
-            .filter(|binding| {
-                !target
-                    .ports
-                    .iter()
-                    .any(|candidate| candidate.port == binding.port)
-            })
+            .filter(|binding| !bound.contains(&binding.port))
             .cloned()
             .collect::<Vec<_>>();
-        target.ports.extend(unbound);
+        let child = circuits
+            .circuits
+            .iter()
+            .find(|circuit| &circuit.id == child_id)
+            .expect("validated endpoint definition must exist");
+        let mut types = parent_circuit
+            .ports
+            .iter()
+            .map(|port| (port.net.clone(), parent_circuit.port_signal_type(&port.id)))
+            .collect();
+        let mut issues = Vec::new();
+        crate::hierarchy::validate_bindings(
+            parent,
+            instance,
+            child,
+            target.ports.iter().chain(&unbound),
+            &mut types,
+            &mut issues,
+        );
+        if !issues.is_empty() {
+            return Err(SignalBundleBindingError::InvalidBindings(issues));
+        }
+        circuits.circuits[parent_index].subcircuits[index]
+            .ports
+            .extend(unbound);
         Ok(generated)
     }
 
+    /// Look up a validated endpoint by both owning circuit and local name.
     fn endpoint(
         &self,
         circuit: &CircuitId,
@@ -571,6 +707,7 @@ impl SignalBundleLibrary {
     }
 }
 
+/// Check a complete one-to-one member mapping against declared directions and types.
 fn validate_endpoint(
     endpoint: &SignalBundleEndpoint,
     circuit: &Circuit,
@@ -660,6 +797,7 @@ fn validate_endpoint(
     }
 }
 
+/// Resolve a member after validation established total, unique coverage.
 fn endpoint_port<'a>(endpoint: &'a SignalBundleEndpoint, member: &BundleMemberId) -> &'a PortId {
     &endpoint
         .ports
@@ -672,50 +810,90 @@ fn endpoint_port<'a>(endpoint: &'a SignalBundleEndpoint, member: &BundleMemberId
 /// Failure to lower a checked bundle connection into hierarchy port bindings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SignalBundleBindingError {
+    /// The selected instance is ambiguous or an existing local binding is malformed.
+    InvalidInstance(
+        /// Local failure on the selected hierarchy edge.
+        Box<crate::CircuitValidationIssue>,
+    ),
+    /// Existing and proposed wiring together violate the selected child interface.
+    InvalidBindings(
+        /// Cross-definition failures for the combined port bindings.
+        Vec<crate::CircuitLibraryValidationIssue>,
+    ),
     /// Bundle definitions or endpoints are structurally invalid.
-    InvalidBundleLibrary(SignalBundleValidationReport),
+    InvalidBundleLibrary(
+        /// Collected bundle and endpoint failures.
+        SignalBundleValidationReport,
+    ),
     /// The selected parent circuit is absent.
-    UnknownParentCircuit(CircuitId),
+    UnknownParentCircuit(
+        /// Referenced circuit definition.
+        CircuitId,
+    ),
     /// The selected child instance is absent from the parent.
     UnknownSubcircuitInstance {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
     },
     /// The selected parent endpoint is absent from the parent circuit.
     UnknownParentEndpoint {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
     },
     /// The selected child endpoint is absent from the instantiated child circuit.
     UnknownChildEndpoint {
+        /// Definition in which the local identity is resolved.
         circuit: CircuitId,
+        /// Circuit-local endpoint being checked.
         endpoint: BundleEndpointId,
     },
     /// The endpoints expose different nominal bundle types.
     BundleMismatch {
+        /// Nominal type selected by the parent endpoint.
         parent: SignalBundleId,
+        /// Nominal type selected by the child endpoint.
         child: SignalBundleId,
     },
     /// One member's endpoint directions are not conjugates.
     NonDualMember {
+        /// Nominal bundle in which the member or view is resolved.
         bundle: SignalBundleId,
+        /// Bundle-local signal being checked.
         member: BundleMemberId,
+        /// Direction presented by the parent endpoint.
         parent: PortDirection,
+        /// Direction presented by the child endpoint.
         child: PortDirection,
     },
     /// An existing explicit binding disagrees with the bundle-derived binding.
     ConflictingExistingBinding {
+        /// Definition containing the child instance.
         parent: CircuitId,
+        /// Child instance name in its direct parent.
         instance: SubcircuitInstanceId,
+        /// Port of the selected child instance.
         port: PortId,
+        /// Parent net already selected for the port.
         existing: NetId,
+        /// Parent net required by the endpoint mapping.
         proposed: NetId,
     },
 }
 
 impl std::fmt::Display for SignalBundleBindingError {
+    /// Summarize the failure for display while retaining typed details on the variant.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidInstance(issue) => {
+                write!(formatter, "invalid subcircuit instance: {issue:?}")
+            }
+            Self::InvalidBindings(issues) => {
+                write!(formatter, "{} invalid child connection(s)", issues.len())
+            }
             Self::InvalidBundleLibrary(report) => write!(
                 formatter,
                 "signal bundle library has {} validation issue(s)",

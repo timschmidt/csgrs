@@ -679,7 +679,7 @@ pub enum CircuitValidationIssue {
         /// Repeated local instance name.
         CircuitInstanceId,
     ),
-    /// Two instances share one component identity used by simulation stamps.
+    /// Distinct instances or scopes share one component identity used by stamps.
     DuplicateComponent(
         /// Repeated key for simulation stamps and source lookup.
         ComponentId,
@@ -859,6 +859,17 @@ pub struct CircuitValidationReport {
 }
 
 impl CircuitValidationReport {
+    /// Keep unresolved scalar proofs visible even alongside structural failures.
+    pub(crate) fn has_unresolved(&self) -> bool {
+        self.issues.iter().any(|issue| {
+            matches!(
+                issue,
+                CircuitValidationIssue::IndeterminateRailCurrent(_)
+                    | CircuitValidationIssue::UnresolvedSourceTiming { .. }
+            )
+        })
+    }
+
     /// True when the checks found neither a violation nor an unresolved bound.
     /// This snapshot cannot validate later edits or guarantee a solvable system.
     pub fn is_valid(&self) -> bool {
@@ -923,6 +934,93 @@ pub struct Circuit {
 }
 
 impl Circuit {
+    /// Index local net identities and check the single-reference convention.
+    pub(crate) fn validate_nets(
+        &self,
+        issues: &mut Vec<CircuitValidationIssue>,
+    ) -> BTreeSet<NetId> {
+        let mut net_ids = BTreeSet::new();
+        let mut ground_count = 0_usize;
+        for net in &self.nets {
+            if !net_ids.insert(net.id.clone()) {
+                issues.push(CircuitValidationIssue::DuplicateNet(net.id.clone()));
+            }
+            ground_count += usize::from(net.is_ground);
+        }
+        if ground_count > 1 {
+            issues.push(CircuitValidationIssue::MultipleGroundNets);
+        }
+
+        net_ids
+    }
+
+    /// Check boundary names, declared types and their underlying net references
+    /// independently of device data and unfinished hierarchy edges.
+    pub(crate) fn validate_ports(
+        &self,
+        net_ids: &BTreeSet<NetId>,
+        issues: &mut Vec<CircuitValidationIssue>,
+    ) {
+        let mut port_ids = BTreeSet::new();
+        for port in &self.ports {
+            if !port_ids.insert(port.id.clone()) {
+                issues.push(CircuitValidationIssue::DuplicatePort(port.id.clone()));
+            }
+            if !net_ids.contains(&port.net) {
+                issues.push(CircuitValidationIssue::UnknownPortNet {
+                    port: port.id.clone(),
+                    net: port.net.clone(),
+                });
+            }
+        }
+        let mut typed_ports = BTreeSet::new();
+        for declaration in &self.port_types {
+            if !port_ids.contains(&declaration.port) {
+                issues.push(CircuitValidationIssue::UnknownPortTypeDeclaration(
+                    declaration.port.clone(),
+                ));
+            }
+            if !typed_ports.insert(declaration.port.clone()) {
+                issues.push(CircuitValidationIssue::DuplicatePortTypeDeclaration(
+                    declaration.port.clone(),
+                ));
+            }
+            if !declaration.signal_type.is_valid() {
+                issues.push(CircuitValidationIssue::InvalidPortSignalType(
+                    declaration.port.clone(),
+                ));
+            }
+        }
+        self.check_port_types(|net| net, &mut BTreeMap::new(), issues);
+    }
+
+    /// Check every boundary against the first signal shape seen on the same
+    /// mapped net. Hierarchy uses this before dropping internal child ports.
+    pub(crate) fn check_port_types<'a>(
+        &'a self,
+        mapped: impl Fn(&'a NetId) -> &'a NetId,
+        net_types: &mut BTreeMap<NetId, PortSignalType>,
+        issues: &mut Vec<CircuitValidationIssue>,
+    ) {
+        for port in &self.ports {
+            let net = mapped(&port.net);
+            let signal_type = self.port_signal_type(&port.id);
+            match net_types.get(net) {
+                Some(first) if first != &signal_type => {
+                    issues.push(CircuitValidationIssue::IncompatiblePortSignalTypes {
+                        net: net.clone(),
+                        first: first.clone(),
+                        second: signal_type,
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    net_types.insert(net.clone(), signal_type);
+                }
+            }
+        }
+    }
+
     /// Creates an empty circuit with explicit transient and adapter policy.
     pub fn new(
         id: CircuitId,
@@ -1065,17 +1163,7 @@ impl Circuit {
     /// Working sets and issue lists grow with the input without a byte cap.
     pub fn validate(&self) -> CircuitValidationReport {
         let mut issues = Vec::new();
-        let mut net_ids = BTreeSet::new();
-        let mut ground_count = 0_usize;
-        for net in &self.nets {
-            if !net_ids.insert(net.id.clone()) {
-                issues.push(CircuitValidationIssue::DuplicateNet(net.id.clone()));
-            }
-            ground_count += usize::from(net.is_ground);
-        }
-        if ground_count > 1 {
-            issues.push(CircuitValidationIssue::MultipleGroundNets);
-        }
+        let net_ids = self.validate_nets(&mut issues);
 
         let mut bus_ids = BTreeSet::new();
         for bus in &self.buses {
@@ -1159,53 +1247,7 @@ impl Circuit {
             }
         }
 
-        let mut port_ids = BTreeSet::new();
-        for port in &self.ports {
-            if !port_ids.insert(port.id.clone()) {
-                issues.push(CircuitValidationIssue::DuplicatePort(port.id.clone()));
-            }
-            if !net_ids.contains(&port.net) {
-                issues.push(CircuitValidationIssue::UnknownPortNet {
-                    port: port.id.clone(),
-                    net: port.net.clone(),
-                });
-            }
-        }
-        let mut typed_ports = BTreeSet::new();
-        for declaration in &self.port_types {
-            if !port_ids.contains(&declaration.port) {
-                issues.push(CircuitValidationIssue::UnknownPortTypeDeclaration(
-                    declaration.port.clone(),
-                ));
-            }
-            if !typed_ports.insert(declaration.port.clone()) {
-                issues.push(CircuitValidationIssue::DuplicatePortTypeDeclaration(
-                    declaration.port.clone(),
-                ));
-            }
-            if !declaration.signal_type.is_valid() {
-                issues.push(CircuitValidationIssue::InvalidPortSignalType(
-                    declaration.port.clone(),
-                ));
-            }
-        }
-        let mut net_types = BTreeMap::<NetId, PortSignalType>::new();
-        for port in &self.ports {
-            let signal_type = self.port_signal_type(&port.id);
-            match net_types.get(&port.net) {
-                Some(first) if first != &signal_type => {
-                    issues.push(CircuitValidationIssue::IncompatiblePortSignalTypes {
-                        net: port.net.clone(),
-                        first: first.clone(),
-                        second: signal_type,
-                    });
-                }
-                Some(_) => {}
-                None => {
-                    net_types.insert(port.net.clone(), signal_type);
-                }
-            }
-        }
+        self.validate_ports(&net_ids, &mut issues);
 
         let mut model_ids = BTreeSet::new();
         for model in &self.device_models {

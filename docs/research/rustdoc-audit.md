@@ -40125,6 +40125,90 @@ on local evidence branch `rustdoc-ac-bias-20261215` at
 `docs/evidence-archive.tsv` is
 `08855a96e9168494d0cac37364e8aee50e7fec15d0a0171472aea7182221a4b0`.
 
+## Hypercircuit hierarchy, intent and bundle connections (2026-12-15)
+
+Read all authored items in `crates/hypercircuit/src/hierarchy.rs`,
+`crates/hypercircuit/src/interface.rs`, `crates/hypercircuit/src/intent.rs`,
+`crates/hypercircuit/tests/hierarchy.rs`, `crates/hypercircuit/tests/interface.rs`,
+`crates/hypercircuit/tests/intent.rs`, `crates/hypercircuit/tests/coppertrace_erc.rs`
+and `crates/hypercircuit/examples/hierarchical_schematic.rs`. Rechecked
+the shared net and port passes in `crates/hypercircuit/src/model.rs`,
+the scope spelling in `crates/hypercircuit/src/identity.rs` and
+`crates/hypercircuit/src/layout_module.rs`, composition in
+`crates/hypercircuit/tests/layout_module.rs` and unresolved validation
+in `crates/hypercircuit/src/simulation.rs`. Followed root alias resolution
+in the ERC supply check. The rest of the ERC implementation remains
+a separate review.
+
+### Reproductions and admission
+
+P6, P8, P11, P19, P30 and P35 apply to every local definition, parameter
+target, optional or connected boundary, global declaration and authoring
+reference. Fourteen focused cases failed against `5d5741818`. Forwarding
+to an absent child and binding through a duplicate parent panicked.
+Direct checks also reproduced an accidental short, phantom unused
+globals, split root aliases, dropped ground, lost scalar uncertainty,
+missing cancellation, stale model pins, inconsistent source coordinates
+and partial or invalid wiring. Two additional failures exposed a root
+stamp capturing a generated component name and an optional boundary
+losing its signal shape at a global join.
+
+Retained 22 new tests. Check the full library before flattening. Restrict
+global allocation and ground propagation to actual occurrences. Preserve
+root and child identity maps and use them for terminals and ERC. Encode
+path segments consistently in circuit and layout composition. Check joined
+signal types before removing child ports. Preserve unresolved local and
+global numerical checks. Bind a bundle only after validating the proposed
+and existing ports together. Other unbound child ports remain available
+for incremental construction. The whole library still requires validation
+after wiring. Caller changes are in `docs/MIGRATIONS.md`.
+
+Cycle detection and expansion use explicit stacks. Checked a 300-edge
+chain and a closed cycle on a 256 KiB thread stack. A pre-cancelled
+attempt returns the work receipt and a fresh attempt succeeds. Expansion
+polls between occurrences. Repeated fanout can still grow exponentially
+and retained path length can grow quadratically on a chain. No total
+work or heap cap is established. The editor-coordinate checks cannot
+verify source contents. Role assignment cannot certify physical behavior.
+
+### Configuration and cost evidence
+
+Focused locked tests passed with 132 default, 186 layout and 239
+interchange, behavior-async and dispatch-trace tests, with no skips.
+Covered library tests, hierarchy, bundle, intent, ERC, CopperTrace ERC,
+declarative, DC and event simulation, MNA, schematic and README.
+Layout added composition, project and authoring. Combined added dispatch,
+interchange, event interchange, project manifest and CopperTrace examples.
+Clippy passed with warnings denied for those targets and the applicable
+examples. Workspace format and combined private Cargo docs passed.
+The four combined examples ran. The two KiCad files were written under
+the temporary directory and the example imported the in-memory strings.
+The owner waived the complete CI matrix for this session.
+
+Private HTML and JSON using Cargo arguments and warnings denied gave
+133/133 hierarchy, 158/158 interface and 253/253 intent items in all
+three configurations, excluding derived trait members. The first pass
+caught nine undocumented intent variants even though their payloads
+had comments. Checked rendered names, failure causes, private traversal,
+span and bundle methods. Test inventories gave 11/11 hierarchy, 6/6
+interface, 2/2 intent and 3/3 CopperTrace ERC, plus 7/7 layout module
+when enabled. The schematic example gave 3/3. Separately checked
+expanded top-level test comments for 22 hierarchy tests (23 combined),
+11 interface, five intent, three CopperTrace ERC and three layout module
+(four combined). Reviewed generated serialization fields and missing
+and duplicate field handling on subcircuit instances, bundle libraries
+and intent. Omitted parameter overrides still default to an empty list.
+
+P36 and P37 measurements are in `docs/research/feature-tradeoffs.md`.
+The same four completed default fixtures requested fewer allocation
+bytes while the report, library and development probe grew. No runtime,
+peak memory or shipped binary conclusion.
+
+Verified 22 files (92,687 bytes) on local evidence branch
+`rustdoc-hierarchy-20261215` at `78e46e45e7e79589e38c6d6c74327259e1fd0272`.
+The digest in `docs/evidence-archive.tsv` is
+`a0a57d3cae8b233c5e3bae04ce2f23a012d7de2a06b53c8fff048f7bfee4f69c`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

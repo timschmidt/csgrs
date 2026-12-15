@@ -1,3 +1,5 @@
+//! Draw one signal across two linked schematic sheets and optionally export the book to KiCad.
+
 use std::collections::BTreeMap;
 
 use hypercircuit::{
@@ -8,10 +10,15 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Place a junction or sheet port at exact integer drawing coordinates.
 fn point(x: i64, y: i64) -> SchematicPoint {
     SchematicPoint::new(Real::from(x), Real::from(y))
 }
 
+/// Print each SVG page size. With an output directory, create it if needed,
+/// overwrite matching sheet files and import the in-memory export against
+/// the same circuit. A failed write can leave an incomplete directory.
+/// Reimport checks the projection without proving exact source recovery.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signal = NetId::new("SIGNAL")?;
     let circuit = Circuit::new(

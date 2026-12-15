@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit hierarchy and connection identity (15 December 2026)
+
+Keep the root alias map, collision checks and explicit traversal stacks.
+They prevent accidental connections, preserve the source of a terminal
+and permit deep acyclic graphs without one call frame per scope. The
+builder moves pending child instances and completed maps. The hierarchy
+report grew from 344 to 368 inline bytes and the error from 32 to 40.
+The bundle error stayed at 120 bytes with boxed local diagnostics.
+
+Two fresh processes per revision ran the same default development
+fixtures and assertions on x86_64 Linux with rustc 1.100.0. Counts
+include setup, flattening, and the downstream checks in each fixture.
+
+| Fixture | `5d5741818` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Two loads and MNA assembly | 465 / 42,184 | 434 / 41,240 |
+| Default and overridden parameters through solve and replay | 704 / 42,085 | 668 / 41,102 |
+| Forwarded resistance through a wrapper | 510 / 34,257 | 478 / 33,490 |
+| Two ground aliases joined by intent | 133 / 13,832 | 109 / 10,915 |
+
+The library archive grew by 615,392 bytes, summed object text by
+118,878 bytes and development probe text by 148,360 bytes. The comparison
+includes the accompanying intent, validation and diagnostic changes.
+No timing, peak memory or shipped binary claim. At release review, measure
+wide repeated definitions and retained full paths in deep graphs. Commands
+and samples are in `docs/evidence/2026-12-15-hypercircuit-hierarchy` in
+the local archive.
+
 ### Hypercircuit DC evidence for small-signal AC (15 December 2026)
 
 Keep the solver-issued acceptance record. A converged report now retains

@@ -5,6 +5,46 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit hierarchy, bundle and intent admission (2026-12-15)
+
+### Resolving flattened names
+
+Use `CircuitFlatteningReport::root_nets` to resolve authored root nets.
+Include the new field when constructing reports or use `..` when matching.
+The first root net in declaration order represents aliases with the same
+global key. Otherwise the first instantiated declaration allocates the
+global. Unused definitions still undergo validation and contribute no
+flat nets. Ground markers follow connected ports and aliases. Distinct
+ground representatives, incompatible boundary types and conflicting
+rail declarations can prevent flattening.
+
+Use `FlattenedCircuitScope::path` for the original segments and its
+`nets` and `instances` maps for generated IDs. Rebuild cached flattened
+circuits and composed layouts from the authored definitions. In generated
+names, each path segment and child leaf escapes `%` as `%25` and `/` as
+`%2F`. For example, a single child named `a/b` yields `a%2Fb/R` for its
+local `R`, while two successive children still yield `a/b/R`. Preserve
+root names verbatim. A generated net can receive a prefix and numeric
+suffix to avoid a collision. Conflicting root and child component owners
+fail with `DuplicateComponent`, including owners of manual stamps.
+
+### Updating validation and error handling
+
+- Handle `CircuitLibraryValidationIssue::UnresolvedCircuit` alongside
+  `InvalidCircuit`. Inspect the full local issue list in either case.
+  Forwarding to a missing child retains `UnknownModuleParameterTarget`.
+- Handle `HierarchyError::WorkDenied` and `IndeterminateRailAgreement`.
+  `DesignIntentIssue::IndeterminateGlobalValue` means strict equality
+  was undecided for matching nominal metadata. A proved difference or
+  incompatible metadata still yields `ConflictingGlobalNet`. Resolve
+  the comparison before relying on a joined circuit.
+- Handle `SignalBundleValidationIssue::AmbiguousEndpointCircuit` and
+  `InvalidEndpointSurface`, and `SignalBundleBindingError::InvalidInstance`
+  and `InvalidBindings`. Failed binding leaves the library unchanged.
+  Run library validation after completing all child connections.
+- Give pin origins a declared model terminal. Byte offsets and editor
+  coordinates must agree on ordering, including equality for empty spans.
+
 ## Hypercircuit Newton evidence and small-signal AC (2026-12-15)
 
 ### Producing and reusing a bias

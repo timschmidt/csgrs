@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Hierarchy flattening records root net aliases, escapes path segments and
+  preserves ground and signal types through joins. Bundle binding checks
+  the complete proposed edge before mutation. Handle new hierarchy,
+  bundle and intent diagnostics in [migration notes](../../docs/MIGRATIONS.md).
 - AC promotion checks solver-issued evidence and rechecks the receiving
   circuit's bias equations. Obtain Newton reports from the solver. Handle
   new AC and MNA failures and preserve the positions of optional device

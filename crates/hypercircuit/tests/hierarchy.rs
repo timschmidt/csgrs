@@ -1,3 +1,5 @@
+//! Hierarchy validation, exact parameter application and flattened electrical identity.
+
 use hypercircuit::{
     AdapterKind, Bus, BusId, BusSlice, BusSliceId, BusSliceOrder, Circuit, CircuitId,
     CircuitInstance, CircuitInstanceId, CircuitLibrary, CircuitLibraryValidationIssue,
@@ -10,6 +12,7 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Start with a static DC definition containing no topology.
 fn empty(id: &str) -> Circuit {
     Circuit::new(
         CircuitId::new(id).unwrap(),
@@ -18,6 +21,7 @@ fn empty(id: &str) -> Circuit {
     )
 }
 
+/// Reject a bus and a scalar logic signal attached to one parent net.
 #[test]
 fn typed_hierarchy_rejects_incompatible_signal_shapes_on_one_parent_net() {
     let shared = NetId::new("shared").unwrap();
@@ -79,6 +83,7 @@ fn typed_hierarchy_rejects_incompatible_signal_shapes_on_one_parent_net() {
     )));
 }
 
+/// Reject competing logical shapes before the definition crosses a hierarchy edge.
 #[test]
 fn one_net_cannot_expose_incompatible_boundary_signal_types() {
     let shared = NetId::new("shared").unwrap();
@@ -135,6 +140,7 @@ fn one_net_cannot_expose_incompatible_boundary_signal_types() {
     )));
 }
 
+/// Build a reusable load with one rail, a sliced bus and an explicit conductance.
 fn resistor_module() -> Circuit {
     let signal = NetId::new("signal").unwrap();
     let model = DeviceModelId::new("resistor").unwrap();
@@ -196,6 +202,7 @@ fn resistor_module() -> Circuit {
         })
 }
 
+/// Attach the reusable load to a chosen parent net through its required port.
 fn child_instance(id: &str, net: &NetId) -> SubcircuitInstance {
     SubcircuitInstance {
         id: SubcircuitInstanceId::new(id).unwrap(),
@@ -208,6 +215,7 @@ fn child_instance(id: &str, net: &NetId) -> SubcircuitInstance {
     }
 }
 
+/// Verify scoped identities, shared rails and exact addition of two conductances in MNA.
 #[test]
 fn reusable_modules_flatten_with_namespaced_ids_and_remapped_mna_stamps() {
     let output = NetId::new("OUT").unwrap();
@@ -241,6 +249,7 @@ fn reusable_modules_flatten_with_namespaced_ids_and_remapped_mna_stamps() {
     assert_eq!(mna.matrix, vec![vec![Real::from(4)]]);
 }
 
+/// Collect missing connections and a closed cycle without attempting expansion.
 #[test]
 fn hierarchy_validation_rejects_missing_ports_and_recursive_definitions() {
     let output = NetId::new("OUT").unwrap();
@@ -290,6 +299,7 @@ fn hierarchy_validation_rejects_missing_ports_and_recursive_definitions() {
     );
 }
 
+/// Join two child occurrences through their shared global without synthetic ports.
 #[test]
 fn authored_globals_join_same_named_nets_without_boundary_ports() {
     let child_global = NetId::new("local-ground-name").unwrap();
@@ -348,6 +358,7 @@ fn authored_globals_join_same_named_nets_without_boundary_ports() {
     assert_eq!(report.scopes[1].nets[&child_global], root_global);
 }
 
+/// Reject a port binding that would remove the global identity of a child net.
 #[test]
 fn global_child_port_cannot_bind_to_a_local_parent_net() {
     let child_net = NetId::new("supply").unwrap();
@@ -401,6 +412,7 @@ fn global_child_port_cannot_bind_to_a_local_parent_net() {
     ));
 }
 
+/// Trace local nets and instances into the corresponding scoped source waveforms.
 #[test]
 fn flattening_exposes_scope_maps_and_namespaces_source_stimuli() {
     let output = NetId::new("OUT").unwrap();
@@ -514,6 +526,7 @@ fn flattening_exposes_scope_maps_and_namespaces_source_stimuli() {
     );
 }
 
+/// Give an integer parameter a canonical unit and identifiable source.
 fn parameter(name: &str, value: i64, unit: &str, source: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -523,6 +536,7 @@ fn parameter(name: &str, value: i64, unit: &str, source: &str) -> CircuitParamet
     }
 }
 
+/// Declare both required passive terminals for the parameterized load.
 fn resistor_pins() -> Vec<DevicePin> {
     ["+", "-"]
         .into_iter()
@@ -534,6 +548,7 @@ fn resistor_pins() -> Vec<DevicePin> {
         .collect()
 }
 
+/// Route two public resistance settings to distinct instance and model targets.
 fn parameterized_resistor_module() -> Circuit {
     let output = NetId::new("OUT").unwrap();
     let reference = NetId::new("REF").unwrap();
@@ -622,6 +637,7 @@ fn parameterized_resistor_module() -> Circuit {
         })
 }
 
+/// Bind both terminals and supply the chosen overrides for one occurrence.
 fn parameterized_instance(
     id: &str,
     circuit: &str,
@@ -646,6 +662,7 @@ fn parameterized_instance(
     }
 }
 
+/// Compare custom values and default provenance, then assemble and replay the exact solve.
 #[test]
 fn exact_module_overrides_apply_to_instance_and_model_parameters_before_mna() {
     let output = NetId::new("OUT").unwrap();
@@ -722,6 +739,7 @@ fn exact_module_overrides_apply_to_instance_and_model_parameters_before_mna() {
     assert!(solution.replay.accepted);
 }
 
+/// Follow one override through a wrapper to the selected grandchild.
 #[test]
 fn module_parameters_forward_through_nested_subcircuits() {
     let leaf = parameterized_resistor_module();
@@ -802,6 +820,7 @@ fn module_parameters_forward_through_nested_subcircuits() {
     assert_eq!(resistor.parameters[0].source, "nested-root.override");
 }
 
+/// Reject stale targets, incompatible units and manual stamps that bypass parameter application.
 #[test]
 fn parameter_validation_rejects_unknown_units_targets_and_stale_stamps() {
     let mut invalid = parameterized_resistor_module();
@@ -856,6 +875,7 @@ fn parameter_validation_rejects_unknown_units_targets_and_stale_stamps() {
     )));
 }
 
+/// Preserve parameter declarations and exact override data across native replay.
 #[cfg(feature = "interchange")]
 #[test]
 fn module_parameter_declarations_and_overrides_round_trip_exactly() {
@@ -886,4 +906,351 @@ fn module_parameter_declarations_and_overrides_round_trip_exactly() {
     let module = parameterized_resistor_module();
     let json = serde_json::to_string(&module).unwrap();
     assert_eq!(serde_json::from_str::<Circuit>(&json).unwrap(), module);
+}
+
+/// Shared exact identity that the strict predicate cannot currently resolve.
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Place the root first and retain any additional definitions, including unused ones.
+fn hierarchy(root: Circuit, children: impl IntoIterator<Item = Circuit>) -> CircuitLibrary {
+    CircuitLibrary {
+        root: root.id.clone(),
+        circuits: std::iter::once(root).chain(children).collect(),
+    }
+}
+
+/// Instantiate a definition without explicit boundary wiring or parameter overrides.
+fn nested(id: &str, child: &Circuit) -> SubcircuitInstance {
+    SubcircuitInstance {
+        id: SubcircuitInstanceId::new(id).unwrap(),
+        circuit: child.id.clone(),
+        ports: vec![],
+        parameter_overrides: vec![],
+    }
+}
+
+/// Assign one local net a reusable ground key without changing its physical marker.
+fn global(circuit: &Circuit, net: &str, key: &str) -> NetIntent {
+    NetIntent {
+        circuit: circuit.id.clone(),
+        net: NetId::new(net).unwrap(),
+        kind: NetKind::Ground,
+        scope: NetScope::Global(key.into()),
+        net_class: None,
+        nominal_value: None,
+    }
+}
+
+/// Keep the missing-target issue when no child instance exists to receive a parameter.
+#[test]
+fn guard_forwarding_to_absent_instance_keeps_local_diagnostic() {
+    let root = empty("root").with_module_parameter(CircuitModuleParameter {
+        name: "resistance".into(),
+        default: Real::one(),
+        unit: "ohm".into(),
+        source: "default".into(),
+        targets: vec![CircuitModuleParameterTarget::SubcircuitParameter {
+            instance: SubcircuitInstanceId::new("missing").unwrap(),
+            parameter: "r".into(),
+        }],
+    });
+    let library = hierarchy(root, []);
+    assert!(matches!(library.validate().issues.as_slice(),
+        [CircuitLibraryValidationIssue::InvalidCircuit { issues, .. }]
+        if matches!(issues.as_slice(), [CircuitValidationIssue::UnknownModuleParameterTarget { .. }])));
+    assert!(library.flatten().is_err());
+}
+
+/// Exclude unused globals and ignore their ground markers during assembly.
+#[test]
+fn guard_unused_definition_cannot_add_or_ground_flat_nets() {
+    let root = empty("root").with_net(Net {
+        id: NetId::new("live").unwrap(),
+        is_ground: false,
+    });
+    let unused = empty("unused")
+        .with_net(Net {
+            id: NetId::new("off").unwrap(),
+            is_ground: true,
+        })
+        .with_net(Net {
+            id: NetId::new("ghost").unwrap(),
+            is_ground: false,
+        });
+    let intent = DesignIntent {
+        nets: vec![
+            global(&root, "live", "shared"),
+            global(&unused, "off", "shared"),
+            global(&unused, "ghost", "ghost"),
+        ],
+        ..Default::default()
+    };
+    let library = hierarchy(root, [unused]);
+    let flat = library.flatten_with_intent(&intent).unwrap();
+    assert_eq!(flat.circuit.nets, library.circuits[0].nets);
+}
+
+/// Remap buses, ports, device pins, rails and manual stamp terminals together.
+#[test]
+fn guard_root_aliases_rewrite_all_terminal_references() {
+    let mut root = resistor_module();
+    let canonical = NetId::new("common").unwrap();
+    root.nets.insert(
+        0,
+        Net {
+            id: canonical.clone(),
+            is_ground: false,
+        },
+    );
+    root.nets[1].is_ground = true;
+    root.rails[0].kind = RailKind::Ground;
+    let intent = DesignIntent {
+        nets: vec![
+            global(&root, "signal", "GND"),
+            global(&root, "common", "GND"),
+        ],
+        ..Default::default()
+    };
+    let report = hierarchy(root, []).flatten_with_intent(&intent).unwrap();
+    assert_eq!(report.root_nets[&NetId::new("signal").unwrap()], canonical);
+    let flat = report.circuit;
+    assert_eq!(
+        flat.nets,
+        vec![Net {
+            id: canonical.clone(),
+            is_ground: true
+        }]
+    );
+    assert_eq!(flat.ports[0].net, canonical);
+    assert_eq!(
+        flat.buses[0].nets.as_slice(),
+        std::slice::from_ref(&canonical)
+    );
+    assert_eq!(flat.instances[0].pins[0].net, canonical);
+    assert_eq!(flat.rails[0].net, canonical);
+    assert!(
+        matches!(&flat.stamps[0],LinearStamp::Conductance {pos:Some(n),component,..} if *n==canonical && component.as_str()=="R")
+    );
+}
+
+/// Separate authored slash and percent text from scope boundaries and reserved fallback names.
+#[test]
+fn guard_generated_nets_never_short_authored_names_or_paths() {
+    let local = NetId::new("x/y").unwrap();
+    let leaf = empty("leaf").with_net(Net {
+        id: local.clone(),
+        is_ground: false,
+    });
+    let wrapper = empty("wrapper").with_subcircuit(nested("b", &leaf));
+    let mut root = empty("root")
+        .with_subcircuit(nested("a/b", &leaf))
+        .with_subcircuit(nested("a", &wrapper))
+        .with_subcircuit(nested("a%2Fb", &leaf));
+    for name in ["a/b/x/y", "a/b/x%2Fy", "@local/a/b/x%2Fy"] {
+        root.nets.push(Net {
+            id: NetId::new(name).unwrap(),
+            is_ground: false,
+        });
+    }
+    let report = hierarchy(root, [wrapper, leaf])
+        .flatten_with_scopes()
+        .unwrap();
+    assert_eq!(report.circuit.nets.len(), 6);
+    let ids = report
+        .scopes
+        .iter()
+        .filter_map(|s| s.nets.get(&local))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 3);
+    assert!(
+        report.circuit.nets[..3]
+            .iter()
+            .all(|n| !ids.contains(&n.id))
+    );
+    assert_eq!(report.scopes[0].path[0].as_str(), "a/b");
+}
+
+/// Keep an explicit child reference marker when a port maps onto an unmarked parent.
+#[test]
+fn guard_bound_ground_survives_port_elimination() {
+    let mut child = resistor_module();
+    child.nets[0].is_ground = true;
+    child.rails.clear();
+    let net = NetId::new("parent").unwrap();
+    let root = empty("root")
+        .with_net(Net {
+            id: net.clone(),
+            is_ground: false,
+        })
+        .with_subcircuit(child_instance("child", &net));
+    assert!(hierarchy(root, [child]).flatten().unwrap().nets[0].is_ground);
+}
+
+/// Preserve an undecided strict voltage comparison as a rail agreement failure.
+#[test]
+fn guard_rail_uncertainty_is_not_a_duplicate() {
+    let net = NetId::new("parent").unwrap();
+    let root = empty("root")
+        .with_net(Net {
+            id: net.clone(),
+            is_ground: false,
+        })
+        .with_subcircuit(child_instance("child", &net))
+        .with_rail(RailIntent {
+            net: net.clone(),
+            nominal_voltage: Some(Real::from(3) + symbolic::symbolic_zero()),
+            max_current: Some(Real::one()),
+            kind: RailKind::Reference,
+        });
+    let error = hierarchy(root, [resistor_module()]).flatten().unwrap_err();
+    assert_eq!(
+        error,
+        hypercircuit::HierarchyError::IndeterminateRailAgreement(net)
+    );
+}
+
+/// Return the ambient work receipt and allow a fresh attempt on the same library.
+#[test]
+fn guard_cancelled_hierarchy_can_be_retried() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let library = hierarchy(empty("root"), []);
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut error = None;
+    let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        error = library.flatten().err();
+    });
+    assert!(error.is_some());
+    assert_eq!(
+        error,
+        Some(hypercircuit::HierarchyError::WorkDenied(
+            hypercircuit::CircuitError::WorkDenied(outcome.result.unwrap_err())
+        ))
+    );
+    assert_eq!(library.flatten().unwrap(), library.circuits[0]);
+}
+
+/// Keep an unresolved current bound distinct from structural rejection.
+#[test]
+fn guard_unresolved_rail_limit_preserves_the_validation_report() {
+    let mut root = resistor_module();
+    root.rails[0].max_current = Some(symbolic::symbolic_zero());
+    let report = hierarchy(root, []).validate();
+    assert!(!report.is_valid());
+    assert!(
+        matches!(report.issues.as_slice(),[CircuitLibraryValidationIssue::UnresolvedCircuit{issues,..}] if matches!(issues.as_slice(),[CircuitValidationIssue::IndeterminateRailCurrent(_)]))
+    );
+}
+
+/// Exercise traversal depth independently of the host thread stack, then close a cycle.
+#[test]
+fn deep_paths_use_heap_frames_and_report_the_closed_cycle() {
+    std::thread::Builder::new().stack_size(256*1024).spawn(|| {
+        let mut circuits=(0..=300).map(|n| empty(&format!("level-{n:03}"))).collect::<Vec<_>>();
+        for i in 0..300 {
+            let edge=nested("step",&circuits[i+1]);
+            circuits[i].subcircuits.push(edge);
+        }
+        let mut library=CircuitLibrary{root:circuits[0].id.clone(),circuits};
+        let report=library.flatten_with_scopes().unwrap();
+        assert_eq!(report.scopes.len(),300);
+        assert_eq!(report.scopes[299].path.len(),300);
+        let cycle=nested("loop",&library.circuits[0]);
+        library.circuits[300].subcircuits.push(cycle);
+        assert!(matches!(library.validate().issues.as_slice(),
+            [CircuitLibraryValidationIssue::RecursiveCycle(ids)] if ids.len()==302 && ids.first()==Some(&library.root) && ids.last()==ids.first()));
+    }).unwrap().join().unwrap();
+}
+
+/// A root stamp with a child-like spelling cannot take ownership of a generated component.
+#[test]
+fn guard_root_stamp_owner_collision() {
+    let net = NetId::new("n").unwrap();
+    let root = empty("root")
+        .with_net(Net {
+            id: net.clone(),
+            is_ground: false,
+        })
+        .with_subcircuit(child_instance("u", &net))
+        .with_stamp(LinearStamp::Conductance {
+            component: ComponentId::new("u/R").unwrap(),
+            part: None,
+            pos: Some(net),
+            neg: None,
+            conductance: Real::one(),
+        });
+    assert_eq!(
+        hierarchy(root, [resistor_module()]).flatten().unwrap_err(),
+        hypercircuit::HierarchyError::InvalidFlattenedCircuit(vec![
+            CircuitValidationIssue::DuplicateComponent(ComponentId::new("u/R").unwrap())
+        ])
+    );
+}
+
+/// A global join must retain the type check even for unbound optional child ports.
+#[test]
+fn guard_global_type_conflict_across_optional_ports() {
+    let typed = |name: &str, signal_type| {
+        let port = PortId::new("data").unwrap();
+        let net = NetId::new("n").unwrap();
+        empty(name)
+            .with_net(Net {
+                id: net.clone(),
+                is_ground: false,
+            })
+            .with_port(CircuitPort {
+                id: port.clone(),
+                net,
+                direction: PortDirection::Input,
+                optional: true,
+            })
+            .with_port_type(CircuitPortType { port, signal_type })
+    };
+    let child = typed("child", PortSignalType::Logic);
+    let root = typed("root", PortSignalType::Real).with_subcircuit(nested("u", &child));
+    let intent = DesignIntent {
+        nets: vec![global(&root, "n", "x"), global(&child, "n", "x")],
+        ..Default::default()
+    };
+    assert!(
+        matches!(hierarchy(root,[child]).flatten_with_intent(&intent),Err(IntentHierarchyError::Hierarchy(hypercircuit::HierarchyError::InvalidFlattenedCircuit(issues))) if matches!(issues.as_slice(),[CircuitValidationIssue::IncompatiblePortSignalTypes {first:PortSignalType::Real,second:PortSignalType::Logic,..}]))
+    );
+}
+
+/// The global fallback can itself be an authored name. Reuse the chosen ID in both children.
+#[test]
+fn global_reservation_survives_prefixed_root_names() {
+    let local = NetId::new("local").unwrap();
+    let child = empty("child").with_net(Net {
+        id: local.clone(),
+        is_ground: true,
+    });
+    let root = empty("root")
+        .with_net(Net {
+            id: NetId::new("G").unwrap(),
+            is_ground: false,
+        })
+        .with_net(Net {
+            id: NetId::new("@global/G").unwrap(),
+            is_ground: false,
+        })
+        .with_subcircuit(nested("a", &child))
+        .with_subcircuit(nested("b", &child));
+    let intent = DesignIntent {
+        nets: vec![global(&child, "local", "G")],
+        ..Default::default()
+    };
+    let report = hierarchy(root, [child])
+        .flatten_with_intent(&intent)
+        .unwrap();
+    assert_eq!(report.circuit.nets.len(), 3);
+    assert!(report.circuit.nets[2].is_ground);
+    assert_eq!(report.circuit.nets[2].id.as_str(), "@global/G/1");
+    assert!(
+        report
+            .scopes
+            .iter()
+            .all(|scope| scope.nets[&local] == report.circuit.nets[2].id)
+    );
 }

@@ -1996,13 +1996,7 @@ impl Circuit {
         let report = self.validate();
         if report.is_valid() {
             Ok(())
-        } else if report.issues.iter().any(|issue| {
-            matches!(
-                issue,
-                crate::CircuitValidationIssue::IndeterminateRailCurrent(_)
-                    | crate::CircuitValidationIssue::UnresolvedSourceTiming { .. }
-            )
-        }) {
+        } else if report.has_unresolved() {
             Err(DeviceLoweringIssue::UnresolvedCircuit(report))
         } else {
             Err(DeviceLoweringIssue::InvalidCircuit)

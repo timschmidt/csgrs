@@ -531,3 +531,25 @@ fn reusable_layout_assembly_round_trips_before_composition() {
     assert_eq!(decoded, assembly);
     assert!(decoded.compose(&hierarchy()).is_ok());
 }
+
+/// Require electrical and layout paths to use the same unambiguous escaped segments.
+#[test]
+fn escaped_module_path_binds_the_original_instance() {
+    let mut library = hierarchy();
+    let id = SubcircuitInstanceId::new("sensor/%2F").unwrap();
+    library.circuits[0].subcircuits[0].id = id.clone();
+    let mut design = assembly();
+    design.instances[0].hierarchy_path = vec![id];
+    let report = design.compose(&library).unwrap();
+    assert!(report.layout.validate(&report.circuit).is_valid());
+    assert_eq!(
+        report.modules[0].placement_groups[0].as_str(),
+        "sensor%2F%252F/analog-front-end"
+    );
+    assert!(
+        report.circuit.instances[0]
+            .id
+            .as_str()
+            .starts_with("sensor%2F%252F/")
+    );
+}
