@@ -1,5 +1,9 @@
 # exactCorelib / Hyper benchmark comparison
 
+For betweenness and the numbered line, segment and plane queries, see the
+[historical workload qualifications](INTEGRATION.md#line-segment-and-plane-workloads).
+Some measurements used different points or stopped at an intermediate result.
+
 The numbered spatial triangle rows include
 [three mismatched workloads](INTEGRATION.md#spatial-triangle-workloads).
 Rows 1 and 3 used an off-plane query. Row 5 compared a line with a segment.

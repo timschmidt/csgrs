@@ -624,11 +624,22 @@ ec_benchmark_fixture *area2_fixture(const std::int64_t *coordinates) {
   });
 }
 
-ec_benchmark_fixture *between2_fixture(const std::int64_t *coordinates) {
+// Curve, mesh and path fixtures share these constructors without a supplied
+// expectation. A geometric dimension of -1 means disjoint and must be checked.
+const int unchecked_relation = -2;
+
+template <typename T> void observe_relation(const T &result, int expected) {
+  benchmark_observe(result);
+  if (expected != unchecked_relation && static_cast<int>(result) != expected)
+    throw std::runtime_error("unexpected geometric relation");
+}
+
+ec_benchmark_fixture *between2_fixture(const std::int64_t *coordinates,
+                                       int expected = unchecked_relation) {
   const std::shared_ptr<ThreePoints2> state(new ThreePoints2(coordinates));
-  return fixture([state]() {
+  return fixture([state, expected]() {
     const bool result = ::between(state->a, state->b, state->c);
-    benchmark_observe(result);
+    observe_relation(result, expected);
   });
 }
 
@@ -648,43 +659,44 @@ struct Lines2 {
 };
 
 ec_benchmark_fixture *line2_relation_fixture(int operation,
-                                             const std::int64_t *coordinates) {
+                                             const std::int64_t *coordinates,
+                                             int expected = unchecked_relation) {
   const std::shared_ptr<Lines2> state(new Lines2(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.orientation(state->c);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->c);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isParallel(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 4:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoincident(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 5:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isVertical();
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 6:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isHorizontal();
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -726,28 +738,29 @@ struct Segments2 {
 };
 
 ec_benchmark_fixture *
-segment2_relation_fixture(int operation, const std::int64_t *coordinates) {
+segment2_relation_fixture(int operation, const std::int64_t *coordinates,
+                          int expected = unchecked_relation) {
   const std::shared_ptr<Segments2> state(new Segments2(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->c);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoincident(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isParallel(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -892,7 +905,6 @@ segment2_point_distance_fixture(const std::int64_t *coordinates) {
 
 ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
   static const std::int64_t triangle[] = {0, 0, 13, 2, 3, 17};
-  static const std::int64_t between[] = {0, 0, 13, 2, 6, 1};
   static const std::int64_t lines[] = {0, 0, 13, 2, 3, 17, 19, -7};
   static const std::int64_t incircle[] = {0, 0, 13, 2, 3, 17, 4, 4};
   static const std::int64_t circle_line[] = {0, 0, -10, 7, 10, 7};
@@ -905,17 +917,8 @@ ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
     return orientation2_fixture(triangle);
   if (is(id, "geometry2.area"))
     return area2_fixture(triangle);
-  if (is(id, "geometry2.between"))
-    return between2_fixture(between);
-  const int line_operation = indexed_suffix(id, "geometry2.line_relation_", 6);
-  if (line_operation >= 0)
-    return line2_relation_fixture(line_operation, lines);
   if (is(id, "geometry2.line_intersection"))
     return line2_intersection_fixture(lines);
-  const int segment_operation =
-      indexed_suffix(id, "geometry2.segment_relation_", 3);
-  if (segment_operation >= 0)
-    return segment2_relation_fixture(segment_operation, lines);
   if (is(id, "geometry2.incircle"))
     return incircle2_fixture(incircle);
   if (is(id, "geometry2.circle_line"))
@@ -987,33 +990,34 @@ struct Lines3 {
 };
 
 ec_benchmark_fixture *line3_relation_fixture(int operation,
-                                             const std::int64_t *coordinates) {
+                                             const std::int64_t *coordinates,
+                                             int expected = unchecked_relation) {
   const std::shared_ptr<Lines3> state(new Lines3(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->c);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isParallel(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isSkew(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 4:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoincident(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -1037,28 +1041,29 @@ struct Segments3 {
 };
 
 ec_benchmark_fixture *
-segment3_relation_fixture(int operation, const std::int64_t *coordinates) {
+segment3_relation_fixture(int operation, const std::int64_t *coordinates,
+                          int expected = unchecked_relation) {
   const std::shared_ptr<Segments3> state(new Segments3(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->c);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoincident(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoplanar(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -1088,49 +1093,50 @@ struct Plane3State {
 };
 
 ec_benchmark_fixture *plane3_relation_fixture(int operation,
-                                              const std::int64_t *coordinates) {
+                                              const std::int64_t *coordinates,
+                                              int expected = unchecked_relation) {
   const std::shared_ptr<Plane3State> state(new Plane3State(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->d);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const CORE::Expr value = state->first.apply(state->d);
       const int result = CORE::sign(value);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->line);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->line);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 4:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->segment);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 5:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->segment);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 6:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isParallel(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   case 7:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const int result = state->first.intersects(state->second);
-      benchmark_observe(result);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -1253,9 +1259,6 @@ plane3_point_distance_fixture(const std::int64_t *coordinates) {
 ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   static const std::int64_t tetrahedron[] = {0, 0,  0,  13, 2, 1,
                                              3, 17, -2, 4,  5, 19};
-  static const std::int64_t lines[] = {0, 0, 0, 13, 2, 1, 3, 17, -2, 4, 5, 19};
-  static const std::int64_t plane[] = {0, 0, 0,  13, 0, 0,  0, 17, 0,
-                                       4, 5, -2, 4,  5, 19, 0, 0,  7};
   static const std::int64_t points[] = {0, 0, 0, 3, 4, 12};
   static const std::int64_t line_distance[] = {0, 0,  0,  13, 2, 1,
                                                3, 17, -2, 0,  0, 0};
@@ -1266,17 +1269,6 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
     return orientation3_fixture(tetrahedron);
   if (is(id, "geometry3.volume"))
     return volume3_fixture(tetrahedron);
-  const int line_operation = indexed_suffix(id, "geometry3.line_relation_", 4);
-  if (line_operation >= 0)
-    return line3_relation_fixture(line_operation, lines);
-  const int segment_operation =
-      indexed_suffix(id, "geometry3.segment_relation_", 3);
-  if (segment_operation >= 0)
-    return segment3_relation_fixture(segment_operation, lines);
-  const int plane_operation =
-      indexed_suffix(id, "geometry3.plane_relation_", 7);
-  if (plane_operation >= 0)
-    return plane3_relation_fixture(plane_operation, plane);
   if (is(id, "geometry3.point_distance"))
     return point3_distance_fixture(points);
   if (is(id, "geometry3.line_point_distance")) {
@@ -1592,6 +1584,34 @@ ec_benchmark_fixture_new(const char *operation_id) {
     return 0;
   try {
     return make_fixture(std::string(operation_id));
+  } catch (...) {
+    return 0;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_relation_new(int family, int operation,
+                          const std::int64_t *coordinates, std::size_t count,
+                          int expected) {
+  if (!coordinates || expected < -1 || expected > 2)
+    return 0;
+  try {
+    switch (family) {
+    case 0:
+      return count == 6 && operation == 0 ? between2_fixture(coordinates, expected) : 0;
+    case 1:
+      return count == 8 ? line2_relation_fixture(operation, coordinates, expected) : 0;
+    case 2:
+      return count == 8 ? segment2_relation_fixture(operation, coordinates, expected) : 0;
+    case 3:
+      return count == 12 ? line3_relation_fixture(operation, coordinates, expected) : 0;
+    case 4:
+      return count == 12 ? segment3_relation_fixture(operation, coordinates, expected) : 0;
+    case 5:
+      return count == 18 ? plane3_relation_fixture(operation, coordinates, expected) : 0;
+    default:
+      return 0;
+    }
   } catch (...) {
     return 0;
   }

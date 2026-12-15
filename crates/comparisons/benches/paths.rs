@@ -1,60 +1,42 @@
-use std::hint::black_box;
-use std::time::Instant;
+//! Criterion comparisons for directed path segments and full circles.
+//! The native distance probes supply coarser outputs than boundary intersections.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use exactcore_hyper_comparison::{
-    COMPARABLE_OPERATION_IDS, PreparedBenchmark, between2, circle2_distance, circle2_relation,
-    line2_relation, point2_distance, segment2_relation,
+    between2, circle2_distance, circle2_relation, line2_relation, point2_distance,
+    segment2_relation,
 };
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment};
 use hyperreal::Real;
 
+/// Permit terminal approximation for path construction and classification.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 
-fn pair<Exact, Hyper, ExactOutput, HyperOutput>(
-    criterion: &mut Criterion,
-    id: &str,
-    mut exact: Exact,
-    mut hyper: Hyper,
-) where
-    Exact: FnMut() -> ExactOutput,
-    Hyper: FnMut() -> HyperOutput,
-{
-    assert!(
-        COMPARABLE_OPERATION_IDS.contains(&id),
-        "{id} is missing from the memory-operation catalog"
-    );
-    criterion.bench_function(&format!("{id}/exactCorelib"), |bencher| {
-        bencher.iter(|| black_box(exact()))
-    });
-    let mut retained = PreparedBenchmark::new(id).expect("construct retained exactCore fixture");
-    criterion.bench_function(&format!("{id}/exactCorelib-retained"), |bencher| {
-        bencher.iter_custom(|iterations| {
-            let started = Instant::now();
-            retained
-                .run_iterations(iterations)
-                .expect("run retained exactCore fixture");
-            started.elapsed()
-        })
-    });
-    criterion.bench_function(&format!("{id}/hyperpath"), |bencher| {
-        bencher.iter(|| black_box(hyper()))
-    });
-}
+/// Shared timing and retained-fixture setup.
+mod support;
+use support::pair;
 
+/// Implementation suffix used by Criterion and both analysis tiers.
+const HYPER_LABEL: &str = "hyperpath";
+
+/// Lift a fixed integer coordinate exactly.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Build an exact point for the retained geometry or a timed query.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct a directed nondegenerate segment and panic on invalid fixture data.
 fn line(x0: i64, y0: i64, x1: i64, y1: i64) -> LinePathSegment {
     LinePathSegment::new(p(x0, y0), p(x1, y1), POLICY).unwrap()
 }
 
+/// Use equal east endpoints for a full counterclockwise turn around an x-axis
+/// center. The fixed radius is positive and the endpoint sum fits in i64.
 fn circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     ExplicitCircularArc::new(
         p(center_x, 0),
@@ -67,6 +49,10 @@ fn circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     .unwrap()
 }
 
+/// Measure length, axis classification, reversal, point order and circle queries.
+/// The Rust axis and circle-pair closures include construction of one operand.
+/// The native order probe asks whether the nearer site is strictly between
+/// the origin and the farther site on this horizontal segment.
 fn path_benchmarks(criterion: &mut Criterion) {
     let segment = line(-2, 3, 6, -3);
     pair(
@@ -118,5 +104,14 @@ fn path_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-criterion_group!(benches, path_benchmarks);
-criterion_main!(benches);
+/// Configure Criterion from the command line and register the path fixtures.
+pub fn benches() {
+    let mut criterion: Criterion<_> = Criterion::default().configure_from_args();
+    path_benchmarks(&mut criterion);
+}
+
+/// Execute this target and emit Criterion's final summary with the same CLI options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

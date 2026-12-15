@@ -23,6 +23,7 @@
 //! inputs are nonempty ascending coefficient lists with degree fitting C++ int.
 //! Supply valid divisors and nondegenerate supports where required.
 
+use hyperlimit::{Certainty, PredicateOutcome};
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::fmt;
 use std::marker::PhantomData;
@@ -31,11 +32,15 @@ use std::rc::Rc;
 
 /// Concrete workload names accepted by both measurement paths.
 mod operation_catalog;
+/// Checked planar and spatial relations shared across measurement paths.
+mod relation_benchmark;
 /// Shared spatial triangle inputs and checked Boolean projections.
 mod triangle_benchmark;
 
 /// All concrete Criterion IDs, including feature-specific suites.
 pub use operation_catalog::COMPARABLE_OPERATION_IDS;
+/// Fixed witnesses and evaluators for line, segment and plane comparisons.
+pub use relation_benchmark::{RELATION_BENCHMARKS, RelationBenchmark};
 /// Shared checked spatial triangle fixtures for latency and memory measurement.
 pub use triangle_benchmark::TriangleBenchmark;
 
@@ -46,6 +51,19 @@ mod memory_operations;
 #[cfg(feature = "memory-profile")]
 /// Retained Rust fixtures for allocator-instrumented workers.
 pub use memory_operations::HyperMemoryOperation;
+
+/// Accept either form of certified decision. A benchmark cannot count an
+/// unresolved or terminal outcome as completion of these rational fixtures.
+fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
+    match outcome {
+        PredicateOutcome::Decided {
+            value,
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        } => value,
+        other => panic!("uncertified benchmark: {other:?}"),
+    }
+}
 
 /// Fixed byte capacity of each text output buffer, including its C terminator.
 const STRING_CAPACITY: usize = 65_536;
@@ -67,6 +85,14 @@ struct NativeBenchmarkFixture {
 unsafe extern "C" {
     /// Allocate a native fixture selected by a NUL-terminated catalog ID.
     fn ec_benchmark_fixture_new(operation_id: *const c_char) -> *mut NativeBenchmarkFixture;
+    /// Copy one packed relation witness after checking its family and element count.
+    fn ec_benchmark_relation_new(
+        family: c_int,
+        operation: c_int,
+        coordinates: *const i64,
+        count: usize,
+        expected: c_int,
+    ) -> *mut NativeBenchmarkFixture;
     /// Copy six input triples and retain the checked triangle operation, or return null.
     fn ec_benchmark_triangle_new(
         operation: c_int,
@@ -355,6 +381,8 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(query) = RelationBenchmark::find(operation_id) {
+            (query.native(), "ec_benchmark_relation_new")
         } else {
             let operation = c_string(operation_id);
             // SAFETY: `operation` is a live NUL-terminated string for this call.
@@ -373,7 +401,7 @@ impl PreparedBenchmark {
 
     /// Runs only the prepared native operation for the requested iteration
     /// count. The C++ loop contains compiler barriers around every operation.
-    /// A native exception, including an unexpected triangle result, returns −2.
+    /// A native exception, including an unexpected relation result, returns −2.
     pub fn run_iterations(&mut self, iterations: u64) -> Result<(), OracleError> {
         // SAFETY: `native` is uniquely borrowed and remains valid until `Drop`.
         let status = unsafe { ec_benchmark_fixture_run(self.native.as_ptr(), iterations) };
@@ -879,11 +907,24 @@ pub fn area2(coordinates: [i64; 6]) -> f64 {
     unsafe { ec_area2(coordinates.as_ptr()) }
 }
 
+/// Decode only the two Boolean results of the native betweenness predicate.
+/// A caught exception is a failed comparison, never a geometric answer.
+fn between_result(status: i32) -> Result<bool, OracleError> {
+    match status {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(OracleError {
+            status,
+            operation: "ec_between2",
+        }),
+    }
+}
+
 /// Whether the middle point lies strictly between the first and third points.
-/// Only native status 1 maps to true. A caught exception also yields false.
+/// Panics on a native exception or an invalid Boolean status.
 pub fn between2(coordinates: [i64; 6]) -> bool {
     // SAFETY: the C++ adapter reads six elements.
-    unsafe { ec_between2(coordinates.as_ptr()) == 1 }
+    between_result(unsafe { ec_between2(coordinates.as_ptr()) }).expect("CORE betweenness failed")
 }
 
 /// Read four XY pairs for orientation, point membership, parallelism,
@@ -1294,6 +1335,43 @@ pub fn delaunay_dt4(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, OracleError> {
 /// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
+
+    /// Preserve exceptions and invalid positive statuses separately from false.
+    #[test]
+    fn between_status_distinguishes_failure_from_false() {
+        assert_eq!(between_result(0), Ok(false));
+        assert_eq!(between_result(1), Ok(true));
+        for status in [-2, -1, 2] {
+            assert_eq!(
+                between_result(status),
+                Err(OracleError {
+                    status,
+                    operation: "ec_between2"
+                })
+            );
+        }
+    }
+
+    /// Reject short input before the native read. A wrong expectation of −1
+    /// must still be checked even though −1 can itself mean a disjoint result.
+    #[test]
+    fn retained_relation_checks_length_and_disjoint_expectations() {
+        let points = [0, 0, 6, 1, 12, 2];
+        // SAFETY: both supplied counts are within the live array.
+        let make = |count| unsafe { ec_benchmark_relation_new(0, 0, points.as_ptr(), count, -1) };
+        assert!(make(5).is_null());
+        let mut fixture = PreparedBenchmark {
+            native: NonNull::new(make(6)).unwrap(),
+            _not_send_or_sync: PhantomData,
+        };
+        assert_eq!(
+            fixture.run_iterations(1),
+            Err(OracleError {
+                status: -2,
+                operation: "ec_benchmark_fixture_run"
+            })
+        );
+    }
 
     /// Empty vectors and matrices have no native element zero. Check the
     /// empty sum, empty product and output shapes supplied by the adapter.

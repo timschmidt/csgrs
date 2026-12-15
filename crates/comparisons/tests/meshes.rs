@@ -93,8 +93,8 @@ fn plane_construction_expression_and_classification_match() {
             classification_sign(classification)
         );
         assert_eq!(
-            plane3_relation(0, &coordinates) == 1,
-            classification == Classification::On
+            plane3_relation(0, &coordinates),
+            i32::from(classification == Classification::On)
         );
         let expression_sign = match plane
             .expression_at_point(&query)
@@ -169,21 +169,21 @@ fn convex_triangle_structure_and_point_topology_match() {
             expected_inside
         );
         let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z, 0, 0, 0, 0, 0, 0];
-        assert_eq!(triangle3_relation(0, &coordinates) == 1, z == 0);
+        assert_eq!(triangle3_relation(0, &coordinates), i32::from(z == 0));
         if z == 0 {
             assert_eq!(
-                triangle3_relation(1, &coordinates) == 1,
-                expected_contains,
+                triangle3_relation(1, &coordinates),
+                i32::from(expected_contains),
                 "CORE contains at ({x}, {y}, {z})"
             );
             assert_eq!(
-                triangle3_relation(2, &coordinates) == 1,
-                expected_edge,
+                triangle3_relation(2, &coordinates),
+                i32::from(expected_edge),
                 "CORE edge at ({x}, {y}, {z})"
             );
             assert_eq!(
-                triangle3_relation(3, &coordinates) == 1,
-                expected_inside,
+                triangle3_relation(3, &coordinates),
+                i32::from(expected_inside),
                 "CORE inside at ({x}, {y}, {z})"
             );
         }
@@ -270,14 +270,14 @@ proptest! {
         prop_assert_eq!(polygon.contains_point(&CONTEXT,&negative).unwrap().value, closed);
         prop_assert_eq!(polygon.contains_point_strictly(&CONTEXT,&negative).unwrap().value, interior);
         let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z, 0, 0, 0, 0, 0, 0];
-        prop_assert_eq!(triangle3_relation(0, &coordinates) == 1, z == 0);
+        prop_assert_eq!(triangle3_relation(0, &coordinates), i32::from(z == 0));
         if z == 0 {
             // CORE treats any point on an edge's infinite supporting line as
             // contained, even beyond the finite edge endpoints.
             if hyper_contains || (x != 0 && y != 0 && x + y != 6) {
-                prop_assert_eq!(triangle3_relation(1, &coordinates) == 1, hyper_contains);
+                prop_assert_eq!(triangle3_relation(1, &coordinates), i32::from(hyper_contains));
             }
-            prop_assert_eq!(triangle3_relation(3, &coordinates) == 1, hyper_inside);
+            prop_assert_eq!(triangle3_relation(3, &coordinates), i32::from(hyper_inside));
         }
     }
 }

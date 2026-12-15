@@ -1,52 +1,32 @@
-use std::hint::black_box;
-use std::time::Instant;
+//! Criterion probes for planar segments and supporting circles. The native
+//! metric can merge contacts that the Rust topology distinguishes.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use exactcore_hyper_comparison::{
-    COMPARABLE_OPERATION_IDS, PreparedBenchmark, circle2_distance, circle2_relation,
-    line2_intersection, line2_relation, point2_distance, segment2_relation,
+    circle2_distance, circle2_relation, line2_intersection, line2_relation, point2_distance,
+    segment2_relation,
 };
 use hypercurve::{CircularArc2, LineSeg2, Point2, Real, Segment2};
 
-fn pair<Exact, Hyper, ExactOutput, HyperOutput>(
-    criterion: &mut Criterion,
-    id: &str,
-    mut exact: Exact,
-    mut hyper: Hyper,
-) where
-    Exact: FnMut() -> ExactOutput,
-    Hyper: FnMut() -> HyperOutput,
-{
-    assert!(
-        COMPARABLE_OPERATION_IDS.contains(&id),
-        "{id} is missing from the memory-operation catalog"
-    );
-    criterion.bench_function(&format!("{id}/exactCorelib"), |bencher| {
-        bencher.iter(|| black_box(exact()))
-    });
-    let mut retained = PreparedBenchmark::new(id).expect("construct retained exactCore fixture");
-    criterion.bench_function(&format!("{id}/exactCorelib-retained"), |bencher| {
-        bencher.iter_custom(|iterations| {
-            let started = Instant::now();
-            retained
-                .run_iterations(iterations)
-                .expect("run retained exactCore fixture");
-            started.elapsed()
-        })
-    });
-    criterion.bench_function(&format!("{id}/hypercurve"), |bencher| {
-        bencher.iter(|| black_box(hyper()))
-    });
-}
+/// Shared timing and retained-fixture setup.
+mod support;
+use support::pair;
 
+/// Implementation suffix used by Criterion and both analysis tiers.
+const HYPER_LABEL: &str = "hypercurve";
+
+/// Lift a fixed integer coordinate exactly.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Build an exact point for the retained geometry or a timed query.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Build a counterclockwise radius-five semicircle centered on the x axis.
+/// Both endpoints fit the small integer fixtures. Invalid geometry panics.
 fn arc(center_x: i64) -> CircularArc2 {
     CircularArc2::try_from_center(
         p(center_x + 5, 0),
@@ -57,6 +37,9 @@ fn arc(center_x: i64) -> CircularArc2 {
     .unwrap()
 }
 
+/// Measure segment length, side, incidence, intersections and circle relations.
+/// The topology and witness cases both construct a Rust intersection. Generic
+/// dispatch also clones the input segments inside each timed call.
 fn curve_benchmarks(criterion: &mut Criterion) {
     let first = LineSeg2::try_new(p(0, 0), p(13, 2)).unwrap();
     let second = LineSeg2::try_new(p(3, 17), p(19, -7)).unwrap();
@@ -156,5 +139,14 @@ fn curve_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-criterion_group!(benches, curve_benchmarks);
-criterion_main!(benches);
+/// Configure Criterion from the command line and register the curve fixtures.
+pub fn benches() {
+    let mut criterion: Criterion<_> = Criterion::default().configure_from_args();
+    curve_benchmarks(&mut criterion);
+}
+
+/// Execute this target and emit Criterion's final summary with the same CLI options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

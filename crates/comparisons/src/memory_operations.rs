@@ -11,8 +11,6 @@ use hypercurve::{CircularArc2, LineSeg2, Point2 as CurvePoint2, Segment2};
 use hyperlattice::{Complex, HomogeneousPoint3, Matrix3, Matrix4, Vector2, Vector3, Vector4};
 use hyperlimit::{
     Plane3, Point2, Point3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
-    classify_plane_segment, classify_point_line, classify_point_plane, classify_point_segment,
-    classify_point_segment3, classify_segment_intersection, classify_segment3_intersection,
     construct_line_intersection_point, incircle2, orient2, orient2d_value, orient3,
     point_plane_value,
 };
@@ -60,6 +58,7 @@ impl HyperMemoryOperation {
             .or_else(|| complex_runner(id))
             .or_else(|| vector_runner(id))
             .or_else(|| matrix_runner(id))
+            .or_else(|| relation_runner(id))
             .or_else(|| geometry2_runner(id))
             .or_else(|| geometry3_runner(id))
             .or_else(|| polynomial_runner(id))
@@ -408,8 +407,16 @@ fn matrix_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Reuse the latency closure so each discrete query checks the same
+/// expected result and requires the same certified predicates.
+fn relation_runner(id: &str) -> Option<Runner> {
+    let run = crate::RelationBenchmark::find(id)?.hyper_runner(POLICY);
+    Some(Box::new(move || {
+        black_box(run());
+    }))
+}
+
 /// Retain integer points and circle parameters for planar predicates and metrics.
-/// Some relation IDs observe a wedge or orientation instead of a final Boolean.
 /// Segment distance uses projection bounds to select the closest feature.
 fn geometry2_runner(id: &str) -> Option<Runner> {
     match id {
@@ -429,37 +436,7 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
                 drop(black_box(orient2d_value(&a, &b, &query)));
             }));
         }
-        "geometry2.between" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let query = p2(6, 1);
-            return Some(Box::new(move || {
-                let _ = black_box(classify_point_segment(&a, &b, &query, POLICY));
-            }));
-        }
         _ => {}
-    }
-
-    if let Some(operation) = indexed_suffix(id, "geometry2.line_relation_", 6) {
-        let a = p2(0, 0);
-        let b = p2(13, 2);
-        let c = p2(3, 17);
-        let d = p2(19, -7);
-        return Some(Box::new(move || match operation {
-            0 | 1 => drop(black_box(classify_point_line(&a, &b, &c, POLICY))),
-            2..=4 => {
-                let ab = &b - &a;
-                let cd = &d - &c;
-                drop(black_box((ab.wedge(&cd), orient2(&a, &b, &c, POLICY))));
-            }
-            5 => {
-                black_box(a.x == b.x);
-            }
-            6 => {
-                black_box(a.y == b.y);
-            }
-            _ => unreachable!(),
-        }));
     }
 
     if id == "geometry2.line_intersection" {
@@ -469,21 +446,6 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
         let d = p2(19, -7);
         return Some(Box::new(move || {
             drop(black_box(construct_line_intersection_point(&a, &b, &c, &d)));
-        }));
-    }
-
-    if let Some(operation) = indexed_suffix(id, "geometry2.segment_relation_", 3) {
-        let a = p2(0, 0);
-        let b = p2(13, 2);
-        let c = p2(3, 17);
-        let d = p2(19, -7);
-        return Some(Box::new(move || match operation {
-            0 => drop(black_box(classify_point_segment(&a, &b, &c, POLICY))),
-            1 | 2 => drop(black_box(classify_segment_intersection(
-                &a, &b, &c, &d, POLICY,
-            ))),
-            3 => drop(black_box((&b - &a).wedge(&(&d - &c)))),
-            _ => unreachable!(),
         }));
     }
 
@@ -591,8 +553,7 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
 }
 
 /// Retain spatial inputs for orientation, the signed determinant, incidence and
-/// distances. Numbered line and plane cases include proxy segment and plane-value
-/// work. Named triangle cases check a certified Boolean on each invocation.
+/// distances. Named triangle cases check a certified Boolean on each invocation.
 fn geometry3_runner(id: &str) -> Option<Runner> {
     match id {
         "geometry3.orientation" => {
@@ -619,54 +580,6 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
             }));
         }
         _ => {}
-    }
-
-    if let Some(operation) = indexed_suffix(id, "geometry3.line_relation_", 4) {
-        let a = p3(0, 0, 0);
-        let b = p3(13, 2, 1);
-        let c = p3(3, 17, -2);
-        let d = p3(4, 5, 19);
-        return Some(Box::new(move || match operation {
-            0 => drop(black_box(classify_point_segment3(&a, &b, &c, POLICY))),
-            1 | 4 => drop(black_box((&b - &a).cross(&(&d - &c)).norm_squared())),
-            2 | 3 => {
-                black_box(orient3(&a, &b, &c, &d, POLICY));
-            }
-            _ => unreachable!(),
-        }));
-    }
-
-    if let Some(operation) = indexed_suffix(id, "geometry3.segment_relation_", 3) {
-        let a = p3(0, 0, 0);
-        let b = p3(13, 2, 1);
-        let c = p3(3, 17, -2);
-        let d = p3(4, 5, 19);
-        return Some(Box::new(move || match operation {
-            0 => drop(black_box(classify_point_segment3(&a, &b, &c, POLICY))),
-            1 | 2 => drop(black_box(classify_segment3_intersection(
-                &a, &b, &c, &d, POLICY,
-            ))),
-            3 => {
-                black_box(orient3(&a, &b, &c, &d, POLICY));
-            }
-            _ => unreachable!(),
-        }));
-    }
-
-    if let Some(operation) = indexed_suffix(id, "geometry3.plane_relation_", 7) {
-        let c = p3(3, 17, -2);
-        let d = p3(4, 5, 19);
-        let query = p3(0, 0, 7);
-        let plane = Plane3 {
-            normal: p3(0, 0, 1),
-            offset: r(0),
-        };
-        return Some(Box::new(move || match operation {
-            0 | 1 => drop(black_box(classify_point_plane(&c, &plane, POLICY))),
-            2..=5 => drop(black_box(classify_plane_segment(&plane, &c, &d, POLICY))),
-            6 | 7 => drop(black_box(point_plane_value(&plane, &query))),
-            _ => unreachable!(),
-        }));
     }
 
     if let Some(query) = crate::TriangleBenchmark::from_id(id) {

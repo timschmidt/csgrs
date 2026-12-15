@@ -6,10 +6,21 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("polynomial and triangle eligibility survives Criterion report generation", (t) => {
+test("polynomial and geometric eligibility survives Criterion report generation", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-criterion-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const expected = {
+    "geometry2.between": "historical-mismatch",
+    "geometry2.line_relation_3": "historical-proxy",
+    "geometry2.segment_relation_3": "historical-proxy",
+    "geometry3.line_relation_4": "historical-proxy",
+    "geometry3.segment_relation_2": "historical-proxy",
+    "geometry3.plane_relation_7": "historical-mismatch",
+    "geometry2.strict_between": "matched",
+    "geometry2.line_side": "divergent-family",
+    "geometry2.line_intersection": "matched",
+    "geometry3.plane_plane_dimension": "divergent-family",
+    "geometry3.plane_point_distance": "matched",
     "polynomial.root_count": "matched",
     "polynomial.resultant": "divergent-family",
     "geometry3.triangle_relation_1": "historical-mismatch",
@@ -47,7 +58,7 @@ test("polynomial and triangle eligibility survives Criterion report generation",
   }
 });
 
-test("both memory tables qualify archived triangle workloads", () => {
+test("both memory tables qualify the archived discrete geometry workloads", () => {
   const analyzer = fileURLToPath(new URL("./analyze-memory.mjs", import.meta.url));
   const input = fileURLToPath(new URL("../results/memory-sweep-2026-08-21.tsv", import.meta.url));
   const analyze = (format) => execFileSync(process.execPath, [analyzer, input, format], {
@@ -55,10 +66,24 @@ test("both memory tables qualify archived triangle workloads", () => {
   });
   const { comparableOperations } = JSON.parse(analyze("json"));
   const markdown = analyze("markdown");
+  const check = (id, expected) => {
+    assert.equal(comparableOperations.find((item) => item.operation === id).semanticStatus, expected);
+    assert.equal(markdown.split(`${id} (${expected})`).length - 1, 2);
+  };
+  check("geometry2.between", "historical-mismatch");
+  for (const [prefix, count] of [
+    ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],
+    ["geometry3.segment", 4], ["geometry3.plane", 8],
+  ]) {
+    for (let i = 0; i < count; i++) {
+      const expected = prefix === "geometry3.plane" ? "historical-mismatch"
+        : i >= 5 ? "divergent-family" : "historical-proxy";
+      check(`${prefix}_relation_${i}`, expected);
+    }
+  }
   for (let i = 0; i <= 6; i++) {
     const id = `geometry3.triangle_relation_${i}`;
     const expected = [1, 3, 5].includes(i) ? "historical-mismatch" : "divergent-family";
-    assert.equal(comparableOperations.find((item) => item.operation === id).semanticStatus, expected);
-    assert.equal(markdown.split(`${id} (${expected})`).length - 1, 2);
+    check(id, expected);
   }
 });

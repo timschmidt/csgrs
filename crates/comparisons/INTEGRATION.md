@@ -70,6 +70,41 @@ After staging, `python3 scripts/verify-import.py --staged` additionally checks
 every imported index blob and mode, including the canonical LFS pointers, so
 line-ending or filter transformations cannot silently alter the stored archive.
 
+## Line, segment and plane workloads
+
+The August campaigns and the current suite each include 29 discrete
+betweenness, line, segment and plane queries. The current IDs are listed
+in the [shared fixture table](src/relation_benchmark.rs) in the order of
+the operation numbers below. Both report generators qualify older IDs.
+
+| Archived ID | What the Rust path measured | Qualification |
+| --- | --- | --- |
+| `geometry2.between` | Last point against the segment between the first two. CORE tested the middle point instead. | historical-mismatch |
+| `geometry2.line_relation_0` through `_4` | Point classification or a wedge and orientation pair | historical-proxy |
+| `geometry2.line_relation_5` and `_6` | Axis direction by coordinate equality | divergent-family |
+| `geometry2.segment_relation_0` through `_3` | Point or intersection class, or a wedge | historical-proxy |
+| `geometry3.line_relation_0` through `_4` | Segment classification, squared cross product or orientation | historical-proxy |
+| `geometry3.segment_relation_0` through `_3` | Point or intersection class, or orientation | historical-proxy |
+| `geometry3.plane_relation_0` through `_7` | Different point and segment coordinates, or a single plane value in place of a second plane | historical-mismatch |
+
+The old betweenness triple (0,0), (13,2), (6,1) is noncollinear. Both
+orders fail the strict test. The new triple (0,0), (6,1), (12,2) puts the
+query strictly between the endpoints. Exchanging the last two points
+changes the answer.
+
+The old second plane contained (4,5,−2), (4,5,19) and (0,0,7). It crosses
+z = 0 along a line through the origin. The pinned oracle returned dimension
+2 because it misclassified those planes as coincident. The current
+plane-pair dimension case uses x = 4 against z = 0. Both paths return
+1 for the common line. The ignored regression retains the original inputs.
+
+A proxy can compute a useful intermediate or even a richer classification.
+Its timing does not establish the cost of obtaining the named answer.
+The old totals include these rows. The new cases check each final result,
+including the reversed CORE line-side convention, and still carry the
+known family limitations for planar lines and spatial planes. Use separate
+output directories for the two generations of measurements.
+
 ## Spatial triangle workloads
 
 The August 2026 latency and memory campaigns used the numbered IDs

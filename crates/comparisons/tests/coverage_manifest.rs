@@ -161,17 +161,8 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
 
     let mut ids = BTreeSet::new();
     for literal in source.split('"').skip(1).step_by(2) {
-        let generated = match literal {
-            "geometry2.line_relation_{operation}" => Some(("geometry2.line_relation_", 6)),
-            "geometry2.segment_relation_{operation}" => Some(("geometry2.segment_relation_", 3)),
-            "geometry3.line_relation_{operation}" => Some(("geometry3.line_relation_", 4)),
-            "geometry3.segment_relation_{operation}" => Some(("geometry3.segment_relation_", 3)),
-            "geometry3.plane_relation_{operation}" => Some(("geometry3.plane_relation_", 7)),
-            "polynomial.binary_{operation}" => Some(("polynomial.binary_", 4)),
-            _ => None,
-        };
-        if let Some((prefix, maximum)) = generated {
-            ids.extend((0..=maximum).map(|index| format!("{prefix}{index}")));
+        if literal == "polynomial.binary_{operation}" {
+            ids.extend((0..=4).map(|index| format!("polynomial.binary_{index}")));
         } else if PREFIXES
             .iter()
             .chain(EXTRA_PREFIXES.iter())
@@ -184,7 +175,8 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
     ids
 }
 
-/// Require the operation IDs in the four timing sources to match the memory catalog exactly.
+/// Require the four timing targets and their shared relation table to cover
+/// the memory catalog exactly. Check that the target registers the table.
 #[test]
 fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
     let root = project_root();
@@ -198,7 +190,15 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
     .map(|path| fs::read_to_string(root.join(path)).expect("read benchmark source"))
     .collect::<Vec<_>>()
     .join("\n");
-    let benchmark_ids = benchmark_operation_ids(&benchmark_source);
+    assert!(benchmark_source.contains("for &query in RELATION_BENCHMARKS"));
+    let mut benchmark_ids = benchmark_operation_ids(&benchmark_source);
+    for query in exactcore_hyper_comparison::RELATION_BENCHMARKS {
+        assert!(
+            benchmark_ids.insert(query.id().to_owned()),
+            "duplicate relation {}",
+            query.id()
+        );
+    }
     let memory_ids = COMPARABLE_OPERATION_IDS
         .iter()
         .map(|id| (*id).to_owned())
@@ -424,7 +424,9 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     );
 
     let tests = source_tree(&root.join("tests"));
-    let benches = source_tree(&root.join("benches"));
+    let mut benches = source_tree(&root.join("benches"));
+    assert!(benches.contains("query.oracle()"));
+    benches.push_str(&fs::read_to_string(root.join("src/relation_benchmark.rs")).unwrap());
     for symbol in declared {
         let wrapper = match symbol.as_str() {
             "ec_bivariate_resultant" => "bivariate_resultant_eval",

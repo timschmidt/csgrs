@@ -23,6 +23,11 @@ repeated-root fixture reproduces a nonconstant resultant magnitude error.
 The matrix below reflects these checks. Timing tables and historical suite
 totals retain their original dates.
 
+**Qualification update, 2026-12-14.** The current
+[line, segment and plane fixtures](INTEGRATION.md#line-segment-and-plane-workloads)
+check discrete answers in all three measurement paths. The historical
+suite counts below predate these regressions and the active path test.
+
 ## Executive conclusion
 
 There is a substantial, useful common kernel. exactCore and Hyper agree throughout
@@ -316,7 +321,7 @@ checks in the feature suites.
 |---|---|---|---|---|
 | `orientation-2d` | matched | free `orientation2d(a,b,c)` | `orient2` | Both windings, collinearity and 256 randomized integer triples agree |
 | `signed-area-2d` | matched | `area`/`area2` | `orient2d_value` | Both use doubled signed triangle area and agree exactly |
-| `between-2d` | matched | strict `between(a,b,c)` | `classify_point_segment` | Strict interior and endpoint handling agree after selecting the corresponding closed-segment class |
+| `between-2d` | matched | strict `between(a,b,c)` | `classify_point_segment` | The middle point must lie in the open segment. The current fixture distinguishes the argument order. |
 | `line-relations-2d` | divergent | member orientation, incidence, parallel/coincident and axis predicates | point/line and vector classifiers | Incidence and ordinary relations agree; exactCore member orientation is reversed and coincident lines report disjoint intersection dimension |
 | `line-intersection-2d` | matched | `Line2d::intersection` | `construct_line_intersection_point` | Unique intersection witnesses agree; coincident topology is isolated in the divergent row |
 | `segment-relations-2d` | matched | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Crossings, endpoint touches, overlaps, disjoint cases and degenerate contacts agree |
@@ -343,7 +348,7 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 |---|---|---|---|---|
 | `orientation-3d` | matched | `orientation3d` | `orient3` | Both windings, coplanarity and 256 randomized integer tetrahedra agree |
 | `signed-volume-3d` | matched | `volume3` | determinant of tetrahedron offsets | Signed six-times-volume convention agrees |
-| `line-relations-3d` | matched | incidence, parallel, coplanar, skew and intersection dimension | point/segment classifiers, cross products and `orient3` | Finite cases cover all relation classes and agree |
+| `line-relations-3d` | matched | incidence, parallel, coplanar, skew and intersection dimension | cross products and `orient3` | The extension point is on the supporting line and outside its finite segment |
 | `segment-relations-3d` | matched | containment, coincidence, coplanarity and intersections | `classify_point_segment3`, segment intersection classifier | Point, crossing, touch, overlap and disjoint topology agree |
 | `plane-relations-3d` | divergent | point/line/segment/plane side, containment and intersection | `Plane3` predicates and `hypermesh::Plane` | Point/line/segment basics agree; `Plane3d::isCoincident` is inverted, breaking equal and transverse plane relations |
 | `point-distance-3d` | matched | `Point3d::distance` | `Point3` displacement norm | Euclidean distances agree |

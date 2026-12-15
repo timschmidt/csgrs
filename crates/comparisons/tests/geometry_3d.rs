@@ -627,8 +627,12 @@ fn exactcore_identical_planes_do_not_report_coincidence() {
 #[ignore = "known exactCorelib Plane3d::isCoincident can label transverse planes coincident"]
 /// Retain the expected line intersection of transverse planes through the origin.
 fn exactcore_transverse_origin_planes_report_wrong_dimension() {
-    let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4];
-    assert_eq!(plane3_relation(7, &coordinates), 1);
+    let minimal = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4];
+    let archived = [0, 0, 0, 13, 0, 0, 0, 17, 0, 4, 5, -2, 4, 5, 19, 0, 0, 7];
+    assert_eq!(
+        [minimal, archived].map(|points| plane3_relation(7, &points)),
+        [1, 1]
+    );
 }
 
 #[test]
@@ -645,4 +649,25 @@ fn exactcore_disjoint_coplanar_triangle_and_segment_report_intersection() {
 fn exactcore_disjoint_triangles_report_intersection() {
     let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 10, 10, 3, 16, 10, 3, 10, 16, 3];
     assert_eq!(triangle3_relation(6, &coordinates), 0);
+}
+
+/// DE lies above z = 0 but its extension hits the plane. DEF is x = 4,
+/// so the two planes meet in a line. The archived DEF passed through the
+/// origin, triggering the oracle's false coincidence on transverse planes.
+#[test]
+fn plane_benchmark_distinguishes_a_line_from_its_positive_height_segment() {
+    let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 4, 5, 2, 4, 5, 19, 4, 0, 7];
+    assert_eq!(plane3_relation(3, &coordinates), 0);
+    assert_eq!(plane3_relation(5, &coordinates), -1);
+    assert_eq!(plane3_relation(7, &coordinates), 1);
+    for id in [
+        "geometry3.plane_line_dimension",
+        "geometry3.plane_segment_dimension",
+        "geometry3.plane_plane_dimension",
+    ] {
+        exactcore_hyper_comparison::PreparedBenchmark::new(id)
+            .unwrap()
+            .run_iterations(2)
+            .unwrap();
+    }
 }

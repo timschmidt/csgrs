@@ -59813,12 +59813,103 @@ denied, both formatting checks, diff checks and 19 audit-script tests passed.
 The scope scan references 2,895 of 3,218 Rust files including partial reviews.
 The repository-wide audit remains open.
 
+## Checked line, segment and plane comparisons (2026-12-14)
+
+### Review scope
+
+Reviewed the standalone comparison harness under P6, P8, P9 and P35–P37.
+The inputs here are fixed integer XY and XYZ points, nonzero directions and
+proper planes. Read the following files through their setup, predicate calls,
+result checks and generated entry points where applicable.
+
+- `crates/comparisons/src/relation_benchmark.rs`
+- `crates/comparisons/benches/support/mod.rs`
+- `crates/comparisons/benches/curves.rs`
+- `crates/comparisons/benches/meshes.rs`
+- `crates/comparisons/benches/paths.rs`
+- `crates/comparisons/tests/geometry_2d.rs`
+- `crates/comparisons/tests/curves.rs`
+
+Revisited the affected sections of `crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/src/lib.rs`, `crates/comparisons/src/triangle_benchmark.rs`,
+`crates/comparisons/src/memory_operations.rs`,
+`crates/comparisons/src/operation_catalog.rs`,
+`crates/comparisons/tests/coverage_manifest.rs`,
+`crates/comparisons/tests/geometry_3d.rs`,
+`crates/comparisons/tests/meshes.rs` and `crates/comparisons/tests/paths.rs`.
+Traced the C++ constructors, native statuses, manifest and archival report
+labels through both analyzers. No shipped kernel or external source changed.
+
+### Reproductions and regression witnesses
+
+CORE tests the middle point for strict betweenness. The old Rust benchmark
+tested the last one. Both returned false on the noncollinear archived
+triple. The native probe returned false, true and false on the archive,
+the new collinear triple and its reordered control. The named fixture
+initially failed construction. All 29 named cases now share coordinates
+and an authored answer across both measurement paths. The Rust checks
+require certified decisions under either policy. Cases separate an
+extension from a closed segment, partial overlap from equality, and
+coplanarity from a common point. The retained bridge checks lengths and
+results, including −1 for a disjoint pair. Tests reject a short input,
+a wrong expected dimension and retired names.
+
+The old plane workloads used different coordinates across adapters. The
+pinned native implementation also returned dimension 2 for two planes
+intersecting in a line through the origin. Preserved the original and
+reduced witnesses in the known-divergence test and checked the original
+answer on the Rust side. The new x = 4 and z = 0 planes share a line.
+The line DE meets z = 0 outside the segment DE. See the
+[fixture guide](../../crates/comparisons/INTEGRATION.md#line-segment-and-plane-workloads).
+Report tests reproduced unqualified historical rows. Both analyzers now
+identify mismatches and intermediate computations separately and retain
+the family warnings on current planar lines and spatial planes. Archived
+measurements are unchanged.
+
+The Boolean betweenness adapter now fails explicitly on an exception or
+unknown code. Tests exercise the decoder and compare raw native results
+against the allowed answers. An endpoint regression initially reported
+equality after conversion through binary64 changed 2^53 + 1 to 2^53.
+The path and curve comparisons now pass the authored integers directly
+and check exact coordinates. Curve tests reconstruct intersections from
+both parameterizations, including overlap endpoints, and check tangent
+and secant points and their order.
+
+### Checks and limits
+
+Used Rust 1.100.0, g++ 14.2.0, Node 24.21.0 and exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` with 85 input hashes verified.
+Serialized all-feature comparison tests passed 97 with 18 ignored. The
+library, manifest and two geometry suites without memory instrumentation
+passed 39 with seven ignored. Both Node tests and 19 audit-script tests
+passed. Ran all four Criterion targets in dev test mode with curve, mesh
+and path enabled. The 480 passing registrations matched in order across
+the timing helper extraction. The expanded registration and summary calls
+matched after normalizing whitespace and Criterion paths. The memory
+sweep ran 320 isolated workers for 160 pairs at two repetitions and the
+analyzer read the output. These runs establish execution only. No timing,
+allocation or dispatch equivalence is claimed.
+
+Private Cargo HTML, all-feature all-target comparison Clippy with warnings
+denied, workspace and comparison formatting and diff checks passed. Private
+library JSON exposed seven missing tuple-field comments. After correction
+it found prose on 279 declarations, five named re-exports and two handwritten
+trait members. The 22 derived members lack individual prose. Direct private
+Rustdoc with Cargo's compiled dependencies produced HTML and JSON for all
+four benchmarks and six integration targets. The comparable, curve, mesh
+and path benchmarks have 23, 10, 12 and 12 documented declarations, including
+shared support in each build. The six test targets have prose on 54 emitted
+declarations. Rustdoc omits test functions. Inspected expanded property-test
+documentation and rendered pages for the inputs, relation, shared timing
+helper and semicircle fixture. The scope scan references 2,902 of 3,220
+Rust files including partial reviews. The repository-wide audit remains open.
+
 ## Next work
 
-Reconcile the numbered 2D and 3D line, segment and plane workloads with the
-native predicates. Some currently measure only a segment classifier, wedge,
-orientation or plane evaluation. Check the point order in the betweenness
-benchmark and the distinction between native failure and a negative answer.
+Trace setup and result checking in the curve, path and mesh benchmarks.
+Compare timed path axis classification with the retained worker and check
+what the circle-line and circle-circle probes establish. Follow binary64
+sign observations through the unary expression adapter.
 Trace how the polynomial discriminant benchmark handles the cubic sign and
 how count and isolation labels describe the work each adapter performs.
 

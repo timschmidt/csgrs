@@ -100,8 +100,8 @@ node scripts/analyze-criterion.mjs target/criterion markdown retained
 node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
-The analyzer uses the current polynomial and spatial triangle qualifications. The archived
-campaign reports preserve their contemporary eligibility classifications.
+The analyzer uses the current polynomial and geometry qualifications.
+Archived campaign reports preserve their original classifications.
 Run `node --test scripts/test-analyze-criterion.mjs` to check the current
 labels on both tiers and in memory reports.
 
@@ -131,6 +131,19 @@ contract; run a named test with `--ignored --exact` when investigating one.
 The coplanar `Triangle3d` clipping defect is documented but deliberately not
 executed because the exactCore implementation can dereference objects owned by
 a destroyed temporary and terminate the process.
+
+## Line, segment and plane workloads
+
+The [relation table](src/relation_benchmark.rs) gives the same integer
+inputs and expected answers to the one-shot adapter, retained native loop
+and Rust operation. Each iteration checks its sign, Boolean or intersection
+dimension. Rust requires a certified predicate result. For example,
+`geometry3.plane_line_dimension` uses a line that reaches the plane beyond
+the segment. The line returns dimension 0 and the segment returns −1.
+
+Use a clean Criterion directory for a new run. The
+[historical workload guide](INTEGRATION.md#line-segment-and-plane-workloads)
+explains retired IDs and how to read older reports.
 
 ## Spatial triangle workloads
 

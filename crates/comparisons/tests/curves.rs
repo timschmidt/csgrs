@@ -1,3 +1,7 @@
+//! Check finite line segments and supporting circles against integer geometry
+//! and the pinned native oracle. Point parameters and contact witnesses stay
+//! exact. Only metric and coordinate observations use binary64.
+
 use exactcore_hyper_comparison::{
     circle2_distance, circle2_relation, line2_intersection, line2_relation, point2_distance,
     segment2_relation,
@@ -7,20 +11,24 @@ use hypercurve::{
     LineSeg2, LineSide, Point2, Real, Segment2, SegmentIntersection,
 };
 
+/// Embed a signed integer as an exact curve scalar.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Construct an exact Cartesian point from two authored integers.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Convert a fixture result to binary64 for observation, panicking on conversion failure.
 fn as_f64(value: &Real) -> f64 {
     value
         .to_f64_lossy()
         .expect("integer test geometry is finite")
 }
 
+/// Require finite observations within 2e-12 times the largest magnitude or one.
 fn assert_close(left: f64, right: f64, context: &str) {
     let scale = 1.0_f64.max(left.abs()).max(right.abs());
     assert!(
@@ -29,6 +37,8 @@ fn assert_close(left: f64, right: f64, context: &str) {
     );
 }
 
+/// Select a counterclockwise semicircle from the east to the west endpoint.
+/// The small centers keep both integer endpoint calculations in range.
 fn radius_five_arc(center_x: i64) -> CircularArc2 {
     CircularArc2::try_from_center(
         p(center_x + 5, 0),
@@ -40,6 +50,8 @@ fn radius_five_arc(center_x: i64) -> CircularArc2 {
 }
 
 #[test]
+/// Verify the displacement, squared length and quarter point, then recover
+/// that point three quarters of the way along the reversed segment.
 fn line_segment_geometry_and_point_metric_match() {
     let segment = LineSeg2::try_new(p(-2, 3), p(6, -3)).unwrap();
     let (dx, dy) = segment.delta();
@@ -61,29 +73,24 @@ fn line_segment_geometry_and_point_metric_match() {
 }
 
 #[test]
+/// Check each side and distinguish closed membership from collinearity beyond the end.
 fn line_side_and_finite_point_containment_match() {
     let segment = LineSeg2::try_new(p(0, 0), p(6, 0)).unwrap();
     let cases = [
-        (p(2, 3), LineSide::Left, false),
-        (p(2, -3), LineSide::Right, false),
-        (p(2, 0), LineSide::On, true),
-        (p(9, 0), LineSide::On, false),
+        (2, 3, LineSide::Left, false),
+        (2, -3, LineSide::Right, false),
+        (2, 0, LineSide::On, true),
+        (9, 0, LineSide::On, false),
     ];
 
-    for (query, expected_side, expected_contains) in cases {
+    for (x, y, expected_side, expected_contains) in cases {
+        let query = p(x, y);
+        assert_eq!(query.x(), &r(x));
+        assert_eq!(query.y(), &r(y));
         assert_eq!(segment.classify_point(&query).unwrap(), expected_side);
         assert_eq!(segment.contains_point(&query).unwrap(), expected_contains);
 
-        let coordinates = [
-            0,
-            0,
-            6,
-            0,
-            as_f64(query.x()) as i64,
-            as_f64(query.y()) as i64,
-            0,
-            0,
-        ];
+        let coordinates = [0, 0, 6, 0, x, y, 0, 0];
         let expected_core_side = match expected_side {
             // CORE's Line2d member convention is reversed relative to the
             // ordinary oriented-line determinant used by hypercurve.
@@ -92,20 +99,25 @@ fn line_side_and_finite_point_containment_match() {
             LineSide::On => 0,
         };
         assert_eq!(line2_relation(0, &coordinates), expected_core_side);
-        assert_eq!(segment2_relation(0, &coordinates) == 1, expected_contains);
+        assert_eq!(
+            segment2_relation(0, &coordinates),
+            i32::from(expected_contains)
+        );
     }
 }
 
 #[test]
+/// Compare dimensions and re-evaluate both exact parameters at isolated contacts.
+/// Unknown topology or an out-of-range parameter fails the test.
 fn finite_line_intersection_topology_and_witnesses_match() {
     let cases = [
-        [0, 0, 6, 6, 0, 6, 6, 0],
-        [0, 0, 6, 0, 6, 0, 8, 2],
-        [0, 0, 6, 0, 2, 0, 8, 0],
-        [0, 0, 2, 0, 3, 0, 7, 0],
+        ([0, 0, 6, 6, 0, 6, 6, 0], 0),
+        ([0, 0, 6, 0, 6, 0, 8, 2], 0),
+        ([0, 0, 6, 0, 2, 0, 8, 0], 1),
+        ([0, 0, 2, 0, 3, 0, 7, 0], -1),
     ];
 
-    for coordinates in cases {
+    for (coordinates, expected) in cases {
         let first = LineSeg2::try_new(
             p(coordinates[0], coordinates[1]),
             p(coordinates[2], coordinates[3]),
@@ -125,7 +137,21 @@ fn finite_line_intersection_topology_and_witnesses_match() {
                 panic!("unexpected uncertain result: {reason:?}")
             }
         };
+        assert_eq!(hyper_dimension, expected);
         assert_eq!(segment2_relation(1, &coordinates), hyper_dimension);
+        if let LineLineIntersection::Overlap {
+            segment,
+            a_range,
+            b_range,
+        } = &relation
+        {
+            assert_eq!(segment.start(), &p(2, 0));
+            assert_eq!(segment.end(), &p(6, 0));
+            for (source, range) in [(&first, a_range), (&second, b_range)] {
+                assert_eq!(&source.point_at(range.start().clone()), segment.start());
+                assert_eq!(&source.point_at(range.end().clone()), segment.end());
+            }
+        }
 
         if let LineLineIntersection::Point {
             point,
@@ -140,6 +166,8 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             ));
             assert!(a_param >= Real::zero() && a_param <= Real::one());
             assert!(b_param >= Real::zero() && b_param <= Real::one());
+            assert_eq!(first.point_at(a_param), point);
+            assert_eq!(second.point_at(b_param), point);
             let core = line2_intersection(coordinates).unwrap();
             assert_close(core[0], as_f64(point.x()), "intersection x");
             assert_close(core[1], as_f64(point.y()), "intersection y");
@@ -148,6 +176,7 @@ fn finite_line_intersection_topology_and_witnesses_match() {
 }
 
 #[test]
+/// Require generic segment dispatch to retain the exact direct crossing witness.
 fn segment_enum_line_dispatch_matches_direct_and_core_paths() {
     let first = LineSeg2::try_new(p(0, 0), p(4, 4)).unwrap();
     let second = LineSeg2::try_new(p(0, 4), p(4, 0)).unwrap();
@@ -161,6 +190,8 @@ fn segment_enum_line_dispatch_matches_direct_and_core_paths() {
 }
 
 #[test]
+/// Check exact line parameters and points for horizontal cuts. The native metric
+/// groups the tangent and diameter together at zero.
 fn supporting_line_circle_relation_matches_core_coarse_distance_contract() {
     let circle = radius_five_arc(0);
     let cases = [(-10, 7, 10, 7, 1), (-10, 5, 10, 5, 0), (-10, 0, 10, 0, 0)];
@@ -176,16 +207,26 @@ fn supporting_line_circle_relation_matches_core_coarse_distance_contract() {
             circle2_relation(0, 5, [0, 0, x0, y0, x1, y1]),
             expected_core_sign
         );
-        assert!(matches!(
-            relation,
-            LineCircleRelation::Disjoint
-                | LineCircleRelation::Tangent { .. }
-                | LineCircleRelation::Secant { .. }
-        ));
+        let expected = match y0 {
+            7 => LineCircleRelation::Disjoint,
+            5 => LineCircleRelation::Tangent {
+                point: p(0, 5),
+                line_param: (r(1) / r(2)).unwrap(),
+            },
+            0 => LineCircleRelation::Secant {
+                first_point: p(-5, 0),
+                first_param: (r(1) / r(4)).unwrap(),
+                second_point: p(5, 0),
+                second_param: (r(3) / r(4)).unwrap(),
+            },
+            _ => unreachable!(),
+        };
+        assert_eq!(relation, expected);
     }
 }
 
 #[test]
+/// Compare the signed radial excess at interior, on-circle and exterior sites.
 fn circle_point_signed_distance_matches_supporting_circle_geometry() {
     let circle = radius_five_arc(0);
     for (x, y) in [(0, 0), (3, 4), (0, 13), (-12, 5)] {
@@ -205,6 +246,8 @@ fn circle_point_signed_distance_matches_supporting_circle_geometry() {
 }
 
 #[test]
+/// Check ordered exact witnesses and the clamped metric as the second center
+/// moves from coincidence through two intersections and tangency to separation.
 fn circle_pair_relation_and_clamped_separation_match() {
     let first = radius_five_arc(0);
     let cases = [
@@ -224,11 +267,7 @@ fn circle_pair_relation_and_clamped_separation_match() {
     for (center_x, expected_kind, expected_separation) in cases {
         let second = radius_five_arc(center_x);
         let actual = first.circle_relation(&second).unwrap();
-        assert_eq!(
-            std::mem::discriminant(&actual),
-            std::mem::discriminant(&expected_kind),
-            "circle relation was {actual:?}"
-        );
+        assert_eq!(actual, expected_kind, "circle relation at x = {center_x}");
         assert_close(
             circle2_distance(1, 5, 5, [0, 0, center_x, 0]),
             expected_separation,
@@ -239,6 +278,7 @@ fn circle_pair_relation_and_clamped_separation_match() {
 
 #[test]
 #[ignore = "known exactCorelib Circle2d circle distance clamps all overlaps to zero"]
+/// Retain the requirement for a negative overlap metric on two intersecting circles.
 fn core_circle_distance_cannot_distinguish_secant_from_tangent() {
     let secant = radius_five_arc(8)
         .circle_relation(&radius_five_arc(0))
@@ -249,6 +289,7 @@ fn core_circle_distance_cannot_distinguish_secant_from_tangent() {
 
 #[test]
 #[ignore = "exactCorelib accepts zero-length Segment2d values while hypercurve rejects them"]
+/// Record the construction disagreement for coincident segment endpoints.
 fn degenerate_line_segment_constructor_contracts_match() {
     assert!(LineSeg2::try_new(p(1, 2), p(1, 2)).is_ok());
 }

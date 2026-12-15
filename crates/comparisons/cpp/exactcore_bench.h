@@ -1,6 +1,7 @@
 #ifndef EXACTCORE_HYPER_COMPARISON_BENCH_H
 #define EXACTCORE_HYPER_COMPARISON_BENCH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -15,6 +16,14 @@ typedef struct ec_benchmark_fixture ec_benchmark_fixture;
  * here, outside the measured loop.
  */
 ec_benchmark_fixture *ec_benchmark_fixture_new(const char *operation_id);
+
+/* Copy packed inputs for betweenness, planar line/segment, spatial
+ * line/segment or plane (families 0 through 5). The operation selector
+ * matches the corresponding oracle function. Count is in int64_t units.
+ * A sign, dimension or Boolean mismatch fails the retained loop. */
+ec_benchmark_fixture *ec_benchmark_relation_new(int family, int operation,
+                                                const int64_t *coordinates,
+                                                size_t count, int expected);
 
 /* Copy 18 integers (A through F) for the named spatial triangle cases.
  * The operation numbers match ec_triangle3_relation. Each iteration must

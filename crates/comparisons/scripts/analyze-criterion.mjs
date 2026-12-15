@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { triangleStatus } from "./triangle-status.mjs";
+import { geometryStatus } from "./geometry-status.mjs";
 
 const criterionRoot = path.resolve(process.argv[2] ?? "target/criterion");
 const format = process.argv[3] ?? "summary";
@@ -51,7 +51,6 @@ function family(operation) {
 
 function semanticStatus(operation) {
   if (/^matrix[34]\.determinant$/.test(operation)) return "divergent-family";
-  if (operation.startsWith("geometry2.line_relation_")) return "divergent-family";
   if (
     operation === "geometry2.circle_line" ||
     operation === "geometry2.circle_segment"
@@ -59,9 +58,8 @@ function semanticStatus(operation) {
     return "divergent-family";
   }
   if (operation === "geometry2.circle_circle_distance") return "adapted";
-  if (operation.startsWith("geometry3.plane_relation_")) return "divergent-family";
-  const triangle = triangleStatus(operation);
-  if (triangle) return triangle;
+  const geometry = geometryStatus(operation);
+  if (geometry) return geometry;
   if (operation === "polynomial.resultant") return "divergent-family";
   if (operation === "polynomial.discriminant") return "divergent-family";
   if (operation.startsWith("triangulation.")) return "adapted";

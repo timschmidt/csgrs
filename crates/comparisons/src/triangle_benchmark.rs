@@ -3,11 +3,11 @@
 //! avoid the external oracle's known domain failures and cannot establish
 //! equivalence on arbitrary triangles.
 
+use crate::certified;
 use hyperlimit::{
-    Certainty, Point3, PredicateOutcome, PredicatePolicy, RayTriangleIntersection,
-    SegmentTriangleIntersection, Sign, Triangle3Location, classify_point_triangle3,
-    classify_ray_triangle3_intersection, classify_segment_triangle3_intersection,
-    classify_triangle_triangle3, orient3,
+    Point3, PredicatePolicy, RayTriangleIntersection, SegmentTriangleIntersection, Sign,
+    Triangle3Location, classify_point_triangle3, classify_ray_triangle3_intersection,
+    classify_segment_triangle3_intersection, classify_triangle_triangle3, orient3,
 };
 
 /// A single fixed comparison. Discriminants are the operation numbers of
@@ -133,25 +133,12 @@ impl TriangleBenchmark {
     }
 }
 
-/// Accept either form of certified decision. A benchmark cannot count an
-/// unresolved or terminal outcome as completion of these rational fixtures.
-fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty: Certainty::Exact | Certainty::Filtered,
-            ..
-        } => value,
-        other => panic!("uncertified triangle benchmark: {other:?}"),
-    }
-}
-
 #[cfg(test)]
 /// Guard the distinction between a complete line and a bounded probe, and
 /// the distinction between a certified Boolean and an unresolved decision.
 mod tests {
     use super::*;
-    use hyperlimit::{Escalation, RefinementNeed};
+    use hyperlimit::{Certainty, Escalation, PredicateOutcome, RefinementNeed};
 
     /// A hit outside DE survives reversal, while translating the same line
     /// beyond the triangle's x extent removes the hit in both directions.
@@ -170,7 +157,7 @@ mod tests {
 
     /// Even the expected Boolean must carry a certified decision.
     #[test]
-    #[should_panic(expected = "uncertified triangle benchmark")]
+    #[should_panic(expected = "uncertified benchmark: Decided")]
     fn rejects_terminal() {
         certified(PredicateOutcome::Decided {
             value: true,
@@ -181,7 +168,7 @@ mod tests {
 
     /// An unresolved predicate cannot be counted as a miss.
     #[test]
-    #[should_panic(expected = "uncertified triangle benchmark")]
+    #[should_panic(expected = "uncertified benchmark: Unknown")]
     fn rejects_unknown() {
         certified(PredicateOutcome::<bool>::Unknown {
             needed: RefinementNeed::Unsupported,

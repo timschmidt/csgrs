@@ -78,31 +78,28 @@ fn line_path_segment_metric_direction_and_axis_facts_match() {
     assert_eq!(horizontal.bounds_max(), &p(9, 4));
 }
 
-/// Check coincidence under reversal and after moving a single endpoint.
+/// Check reversal and a moved endpoint, including adjacent integers that
+/// collapse to the same binary64 value. Both adapters receive the original integers.
 #[test]
 fn endpoint_equality_matches_core_segment_coincidence() {
-    let first = line(0, 0, 7, 3);
+    let beyond = 1_i64 << 53;
     let cases = [
-        (line(0, 0, 7, 3), true),
-        (line(7, 3, 0, 0), true),
-        (line(0, 0, 8, 3), false),
+        (7, [0, 0, 7, 3], true),
+        (7, [7, 3, 0, 0], true),
+        (7, [0, 0, 8, 3], false),
+        (beyond, [0, 0, beyond + 1, 3], false),
     ];
-    for (second, expected) in cases {
+    for (end, [x0, y0, x1, y1], expected) in cases {
+        let first = line(0, 0, end, 3);
+        let second = line(x0, y0, x1, y1);
+        assert_eq!(second.start(), &p(x0, y0));
+        assert_eq!(second.end(), &p(x1, y1));
         assert_eq!(
             first.exact_endpoint_equal(&second, POLICY).value(),
             Some(expected)
         );
-        let coordinates = [
-            0,
-            0,
-            7,
-            3,
-            second.start().x.to_f64_lossy().unwrap() as i64,
-            second.start().y.to_f64_lossy().unwrap() as i64,
-            second.end().x.to_f64_lossy().unwrap() as i64,
-            second.end().y.to_f64_lossy().unwrap() as i64,
-        ];
-        assert_eq!(segment2_relation(2, &coordinates) == 1, expected);
+        let coordinates = [0, 0, end, 3, x0, y0, x1, y1];
+        assert_eq!(segment2_relation(2, &coordinates), i32::from(expected));
     }
 }
 
@@ -170,17 +167,17 @@ fn cardinal_arc_circle_geometry_and_symbolic_length_match() {
 #[test]
 fn full_circle_point_membership_matches_core_signed_distance_zero_set() {
     let circle = full_circle(0, 5);
-    for (query, expected) in [
-        (p(3, 4), ExplicitArcPointClassification::OnArc),
-        (p(0, 0), ExplicitArcPointClassification::OffCircle),
-        (p(0, 6), ExplicitArcPointClassification::OffCircle),
+    for (x, y, expected, signed_distance) in [
+        (3, 4, ExplicitArcPointClassification::OnArc, 0.0),
+        (0, 0, ExplicitArcPointClassification::OffCircle, -5.0),
+        (0, 6, ExplicitArcPointClassification::OffCircle, 1.0),
     ] {
-        let hyper = circle.classify_point(&query, POLICY);
+        let hyper = circle.classify_point(&p(x, y), POLICY);
         assert_eq!(hyper, expected);
-        let x = query.x.to_f64_lossy().unwrap() as i64;
-        let y = query.y.to_f64_lossy().unwrap() as i64;
+        let distance = circle2_distance(0, 5, 0, [0, 0, x, y]);
+        assert_eq!(distance, signed_distance);
         assert_eq!(
-            circle2_distance(0, 5, 0, [0, 0, x, y]) == 0.0,
+            distance == 0.0,
             hyper == ExplicitArcPointClassification::OnArc
         );
     }
@@ -210,38 +207,19 @@ fn full_circle_segment_boundary_intersections_match() {
 fn retained_circle_relation_matches_core_clamped_separation() {
     let base = full_circle(0, 5);
     let cases = [
-        (
-            full_circle(0, 5),
-            ExplicitCircleRelationClass::SameCircle,
-            0.0,
-        ),
-        (
-            full_circle(20, 5),
-            ExplicitCircleRelationClass::Separate,
-            10.0,
-        ),
-        (
-            full_circle(10, 5),
-            ExplicitCircleRelationClass::ExternallyTangent,
-            0.0,
-        ),
-        (full_circle(6, 5), ExplicitCircleRelationClass::Secant, 0.0),
-        (
-            full_circle(3, 2),
-            ExplicitCircleRelationClass::InternallyTangent,
-            0.0,
-        ),
-        (
-            full_circle(1, 2),
-            ExplicitCircleRelationClass::Contained,
-            0.0,
-        ),
+        (0, 5, ExplicitCircleRelationClass::SameCircle, 0.0),
+        (20, 5, ExplicitCircleRelationClass::Separate, 10.0),
+        (10, 5, ExplicitCircleRelationClass::ExternallyTangent, 0.0),
+        (6, 5, ExplicitCircleRelationClass::Secant, 0.0),
+        (3, 2, ExplicitCircleRelationClass::InternallyTangent, 0.0),
+        (1, 2, ExplicitCircleRelationClass::Contained, 0.0),
     ];
-    for (other, expected, separation) in cases {
+    for (center_x, radius, expected, separation) in cases {
+        let other = full_circle(center_x, radius);
+        assert_eq!(other.center(), &p(center_x, 0));
+        assert_eq!(other.radius(), &r(radius));
         let report = base.classify_circle_relation(&other, POLICY);
         assert_eq!(report.class, expected);
-        let center_x = other.center().x.to_f64_lossy().unwrap() as i64;
-        let radius = other.radius().to_f64_lossy().unwrap() as i64;
         assert_close(
             circle2_distance(1, 5, radius, [0, 0, center_x, 0]),
             separation,

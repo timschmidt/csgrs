@@ -1,34 +1,29 @@
 //! Criterion latency comparisons for the default operation families.
-//! The benchmark group runs the six registration functions below. Some
+//! The benchmark group runs the registration functions below. Some
 //! pairs capture different amounts of work, including result conversion.
-//! Only the named triangle fixtures check Boolean agreement inside each run.
+//! Named relation and triangle fixtures check their expected answers on each call.
 
 use std::cmp::Ordering;
 use std::hint::black_box;
-use std::time::Instant;
 
 use criterion::Criterion;
 use exactcore_hyper_comparison::{
-    COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, LinearBinary,
-    PreparedBenchmark, RationalBinary, RationalUnary, TriangleBenchmark, area2, between2,
-    bivariate_eval, bivariate_resultant_eval, circle2_distance, circle2_relation, complex_binary,
-    complex_norm_squared, delaunay_dt4, expr_binary, expr_constant, expr_floor_ceil,
-    expr_sign_unary, expr_unary, incircle2, line2_intersection, line2_point_distance,
-    line2_relation, line3_point_distance, line3_relation, matrix_adjugate, matrix_binary,
+    ComplexBinary, ExprBinary, ExprUnary, LinearBinary, RELATION_BENCHMARKS, RationalBinary,
+    RationalUnary, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
+    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, delaunay_dt4,
+    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
+    line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate, matrix_binary,
     matrix_determinant, matrix_transpose, orientation2, orientation3, plane3_point_distance,
-    plane3_relation, point2_distance, point3_distance, polynomial_binary_eval,
-    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
-    polynomial_isolate_roots, polynomial_resultant, polynomial_root_count,
-    polynomial_root_count_interval, polynomial_square_free_degree, rational_binary,
-    rational_compare, rational_parts, rational_unary, segment2_point_distance, segment2_relation,
-    segment3_point_distance, segment3_relation, triangle3_relation, vector_binary, vector_cross3,
-    vector_dot, vector_norm, volume3,
+    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
+    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
+    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
+    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation,
+    vector_binary, vector_cross3, vector_dot, vector_norm, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
     Plane3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
-    classify_plane_segment, classify_point_line, classify_point_plane, classify_point_segment,
-    classify_point_segment3, classify_segment_intersection, classify_segment3_intersection,
     construct_line_intersection_point, incircle2 as hyper_incircle2, orient2, orient2d_value,
     orient3, point_plane_value,
 };
@@ -46,38 +41,12 @@ const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 /// Use the same predicate policy when assembling the six-point Delaunay complex.
 const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 
-/// Register an adapter call, a batched native loop timed after setup, and a
-/// Rust closure. Require a catalog ID and successful native construction and
-/// iteration. Black-boxing a return value does not check its success or certainty.
-fn pair<Exact, Hyper, ExactOutput, HyperOutput>(
-    criterion: &mut Criterion,
-    id: &str,
-    mut exact: Exact,
-    mut hyper: Hyper,
-) where
-    Exact: FnMut() -> ExactOutput,
-    Hyper: FnMut() -> HyperOutput,
-{
-    assert!(
-        COMPARABLE_OPERATION_IDS.contains(&id),
-        "{id} is missing from the memory-operation catalog"
-    );
-    let exact_id = format!("{id}/exactCorelib");
-    let retained_id = format!("{id}/exactCorelib-retained");
-    let hyper_id = format!("{id}/hyper");
-    criterion.bench_function(&exact_id, |bencher| bencher.iter(|| black_box(exact())));
-    let mut retained = PreparedBenchmark::new(id).expect("construct retained exactCore fixture");
-    criterion.bench_function(&retained_id, |bencher| {
-        bencher.iter_custom(|iterations| {
-            let started = Instant::now();
-            retained
-                .run_iterations(iterations)
-                .expect("run retained exactCore fixture");
-            started.elapsed()
-        })
-    });
-    criterion.bench_function(&hyper_id, |bencher| bencher.iter(|| black_box(hyper())));
-}
+/// Shared timing and retained-fixture setup.
+mod support;
+use support::pair;
+
+/// Implementation suffix used by Criterion and both analysis tiers.
+const HYPER_LABEL: &str = "hyper";
 
 /// Parse a fixed fraction exactly and panic if the fixture text is invalid.
 fn rational(text: &str) -> Rational {
@@ -488,9 +457,20 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-/// Measure planar orientation, incidence, circle relations and distance expressions.
-/// Several numbered relations share a classifier or compute only a determinant
-/// and sign. Their timings alone cannot qualify the corresponding oracle predicate.
+/// Register each discrete relation with the same integer inputs, operation
+/// selector and checked result in all three implementations.
+fn relation_benchmarks(criterion: &mut Criterion) {
+    for &query in RELATION_BENCHMARKS {
+        pair(
+            criterion,
+            query.id(),
+            || query.oracle(),
+            query.hyper_runner(POLICY),
+        );
+    }
+}
+
+/// Measure orientation, line construction, circle relations and planar distances.
 fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     let triangle = [0, 0, 13, 2, 3, 17];
     let a = p2(0, 0);
@@ -508,41 +488,9 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         || area2(triangle),
         || orient2d_value(&a, &b, &query),
     );
-    pair(
-        criterion,
-        "geometry2.between",
-        || between2([0, 0, 13, 2, 6, 1]),
-        || classify_point_segment(&a, &b, &p2(6, 1), POLICY),
-    );
-
     let lines = [0, 0, 13, 2, 3, 17, 19, -7];
     let c = p2(3, 17);
     let d = p2(19, -7);
-    for operation in 0..=6 {
-        let id = format!("geometry2.line_relation_{operation}");
-        pair(
-            criterion,
-            &id,
-            || line2_relation(operation, &lines),
-            || match operation {
-                0 | 1 => {
-                    black_box(classify_point_line(&a, &b, &c, POLICY));
-                }
-                2..=4 => {
-                    let ab = &b - &a;
-                    let cd = &d - &c;
-                    black_box((ab.wedge(&cd), orient2(&a, &b, &c, POLICY)));
-                }
-                5 => {
-                    black_box(a.x == b.x);
-                }
-                6 => {
-                    black_box(a.y == b.y);
-                }
-                _ => unreachable!(),
-            },
-        );
-    }
     pair(
         criterion,
         "geometry2.line_intersection",
@@ -550,27 +498,6 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         || construct_line_intersection_point(&a, &b, &c, &d),
     );
 
-    let segments = [0, 0, 13, 2, 3, 17, 19, -7];
-    for operation in 0..=3 {
-        let id = format!("geometry2.segment_relation_{operation}");
-        pair(
-            criterion,
-            &id,
-            || segment2_relation(operation, &segments),
-            || match operation {
-                0 => {
-                    black_box(classify_point_segment(&a, &b, &c, POLICY));
-                }
-                1 | 2 => {
-                    black_box(classify_segment_intersection(&a, &b, &c, &d, POLICY));
-                }
-                3 => {
-                    black_box((&b - &a).wedge(&(&d - &c)));
-                }
-                _ => unreachable!(),
-            },
-        );
-    }
     pair(
         criterion,
         "geometry2.incircle",
@@ -642,9 +569,8 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-/// Measure a signed tetrahedral determinant, incidence, distances and checked
-/// triangle Booleans. Numbered line and plane probes also use segment tests
-/// and intermediate values, so their labels do not imply equal work.
+/// Measure orientation, signed tetrahedral determinant, spatial distances
+/// and checked triangle contacts.
 fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     let tetrahedron = [0, 0, 0, 13, 2, 1, 3, 17, -2, 4, 5, 19];
     let a = p3(0, 0, 0);
@@ -671,74 +597,10 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         },
     );
 
-    let lines = [0, 0, 0, 13, 2, 1, 3, 17, -2, 4, 5, 19];
-    for operation in 0..=4 {
-        let id = format!("geometry3.line_relation_{operation}");
-        pair(
-            criterion,
-            &id,
-            || line3_relation(operation, &lines),
-            || match operation {
-                0 => {
-                    black_box(classify_point_segment3(&a, &b, &c, POLICY));
-                }
-                1 | 4 => {
-                    black_box((&b - &a).cross(&(&d - &c)).norm_squared());
-                }
-                2 | 3 => {
-                    black_box(orient3(&a, &b, &c, &d, POLICY));
-                }
-                _ => unreachable!(),
-            },
-        );
-    }
-    for operation in 0..=3 {
-        let id = format!("geometry3.segment_relation_{operation}");
-        pair(
-            criterion,
-            &id,
-            || segment3_relation(operation, &lines),
-            || match operation {
-                0 => {
-                    black_box(classify_point_segment3(&a, &b, &c, POLICY));
-                }
-                1 | 2 => {
-                    black_box(classify_segment3_intersection(&a, &b, &c, &d, POLICY));
-                }
-                3 => {
-                    black_box(orient3(&a, &b, &c, &d, POLICY));
-                }
-                _ => unreachable!(),
-            },
-        );
-    }
-
     let plane = Plane3 {
         normal: p3(0, 0, 1),
         offset: r(0),
     };
-    let plane_coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 4, 5, -2, 4, 5, 19, 0, 0, 7];
-    for operation in 0..=7 {
-        let id = format!("geometry3.plane_relation_{operation}");
-        pair(
-            criterion,
-            &id,
-            || plane3_relation(operation, &plane_coordinates),
-            || match operation {
-                0 | 1 => {
-                    black_box(classify_point_plane(&c, &plane, POLICY));
-                }
-                2..=5 => {
-                    black_box(classify_plane_segment(&plane, &c, &d, POLICY));
-                }
-                6 | 7 => {
-                    black_box(point_plane_value(&plane, &p3(0, 0, 7)));
-                }
-                _ => unreachable!(),
-            },
-        );
-    }
-
     pair(
         criterion,
         "geometry3.point_distance",
@@ -961,12 +823,13 @@ fn triangulation_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-/// Register the six comparison families in campaign order on a single
+/// Register the comparison families in campaign order on a single
 /// Criterion instance configured from the command line.
 pub fn benches() {
     let mut criterion: Criterion<_> = Criterion::default().configure_from_args();
     scalar_benchmarks(&mut criterion);
     linear_algebra_benchmarks(&mut criterion);
+    relation_benchmarks(&mut criterion);
     geometry_2d_benchmarks(&mut criterion);
     geometry_3d_benchmarks(&mut criterion);
     polynomial_benchmarks(&mut criterion);
