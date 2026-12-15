@@ -1,4 +1,5 @@
-//! Compare the local contact of a finite line and a circle with the retained witnesses after clipping.
+//! Check contact witnesses after clipping and their effect on local
+//! branch order, closed face walks and containment at shared vertices.
 
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
@@ -285,5 +286,269 @@ fn unresolved_circle_pair_has_the_same_source_indices_with_or_without_lines() {
                 second: 1
             }
         );
+    }
+}
+
+/// Place a side-two square so its first counterclockwise edge has midpoint
+/// ordinate y. The interior representative then probes a vertex of another loop.
+fn probe_square(x: i32, y: i32, policy: PredicatePolicy) -> Vec<LinePathSegment> {
+    [
+        p(x + 1, y - 1),
+        p(x + 1, y + 1),
+        p(x - 1, y + 1),
+        p(x - 1, y - 1),
+        p(x + 1, y - 1),
+    ]
+    .windows(2)
+    .map(|ab| LinePathSegment::new(ab[0].clone(), ab[1].clone(), policy).unwrap())
+    .collect()
+}
+
+/// Verify the exact witness before checking containment so that a change in
+/// witness selection cannot silently remove coverage of the shared ordinate.
+fn check_probe(graph: &hyperpath::CurveArrangementCellGraph, y: i32, inside: bool) {
+    use hyperpath::CurveArrangementLoopRoleClass as Role;
+    let role = graph
+        .loop_roles
+        .iter()
+        .find(|r| graph.faces[r.face].signed_area_twice == hyperreal::Real::from(8))
+        .unwrap();
+    assert_eq!(
+        role.representative.as_ref().unwrap().y,
+        hyperreal::Real::from(y)
+    );
+    assert_eq!(role.blocker, None);
+    assert_eq!(role.class, if inside { Role::Hole } else { Role::Material });
+    assert_eq!(role.containment_depth, Some(usize::from(inside)));
+    assert_eq!(role.containers.len(), usize::from(inside));
+}
+
+/// A ray through the ends of the upper semicircle leaves the enclosing
+/// loop once from the origin and twice from the disjoint square on its left.
+#[test]
+fn line_arc_vertex_counts_each_crossing_once() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for x in [0, -11] {
+            let mut lines = probe_square(x, 0, policy);
+            lines.push(LinePathSegment::new(p(-5, 0), p(0, -5), policy).unwrap());
+            lines.push(LinePathSegment::new(p(0, -5), p(5, 0), policy).unwrap());
+            for (d, turn) in [(1, ArcDirection::Ccw), (-1, ArcDirection::Cw)] {
+                let arc = ExplicitCircularArc::new(
+                    p(0, 0),
+                    5.into(),
+                    p(d * 5, 0),
+                    p(-d * 5, 0),
+                    turn,
+                    policy,
+                )
+                .unwrap();
+                let report =
+                    arrange_line_segments_with_explicit_arcs(&lines, &[arc], policy).unwrap();
+                check_probe(&report.cell_graph, 0, x == 0);
+            }
+        }
+    }
+}
+
+/// The upper and lower poles of a vertical diameter are both extrema.
+/// The incident line and semicircle must give even parity at each pole.
+#[test]
+fn horizontal_arc_endpoint_and_diameter_do_not_enclose_a_disjoint_square() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for y in [5, -5] {
+            let mut lines = probe_square(-11, y, policy);
+            lines.push(LinePathSegment::new(p(0, 5), p(0, -5), policy).unwrap());
+            let arc = ExplicitCircularArc::new(
+                p(0, 0),
+                5.into(),
+                p(0, -5),
+                p(0, 5),
+                ArcDirection::Ccw,
+                policy,
+            )
+            .unwrap();
+            let report = arrange_line_segments_with_explicit_arcs(&lines, &[arc], policy).unwrap();
+            check_probe(&report.cell_graph, y, false);
+        }
+    }
+}
+
+/// Replace the semicircle by polynomial and rational arches. All meet
+/// the same rising line above the same nested square, including the
+/// asymmetric cubic whose ordinate requires represented-root replay.
+#[test]
+fn line_bezier_vertex_uses_the_same_side_as_a_line_arc_vertex() {
+    use hyperpath::{
+        CubicBezier, QuadraticBezier, RationalQuadraticBezier,
+        arrange_line_segments_with_cubic_beziers, arrange_line_segments_with_quadratic_beziers,
+        arrange_line_segments_with_rational_quadratic_beziers,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut lines = probe_square(0, 0, policy);
+        lines.push(LinePathSegment::new(p(-5, 0), p(0, -5), policy).unwrap());
+        lines.push(LinePathSegment::new(p(0, -5), p(5, 0), policy).unwrap());
+        for d in [1, -1] {
+            let a = p(d * 5, 0);
+            let b = p(-d * 5, 0);
+            let q = QuadraticBezier::new(a.clone(), p(0, 10), b.clone());
+            check_probe(
+                &arrange_line_segments_with_quadratic_beziers(&lines, &[q], policy)
+                    .unwrap()
+                    .cell_graph,
+                0,
+                true,
+            );
+            let w = RationalQuadraticBezier::new(a.clone(), p(0, 10), b.clone(), 2.into(), policy)
+                .unwrap();
+            check_probe(
+                &arrange_line_segments_with_rational_quadratic_beziers(&lines, &[w], policy)
+                    .unwrap()
+                    .cell_graph,
+                0,
+                true,
+            );
+            for h in [8, 7] {
+                let c = CubicBezier::new(a.clone(), p(d * 3, 8), p(-d * 3, h), b.clone());
+                check_probe(
+                    &arrange_line_segments_with_cubic_beziers(&lines, &[c], policy)
+                        .unwrap()
+                        .cell_graph,
+                    0,
+                    true,
+                );
+            }
+        }
+    }
+}
+
+/// Two externally tangent circles have two bounded disks and a single
+/// exterior walk, independent of seam, traversal and insertion order.
+#[test]
+fn tangent_circles_keep_both_disks() {
+    use hyperpath::{CurveArrangementCellFaceClass as Face, CurveArrangementLoopRoleClass as Role};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for seam in [0, 10] {
+            for left in [ArcDirection::Ccw, ArcDirection::Cw] {
+                for right in [ArcDirection::Ccw, ArcDirection::Cw] {
+                    let mut arcs = [(-1, left), (1, right)].map(|(d, turn)| {
+                        ExplicitCircularArc::new(
+                            p(5 * d, 0),
+                            5.into(),
+                            p(seam * d, 0),
+                            p(seam * d, 0),
+                            turn,
+                            policy,
+                        )
+                        .unwrap()
+                    });
+                    for _ in 0..2 {
+                        let graph = hyperpath::arrange_explicit_arcs(&arcs, policy)
+                            .unwrap()
+                            .cell_graph;
+                        assert_eq!(graph.faces.len(), 3);
+                        assert_eq!(
+                            graph
+                                .faces
+                                .iter()
+                                .filter(|f| f.class == Face::Bounded)
+                                .count(),
+                            2
+                        );
+                        assert_eq!(
+                            graph
+                                .loop_roles
+                                .iter()
+                                .filter(
+                                    |r| r.class == Role::Material && r.containment_depth == Some(0)
+                                )
+                                .count(),
+                            2
+                        );
+                        for face in &graph.faces {
+                            let count = if seam == 0 { 1 } else { 2 };
+                            let k = if face.class == Face::Bounded {
+                                50
+                            } else {
+                                -100
+                            };
+                            assert_eq!(
+                                face.signed_area_twice,
+                                hyperreal::Real::from(k) * hyperreal::Real::pi()
+                            );
+                            assert_eq!(
+                                face.half_edges.len(),
+                                if face.class == Face::Bounded {
+                                    count
+                                } else {
+                                    2 * count
+                                }
+                            );
+                        }
+                        arcs.reverse();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Internal tangency gives two different curvature magnitudes with
+/// matching signs. The crescent accounts for the outer disk less the inner one.
+#[test]
+fn tangent_circles_order_same_side_departures_by_radius() {
+    use hyperreal::Real;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for turn in [ArcDirection::Ccw, ArcDirection::Cw] {
+            let mut arcs = [(0, 5), (3, 2)].map(|(x, r): (i32, i32)| {
+                ExplicitCircularArc::new(p(x, 0), r.into(), p(5, 0), p(5, 0), turn, policy).unwrap()
+            });
+            for _ in 0..2 {
+                let graph = hyperpath::arrange_explicit_arcs(&arcs, policy)
+                    .unwrap()
+                    .cell_graph;
+                assert_eq!(graph.faces.len(), 3);
+                for k in [-50, 42, 8] {
+                    assert!(
+                        graph
+                            .faces
+                            .iter()
+                            .any(|face| face.signed_area_twice == Real::from(k) * Real::pi()),
+                        "{k}"
+                    );
+                }
+                arcs.reverse();
+            }
+        }
+    }
+}
+
+/// Both halves of a tangent segment belong to the exterior, even when
+/// the contact coincides with the seam of a clockwise disk.
+#[test]
+fn tangent_segment_stays_outside_the_disk() {
+    use hyperpath::{CurveArrangementCellEdgeKind as Edge, CurveArrangementCellFaceClass as Face};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for y in [5, -5] {
+            for d in [1, -1] {
+                for turn in [ArcDirection::Ccw, ArcDirection::Cw] {
+                    let line = LinePathSegment::new(p(-10 * d, y), p(10 * d, y), policy).unwrap();
+                    let arc =
+                        ExplicitCircularArc::new(p(0, 0), 5.into(), p(0, y), p(0, y), turn, policy)
+                            .unwrap();
+                    let graph = arrange_line_segments_with_explicit_arcs(&[line], &[arc], policy)
+                        .unwrap()
+                        .cell_graph;
+                    assert_eq!(graph.faces.len(), 2);
+                    for face in &graph.faces {
+                        let lines = face
+                            .half_edges
+                            .iter()
+                            .filter(|&&h| graph.edges[graph.half_edges[h].edge].kind == Edge::Line)
+                            .count();
+                        assert_eq!(lines, if face.class == Face::Bounded { 0 } else { 4 });
+                    }
+                }
+            }
+        }
     }
 }

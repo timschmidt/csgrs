@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath tangent branches and vertex crossings (2026-12-14)
+
+Regenerate stored curve cell graphs and derived nesting reports. At a
+shared tangent, outgoing order now depends on how the curves separate
+near the vertex. Two externally tangent disks can recover both bounded
+faces and their common exterior. Handle `UndecidableCellOrder` if the
+local comparison cannot be certified. Keep supplying all required splits
+to the fragment builders. Local order alone cannot discover missing
+intersections or resolve boundary ownership on coincident spans.
+
+Recompute loop roles even for walks whose areas are unchanged. At a
+vertex on a horizontal ray, each incident branch below the ray contributes
+one crossing. This corrects both false and missed holes when a line meets
+an arc or a Bézier. Interior extrema leave parity unchanged. A boundary
+hit or undecided containment can still leave a role `Uncertain`.
+
 ## Hyperpath direct Bézier contacts and subdivision (2026-12-14)
 
 Update exhaustive matches on `BezierArrangementError` to handle

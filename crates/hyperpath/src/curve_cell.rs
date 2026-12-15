@@ -4,6 +4,8 @@
 //! The conic and mixed builders can omit walks whose area is unavailable.
 //! Separate loop-role blockers record undecided containment of retained faces.
 
+mod departure;
+
 use std::cmp::Ordering;
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, compare_reals, orient2, point2_equal};
@@ -60,7 +62,8 @@ pub enum CurveArrangementCellError {
 pub struct CurveArrangementCellVertex {
     /// Exact vertex coordinate.
     pub point: Point2,
-    /// Outgoing half-edge indices sorted by exact tangent angle.
+    /// Outgoing half-edge indices in angular order. Shared tangents use
+    /// local branch order, with stable source order on coincident images.
     pub outgoing_half_edges: Vec<usize>,
 }
 
@@ -107,8 +110,9 @@ pub struct CurveArrangementCellEdge {
 
 /// Directed half-edge for mixed curve face walks.
 ///
-/// Local order is certified from the outgoing tangent vector, not from a
-/// sampled angle. For circular arcs, the exact radial vector is rotated into a
+/// Departures are ordered by outgoing tangent, then by the side and
+/// magnitude of each branch’s departure from that tangent.
+/// For circular arcs, the exact radial vector is rotated into a
 /// tangent, matching the local-order predicates used by exact circular-arc
 /// arrangement kernels such as CGAL Arrangement_on_surface_2; for quadratic
 /// Beziers, the endpoint hodograph is used as Farouki's polynomial-curve
@@ -1000,8 +1004,9 @@ fn conic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
-/// Preflight every pair of departures before stable angle sorting. A missing direction
-/// or comparison reports the incident vertex.
+/// Accumulate ranks during the pairwise certification pass. Each comparison
+/// runs once in source order. A missing decision or inconsistent rank reports
+/// the incident vertex before any successor can use the order.
 #[allow(clippy::too_many_arguments)]
 fn sort_curve_outgoing_half_edges(
     vertex: usize,
@@ -1015,10 +1020,22 @@ fn sort_curve_outgoing_half_edges(
     conic_fragments: &[RationalQuadraticCellFragment],
     policy: PredicatePolicy,
 ) -> Result<(), CurveArrangementCellError> {
-    let mut outgoing = std::mem::take(&mut vertices[vertex].outgoing_half_edges);
+    let outgoing = &mut vertices[vertex].outgoing_half_edges;
+    if outgoing.len() < 2 {
+        return Ok(());
+    }
+    // Ordinary splits and two-curve contacts have at most four departures.
+    let mut small = [0usize; 4];
+    let mut large;
+    let ranks = if outgoing.len() <= small.len() {
+        &mut small[..outgoing.len()]
+    } else {
+        large = vec![0; outgoing.len()];
+        &mut large[..]
+    };
     for left in 0..outgoing.len() {
         for right in (left + 1)..outgoing.len() {
-            compare_curve_half_edge_angle(
+            let order = compare_curve_half_edge_angle(
                 outgoing[left],
                 outgoing[right],
                 edges,
@@ -1031,29 +1048,30 @@ fn sort_curve_outgoing_half_edges(
                 policy,
             )
             .ok_or(CurveArrangementCellError::UndecidableCellOrder { vertex })?;
+            let later = if order == Ordering::Greater {
+                left
+            } else {
+                right
+            };
+            ranks[later] += 1;
         }
     }
-    outgoing.sort_by(|left, right| {
-        compare_curve_half_edge_angle(
-            *left,
-            *right,
-            edges,
-            half_edges,
-            line_fragments,
-            arc_fragments,
-            bezier_fragments,
-            cubic_fragments,
-            conic_fragments,
-            policy,
-        )
-        .expect("curve half-edge order was certified before sorting")
-    });
-    vertices[vertex].outgoing_half_edges = outgoing;
+    for i in 0..ranks.len() {
+        while ranks[i] != i {
+            let destination = ranks[i];
+            if ranks[destination] == destination {
+                return Err(CurveArrangementCellError::UndecidableCellOrder { vertex });
+            }
+            ranks.swap(i, destination);
+            outgoing.swap(i, destination);
+        }
+    }
     Ok(())
 }
 
-/// Compare half-planes and then the determinant of outgoing directions. Coincident
-/// directions tie without a curvature test.
+/// Compare outgoing rays by half-plane and determinant. On a common ray,
+/// compare local graphs from the first coefficient where they differ.
+/// An unresolved comparison prevents publication of this vertex order.
 #[allow(clippy::too_many_arguments)]
 fn compare_curve_half_edge_angle(
     left: usize,
@@ -1099,11 +1117,24 @@ fn compare_curve_half_edge_angle(
         (false, true) => return Some(Ordering::Greater),
         _ => {}
     }
-    let cross = left_vector.x * right_vector.y - left_vector.y * right_vector.x;
-    match compare_reals(&cross, &Real::zero(), policy).value()? {
+    match compare_reals(&cross(&left_vector, &right_vector), &Real::zero(), policy).value()? {
         Ordering::Greater => Some(Ordering::Less),
         Ordering::Less => Some(Ordering::Greater),
-        Ordering::Equal => Some(Ordering::Equal),
+        Ordering::Equal => {
+            let branch = |index: usize| {
+                let half = &half_edges[index];
+                departure::Departure::new(
+                    &left_vector,
+                    &edges[half.edge],
+                    index < half.twin,
+                    arc_fragments,
+                    bezier_fragments,
+                    cubic_fragments,
+                    conic_fragments,
+                )
+            };
+            branch(left).compare(branch(right), policy)
+        }
     }
 }
 
@@ -1939,19 +1970,19 @@ fn horizontal_ray_crossings(
         ),
         CurveArrangementCellEdgeKind::ExplicitArc => {
             let fragment = &arc_fragments[edge.fragments[0]];
-            explicit_arc_ray_crossing(point, fragment, half_edge < half.twin, policy)
+            explicit_arc_ray_crossing(point, fragment, policy)
         }
         CurveArrangementCellEdgeKind::QuadraticBezier => {
             let fragment = &bezier_fragments[edge.fragments[0]];
-            quadratic_ray_crossing(point, fragment, half_edge < half.twin, policy)
+            quadratic_ray_crossing(point, fragment, policy)
         }
         CurveArrangementCellEdgeKind::CubicBezier => {
             let fragment = &cubic_fragments[edge.fragments[0]];
-            cubic_ray_crossing(point, fragment, half_edge < half.twin, policy)
+            cubic_ray_crossing(point, fragment, policy)
         }
         CurveArrangementCellEdgeKind::RationalQuadraticBezier => {
             let fragment = &conic_fragments[edge.fragments[0]];
-            conic_ray_crossing(point, fragment, half_edge < half.twin, policy)
+            conic_ray_crossing(point, fragment, policy)
         }
     }
 }
@@ -2069,127 +2100,90 @@ fn point_on_segment(
     )
 }
 
-/// Count exact horizontal-ray crossings against one explicit circular-arc fragment.
-///
-/// The ray predicate replays the retained circle equation
-/// `(x-c_x)^2 + (y-c_y)^2 = r^2` at the query ordinate, filters the two exact
-/// candidate points through [`ExplicitCircularArc::classify_point`], and then
-/// applies the same half-open endpoint ownership used by the polynomial
-/// carriers. Candidates are constructed exactly and accepted only by exact
-/// predicates. The circular-carrier predicate is
-/// the same object/sweep split used by exact circular-arc arrangements such as
-/// CGAL `Arrangement_on_surface_2`.
+/// Test boundary incidence first, then intersect the horizontal ray with the
+/// support circle and keep only candidates in the selected sweep. An interior
+/// extremum touches the ray. At an endpoint only the incident side is present.
 fn explicit_arc_ray_crossing(
     point: &Point2,
     fragment: &ExplicitArcArrangementFragment,
-    forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
+    let unknown = RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate);
     let arc = &fragment.arc;
     match arc.classify_point(point, policy) {
         ExplicitArcPointClassification::OnArc => return RayCrossingResult::Boundary,
         ExplicitArcPointClassification::OnCircleOutsideSweep
         | ExplicitArcPointClassification::OffCircle => {}
-        ExplicitArcPointClassification::Unknown => {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-            );
-        }
+        ExplicitArcPointClassification::Unknown => return unknown,
     }
-
     let dy = point.y.clone() - arc.center().y.clone();
     let radicand = arc.radius().clone() * arc.radius().clone() - dy.clone() * dy;
-    match compare_reals(&radicand, &Real::zero(), policy).value() {
-        Some(Ordering::Less) => RayCrossingResult::Crossings(0),
-        Some(Ordering::Equal) => {
-            let candidate = Point2::new(arc.center().x.clone(), point.y.clone());
-            match arc.classify_point(&candidate, policy) {
-                ExplicitArcPointClassification::OnArc => {
-                    if arc_endpoint_owned_by_half_open_traversal(arc, &candidate, forward, policy)
-                        == Some(false)
-                    {
-                        return RayCrossingResult::Crossings(0);
-                    }
-                    match compare_reals(&candidate.x, &point.x, policy).value() {
-                        Some(Ordering::Less) => RayCrossingResult::Crossings(0),
-                        Some(Ordering::Equal) => RayCrossingResult::Boundary,
-                        Some(Ordering::Greater) => RayCrossingResult::Crossings(0),
-                        None => RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                        ),
-                    }
-                }
-                ExplicitArcPointClassification::OnCircleOutsideSweep
-                | ExplicitArcPointClassification::OffCircle => RayCrossingResult::Crossings(0),
-                ExplicitArcPointClassification::Unknown => RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                ),
-            }
-        }
+    let (first, second) = match compare_reals(&radicand, &Real::zero(), policy).value() {
+        Some(Ordering::Less) => return RayCrossingResult::Crossings(0),
+        Some(Ordering::Equal) => (arc.center().x.clone(), None),
         Some(Ordering::Greater) => {
             let Ok(root) = radicand.sqrt() else {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                );
+                return unknown;
             };
-            let candidates = [
-                Point2::new(arc.center().x.clone() - root.clone(), point.y.clone()),
-                Point2::new(arc.center().x.clone() + root, point.y.clone()),
-            ];
-            let mut crossings = 0usize;
-            for candidate in candidates {
-                match arc.classify_point(&candidate, policy) {
-                    ExplicitArcPointClassification::OnArc => {}
-                    ExplicitArcPointClassification::OnCircleOutsideSweep
-                    | ExplicitArcPointClassification::OffCircle => continue,
-                    ExplicitArcPointClassification::Unknown => {
-                        return RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                        );
-                    }
-                }
-                match arc_endpoint_owned_by_half_open_traversal(arc, &candidate, forward, policy) {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => {
-                        return RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                        );
-                    }
-                }
-                match ray_x_crossing(point, &candidate.x, policy) {
-                    RayCrossingResult::Crossings(count) => crossings += count,
-                    other => return other,
-                }
-            }
-            RayCrossingResult::Crossings(crossings)
+            (
+                arc.center().x.clone() - root.clone(),
+                Some(arc.center().x.clone() + root),
+            )
         }
-        None => RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate),
+        None => return unknown,
+    };
+    let transverse = second.is_some();
+    let mut crossings = 0;
+    for x in std::iter::once(first).chain(second) {
+        let candidate = Point2::new(x, point.y.clone());
+        match arc.classify_point(&candidate, policy) {
+            ExplicitArcPointClassification::OnArc => {}
+            ExplicitArcPointClassification::OnCircleOutsideSweep
+            | ExplicitArcPointClassification::OffCircle => continue,
+            ExplicitArcPointClassification::Unknown => return unknown,
+        }
+        match ray_x_crossing(point, &candidate.x, policy) {
+            RayCrossingResult::Crossings(0) => continue,
+            RayCrossingResult::Crossings(_) => {}
+            other => return other,
+        }
+        let Some(count) = arc_ray_contribution(arc, &candidate, transverse, policy) else {
+            return unknown;
+        };
+        crossings += count;
     }
+    RayCrossingResult::Crossings(crossings)
 }
 
-/// Exclude the terminal visit of a proper arc. A full circle enumerates each candidate
-/// once, including its seam.
-fn arc_endpoint_owned_by_half_open_traversal(
+/// A full circle includes both sides of the seam. For a proper arc, test the
+/// tangent in source order or, at a pole, the second derivative toward the center.
+fn arc_ray_contribution(
     arc: &ExplicitCircularArc,
     candidate: &Point2,
-    forward: bool,
+    transverse: bool,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Option<usize> {
     if arc.facts().sweep_class == ExplicitArcSweepClass::FullCircle {
-        // A circle candidate is enumerated once. The start owns the
-        // seam even though the terminal visit has the same coordinates.
-        return Some(true);
+        return Some(usize::from(transverse));
     }
-    let is_start = point2_equal(candidate, arc.start(), policy).value()?;
-    let is_end = point2_equal(candidate, arc.end(), policy).value()?;
-    if forward && is_end {
-        return Some(false);
-    }
-    if !forward && is_start {
-        return Some(false);
-    }
-    Some(true)
+    let parameter = if point2_equal(candidate, arc.start(), policy).value()? {
+        RayParameter::Start
+    } else if point2_equal(candidate, arc.end(), policy).value()? {
+        RayParameter::End
+    } else {
+        return Some(usize::from(transverse));
+    };
+    let sign = if transverse {
+        let tangent = if parameter == RayParameter::Start {
+            arc.start_tangent()
+        } else {
+            arc.end_tangent()
+        };
+        compare_reals(&tangent.y, &Real::zero(), policy).value()?
+    } else {
+        compare_reals(&arc.center().y, &candidate.y, policy).value()?
+    };
+    (sign != Ordering::Equal).then(|| parameter.crossings(sign, transverse))
 }
 
 /// Solve the quadratic ordinate equation and replay each finite root against the
@@ -2197,7 +2191,6 @@ fn arc_endpoint_owned_by_half_open_traversal(
 fn quadratic_ray_crossing(
     point: &Point2,
     fragment: &QuadraticBezierRealFragment,
-    forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
     let roots = match solve_quadratic_or_linear_real(
@@ -2217,7 +2210,6 @@ fn quadratic_ray_crossing(
     ray_crossings_from_roots(
         point,
         roots,
-        forward,
         |t| eval_quadratic_cell_fragment(fragment, t),
         |t| quadratic_y_derivative(fragment, t),
         |t| quadratic_y_second_derivative(fragment, t),
@@ -2229,7 +2221,6 @@ fn quadratic_ray_crossing(
 fn cubic_ray_crossing(
     point: &Point2,
     fragment: &CubicBezierRealFragment,
-    forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
     let policy = policy.certified_only();
@@ -2249,7 +2240,6 @@ fn cubic_ray_crossing(
                 Real::from(3) * (p1.clone() - p0.clone()),
                 cubic,
             ),
-            forward,
             policy,
         );
     }
@@ -2271,7 +2261,6 @@ fn cubic_ray_crossing(
     ray_crossings_from_roots(
         point,
         roots,
-        forward,
         |t| eval_cubic_cell_fragment(fragment, t),
         |t| cubic_y_derivative(fragment, t),
         |t| cubic_y_second_derivative(fragment, t),
@@ -2286,21 +2275,14 @@ fn cubic_ray_crossing(
 /// `Y(t)-y = 0`: it isolates represented roots with the Sturm theorem
 /// (Sturm, 1835) in the Collins-Loos real-root model, builds polynomial
 /// images for `X(t)` and `Y'(t)` using `hypersolve`'s resultant-backed image
-/// construction, and accepts a crossing only when interval evidence separates
-/// the root from endpoints, the x-image from the query point, and the local
-/// derivative tower certifies odd multiplicity. Simple roots cross; double
-/// roots with nonzero second derivative touch and contribute zero crossings;
-/// triple roots with nonzero third derivative cross. Exact algebraic witnesses
-/// may drive topology, but overlapping or
-/// undecidable intervals stay explicit uncertainty. The multiplicity replay is
-/// the standard Sturm/Collins-Loos represented-root discipline, while the
-/// derivative tower is the Bernstein hodograph model described by Farouki,
-/// *Pythagorean Hodograph Curves* (2008).
+/// construction, and checks the closed parameter domain and the abscissa.
+/// The first nonzero derivative determines multiplicity and which side of
+/// the ray the branch occupies at an endpoint. Overlapping isolators without
+/// decisive evidence leave containment unresolved.
 fn algebraic_cubic_ray_crossing(
     point: &Point2,
     fragment: &CubicBezierRealFragment,
     polynomial: (Real, Real, Real, Real),
-    forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
     let triple_root = cubic_triple_root(&polynomial, policy);
@@ -2323,14 +2305,13 @@ fn algebraic_cubic_ray_crossing(
     let d3y = cubic_y_third_derivative(fragment);
     let mut crossings = 0usize;
     for root in roots {
-        match algebraic_parameter_in_half_open_unit(&root, forward, policy) {
-            Some(true) => {}
-            Some(false) => continue,
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-                );
-            }
+        let Some(parameter) = algebraic_ray_parameter(&root, policy) else {
+            return RayCrossingResult::Unknown(
+                CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
+            );
+        };
+        if parameter == RayParameter::Outside {
+            continue;
         }
 
         match compare_algebraic_root_polynomial_to_real(&root, &x_coefficients, &point.x, policy) {
@@ -2347,8 +2328,8 @@ fn algebraic_cubic_ray_crossing(
         if let Some(triple_root) = &triple_root {
             match algebraic_root_interval_contains_real(&root, triple_root, policy) {
                 Some(true) => match compare_reals(&d3y, &Real::zero(), policy).value() {
-                    Some(Ordering::Less | Ordering::Greater) => {
-                        crossings += 1;
+                    Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+                        crossings += parameter.crossings(sign, true);
                         continue;
                     }
                     Some(Ordering::Equal) => {
@@ -2384,10 +2365,14 @@ fn algebraic_cubic_ray_crossing(
                     &Real::zero(),
                     policy,
                 ) {
-                    Some(Ordering::Less | Ordering::Greater) => continue,
+                    Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+                        crossings += parameter.crossings(sign, false)
+                    }
                     Some(Ordering::Equal) => {
                         match compare_reals(&d3y, &Real::zero(), policy).value() {
-                            Some(Ordering::Less | Ordering::Greater) => crossings += 1,
+                            Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+                                crossings += parameter.crossings(sign, true)
+                            }
                             Some(Ordering::Equal) => {
                                 return RayCrossingResult::Unknown(
                                     CurveArrangementLoopRoleBlocker::TangentContact,
@@ -2407,7 +2392,9 @@ fn algebraic_cubic_ray_crossing(
                     }
                 }
             }
-            Some(Ordering::Less | Ordering::Greater) => crossings += 1,
+            Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+                crossings += parameter.crossings(sign, true)
+            }
             None => {
                 return RayCrossingResult::Unknown(
                     CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
@@ -2510,36 +2497,25 @@ fn algebraic_root_interval_contains_real(
     Some(lower != Ordering::Greater && upper != Ordering::Less)
 }
 
-/// Admit the initial endpoint and exclude the terminal visit for an exact witness. An
-/// isolator touching either endpoint needs more evidence.
-fn algebraic_parameter_in_half_open_unit(
+/// An exact witness can prove an endpoint hit. An isolator alone must
+/// separate the root strictly from both endpoints or from the whole domain.
+fn algebraic_ray_parameter(
     root: &AlgebraicRootRepresentation,
-    forward: bool,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Option<RayParameter> {
     if let Some(witness) = root.exact_point_witness() {
-        match real_in_unit_interval_closed(witness, policy) {
-            Some(true) => {}
-            other => return other,
-        }
-        if forward && compare_reals(witness, &Real::one(), policy).value()? == Ordering::Equal {
-            return Some(false);
-        }
-        if !forward && compare_reals(witness, &Real::zero(), policy).value()? == Ordering::Equal {
-            return Some(false);
-        }
-        return Some(true);
+        return ray_parameter(witness, policy);
     }
 
     let lower_zero = compare_reals(&root.interval.lower, &Real::zero(), policy).value()?;
     let upper_one = compare_reals(&root.interval.upper, &Real::one(), policy).value()?;
     if matches!(lower_zero, Ordering::Greater) && matches!(upper_one, Ordering::Less) {
-        return Some(true);
+        return Some(RayParameter::Interior);
     }
     let upper_zero = compare_reals(&root.interval.upper, &Real::zero(), policy).value()?;
     let lower_one = compare_reals(&root.interval.lower, &Real::one(), policy).value()?;
     if matches!(upper_zero, Ordering::Less) || matches!(lower_one, Ordering::Greater) {
-        Some(false)
+        Some(RayParameter::Outside)
     } else {
         None
     }
@@ -2657,7 +2633,6 @@ fn cubic_y_third_derivative(fragment: &CubicBezierRealFragment) -> Real {
 fn conic_ray_crossing(
     point: &Point2,
     fragment: &RationalQuadraticCellFragment,
-    forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
     let y0 = fragment.start_control.y.clone() - point.y.clone() * fragment.start_control.w.clone();
@@ -2679,7 +2654,6 @@ fn conic_ray_crossing(
     ray_crossings_from_roots(
         point,
         roots,
-        forward,
         |t| eval_conic_cell_fragment(fragment, t, policy),
         |t| conic_y_derivative_numerator(fragment, t, point),
         |t| conic_y_second_derivative_numerator(fragment, t, point),
@@ -2687,20 +2661,12 @@ fn conic_ray_crossing(
     )
 }
 
-/// Count root hits of a retained curve against a horizontal ray.
-///
-/// Simple roots toggle parity. If the first derivative of the scalar support
-/// equation vanishes, this routine asks for the second derivative and certifies
-/// a non-crossing even-multiplicity tangency when it is nonzero. Tangency is
-/// ignored only
-/// after exact multiplicity evidence replays; higher multiplicity or
-/// undecidable derivative evidence remains [`CurveArrangementLoopRoleBlocker::TangentContact`].
-/// The derivative tests use the Bernstein/Farouki Bezier model and the
-/// homogeneous rational support equation for conics.
+/// Replay finite roots of a degree-at-most-two ordinate equation. Check
+/// boundary incidence even at an endpoint whose branch lies above the ray.
+/// Unresolved multiplicity or derivative sign leaves the role undecided.
 fn ray_crossings_from_roots<E, D, D2>(
     point: &Point2,
     roots: Vec<Real>,
-    forward: bool,
     mut eval: E,
     mut y_derivative: D,
     mut y_second_derivative: D2,
@@ -2713,74 +2679,35 @@ where
 {
     let mut crossings = 0usize;
     for root in roots {
-        match real_in_unit_interval_closed(&root, policy) {
-            Some(true) => {}
-            Some(false) => continue,
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                );
-            }
-        }
-        match traversal_half_open_parameter(&root, forward, policy) {
-            Some(true) => {}
-            Some(false) => continue,
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                );
-            }
+        let unknown =
+            RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate);
+        let Some(parameter) = ray_parameter(&root, policy) else {
+            return unknown;
+        };
+        if parameter == RayParameter::Outside {
+            continue;
         }
         let Some(curve_point) = eval(&root) else {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-            );
+            return unknown;
         };
-        match compare_reals(&curve_point.x, &point.x, policy).value() {
-            Some(Ordering::Equal) => return RayCrossingResult::Boundary,
-            Some(Ordering::Less | Ordering::Greater) => {}
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                );
-            }
-        }
-        let Some(derivative) = y_derivative(&root) else {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-            );
-        };
-        match compare_reals(&derivative, &Real::zero(), policy).value() {
-            Some(Ordering::Equal) => {
-                let Some(second_derivative) = y_second_derivative(&root) else {
-                    return RayCrossingResult::Unknown(
-                        CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                    );
-                };
-                match compare_reals(&second_derivative, &Real::zero(), policy).value() {
-                    Some(Ordering::Less | Ordering::Greater) => continue,
-                    Some(Ordering::Equal) => {
-                        return RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::TangentContact,
-                        );
-                    }
-                    None => {
-                        return RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                        );
-                    }
-                }
-            }
-            Some(Ordering::Less | Ordering::Greater) => {}
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-                );
-            }
-        }
         match ray_x_crossing(point, &curve_point.x, policy) {
-            RayCrossingResult::Crossings(count) => crossings += count,
+            RayCrossingResult::Crossings(0) => continue,
+            RayCrossingResult::Crossings(_) => {}
             other => return other,
+        }
+        let sign = |d: Real| compare_reals(&d, &Real::zero(), policy).value();
+        match y_derivative(&root).and_then(sign) {
+            Some(Ordering::Equal) => match y_second_derivative(&root).and_then(sign) {
+                Some(Ordering::Equal) => {
+                    return RayCrossingResult::Unknown(
+                        CurveArrangementLoopRoleBlocker::TangentContact,
+                    );
+                }
+                Some(second) => crossings += parameter.crossings(second, false),
+                None => return unknown,
+            },
+            Some(first) => crossings += parameter.crossings(first, true),
+            None => return unknown,
         }
     }
     RayCrossingResult::Crossings(crossings)
@@ -2797,15 +2724,45 @@ fn ray_x_crossing(point: &Point2, x: &Real, policy: PredicatePolicy) -> RayCross
     }
 }
 
-/// Given a closed-domain parameter, exclude one on forward traversal and zero on
-/// reverse traversal. Preserve an undecided endpoint test.
-fn traversal_half_open_parameter(
-    parameter: &Real,
-    forward: bool,
-    policy: PredicatePolicy,
-) -> Option<bool> {
-    let excluded = if forward { Real::one() } else { Real::zero() };
-    Some(compare_reals(parameter, &excluded, policy).value()? != Ordering::Equal)
+/// Location of a horizontal-ray root in the source fragment's parameter domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RayParameter {
+    /// Beyond either end of the retained fragment.
+    Outside,
+    /// Only increasing parameters approach the adjacent branch.
+    Start,
+    /// Both sides are retained.
+    Interior,
+    /// Only decreasing parameters approach the adjacent branch.
+    End,
+}
+
+impl RayParameter {
+    /// Use the same upper-inclusive rule as a line segment. At a shared
+    /// vertex count each incident branch lying below the ray. A crossing
+    /// contributes once and an extremum contributes zero or twice. At the
+    /// end, the sign of the first nonzero derivative reverses for odd orders.
+    fn crossings(self, sign: Ordering, odd: bool) -> usize {
+        debug_assert_ne!(sign, Ordering::Equal);
+        usize::from(match self {
+            Self::Outside => false,
+            Self::Interior => odd,
+            Self::Start => sign == Ordering::Less,
+            Self::End => (sign == Ordering::Less) != odd,
+        })
+    }
+}
+
+/// Classify a real root on the closed unit interval before testing its abscissa.
+fn ray_parameter(value: &Real, policy: PredicatePolicy) -> Option<RayParameter> {
+    let lower = compare_reals(value, &Real::zero(), policy).value()?;
+    let upper = compare_reals(value, &Real::one(), policy).value()?;
+    Some(match (lower, upper) {
+        (Ordering::Less, _) | (_, Ordering::Greater) => RayParameter::Outside,
+        (Ordering::Equal, _) => RayParameter::Start,
+        (_, Ordering::Equal) => RayParameter::End,
+        _ => RayParameter::Interior,
+    })
 }
 
 /// Integrate the first retained fragment in the traversed direction. Twin indices
@@ -3487,16 +3444,6 @@ fn real_between_closed(
     )
 }
 
-/// Certify a local parameter against zero and one before applying endpoint ownership.
-fn real_in_unit_interval_closed(value: &Real, policy: PredicatePolicy) -> Option<bool> {
-    let lower = compare_reals(value, &Real::zero(), policy).value()?;
-    let upper = compare_reals(value, &Real::one(), policy).value()?;
-    Some(
-        matches!(lower, Ordering::Equal | Ordering::Greater)
-            && matches!(upper, Ordering::Equal | Ordering::Less),
-    )
-}
-
 /// Map a failed exact division to the caller's unavailable-witness path.
 fn div_real(numerator: Real, denominator: Real) -> Option<Real> {
     (numerator / denominator).ok()
@@ -3616,20 +3563,20 @@ mod cubic_ray_tests {
         let policy = PredicatePolicy::STRICT;
         let center = Point2::new(Real::zero(), Real::zero());
         let seam = Point2::new(Real::one(), Real::zero());
-        let arc = ExplicitCircularArc::new(
-            center.clone(),
-            Real::one(),
-            seam.clone(),
-            seam,
-            ArcDirection::Ccw,
-            policy,
-        )
-        .unwrap();
-        let report = crate::arrange_explicit_arcs(&[arc], policy).unwrap();
-        assert_eq!(report.fragments.len(), 1);
-        for forward in [true, false] {
+        for direction in [ArcDirection::Ccw, ArcDirection::Cw] {
+            let arc = ExplicitCircularArc::new(
+                center.clone(),
+                Real::one(),
+                seam.clone(),
+                seam.clone(),
+                direction,
+                policy,
+            )
+            .unwrap();
+            let report = crate::arrange_explicit_arcs(&[arc], policy).unwrap();
+            assert_eq!(report.fragments.len(), 1);
             assert_eq!(
-                explicit_arc_ray_crossing(&center, &report.fragments[0], forward, policy),
+                explicit_arc_ray_crossing(&center, &report.fragments[0], policy),
                 RayCrossingResult::Crossings(1)
             );
         }
@@ -3640,16 +3587,12 @@ mod cubic_ray_tests {
     #[test]
     fn undecided_tangent_boundary_is_not_a_miss() {
         let policy = PredicatePolicy::STRICT;
-        assert_eq!(
-            traversal_half_open_parameter(&hidden_positive(), false, policy),
-            None
-        );
+        assert_eq!(ray_parameter(&hidden_positive(), policy), None);
         let point = Point2::new(Real::zero(), Real::zero());
         assert_eq!(
             ray_crossings_from_roots(
                 &point,
                 vec![Real::zero()],
-                true,
                 |_| Some(Point2::new(hidden_positive(), Real::zero())),
                 |_| Some(Real::zero()),
                 |_| Some(Real::one()),

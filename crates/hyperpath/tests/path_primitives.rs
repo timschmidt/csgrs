@@ -403,6 +403,8 @@ fn segment_parameter_order_respects_reversed_direction() {
     );
 }
 
+/// Four segments yield six pair reports. Keep the crossing inside the overlap, retain both
+/// fragment owners on the common edge and leave the open graph without faces.
 #[test]
 fn line_arrangement_splits_crossings_touches_and_overlaps() {
     let horizontal = strict_segment!(p(0, 0), p(10, 0));
@@ -462,6 +464,8 @@ fn line_arrangement_splits_crossings_touches_and_overlaps() {
     assert!(report.cell_graph.faces.is_empty());
 }
 
+/// Each corner of the side-four square has two departures. The opposite boundary walks have
+/// signed doubled areas 32 and −32.
 #[test]
 fn line_arrangement_cell_graph_schedules_square_faces() {
     let bottom = strict_segment!(p(0, 0), p(4, 0));
@@ -492,6 +496,8 @@ fn line_arrangement_cell_graph_schedules_square_faces() {
     }));
 }
 
+/// A corner-to-corner diagonal introduces one edge and divides the bounded square into
+/// equal triangles while preserving the exterior walk.
 #[test]
 fn line_arrangement_cell_graph_splits_square_by_diagonal() {
     let bottom = strict_segment!(p(0, 0), p(4, 0));
@@ -526,6 +532,7 @@ fn line_arrangement_cell_graph_splits_square_by_diagonal() {
     }));
 }
 
+/// A zero-length input must identify its source index before any face scheduling.
 #[test]
 fn line_arrangement_rejects_degenerate_segment() {
     assert_eq!(
@@ -538,6 +545,8 @@ fn line_arrangement_rejects_degenerate_segment() {
     );
 }
 
+/// The diagonals meet halfway at (3,1). Preserve the first source’s unreduced projection
+/// ratio 20/40 and both pairs of fragments.
 #[test]
 fn line_arrangement_handles_rational_proper_crossing() {
     let shallow = strict_segment!(p(0, 0), p(6, 2));
@@ -556,6 +565,8 @@ fn line_arrangement_handles_rational_proper_crossing() {
     assert_eq!(report.fragments.len(), 4);
 }
 
+/// Split a full circle at the two diameter contacts and the north tangent. Check the three
+/// arc spans in seam order and the doubled area of a half disk.
 #[test]
 fn line_arc_arrangement_splits_axis_lines_at_arc_events() {
     let line = strict_segment!(p(-6, 0), p(6, 0));
@@ -611,6 +622,8 @@ fn line_arc_arrangement_splits_axis_lines_at_arc_events() {
     assert_eq!(report.arc_fragments[1].arc.end(), &p(-5, 0));
 }
 
+/// A diameter and upper semicircle bound two opposite walks. The chord through the origin
+/// contributes zero to each signed integral.
 #[test]
 fn line_arc_cell_graph_schedules_semicircle_face_with_exact_green_area() {
     let diameter = strict_segment!(p(-5, 0), p(5, 0));
@@ -638,6 +651,8 @@ fn line_arc_cell_graph_schedules_semicircle_face_with_exact_green_area() {
     }));
 }
 
+/// With an empty line set, the mixed scheduler must keep one seam vertex and both walks of
+/// the translated radius-four circle.
 #[test]
 fn line_arc_cell_graph_keeps_full_circle_branch_cut_faces() {
     let circle =
@@ -663,6 +678,8 @@ fn line_arc_cell_graph_keeps_full_circle_branch_cut_faces() {
     }));
 }
 
+/// A 3–4–5 diameter crosses both diagonal poles. Retain each pole in source order and split
+/// the returning sweep at its separate east seam.
 #[test]
 fn line_arc_arrangement_splits_general_lines_at_arc_events() {
     let diagonal = strict_segment!(p(-6, -8), p(6, 8));
@@ -691,6 +708,8 @@ fn line_arc_arrangement_splits_general_lines_at_arc_events() {
     );
 }
 
+/// The two radius-five supports meet at (0,±4). Order the cuts from the first arc’s south
+/// pole, independently of the order of the pair witnesses.
 #[test]
 fn explicit_arc_arrangement_splits_different_circle_secants() {
     let left =
@@ -723,6 +742,8 @@ fn explicit_arc_arrangement_splits_different_circle_secants() {
     assert_eq!(report.fragments[0].arc.end(), &p(0, -4));
 }
 
+/// A covered quadrant splits the enclosing half turn at the north pole. Three source spans
+/// share two geometric edges.
 #[test]
 fn explicit_arc_arrangement_promotes_same_circle_overlap_boundaries() {
     let top_half =
@@ -758,6 +779,8 @@ fn explicit_arc_arrangement_promotes_same_circle_overlap_boundaries() {
     assert_eq!(report.cell_graph.half_edges.len(), 4);
 }
 
+/// A full turn covering the upper semicircle must also emit its return from west to east
+/// across the lower half.
 #[test]
 fn explicit_arc_arrangement_uses_full_circle_start_as_branch_cut() {
     let full = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(5, 0), p(5, 0), ArcDirection::Ccw)
@@ -787,6 +810,8 @@ fn explicit_arc_arrangement_uses_full_circle_start_as_branch_cut() {
     assert_eq!(report.fragments[1].arc.end(), &p(5, 0));
 }
 
+/// Complementary semicircles meet at both ends and share no open interval. The two walks
+/// enclose signed doubled areas of ±50π.
 #[test]
 fn explicit_arc_cell_graph_schedules_two_semicircle_closed_curve() {
     let upper =
@@ -798,12 +823,10 @@ fn explicit_arc_cell_graph_schedules_two_semicircle_closed_curve() {
 
     let report = arrange_explicit_arcs(&[upper, lower], PredicatePolicy::STRICT).unwrap();
 
-    assert!(matches!(
+    assert_eq!(
         report.events[0].class,
         ExplicitArcArrangementClass::SameCircleEndpointTouch
-            | ExplicitArcArrangementClass::SameCircleFirstCoversSecond
-            | ExplicitArcArrangementClass::SameCircleSecondCoversFirst
-    ));
+    );
     assert_eq!(report.fragments.len(), 2);
     assert_eq!(report.cell_graph.vertices.len(), 2);
     assert_eq!(report.cell_graph.edges.len(), 2);
@@ -819,6 +842,8 @@ fn explicit_arc_cell_graph_schedules_two_semicircle_closed_curve() {
     }));
 }
 
+/// A single translated full turn is a loop at one vertex. Its positive walk integrates to
+/// twice the radius-three disk area.
 #[test]
 fn explicit_arc_cell_graph_schedules_single_full_circle() {
     let full =
@@ -842,6 +867,8 @@ fn explicit_arc_cell_graph_schedules_single_full_circle() {
     }));
 }
 
+/// Order two secant cuts from the full turn’s south seam, then close across that seam
+/// without adding a duplicate breakpoint.
 #[test]
 fn explicit_arc_arrangement_orders_full_circle_secant_points_from_branch() {
     let full_left =
@@ -1207,6 +1234,7 @@ fn rational_quadratic_bezier_arrangement_reports_nested_same_orientation_hole_ro
     }));
 }
 
+/// Two clockwise semicircles bound a disk with a certified interior witness at depth zero.
 #[test]
 fn explicit_arc_loop_role_reports_isolated_material_role() {
     let upper = strict_new!(ExplicitCircularArc; p(4, 0), r(4), p(0, 0), p(8, 0), ArcDirection::Cw)
@@ -1223,6 +1251,8 @@ fn explicit_arc_loop_role_reports_isolated_material_role() {
     }));
 }
 
+/// Equal source orientation still gives the smaller concentric disk a single container and
+/// a depth-one hole role.
 #[test]
 fn explicit_arc_loop_role_reports_nested_same_orientation_hole_role() {
     let outer_upper =
@@ -1252,6 +1282,8 @@ fn explicit_arc_loop_role_reports_nested_same_orientation_hole_role() {
     }));
 }
 
+/// Quarter-turn subdivision of concentric circles must preserve the inner hole and its
+/// interior witness.
 #[test]
 fn explicit_arc_loop_role_reports_non_cardinal_representative_hole_role() {
     let outer = [
@@ -1295,6 +1327,8 @@ fn explicit_arc_loop_role_reports_non_cardinal_representative_hole_role() {
     }));
 }
 
+/// A probe at height 1/2 can graze the smaller circle. Both disjoint disks must retain
+/// decided depth-zero roles.
 #[test]
 fn explicit_arc_loop_role_ignores_disjoint_tangent_ray_contact() {
     let left_upper =
@@ -5158,6 +5192,8 @@ fn higher_order_bezier_rejects_unsupported_degrees_and_detects_degenerate_curve(
     assert!(degenerate.facts().control_exact.all_exact_rational);
 }
 
+/// Translation shifts the east and north endpoints together. Keep the radius-scaled
+/// tangents, squared chord and exact quarter circumference.
 #[test]
 fn cardinal_arc_preserves_exact_radius_endpoints_and_length() {
     let arc = CircularArc::cardinal(
@@ -5183,6 +5219,8 @@ fn cardinal_arc_preserves_exact_radius_endpoints_and_length() {
     assert_eq!(arc.end_tangent(), p(-5, 0));
 }
 
+/// Clockwise travel from east to south rotates each radius to the right without normalizing
+/// its magnitude.
 #[test]
 fn cardinal_arc_tangents_respect_clockwise_direction() {
     let arc = CircularArc::cardinal(
@@ -5199,6 +5237,7 @@ fn cardinal_arc_tangents_respect_clockwise_direction() {
     assert_eq!(arc.end_tangent(), p(-5, 0));
 }
 
+/// Distinguish a collapsed radius from a negative one at cardinal construction.
 #[test]
 fn cardinal_arc_rejects_invalid_radius() {
     assert_eq!(
@@ -5227,6 +5266,8 @@ fn cardinal_arc_rejects_invalid_radius() {
     );
 }
 
+/// The reflected 3–4–5 radii have dot product 7 and determinant 24. Retain both endpoints,
+/// the short sweep and the two oriented tangents.
 #[test]
 fn explicit_circular_arc_preserves_non_cardinal_endpoints_exactly() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Ccw)
@@ -5251,6 +5292,7 @@ fn explicit_circular_arc_preserves_non_cardinal_endpoints_exactly() {
     assert_eq!(arc.end_tangent(), p(-4, -3));
 }
 
+/// The clockwise sweep between reflected radii uses the right normal at both ends.
 #[test]
 fn explicit_circular_arc_tangents_respect_clockwise_direction() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Cw)
@@ -5260,6 +5302,8 @@ fn explicit_circular_arc_tangents_respect_clockwise_direction() {
     assert_eq!(arc.end_tangent(), p(4, 3));
 }
 
+/// Antipodal and coincident radii select different turns despite zero determinant. Check
+/// the exact standard lengths and availability of the major sweep length.
 #[test]
 fn explicit_circular_arc_classifies_half_full_and_major_sweeps_exactly() {
     let half =
@@ -5290,6 +5334,8 @@ fn explicit_circular_arc_classifies_half_full_and_major_sweeps_exactly() {
     assert_eq!(full.certified_sweep_length(), Some(r(10) * Real::pi()));
 }
 
+/// Separate support incidence from membership in the directed sweep, including both closed
+/// endpoints and complementary arcs.
 #[test]
 fn explicit_circular_arc_classifies_point_membership_without_angles() {
     let minor =
@@ -5360,6 +5406,8 @@ fn explicit_circular_arc_classifies_point_membership_without_angles() {
     );
 }
 
+/// Clip support roots to both operands. Check axial tangent, secant and miss witnesses, the
+/// axis-only rejection of a diagonal and the general diagonal contacts.
 #[test]
 fn explicit_circular_arc_intersects_axis_aligned_segments_exactly() {
     let minor =
@@ -5435,6 +5483,8 @@ fn explicit_circular_arc_intersects_axis_aligned_segments_exactly() {
     assert_eq!(tangent_report.points, vec![p(3, 4)]);
 }
 
+/// Check equality, directed coverage, partial overlap, isolated shared endpoints and
+/// disjoint sweeps. A changed center leaves the common-support classifier.
 #[test]
 fn explicit_circular_arc_classifies_same_circle_overlap() {
     let top_half =
@@ -5498,6 +5548,8 @@ fn explicit_circular_arc_classifies_same_circle_overlap() {
     assert_eq!(different.class, ExplicitArcOverlapClass::DifferentCircle);
 }
 
+/// Compare squared center distance with squared radius sum and difference. Both internal
+/// and external tangency here give the same east-pole witness.
 #[test]
 fn explicit_circular_arc_classifies_retained_circle_relation() {
     let base = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(5, 0), p(0, 5), ArcDirection::Ccw)
@@ -5556,6 +5608,8 @@ fn explicit_circular_arc_classifies_retained_circle_relation() {
     );
 }
 
+/// Changing the second sweep can exclude the common tangent point. Keep the circle witness
+/// even when arc contact is absent.
 #[test]
 fn explicit_circular_arc_classifies_tangent_intersections_by_sweep_membership() {
     let base = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(5, 0), p(0, 5), ArcDirection::Ccw)
@@ -5606,6 +5660,8 @@ fn explicit_circular_arc_classifies_tangent_intersections_by_sweep_membership() 
     );
 }
 
+/// Clip the two 3–4–5 intersection points to a quadrant. Distinguish a retained tangent, an
+/// excluded circle contact, separate circles and a shared support.
 #[test]
 fn explicit_circular_arc_intersects_different_circle_arcs_exactly() {
     let full_left =
@@ -5660,6 +5716,8 @@ fn explicit_circular_arc_intersects_different_circle_arcs_exactly() {
     assert_eq!(same.class, ExplicitArcIntersectionClass::SameCircle);
 }
 
+/// Check which evidence the scheduler retains for coincident supports, secant circles and a
+/// tangent outside the selected sweep.
 #[test]
 fn explicit_circular_arc_schedules_arrangement_predicates() {
     let full_left =
@@ -5712,6 +5770,8 @@ fn explicit_circular_arc_schedules_arrangement_predicates() {
     );
 }
 
+/// Identify the offending endpoint of an invalid sweep. Two equal valid endpoints select a
+/// full turn with a zero chord.
 #[test]
 fn explicit_circular_arc_rejects_off_circle_endpoints_and_marks_full_circle() {
     assert_eq!(
@@ -5731,6 +5791,8 @@ fn explicit_circular_arc_rejects_off_circle_endpoints_and_marks_full_circle() {
     assert_eq!(full.chord_length_squared(), Real::zero());
 }
 
+/// A logarithmic identity hides endpoint equality from strict comparison. The approximate
+/// policy admits a qualified full turn without certifying its incidence.
 #[test]
 fn explicit_circular_arc_uses_the_selected_policy_for_incidence() {
     let undecidable_zero = ((Real::pi() * Real::e()).ln().unwrap())
@@ -5747,6 +5809,8 @@ fn explicit_circular_arc_uses_the_selected_policy_for_incidence() {
     )
     .unwrap();
     assert!(full.facts().known_full_circle);
+    assert!(!full.facts().has_certified_endpoints());
+    assert!(full.certified_sweep_length().is_none());
 
     assert_eq!(
         strict_new!(ExplicitCircularArc;
@@ -5893,6 +5957,8 @@ fn bezier_offset_stationary_identity() {
     }
 }
 
+/// Move a counterclockwise quarter circle three units in each direction. The east and north
+/// poles follow the respective radii 13 and 7.
 #[test]
 fn cardinal_arc_offset_updates_radius_exactly() {
     let arc = CircularArc::cardinal(
@@ -5916,6 +5982,8 @@ fn cardinal_arc_offset_updates_radius_exactly() {
     assert_eq!(inward.arc.end(), p(0, 7));
 }
 
+/// Doubling the radius doubles both radial vectors. Shrinking it to three preserves the
+/// fractional endpoints exactly.
 #[test]
 fn explicit_circular_arc_offset_scales_endpoints_exactly() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Ccw)
@@ -5938,8 +6006,11 @@ fn explicit_circular_arc_offset_scales_endpoints_exactly() {
             Real::new(Rational::fraction(12, 5).unwrap())
         )
     );
+    assert_eq!(inward.arc.end(), &pq(-9, 5, 12, 5));
 }
 
+/// The side supplies the offset direction. Reject negative distance and inward motion
+/// reaching or passing the center.
 #[test]
 fn cardinal_arc_offset_rejects_negative_distance_and_radius_collapse() {
     let arc = CircularArc::cardinal(
@@ -5966,6 +6037,8 @@ fn cardinal_arc_offset_rejects_negative_distance_and_radius_collapse() {
     );
 }
 
+/// The explicit radial construction also rejects a signed input distance and any inward
+/// request that consumes the radius.
 #[test]
 fn explicit_circular_arc_offset_rejects_negative_distance_and_radius_collapse() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Ccw)
@@ -5977,6 +6050,10 @@ fn explicit_circular_arc_offset_rejects_negative_distance_and_radius_collapse() 
     );
     assert_eq!(
         offset_explicit_arc(&arc, r(5), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
+        ArcOffsetError::RadiusWouldCollapse
+    );
+    assert_eq!(
+        offset_explicit_arc(&arc, r(6), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::RadiusWouldCollapse
     );
 }
@@ -13636,6 +13713,8 @@ proptest! {
         prop_assert_eq!(report.slots[1].selected_side, Some(OffsetSide::Right));
     }
 
+    /// A right offset of an east-to-north turn adds the nonnegative distance to the radius
+    /// while preserving center and sweep.
     #[test]
     fn cardinal_arc_outward_offset_preserves_generated_quarter_turns(
         cx in -100_i16..=100,
@@ -13663,6 +13742,8 @@ proptest! {
         prop_assert_eq!(offset.arc.center(), arc.center());
     }
 
+    /// Orthogonal scaled 3–4–5 vectors on a translated circle give a quarter turn. Its
+    /// squared chord is twice the squared radius.
     #[test]
     fn explicit_circular_arc_accepts_generated_pythagorean_endpoints(
         scale in 1_i16..=50,
@@ -13692,6 +13773,8 @@ proptest! {
         );
     }
 
+    /// A noncardinal full-turn seam admits the north and east poles in either orientation
+    /// and excludes the center.
     #[test]
     fn explicit_circular_arc_generated_full_circle_classifies_cardinal_points_on_arc(
         scale in 1_i16..=50,
@@ -13727,6 +13810,8 @@ proptest! {
         );
     }
 
+    /// The horizontal chord through a scaled seam meets the full circle there and at its
+    /// reflection across the vertical axis.
     #[test]
     fn explicit_circular_arc_generated_full_circle_horizontal_line_intersects_twice(
         scale in 1_i16..=50,
@@ -13746,6 +13831,7 @@ proptest! {
         prop_assert_eq!(report.points, vec![p(3 * scale, 4 * scale), p(-3 * scale, 4 * scale)]);
     }
 
+    /// A full turn in either direction covers the minor sweep starting at its seam.
     #[test]
     fn explicit_circular_arc_generated_full_circle_covers_minor_arc(
         scale in 1_i16..=50,
@@ -13772,6 +13858,8 @@ proptest! {
         prop_assert_eq!(report.class, ExplicitArcOverlapClass::FirstCoversSecond);
     }
 
+    /// Centers separated by two radii give external tangency at the shared start. Check the
+    /// squared evidence and both contact reports.
     #[test]
     fn explicit_circular_arc_generated_external_tangent_relation(
         radius in 1_i16..=50,
@@ -13802,6 +13890,8 @@ proptest! {
         prop_assert_eq!(arc_report.tangent_point, Some(p(radius, 0)));
     }
 
+    /// Equal radii 5s and center separation 6s put the common chord at x = 3s with
+    /// endpoints at y = ±4s. Retain both in the pair schedule.
     #[test]
     fn explicit_circular_arc_generated_secant_intersections_are_exact(
         scale in 1_i16..=50,
@@ -13833,6 +13923,8 @@ proptest! {
         );
     }
 
+    /// Check the signed quarter rotation and orthogonality at each end for both senses of
+    /// traversal. Zero vectors would satisfy the dot products alone.
     #[test]
     fn explicit_circular_arc_generated_tangents_are_perpendicular_to_radii(
         scale in 1_i16..=50,
@@ -13849,6 +13941,9 @@ proptest! {
         ).unwrap();
         let start_tangent = arc.start_tangent();
         let end_tangent = arc.end_tangent();
+        let signed = if clockwise { -scale } else { scale };
+        prop_assert_eq!(&start_tangent, &p(-4 * signed, 3 * signed));
+        prop_assert_eq!(&end_tangent, &p(-3 * signed, -4 * signed));
         let start_dot = arc.start().x.clone() * start_tangent.x
             + arc.start().y.clone() * start_tangent.y;
         let end_dot = arc.end().x.clone() * end_tangent.x
@@ -13858,6 +13953,8 @@ proptest! {
         prop_assert_eq!(end_dot, Real::zero());
     }
 
+    /// Moving outward by 5d increases both endpoint scales by d. Feed the result into the
+    /// opposite radial offset to recover the original quarter turn.
     #[test]
     fn explicit_circular_arc_outward_offset_preserves_generated_pythagorean_shape(
         scale in 1_i16..=50,
@@ -13884,6 +13981,10 @@ proptest! {
         prop_assert_eq!(offset.arc.start(), &p(3 * expected_scale, 4 * expected_scale));
         prop_assert_eq!(offset.arc.end(), &p(-4 * expected_scale, 3 * expected_scale));
         prop_assert_eq!(&offset.arc.facts().radius_squared, &r(25 * expected_scale * expected_scale));
+        let restored = offset_explicit_arc(
+            &offset.arc, r(5 * distance), OffsetSide::Left, PredicatePolicy::STRICT,
+        ).unwrap();
+        prop_assert_eq!(restored.arc, arc);
     }
 
     #[test]
@@ -14612,6 +14713,8 @@ proptest! {
         prop_assert_eq!(segment.end_tangent(), expected);
     }
 
+    /// Positive half-lengths place the generated integer crossing inside both segments.
+    /// Each source must split into exactly two spans.
     #[test]
     fn line_arrangement_generated_axis_crossings_split_both_segments(
         x in -50_i16..=50,
@@ -14641,6 +14744,8 @@ proptest! {
         prop_assert_eq!(report.fragments.len(), 4);
     }
 
+    /// The second interval starts strictly inside the first and extends right. The common
+    /// interval has positive length even when the far endpoints coincide.
     #[test]
     fn line_arrangement_generated_collinear_overlap_splits_union_endpoints(
         a in -100_i16..=80,
@@ -14658,17 +14763,20 @@ proptest! {
 
         let report = arrange_line_segments(&[first, second], PredicatePolicy::STRICT).unwrap();
 
-        prop_assert!(matches!(
-            report.events[0].class,
-            LineArrangementEventClass::CollinearOverlap | LineArrangementEventClass::EndpointTouch
-        ));
-        if report.events[0].class == LineArrangementEventClass::CollinearOverlap {
-            let overlap = report.events[0].overlap.as_ref().unwrap();
-            prop_assert_eq!(overlap.start(), &p(a + offset, 7));
-            prop_assert!(report.breakpoints[0].iter().any(|breakpoint| breakpoint.point == p(a + offset, 7)));
+        prop_assert_eq!(report.events[0].class, LineArrangementEventClass::CollinearOverlap);
+        let overlap = report.events[0].overlap.as_ref().unwrap();
+        let left = p(a + offset, 7);
+        let right = p(a + len_a.min(offset + len_b), 7);
+        prop_assert_eq!(overlap.start(), &left);
+        prop_assert_eq!(overlap.end(), &right);
+        for breaks in &report.breakpoints {
+            prop_assert!(breaks.iter().any(|cut| cut.point == left));
+            prop_assert!(breaks.iter().any(|cut| cut.point == right));
         }
     }
 
+    /// A padded horizontal diameter gives two distinct cuts for every generated positive
+    /// radius. One is already the full turn’s seam.
     #[test]
     fn line_arc_arrangement_generated_full_circle_axis_secants_split_line(
         cx in -50_i16..=50,

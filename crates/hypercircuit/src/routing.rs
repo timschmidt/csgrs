@@ -44,12 +44,21 @@ pub struct RoutingTerminal {
 /// Retained intent that cannot enter the current hyperpath routing carrier.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingProblemOmission {
-    /// Net-class routing policy lacked either a minimum width or clearance.
-    IncompleteNetClass(NetClassId),
-    /// A polygon was not exactly orthogonal and cannot become a scheduler keepout.
-    NonOrthogonalKeepout(KeepoutId),
+    /// The class lacks a clearance or supplies neither preferred nor minimum width.
+    IncompleteNetClass(
+        /// Class skipped when building the per-net rule list.
+        NetClassId,
+    ),
+    /// The boundary lacks three vertices or some edge lacks certified axis alignment.
+    NonOrthogonalKeepout(
+        /// Keepout whose boundary could not be lowered.
+        KeepoutId,
+    ),
     /// Via-only keepout needs a typed via-placement carrier.
-    ViaOnlyKeepout(KeepoutId),
+    ViaOnlyKeepout(
+        /// Keepout that applies only to via placement.
+        KeepoutId,
+    ),
 }
 
 /// Exact board-level route problem assembled from retained circuit/layout intent.
@@ -98,28 +107,33 @@ pub struct RoutingProblemReport {
     pub stitching_realizations: Vec<crate::ZoneStitchingEvidence>,
 }
 
-/// Retained candidate geometry not representable by semantic straight routes.
+/// Process intent missing from an otherwise representable route candidate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingSolutionOmission {
     /// A newly proposed via has no router-carried mask opening/tenting intent.
-    ViaMaskIntentUnavailable(usize),
+    ViaMaskIntentUnavailable(
+        /// Number of unmatched candidate vias assigned the default mask intent.
+        usize,
+    ),
 }
 
 /// Accepted hyperpath candidate mapped back to circuit-owned net identities.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoutingSolution {
-    /// Semantic straight routes, one source-addressable candidate segment each.
+    /// Semantic copper routes. [`Self::from_hyperpath`] emits one per line,
+    /// circular arc or cubic Bézier, grouped in that order.
     pub routes: Vec<PcbRoute>,
     /// Semantic vias with retained drill/plating intent.
     pub vias: Vec<PcbVia>,
-    /// Candidate features that could not be represented.
+    /// Process information unavailable when reconstructing the candidate.
     pub omissions: Vec<RoutingSolutionOmission>,
 }
 
 /// Terminal status of exact route-quality evaluation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoutingQualityStatus {
-    /// Every multi-terminal problem net has measurable routed geometry.
+    /// No missing route, unsupported curve or undecided tree was reported.
+    /// This also covers a problem with no multi-terminal nets.
     Complete,
     /// At least one multi-terminal problem net has no routed geometry.
     Incomplete,
@@ -131,11 +145,20 @@ pub enum RoutingQualityStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingQualityIssue {
     /// A problem net with at least two terminals has no candidate route.
-    MissingRoute(NetId),
-    /// Circular or Bezier route length needs an explicit approximation policy.
-    UnsupportedCurvedRoute(RouteId),
-    /// Exact candidate/lower-bound ordering could not be decided.
-    IndeterminateMetric(NetId),
+    MissingRoute(
+        /// Multi-terminal net without a candidate route.
+        NetId,
+    ),
+    /// The straight-segment metric stopped at a circular arc or cubic Bézier.
+    UnsupportedCurvedRoute(
+        /// First route on this net with an unsupported segment.
+        RouteId,
+    ),
+    /// The terminal spanning tree could not be computed exactly.
+    IndeterminateMetric(
+        /// Net whose tree length is absent.
+        NetId,
+    ),
 }
 
 /// Exact benchmark evidence for one logical routed net.
@@ -149,11 +172,12 @@ pub struct RoutingQualityNetEvidence {
     pub routes: usize,
     /// Exact straight-segment centerline length, absent when unmeasurable or unrouted.
     pub routed_length: Option<Real>,
-    /// Exact obstacle-free Euclidean spanning-tree lower bound.
+    /// Euclidean minimum spanning tree length on terminal centers alone.
+    /// A network with additional junctions can be shorter.
     pub euclidean_mst_lower_bound: Option<Real>,
-    /// Routed length minus the lower bound.
+    /// Routed length minus the terminal tree length. May be negative.
     pub excess_length: Option<Real>,
-    /// Exact routed/lower-bound ratio when the bound is positive.
+    /// Routed length divided by the tree length when both are available and the divisor is positive.
     pub stretch: Option<Real>,
     /// Candidate vias assigned to this net.
     pub vias: usize,
@@ -168,11 +192,11 @@ pub struct RoutingQualityReport {
     pub nets: Vec<RoutingQualityNetEvidence>,
     /// Exact aggregate candidate centerline length when every net is measurable.
     pub routed_length: Option<Real>,
-    /// Exact aggregate obstacle-free Euclidean lower bound.
+    /// Sum of the terminal tree lengths, absent if any tree is unavailable.
     pub euclidean_mst_lower_bound: Option<Real>,
-    /// Aggregate routed length minus aggregate lower bound.
+    /// Aggregate routed length minus aggregate tree length, possibly negative.
     pub excess_length: Option<Real>,
-    /// Exact aggregate routed/lower-bound ratio when the bound is positive.
+    /// Ratio of aggregate lengths when defined. Shared branches can give a ratio below one.
     pub stretch: Option<Real>,
     /// Total candidate via count over measured problem nets.
     pub vias: usize,
@@ -193,22 +217,44 @@ pub enum RoutingAdapterError {
     /// PCB structure must validate before terminal lowering.
     InvalidLayout,
     /// A semantic object referenced a circuit net without a numeric alias.
-    MissingNetAlias(NetId),
+    MissingNetAlias(
+        /// Logical net that could not be encoded.
+        NetId,
+    ),
     /// Existing semantic route could not become exact swept geometry.
-    InvalidExistingRoute(RouteId),
+    InvalidExistingRoute(
+        /// Source route whose conversion failed.
+        RouteId,
+    ),
     /// Existing semantic via could not become an exact hyperpath via.
-    InvalidExistingVia(ViaId),
+    InvalidExistingVia(
+        /// Authored or derived via whose conversion failed.
+        ViaId,
+    ),
     /// Candidate route used a numeric net not declared by this problem.
-    UnknownCandidateNet(RoutingNetId),
+    UnknownCandidateNet(
+        /// Unrecognized numeric alias in the candidate.
+        RoutingNetId,
+    ),
     /// Candidate via did not retain a drill diameter.
-    MissingCandidateViaDrill(usize),
+    MissingCandidateViaDrill(
+        /// Zero-based candidate via index.
+        usize,
+    ),
     /// Candidate/existing via geometry could not be compared exactly.
-    IndeterminateCandidateVia(usize),
+    IndeterminateCandidateVia(
+        /// Zero-based candidate via index at the unresolved comparison.
+        usize,
+    ),
     /// Generated route/via identity collided while appending a solution.
-    IdentityCollision(String),
+    IdentityCollision(
+        /// Route or via identifier already present in the corresponding layout collection.
+        String,
+    ),
 }
 
 impl std::fmt::Display for RoutingAdapterError {
+    /// Preserve the offending identity or index and delegate stitching errors.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
@@ -254,7 +300,14 @@ impl std::error::Error for RoutingAdapterError {
 }
 
 impl RoutingProblemReport {
-    /// Builds a complete board-level routing handoff from validated source models.
+    /// Validate the circuit and board before lowering placed terminals,
+    /// routes, authored vias and realized stitching vias. A missing alias,
+    /// failed copper conversion or denied stitching request stops the handoff.
+    ///
+    /// Check [`Self::omissions`] for incomplete class rules, via-only keepouts
+    /// and boundaries without certified orthogonal edges. Component-only
+    /// keepouts do not enter the routing problem. The full resolved classes
+    /// remain available even when no per-net rule could be emitted.
     pub fn from_layout(circuit: &Circuit, layout: &PcbLayout) -> Result<Self, RoutingAdapterError> {
         if !circuit.validate().is_valid() {
             return Err(RoutingAdapterError::InvalidCircuit);
@@ -394,10 +447,16 @@ impl RoutingProblemReport {
 impl RoutingSolution {
     /// Evaluates deterministic exact route-quality metrics against one retained problem.
     ///
-    /// The lower bound is the obstacle-free Euclidean minimum spanning tree over
-    /// placed terminal centers. It is deliberately a benchmark baseline rather
-    /// than a proof of optimal routability. Curves remain typed unmeasurable
-    /// cases instead of crossing an implicit float boundary.
+    /// Compare summed straight centerline lengths with the Euclidean minimum
+    /// spanning tree on each net’s placed terminal centers. Ignore nets with
+    /// fewer than two terminals. A junction away from the terminals can
+    /// shorten a connected route below this baseline. The measurement does
+    /// not check connectivity, clearance or design rules.
+    ///
+    /// A missing route leaves its length absent. Unsupported curves and
+    /// undecided trees take precedence over missing routes in the status.
+    /// Absent operands propagate to totals. Stretch also requires a
+    /// certified positive divisor and successful division.
     pub fn quality_report(&self, problem: &RoutingProblem) -> RoutingQualityReport {
         let mut terminals = BTreeMap::<NetId, Vec<&Point2>>::new();
         for terminal in &problem.terminals {
@@ -482,7 +541,14 @@ impl RoutingSolution {
         }
     }
 
-    /// Maps an accepted hyperpath route candidate back to semantic layout objects.
+    /// Restore logical nets and exact segment geometry from a Hyperpath candidate.
+    /// Each family receives fresh one-based route IDs in its own input order.
+    /// Original mixed-route grouping and identifiers are unavailable.
+    ///
+    /// Reuse each matching existing via at most once, preserving mask intent.
+    /// Other vias receive default masks and contribute to the omission count.
+    /// Unknown aliases, missing drill diameters and unresolved via comparisons
+    /// abort conversion. This step does not validate a replacement board.
     pub fn from_hyperpath(
         problem: &RoutingProblem,
         candidate: &SpecctraRoute,
@@ -614,7 +680,9 @@ impl RoutingSolution {
         result
     }
 
-    /// Returns a layout with this candidate appended after checking stable ids.
+    /// Append routes and vias to a copy, rejecting collisions against existing
+    /// IDs within each family. Duplicates internal to the candidate and
+    /// physical validity remain the caller’s validation responsibility.
     pub fn append_to(&self, layout: &PcbLayout) -> Result<PcbLayout, RoutingAdapterError> {
         let route_ids = layout
             .routes
@@ -651,6 +719,8 @@ impl RoutingSolution {
     }
 }
 
+/// Sum every segment independently. Record the first curved route and stop.
+/// A failed distance root also leaves the sum unavailable.
 fn straight_routes_length(
     routes: &[&PcbRoute],
     issues: &mut Vec<RoutingQualityIssue>,
@@ -673,6 +743,9 @@ fn straight_routes_length(
     Some(total)
 }
 
+/// Run Prim’s algorithm on the complete Euclidean graph of terminal centers.
+/// Keep the first minimum on ties. An undecided distance or ordering aborts
+/// the tree. The scan takes quadratic work and linear storage in point count.
 fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
     if points.is_empty() {
         return Some(Real::zero());
@@ -721,16 +794,19 @@ fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
     Some(total)
 }
 
+/// Take the square root of the squared planar displacement, propagating failure.
 fn euclidean_distance(first: &Point2, second: &Point2) -> Option<Real> {
     let dx = first.x.clone() - second.x.clone();
     let dy = first.y.clone() - second.y.clone();
     (dx.clone() * dx + dy.clone() * dy).sqrt().ok()
 }
 
+/// Sum available lengths from zero and stop on the first missing contribution.
 fn sum_optional<'a>(mut values: impl Iterator<Item = Option<&'a Real>>) -> Option<Real> {
     values.try_fold(Real::zero(), |total, value| Some(total + value?.clone()))
 }
 
+/// Return a ratio only for two supplied values and a proven positive denominator.
 fn exact_ratio(numerator: Option<&Real>, denominator: Option<&Real>) -> Option<Real> {
     let (Some(numerator), Some(denominator)) = (numerator, denominator) else {
         return None;
@@ -741,6 +817,7 @@ fn exact_ratio(numerator: Option<&Real>, denominator: Option<&Real>) -> Option<R
     (numerator.clone() / denominator.clone()).ok()
 }
 
+/// Carry all three drill states into layout semantics, including unspecified plating.
 fn via_plating(intent: ViaDrillIntent) -> Plating {
     match intent {
         ViaDrillIntent::Plated => Plating::Plated,
@@ -749,6 +826,9 @@ fn via_plating(intent: ViaDrillIntent) -> Plating {
     }
 }
 
+/// Expand each validated placement and pin binding into one terminal per mapped pad.
+/// Transform pad centers to board space and reflect back-side layer numbers
+/// about the largest conductor index. A missing net alias aborts the entire list.
 fn routing_terminals(
     circuit: &Circuit,
     layout: &PcbLayout,
@@ -813,6 +893,9 @@ fn routing_terminals(
     Ok(terminals)
 }
 
+/// Require at least three vertices and certified equality of one coordinate
+/// across each edge, including closure. This test alone permits repeated
+/// vertices and does not prove a simple polygon.
 fn is_orthogonal_loop(vertices: &[Point2]) -> bool {
     vertices.len() >= 3
         && vertices

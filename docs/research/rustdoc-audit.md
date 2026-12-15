@@ -38962,13 +38962,136 @@ Hyperpath Clippy with warnings denied, scope, field and repository budget
 checks passed. Verbose Cargo logs included dependency warnings. Full CI
 remains waived for this session.
 
+## Hyperpath tangent order and shared ray vertices (2026-12-14)
+
+P6, P8, P9 and P16–P19 apply to certified local order and containment on
+fully split native fragments. On `5dd6ae491` all 444 primitive and eight
+line/arc contact tests passed. New cases in
+`crates/hyperpath/tests/line_arc_contact.rs` reproduced missing walks for
+two externally tangent circles, a false hole at a semicircle pole and
+missed holes at mixed vertices. Before changing the angular comparator,
+internal tangency also lost the crescent and disk, and the bounded walk
+included half of an exterior tangent segment.
+
+Reviewed the outgoing order and horizontal ray paths in
+`crates/hyperpath/src/curve_cell.rs` and the full new
+`crates/hyperpath/src/curve_cell/departure.rs`. Each pair contributes to
+the ranks once, preserving source order on coincident local images.
+The first four ranks fit on the stack. Larger vertices use linear
+temporary storage. Work remains quadratic in the number of departures,
+apart from scalar decisions. In a common tangent frame the quadratic
+graph coefficient orders signed curvature. Curvature alone failed the
+new cubic and rational conic order cases in
+`crates/hyperpath/tests/bezier_cells.rs`. For regular departures the
+remaining coefficients through degree nine distinguish separate supports
+of degree at most three by the plane intersection multiplicity bound.
+Stationary cubic cusps use the two terms in the inverse graph. The tests
+exercise different speeds, either direction, third and fourth order,
+same-side cusps and uncertified separation under both policies.
+
+Line, circular and polynomial or rational Bézier crossings now count
+each incident side below the ray. A full turn retains both sides of its
+seam. Closed-domain hits must preserve boundary and uncertainty before
+parity selection. For a represented cubic root the isolator alone cannot
+establish endpoint equality. Tests check the witness ordinate as well
+as the depth and role. The graph still relies on its supplied splits.
+Equal local germs do not by themselves determine overlap ownership.
+See `docs/MIGRATIONS.md` and `crates/hyperpath/CHANGELOG.md`.
+
+Reviewed 38 fixed and 12 generated cases in
+`crates/hyperpath/tests/path_primitives.rs` covering line and arc splits,
+face walks, nested disks, sweep selection, incidence, support relations,
+contacts and radial offsets. Require both boundaries of every generated
+positive overlap, endpoint contact between complementary semicircles,
+uncertified status for policy-qualified endpoint equality, signed
+tangents and exact replay of an outward then inward local radial offset.
+The expanded inventory rose from 100 to 150 documented tests out of 444.
+
+Private HTML and JSON passed with warnings denied in both feature
+configurations. The named counts excluding derived trait members were
+196/196 for the cell module and 17/17 for the departure module. The
+library documentation regression also passed against public all-feature
+HTML. Reused Cargo compiler inputs for private test HTML, JSON and
+expansion in both configurations. The contact, Bézier and primitive
+harnesses had 6/6, 17/17 and 11/11 named items respectively. Expanded
+test bodies had 14/14, 41/41 and 150/444 respectively.
+
+Hyperpath passed 625 default and 629 all-feature tests including doctests
+and 196 dev-profile Criterion smoke cases in each configuration. Repeated
+both 444-test primitive runs after the last offset assertions. Detached
+fuzz formatting, checks, Clippy and builds passed. Replayed four fixed
+inputs on each of the line, line/arc, arc and Bézier arrangement targets
+and five stored Bézier inputs. These are smoke checks without timing
+or fuzz coverage claims.
+
+Retained the topology fixes. Rejected stable ordering by tangent alone
+and by curvature alone because both lost observable geometry or order.
+Replaying the same default unoptimized library command and dependencies
+on the base and edited sources with rustc 1.100.0, x86_64 Linux and
+debug info stripped gave 15,073,822 and 15,167,904 bytes for the rlib.
+GNU size reported summed object text of 2,696,563 and 2,714,097 bytes.
+This development archive includes metadata and unlinked objects. No
+release binary size, allocation or throughput result was measured.
+
+## Hypercircuit route carriers and terminal tree metrics (2026-12-14)
+
+P6, P19, P26 and P37 apply to the distinction between exact route
+handoff, projected copper, format omissions and reported metrics. Read
+`crates/hypercircuit/src/routing.rs` and
+`crates/hypercircuit/tests/curved_routing.rs` in full. Documented
+placement and layer mapping, class and keepout omissions, via matching
+and defaults, candidate conversion, error payloads and metric limits.
+The adapter retains arcs and cubic Béziers. It generates new identifiers
+and separate single-segment routes grouped by family. Checked the
+associated width validation in `crates/hypercircuit/src/layout.rs` and
+projection records in `crates/hypercircuit/src/materialize.rs`.
+The mixed-route test checks each restored segment and net, layer and
+width, followed by another routing handoff. It distinguishes exact
+semantic JSON replay from the two projection tolerances carried into
+the fabrication manifest and the different board export omissions.
+
+Reviewed the fixture helpers, straight quality cases and paired tuning
+replay in `crates/hypercircuit/tests/autoroute.rs`. The terminal minimum
+spanning tree is a reference metric. A four-spoke route joining one net
+has length 12, below the terminal tree length 3√18. A regression preserves
+negative excess and stretch below one. Measurement status alone cannot
+certify connectivity or clearance. The existing public field name
+`euclidean_mst_lower_bound` remains for compatibility. This pass changed
+the routing documentation and tests only.
+
+The layout configuration passed 19 layout, two layout module, one
+routing corpus and three selected autoroute cases. The curved-route
+harness has no tests with layout alone. Both ran with geometry,
+interchange and lceda enabled. Private HTML and JSON for the two test
+targets had 3/3 named items for curved routing and 6/6 for autoroute.
+Expanded coverage is 2/2 and 5/41 respectively. Autoroute remains partial.
+
+### Checks and limits
+
+Hypercircuit private library HTML and JSON passed with warnings denied
+for layout and for geometry, interchange and lceda together. In each
+build the routing module had 106/106 named items with prose excluding
+derived trait members. Workspace formatting, all-feature all-target
+Hyperpath Clippy and Hypercircuit library, autoroute and curved routing
+Clippy with the three features passed. Clippy denied warnings. Verbose
+test logs included third-party dependency warnings. Full CI remains
+waived for this session.
+
+The scope check detected the changed migration guide. Verified the
+previous digest against the base and the new text against the regressions
+before updating `docs/research/rustdoc-integration-status.json`.
+All 14 scope and seven field checks and the repository budget passed.
+The inventory found 287 of 3,254 tracked Rust files without an exact
+ledger reference. A reference alone does not establish complete review.
+
 ## Next work
 
-Continue the Hyperpath audit with the remaining 344 expanded path
-primitive tests, including the line, arc and mixed scheduling cases.
-Check repeated order comparisons in the larger schedulers, endpoint
-parity at mixed vertices, tied tangents, omitted area walks, traversal of
-coincident supports and transport of represented visits into later operations.
+Continue the Hyperpath audit with the remaining 294 expanded primitive
+tests, including the line and Bézier schedules. Check repeated order
+comparisons in the larger schedulers, omitted area walks, traversal of
+coincident supports and transport of represented visits into later
+operations. Review the remaining Hypercircuit autoroute tests and the
+status reported on a declined straight-segment length calculation.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

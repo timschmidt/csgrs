@@ -1,3 +1,6 @@
+//! Routing proposals, negotiated search, quality measurements and interchange
+//! on exact board fixtures with explicit geometric and resource constraints.
+
 #![cfg(feature = "layout")]
 
 use std::cmp::Ordering;
@@ -28,6 +31,7 @@ use hyperlattice::Point2;
 use hyperlimit::compare_reals;
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment, TraceLayer};
 
+/// Require a certified ordering for the fixture’s exact quality comparisons.
 fn real_order(left: &Real, right: &Real) -> Ordering {
     compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
@@ -35,10 +39,13 @@ fn real_order(left: &Real, right: &Real) -> Ordering {
 }
 use serde_json::json;
 
+/// Place a terminal or route vertex on the integer board grid.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Place two pairs of terminals on crossing diameters of a radius-three
+/// circle. The optional back conductor allows a second routing layer.
 fn fixture(two_layers: bool) -> (Circuit, PcbLayout) {
     let net_a = NetId::new("A").unwrap();
     let net_b = NetId::new("B").unwrap();
@@ -256,6 +263,63 @@ fn tscircuit_simple_route_json_round_trips_external_wire_and_via_candidates() {
     assert!(routed.validate(&circuit).is_valid());
 }
 
+/// Four same-net terminals form a square with side √18. Three such sides
+/// cost more than four spokes of length three meeting at a shared junction.
+#[test]
+fn route_quality_can_be_shorter_than_the_terminal_spanning_tree() {
+    let (mut circuit, layout) = fixture(false);
+    let net = NetId::new("A").unwrap();
+    for instance in &mut circuit.instances {
+        instance.pins[0].net = net.clone();
+    }
+    let problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    assert_eq!(problem.terminals.len(), 4);
+    let routes = problem
+        .terminals
+        .iter()
+        .map(|t| PcbRoute {
+            id: RouteId::new(t.instance.as_str()).unwrap(),
+            net: net.clone(),
+            layer: TraceLayer(0),
+            width: Real::one(),
+            segments: vec![
+                LinePathSegment::new(
+                    t.center.clone(),
+                    p(5, 5),
+                    hyperlimit::PredicatePolicy::STRICT,
+                )
+                .unwrap()
+                .into(),
+            ],
+        })
+        .collect();
+    let candidate = RoutingSolution {
+        routes,
+        vias: Vec::new(),
+        omissions: Vec::new(),
+    };
+    let quality = candidate.quality_report(&problem);
+    assert_eq!(quality.status, RoutingQualityStatus::Complete);
+    assert_eq!(quality.routed_length, Some(Real::from(12)));
+    let tree = Real::from(3) * Real::from(18).sqrt().unwrap();
+    assert_eq!(
+        real_order(quality.euclidean_mst_lower_bound.as_ref().unwrap(), &tree),
+        Ordering::Equal
+    );
+    assert_eq!(
+        real_order(quality.excess_length.as_ref().unwrap(), &Real::zero()),
+        Ordering::Less
+    );
+    assert_eq!(
+        real_order(quality.stretch.as_ref().unwrap(), &Real::one()),
+        Ordering::Less
+    );
+}
+
+/// Compare direct, missing and diagonal candidate segments. A complete
+/// measurement does not certify connectivity of the displaced endpoint.
 #[test]
 fn exact_route_quality_report_measures_stretch_and_typed_incompleteness() {
     let (circuit, layout) = fixture(false);
@@ -1773,6 +1837,8 @@ fn exact_length_tuning_inserts_a_bounded_serpentine_and_replays_idempotently() {
     assert_eq!(replay.realized_length, Some(Real::from(10)));
 }
 
+/// Append both six-unit centerlines and request two left-hand cycles
+/// per route. The shared group requires length ten and zero skew.
 fn install_differential_phase_tuning(layout: &mut PcbLayout) -> PhaseTuningGroupId {
     let positive_route = RouteId::new("a-phase-route").unwrap();
     let negative_route = RouteId::new("b-phase-route").unwrap();
@@ -1837,6 +1903,8 @@ fn install_differential_phase_tuning(layout: &mut PcbLayout) -> PhaseTuningGroup
     group
 }
 
+/// Keep both patterns through the routing handoff. Apply both changes
+/// together, check the two-unit translation and require an idle replay.
 #[test]
 fn differential_phase_group_tunes_both_routes_atomically_and_replays() {
     let (circuit, mut layout) = differential_fixture();
@@ -1852,6 +1920,7 @@ fn differential_phase_group_tunes_both_routes_atomically_and_replays() {
     assert_eq!(report.status, PhaseTuningStatus::Applied);
     assert_eq!(report.members.len(), 2);
     assert_eq!(report.tuned_routes.len(), 2);
+    assert_eq!(report.realized_lengths.len(), 2);
     assert_eq!(report.realized_skew, Some(Real::zero()));
     assert!(
         report
@@ -2610,6 +2679,8 @@ fn grid_pitch_must_cover_the_stricter_pairwise_net_clearance() {
     assert_eq!(result, Err(NegotiatedRouterError::InvalidPolicy));
 }
 
+/// Align the two terminal pairs on parallel rows two units apart.
+/// The pair rule requests a unit gap and permits one unit of skew.
 fn differential_fixture() -> (Circuit, PcbLayout) {
     let (circuit, mut layout) = fixture(true);
     for (placement, position) in

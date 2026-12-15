@@ -1260,3 +1260,126 @@ fn direct_point_segment_has_no_tangent_direction() {
         }
     }
 }
+
+/// Read the target of each branch from the common origin, independent
+/// of input indices and the choice of forward half-edge.
+fn departures(graph: &CurveArrangementCellGraph) -> Vec<Point2> {
+    let origin = graph.vertices.iter().find(|v| v.point == p(0, 0)).unwrap();
+    origin
+        .outgoing_half_edges
+        .iter()
+        .map(|&h| graph.vertices[graph.half_edges[h].to].point.clone())
+        .collect()
+}
+
+/// The graphs with x = 3t and y = 3t² ± t³ bracket y = 3t².
+/// Adding t³ to x lowers the middle graph at fourth order. The cusps
+/// (3t², ±t³) have unbounded curvature and lie outside all four.
+#[test]
+fn cubic_departures_separate_beyond_curvature() {
+    for policy in POLICIES {
+        for reverse in [false, true] {
+            let mut curves = [
+                (1, 3, 4),
+                (1, 3, 3),
+                (0, 3, 1),
+                (1, 3, 2),
+                (1, 4, 3),
+                (0, 3, -1),
+            ]
+            .map(|(first, x, y)| {
+                let (second, height) = if first == 0 { (1, 0) } else { (2, 1) };
+                let mut controls = [p(0, 0), p(first, 0), p(second, height), p(x, y)];
+                if reverse {
+                    controls.reverse();
+                }
+                let [a, b, c, d] = controls;
+                CubicBezier::new(a, b, c, d)
+            });
+            for _ in 0..2 {
+                let report =
+                    arrange_cubic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
+                assert_eq!(
+                    departures(&report.cell_graph),
+                    [p(3, -1), p(3, 2), p(4, 3), p(3, 3), p(3, 4), p(3, 1)]
+                );
+                curves.reverse();
+            }
+        }
+    }
+}
+
+/// With middle weight k and endpoint (0,k²), the local graph obeys
+/// x² = 4y(1−x−y/k²). Larger k lowers the fourth-order coefficient.
+#[test]
+fn conic_departures_separate_at_fourth_order() {
+    for policy in POLICIES {
+        for reverse in [false, true] {
+            let mut curves = [1, 2, 3].map(|k| {
+                let mut ends = [p(0, 0), p(0, k * k)];
+                if reverse {
+                    ends.reverse();
+                }
+                let [a, b] = ends;
+                RationalQuadraticBezier::new(a, p(1, 0), b, r(k), policy).unwrap()
+            });
+            for _ in 0..2 {
+                let report = arrange_rational_quadratic_beziers(
+                    &curves,
+                    &vec![vec![]; curves.len()],
+                    policy,
+                )
+                .unwrap();
+                assert_eq!(departures(&report.cell_graph), [p(0, 9), p(0, 4), p(0, 1)]);
+                curves.reverse();
+            }
+        }
+    }
+}
+
+/// The coefficient of x² is h/(4s²) for x = 2st, y = ht².
+/// Doubling the speed while tripling the height reduces the curvature.
+#[test]
+fn quadratic_departures_account_for_parameter_speed() {
+    for policy in POLICIES {
+        let curves = [(1, 1), (2, 3), (1, -1), (2, -3)]
+            .map(|(s, h)| QuadraticBezier::new(p(0, 0), p(s, 0), p(2 * s, h)));
+        let report =
+            arrange_quadratic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
+        assert_eq!(
+            departures(&report.cell_graph),
+            [p(2, -1), p(4, -3), p(4, 3), p(2, 1)]
+        );
+    }
+}
+
+/// Two cusps can share the leading |y|^(2/3) coefficient. At fixed |y|
+/// the larger x displacement puts a branch closer to the tangent on either side.
+#[test]
+fn same_side_cusps_use_both_terms_of_the_inverse_graph() {
+    for policy in POLICIES {
+        let curves = [(3, 1), (4, -1), (3, -2), (4, 1), (3, -1), (3, 2)]
+            .map(|(x, y)| CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(x, y)));
+        let report = arrange_cubic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
+        assert_eq!(
+            departures(&report.cell_graph),
+            [p(3, -2), p(3, -1), p(4, -1), p(4, 1), p(3, 1), p(3, 2)]
+        );
+    }
+}
+
+/// The sign of a tiny hidden quadratic departure cannot be replaced by
+/// insertion order or an approximate zero, even in an open graph.
+#[test]
+fn unresolved_departure_blocks_cell_order() {
+    for policy in POLICIES {
+        let curves = [
+            QuadraticBezier::new(p(0, 0), p(1, 0), Point2::new(r(2), hidden_positive())),
+            QuadraticBezier::new(p(0, 0), p(2, 0), p(4, 0)),
+        ];
+        assert_eq!(
+            arrange_quadratic_beziers(&curves, &[vec![], vec![]], policy).unwrap_err(),
+            hyperpath::BezierArrangementError::UndecidableCellOrder { vertex: 0 }
+        );
+    }
+}

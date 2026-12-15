@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Curve cell walks now order tangent branches by their local geometry.
+Externally tangent circles retain both disks, and a tangent line stays
+outside the disk. Horizontal rays through mixed vertices now count
+incident branches consistently across lines, arcs and Béziers.
+
 Direct Bézier predicates now distinguish regular tangencies from
 transverse contacts at stationary parameters and from contacts with
 point segments. Diagonal overlaps support zero-weight conics. Conic
