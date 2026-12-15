@@ -12,6 +12,7 @@ use std::str::FromStr;
 
 use hyperreal::{Real, RealSign};
 
+use crate::schematic::{drawing_degrees, endpoint_pin_point, endpoint_point};
 use crate::sexp::{self, Sexp};
 use crate::{
     Circuit, CircuitInstanceId, NetId, PinElectricalKind, PinRef, PortDirection, PortId,
@@ -620,7 +621,7 @@ impl SchematicEmitter {
             } => {
                 let (x, y) = self.point(&format!("{field}.position"), position)?;
                 let size = self.scalar(&format!("{field}.size"), size)?;
-                let angle = i32::from(quarter_turns.rem_euclid(4)) * 900;
+                let angle = drawing_degrees(*quarter_turns) * 10;
                 writeln!(self.output, "        (text {}", quoted(text)).map_err(formatting)?;
                 writeln!(self.output, "          (at {x} {y} {angle})").map_err(formatting)?;
                 writeln!(
@@ -866,7 +867,7 @@ impl SchematicEmitter {
             &format!("symbols[{}].position", symbol.id.as_str()),
             &symbol.position,
         )?;
-        let angle = symbol.quarter_turns.rem_euclid(4) * 90;
+        let angle = drawing_degrees(symbol.quarter_turns);
         writeln!(self.output, "  (symbol").map_err(formatting)?;
         writeln!(self.output, "    (lib_id {})", quoted(&library_id)).map_err(formatting)?;
         writeln!(self.output, "    (at {x} {y} {angle})").map_err(formatting)?;
@@ -3067,47 +3068,6 @@ fn orient_wire(mut wire: SchematicWire, reverse: bool) -> SchematicWire {
         wire.waypoints.reverse();
     }
     wire
-}
-
-fn endpoint_point(
-    layout: &SchematicLayout,
-    endpoint: &SchematicEndpoint,
-) -> Option<SchematicPoint> {
-    match endpoint {
-        SchematicEndpoint::Pin { symbol, pin } => {
-            let symbol = layout
-                .symbols
-                .iter()
-                .find(|candidate| &candidate.id == symbol)?;
-            let pin = layout
-                .symbol_unit(symbol)?
-                .pins
-                .iter()
-                .find(|candidate| &candidate.pin == pin)?;
-            Some(endpoint_pin_point(symbol, pin))
-        }
-        SchematicEndpoint::Port(port) => layout
-            .ports
-            .iter()
-            .find(|candidate| &candidate.port == port)
-            .map(|placement| placement.position.clone()),
-        SchematicEndpoint::SheetPort(port) => layout
-            .sheet_ports
-            .iter()
-            .find(|candidate| &candidate.id == port)
-            .map(|port| port.position.clone()),
-        SchematicEndpoint::Junction(point) => Some(point.clone()),
-    }
-}
-
-fn endpoint_pin_point(symbol: &SchematicSymbol, pin: &SchematicPinPlacement) -> SchematicPoint {
-    let (x, y) = match symbol.quarter_turns.rem_euclid(4) {
-        0 => (pin.position.x.clone(), pin.position.y.clone()),
-        1 => (-pin.position.y.clone(), pin.position.x.clone()),
-        2 => (-pin.position.x.clone(), -pin.position.y.clone()),
-        _ => (pin.position.y.clone(), -pin.position.x.clone()),
-    };
-    SchematicPoint::new(x + symbol.position.x.clone(), y + symbol.position.y.clone())
 }
 
 fn property<'a>(node: &'a Sexp, name: &str) -> Option<&'a str> {

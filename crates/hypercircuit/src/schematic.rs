@@ -1777,7 +1777,9 @@ fn ordered_sheets(sheets: &[SchematicSheet]) -> Vec<&SchematicSheet> {
     ordered
 }
 
-fn endpoint_point(
+/// Resolve a retained endpoint in page coordinates. A missing placement,
+/// symbol unit or pin has no point and must be handled by the caller.
+pub(crate) fn endpoint_point(
     layout: &SchematicLayout,
     endpoint: &SchematicEndpoint,
 ) -> Option<SchematicPoint> {
@@ -1808,14 +1810,18 @@ fn endpoint_point(
     }
 }
 
-fn endpoint_pin_point(symbol: &SchematicSymbol, pin: &SchematicPinPlacement) -> SchematicPoint {
-    let (x, y) = match symbol.quarter_turns.rem_euclid(4) {
-        0 => (pin.position.x.clone(), pin.position.y.clone()),
-        1 => (-pin.position.y.clone(), pin.position.x.clone()),
-        2 => (-pin.position.x.clone(), -pin.position.y.clone()),
-        _ => (pin.position.y.clone(), -pin.position.x.clone()),
-    };
-    SchematicPoint::new(x + symbol.position.x.clone(), y + symbol.position.y.clone())
+/// Place a pin in the same drawing frame as the unit graphics.
+pub(crate) fn endpoint_pin_point(
+    symbol: &SchematicSymbol,
+    pin: &SchematicPinPlacement,
+) -> SchematicPoint {
+    symbol_local_point(symbol, &pin.position)
+}
+
+/// Convert signed quarter turns to degrees in [0, 360). Widen before
+/// multiplication because a half turn already exceeds `i8::MAX`.
+pub(crate) fn drawing_degrees(turns: i8) -> i32 {
+    i32::from(turns.rem_euclid(4)) * 90
 }
 
 enum ProjectedSymbolGraphic {
@@ -1930,7 +1936,7 @@ impl ProjectedSymbolGraphic {
                 size,
                 quarter_turns,
             } => {
-                let angle = quarter_turns.rem_euclid(4) * 90;
+                let angle = drawing_degrees(*quarter_turns);
                 writeln!(
                     svg,
                     "<text x=\"{}\" y=\"{}\" font-size=\"{size}\" transform=\"rotate({angle} {} {})\" fill=\"#222\" stroke=\"none\">{}</text>",
@@ -2042,11 +2048,13 @@ fn project_symbol_graphic(
             position: point(projector, "position", position)?,
             text: text.clone(),
             size: projector.value(&format!("{field}.size"), size)?,
-            quarter_turns: symbol.quarter_turns + *quarter_turns,
+            quarter_turns: symbol.quarter_turns.rem_euclid(4) + quarter_turns.rem_euclid(4),
         },
     })
 }
 
+/// Rotate a unit-local point clockwise in the Y-down drawing frame,
+/// then translate it to the placed symbol center without projection.
 fn symbol_local_point(symbol: &SchematicSymbol, point: &SchematicPoint) -> SchematicPoint {
     let (x, y) = match symbol.quarter_turns.rem_euclid(4) {
         0 => (point.x.clone(), point.y.clone()),

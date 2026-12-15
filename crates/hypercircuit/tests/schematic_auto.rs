@@ -1,3 +1,5 @@
+//! Exercise placement evidence, policy failures and checked drawing replacement.
+
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitInstance, CircuitInstanceId, CircuitPort, ComponentId,
     DeviceModel, DeviceModelId, DeviceModelKind, DevicePin, Net, NetId, PinBinding,
@@ -5,6 +7,7 @@ use hypercircuit::{
     SchematicAutoLayoutPolicy, SchematicEndpoint, SchematicPinSide, TransientPolicy,
 };
 
+/// Create a required pin with its electrical role for the source-to-load chain.
 fn pin(name: &str, kind: PinElectricalKind) -> DevicePin {
     DevicePin {
         pin: PinRef::new(name).unwrap(),
@@ -13,6 +16,7 @@ fn pin(name: &str, kind: PinElectricalKind) -> DevicePin {
     }
 }
 
+/// Keep the supplied binding order and use the instance name for its component.
 fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -30,6 +34,8 @@ fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstan
     }
 }
 
+/// Build a source and load with a common ground and one series resistor between the
+/// two signal nets.
 fn chain_circuit() -> Circuit {
     let ground = NetId::new("GND").unwrap();
     let input = NetId::new("INPUT").unwrap();
@@ -99,6 +105,8 @@ fn chain_circuit() -> Circuit {
     .with_instance(instance("U1", "load", &[("in", &output), ("gnd", &ground)]))
 }
 
+/// Check the two graph edges, three columns, net labels, lead side and typed anchors
+/// including the ground wiring.
 #[test]
 fn connectivity_depth_places_a_chain_without_ground_collapsing_columns() {
     let circuit = chain_circuit();
@@ -157,6 +165,8 @@ fn connectivity_depth_places_a_chain_without_ground_collapsing_columns() {
     }));
 }
 
+/// Distinguish an invalid spacing from exceeding the configured count on an otherwise
+/// valid circuit.
 #[test]
 fn automatic_layout_policy_and_work_bounds_fail_typed() {
     let circuit = chain_circuit();
@@ -182,6 +192,8 @@ fn automatic_layout_policy_and_work_bounds_fail_typed() {
     );
 }
 
+/// Generate and render the divider drawing, preserving the circuit, board and
+/// authoring source map.
 #[cfg(feature = "layout")]
 #[test]
 fn checked_fluent_design_can_replace_an_empty_drawing_and_render_it() {
@@ -244,4 +256,47 @@ fn checked_fluent_design_can_replace_an_empty_drawing_and_render_it() {
     assert_eq!(checked.schematic, report.layout);
     assert!(svg.svg.contains(">V1</text>"));
     assert!(svg.svg.contains(">OUTPUT</text>"));
+}
+
+/// Shared exact identity whose sign remains undecided under strict predicates.
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Keep the requested refinement and final stage for each undecided dimension.
+#[test]
+fn unresolved_dimensions_retain_the_strict_decision() {
+    let circuit = chain_circuit();
+    let zero = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::classify_real_sign(&zero, hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected an unresolved sign")
+    };
+    for field in [
+        "column_spacing",
+        "row_spacing",
+        "body_width",
+        "minimum_body_height",
+        "pin_pitch",
+        "lead_length",
+    ] {
+        let mut policy = SchematicAutoLayoutPolicy::default();
+        let value = match field {
+            "column_spacing" => &mut policy.column_spacing,
+            "row_spacing" => &mut policy.row_spacing,
+            "body_width" => &mut policy.body_width,
+            "minimum_body_height" => &mut policy.minimum_body_height,
+            "pin_pitch" => &mut policy.pin_pitch,
+            _ => &mut policy.lead_length,
+        };
+        *value = zero.clone();
+        assert_eq!(
+            circuit.auto_schematic(policy),
+            Err(SchematicAutoLayoutError::UndecidedPolicy {
+                field,
+                needed,
+                stage
+            })
+        );
+    }
 }

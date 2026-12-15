@@ -798,3 +798,26 @@ fn non_schematic_roots_are_rejected_without_mutating_circuit_truth() {
         Err(KiCadSchematicExportError::InvalidOptions)
     );
 }
+
+/// Exporting a half or negative quarter turn must not overflow an i8
+/// degree count. Check the file orientation recovered by the importer.
+#[test]
+fn signed_symbol_turns_survive_degree_conversion() {
+    let circuit = divider();
+    let mut layout = circuit
+        .auto_schematic(SchematicAutoLayoutPolicy::default())
+        .unwrap()
+        .layout;
+    layout.wires.clear();
+    for turns in [2, -1, i8::MAX, i8::MIN] {
+        layout.symbols[0].quarter_turns = turns;
+        let exported = layout
+            .export_kicad_schematic(&circuit, KiCadSchematicExportOptions::default())
+            .unwrap();
+        let imported = KiCadSchematicImportReport::from_str(&exported.schematic, &circuit).unwrap();
+        assert_eq!(
+            imported.layout.symbols[0].quarter_turns,
+            turns.rem_euclid(4)
+        );
+    }
+}

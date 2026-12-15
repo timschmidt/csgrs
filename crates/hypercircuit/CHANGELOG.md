@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- LCEDA mapping 5 validates the complete stored archive, preserves
+  editable decimal inputs and projects local copper by stack position.
+  Regenerate rotated schematic drawings and handle the new layer,
+  polygon extent and automatic layout diagnostics described in the
+  [migration notes](../../docs/MIGRATIONS.md).
 - KiCad board exchange now converts footprint and pad rotations,
   rear offsets and footprint-defined board edges. Standalone footprint
   import converts pad and text angles. Reimport older files and check

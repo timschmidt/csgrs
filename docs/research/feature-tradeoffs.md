@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit LCEDA mapping 5 (15 December 2026)
+
+Keep complete stored ZIP checks, exact input tokens, conductor identity
+and placed wire endpoints. Import borrows member payloads. Checking
+decoded keys and retaining raw scalar tokens require additional allocations.
+On the slotted pad and rotated pin fixture, two fresh
+development processes per revision agreed on the following counts.
+
+| Completed operation | `7125de2cb` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Repeat export and compare bytes | 3,761 / 319,097 | 3,762 / 320,035 |
+| Apply PCB records | 3,132 / 247,008 | 3,204 / 235,042 |
+| Apply schematic records | 1,547 / 146,956 | 1,610 / 134,468 |
+| Import both views, export and replay | 13,143 / 1,108,073 | 13,414 / 1,060,103 |
+
+Counts include reallocations and assertions, excluding initial fixture
+and archive construction. The fixture grew from 13,008 to 13,035 bytes
+with the explicit land selection and corrected pin. On x86_64 Linux
+the development rlib went from 197,544,356 to 197,441,888 bytes,
+summed object text from 22,093,031 to 22,138,746 and linked probe text
+from 32,096,837 to 32,182,001. Measure peak memory on large archives
+and deployed binary size separately. See the [audit](rustdoc-audit.md)
+for the probes and dispatch traces.
+
 ### Hypercircuit KiCad footprint coordinates (15 December 2026)
 
 Keep the explicit conversions between native placements and KiCad's

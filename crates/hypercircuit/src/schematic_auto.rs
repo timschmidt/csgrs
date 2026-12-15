@@ -1,11 +1,18 @@
-//! Deterministic connectivity-derived schematic layout.
+//! Deterministic flat drawings derived from retained circuit connectivity.
+//!
+//! A breadth-first graph provides depth, with stable row order from the
+//! authoring sequence. The procedure connects consecutive endpoints per
+//! net. It does not optimize crossings or guarantee nonoverlapping bodies.
+//! Each non-ground net induces a clique on its participating instances.
+//! A single high-fanout net can require quadratic time and storage even
+//! below the configured instance ceiling.
 
-use crate::predicate::RealPredicateExt as _;
+use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{Display, Formatter};
 
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
 use crate::{
     Circuit, CircuitInstance, CircuitInstanceId, DeviceModel, DeviceModelKind, PinElectricalKind,
@@ -33,11 +40,14 @@ pub struct SchematicAutoLayoutPolicy {
     pub pin_pitch: Real,
     /// Distance from a generic body edge to its connection point.
     pub lead_length: Real,
-    /// Hard work bound for generated symbols.
+    /// Positive limit on the instance count after circuit validation.
+    /// This does not bound pins, nets, adjacency storage or scalar work.
     pub max_instances: usize,
 }
 
 impl Default for SchematicAutoLayoutPolicy {
+    /// Place the first center at (20, 20) with column and row strides 40 and 30 and
+    /// allow at most 10,000 instances.
     fn default() -> Self {
         Self {
             origin: SchematicPoint::new(Real::from(20), Real::from(20)),
@@ -57,9 +67,18 @@ impl Default for SchematicAutoLayoutPolicy {
 pub enum SchematicAutoLayoutError {
     /// Circuit structure must be valid before drawing derivation.
     InvalidCircuit,
-    /// One or more positive spacing/size fields were invalid.
+    /// The instance limit is zero or a dimension is provably nonpositive.
     InvalidPolicy,
-    /// The caller's explicit work bound was exceeded.
+    /// Strict positivity could not be decided for a required dimension.
+    UndecidedPolicy {
+        /// First unresolved size or spacing field in validation order.
+        field: &'static str,
+        /// Further evidence requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last decision stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// The circuit contains more instances than the configured limit.
     InstanceLimit {
         /// Retained instance count.
         instances: usize,
@@ -67,7 +86,10 @@ pub enum SchematicAutoLayoutError {
         limit: usize,
     },
     /// A generated stable drawing identity was invalid.
-    InvalidIdentifier(String),
+    InvalidIdentifier(
+        /// Candidate name rejected by its typed constructor.
+        String,
+    ),
     /// Exact coordinate arithmetic could not be completed.
     Arithmetic,
     /// The generated drawing failed its own structural/electrical replay.
@@ -78,6 +100,8 @@ pub enum SchematicAutoLayoutError {
 }
 
 impl Display for SchematicAutoLayoutError {
+    /// Describe the rejected input, unresolved decision, arithmetic failure or invalid
+    /// result without exposing a partial drawing.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => {
@@ -85,6 +109,14 @@ impl Display for SchematicAutoLayoutError {
             }
             Self::InvalidPolicy => formatter.write_str(
                 "automatic schematic dimensions, spacing, and work bound must be positive",
+            ),
+            Self::UndecidedPolicy {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "automatic schematic {field} positivity undecided at {stage:?} ({needed:?})"
             ),
             Self::InstanceLimit { instances, limit } => write!(
                 formatter,
@@ -146,7 +178,12 @@ impl Circuit {
     /// devices with driving pins seed breadth-first columns; components without
     /// a driver seed use their first retained instance. Ground is intentionally
     /// excluded from placement adjacency so a global reference net does not
-    /// collapse every component into one column.
+    /// collapse every component into one column. Ground still participates
+    /// in generated wires and labels.
+    ///
+    /// Check the policy first, then circuit validity and the instance count.
+    /// Return a report only after validating the complete drawing. A refusal
+    /// to prove a positive dimension retains the strict predicate outcome.
     pub fn auto_schematic(
         &self,
         policy: SchematicAutoLayoutPolicy,
@@ -230,7 +267,7 @@ impl crate::CheckedDesign {
     ///
     /// This operation is explicit because a caller may prefer to preserve a
     /// hand-authored schematic. Circuit, PCB, and authoring provenance remain
-    /// unchanged.
+    /// unchanged. Failure leaves the current drawing in place.
     pub fn replace_schematic_with_auto_layout(
         &mut self,
         policy: SchematicAutoLayoutPolicy,
@@ -241,24 +278,42 @@ impl crate::CheckedDesign {
     }
 }
 
+/// Check the count limit before strict positivity of all six dimensions. The origin
+/// may have either sign.
 fn validate_policy(policy: &SchematicAutoLayoutPolicy) -> Result<(), SchematicAutoLayoutError> {
-    if policy.max_instances == 0
-        || [
-            &policy.column_spacing,
-            &policy.row_spacing,
-            &policy.body_width,
-            &policy.minimum_body_height,
-            &policy.pin_pitch,
-            &policy.lead_length,
-        ]
-        .into_iter()
-        .any(|value| value.predicate_sign() != Some(RealSign::Positive))
-    {
+    if policy.max_instances == 0 {
         return Err(SchematicAutoLayoutError::InvalidPolicy);
+    }
+    for (field, value) in [
+        ("column_spacing", &policy.column_spacing),
+        ("row_spacing", &policy.row_spacing),
+        ("body_width", &policy.body_width),
+        ("minimum_body_height", &policy.minimum_body_height),
+        ("pin_pitch", &policy.pin_pitch),
+        ("lead_length", &policy.lead_length),
+    ] {
+        match classify_real_sign(value, crate::PREDICATE_POLICY) {
+            PredicateOutcome::Decided {
+                value: Sign::Positive,
+                ..
+            } => {}
+            PredicateOutcome::Decided { .. } => {
+                return Err(SchematicAutoLayoutError::InvalidPolicy);
+            }
+            PredicateOutcome::Unknown { needed, stage } => {
+                return Err(SchematicAutoLayoutError::UndecidedPolicy {
+                    field,
+                    needed,
+                    stage,
+                });
+            }
+        }
     }
     Ok(())
 }
 
+/// Join distinct instances sharing a non-ground net. Count each unordered pair once,
+/// including across repeated connections.
 fn connectivity_graph(
     circuit: &Circuit,
 ) -> (
@@ -311,6 +366,8 @@ fn connectivity_graph(
     (adjacency, edges.len())
 }
 
+/// Discover each component from the first unassigned instance, then run multi-source
+/// breadth-first search from its drivers or the discovery root.
 fn connectivity_columns(
     circuit: &Circuit,
     adjacency: &BTreeMap<CircuitInstanceId, BTreeSet<CircuitInstanceId>>,
@@ -381,6 +438,9 @@ fn connectivity_columns(
     (columns, seeds)
 }
 
+/// Treat independent voltage and current sources and models declaring output, power
+/// output or open collector or emitter pins as seeds, even when an optional pin is
+/// unbound.
 fn instance_is_driver(circuit: &Circuit, instance: &CircuitInstance) -> bool {
     let model = model_for(circuit, instance);
     matches!(
@@ -397,6 +457,8 @@ fn instance_is_driver(circuit: &Circuit, instance: &CircuitInstance) -> bool {
     })
 }
 
+/// Resolve a retained instance after circuit validation has established its model
+/// reference.
 fn model_for<'a>(circuit: &'a Circuit, instance: &CircuitInstance) -> &'a DeviceModel {
     circuit
         .device_models
@@ -405,6 +467,8 @@ fn model_for<'a>(circuit: &'a Circuit, instance: &CircuitInstance) -> &'a Device
         .expect("validated circuit instance model exists")
 }
 
+/// Append the automatic unit suffix to the instance name and check the resulting
+/// symbol ID.
 fn generated_symbol_id(
     instance: &CircuitInstance,
 ) -> Result<SchematicSymbolId, SchematicAutoLayoutError> {
@@ -413,6 +477,8 @@ fn generated_symbol_id(
         .map_err(|_| SchematicAutoLayoutError::InvalidIdentifier(value))
 }
 
+/// Namespace the shared definition by model and return the rejected spelling on
+/// failure.
 fn generated_definition_id(
     model: &DeviceModel,
 ) -> Result<SchematicSymbolDefinitionId, SchematicAutoLayoutError> {
@@ -421,6 +487,8 @@ fn generated_definition_id(
         .map_err(|_| SchematicAutoLayoutError::InvalidIdentifier(value))
 }
 
+/// Build one rectangular unit with a lead for each model pin, increasing height by one
+/// pitch per pin after the first.
 fn generic_definition(
     model: &DeviceModel,
     policy: &SchematicAutoLayoutPolicy,
@@ -473,6 +541,7 @@ fn generic_definition(
     })
 }
 
+/// Place unit one of the model-specific definition without a rotation.
 fn generic_symbol(
     instance: &CircuitInstance,
     model: &DeviceModel,
@@ -489,6 +558,8 @@ fn generic_symbol(
     })
 }
 
+/// Assign source terminals by index, then other model pins by electrical role. Passive
+/// and unconnected pins alternate sides by model index.
 fn pin_side(model: &DeviceModel, kind: PinElectricalKind, index: usize) -> SchematicPinSide {
     if matches!(
         model.kind,
@@ -518,6 +589,7 @@ fn pin_side(model: &DeviceModel, kind: PinElectricalKind, index: usize) -> Schem
     }
 }
 
+/// Use separate counter slots for left, right, top and bottom leads.
 fn side_index(side: SchematicPinSide) -> u8 {
     match side {
         SchematicPinSide::Left => 0,
@@ -527,6 +599,8 @@ fn side_index(side: SchematicPinSide) -> u8 {
     }
 }
 
+/// Extend the lead normally from its body side and distribute anchors along that side
+/// in pin order.
 fn pin_position(
     side: SchematicPinSide,
     rank: usize,
@@ -554,6 +628,7 @@ fn pin_position(
     })
 }
 
+/// Choose interior fraction (rank + 1) / (total + 1) on the span centered at zero.
 fn distributed_coordinate(
     span: &Real,
     rank: usize,
@@ -564,6 +639,8 @@ fn distributed_coordinate(
     Ok(-half + span.clone() * fraction)
 }
 
+/// Put outputs and power outputs beyond the last column, all others before column
+/// zero. Number rows independently on each side.
 fn generated_ports(
     circuit: &Circuit,
     columns: &BTreeMap<CircuitInstanceId, usize>,
@@ -601,6 +678,8 @@ fn generated_ports(
     Ok(ports)
 }
 
+/// Collect bound unit pins in circuit order followed by placed boundary ports. Include
+/// ground and use typed anchors for every endpoint.
 fn endpoints_by_net(
     circuit: &Circuit,
     layout: &SchematicLayout,
@@ -647,6 +726,8 @@ fn endpoints_by_net(
     endpoints
 }
 
+/// Translate the local pin of an unrotated generated symbol. This path assumes the
+/// zero turn assigned by `generic_symbol`.
 fn absolute_pin_point(symbol: &SchematicSymbol, pin: &SchematicPinPlacement) -> SchematicPoint {
     SchematicPoint::new(
         symbol.position.x.clone() + pin.position.x.clone(),
@@ -654,6 +735,8 @@ fn absolute_pin_point(symbol: &SchematicSymbol, pin: &SchematicPinPlacement) -> 
     )
 }
 
+/// Chain successive endpoints by a two-bend path at their mean X and label each
+/// nonempty net at its first endpoint. Aligned anchors may give repeated waypoints.
 fn connect_and_label_nets(
     endpoints: BTreeMap<crate::NetId, Vec<(SchematicEndpoint, SchematicPoint)>>,
 ) -> Result<(Vec<SchematicWire>, Vec<SchematicLabel>), SchematicAutoLayoutError> {
@@ -689,12 +772,15 @@ fn connect_and_label_nets(
     Ok((wires, labels))
 }
 
+/// Convert a count to an exact integer coordinate or report signed range overflow.
 fn exact_index(index: usize) -> Result<Real, SchematicAutoLayoutError> {
     i64::try_from(index)
         .map(Real::from)
         .map_err(|_| SchematicAutoLayoutError::Arithmetic)
 }
 
+/// Return the exact quotient of drawing scalars, mapping division failure to the
+/// layout arithmetic error.
 fn divide(numerator: Real, denominator: Real) -> Result<Real, SchematicAutoLayoutError> {
     (numerator / denominator).map_err(|_| SchematicAutoLayoutError::Arithmetic)
 }

@@ -640,3 +640,415 @@ fn test_crc32(bytes: &[u8]) -> u32 {
     }
     !crc
 }
+
+/// Exercise both baseline importers with the same well-formed local
+/// records. No edits may escape a missing or contradictory directory.
+#[test]
+fn both_importers_require_a_complete_consistent_archive() {
+    let (circuit, schematic, layout) = fixture();
+    let exported = LcedaProExportReport::from_design(
+        &circuit,
+        Some(&schematic),
+        Some(&layout),
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let bytes = &exported.archive;
+    let end = bytes.len() - 22;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let directory = zip.by_index(0).unwrap().central_header_start() as usize;
+    let member = zip.by_name("LCEDA_demo.epru").unwrap();
+    let local = member.header_start() as usize;
+    let central = member.central_header_start() as usize;
+    let check = |data: &[u8]| {
+        let pcb = LcedaProImportReport::from_archive(
+            &circuit,
+            &layout,
+            data,
+            LcedaSourceLengthUnit::Millimeter,
+        )
+        .map(|_| ());
+        let drawing =
+            LcedaSchematicImportReport::from_archive(&circuit, &schematic, data).map(|_| ());
+        (pcb, drawing)
+    };
+    let invalid = (
+        Err(LcedaImportError::InvalidArchive),
+        Err(LcedaImportError::InvalidArchive),
+    );
+    assert_eq!(check(bytes), (Ok(()), Ok(())));
+    for cut in [directory, central, end, bytes.len() - 1] {
+        assert_eq!(check(&bytes[..cut]), invalid, "cut at {cut}");
+    }
+    // Local stored lengths, directory flags, method, CRC, lengths,
+    // disk, offset and name, then end-record disk, counts and bounds.
+    for offset in [
+        local + 22,
+        central + 8,
+        central + 10,
+        central + 16,
+        central + 20,
+        central + 24,
+        central + 34,
+        central + 42,
+        central + 46,
+        end + 4,
+        end + 6,
+        end + 8,
+        end + 10,
+        end + 12,
+        end + 16,
+        end + 20,
+    ] {
+        let mut changed = bytes.clone();
+        changed[offset] ^= 1;
+        assert_eq!(check(&changed), invalid, "changed byte {offset}");
+    }
+    let mut commented = bytes.clone();
+    commented.extend_from_slice(b"ok");
+    assert_eq!(check(&commented), invalid);
+    commented[end + 20] = 2;
+    assert_eq!(check(&commented), (Ok(()), Ok(())));
+    // Directory entries may be permuted independently of the local records.
+    let mut reordered = bytes.clone();
+    reordered[directory..end].rotate_left(central - directory);
+    assert_eq!(check(&reordered), (Ok(()), Ok(())));
+}
+
+/// Select record bodies for independent checks of exported editor fields.
+fn bodies(report: &LcedaProExportReport, kind: &str) -> Vec<serde_json::Value> {
+    report
+        .record_stream
+        .lines()
+        .filter_map(|line| {
+            let (head, body) = line.split_once("||").unwrap();
+            let header: serde_json::Value = serde_json::from_str(head).unwrap();
+            (header["type"] == kind)
+                .then(|| serde_json::from_str(body.strip_suffix('|').unwrap()).unwrap())
+        })
+        .collect()
+}
+
+/// Rotate the local pin (-3,-4) around the symbol center (3,4) before
+/// joining the wire. Baseline replay alone cannot detect a detached wire.
+#[test]
+fn wire_uses_placed_pin_for_each_quarter_turn() {
+    let (circuit, mut schematic, _) = fixture();
+    for (turns, x, y) in [
+        (1, 7, 1),
+        (2, 6, 8),
+        (-1, -1, 7),
+        (i8::MIN, 0, 0),
+        (i8::MAX, -1, 7),
+    ] {
+        schematic.symbols[0].quarter_turns = turns;
+        let report = LcedaProExportReport::from_design(
+            &circuit,
+            Some(&schematic),
+            None,
+            LcedaProExportOptions::millimeters(),
+        )
+        .unwrap();
+        let lines = bodies(&report, "LINE");
+        assert_eq!(lines[0]["startX"], x);
+        assert_eq!(lines[0]["startY"], y);
+        assert_eq!(lines[0]["endX"], 10);
+        assert_eq!(lines[0]["endY"], 0);
+        let replay =
+            LcedaSchematicImportReport::from_archive(&circuit, &schematic, &report.archive)
+                .unwrap();
+        assert_eq!(replay.schematic, schematic);
+    }
+}
+
+/// Nonconsecutive IDs identify conductors by stack position even when
+/// the rear ID is zero. Each component mounts the same local definition.
+#[test]
+fn local_copper_uses_the_pcb_stack_for_pads_and_artwork() {
+    use hypercircuit::{
+        LandPatternGraphic, LandPatternGraphicId, LandPatternGraphicPrimitive, LayerRole,
+    };
+    let (circuit, _, mut board) = fixture();
+    board.routes.clear();
+    board.vias.clear();
+    board.zones.clear();
+    board.keepouts.clear();
+    let mut inner = board.stackup.layers[0].clone();
+    inner.name = "In1.Cu".into();
+    inner.kind = StackupLayerKind::Conductor(TraceLayer(41));
+    board.stackup.layers[0].kind = StackupLayerKind::Conductor(TraceLayer(7));
+    board.stackup.layers[2].kind = StackupLayerKind::Conductor(TraceLayer(0));
+    board.stackup.layers.insert(1, inner);
+    let pattern = &mut board.land_patterns[0];
+    pattern.pads[0].drill = None;
+    pattern.graphics.push(LandPatternGraphic {
+        id: LandPatternGraphicId::new("mark").unwrap(),
+        layer: LayerRole::Copper(TraceLayer(7)),
+        stroke_width: Some(Real::one()),
+        primitive: LandPatternGraphicPrimitive::Circle {
+            center: point(1, 2),
+            radius: Real::one(),
+        },
+    });
+    for (layer, id) in [(7, 1), (41, 21), (0, 2)] {
+        board.land_patterns[0].pads[0].copper_layers = vec![TraceLayer(layer)];
+        board.land_patterns[0].graphics[0].layer = LayerRole::Copper(TraceLayer(layer));
+        for side in [BoardSide::Front, BoardSide::Back] {
+            board.placements[0].side = side;
+            let report = LcedaProExportReport::from_design(
+                &circuit,
+                None,
+                Some(&board),
+                LcedaProExportOptions::millimeters(),
+            )
+            .unwrap();
+            assert_eq!(bodies(&report, "PAD")[0]["layerId"], id);
+            assert_eq!(bodies(&report, "CIRCLE")[0]["layerId"], id);
+            assert_eq!(
+                bodies(&report, "COMPONENT")[0]["layerId"],
+                if side == BoardSide::Front { 1 } else { 2 }
+            );
+            let replay = LcedaProImportReport::from_archive(
+                &circuit,
+                &board,
+                &report.archive,
+                LcedaSourceLengthUnit::Millimeter,
+            )
+            .unwrap();
+            assert_eq!(replay.layout.land_patterns, board.land_patterns);
+        }
+    }
+    for (pad, artwork) in [(vec![7, 42], 7), (vec![0], 42)] {
+        board.land_patterns[0].pads[0].copper_layers = pad.into_iter().map(TraceLayer).collect();
+        board.land_patterns[0].graphics[0].layer = LayerRole::Copper(TraceLayer(artwork));
+        assert_eq!(
+            LcedaProExportReport::from_design(
+                &circuit,
+                None,
+                Some(&board),
+                LcedaProExportOptions::millimeters()
+            ),
+            Err(LcedaExportError::UnknownConductor(TraceLayer(42)))
+        );
+    }
+}
+
+/// Preserve the selected lands in an extension even when a drilled
+/// pad needs the editor's generic multilayer representation.
+#[test]
+fn drilled_subset_is_explicit_in_the_footprint_and_loss_report() {
+    let (circuit, _, mut board) = fixture();
+    for ids in [vec![], vec![1], vec![0, 1]] {
+        let layers: Vec<_> = ids.iter().copied().map(TraceLayer).collect();
+        board.land_patterns[0].pads[0].copper_layers = layers.clone();
+        let report = LcedaProExportReport::from_design(
+            &circuit,
+            None,
+            Some(&board),
+            LcedaProExportOptions::millimeters(),
+        )
+        .unwrap();
+        let pads = bodies(&report, "PAD");
+        assert_eq!(pads[0]["layerId"], 12);
+        assert_eq!(pads[0]["hypercircuitLayers"], serde_json::json!(ids));
+        assert_eq!(
+            report
+                .omissions
+                .contains(&LcedaExportOmission::PadCopperSelection {
+                    land_pattern: "R_0603".into(),
+                    pad: "1".into(),
+                    layers,
+                }),
+            ids.len() != 2
+        );
+    }
+}
+
+/// Two board records for a single route cannot disagree about width.
+/// Check both via ends, tracks and zones against the native conductor IDs.
+#[test]
+fn inconsistent_route_attributes_are_rejected() {
+    let (circuit, _, mut board) = fixture();
+    board.routes[0].segments.push(
+        LinePathSegment::new(
+            point(15, 8),
+            point(16, 9),
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap()
+        .into(),
+    );
+    let report = LcedaProExportReport::from_design(
+        &circuit,
+        None,
+        Some(&board),
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let read = |bytes: &[u8]| {
+        LcedaProImportReport::from_archive(
+            &circuit,
+            &board,
+            bytes,
+            LcedaSourceLengthUnit::Millimeter,
+        )
+    };
+    assert_eq!(read(&report.archive).unwrap().route_segments, 2);
+    for (old, new, field) in [
+        (
+            r#""hypercircuitSegment":1,"layerId":1,"locked":false,"netName""#,
+            r#""hypercircuitSegment":1,"layerId":2,"locked":false,"netName""#,
+            "layerId",
+        ),
+        (
+            r#""startX":590.551181,"startY":314.96063,"width":39.370079"#,
+            r#""startX":590.551181,"startY":314.96063,"width":49.370079"#,
+            "route.signal-route.segment[1]",
+        ),
+        (r#""startLayer":1"#, r#""startLayer":2"#, "startLayer"),
+        (r#""endLayer":2"#, r#""endLayer":1"#, "endLayer"),
+        (
+            r#""hypercircuitZone":"signal-zone","layerId":2"#,
+            r#""hypercircuitZone":"signal-zone","layerId":1"#,
+            "layerId",
+        ),
+    ] {
+        let changed = replace_archive_token(report.archive.clone(), old.as_bytes(), new.as_bytes());
+        assert_eq!(
+            read(&changed).unwrap_err(),
+            LcedaImportError::InvalidField(field.into()),
+            "{old}"
+        );
+    }
+}
+
+/// Pack a single edited stream independently of the HyperCircuit writer.
+fn packed_stream(stream: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "editor.epru",
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(stream.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// A JSON number and a quoted decimal with more digits than binary64
+/// can retain must denote the same exact coordinate. Reject duplicate keys.
+#[test]
+fn editor_digits_survive_board_and_schematic_import() {
+    let (circuit, schematic, board) = fixture();
+    let report = LcedaProExportReport::from_design(
+        &circuit,
+        Some(&schematic),
+        Some(&board),
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let digits = "3.000000000000000000001";
+    let exact = Real::from_str(digits).unwrap();
+    for value in [digits.to_owned(), format!("\"{digits}\"")] {
+        let stream = report
+            .record_stream
+            .replace(r#""x":3,"y":4"#, &format!(r#""x":{value},"y":4"#))
+            .replace(
+                r#""x":196.850394,"y":196.850394"#,
+                &format!(r#""x":{value},"y":196.850394"#),
+            )
+            .replace(
+                r#""points":[[551.181102,"#,
+                &format!(r#""points":[[{value},"#),
+            );
+        let bytes = packed_stream(&stream);
+        let drawing =
+            LcedaSchematicImportReport::from_archive(&circuit, &schematic, &bytes).unwrap();
+        assert_eq!(drawing.schematic.symbols[0].position.x, exact);
+        assert!(
+            drawing
+                .numeric_imports
+                .iter()
+                .any(|entry| entry.source == digits)
+        );
+        let pcb = LcedaProImportReport::from_archive(
+            &circuit,
+            &board,
+            &bytes,
+            LcedaSourceLengthUnit::Mil,
+        )
+        .unwrap();
+        assert_eq!(pcb.layout.placements[0].position.x, exact);
+        assert_eq!(pcb.layout.zones[0].boundary[0].x, exact);
+        assert_eq!(
+            pcb.numeric_imports
+                .iter()
+                .filter(|entry| entry.source == digits)
+                .count(),
+            2
+        );
+    }
+    let bytes = packed_stream(
+        &report
+            .record_stream
+            .replace(r#""x":3,"y":4"#, r#""\u0078":2,"x":3,"y":4"#),
+    );
+    assert!(matches!(
+        LcedaSchematicImportReport::from_archive(&circuit, &schematic, &bytes),
+        Err(LcedaImportError::InvalidRecord(_))
+    ));
+}
+
+/// Header punctuation inside a quoted ID is not a record boundary.
+#[test]
+fn wire_id_can_contain_the_record_separator() {
+    let (circuit, mut schematic, _) = fixture();
+    schematic.wires[0].id = SchematicWireId::new("A||B").unwrap();
+    let report = LcedaProExportReport::from_design(
+        &circuit,
+        Some(&schematic),
+        None,
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    assert_eq!(
+        LcedaSchematicImportReport::from_archive(&circuit, &schematic, &report.archive)
+            .unwrap()
+            .schematic,
+        schematic
+    );
+}
+
+/// A finite identity that the strict predicate does not resolve.
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Failure to order a vertex must not be described as a non-finite coordinate.
+#[test]
+fn polygon_extrema_retain_the_refused_comparison() {
+    let (circuit, _, mut board) = fixture();
+    let mut last = point(0, 1);
+    last.x = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::classify_real_sign(
+        &(last.x.clone() - Real::zero()),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("expected unresolved order")
+    };
+    board.land_patterns[0].pads[0].shape = PadShape::Polygon {
+        vertices: vec![point(0, 0), point(1, 0), last],
+    };
+    assert_eq!(
+        LcedaProExportReport::from_design(
+            &circuit,
+            None,
+            Some(&board),
+            LcedaProExportOptions::millimeters()
+        ),
+        Err(LcedaExportError::UndecidedExtent {
+            field: "footprint.R_0603.pad.1.vertices[2].x".into(),
+            needed,
+            stage,
+        })
+    );
+}

@@ -13,17 +13,21 @@ from check_rustdoc_items import item_coverage
 
 
 def check(inventory, root):
-    """Check electrical, layout, routing, preview, KiCad and replay declarations and exports."""
+    """Check electrical, layout, routing, preview, editor and replay declarations and exports."""
     report = json.loads(inventory.read_text())
     items = report["index"]
     crate = items[str(report["root"])]
     if crate["name"] != "hypercircuit":
         raise ValueError("expected a Hypercircuit inventory")
     source = Path(crate["span"]["filename"])
-    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs", "sexp.rs")}
+    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs", "sexp.rs", "schematic_auto.rs")}
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
+    required.update({
+        "SchematicAutoLayoutPolicy", "SchematicAutoLayoutError",
+        "SchematicAutoLayoutReport", "SchematicAutoPlacementEvidence",
+    })
     if "layout" in modules:
         files.update(str(source.with_name(name)) for name in (
             "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
@@ -46,6 +50,15 @@ def check(inventory, root):
             "KiCadPartLibraryImportOptions", "KiCadPartLibraryImportReport",
             "SemanticDocument", "SemanticInterchangeError", "DesignHistory",
             "EditAddress", "EditTarget", "DesignEdit", "EditReplayReport",
+        })
+    if "lceda" in modules:
+        files.add(str(source.with_name("lceda.rs")))
+        required.update({
+            "LCEDA_PRO_EXPORT_SCHEMA", "LCEDA_PRO_EXPORT_VERSION",
+            "LcedaExportError", "LcedaExportOmission", "LcedaImportError",
+            "LcedaImportOmission", "LcedaNumericImport", "LcedaNumericProjection",
+            "LcedaProExportOptions", "LcedaProExportReport", "LcedaProImportReport",
+            "LcedaSchematicImportReport", "LcedaSourceLengthUnit",
         })
     coverage = item_coverage(report, files)
     errors = [f"absent source {name}" for name in coverage["absent_sources"]]

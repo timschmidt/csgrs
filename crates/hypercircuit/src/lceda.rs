@@ -1,20 +1,32 @@
-//! Audited EasyEDA/LCEDA Pro (`.epro2`) project interchange.
+//! EasyEDA/LCEDA Pro (`.epro2`) review exports and baseline-relative edits.
 //!
-//! LCEDA Pro is a finite, external interchange boundary. The exporter retains
-//! logical identities and authored drawing/layout geometry, records every
-//! exact-to-decimal projection, and reports semantic details for which the
-//! current record vocabulary has no faithful representation.
+//! Export writes deterministic stored ZIP entries. Editor support for this
+//! mapping is provisional. Inspect the numeric receipts and omissions before
+//! relying on the drawing. The reader accepts a single disk, ordinary ZIP
+//! lengths, flag-free stored members with UTF-8 names, and one `.epru` stream.
+//! Both header sets and payload checksums must agree. Comments and extra
+//! bytes within declared extra fields have no design meaning here.
+//!
+//! Import parses supported finite coordinates from their decimal tokens.
+//! Exactness is relative to those digits and the supplied length unit.
+//! Callers must retain the original circuit, baseline and export losses.
+//! Validation checks the reconstructed layout against that circuit. It
+//! neither attests editor compatibility nor checks fabrication clearance.
+//! The caller supplies the complete byte slice. Member bounds and field
+//! widths do not impose a separate work or memory budget.
 
 use crate::predicate::RealPredicateExt as _;
+use crate::schematic::endpoint_point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 use std::str::FromStr;
 
 use hyperlattice::Point2;
+use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
 use hyperpath::TraceLayer;
-use hyperreal::{Real, RealSign};
-use serde_json::{Value, json};
+use hyperreal::Real;
+use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     BoardContour, BoardContourSegment, BoardSide, Circuit, CopperZoneConnection, CopperZoneFill,
@@ -26,7 +38,7 @@ use crate::{
 /// Schema identifying the auditable hypercircuit export report.
 pub const LCEDA_PRO_EXPORT_SCHEMA: &str = "hypercircuit/lceda-pro-export";
 /// Version of the report and mapping policy.
-pub const LCEDA_PRO_EXPORT_VERSION: u32 = 4;
+pub const LCEDA_PRO_EXPORT_VERSION: u32 = 5;
 
 /// Physical unit used by authored PCB coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +52,7 @@ pub enum LcedaSourceLengthUnit {
 }
 
 impl LcedaSourceLengthUnit {
+    /// Exact mils per source unit. One inch is 25.4 millimetres.
     fn mil_factor(self) -> Real {
         match self {
             Self::Millimeter => {
@@ -56,7 +69,7 @@ impl LcedaSourceLengthUnit {
 pub struct LcedaProExportOptions {
     /// Unit in which physical PCB dimensions were authored.
     pub source_length_unit: LcedaSourceLengthUnit,
-    /// Digits written after the decimal point before zero trimming.
+    /// Fractional digits before trimming. Export accepts 1 through 15.
     pub decimal_places: usize,
 }
 
@@ -73,13 +86,13 @@ impl LcedaProExportOptions {
 /// One exact scalar projected into LCEDA numeric syntax.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LcedaNumericProjection {
-    /// Stable semantic field path.
+    /// Path within the owning export document.
     pub field: String,
-    /// Exact-aware source spelling.
+    /// Display of the scalar after unit conversion and before rounding.
     pub source: String,
     /// Unit of the emitted token.
     pub emitted_unit: &'static str,
-    /// Decimal token placed in the record stream.
+    /// Trimmed projection before JSON number encoding.
     pub emitted: String,
 }
 
@@ -91,32 +104,89 @@ pub enum LcedaExportOmission {
     /// LCEDA receives physical layers but not all material-library semantics.
     DetailedStackup,
     /// Relational constraints are already reflected only when placements were resolved.
-    PlacementConstraints(usize),
+    PlacementConstraints(
+        /// Number of constraints kept only in the source.
+        usize,
+    ),
     /// Typed keepout scopes do not have a proven Pro record mapping yet.
-    Keepouts(usize),
+    Keepouts(
+        /// Number of unmapped regions.
+        usize,
+    ),
+    /// The editor layer alone cannot express the selected lands. The
+    /// `hypercircuitLayers` extension lists the footprint-local copper IDs.
+    PadCopperSelection {
+        /// Owning footprint definition.
+        land_pattern: String,
+        /// Pad within that definition.
+        pad: String,
+        /// Exact source selection before placement, possibly empty.
+        layers: Vec<TraceLayer>,
+    },
     /// The arbitrary pad polygon was represented by its bounding rectangle.
-    PolygonPadApproximation { land_pattern: String, pad: String },
+    PolygonPadApproximation {
+        /// Owning pattern ID.
+        land_pattern: String,
+        /// Pad ID within the pattern.
+        pad: String,
+    },
     /// The routed slot was represented by its overall rectangular hole envelope.
-    RoutedSlotApproximation { land_pattern: String, pad: String },
+    RoutedSlotApproximation {
+        /// Owning pattern ID.
+        land_pattern: String,
+        /// Pad ID within the pattern.
+        pad: String,
+    },
     /// Source-specific/custom artwork layer was placed on the document layer.
     CustomArtworkLayer {
+        /// Owning pattern ID.
         land_pattern: String,
+        /// Artwork ID within the pattern.
         graphic: String,
     },
     /// A mask or paste expansion remains retained only in hypercircuit.
-    PadProcessMargin { land_pattern: String, pad: String },
+    PadProcessMargin {
+        /// Owning pattern ID.
+        land_pattern: String,
+        /// Pad ID within the pattern.
+        pad: String,
+    },
     /// A non-plated or unspecified via was emitted, but editor behavior must be reviewed.
-    ViaPlatingReview { via: String },
+    ViaPlatingReview {
+        /// Authored or generated via ID.
+        via: String,
+    },
     /// Explicit via mask opening/tenting intent remains retained only in hypercircuit.
-    ViaMaskIntent { via: String },
+    ViaMaskIntent {
+        /// Authored or generated via ID.
+        via: String,
+    },
     /// Exact circular route arc has no proven LCEDA Pro record mapping yet.
-    CircularRouteArc { route: String, segment: usize },
+    CircularRouteArc {
+        /// Route containing the omitted span.
+        route: String,
+        /// Zero-based source segment index.
+        segment: usize,
+    },
     /// Exact cubic route Bezier has no proven LCEDA Pro record mapping yet.
-    CubicRouteBezier { route: String, segment: usize },
+    CubicRouteBezier {
+        /// Route containing the omitted span.
+        route: String,
+        /// Zero-based source segment index.
+        segment: usize,
+    },
     /// A curved board edge was represented by its endpoint chord.
-    CurvedBoardContourChord { contour: String, segment: usize },
+    CurvedBoardContourChord {
+        /// Exterior or indexed cutout path.
+        contour: String,
+        /// Zero-based source segment index.
+        segment: usize,
+    },
     /// Zone policy is retained in extension fields pending native-editor conformance.
-    ZonePolicyExtension { zone: String },
+    ZonePolicyExtension {
+        /// Zone whose policy uses extension fields.
+        zone: String,
+    },
     /// Sheet parentage is retained as metadata, not native hierarchical sheet symbols.
     SchematicHierarchyMetadata,
     /// Reusable multipart symbol graphics remain retained in HyperCircuit.
@@ -161,22 +231,54 @@ pub enum LcedaExportError {
     ),
     /// Circuit, schematic, or PCB validation failed.
     InvalidDesign,
+    /// A footprint or board object names copper absent from the stack.
+    UnknownConductor(
+        /// Unresolved source ID, before any editor layer projection.
+        TraceLayer,
+    ),
     /// Decimal precision must be nonzero and bounded.
     InvalidOptions,
-    /// An exact scalar did not project to a finite number.
-    NonFiniteScalar(String),
+    /// The exact order needed for a polygon pad extent is unresolved.
+    UndecidedExtent {
+        /// First unresolved vertex coordinate.
+        field: String,
+        /// Further evidence requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last decision stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// The scalar has no finite binary64 projection.
+    NonFiniteScalar(
+        /// Field whose projection or extrema comparison failed.
+        String,
+    ),
     /// JSON serialization failed.
     Json,
     /// ZIP size or I/O limits were exceeded.
-    Archive(String),
+    Archive(
+        /// ZIP writer diagnostic.
+        String,
+    ),
 }
 
 impl Display for LcedaExportError {
+    /// Explain the first rejected design, scalar, stitching or archive operation.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidDesign => formatter.write_str("cannot export an invalid LCEDA design"),
+            Self::UnknownConductor(layer) => {
+                write!(formatter, "unknown LCEDA source conductor {}", layer.0)
+            }
             Self::InvalidOptions => formatter.write_str("invalid LCEDA export options"),
+            Self::UndecidedExtent {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "LCEDA extent undecided for {field} at {stage:?} ({needed:?})"
+            ),
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "LCEDA scalar projection is non-finite: {field}")
             }
@@ -220,15 +322,32 @@ pub enum LcedaImportOmission {
     BaselineSchematicTopology,
     /// A typed pin/port endpoint remained anchored to authoritative connectivity.
     AnchoredWireEndpointPreserved {
+        /// Baseline wire ID.
         wire: String,
+        /// Retained end, either `from` or `to`.
         endpoint: &'static str,
     },
     /// A curved baseline outline segment was not replaced by its exported chord.
-    CurvedOutlinePreserved { contour: String, segment: usize },
+    CurvedOutlinePreserved {
+        /// Exterior or indexed cutout path.
+        contour: String,
+        /// Zero-based source segment index.
+        segment: usize,
+    },
     /// A PCB record was not part of the supported editable subset.
-    UnsupportedPcbRecord { kind: String, id: String },
+    UnsupportedPcbRecord {
+        /// Editor record type.
+        kind: String,
+        /// Header identity, empty when absent or nontextual.
+        id: String,
+    },
     /// A schematic record was not part of the supported presentation subset.
-    UnsupportedSchematicRecord { kind: String, id: String },
+    UnsupportedSchematicRecord {
+        /// Editor record type.
+        kind: String,
+        /// Header identity, empty when absent or nontextual.
+        id: String,
+    },
 }
 
 /// Audited LCEDA Pro supported-subset import against authoritative design truth.
@@ -279,16 +398,26 @@ pub enum LcedaImportError {
     /// No unique `.epru` record stream exists.
     MissingRecordStream,
     /// One JSON record line is malformed.
-    InvalidRecord(usize),
+    InvalidRecord(
+        /// One-based stream line number.
+        usize,
+    ),
     /// A required supported-subset field is absent or invalid.
-    InvalidField(String),
+    InvalidField(
+        /// Field name or semantic destination path.
+        String,
+    ),
     /// A stable HyperCircuit target is absent from the baseline.
-    UnknownTarget(String),
+    UnknownTarget(
+        /// Missing baseline identity or path.
+        String,
+    ),
     /// Applied editor changes produce an invalid retained layout.
     InvalidResult,
 }
 
 impl Display for LcedaImportError {
+    /// Distinguish archive and record failures from baseline and replay errors.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidBaseline => formatter.write_str("invalid LCEDA import baseline"),
@@ -307,7 +436,14 @@ impl Display for LcedaImportError {
 impl std::error::Error for LcedaImportError {}
 
 impl LcedaProExportReport {
-    /// Exports one circuit with optional authored schematic and PCB views.
+    /// Export a validated circuit and optional authored views. Circuit-only
+    /// exports still require valid digit options. A footprint uses local
+    /// copper IDs and the component carries the mounting side. Inspect
+    /// `PadCopperSelection` omissions for generic layer projections.
+    ///
+    /// Projection, stitching and archive failures return no partial report.
+    /// Lengths use mils, areas use square mils and drawing coordinates keep
+    /// their schematic scale. Inspect `omissions` even on success.
     pub fn from_design(
         circuit: &Circuit,
         schematic: Option<&SchematicLayout>,
@@ -374,7 +510,15 @@ impl LcedaProExportReport {
 }
 
 impl LcedaProImportReport {
-    /// Applies the supported PCB editor subset against authoritative circuit/layout truth.
+    /// Apply placement, straight route, authored via, zone and straight
+    /// outline edits to a copy of the baseline. Supply the unit used by
+    /// the original board. The archive stores physical distances in mils.
+    ///
+    /// Require one record per expected target and agreement between
+    /// native and editor conductor IDs. All lines of one route must agree
+    /// on width and layer. Keep curved geometry, generated-via policy and
+    /// physical definitions from the baseline. Reject a missing target,
+    /// net reassignment or invalid final layout without publishing edits.
     pub fn from_archive(
         circuit: &Circuit,
         baseline: &PcbLayout,
@@ -384,17 +528,7 @@ impl LcedaProImportReport {
         if !circuit.validate().is_valid() || !baseline.validate(circuit).is_valid() {
             return Err(LcedaImportError::InvalidBaseline);
         }
-        let files = stored_archive_members(archive)?;
-        let streams = files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".epru"))
-            .collect::<Vec<_>>();
-        if streams.len() != 1 {
-            return Err(LcedaImportError::MissingRecordStream);
-        }
-        let stream =
-            std::str::from_utf8(streams[0].1).map_err(|_| LcedaImportError::InvalidArchive)?;
-        let records = parse_record_stream(stream)?;
+        let records = parse_record_stream(stored_record_stream(archive)?)?;
         let mut layout = baseline.clone();
         let mut numeric_imports = Vec::new();
         let mut omissions = vec![
@@ -442,6 +576,8 @@ impl LcedaProImportReport {
             ));
         }
         let mut seen_placements = BTreeSet::new();
+        let layers = conductor_layer_ids(baseline);
+        let mut seen_routes = BTreeSet::new();
         let mut seen_route_segments = BTreeSet::new();
         let mut seen_vias = BTreeSet::new();
         let mut seen_zones = BTreeSet::new();
@@ -542,14 +678,24 @@ impl LcedaProImportReport {
                             LcedaImportError::InvalidField(format!("route.{id}.segment[{index}]"))
                         })?
                         .into();
-                    route.width = physical_field(
+                    let width = physical_field(
                         &record.body,
                         "width",
                         &format!("route.{id}.width"),
                         source_length_unit,
                         &mut numeric_imports,
                     )?;
-                    route.layer = TraceLayer(u16_field(&record.body, "hypercircuitLayer")?);
+                    let layer =
+                        imported_layer(&record.body, &layers, "hypercircuitLayer", "layerId")?;
+                    if seen_routes.insert(id) {
+                        route.width = width;
+                        route.layer = layer;
+                    } else if route.layer != layer || route.width.predicate_eq(&width) != Some(true)
+                    {
+                        return Err(LcedaImportError::InvalidField(format!(
+                            "route.{id}.segment[{index}]"
+                        )));
+                    }
                     let net = string_field(&record.body, "netName")?;
                     if route.net.as_str() != net {
                         return Err(LcedaImportError::InvalidField(format!("route.{id}.net")));
@@ -600,9 +746,14 @@ impl LcedaProImportReport {
                         source_length_unit,
                         &mut numeric_imports,
                     )?;
-                    via.start_layer =
-                        TraceLayer(u16_field(&record.body, "hypercircuitStartLayer")?);
-                    via.end_layer = TraceLayer(u16_field(&record.body, "hypercircuitEndLayer")?);
+                    via.start_layer = imported_layer(
+                        &record.body,
+                        &layers,
+                        "hypercircuitStartLayer",
+                        "startLayer",
+                    )?;
+                    via.end_layer =
+                        imported_layer(&record.body, &layers, "hypercircuitEndLayer", "endLayer")?;
                     via.plating = if bool_field(&record.body, "plated")? {
                         Plating::Plated
                     } else {
@@ -637,7 +788,8 @@ impl LcedaProImportReport {
                         source_length_unit,
                         &mut numeric_imports,
                     )?;
-                    zone.layer = TraceLayer(u16_field(&record.body, "hypercircuitLayer")?);
+                    zone.layer =
+                        imported_layer(&record.body, &layers, "hypercircuitLayer", "layerId")?;
                     if zone.net.as_str() != string_field(&record.body, "netName")? {
                         return Err(LcedaImportError::InvalidField(format!("zone.{id}.net")));
                     }
@@ -723,7 +875,11 @@ impl LcedaProImportReport {
 }
 
 impl LcedaSchematicImportReport {
-    /// Applies supported schematic presentation edits without transferring connectivity truth.
+    /// Apply symbol positions and signed quarter turns, label positions
+    /// and text, and ordered wire polylines. Segments must start at index
+    /// zero and meet in sequence. Keep pin and port anchors and sheet
+    /// topology from the baseline, recording the preserved endpoints.
+    /// Missing targets, changed nets and invalid drawings fail atomically.
     pub fn from_archive(
         circuit: &Circuit,
         baseline: &SchematicLayout,
@@ -732,17 +888,7 @@ impl LcedaSchematicImportReport {
         if !circuit.validate().is_valid() || !baseline.validate(circuit).is_valid() {
             return Err(LcedaImportError::InvalidBaseline);
         }
-        let files = stored_archive_members(archive)?;
-        let streams = files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".epru"))
-            .collect::<Vec<_>>();
-        if streams.len() != 1 {
-            return Err(LcedaImportError::MissingRecordStream);
-        }
-        let stream =
-            std::str::from_utf8(streams[0].1).map_err(|_| LcedaImportError::InvalidArchive)?;
-        let records = parse_record_stream(stream)?;
+        let records = parse_record_stream(stored_record_stream(archive)?)?;
         let records = records
             .iter()
             .filter(|record| record.document == "SCH_PAGE")
@@ -903,28 +1049,57 @@ impl LcedaSchematicImportReport {
     }
 }
 
+/// Non-header row with the document context in force at its position.
 struct ImportedRecord {
+    /// Most recent DOCHEAD type, empty before the first header.
     document: String,
+    /// Record type used to dispatch supported edits.
     kind: String,
+    /// Optional header ID retained for diagnostics.
     id: String,
+    /// Parsed attributes with raw JSON tokens for editable coordinates.
     body: Value,
 }
 
+/// Read each header and body separately. Reject malformed lines and repeated decoded keys
+/// in parsed objects. Retain raw tokens for exact reconstruction of editable values.
 fn parse_record_stream(stream: &str) -> Result<Vec<ImportedRecord>, LcedaImportError> {
     let mut document = String::new();
     let mut records = Vec::new();
     for (index, line) in stream.lines().enumerate() {
         let line_number = index + 1;
-        let (header, body) = line
-            .split_once("||")
-            .ok_or(LcedaImportError::InvalidRecord(line_number))?;
-        let header: Value = serde_json::from_str(header)
-            .map_err(|_| LcedaImportError::InvalidRecord(line_number))?;
-        let body: Value = serde_json::from_str(
-            body.strip_suffix('|')
-                .ok_or(LcedaImportError::InvalidRecord(line_number))?,
+        let invalid = || LcedaImportError::InvalidRecord(line_number);
+        // Find the end of the complete header, including strings that
+        // contain the record separator.
+        let mut input = serde_json::Deserializer::from_str(line).into_iter::<&RawValue>();
+        let raw_header = input.next().ok_or_else(invalid)?.map_err(|_| invalid())?;
+        let header = crate::json::parse(raw_header.get()).map_err(|_| invalid())?;
+        let body = line[input.byte_offset()..]
+            .trim_start()
+            .strip_prefix("||")
+            .and_then(|value| value.strip_suffix('|'))
+            .ok_or_else(invalid)?;
+        let body = crate::json::parse_with_tokens(
+            body,
+            &[],
+            &[
+                "x",
+                "y",
+                "angle",
+                "startX",
+                "startY",
+                "endX",
+                "endY",
+                "width",
+                "centerX",
+                "centerY",
+                "diameter",
+                "holeDiameter",
+                "clearance",
+                "points",
+            ],
         )
-        .map_err(|_| LcedaImportError::InvalidRecord(line_number))?;
+        .map_err(|_| invalid())?;
         let kind = string_field(&header, "type")
             .map_err(|_| LcedaImportError::InvalidRecord(line_number))?;
         if kind == "DOCHEAD" {
@@ -948,81 +1123,110 @@ fn parse_record_stream(stream: &str) -> Result<Vec<ImportedRecord>, LcedaImportE
     Ok(records)
 }
 
-fn stored_archive_members(archive: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, LcedaImportError> {
-    let mut files = BTreeMap::new();
-    let mut offset = 0_usize;
-    while archive.get(offset..offset + 4) == Some(&0x0403_4b50_u32.to_le_bytes()) {
-        let header = archive
-            .get(offset..offset + 30)
-            .ok_or(LcedaImportError::InvalidArchive)?;
-        let flags = u16::from_le_bytes(
-            header[6..8]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        );
-        let compression = u16::from_le_bytes(
-            header[8..10]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        );
-        if flags != 0 || compression != 0 {
-            return Err(LcedaImportError::InvalidArchive);
-        }
-        let size = u32::from_le_bytes(
-            header[18..22]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        ) as usize;
-        let name_len = u16::from_le_bytes(
-            header[26..28]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        ) as usize;
-        let extra_len = u16::from_le_bytes(
-            header[28..30]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        ) as usize;
-        let name_start = offset
-            .checked_add(30)
-            .ok_or(LcedaImportError::InvalidArchive)?;
-        let content_start = name_start
-            .checked_add(name_len)
-            .and_then(|value| value.checked_add(extra_len))
-            .ok_or(LcedaImportError::InvalidArchive)?;
-        let content_end = content_start
-            .checked_add(size)
-            .ok_or(LcedaImportError::InvalidArchive)?;
-        let name = std::str::from_utf8(
-            archive
-                .get(name_start..name_start + name_len)
-                .ok_or(LcedaImportError::InvalidArchive)?,
-        )
-        .map_err(|_| LcedaImportError::InvalidArchive)?
-        .to_owned();
-        let contents = archive
-            .get(content_start..content_end)
-            .ok_or(LcedaImportError::InvalidArchive)?
-            .to_vec();
-        let expected_crc = u32::from_le_bytes(
-            header[14..18]
-                .try_into()
-                .map_err(|_| LcedaImportError::InvalidArchive)?,
-        );
-        if crc32(&contents) != expected_crc {
-            return Err(LcedaImportError::InvalidArchive);
-        }
-        if files.insert(name, contents).is_some() {
-            return Err(LcedaImportError::InvalidArchive);
-        }
-        offset = content_end;
-    }
-    if files.is_empty() {
-        return Err(LcedaImportError::InvalidArchive);
-    }
-    Ok(files)
+/// Consume a bounded field without adding untrusted lengths to an offset.
+fn zip_take<'a>(input: &mut &'a [u8], length: usize) -> Result<&'a [u8], LcedaImportError> {
+    input
+        .split_off(..length)
+        .ok_or(LcedaImportError::InvalidArchive)
 }
 
+/// Check a single-disk, stored ZIP with ordinary 16/32-bit fields. The
+/// local records must partition the prefix and each must have exactly
+/// one matching directory entry, in any order. Borrow payloads and keep
+/// only the local header offsets indexed by unique UTF-8 member names.
+/// Extra fields and comments are opaque. No decompression or extraction
+/// takes place. Interpret the stream only after checking the entire ZIP.
+fn stored_record_stream(archive: &[u8]) -> Result<&str, LcedaImportError> {
+    use LcedaImportError::{InvalidArchive, MissingRecordStream};
+
+    let mut input = archive;
+    let mut members = BTreeMap::new();
+    let mut stream = None;
+    let mut multiple = false;
+    while input.starts_with(b"PK\x03\x04") {
+        let offset = archive.len() - input.len();
+        let header = zip_take(&mut input, 30)?;
+        // No flags, compression or data descriptors. The stored and
+        // uncompressed lengths must agree even for an unused member.
+        if header[6..10] != [0; 4] || header[18..22] != header[22..26] {
+            return Err(InvalidArchive);
+        }
+        let size = u32::from_le_bytes(header[18..22].try_into().expect("fixed length"));
+        let name_len = u16::from_le_bytes([header[26], header[27]]);
+        let extra_len = u16::from_le_bytes([header[28], header[29]]);
+        let name = std::str::from_utf8(zip_take(&mut input, name_len.into())?)
+            .map_err(|_| InvalidArchive)?;
+        zip_take(&mut input, extra_len.into())?;
+        let contents = zip_take(&mut input, size as usize)?;
+        if members.len() == usize::from(u16::MAX)
+            || members.insert(name, offset).is_some()
+            || crc32(contents).to_le_bytes() != header[14..18]
+        {
+            return Err(InvalidArchive);
+        }
+        if name.ends_with(".epru") && stream.replace(contents).is_some() {
+            multiple = true;
+        }
+    }
+    let count = members.len();
+    if count == 0 {
+        return Err(InvalidArchive);
+    }
+    let directory = archive.len() - input.len();
+    for _ in 0..count {
+        let entry = zip_take(&mut input, 46)?;
+        let name_len = u16::from_le_bytes([entry[28], entry[29]]);
+        let extra_len = u16::from_le_bytes([entry[30], entry[31]]);
+        let comment_len = u16::from_le_bytes([entry[32], entry[33]]);
+        let name = std::str::from_utf8(zip_take(&mut input, name_len.into())?)
+            .map_err(|_| InvalidArchive)?;
+        let offset = members.remove(name).ok_or(InvalidArchive)?;
+        // Match flags, method, CRC and both sizes against the validated
+        // local header. Times and extra fields need not be identical.
+        let local = &archive[offset..];
+        if &entry[..4] != b"PK\x01\x02"
+            || entry[8..12] != local[6..10]
+            || entry[16..28] != local[14..26]
+            || entry[34..36] != [0; 2]
+            || entry[42..46]
+                != u32::try_from(offset)
+                    .map_err(|_| InvalidArchive)?
+                    .to_le_bytes()
+        {
+            return Err(InvalidArchive);
+        }
+        zip_take(&mut input, extra_len.into())?;
+        zip_take(&mut input, comment_len.into())?;
+    }
+    let size = archive.len() - input.len() - directory;
+    let end = zip_take(&mut input, 22)?;
+    let count = u16::try_from(count)
+        .map_err(|_| InvalidArchive)?
+        .to_le_bytes();
+    if &end[..4] != b"PK\x05\x06"
+        || end[4..8] != [0; 4]
+        || end[8..10] != count
+        || end[10..12] != count
+        || end[12..16]
+            != u32::try_from(size)
+                .map_err(|_| InvalidArchive)?
+                .to_le_bytes()
+        || end[16..20]
+            != u32::try_from(directory)
+                .map_err(|_| InvalidArchive)?
+                .to_le_bytes()
+        || usize::from(u16::from_le_bytes([end[20], end[21]])) != input.len()
+    {
+        return Err(InvalidArchive);
+    }
+    if multiple {
+        return Err(MissingRecordStream);
+    }
+    std::str::from_utf8(stream.ok_or(MissingRecordStream)?).map_err(|_| InvalidArchive)
+}
+
+/// Require a string at the named key. Reserved token fields carry the original JSON
+/// syntax.
 fn string_field<'a>(object: &'a Value, field: &str) -> Result<&'a str, LcedaImportError> {
     object
         .get(field)
@@ -1030,6 +1234,7 @@ fn string_field<'a>(object: &'a Value, field: &str) -> Result<&'a str, LcedaImpo
         .ok_or_else(|| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Require a JSON Boolean, without accepting a string or integer flag.
 fn bool_field(object: &Value, field: &str) -> Result<bool, LcedaImportError> {
     object
         .get(field)
@@ -1037,6 +1242,7 @@ fn bool_field(object: &Value, field: &str) -> Result<bool, LcedaImportError> {
         .ok_or_else(|| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Require an integral JSON token in the signed 64-bit range.
 fn integer_field(object: &Value, field: &str) -> Result<i64, LcedaImportError> {
     object
         .get(field)
@@ -1044,29 +1250,54 @@ fn integer_field(object: &Value, field: &str) -> Result<i64, LcedaImportError> {
         .ok_or_else(|| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Check a nonnegative record index or layer number against the platform range.
 fn usize_field(object: &Value, field: &str) -> Result<usize, LcedaImportError> {
     usize::try_from(integer_field(object, field)?)
         .map_err(|_| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Require a representable conductor ID before looking it up in the stack.
 fn u16_field(object: &Value, field: &str) -> Result<u16, LcedaImportError> {
     u16::try_from(integer_field(object, field)?)
         .map_err(|_| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Reject zone priorities outside the retained signed range.
 fn i32_field(object: &Value, field: &str) -> Result<i32, LcedaImportError> {
     i32::try_from(integer_field(object, field)?)
         .map_err(|_| LcedaImportError::InvalidField(field.into()))
 }
 
+/// Require the native conductor and the editor's displayed layer to
+/// identify the same position in the authoritative baseline stack.
+fn imported_layer(
+    body: &Value,
+    layers: &ConductorLayers<'_>,
+    native: &str,
+    editor: &str,
+) -> Result<TraceLayer, LcedaImportError> {
+    let layer = TraceLayer(u16_field(body, native)?);
+    let expected =
+        lookup_layer(layers, layer).map_err(|_| LcedaImportError::InvalidField(native.into()))?;
+    if usize_field(body, editor)? != expected {
+        return Err(LcedaImportError::InvalidField(editor.into()));
+    }
+    Ok(layer)
+}
+
+/// Extract an original JSON number or decode a quoted decimal. In either
+/// case the exact parser below sees the digits before binary rounding.
 fn number_token(object: &Value, field: &str) -> Result<String, LcedaImportError> {
-    match object.get(field) {
-        Some(Value::Number(number)) => Ok(number.to_string()),
-        Some(Value::String(value)) => Ok(value.clone()),
-        _ => Err(LcedaImportError::InvalidField(field.into())),
+    let token = string_field(object, field)?;
+    if token.starts_with('"') {
+        serde_json::from_str(token).map_err(|_| LcedaImportError::InvalidField(field.into()))
+    } else {
+        Ok(token.to_owned())
     }
 }
 
+/// Parse drawing coordinates and degrees directly and keep their token and restored
+/// display on success.
 fn scalar_field(
     object: &Value,
     field: &str,
@@ -1086,6 +1317,7 @@ fn scalar_field(
     Ok(value)
 }
 
+/// Read the two page coordinates without a physical unit conversion.
 fn schematic_point(
     object: &Value,
     x: &str,
@@ -1099,6 +1331,7 @@ fn schematic_point(
     ))
 }
 
+/// Move a free junction or record that the baseline pin or port remains authoritative.
 fn apply_schematic_endpoint(
     endpoint: &mut SchematicEndpoint,
     imported: SchematicPoint,
@@ -1116,6 +1349,8 @@ fn apply_schematic_endpoint(
     }
 }
 
+/// Convert a mil token to the selected source unit by exact division. Retain both the
+/// decimal input and restored display.
 fn physical_field(
     object: &Value,
     field: &str,
@@ -1137,6 +1372,7 @@ fn physical_field(
     Ok(value)
 }
 
+/// Convert both named mil fields under one source unit and label the receipts by axis.
 fn physical_point(
     object: &Value,
     x: &str,
@@ -1163,6 +1399,8 @@ fn physical_point(
     ))
 }
 
+/// Parse an ordered array of two-token points without a floating intermediary. Each
+/// vertex receives an indexed destination.
 fn physical_points(
     object: &Value,
     field: &str,
@@ -1170,18 +1408,13 @@ fn physical_points(
     source_length_unit: LcedaSourceLengthUnit,
     imports: &mut Vec<LcedaNumericImport>,
 ) -> Result<Vec<Point2>, LcedaImportError> {
-    object
-        .get(field)
-        .and_then(Value::as_array)
-        .ok_or_else(|| LcedaImportError::InvalidField(destination.into()))?
-        .iter()
+    let points: Vec<[&RawValue; 2]> = serde_json::from_str(string_field(object, field)?)
+        .map_err(|_| LcedaImportError::InvalidField(destination.into()))?;
+    points
+        .into_iter()
         .enumerate()
-        .map(|(index, point)| {
-            let pair = point
-                .as_array()
-                .filter(|pair| pair.len() == 2)
-                .ok_or_else(|| LcedaImportError::InvalidField(format!("{destination}[{index}]")))?;
-            let wrapper = json!({"x":pair[0],"y":pair[1]});
+        .map(|(index, [x, y])| {
+            let wrapper = json!({"x":x.get(),"y":y.get()});
             physical_point(
                 &wrapper,
                 "x",
@@ -1194,6 +1427,8 @@ fn physical_points(
         .collect()
 }
 
+/// Select the exterior or a numbered baseline cutout. Distinguish malformed paths from
+/// absent cutouts.
 fn outline_contour_mut<'a>(
     layout: &'a mut PcbLayout,
     contour: &str,
@@ -1213,13 +1448,18 @@ fn outline_contour_mut<'a>(
         .ok_or_else(|| LcedaImportError::UnknownTarget(contour.into()))
 }
 
+/// Build one project in memory while collecting numeric and loss evidence.
 struct Emitter {
+    /// Ordered documents and record tickets.
     writer: RecordWriter,
+    /// Shared unit policy and scalar receipts for all documents.
     projector: Projector,
+    /// Known differences from the source accumulated during traversal.
     omissions: Vec<LcedaExportOmission>,
 }
 
 impl Emitter {
+    /// Start a project with no emitted records or omissions.
     fn new(options: LcedaProExportOptions) -> Self {
         Self {
             writer: RecordWriter::new(),
@@ -1228,15 +1468,18 @@ impl Emitter {
         }
     }
 
+    /// Emit footprints before device references, then optional views, configuration and
+    /// font metadata. Propagate the first failed view.
     fn render(
         &mut self,
         circuit: &Circuit,
         schematic: Option<&SchematicLayout>,
         layout: Option<&PcbLayout>,
     ) -> Result<(), LcedaExportError> {
+        let layers = layout.map(conductor_layer_ids).unwrap_or_default();
         if let Some(board) = layout {
             for pattern in &board.land_patterns {
-                self.render_footprint(pattern)?;
+                self.render_footprint(pattern, &layers)?;
             }
         }
         self.render_symbols_and_devices(circuit);
@@ -1244,7 +1487,7 @@ impl Emitter {
             self.render_schematic(circuit, drawing)?;
         }
         if let Some(board) = layout {
-            self.render_pcb(circuit, board)?;
+            self.render_pcb(circuit, board, &layers)?;
         }
         self.writer.dochead("CONFIG", "CONFIG");
         self.writer
@@ -1258,7 +1501,13 @@ impl Emitter {
         Ok(())
     }
 
-    fn render_footprint(&mut self, pattern: &LandPattern) -> Result<(), LcedaExportError> {
+    /// Emit local pads and artwork in stack order of the declared layers. A missing
+    /// stroke defaults to five mils. Report custom layers mapped to DOCUMENT.
+    fn render_footprint(
+        &mut self,
+        pattern: &LandPattern,
+        layers: &ConductorLayers<'_>,
+    ) -> Result<(), LcedaExportError> {
         let pattern_name = pattern.id.as_str();
         self.writer.dochead(
             "FOOTPRINT",
@@ -1266,11 +1515,16 @@ impl Emitter {
         );
         self.canvas("mil");
         self.standard_layers();
+        for &(layer, id, name) in layers {
+            if id > 2 {
+                self.signal_layer(layer, id, name);
+            }
+        }
         for (index, pad) in pattern.pads.iter().enumerate() {
-            self.render_pad(pattern, pad, index)?;
+            self.render_pad(pattern, pad, index, layers)?;
         }
         for (index, graphic) in pattern.graphics.iter().enumerate() {
-            let layer_id = layer_role_id(&graphic.layer);
+            let layer_id = layer_role_id(&graphic.layer, layers)?;
             if matches!(graphic.layer, LayerRole::Custom(_)) {
                 self.omissions
                     .push(LcedaExportOmission::CustomArtworkLayer {
@@ -1354,11 +1608,14 @@ impl Emitter {
         Ok(())
     }
 
+    /// Project center, outline dimensions, drill and local turn. Preserve selected lands
+    /// in an extension and disclose editor-layer, slot and process losses.
     fn render_pad(
         &mut self,
         pattern: &LandPattern,
         pad: &LandPatternPad,
         index: usize,
+        layers: &ConductorLayers<'_>,
     ) -> Result<(), LcedaExportError> {
         let pattern_name = pattern.id.as_str();
         let pad_name = pad.id.as_str();
@@ -1400,7 +1657,31 @@ impl Emitter {
                 pad: pad_name.to_owned(),
             });
         }
-        let layer_id = pad_layer_id(pad);
+        let layer_id = match pad.copper_layers.as_slice() {
+            [layer] if pad.drill.is_none() => lookup_layer(layers, *layer)?,
+            selection => {
+                for &layer in selection {
+                    lookup_layer(layers, layer)?;
+                }
+                if selection.is_empty()
+                    || !layers.iter().all(|(layer, _, _)| selection.contains(layer))
+                {
+                    self.omissions
+                        .push(LcedaExportOmission::PadCopperSelection {
+                            land_pattern: pattern_name.into(),
+                            pad: pad_name.into(),
+                            layers: selection.to_vec(),
+                        });
+                }
+                // A hole uses MULTI. Keep undrilled, copper-free artwork
+                // off signal layers and disclose both projections above.
+                if selection.is_empty() && pad.drill.is_none() {
+                    13
+                } else {
+                    12
+                }
+            }
+        };
         let rotation = self.projector.scalar(
             &format!("{prefix}.rotation"),
             &pad.rotation_degrees,
@@ -1411,6 +1692,7 @@ impl Emitter {
             &format!("pad_{}", sanitize(pad_name)),
             json!({
                 "groupId":0,"netName":"","layerId":layer_id,"num":pad_name,
+                "hypercircuitLayers":pad.copper_layers.iter().map(|layer|layer.0).collect::<Vec<_>>(),
                 "centerX":number(&x),"centerY":number(&y),"padAngle":0,"hole":hole,
                 "defaultPad":shape,"specialPad":[],"padOffsetX":0,"padOffsetY":0,
                 "relativeAngle":number(&rotation),"plated":matches!(pad.plating, Plating::Plated),
@@ -1420,6 +1702,8 @@ impl Emitter {
         Ok(())
     }
 
+    /// Map circles to equal ellipse axes and rounded corners to a rectangle radius.
+    /// Polygon pads retain their spans at the original pad center with an omission.
     fn pad_shape(
         &mut self,
         pattern: &str,
@@ -1473,6 +1757,8 @@ impl Emitter {
         )
     }
 
+    /// Associate one symbol metadata record and device with each instance. Prefer an
+    /// assigned part name to the model ID.
     fn render_symbols_and_devices(&mut self, circuit: &Circuit) {
         for instance in &circuit.instances {
             let name = instance.id.as_str();
@@ -1492,6 +1778,8 @@ impl Emitter {
         }
     }
 
+    /// Create the implicit page or one page per sheet. Place symbols, wire points and
+    /// labels while retaining hierarchy and reusable drawing losses.
     fn render_schematic(
         &mut self,
         circuit: &Circuit,
@@ -1634,16 +1922,20 @@ impl Emitter {
         Ok(())
     }
 
-    fn render_pcb(&mut self, circuit: &Circuit, board: &PcbLayout) -> Result<(), LcedaExportError> {
+    /// Emit stack, nets, placements, straight tracks, authored and realized vias, zones
+    /// and board edges. Record omitted route curves and retain zone policy extensions.
+    fn render_pcb(
+        &mut self,
+        circuit: &Circuit,
+        board: &PcbLayout,
+        layer_ids: &ConductorLayers<'_>,
+    ) -> Result<(), LcedaExportError> {
         self.writer
             .dochead("PCB", &stable_uuid(&format!("pcb:{}", board.id.as_str())));
         self.canvas("mil");
         self.standard_layers();
-        let layer_ids = conductor_layer_ids(board);
-        for (layer, id, name) in &layer_ids {
-            self.writer.record("LAYER", &format!("layer_{}", layer.0), json!({
-                "layerId":id,"layerType":"SIGNAL","layerName":name,"use":true,"show":true,"locked":false
-            }));
+        for &(layer, id, name) in layer_ids {
+            self.signal_layer(layer, id, name);
         }
         for net in &circuit.nets {
             self.writer.record(
@@ -1714,7 +2006,7 @@ impl Emitter {
             }
         }
         for route in &board.routes {
-            let layer_id = lookup_layer(&layer_ids, route.layer);
+            let layer_id = lookup_layer(layer_ids, route.layer)?;
             let width = self.projector.physical(
                 &format!("pcb.route.{}.width", route.id.as_str()),
                 &route.width,
@@ -1791,8 +2083,8 @@ impl Emitter {
                 json!({
                     "netName":via.net.as_str(),"centerX":number(&x),"centerY":number(&y),
                     "diameter":number(&diameter),"holeDiameter":number(&drill),
-                    "startLayer":lookup_layer(&layer_ids, via.start_layer),
-                    "endLayer":lookup_layer(&layer_ids, via.end_layer),
+                    "startLayer":lookup_layer(layer_ids, via.start_layer)?,
+                    "endLayer":lookup_layer(layer_ids, via.end_layer)?,
                     "hypercircuitStartLayer":via.start_layer.0,
                     "hypercircuitEndLayer":via.end_layer.0,
                     "hypercircuitVia":via.id.as_str(),
@@ -1898,7 +2190,7 @@ impl Emitter {
                 "COPPERAREA",
                 zone.id.as_str(),
                 json!({
-                    "netName":zone.net.as_str(),"layerId":lookup_layer(&layer_ids, zone.layer),
+                    "netName":zone.net.as_str(),"layerId":lookup_layer(layer_ids, zone.layer)?,
                     "points":points,"fillStyle":fill["style"],"locked":false,
                     "hypercircuitLayer":zone.layer.0,
                     "hypercircuitZone":zone.id.as_str(),
@@ -1922,6 +2214,8 @@ impl Emitter {
         Ok(())
     }
 
+    /// Emit endpoint lines on the outline layer with contour and segment identity.
+    /// Disclose every curve reduced to a chord.
     fn render_outline(
         &mut self,
         id: &str,
@@ -1958,6 +2252,7 @@ impl Emitter {
         Ok(())
     }
 
+    /// Declare a zero origin and fixed grid for the supplied document unit.
     fn canvas(&mut self, unit: &str) {
         self.writer.record(
             "CANVAS",
@@ -1969,6 +2264,14 @@ impl Emitter {
         );
     }
 
+    /// Declare one stack conductor in the current editor document.
+    fn signal_layer(&mut self, layer: TraceLayer, id: usize, name: &str) {
+        self.writer.record("LAYER", &format!("layer_{}", layer.0), json!({
+                "layerId":id,"layerType":"SIGNAL","layerName":name,"use":true,"show":true,"locked":false
+            }));
+    }
+
+    /// Declare the two faces and fixed process, outline, multilayer and document slots.
     fn standard_layers(&mut self) {
         for (id, kind, name) in [
             (1, "TOP", "Top Layer"),
@@ -1990,12 +2293,16 @@ impl Emitter {
     }
 }
 
+/// Finite output boundary for lengths, areas, angles and drawing coordinates.
 struct Projector {
+    /// Validated decimal places and source unit.
     options: LcedaProExportOptions,
+    /// Successful projections in traversal order, before JSON encoding.
     projections: Vec<LcedaNumericProjection>,
 }
 
 impl Projector {
+    /// Retain the policy for subsequent values and start an empty audit.
     fn new(options: LcedaProExportOptions) -> Self {
         Self {
             options,
@@ -2003,17 +2310,21 @@ impl Projector {
         }
     }
 
+    /// Scale a length by the exact mil factor before scalar projection.
     fn physical(&mut self, field: &str, value: &Real) -> Result<String, LcedaExportError> {
         let mil = value.clone() * self.options.source_length_unit.mil_factor();
         self.scalar(field, &mil, "mil")
     }
 
+    /// Scale an area by the square of the same length factor.
     fn physical_area(&mut self, field: &str, value: &Real) -> Result<String, LcedaExportError> {
         let factor = self.options.source_length_unit.mil_factor();
         let square_mil = value.clone() * factor.clone() * factor;
         self.scalar(field, &square_mil, "mil^2")
     }
 
+    /// Project through finite binary64, format fixed fractional digits and trim zeros. A
+    /// failed projection returns the field path. This does not certify decimal rounding.
     fn scalar(
         &mut self,
         field: &str,
@@ -2034,6 +2345,7 @@ impl Projector {
         Ok(emitted)
     }
 
+    /// Project a local or board point to mils in X then Y order.
     fn physical_point(
         &mut self,
         field: &str,
@@ -2045,6 +2357,7 @@ impl Projector {
         ))
     }
 
+    /// Project the two drawing coordinates without scaling to mils.
     fn schematic_point(
         &mut self,
         field: &str,
@@ -2056,6 +2369,7 @@ impl Projector {
         ))
     }
 
+    /// Preserve vertex order and indexed receipts in an array of numeric pairs.
     fn physical_points(
         &mut self,
         field: &str,
@@ -2072,13 +2386,18 @@ impl Projector {
     }
 }
 
+/// Serialize document groups in order, with independent counters.
 struct RecordWriter {
+    /// Newline-terminated header and body pairs.
     output: String,
+    /// One-based ticket for the next DOCHEAD.
     document_ticket: usize,
+    /// Next row ticket, reset to one at each DOCHEAD.
     ticket: usize,
 }
 
 impl RecordWriter {
+    /// Start an empty stream with both tickets at one.
     fn new() -> Self {
         Self {
             output: String::new(),
@@ -2087,6 +2406,7 @@ impl RecordWriter {
         }
     }
 
+    /// Open a document with stable client metadata and reset its row ticket.
     fn dochead(&mut self, doc_type: &str, uuid: &str) {
         let header = json!({"type":"DOCHEAD","ticket":self.document_ticket});
         let body = json!({
@@ -2101,12 +2421,15 @@ impl RecordWriter {
         self.ticket = 1;
     }
 
+    /// Attach a type, ID and increasing ticket to a body in the current document.
     fn record(&mut self, kind: &str, id: &str, body: Value) {
         let header = json!({"type":kind,"ticket":self.ticket,"id":id});
         self.push(header, body);
         self.ticket += 1;
     }
 
+    /// Emit the net header, one indexed line per consecutive point pair and the editor
+    /// net attribute.
     fn wire(&mut self, id: &str, net: &str, points: &[(String, String)]) {
         self.record(
             "WIRE",
@@ -2131,6 +2454,7 @@ impl RecordWriter {
         );
     }
 
+    /// Append a compact JSON header, double separator, body, terminal bar and newline.
     fn push(&mut self, header: Value, body: Value) {
         self.output.push_str(&header.to_string());
         self.output.push_str("||");
@@ -2138,54 +2462,24 @@ impl RecordWriter {
         self.output.push_str("|\n");
     }
 
+    /// Consume the writer and return the accumulated record stream.
     fn finish(self) -> String {
         self.output
     }
 }
 
-fn endpoint_point(
-    drawing: &SchematicLayout,
-    endpoint: &SchematicEndpoint,
-) -> Option<SchematicPoint> {
-    match endpoint {
-        SchematicEndpoint::Pin { symbol, pin } => {
-            let symbol = drawing
-                .symbols
-                .iter()
-                .find(|candidate| candidate.id == *symbol)?;
-            let pin = drawing
-                .symbol_unit(symbol)?
-                .pins
-                .iter()
-                .find(|candidate| candidate.pin == *pin)?;
-            Some(SchematicPoint::new(
-                symbol.position.x.clone() + pin.position.x.clone(),
-                symbol.position.y.clone() + pin.position.y.clone(),
-            ))
-        }
-        SchematicEndpoint::Port(port) => drawing
-            .ports
-            .iter()
-            .find(|candidate| candidate.port == *port)
-            .map(|value| value.position.clone()),
-        SchematicEndpoint::SheetPort(port) => drawing
-            .sheet_ports
-            .iter()
-            .find(|candidate| candidate.id == *port)
-            .map(|value| value.position.clone()),
-        SchematicEndpoint::Junction(point) => Some(point.clone()),
-    }
-}
+/// Source conductor, editor layer number and borrowed stack name,
+/// ordered from the front face to the back face.
+type ConductorLayers<'a> = [(TraceLayer, usize, &'a str)];
 
-fn layer_role_id(role: &LayerRole) -> usize {
-    match role {
-        LayerRole::Copper(layer) => {
-            if layer.0 == 0 {
-                1
-            } else {
-                2
-            }
-        }
+/// Resolve copper against the same local stack as pads. Other roles use
+/// fixed editor IDs, with fabrication and custom graphics on DOCUMENT.
+fn layer_role_id(
+    role: &LayerRole,
+    layers: &ConductorLayers<'_>,
+) -> Result<usize, LcedaExportError> {
+    Ok(match role {
+        LayerRole::Copper(layer) => lookup_layer(layers, *layer)?,
         LayerRole::FrontSolderMask => 5,
         LayerRole::BackSolderMask => 6,
         LayerRole::FrontPaste => 7,
@@ -2194,52 +2488,46 @@ fn layer_role_id(role: &LayerRole) -> usize {
         LayerRole::BackSilkscreen => 4,
         LayerRole::EdgeCuts => 11,
         LayerRole::Fabrication | LayerRole::Courtyard | LayerRole::Custom(_) => 13,
-    }
+    })
 }
 
-fn pad_layer_id(pad: &LandPatternPad) -> usize {
-    if pad.drill.is_some() || pad.copper_layers.len() > 1 {
-        12
-    } else if pad.copper_layers.first().is_some_and(|layer| layer.0 > 0) {
-        2
-    } else {
-        1
-    }
-}
-
-fn conductor_layer_ids(layout: &PcbLayout) -> Vec<(TraceLayer, usize, String)> {
-    let layers = layout
+/// Reserve 1 and 2 for the outside faces. A lone conductor uses 1.
+/// Number inner layers from 21 in physical order, skipping dielectrics.
+fn conductor_layer_ids(layout: &PcbLayout) -> Vec<(TraceLayer, usize, &str)> {
+    let mut layers = layout
         .stackup
         .layers
         .iter()
         .filter_map(|layer| match layer.kind {
-            StackupLayerKind::Conductor(id) => Some((id, layer.name.clone())),
+            StackupLayerKind::Conductor(id) => Some((id, layer.name.as_str())),
             _ => None,
         })
-        .collect::<Vec<_>>();
-    layers
-        .iter()
         .enumerate()
-        .map(|(index, (layer, name))| {
-            let id = if index == 0 {
-                1
-            } else if index + 1 == layers.len() {
-                2
-            } else {
-                20 + index
-            };
-            (*layer, id, name.clone())
-        })
-        .collect()
+        .map(|(index, (layer, name))| (layer, 20 + index, name))
+        .collect::<Vec<_>>();
+    if let Some((_, id, _)) = layers.last_mut() {
+        *id = 2;
+    }
+    if let Some((_, id, _)) = layers.first_mut() {
+        *id = 1;
+    }
+    layers
 }
 
-fn lookup_layer(layers: &[(TraceLayer, usize, String)], target: TraceLayer) -> usize {
+/// Map a source conductor without silently moving unknown copper to a
+/// documentation layer.
+fn lookup_layer(
+    layers: &ConductorLayers<'_>,
+    target: TraceLayer,
+) -> Result<usize, LcedaExportError> {
     layers
         .iter()
         .find_map(|(layer, id, _)| (*layer == target).then_some(*id))
-        .unwrap_or(13)
+        .ok_or(LcedaExportError::UnknownConductor(target))
 }
 
+/// Compute the axis-aligned width and height from predicate-ordered extrema. An empty
+/// list yields zero spans.
 fn polygon_span(field: &str, vertices: &[Point2]) -> Result<(Real, Real), LcedaExportError> {
     let Some(first) = vertices.first() else {
         return Ok((Real::zero(), Real::zero()));
@@ -2267,29 +2555,41 @@ fn polygon_span(field: &str, vertices: &[Point2]) -> Result<(Real, Real), LcedaE
     Ok((max_x - min_x, max_y - min_y))
 }
 
+/// Update the two bounds in order. Refuse the projection if either comparison is
+/// undecided.
 fn update_extrema(
     field: &str,
     value: &Real,
     minimum: &mut Real,
     maximum: &mut Real,
 ) -> Result<(), LcedaExportError> {
-    match (value.clone() - minimum.clone()).predicate_sign() {
-        Some(RealSign::Negative) => *minimum = value.clone(),
-        Some(RealSign::Zero | RealSign::Positive) => {}
-        None => return Err(LcedaExportError::NonFiniteScalar(field.to_owned())),
+    let sign = |bound: &Real| match classify_real_sign(
+        &(value.clone() - bound.clone()),
+        crate::PREDICATE_POLICY,
+    ) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(LcedaExportError::UndecidedExtent {
+            field: field.into(),
+            needed,
+            stage,
+        }),
+    };
+    if sign(minimum)? == Sign::Negative {
+        *minimum = value.clone();
     }
-    match (value.clone() - maximum.clone()).predicate_sign() {
-        Some(RealSign::Positive) => *maximum = value.clone(),
-        Some(RealSign::Zero | RealSign::Negative) => {}
-        None => return Err(LcedaExportError::NonFiniteScalar(field.to_owned())),
+    if sign(maximum)? == Sign::Positive {
+        *maximum = value.clone();
     }
     Ok(())
 }
 
+/// Build a JSON number where representable by the JSON codec. Keep the decimal text as a
+/// string on parse failure.
 fn number(token: &str) -> Value {
     serde_json::from_str(token).unwrap_or_else(|_| Value::String(token.to_owned()))
 }
 
+/// Remove fractional padding and a trailing point and canonicalize negative zero.
 fn trim_number(value: &mut String) {
     if value.contains('.') {
         while value.ends_with('0') {
@@ -2304,6 +2604,8 @@ fn trim_number(value: &mut String) {
     }
 }
 
+/// Replace each non-ASCII-alphanumeric character with an underscore. Distinct names can
+/// share this spelling.
 fn sanitize(value: &str) -> String {
     value
         .chars()
@@ -2311,6 +2613,7 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
+/// Build an ASCII archive stem, falling back to `hypercircuit` for an empty title.
 fn safe_filename(value: &str) -> String {
     let safe = sanitize(value);
     if safe.is_empty() {
@@ -2320,30 +2623,39 @@ fn safe_filename(value: &str) -> String {
     }
 }
 
+/// Concatenate two fixed-seed 64-bit hashes as a deterministic editor identifier. The
+/// result carries no collision guarantee.
 fn stable_uuid(seed: &str) -> String {
     let a = fnv64(seed.as_bytes(), 0xcbf2_9ce4_8422_2325);
     let b = fnv64(seed.as_bytes(), 0x8422_2325_cbf2_9ce4);
     format!("{a:016x}{b:016x}")
 }
 
+/// Mix the bytes with XOR and a wrapping multiply under the supplied seed.
 fn fnv64(bytes: &[u8], offset: u64) -> u64 {
     bytes.iter().fold(offset, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x1000_0000_01b3)
     })
 }
 
+/// Ordered, in-memory writer for the uncompressed single-disk subset.
 struct ZipArchive {
+    /// Owned names and payloads in local and central directory order.
     files: Vec<(String, Vec<u8>)>,
 }
 
 impl ZipArchive {
+    /// Start an empty list of stored members.
     fn new() -> Self {
         Self { files: Vec::new() }
     }
+    /// Queue one caller-chosen name and its uncompressed payload.
     fn add(&mut self, name: &str, contents: Vec<u8>) {
         self.files.push((name.to_owned(), contents));
     }
 
+    /// Emit local records, directory and end record. Reject overflowing 16-bit counts and
+    /// name lengths or 32-bit sizes and offsets.
     fn finish(self) -> io::Result<Vec<u8>> {
         let mut output = Vec::new();
         let mut central = Vec::new();
@@ -2375,6 +2687,7 @@ impl ZipArchive {
     }
 }
 
+/// Write a stored member header with a fixed DOS date, equal sizes and no extra data.
 fn zip_local_header(out: &mut Vec<u8>, crc: u32, size: u32, name_len: u16) {
     put_u32(out, 0x0403_4b50);
     put_u16(out, 20);
@@ -2389,6 +2702,7 @@ fn zip_local_header(out: &mut Vec<u8>, crc: u32, size: u32, name_len: u16) {
     put_u16(out, 0);
 }
 
+/// Write the matching directory entry and its absolute local-header offset.
 fn zip_central_header(out: &mut Vec<u8>, crc: u32, size: u32, name_len: u16, offset: u32) {
     put_u32(out, 0x0201_4b50);
     put_u16(out, 20);
@@ -2409,19 +2723,24 @@ fn zip_central_header(out: &mut Vec<u8>, crc: u32, size: u32, name_len: u16, off
     put_u32(out, offset);
 }
 
+/// Report a field too large for this ordinary ZIP writer as invalid input.
 fn size_error<T>(_error: T) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         "ZIP field exceeds format limit",
     )
 }
+/// Append a little-endian 16-bit ZIP field.
 fn put_u16(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_le_bytes());
 }
+/// Append a little-endian 32-bit ZIP field.
 fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
+/// Compute the reflected ZIP CRC-32 of uncompressed bytes, with initial and final
+/// complements.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffff_u32;
     for byte in bytes {

@@ -5,6 +5,37 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit LCEDA mapping 5 and schematic turns (2026-12-15)
+
+Regenerate review archives from the native circuit and drawing. The LCEDA
+writer now places wire ends at the rotated pin. Earlier files can show an
+unconnected lead even if a baseline-relative import restored the right net.
+SVG text and KiCad schematic placement now widen quarter turns before
+converting to degrees. Recheck drawings with negative or multiple turns.
+
+Map conductors by position from the front of the stack. In a footprint,
+`layerId` identifies a local editor layer. The component specifies the
+mounting face. The new `hypercircuitLayers` array lists the original local
+conductor IDs, including an empty selection. Review
+`LcedaExportOmission::PadCopperSelection` when a generic editor layer
+cannot describe the lands. A drilled pad can use MULTI while having lands
+on only a subset of the conductors. A copper-free undrilled pad goes on
+DOCUMENT. Keep the native definitions for reimport and fabrication.
+
+Both importers require a complete stored ZIP with consistent local and
+directory entries and one record stream. Repair stale directory checksums
+or truncated containers at their source. Valid earlier exports still use
+the caller's baseline. Update both layer fields together on tracks, zones
+and vias. All straight segments of a route must agree on width and layer.
+Editable decimal tokens now retain digits previously lost to binary
+rounding on input. Recheck saved imports against the editor file.
+
+Update exhaustive error matches for `LcedaExportError::UnknownConductor`,
+`LcedaExportError::UndecidedExtent` and
+`SchematicAutoLayoutError::UndecidedPolicy`. The latter two preserve
+the field, required refinement and final decision stage. They leave the
+geometric comparison unresolved.
+
 ## Hypercircuit KiCad footprint coordinates (2026-12-15)
 
 Reimport KiCad boards and standalone footprints from the original

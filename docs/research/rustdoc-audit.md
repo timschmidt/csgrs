@@ -41090,6 +41090,94 @@ Verified 112 files (406,175 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `f8c98d4f0980f8a7c3823b9bf5bfee21541895b85593aaae2ca721d1533120a3`.
 
+## Hypercircuit LCEDA and automatic schematic layout (2026-12-15)
+
+Read `crates/hypercircuit/src/lceda.rs` and
+`crates/hypercircuit/src/schematic_auto.rs` line by line, including
+their imports, projections, private helpers and failure paths. Reviewed
+`crates/hypercircuit/tests/schematic.rs` and
+`crates/hypercircuit/tests/schematic_auto.rs` in full. Rechecked the
+changed tests in `crates/hypercircuit/tests/lceda.rs` and
+`crates/hypercircuit/tests/kicad_schematic.rs`. The endpoint and rotation
+review in `crates/hypercircuit/src/schematic.rs` and
+`crates/hypercircuit/src/kicad_schematic.rs` covers those paths only.
+
+### Acceptance and counterexamples
+
+For P6, P19, P29–P30 and P35–P37, retain source identity, editable
+digits and the reason a decision declined. Keep the authoritative
+circuit and native definitions through export, edit and reimport.
+The domain is a validated baseline, an in-memory uncompressed ordinary
+ZIP and the supported record targets. The automatic layout domain
+requires six proved positive dimensions and a positive instance limit.
+The latter does not constrain the quadratic adjacency of a large net.
+
+- On `7125de2cb` both readers accepted complete local records with the
+  entire directory removed. Mapping 5 checks each member once against
+  its matching directory entry, verifies both lengths and CRC, and
+  checks physical offsets, counts and the complete end record. Tests
+  retain reordered directory and comment success. A separate sweep
+  rejected 437 truncations in both readers, including every directory
+  prefix. Missing and multiple streams remained distinct from a bad ZIP.
+- Local conductor 7 at the front of stack 7, 41, 0 emitted editor
+  layer 2. Check pads and artwork against layers 1, 21 and 2 on both
+  component faces. Preserve actual land selections in an extension
+  and expose projections that use a broader editor layer. Unknown
+  conductors now fail. Reject contradictory track, zone and via layers
+  and differing line widths within one route.
+- The import path lost digits from `3.000000000000000000001` and split
+  a quoted wire ID at `||`. The retained reader parses a complete header,
+  checks decoded keys and preserves raw editable decimals, including
+  quoted coordinates and zone vertices. Exactness attaches to the
+  imported values. The writer still projects through finite binary64.
+- The pin at (−3, −4) mounted at (3, 4) with one clockwise page turn
+  emitted (0, 0) instead of (7, 1). Export now uses the schematic
+  endpoint transform. SVG and KiCad schematic half turns overflowed
+  in signed eight-bit multiplication. Widen degree arithmetic and
+  reduce turns before composing symbol and text orientation. The
+  KiCad test checks conversion through our reader. Physical page
+  axes, library coordinates and mirrored pins need independent checks.
+- The shared symbolic zero produced `InvalidPolicy` for a lead and
+  `NonFiniteScalar` for a polygon vertex. Regressions check the
+  exact Hyperlimit refinement and stage for all six dimensions and
+  the vertex coordinate. Proven nonpositive sizes remain invalid.
+
+### Validation and costs
+
+| Feature set | Focused passes | Documented root re-exports | Named items with prose |
+| --- | ---: | ---: | ---: |
+| No defaults | 25 | 314 | 3,272 / 3,555 |
+| `lceda` | 181 | 666 | 8,442 / 9,021 |
+| All | 247 | 773 | 9,533 / 10,287 |
+
+Counts overlap across configurations. The isolated LCEDA test target
+passed all twelve tests again after adding the two via ends and zone
+to the layer checks. Focused Clippy, formatting, private HTML with
+warnings denied and doctests passed. The example restored both views
+and unzip validated both emitted archives. An initial scratch Rustdoc
+run encountered a replaced dependency while Cargo was rebuilding.
+Repeated all three inventories against the completed builds.
+
+`scripts/test-hypercircuit-rustdoc.py` now checks automatic layout and
+the optional LCEDA module. The private inventories cover 59/59 automatic
+layout items without layout, 60/60 with layout and 221/221 LCEDA items
+where enabled. The all-feature expansion showed prose on 5 schematic,
+10 KiCad schematic, 4 automatic layout and 12 LCEDA tests. Inspected
+rendered declarations and required failure after removing four items'
+docs separately. Inventory excludes derived trait members.
+
+Matched development probes recorded 880 → 882 events on repeat
+export, 1,303 → 1,303 on PCB import, 56 → 56 on drawing import and
+3,612 → 3,613 on combined replay. Only rational negation, unit results
+and scalar constructor counts changed with the placed pin. See
+`docs/research/feature-tradeoffs.md` for allocation and size results.
+No speed, peak-memory or general editor interoperability claim follows.
+
+Verified 42 files (213,260 bytes) on local evidence branch
+`rustdoc-lceda-20261215` at `ef2c65b889c2d1a3d093fb697e3260851ca01f35`.
+The digest in `docs/evidence-archive.tsv` is
+`94e0cf01f27649e76fae9290acd943695987a64b007eb5dff5917a606caeb3c5`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41120,9 +41208,13 @@ diagnostics through hierarchy, editing, interface and schematic
 consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
-LCEDA central-directory validation and single-layer mapping on sparse
-stacks. Review sparse via spans, preview overflow and routing problems
-supplied with a different layout.
+LCEDA output decimal rounding and JSON token identity, escaped or
+colliding record identifiers, treatment of sheet ports, mixed curved
+route edits and retained zone policies. Check schematic library axes,
+symbol turns and pin placement in an independent KiCad consumer.
+Review high-fanout automatic layout storage, overlapping paths and
+aligned repeated bends. Review sparse via spans, preview overflow and
+routing problems supplied with a different layout.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
