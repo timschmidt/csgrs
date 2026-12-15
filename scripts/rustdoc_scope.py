@@ -163,6 +163,31 @@ def file_record(root, relative, entries):
         return record | {"state": "unreadable", "error": str(error)}
 
 
+def read_ledger_volume(root, path):
+    """Read a supplemental ledger without accepting a redirected file or parent."""
+    source = root / path
+    if source.parent.resolve() != source.parent or not stat.S_ISREG(source.lstat().st_mode):
+        raise ValueError(f"expected a regular audit volume at {path}")
+    return source.read_bytes()
+
+
+def ledger_volumes(root, ledger, entries):
+    """Select indexed sibling volumes named like audit.part-1.md for audit.md."""
+    main = root / ledger
+    volumes = {}
+    for name in sorted(entries):
+        path = Path(name)
+        if ((root / path).parent != main.parent
+                or not path.name.startswith(main.stem + ".part-")
+                or path.suffix != main.suffix):
+            continue
+        if any(row["stage"] != 0 or row["mode"] not in {"100644", "100755"}
+               for row in entries[name]):
+            raise ValueError(f"expected one regular audit volume in the index at {name}")
+        volumes[name] = read_ledger_volume(root, path)
+    return volumes
+
+
 def scan(root, ledger):
     """Inventory the index and worktree bytes, attaching locators rather than conclusions."""
     root = Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel")).removesuffix("\n")).resolve()
@@ -171,6 +196,10 @@ def scan(root, ledger):
     entries = index_entries(listing)
     ledger_bytes = (root / ledger).read_bytes()
     references = ledger_references(ledger_bytes.decode("utf-8"), set(entries))
+    volumes = ledger_volumes(root, ledger, entries)
+    for name, data in volumes.items():
+        for path, locations in ledger_references(data.decode("utf-8"), set(entries)).items():
+            references[path].extend(location | {"ledger": name} for location in locations)
     files = [file_record(root, path, entries[path]) | {"ledger_references": references[path]}
              for path in sorted(entries)]
     git_stable = (
@@ -178,13 +207,15 @@ def scan(root, ledger):
         and head == git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
     )
     states = Counter(record["state"] for record in files)
-    ledger_stable = ledger_bytes == (root / ledger).read_bytes()
+    ledger_stable = (ledger_bytes == (root / ledger).read_bytes()
+                     and volumes == ledger_volumes(root, ledger, entries))
     return {
         "schema": 1,
         "head": head,
         "index_sha256": hashlib.sha256(listing).hexdigest(),
         "ledger": os.fspath(ledger),
         "ledger_sha256": hashlib.sha256(ledger_bytes).hexdigest(),
+        "ledger_volumes": {name: hashlib.sha256(data).hexdigest() for name, data in volumes.items()},
         "ledger_observation_unchanged": ledger_stable,
         "metadata_scan_complete": git_stable and ledger_stable and all(
             record["state"] == "present" for record in files
