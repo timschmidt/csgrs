@@ -4,6 +4,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -1158,44 +1159,53 @@ struct Triangle3State {
         first(a, b, c), segment(d, e), line(d, e), second(d, e, f) {}
 };
 
+// The separate mesh benchmarks use their own fixtures without a supplied
+// expectation. The spatial triangle catalog always supplies zero or one.
+void observe_triangle(bool result, int expected) {
+  benchmark_observe(result);
+  if (expected >= 0 && static_cast<int>(result) != expected)
+    throw std::runtime_error("unexpected triangle relation");
+}
+
 ec_benchmark_fixture *
-triangle3_relation_fixture(int operation, const std::int64_t *coordinates) {
+triangle3_relation_fixture(int operation, const std::int64_t *coordinates,
+                           int expected = -1) {
   const std::shared_ptr<Triangle3State> state(new Triangle3State(coordinates));
   switch (operation) {
   case 0:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isCoplanar(state->d);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 1:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.contains(state->d);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 2:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.isOnEdge(state->d);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 3:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.inside(state->d);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 4:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->segment);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 5:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->line);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   case 6:
-    return fixture([state]() {
+    return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->second);
-      benchmark_observe(result);
+      observe_triangle(result, expected);
     });
   default:
     return 0;
@@ -1251,8 +1261,6 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
                                                3, 17, -2, 0,  0, 0};
   static const std::int64_t plane_distance[] = {0, 0, 0,  13, 0, 0, 0, 17, 0,
                                                 3, 4, 12, 0,  0, 0, 0, 0,  0};
-  static const std::int64_t triangle[] = {0, 0, 0,  13, 0, 0,  0,  17, 0,
-                                          3, 4, -2, 3,  4, 19, 19, 19, 3};
 
   if (is(id, "geometry3.orientation"))
     return orientation3_fixture(tetrahedron);
@@ -1279,11 +1287,6 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   }
   if (is(id, "geometry3.plane_point_distance")) {
     return plane3_point_distance_fixture(plane_distance);
-  }
-  const int triangle_operation =
-      indexed_suffix(id, "geometry3.triangle_relation_", 6);
-  if (triangle_operation >= 0) {
-    return triangle3_relation_fixture(triangle_operation, triangle);
   }
   return 0;
 }
@@ -1589,6 +1592,18 @@ ec_benchmark_fixture_new(const char *operation_id) {
     return 0;
   try {
     return make_fixture(std::string(operation_id));
+  } catch (...) {
+    return 0;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_triangle_new(int operation, const std::int64_t *coordinates,
+                          int expected) {
+  if (coordinates == 0 || (expected != 0 && expected != 1))
+    return 0;
+  try {
+    return triangle3_relation_fixture(operation, coordinates, expected);
   } catch (...) {
     return 0;
   }

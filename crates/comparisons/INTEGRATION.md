@@ -70,6 +70,38 @@ After staging, `python3 scripts/verify-import.py --staged` additionally checks
 every imported index blob and mode, including the canonical LFS pointers, so
 line-ending or filter transformations cannot silently alter the stored archive.
 
+## Spatial triangle workloads
+
+The August 2026 latency and memory campaigns used the numbered IDs
+`geometry3.triangle_relation_0` through `_6`. They shared triangle
+A = (0,0,0), B = (13,0,0), C = (0,17,0) and points D = (3,4,−2),
+E = (3,4,19), F = (19,19,3). Hyper classified D as off-plane for all
+four point queries. The pinned oracle returned true for both containment
+and strict interior when called with D outside the required plane.
+For the line query, the archived Hyper runner tested the finite segment.
+Both happened to hit. Treat rows 1, 3 and 5 as historical mismatches.
+The published aggregate numbers still include those rows.
+
+The current IDs below use the prefix `geometry3.triangle_`. Only D varies.
+Each path now checks the indicated answer during measurement. This changes
+the measured work even when the coordinates are unchanged.
+
+| Old index | Current suffix | D | Expected | Geometric reason |
+| --- | --- | --- | --- | --- |
+| 0 | `is_coplanar` | (3,4,−2) | false | The plane has z = 0 |
+| 1 | `contains` | (3,0,0) | true | Closed edge AB |
+| 2 | `on_edge` | (0,4,0) | true | Finite edge AC |
+| 3 | `inside` | (3,4,0) | true | Both coordinates positive and 17x + 13y = 103 < 221 |
+| 4 | `intersects_segment` | (3,4,−2) | true | DE crosses at (3,4,0) |
+| 5 | `intersects_line` | (3,4,2) | true | The hit lies behind D in the direction away from E |
+| 6 | `intersects_triangle` | (3,4,−2) | true | Edge DE of DEF pierces ABC |
+
+The new fixtures exercise ordinary contacts. They do not resolve the external
+oracle's beyond-edge containment or disjoint-intersection errors. Keep the
+`divergent-family` qualification on the named cases. The separate mesh
+and scaling fixtures have their own inputs. Use a fresh Criterion directory
+to avoid combining retired and current IDs in a single campaign.
+
 ## Historical manifest discrepancy
 
 The older `audits/migration.json` covers 38,302 archived files. One of its

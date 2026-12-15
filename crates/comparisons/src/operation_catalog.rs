@@ -118,13 +118,13 @@ pub const COMPARABLE_OPERATION_IDS: &[&str] = &[
     "geometry3.line_point_distance",
     "geometry3.segment_point_distance",
     "geometry3.plane_point_distance",
-    "geometry3.triangle_relation_0",
-    "geometry3.triangle_relation_1",
-    "geometry3.triangle_relation_2",
-    "geometry3.triangle_relation_3",
-    "geometry3.triangle_relation_4",
-    "geometry3.triangle_relation_5",
-    "geometry3.triangle_relation_6",
+    "geometry3.triangle_is_coplanar",
+    "geometry3.triangle_contains",
+    "geometry3.triangle_on_edge",
+    "geometry3.triangle_inside",
+    "geometry3.triangle_intersects_segment",
+    "geometry3.triangle_intersects_line",
+    "geometry3.triangle_intersects_triangle",
     "polynomial.evaluate",
     "polynomial.binary_0",
     "polynomial.binary_1",
@@ -166,11 +166,13 @@ pub const COMPARABLE_OPERATION_IDS: &[&str] = &[
 ];
 
 #[cfg(test)]
+/// Check catalog cardinality independently of runtime dispatch.
 mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
 
+    /// Prevent duplicate registrations and accidental deletion of a workload.
     #[test]
     fn retained_catalog_has_160_unique_operations() {
         assert_eq!(COMPARABLE_OPERATION_IDS.len(), 160);

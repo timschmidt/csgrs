@@ -2,7 +2,7 @@
 //!
 //! The allocator-instrumented executable uses these fixtures together with
 //! [`crate::PreparedBenchmark`]. Keeping the IDs explicit makes memory coverage
-//! mechanically checkable against the 160-case retained latency campaign.
+//! mechanically checkable against the current 160-case latency catalog.
 
 use std::cmp::Ordering;
 use std::hint::black_box;
@@ -12,10 +12,9 @@ use hyperlattice::{Complex, HomogeneousPoint3, Matrix3, Matrix4, Vector2, Vector
 use hyperlimit::{
     Plane3, Point2, Point3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
     classify_plane_segment, classify_point_line, classify_point_plane, classify_point_segment,
-    classify_point_segment3, classify_point_triangle3, classify_segment_intersection,
-    classify_segment_triangle3_intersection, classify_segment3_intersection,
-    classify_triangle_triangle3, construct_line_intersection_point, incircle2, orient2,
-    orient2d_value, orient3, point_plane_value,
+    classify_point_segment3, classify_segment_intersection, classify_segment3_intersection,
+    construct_line_intersection_point, incircle2, orient2, orient2d_value, orient3,
+    point_plane_value,
 };
 use hypermesh::{ConvexPolygon, MeshContext, Plane, convex_triangle, intersect_polygons};
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment};
@@ -27,25 +26,35 @@ use hypersolve::{
 };
 use hypertri::{PointD, TriangulationContext};
 
-use crate::{ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary};
+use crate::{
+    COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
+};
 
+/// Allow the −512 terminal where supported. Individual outcomes can carry weaker
+/// certainty than an exact result, so running a fixture alone proves no accuracy claim.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Use the same predicate policy when assembling the six-point Delaunay complex.
 const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
+/// Carry the selected predicate policy through mesh construction and queries.
 const MESH_CONTEXT: MeshContext = MeshContext::new(POLICY);
 
-#[cfg(test)]
-use crate::COMPARABLE_OPERATION_IDS;
-
+/// Own the retained inputs behind a common call interface for allocator measurements.
 type Runner = Box<dyn FnMut()>;
 
 /// One retained Hyper input fixture and its public operation.
 pub struct HyperMemoryOperation {
+    /// Captured inputs live until the fixture is dropped. Each call consumes its own output.
     runner: Runner,
 }
 
 impl HyperMemoryOperation {
-    /// Builds the retained fixture for a Criterion operation ID.
+    /// Validate a complete catalog ID before selecting a fixture. Return an
+    /// error for an unknown ID or a missing implementation. Invalid hard-coded
+    /// inputs can panic while the fixture is being built.
     pub fn new(id: &str) -> Result<Self, String> {
+        if !COMPARABLE_OPERATION_IDS.contains(&id) {
+            return Err(format!("unknown comparable operation {id}"));
+        }
         let runner = rational_runner(id)
             .or_else(|| real_runner(id))
             .or_else(|| complex_runner(id))
@@ -59,11 +68,14 @@ impl HyperMemoryOperation {
             .or_else(|| curve_runner(id))
             .or_else(|| mesh_runner(id))
             .or_else(|| path_runner(id))
-            .ok_or_else(|| format!("unknown comparable operation {id}"))?;
+            .ok_or_else(|| format!("missing Hyper fixture for {id}"))?;
         Ok(Self { runner })
     }
 
-    /// Runs the retained operation without reconstructing its inputs.
+    /// Invoke the closure repeatedly, dropping each output in the worker.
+    /// Zero iterations do nothing. Some operations unwrap errors and others
+    /// discard the outcome after observation. A finished loop therefore does
+    /// not establish that every geometric computation succeeded.
     pub fn run_iterations(&mut self, iterations: u64) {
         for _ in 0..iterations {
             (self.runner)();
@@ -71,36 +83,46 @@ impl HyperMemoryOperation {
     }
 }
 
+/// Parse a fixed fraction exactly and panic if the fixture text is invalid.
 fn rational(text: &str) -> Rational {
     text.parse().expect("fixed rational fixture")
 }
 
+/// Embed a parsed rational literal in a real expression without binary64 conversion.
 fn real(text: &str) -> Real {
     Real::new(rational(text))
 }
 
+/// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a Cartesian planar predicate input from integer coordinates.
 fn p2(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct a Cartesian spatial predicate input from integer coordinates.
 fn p3(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Construct an integer point in the curve API for segment and arc fixtures.
 fn curve_point(x: i64, y: i64) -> CurvePoint2 {
     CurvePoint2::new(r(x), r(y))
 }
 
+/// Parse an unsigned byte after a family prefix and enforce the inclusive upper
+/// bound. The caller validates the exact spelling against the catalog.
 fn indexed_suffix(id: &str, prefix: &str, maximum: u8) -> Option<u8> {
     let suffix = id.strip_prefix(prefix)?;
     let value = suffix.parse::<u8>().ok()?;
     (value <= maximum).then_some(value)
 }
 
+/// Retain nonzero fractions for arithmetic, ordering and cloning numerator and
+/// denominator. The positive absolute-value fixture takes the clone branch.
 fn rational_runner(id: &str) -> Option<Runner> {
     let binary = match id {
         "rational.add" => Some(RationalBinary::Add),
@@ -160,6 +182,9 @@ fn rational_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Retain the rational arguments of symbolic operations. Unary probes use 1/3,
+/// the sign probe refines its sine to −128, and rounding certifies floor or
+/// ceiling of 7/3. Unexpected arithmetic errors in unwrapped calls panic.
 fn real_runner(id: &str) -> Option<Runner> {
     let unary = match id {
         "real.negate" => Some(ExprUnary::Negate),
@@ -255,6 +280,8 @@ fn real_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Retain complex rational components for binary arithmetic or squared norm.
+/// The fixed divisor is nonzero and division failure aborts the run.
 fn complex_runner(id: &str) -> Option<Runner> {
     let binary = match id {
         "complex.add" => Some(ComplexBinary::Add),
@@ -282,6 +309,8 @@ fn complex_runner(id: &str) -> Option<Runner> {
     None
 }
 
+/// Select a fixed integer vector pair by dimension. The validated operation
+/// selects arithmetic, dot product, norm, planar wedge or spatial cross product.
 fn vector_runner(id: &str) -> Option<Runner> {
     let operation = id.split_once('.')?.1.to_owned();
     match id.split_once('.')?.0 {
@@ -324,6 +353,7 @@ fn vector_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Group nine exact integer entries into three consecutive rows.
 fn matrix3(values: [i64; 9]) -> Matrix3 {
     Matrix3::new([
         [r(values[0]), r(values[1]), r(values[2])],
@@ -332,6 +362,7 @@ fn matrix3(values: [i64; 9]) -> Matrix3 {
     ])
 }
 
+/// Group sixteen exact integer entries into four consecutive rows.
 fn matrix4(values: [i64; 16]) -> Matrix4 {
     Matrix4::new([
         [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
@@ -341,6 +372,8 @@ fn matrix4(values: [i64; 16]) -> Matrix4 {
     ])
 }
 
+/// Retain square matrices of order three or four for arithmetic, transpose,
+/// determinant or inversion. The inverse probe clones the input on each call.
 fn matrix_runner(id: &str) -> Option<Runner> {
     let (prefix, operation) = id.split_once('.')?;
     let operation = operation.to_owned();
@@ -375,6 +408,9 @@ fn matrix_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Retain integer points and circle parameters for planar predicates and metrics.
+/// Some relation IDs observe a wedge or orientation instead of a final Boolean.
+/// Segment distance uses projection bounds to select the closest feature.
 fn geometry2_runner(id: &str) -> Option<Runner> {
     match id {
         "geometry2.orientation" => {
@@ -554,6 +590,9 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Retain spatial inputs for orientation, the signed determinant, incidence and
+/// distances. Numbered line and plane cases include proxy segment and plane-value
+/// work. Named triangle cases check a certified Boolean on each invocation.
 fn geometry3_runner(id: &str) -> Option<Runner> {
     match id {
         "geometry3.orientation" => {
@@ -630,35 +669,10 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
         }));
     }
 
-    if let Some(operation) = indexed_suffix(id, "geometry3.triangle_relation_", 6) {
-        let a = p3(0, 0, 0);
-        let b = p3(13, 0, 0);
-        let c = p3(0, 17, 0);
-        let query = p3(3, 4, -2);
-        let segment_end = p3(3, 4, 19);
-        let other = p3(19, 19, 3);
-        return Some(Box::new(move || match operation {
-            0..=3 => drop(black_box(classify_point_triangle3(
-                &a, &b, &c, &query, POLICY,
-            ))),
-            4 | 5 => drop(black_box(classify_segment_triangle3_intersection(
-                &query,
-                &segment_end,
-                &a,
-                &b,
-                &c,
-                POLICY,
-            ))),
-            6 => drop(black_box(classify_triangle_triangle3(
-                &a,
-                &b,
-                &c,
-                &query,
-                &segment_end,
-                &other,
-                POLICY,
-            ))),
-            _ => unreachable!(),
+    if let Some(query) = crate::TriangleBenchmark::from_id(id) {
+        let run = query.hyper_runner(POLICY);
+        return Some(Box::new(move || {
+            black_box(run());
         }));
     }
 
@@ -715,6 +729,8 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Build a Horner expression from coefficients in ascending power order.
+/// An empty coefficient list gives the zero expression.
 fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
     coefficients
         .iter()
@@ -724,6 +740,9 @@ fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
         })
 }
 
+/// Retain a monic cubic and quadratic factor for evaluation and algebra. Some
+/// probes observe a subresultant chain or derivative resultant directly. Both
+/// count variants isolate all roots of the same cubic, which lie in (0,4).
 fn polynomial_runner(id: &str) -> Option<Runner> {
     let left = [-6, 11, -6, 1].map(r);
     let right = [2, -3, 1].map(r);
@@ -802,6 +821,8 @@ fn polynomial_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Evaluate rows at 7 then the resulting polynomial at 3, or compute a system
+/// resultant retaining the first parameter. The resultant outcome is dropped.
 fn bivariate_runner(id: &str) -> Option<Runner> {
     let left = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1), r(0)]]);
     if id == "bivariate.evaluate" {
@@ -828,6 +849,8 @@ fn bivariate_runner(id: &str) -> Option<Runner> {
     None
 }
 
+/// Retain six planar points and construct a fresh Delaunay complex per call.
+/// A failed construction panics.
 fn triangulation_runner(id: &str) -> Option<Runner> {
     if id != "triangulation.delaunay_complex" {
         return None;
@@ -843,6 +866,8 @@ fn triangulation_runner(id: &str) -> Option<Runner> {
     }))
 }
 
+/// Construct a radius-five semicircle from opposite horizontal endpoints.
+/// The small integer centers keep both endpoint additions in range.
 fn curve_arc(center_x: i64) -> CircularArc2 {
     CircularArc2::try_from_center(
         curve_point(center_x + 5, 0),
@@ -853,6 +878,9 @@ fn curve_arc(center_x: i64) -> CircularArc2 {
     .expect("fixed circular-arc fixture")
 }
 
+/// Retain lines and arcs for curve queries, including generic segment dispatch.
+/// Both intersection IDs construct the same line witness. Errors in checked
+/// fixture construction or predicates abort the worker.
 fn curve_runner(id: &str) -> Option<Runner> {
     match id {
         "curve.line_length" => {
@@ -939,6 +967,7 @@ fn curve_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Embed a finite Cartesian point with unit weight for mesh containment.
 fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
     HomogeneousPoint3::new(
         point.x.clone(),
@@ -948,6 +977,8 @@ fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
     )
 }
 
+/// Build a nondegenerate indexed triangle under the mesh policy. Unwrap the
+/// fixed construction and retain only the polygon, discarding its receipt.
 fn mesh_triangle(points: [[i64; 3]; 3], index: isize) -> ConvexPolygon {
     convex_triangle(
         &MESH_CONTEXT,
@@ -961,6 +992,9 @@ fn mesh_triangle(points: [[i64; 3]; 3], index: isize) -> ConvexPolygon {
     .into_value()
 }
 
+/// Retain plane and polygon fixtures for classification, containment or
+/// intersection. The endpoint boundary test unwraps closed and strict
+/// containment and observes their Boolean difference.
 fn mesh_runner(id: &str) -> Option<Runner> {
     match id {
         "mesh.plane_point_classification" => {
@@ -1021,10 +1055,13 @@ fn mesh_runner(id: &str) -> Option<Runner> {
     }
 }
 
+/// Build a fixed nondegenerate path segment, panicking on invalid input.
 fn path_line(x0: i64, y0: i64, x1: i64, y1: i64) -> LinePathSegment {
     LinePathSegment::new(p2(x0, y0), p2(x1, y1), POLICY).unwrap()
 }
 
+/// Use equal positive-x endpoints to select a full counterclockwise circle.
+/// The fixed radii are positive and the endpoint sum fits in a signed integer.
 fn path_circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     ExplicitCircularArc::new(
         p2(center_x, 0),
@@ -1037,6 +1074,8 @@ fn path_circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
     .unwrap()
 }
 
+/// Retain path segments for length, axis, endpoint and parameter comparisons,
+/// or full circles for point membership, diameter intersection and separation.
 fn path_runner(id: &str) -> Option<Runner> {
     match id {
         "path.line_length" => {
@@ -1092,11 +1131,28 @@ fn path_runner(id: &str) -> Option<Runner> {
 }
 
 #[cfg(test)]
+/// Check successful catalog dispatch and rejection of invalid operation spellings.
 mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
 
+    /// Reject unknown operations before a worker can enter a partial dispatch
+    /// table or a noncanonical integer suffix can alias an existing fixture.
+    #[test]
+    fn malformed_operations_fail_at_construction() {
+        for id in [
+            "vector2.cross",
+            "vector3.",
+            "matrix4.trace",
+            "geometry2.line_relation_00",
+            "polynomial.binary_+1",
+        ] {
+            assert!(HyperMemoryOperation::new(id).is_err(), "{id}");
+        }
+    }
+
+    /// Execute each distinct catalog entry once with its retained inputs.
     #[test]
     fn catalog_has_160_unique_executable_hyper_operations() {
         assert_eq!(COMPARABLE_OPERATION_IDS.len(), 160);

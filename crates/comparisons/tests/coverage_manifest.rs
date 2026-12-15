@@ -167,7 +167,6 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
             "geometry3.line_relation_{operation}" => Some(("geometry3.line_relation_", 4)),
             "geometry3.segment_relation_{operation}" => Some(("geometry3.segment_relation_", 3)),
             "geometry3.plane_relation_{operation}" => Some(("geometry3.plane_relation_", 7)),
-            "geometry3.triangle_relation_{operation}" => Some(("geometry3.triangle_relation_", 6)),
             "polynomial.binary_{operation}" => Some(("polynomial.binary_", 4)),
             _ => None,
         };
@@ -323,7 +322,30 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
                 "comparison {identifier} names missing source {path}"
             );
         }
-        if status == "divergent" {
+        if identifier == "path-contained-segment" {
+            // Both outcomes are correct under distinct contracts. Require the
+            // active witness for all three hit counts at the same metric sign.
+            let witness = "disk_penetration_preserves_distinct_segment_boundary_contacts";
+            assert_eq!(status, "divergent");
+            assert!(row[8].contains(witness));
+            assert!(
+                listed_paths(&row[6]).any(|path| {
+                    let source = fs::read_to_string(root.join(path)).expect("read path regression");
+                    let Some((before, _)) = source.split_once(&format!("fn {witness}()")) else {
+                        return false;
+                    };
+                    let attributes = before
+                        .lines()
+                        .rev()
+                        .map(str::trim)
+                        .take_while(|line| line.starts_with("#[") || line.starts_with("///"))
+                        .collect::<Vec<_>>();
+                    attributes.contains(&"#[test]")
+                        && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+                }),
+                "missing active path regression {witness}"
+            );
+        } else if status == "divergent" {
             assert!(
                 row[8].to_ascii_lowercase().contains("ignored"),
                 "divergence {identifier} must point to an ignored regression"

@@ -1,6 +1,7 @@
 //! Compare spatial predicates on small integer fixtures with the external exactCorelib oracle.
-//! The Hyper calls use strict decisions. Distance and determinant comparisons use finite
-//! binary64 views, while the incidence and orientation checks compare discrete relations.
+//! The Hyper calls use strict decisions and also exercise the benchmark policy on
+//! fixed triangle inputs. Distance and determinant comparisons use finite binary64
+//! views, while the incidence and orientation checks compare discrete relations.
 //! The ignored cases retain independent expectations for known external-oracle failures.
 
 use std::cmp::Ordering;
@@ -443,6 +444,60 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
         compare_point_plane_distance_squared(&plane_query, &plane, &49.into(), POLICY).value(),
         Some(Ordering::Equal),
     );
+}
+
+/// The line through D and E meets z = 0 at (3,4,0), where 17x + 13y = 103 < 221.
+/// Both endpoints lie above the plane. Even the forward ray from D misses.
+#[test]
+fn triangle_line_hit_behind_the_segment_is_a_distinct_workload() {
+    let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 2, 3, 4, 19, 19, 19, 3];
+    assert_eq!(triangle3_relation(4, &coordinates), 0);
+    assert_eq!(triangle3_relation(5, &coordinates), 1);
+}
+
+/// Pin the C operation numbers, point domains and expected Booleans independently
+/// of the shared dispatcher. The retired IDs must never pick up the new inputs.
+#[test]
+fn triangle_catalog_preserves_domains_across_measurement_paths() {
+    use exactcore_hyper_comparison::{PreparedBenchmark, TriangleBenchmark};
+    for (operation, (name, [x, y, z], expected)) in [
+        ("is_coplanar", [3, 4, -2], false),
+        ("contains", [3, 0, 0], true),
+        ("on_edge", [0, 4, 0], true),
+        ("inside", [3, 4, 0], true),
+        ("intersects_segment", [3, 4, -2], true),
+        ("intersects_line", [3, 4, 2], true),
+        ("intersects_triangle", [3, 4, -2], true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("geometry3.triangle_{name}");
+        let query = TriangleBenchmark::from_id(&id).unwrap();
+        let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, x, y, z, 3, 4, 19, 19, 19, 3];
+        assert_eq!(query as usize, operation);
+        assert_eq!(query.coordinates(), coordinates);
+        assert_eq!(query.expected(), expected);
+        assert_eq!(
+            triangle3_relation(operation as i32, &coordinates),
+            i32::from(expected)
+        );
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            assert_eq!(query.hyper_runner(policy)(), expected);
+        }
+        PreparedBenchmark::new(&id)
+            .unwrap()
+            .run_iterations(2)
+            .unwrap();
+        let archived = format!("geometry3.triangle_relation_{operation}");
+        assert!(PreparedBenchmark::new(&archived).is_err());
+        #[cfg(feature = "memory-profile")]
+        {
+            use exactcore_hyper_comparison::HyperMemoryOperation;
+            HyperMemoryOperation::new(&id).unwrap().run_iterations(2);
+            assert!(HyperMemoryOperation::new(&archived).is_err());
+        }
+    }
 }
 
 #[test]

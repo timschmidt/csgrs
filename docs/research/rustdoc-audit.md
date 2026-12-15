@@ -59725,13 +59725,102 @@ standalone formatting, diff checks and all 19 audit-script tests passed.
 The scope scan references 2,890 of 3,217 Rust files. That count includes
 partial reviews and open items. It cannot establish repository-wide coverage.
 
+## Spatial triangle comparisons and native adapter boundaries (2026-12-14)
+
+Reviewed the standalone comparison harness at `21e002fc8` for P6, P8, P9
+and P35–P37. The owning layer is benchmark registration, input validation and
+reporting. No geometry kernel or external oracle code changed. Read the
+following Rust sources through their fixture construction, dispatch and
+result handling.
+
+- `crates/comparisons/build.rs` and `crates/comparisons/src/lib.rs`
+- `crates/comparisons/src/operation_catalog.rs` and
+  `crates/comparisons/src/triangle_benchmark.rs`
+- `crates/comparisons/benches/comparable.rs` and
+  `crates/comparisons/src/memory_operations.rs`
+
+Partial follow-through covered the quick catalog and worker calls in
+`crates/comparisons/src/bin/memory_sweep.rs`, the changed cases in
+`crates/comparisons/tests/geometry_3d.rs` and
+`crates/comparisons/tests/coverage_manifest.rs`, the existing active witness
+in `crates/comparisons/tests/paths.rs`, the C++ bridge and the two report
+generators. Private Rustdoc now explains the native selectors, text buffers,
+status conventions, conversions and retained object lifetime. The native
+build previously watched the source files and only one local header.
+Its emitted rebuild directives now include the entire local C++ directory.
+
+### Reproduced comparisons
+
+The archived point D = (3,4,−2) is outside the plane z = 0. A direct replay
+of operations 0 through 6 returned 0, 1, 0, 1, 1, 1, 1. The pinned oracle
+accepted the off-plane containment and interior queries. For operation 5
+the old Rust runner tested a segment in both measurement paths. Moving D
+to (3,4,2) left both endpoints above the plane. The native segment missed
+and the line hit, while the new retained ID initially failed construction.
+The shared fixtures and their exact expectations are listed in the
+[comparison guide](../../crates/comparisons/INTEGRATION.md#spatial-triangle-workloads).
+
+Kept seven named workloads with checked results for both native paths and
+certified Rust predicates. Tests pin the coordinates, operation codes and
+answers under both policies. They cover reversal, a disjoint line, a wrong
+native expectation, approximate and unresolved predicates, and rejection
+of retired IDs. Report tests caught the initial matched label on the new
+IDs. Both analyzers flag historical rows 1, 3 and 5 separately. The
+published numbers remain unchanged and do not measure the new workloads.
+
+The memory fixture constructor accepted `vector2.cross` before failing in
+dispatch. It now rejects noncatalog names before constructing inputs.
+The path manifest still required an ignored test after the contained
+segment became a passing three-case regression. It now requires the named
+active test and preserves the divergent status and other ignored witnesses.
+
+The C++ vector and matrix constructors take a first-element address and use
+signed dimensions. Missing boundary cases now exercise empty sums, products
+and shapes in Rust, signed dimension limits and invalid grids. Square sizes
+use integer square root. Bivariate arrays require positive axes and checked
+products before native access. These test adapters retain their assertion
+contract for malformed shapes. A binary64 sign observation can lose a small
+nonzero value and the legacy betweenness wrapper maps a caught exception to
+false. Neither is sufficient evidence for a certified decision.
+
+### Checks and limits
+
+Used Rust 1.100.0, g++ 14.2.0 and exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` with all 85 input hashes
+verified. Serialized all-feature tests passed 90 cases with 18 existing
+ignored. Without memory instrumentation the mesh-feature library, manifest
+and spatial suites passed 23 with four ignored. Both Node report tests
+passed. The isolated sweep ran 14 workers across seven pairs with two
+iterations each. The comparable and mesh targets passed 432 Criterion
+test-mode executions in the dev profile, including 21 spatial triangle
+executions. No latency, allocation improvement or general equivalence is
+claimed.
+
+The original Criterion expansion left two of 20 declarations undocumented.
+The explicit entry points preserve the expanded call sequence and the 432
+execution records matched before and after that edit. Cargo's benchmark
+Rustdoc invocation omitted Criterion and the harness library. Direct
+Rustdoc with Cargo's compiled dependencies produced private HTML and JSON.
+The build script and benchmark now have prose on all four and 20 emitted
+declarations respectively. The all-feature library inventory found prose on
+232 declarations, three named re-exports and two handwritten trait members.
+Eighteen derived members lack individual prose. These counts exclude test
+configurations. Inspected rendered entries for the build, benchmark, triangle
+fixtures, sign observation and retained operation.
+
+Private library and worker HTML, all-target all-feature Clippy with warnings
+denied, both formatting checks, diff checks and 19 audit-script tests passed.
+The scope scan references 2,895 of 3,218 Rust files including partial reviews.
+The repository-wide audit remains open.
+
 ## Next work
 
-Compare the seven spatial triangle benchmark operations in
-`crates/comparisons/benches/comparable.rs` and
-`crates/comparisons/src/memory_operations.rs` against their C++ predicates.
-In particular the line-intersection case invokes a segment classifier on the
-Hyper side. Reconcile the measured work and the archived labels.
+Reconcile the numbered 2D and 3D line, segment and plane workloads with the
+native predicates. Some currently measure only a segment classifier, wedge,
+orientation or plane evaluation. Check the point order in the betweenness
+benchmark and the distinction between native failure and a negative answer.
+Trace how the polynomial discriminant benchmark handles the cubic sign and
+how count and isolation labels describe the work each adapter performs.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

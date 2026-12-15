@@ -2,6 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { triangleStatus } from "./triangle-status.mjs";
 
 const input = path.resolve(process.argv[2] ?? "target/memory-sweep/results.tsv");
 const format = process.argv[3] ?? "summary";
@@ -144,6 +145,7 @@ const comparableOperations = [...pairs.values()]
   .sort((left, right) => left.exact.workload.localeCompare(right.exact.workload))
   .map(({ exact, hyper }) => ({
     operation: exact.workload,
+    semanticStatus: triangleStatus(exact.workload),
     repetitions: exact.repetitions,
     fixture: {
       exactBytes: exact.fixture_live_bytes,
@@ -243,6 +245,11 @@ function summaryObject() {
   };
 }
 
+function qualifiedName(operation) {
+  const status = triangleStatus(operation);
+  return status ? `${operation} (${status})` : operation;
+}
+
 function markdown() {
   let output = "## Generated memory-sweep analysis\n\n";
   output += `Input: \`${input}\`  \n`;
@@ -276,7 +283,7 @@ function markdown() {
       "| Operation | Retained exact / Hyper | Traffic per iteration exact / Hyper | Post-op growth exact / Hyper | Ephemeral peak exact / Hyper | Residual exact / Hyper |\n";
     output += "|---|---:|---:|---:|---:|---:|\n";
     for (const item of comparableOperations) {
-      output += `| ${item.operation} | ${bytes(item.fixture.exactBytes)} / ${bytes(item.fixture.hyperBytes)} | ${bytes(item.operationTraffic.exactBytesPerIteration)} / ${bytes(item.operationTraffic.hyperBytesPerIteration)} | ${bytes(item.operationGrowth.exactBytes)} / ${bytes(item.operationGrowth.hyperBytes)} | ${bytes(item.ephemeralPeak.exactBytes)} / ${bytes(item.ephemeralPeak.hyperBytes)} | ${bytes(item.residual.exactBytes)} / ${bytes(item.residual.hyperBytes)} |\n`;
+      output += `| ${qualifiedName(item.operation)} | ${bytes(item.fixture.exactBytes)} / ${bytes(item.fixture.hyperBytes)} | ${bytes(item.operationTraffic.exactBytesPerIteration)} / ${bytes(item.operationTraffic.hyperBytesPerIteration)} | ${bytes(item.operationGrowth.exactBytes)} / ${bytes(item.operationGrowth.hyperBytes)} | ${bytes(item.ephemeralPeak.exactBytes)} / ${bytes(item.ephemeralPeak.hyperBytes)} | ${bytes(item.residual.exactBytes)} / ${bytes(item.residual.hyperBytes)} |\n`;
     }
   }
   output += "\n### Complete paired table\n\n";
@@ -291,7 +298,7 @@ function markdown() {
     return left.exact.cases - right.exact.cases;
   });
   for (const { exact, hyper } of orderedPairs) {
-    output += `| ${exact.workload} | ${exact.mode} | ${exact.cases} | ${bytes(exact.fixture_live_bytes)} / ${bytes(hyper.fixture_live_bytes)} | ${bytes(operationTraffic(exact))} / ${bytes(operationTraffic(hyper))} | ${bytes(exact.operation_live_delta_bytes)} / ${bytes(hyper.operation_live_delta_bytes)} | ${bytes(exact.operation_ephemeral_peak_bytes)} / ${bytes(hyper.operation_ephemeral_peak_bytes)} | ${bytes(exact.residual_live_bytes)} / ${bytes(hyper.residual_live_bytes)} | ${bytes(rssDelta(exact))} / ${bytes(rssDelta(hyper))} | ${bytes(hwmDelta(exact))} / ${bytes(hwmDelta(hyper))} |\n`;
+    output += `| ${qualifiedName(exact.workload)} | ${exact.mode} | ${exact.cases} | ${bytes(exact.fixture_live_bytes)} / ${bytes(hyper.fixture_live_bytes)} | ${bytes(operationTraffic(exact))} / ${bytes(operationTraffic(hyper))} | ${bytes(exact.operation_live_delta_bytes)} / ${bytes(hyper.operation_live_delta_bytes)} | ${bytes(exact.operation_ephemeral_peak_bytes)} / ${bytes(hyper.operation_ephemeral_peak_bytes)} | ${bytes(exact.residual_live_bytes)} / ${bytes(hyper.residual_live_bytes)} | ${bytes(rssDelta(exact))} / ${bytes(rssDelta(hyper))} | ${bytes(hwmDelta(exact))} / ${bytes(hwmDelta(hyper))} |\n`;
   }
   output += "\nRSS Δ is current rollup RSS after execution minus the pre-fixture baseline; HWM Δ is the process high-water delta.\n";
   return output;
@@ -306,6 +313,9 @@ if (format === "json") {
     process.stdout.write(
       `Comparable operation coverage: ${comparableOperations.length} retained pairs.\n`,
     );
+  }
+  for (const item of comparableOperations) {
+    if (item.semanticStatus) process.stdout.write(`  ${qualifiedName(item.operation)}\n`);
   }
   if (workloads.length > 0) {
     process.stdout.write("Largest streaming fixture results:\n");

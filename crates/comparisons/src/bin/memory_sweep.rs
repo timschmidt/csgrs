@@ -1083,6 +1083,7 @@ struct SweepOptions {
     include_operations: bool,
 }
 
+/// Thirteen retained cases selected by quick mode, one per operation family.
 const QUICK_OPERATION_IDS: &[&str] = &[
     "rational.multiply",
     "real.sqrt",
@@ -1090,7 +1091,7 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "vector3.cross",
     "matrix4.inverse",
     "geometry2.line_intersection",
-    "geometry3.triangle_relation_6",
+    "geometry3.triangle_intersects_triangle",
     "polynomial.resultant",
     "bivariate.resultant",
     "triangulation.delaunay_complex",

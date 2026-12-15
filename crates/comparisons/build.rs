@@ -1,9 +1,14 @@
+//! Build the external comparison oracle and local adapters for this standalone workspace.
+//! The external checkout and system libraries are supplied by the caller. This script
+//! checks the include directories but does not authenticate the checkout.
+
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Inherit the tool's diagnostics and stop the build on launch failure or nonzero exit.
 fn run(mut command: Command, description: &str) {
     let status = command
         .status()
@@ -11,6 +16,9 @@ fn run(mut command: Command, description: &str) {
     assert!(status.success(), "failed to {description}: {status}");
 }
 
+/// Compile one position-independent C++11 object with CORE level 3, CORE_DEBUG
+/// and NDEBUG. Native optimization stays at O3 even for Rust debug builds.
+/// Redirect compiler cache writes to the Cargo output tree.
 fn compile(
     compiler: &OsString,
     cache_dir: &Path,
@@ -41,6 +49,10 @@ fn compile(
     run(command, &format!("compile {}", source.display()));
 }
 
+/// Locate the trunk via EXACTCORE_ROOT or the sibling checkout, then compile
+/// and archive the oracle with CXX and AR (default g++ and ar). Only memory
+/// profiling includes the allocation hooks. Emit native search, link and
+/// rebuild directives. Missing paths, failed writes and tool errors abort.
 fn main() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     println!("cargo:rerun-if-env-changed=EXACTCORE_ROOT");
@@ -63,10 +75,7 @@ fn main() {
     let cache_dir = out.join("ccache");
     fs::create_dir_all(&object_dir).expect("create exactCorelib object directory");
     fs::create_dir_all(&cache_dir).expect("create compiler cache directory");
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest.join("cpp/empty_circle_complex.h").display()
-    );
+    println!("cargo:rerun-if-changed={}", manifest.join("cpp").display());
 
     let compiler = env::var_os("CXX").unwrap_or_else(|| OsString::from("g++"));
     let mut sources = vec![

@@ -350,7 +350,7 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 | `line-point-distance-3d` | matched | `Line3d::distance` | cross-product line metric | Supporting-line distances agree |
 | `segment-point-distance-3d` | matched | `Segment3d::distance` | projection-clamped segment metric | Endpoint, interior and off-support cases agree |
 | `plane-point-distance-3d` | matched | absolute plane expression over normal norm | `Plane3` expression metric | Values and zero-set classification agree |
-| `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | Safe ordinary contacts agree; exactCore accepts off-plane and beyond-edge points and converts disjoint dimension `-1` to boolean `true` in several paths |
+| `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | [Named cases](INTEGRATION.md#spatial-triangle-workloads) check planar membership and transverse hits. The oracle accepts off-plane and beyond-edge points and converts disjoint dimension `-1` to boolean `true` in several paths |
 
 ### Univariate and bivariate polynomials (13 families)
 

@@ -100,10 +100,10 @@ node scripts/analyze-criterion.mjs target/criterion markdown retained
 node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
-The analyzer uses the current polynomial qualifications. The archived
+The analyzer uses the current polynomial and spatial triangle qualifications. The archived
 campaign reports preserve their contemporary eligibility classifications.
 Run `node --test scripts/test-analyze-criterion.mjs` to check the current
-labels on both tiers.
+labels on both tiers and in memory reports.
 
 Criterion reuses the same Hyper IDs across tiers, so a newly collected retained
 campaign does not reconstruct the historical adapter report from mutable
@@ -131,6 +131,18 @@ contract; run a named test with `--ignored --exact` when investigating one.
 The coplanar `Triangle3d` clipping defect is documented but deliberately not
 executed because the exactCore implementation can dereference objects owned by
 a destroyed temporary and terminate the process.
+
+## Spatial triangle workloads
+
+The seven named `geometry3.triangle_*` cases share exact integer inputs and
+expected Booleans across the one-shot adapter, retained oracle and Rust
+runners. Each iteration checks its answer. Rust requires an exact or filtered
+decision. A mismatch or unresolved result fails the run. For the transverse
+line, Rust checks opposite rays from one endpoint and stops on the first hit.
+
+The family remains qualified as divergent. See the
+[fixture mapping and limitations](INTEGRATION.md#spatial-triangle-workloads)
+before comparing measurements from different revisions.
 
 ## What exactCorelib supports
 

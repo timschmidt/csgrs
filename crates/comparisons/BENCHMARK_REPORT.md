@@ -1,5 +1,10 @@
 # exactCorelib / Hyper benchmark comparison
 
+The numbered spatial triangle rows include
+[three mismatched workloads](INTEGRATION.md#spatial-triangle-workloads).
+Rows 1 and 3 used an off-plane query. Row 5 compared a line with a segment.
+The measurements and totals below retain the original inputs.
+
 The polynomial root-count classification below comes from the historical
 campaign. On 3 December 2026 the pinned oracle counted all three roots and
 returned an isolator for each in the maintained cubic regression. The

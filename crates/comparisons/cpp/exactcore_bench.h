@@ -16,6 +16,13 @@ typedef struct ec_benchmark_fixture ec_benchmark_fixture;
  */
 ec_benchmark_fixture *ec_benchmark_fixture_new(const char *operation_id);
 
+/* Copy 18 integers (A through F) for the named spatial triangle cases.
+ * The operation numbers match ec_triangle3_relation. Each iteration must
+ * produce the expected Boolean, or the run returns a failure status. */
+ec_benchmark_fixture *ec_benchmark_triangle_new(int operation,
+                                                const int64_t *coordinates,
+                                                int expected);
+
 /* Run the retained native operation `iterations` times. */
 int ec_benchmark_fixture_run(ec_benchmark_fixture *fixture,
                              uint64_t iterations);

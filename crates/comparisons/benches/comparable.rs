@@ -1,12 +1,17 @@
+//! Criterion latency comparisons for the default operation families.
+//! The benchmark group runs the six registration functions below. Some
+//! pairs capture different amounts of work, including result conversion.
+//! Only the named triangle fixtures check Boolean agreement inside each run.
+
 use std::cmp::Ordering;
 use std::hint::black_box;
 use std::time::Instant;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use exactcore_hyper_comparison::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, LinearBinary,
-    PreparedBenchmark, RationalBinary, RationalUnary, area2, between2, bivariate_eval,
-    bivariate_resultant_eval, circle2_distance, circle2_relation, complex_binary,
+    PreparedBenchmark, RationalBinary, RationalUnary, TriangleBenchmark, area2, between2,
+    bivariate_eval, bivariate_resultant_eval, circle2_distance, circle2_relation, complex_binary,
     complex_norm_squared, delaunay_dt4, expr_binary, expr_constant, expr_floor_ceil,
     expr_sign_unary, expr_unary, incircle2, line2_intersection, line2_point_distance,
     line2_relation, line3_point_distance, line3_relation, matrix_adjugate, matrix_binary,
@@ -23,10 +28,9 @@ use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4}
 use hyperlimit::{
     Plane3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
     classify_plane_segment, classify_point_line, classify_point_plane, classify_point_segment,
-    classify_point_segment3, classify_point_triangle3, classify_segment_intersection,
-    classify_segment_triangle3_intersection, classify_segment3_intersection,
-    classify_triangle_triangle3, construct_line_intersection_point, incircle2 as hyper_incircle2,
-    orient2, orient2d_value, orient3, point_plane_value,
+    classify_point_segment3, classify_segment_intersection, classify_segment3_intersection,
+    construct_line_intersection_point, incircle2 as hyper_incircle2, orient2, orient2d_value,
+    orient3, point_plane_value,
 };
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -36,9 +40,15 @@ use hypersolve::{
 };
 use hypertri::{PointD, TriangulationContext};
 
+/// Allow the −512 terminal where supported. Individual outcomes can carry weaker
+/// certainty than an exact result, so running a fixture alone proves no accuracy claim.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Use the same predicate policy when assembling the six-point Delaunay complex.
 const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 
+/// Register an adapter call, a batched native loop timed after setup, and a
+/// Rust closure. Require a catalog ID and successful native construction and
+/// iteration. Black-boxing a return value does not check its success or certainty.
 fn pair<Exact, Hyper, ExactOutput, HyperOutput>(
     criterion: &mut Criterion,
     id: &str,
@@ -69,26 +79,32 @@ fn pair<Exact, Hyper, ExactOutput, HyperOutput>(
     criterion.bench_function(&hyper_id, |bencher| bencher.iter(|| black_box(hyper())));
 }
 
+/// Parse a fixed fraction exactly and panic if the fixture text is invalid.
 fn rational(text: &str) -> Rational {
     text.parse().unwrap()
 }
 
+/// Embed a parsed rational literal in a real expression without binary64 conversion.
 fn real(text: &str) -> Real {
     Real::new(rational(text))
 }
 
+/// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a Cartesian planar predicate input from integer coordinates.
 fn p2(x: i64, y: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(r(x), r(y))
 }
 
+/// Construct a Cartesian spatial predicate input from integer coordinates.
 fn p3(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Group nine exact integer entries into three consecutive rows.
 fn matrix3(values: [i64; 9]) -> Matrix3 {
     Matrix3::new([
         [r(values[0]), r(values[1]), r(values[2])],
@@ -97,6 +113,7 @@ fn matrix3(values: [i64; 9]) -> Matrix3 {
     ])
 }
 
+/// Group sixteen exact integer entries into four consecutive rows.
 fn matrix4(values: [i64; 16]) -> Matrix4 {
     Matrix4::new([
         [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
@@ -106,6 +123,9 @@ fn matrix4(values: [i64; 16]) -> Matrix4 {
     ])
 }
 
+/// Time exact fraction arithmetic, symbolic real operations on small fractions,
+/// constants, sign refinement of sin(1/3) to −128 and certified integer rounding.
+/// Some oracle calls include text or floating-point conversion.
 fn scalar_benchmarks(criterion: &mut Criterion) {
     let left_text = "123456789/1000003";
     let right_text = "-987654321/1000033";
@@ -259,6 +279,9 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
     );
 }
 
+/// Exercise rational complex arithmetic, integer vectors of dimensions two
+/// through four and square matrices of orders three and four. Inverse cases
+/// observe the native determinant and adjugate and the Rust inverse outcome.
 fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     let complex_left = Complex::new(real("7/13"), real("-11/17"));
     let complex_right = Complex::new(real("19/23"), real("29/31"));
@@ -465,6 +488,9 @@ fn linear_algebra_benchmarks(criterion: &mut Criterion) {
     );
 }
 
+/// Measure planar orientation, incidence, circle relations and distance expressions.
+/// Several numbered relations share a classifier or compute only a determinant
+/// and sign. Their timings alone cannot qualify the corresponding oracle predicate.
 fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     let triangle = [0, 0, 13, 2, 3, 17];
     let a = p2(0, 0);
@@ -616,6 +642,9 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     );
 }
 
+/// Measure a signed tetrahedral determinant, incidence, distances and checked
+/// triangle Booleans. Numbered line and plane probes also use segment tests
+/// and intermediate values, so their labels do not imply equal work.
 fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     let tetrahedron = [0, 0, 0, 13, 2, 1, 3, 17, -2, 4, 5, 19];
     let a = p3(0, 0, 0);
@@ -752,39 +781,32 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         },
     );
 
-    let triangle_coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, -2, 3, 4, 19, 19, 19, 3];
-    let ta = p3(0, 0, 0);
-    let tb = p3(13, 0, 0);
-    let tc = p3(0, 17, 0);
-    let tq = p3(3, 4, -2);
-    let te = p3(3, 4, 19);
-    let tf = p3(19, 19, 3);
-    for operation in 0..=6 {
-        let id = format!("geometry3.triangle_relation_{operation}");
+    for id in [
+        "geometry3.triangle_is_coplanar",
+        "geometry3.triangle_contains",
+        "geometry3.triangle_on_edge",
+        "geometry3.triangle_inside",
+        "geometry3.triangle_intersects_segment",
+        "geometry3.triangle_intersects_line",
+        "geometry3.triangle_intersects_triangle",
+    ] {
+        let query = TriangleBenchmark::from_id(id).expect("registered triangle workload");
+        let coordinates = query.coordinates();
         pair(
             criterion,
-            &id,
-            || triangle3_relation(operation, &triangle_coordinates),
-            || match operation {
-                0..=3 => {
-                    black_box(classify_point_triangle3(&ta, &tb, &tc, &tq, POLICY));
-                }
-                4 | 5 => {
-                    black_box(classify_segment_triangle3_intersection(
-                        &tq, &te, &ta, &tb, &tc, POLICY,
-                    ));
-                }
-                6 => {
-                    black_box(classify_triangle_triangle3(
-                        &ta, &tb, &tc, &tq, &te, &tf, POLICY,
-                    ));
-                }
-                _ => unreachable!(),
+            id,
+            || {
+                let status = triangle3_relation(query as i32, &coordinates);
+                assert_eq!(status, i32::from(query.expected()), "{id}");
+                status
             },
+            query.hyper_runner(POLICY),
         );
     }
 }
 
+/// Build a Horner expression from coefficients in ascending power order.
+/// An empty coefficient list gives the zero expression.
 fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
     coefficients
         .iter()
@@ -794,6 +816,10 @@ fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
         })
 }
 
+/// Exercise a cubic with roots 1, 2, 3 and its quadratic factor, plus a linear
+/// bivariate system. Rust uses full isolation for both counts, evaluates a fixed
+/// second derivative and returns the resultant with the first derivative for
+/// the discriminant probe. The latter omits the cubic sign correction.
 fn polynomial_benchmarks(criterion: &mut Criterion) {
     let left = [-6, 11, -6, 1];
     let right = [2, -3, 1];
@@ -919,6 +945,8 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     );
 }
 
+/// Build native empty-circle cells and the Rust Delaunay complex for six
+/// fixed planar points. Either construction error aborts the benchmark.
 fn triangulation_benchmarks(criterion: &mut Criterion) {
     let points = [[0, 0], [6, 0], [7, 4], [3, 7], [-2, 4], [2, 3]];
     let hyper_points = points
@@ -933,13 +961,21 @@ fn triangulation_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-criterion_group!(
-    benches,
-    scalar_benchmarks,
-    linear_algebra_benchmarks,
-    geometry_2d_benchmarks,
-    geometry_3d_benchmarks,
-    polynomial_benchmarks,
-    triangulation_benchmarks,
-);
-criterion_main!(benches);
+/// Register the six comparison families in campaign order on a single
+/// Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion: Criterion<_> = Criterion::default().configure_from_args();
+    scalar_benchmarks(&mut criterion);
+    linear_algebra_benchmarks(&mut criterion);
+    geometry_2d_benchmarks(&mut criterion);
+    geometry_3d_benchmarks(&mut criterion);
+    polynomial_benchmarks(&mut criterion);
+    triangulation_benchmarks(&mut criterion);
+}
+
+/// Run the group and generate the final summary using the same CLI settings
+/// as Criterion's standard entry point.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

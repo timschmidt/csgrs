@@ -2,7 +2,26 @@
 //!
 //! The public functions in this crate are intentionally thin. They preserve the
 //! operation boundaries of exactCorelib so test code can compare those results
-//! with the corresponding Hyper APIs without reimplementing CORE in Rust.
+//! with the corresponding Hyper APIs. Run native tests with one test thread.
+//! The external geometry implementation has failed under concurrent use.
+//!
+//! Inputs are small, valid comparison fixtures. Supply rational strings CORE
+//! can parse, without interior NULs, and respect each operation's mathematical
+//! domain. Interior NULs and violated shape assertions panic. Native assertions
+//! and process failures are outside the adapter's exception handling.
+//!
+//! Text outputs have a 65,536-byte limit including the terminator. A negative
+//! text status becomes an [`OracleError`]. Floating-point observations lose
+//! exactness and may be NaN on native failure. Integer relations can include
+//! negative geometric outcomes as well as adapter errors. No common sign test
+//! distinguishes the two. The fixtures assume a 64-bit C++ long for integer
+//! casts in linear algebra, powers and interval bounds.
+//!
+//! Matrix inputs are row-major squares with a signed C++ int element count.
+//! Order zero uses the empty product determinant and empty output matrices in
+//! Rust because the native constructors require a first element. Univariate
+//! inputs are nonempty ascending coefficient lists with degree fitting C++ int.
+//! Supply valid divisors and nondegenerate supports where required.
 
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::fmt;
@@ -10,16 +29,25 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+/// Concrete workload names accepted by both measurement paths.
 mod operation_catalog;
+/// Shared spatial triangle inputs and checked Boolean projections.
+mod triangle_benchmark;
 
+/// All concrete Criterion IDs, including feature-specific suites.
 pub use operation_catalog::COMPARABLE_OPERATION_IDS;
+/// Shared checked spatial triangle fixtures for latency and memory measurement.
+pub use triangle_benchmark::TriangleBenchmark;
 
 #[cfg(feature = "memory-profile")]
+/// Retained Rust operations used by the isolated allocation worker.
 mod memory_operations;
 
 #[cfg(feature = "memory-profile")]
+/// Retained Rust fixtures for allocator-instrumented workers.
 pub use memory_operations::HyperMemoryOperation;
 
+/// Fixed byte capacity of each text output buffer, including its C terminator.
 const STRING_CAPACITY: usize = 65_536;
 
 /// Link anchor used by the feature-gated memory worker.
@@ -27,19 +55,30 @@ const STRING_CAPACITY: usize = 65_536;
 /// The worker calls this no-op so Cargo propagates this crate's native static
 /// archive and link directives into the standalone binary.
 #[cfg(feature = "memory-profile")]
-#[doc(hidden)]
 pub fn memory_profile_link_anchor() {}
 
+/// Opaque native fixture. Only the C++ adapter may inspect or destroy it.
 #[repr(C)]
 struct NativeBenchmarkFixture {
+    /// Prevent construction outside the adapter. This is never read across the ABI.
     _private: [u8; 0],
 }
 
 unsafe extern "C" {
+    /// Allocate a native fixture selected by a NUL-terminated catalog ID.
     fn ec_benchmark_fixture_new(operation_id: *const c_char) -> *mut NativeBenchmarkFixture;
+    /// Copy six input triples and retain the checked triangle operation, or return null.
+    fn ec_benchmark_triangle_new(
+        operation: c_int,
+        coordinates: *const i64,
+        expected: c_int,
+    ) -> *mut NativeBenchmarkFixture;
+    /// Run the fixture synchronously, returning zero on success or a negative status.
     fn ec_benchmark_fixture_run(fixture: *mut NativeBenchmarkFixture, iterations: u64) -> c_int;
+    /// Delete the unique native allocation and its captured inputs.
     fn ec_benchmark_fixture_free(fixture: *mut NativeBenchmarkFixture);
 
+    /// Parse two C strings and write canonical fraction text. A zero divisor returns −3.
     fn ec_rational_binary(
         operation: c_int,
         left: *const c_char,
@@ -47,13 +86,16 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Write a canonical unary fraction result. Reciprocating zero returns −3.
     fn ec_rational_unary(
         operation: c_int,
         value: *const c_char,
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Order two fractions as −1, 0 or 1, with −2 for a caught exception.
     fn ec_rational_compare(left: *const c_char, right: *const c_char) -> c_int;
+    /// Write separate reduced numerator and denominator strings, stopping on error.
     fn ec_rational_parts(
         value: *const c_char,
         numerator: *mut c_char,
@@ -61,21 +103,27 @@ unsafe extern "C" {
         denominator: *mut c_char,
         denominator_len: usize,
     ) -> c_int;
+    /// Approximate one rational-based expression. A zero nth-root degree gives NaN.
     fn ec_expr_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_double;
+    /// Parse both strings, using the separate signed exponent for integer power.
     fn ec_expr_binary(
         operation: c_int,
         left: *const c_char,
         right: *const c_char,
         integer_parameter: i64,
     ) -> c_double;
+    /// Convert π or e to binary64. Unknown selectors return NaN.
     fn ec_expr_constant(operation: c_int) -> c_double;
+    /// Compare the binary64 unary observation with zero. NaN returns −2.
     fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
+    /// Write integer text after floor for selector zero or ceiling otherwise.
     fn ec_expr_floor_ceil(
         operation: c_int,
         value: *const c_char,
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Read two pairs of fraction strings and write real and imaginary outputs.
     fn ec_complex_binary(
         operation: c_int,
         ar: *const c_char,
@@ -87,13 +135,16 @@ unsafe extern "C" {
         imag_out: *mut c_char,
         imag_len: usize,
     ) -> c_int;
+    /// Write the rational sum of the squares of the two Cartesian components.
     fn ec_complex_norm_squared(
         real: *const c_char,
         imag: *const c_char,
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Accumulate a rational dot product of two nonempty arrays and convert to binary64.
     fn ec_vector_dot(dimension: u32, left: *const i64, right: *const i64) -> c_double;
+    /// Write one binary64 sum or difference per component of two nonempty arrays.
     fn ec_vector_binary(
         operation: c_int,
         dimension: u32,
@@ -101,9 +152,13 @@ unsafe extern "C" {
         right: *const i64,
         out: *mut c_double,
     ) -> c_int;
+    /// Read two integer triples and write three binary64 cross product components.
     fn ec_vector_cross3(left: *const i64, right: *const i64, out: *mut c_double) -> c_int;
+    /// Sum squares as expressions and convert the square root to binary64.
     fn ec_vector_norm(dimension: u32, values: *const i64) -> c_double;
+    /// Return a binary64 view of the native determinant of a nonempty row-major square.
     fn ec_matrix_determinant(dimension: u32, row_major: *const i64) -> c_double;
+    /// Read two nonempty squares and write their sum, difference or matrix product.
     fn ec_matrix_binary(
         operation: c_int,
         dimension: u32,
@@ -111,40 +166,65 @@ unsafe extern "C" {
         right: *const i64,
         out: *mut c_double,
     ) -> c_int;
+    /// Copy a nonempty square in transposed order to the binary64 destination.
     fn ec_matrix_transpose(dimension: u32, values: *const i64, out: *mut c_double) -> c_int;
+    /// Run Bareiss inversion and write the determinant and unscaled adjugate separately.
     fn ec_matrix_adjugate(
         dimension: u32,
         values: *const i64,
         determinant: *mut c_double,
         out: *mut c_double,
     ) -> c_int;
+    /// Read three XY pairs and return the signed turn or −2 on exception.
     fn ec_orientation2(coordinates: *const i64) -> c_int;
+    /// Convert the signed doubled area of three XY pairs to binary64.
     fn ec_area2(coordinates: *const i64) -> c_double;
+    /// Test strict betweenness on three XY pairs. Exceptions return −2.
     fn ec_between2(coordinates: *const i64) -> c_int;
+    /// Read four XY pairs for line incidence, direction or intersection dimension.
     fn ec_line2_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Write two coordinates for a unique point. Status 1 means no unique point.
     fn ec_line2_intersection(coordinates: *const i64, output: *mut c_double) -> c_int;
+    /// Read four XY pairs for segment membership, dimension, coincidence or parallelism.
     fn ec_segment2_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Test the fourth XY pair against the oriented circle of the first three.
     fn ec_incircle2(coordinates: *const i64) -> c_int;
+    /// Read center and endpoints and sign the native line metric or segment distance excess.
     fn ec_circle2_relation(operation: c_int, radius: i64, coordinates: *const i64) -> c_int;
+    /// Read two XY pairs for circle-to-point or circle-to-circle distance.
     fn ec_circle2_distance(
         operation: c_int,
         first_radius: i64,
         second_radius: i64,
         coordinates: *const i64,
     ) -> c_double;
+    /// Convert the distance between two XY pairs to binary64.
     fn ec_point2_distance(coordinates: *const i64) -> c_double;
+    /// Measure the third XY pair against the infinite line of the first two.
     fn ec_line2_point_distance(coordinates: *const i64) -> c_double;
+    /// Measure the third XY pair against the finite segment of the first two.
     fn ec_segment2_point_distance(coordinates: *const i64) -> c_double;
+    /// Read four XYZ triples and return orientation or −2 on exception.
     fn ec_orientation3(coordinates: *const i64) -> c_int;
+    /// Multiply the tetrahedral volume determinant magnitude by its orientation.
     fn ec_volume3(coordinates: *const i64) -> c_double;
+    /// Use four XYZ triples for membership, parallelism, skew, dimension or coincidence.
     fn ec_line3_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Read four XYZ triples for membership, dimension, coincidence or coplanarity.
     fn ec_segment3_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Read up to six XYZ triples for point, line, segment or second-plane relations.
     fn ec_plane3_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Convert the distance between two XYZ triples to binary64.
     fn ec_point3_distance(coordinates: *const i64) -> c_double;
+    /// Measure the third XYZ triple against the infinite line of the first two.
     fn ec_line3_point_distance(coordinates: *const i64) -> c_double;
+    /// Measure the third XYZ triple against the finite segment of the first two.
     fn ec_segment3_point_distance(coordinates: *const i64) -> c_double;
+    /// Measure the fourth XYZ triple against the plane of the first three.
     fn ec_plane3_point_distance(coordinates: *const i64) -> c_double;
+    /// Read up to six XYZ triples and return a Boolean or a negative adapter status.
     fn ec_triangle3_relation(operation: c_int, coordinates: *const i64) -> c_int;
+    /// Write the integer value of an ascending coefficient array at x.
     fn ec_polynomial_eval(
         coefficients: *const i64,
         coefficient_count: usize,
@@ -152,6 +232,7 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Combine two polynomial arrays before evaluation and write integer text.
     fn ec_polynomial_binary_eval(
         operation: c_int,
         left: *const i64,
@@ -162,6 +243,7 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Differentiate the input the supplied number of times, then write its value at x.
     fn ec_polynomial_derivative_eval(
         coefficients: *const i64,
         coefficient_count: usize,
@@ -170,6 +252,7 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Write the native resultant of two integer polynomials.
     fn ec_polynomial_resultant(
         left: *const i64,
         left_count: usize,
@@ -178,35 +261,42 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Write the legacy disc result without correcting its sign or scaling.
     fn ec_polynomial_discriminant(
         coefficients: *const i64,
         coefficient_count: usize,
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Return the degree of the native polynomial GCD or −4 on exception.
     fn ec_polynomial_gcd_degree(
         left: *const i64,
         left_count: usize,
         right: *const i64,
         right_count: usize,
     ) -> c_int;
+    /// Remove repeated factors and return the true degree or −4 on exception.
     fn ec_polynomial_square_free_degree(
         coefficients: *const i64,
         coefficient_count: usize,
     ) -> c_int;
+    /// Return the native Sturm root count on the real line or −4 on exception.
     fn ec_polynomial_root_count(coefficients: *const i64, coefficient_count: usize) -> c_int;
+    /// Count Sturm roots between integer bounds converted to native BigFloat.
     fn ec_polynomial_root_count_interval(
         coefficients: *const i64,
         coefficient_count: usize,
         lower: i64,
         upper: i64,
     ) -> c_int;
+    /// Write consecutive binary64 endpoint pairs. Return their count or a negative status.
     fn ec_polynomial_isolate_roots(
         coefficients: *const i64,
         coefficient_count: usize,
         interval_pairs: *mut c_double,
         pair_capacity: usize,
     ) -> c_int;
+    /// Read a dense grid with the y exponent varying fastest and write its integer value.
     fn ec_bivariate_eval(
         coefficients: *const i64,
         x_count: usize,
@@ -216,6 +306,7 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Eliminate one coordinate from two same-shaped grids and evaluate in the other.
     fn ec_bivariate_resultant(
         eliminate_y: c_int,
         left: *const i64,
@@ -226,6 +317,7 @@ unsafe extern "C" {
         out: *mut c_char,
         out_len: usize,
     ) -> c_int;
+    /// Enumerate empty-circle triples of input indices. Return −3 if capacity is insufficient.
     fn ec_delaunay_dt4(
         xy: *const i64,
         point_count: usize,
@@ -242,19 +334,36 @@ unsafe extern "C" {
 /// fixed benchmark literals and build native objects, but [`Self::run_iterations`]
 /// performs neither task.
 pub struct PreparedBenchmark {
+    /// Unique C++ allocation, released in Drop even when iteration fails.
     native: NonNull<NativeBenchmarkFixture>,
+    /// Keep ownership and calls local to the thread that constructed the fixture.
     _not_send_or_sync: PhantomData<Rc<()>>,
 }
 
 impl PreparedBenchmark {
-    /// Constructs the retained fixture for a Criterion operation ID.
+    /// Constructs a retained fixture from a Criterion ID. Unknown IDs and
+    /// native construction failures return status −1. An embedded NUL panics.
     pub fn new(operation_id: &str) -> Result<Self, OracleError> {
-        let operation = c_string(operation_id);
-        // SAFETY: `operation` is a live NUL-terminated string for this call.
-        let native = unsafe { ec_benchmark_fixture_new(operation.as_ptr()) };
+        let (native, constructor) = if let Some(query) = TriangleBenchmark::from_id(operation_id) {
+            let coordinates = query.coordinates();
+            // SAFETY: the native constructor copies all 18 integers before returning.
+            let native = unsafe {
+                ec_benchmark_triangle_new(
+                    query as i32,
+                    coordinates.as_ptr(),
+                    i32::from(query.expected()),
+                )
+            };
+            (native, "ec_benchmark_triangle_new")
+        } else {
+            let operation = c_string(operation_id);
+            // SAFETY: `operation` is a live NUL-terminated string for this call.
+            let native = unsafe { ec_benchmark_fixture_new(operation.as_ptr()) };
+            (native, "ec_benchmark_fixture_new")
+        };
         let native = NonNull::new(native).ok_or(OracleError {
             status: -1,
-            operation: "ec_benchmark_fixture_new",
+            operation: constructor,
         })?;
         Ok(Self {
             native,
@@ -264,6 +373,7 @@ impl PreparedBenchmark {
 
     /// Runs only the prepared native operation for the requested iteration
     /// count. The C++ loop contains compiler barriers around every operation.
+    /// A native exception, including an unexpected triangle result, returns −2.
     pub fn run_iterations(&mut self, iterations: u64) -> Result<(), OracleError> {
         // SAFETY: `native` is uniquely borrowed and remains valid until `Drop`.
         let status = unsafe { ec_benchmark_fixture_run(self.native.as_ptr(), iterations) };
@@ -272,6 +382,7 @@ impl PreparedBenchmark {
 }
 
 impl Drop for PreparedBenchmark {
+    /// Release the captured native inputs and the loop object exactly once.
     fn drop(&mut self) {
         // SAFETY: this is the unique owning pointer and is freed exactly once.
         unsafe { ec_benchmark_fixture_free(self.native.as_ptr()) };
@@ -288,6 +399,7 @@ pub struct OracleError {
 }
 
 impl fmt::Display for OracleError {
+    /// Include both the adapter operation and its unchanged numerical status.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
@@ -299,14 +411,18 @@ impl fmt::Display for OracleError {
 
 impl std::error::Error for OracleError {}
 
+/// Terminate an adapter input and panic on an interior NUL.
 fn c_string(value: &str) -> CString {
     CString::new(value).expect("exactCore oracle input must not contain NUL")
 }
 
+/// Allocate a zeroed, fixed-capacity native numeric text destination.
 fn output_buffer() -> Vec<c_char> {
     vec![0; STRING_CAPACITY]
 }
 
+/// Copy the terminated text of a successful native call. Requires a NUL in
+/// the buffer and panics if the prefix is invalid UTF-8.
 fn read_output(buffer: &[c_char]) -> String {
     // SAFETY: every successful exactCore string function writes a terminating NUL.
     unsafe { CStr::from_ptr(buffer.as_ptr()) }
@@ -315,6 +431,8 @@ fn read_output(buffer: &[c_char]) -> String {
         .to_owned()
 }
 
+/// Preserve the native operation and negative status on failure. Discard
+/// nonnegative success codes when the payload is delivered separately.
 fn status_result(status: i32, operation: &'static str) -> Result<(), OracleError> {
     if status < 0 {
         Err(OracleError { status, operation })
@@ -353,24 +471,43 @@ pub enum RationalUnary {
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum ExprUnary {
+    /// Change the sign of the rational argument.
     Negate = 0,
+    /// Take the nonnegative magnitude.
     Absolute = 1,
+    /// Take the principal square root of a nonnegative argument.
     Sqrt = 2,
+    /// Take the real cube root.
     Cbrt = 3,
+    /// Use the separate positive root degree. Even roots require nonnegative input.
     RootN = 4,
+    /// Raise e to the argument.
     Exp = 5,
+    /// Take the natural logarithm of a positive argument.
     Ln = 6,
+    /// Take the base-two logarithm of a positive argument.
     Log2 = 7,
+    /// Take the base-ten logarithm of a positive argument.
     Log10 = 8,
+    /// Evaluate sine in radians.
     Sin = 9,
+    /// Evaluate cosine in radians.
     Cos = 10,
+    /// Evaluate tangent where cosine is nonzero.
     Tan = 11,
+    /// Return the principal arcsine in radians on [−1, 1].
     Asin = 12,
+    /// Return the principal arccosine in radians on [−1, 1].
     Acos = 13,
+    /// Return the principal arctangent in radians.
     Atan = 14,
+    /// Multiply the argument by itself.
     Square = 15,
+    /// Raise two to the argument.
     Exp2 = 16,
+    /// Raise ten to the argument.
     Exp10 = 17,
+    /// Evaluate cotangent where sine is nonzero.
     Cot = 18,
 }
 
@@ -378,10 +515,15 @@ pub enum ExprUnary {
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum ExprBinary {
+    /// Sum the rational-based expressions.
     Add = 0,
+    /// Subtract the right expression from the left.
     Subtract = 1,
+    /// Multiply the expressions.
     Multiply = 2,
+    /// Divide by a nonzero right expression.
     Divide = 3,
+    /// Raise the left expression to the separate integer exponent. Both inputs are parsed.
     IntegerPower = 4,
 }
 
@@ -389,18 +531,25 @@ pub enum ExprBinary {
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum ComplexBinary {
+    /// Add corresponding Cartesian components.
     Add = 0,
+    /// Subtract right components from left components.
     Subtract = 1,
+    /// Use complex multiplication with rational components.
     Multiply = 2,
+    /// Divide by a nonzero complex number.
     Divide = 3,
 }
 
-/// Matrix and vector component-wise operations.
+/// Shared arithmetic selectors for vectors and square matrices.
 #[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum LinearBinary {
+    /// Add entries of equal-shaped operands.
     Add = 0,
+    /// Subtract corresponding right entries from the left.
     Subtract = 1,
+    /// Multiply square matrices in operand order. The vector wrapper rejects this selector.
     Multiply = 2,
 }
 
@@ -479,14 +628,14 @@ pub fn rational_parts(value: &str) -> Result<(String, String), OracleError> {
     Ok((read_output(&numerator), read_output(&denominator)))
 }
 
-/// Evaluates a unary CORE expression and converts its 52-bit relative approximation to `f64`.
+/// Convert a unary CORE expression to binary64. A zero nth-root degree yields NaN.
 pub fn expr_unary(operation: ExprUnary, value: &str, root_degree: u32) -> f64 {
     let value = c_string(value);
     // SAFETY: the C string lives through the call.
     unsafe { ec_expr_unary(operation as i32, value.as_ptr(), root_degree) }
 }
 
-/// Evaluates a binary CORE expression.
+/// Convert a binary CORE expression to binary64. Integer power uses the separate exponent.
 pub fn expr_binary(operation: ExprBinary, left: &str, right: &str, integer_parameter: i64) -> f64 {
     let left = c_string(left);
     let right = c_string(right);
@@ -507,7 +656,9 @@ pub fn expr_constant(operation: i32) -> f64 {
     unsafe { ec_expr_constant(operation) }
 }
 
-/// Returns the sign of the selected unary CORE expression.
+/// Return the sign of the converted binary64 value, or −2 for NaN.
+/// Underflow can turn a nonzero expression into zero. This is a comparison
+/// observation and carries no certified sign evidence.
 pub fn expr_sign_unary(operation: ExprUnary, value: &str, root_degree: u32) -> i32 {
     let value = c_string(value);
     // SAFETY: the C string lives through the call.
@@ -568,26 +719,43 @@ pub fn complex_norm_squared(real: &str, imag: &str) -> Result<String, OracleErro
     Ok(read_output(&out))
 }
 
-/// Computes a CORE vector dot product.
-pub fn vector_dot(left: &[i64], right: &[i64]) -> f64 {
-    assert_eq!(left.len(), right.len());
-    // SAFETY: both slices contain at least the declared number of elements.
-    unsafe { ec_vector_dot(left.len() as u32, left.as_ptr(), right.as_ptr()) }
+/// Return a dimension usable by both the unsigned ABI and the native signed
+/// vector length. Panics before truncation if the length exceeds C++ int.
+fn vector_dimension(length: usize) -> u32 {
+    c_int::try_from(length).expect("vector exceeds CORE signed dimension") as u32
 }
 
-/// Computes CORE vector addition or subtraction.
+/// Return a binary64 view of the rational dot product. Empty vectors give
+/// the empty sum locally. Panics on unequal or excessive dimensions.
+pub fn vector_dot(left: &[i64], right: &[i64]) -> f64 {
+    assert_eq!(left.len(), right.len());
+    if left.is_empty() {
+        return 0.0;
+    }
+    let dimension = vector_dimension(left.len());
+    // SAFETY: both slices contain the same positive, representable element count.
+    unsafe { ec_vector_dot(dimension, left.as_ptr(), right.as_ptr()) }
+}
+
+/// Add or subtract equal-length integer vectors and return binary64 components.
+/// Empty inputs give an empty vector locally. Panics on multiplication,
+/// unequal or excessive dimensions, or native failure.
 pub fn vector_binary(operation: LinearBinary, left: &[i64], right: &[i64]) -> Vec<f64> {
     assert_eq!(left.len(), right.len());
     assert!(matches!(
         operation,
         LinearBinary::Add | LinearBinary::Subtract
     ));
+    if left.is_empty() {
+        return Vec::new();
+    }
+    let dimension = vector_dimension(left.len());
     let mut out = vec![0.0; left.len()];
     // SAFETY: input and output slices match the declared dimension.
     let status = unsafe {
         ec_vector_binary(
             operation as i32,
-            left.len() as u32,
+            dimension,
             left.as_ptr(),
             right.as_ptr(),
             out.as_mut_ptr(),
@@ -606,21 +774,37 @@ pub fn vector_cross3(left: [i64; 3], right: [i64; 3]) -> [f64; 3] {
     out
 }
 
-/// Computes the Euclidean norm through a CORE radical expression.
+/// Convert the Euclidean norm to binary64 via a CORE radical expression.
+/// Panics if the length exceeds the unsigned 32-bit ABI count.
 pub fn vector_norm(values: &[i64]) -> f64 {
     // SAFETY: the slice contains the declared number of elements.
-    unsafe { ec_vector_norm(values.len() as u32, values.as_ptr()) }
+    unsafe {
+        ec_vector_norm(
+            u32::try_from(values.len()).expect("vector exceeds ABI length"),
+            values.as_ptr(),
+        )
+    }
 }
 
+/// Require a square shape whose total element count fits the signed product
+/// in CORE MatrixT. The wrappers handle order zero before native construction.
 fn matrix_dimension(values: &[i64]) -> usize {
-    let dimension = (values.len() as f64).sqrt() as usize;
+    assert!(
+        c_int::try_from(values.len()).is_ok(),
+        "matrix exceeds CORE signed element count"
+    );
+    let dimension = values.len().isqrt();
     assert_eq!(dimension * dimension, values.len(), "matrix must be square");
     dimension
 }
 
-/// Computes a fraction-free CORE matrix determinant.
+/// Convert a fraction-free determinant to binary64. The pinned native routine
+/// has known pivot errors. The empty determinant is one.
 pub fn matrix_determinant(values: &[i64]) -> f64 {
     let dimension = matrix_dimension(values);
+    if dimension == 0 {
+        return 1.0;
+    }
     // SAFETY: the slice contains `dimension²` elements.
     unsafe { ec_matrix_determinant(dimension as u32, values.as_ptr()) }
 }
@@ -629,6 +813,9 @@ pub fn matrix_determinant(values: &[i64]) -> f64 {
 pub fn matrix_binary(operation: LinearBinary, left: &[i64], right: &[i64]) -> Vec<f64> {
     assert_eq!(left.len(), right.len());
     let dimension = matrix_dimension(left);
+    if dimension == 0 {
+        return Vec::new();
+    }
     let mut out = vec![0.0; left.len()];
     // SAFETY: all slices contain `dimension²` elements.
     let status = unsafe {
@@ -647,6 +834,9 @@ pub fn matrix_binary(operation: LinearBinary, left: &[i64], right: &[i64]) -> Ve
 /// Transposes a square CORE matrix.
 pub fn matrix_transpose(values: &[i64]) -> Vec<f64> {
     let dimension = matrix_dimension(values);
+    if dimension == 0 {
+        return Vec::new();
+    }
     let mut out = vec![0.0; values.len()];
     // SAFETY: input and output contain `dimension²` elements.
     let status =
@@ -655,9 +845,13 @@ pub fn matrix_transpose(values: &[i64]) -> Vec<f64> {
     out
 }
 
-/// Returns CORE's fraction-free determinant and adjugate.
+/// Return binary64 views of the fraction-free determinant and adjugate.
+/// The pinned pivot limitation applies. No division by the determinant is done.
 pub fn matrix_adjugate(values: &[i64]) -> (f64, Vec<f64>) {
     let dimension = matrix_dimension(values);
+    if dimension == 0 {
+        return (1.0, Vec::new());
+    }
     let mut determinant = 0.0;
     let mut out = vec![0.0; values.len()];
     // SAFETY: input and output contain `dimension²` elements.
@@ -673,7 +867,7 @@ pub fn matrix_adjugate(values: &[i64]) -> (f64, Vec<f64>) {
     (determinant, out)
 }
 
-/// Twice the signed area orientation sign of three 2D integer points.
+/// Sign of twice the signed area of three integer points, or −2 on exception.
 pub fn orientation2(coordinates: [i64; 6]) -> i32 {
     // SAFETY: the C++ adapter reads six elements.
     unsafe { ec_orientation2(coordinates.as_ptr()) }
@@ -686,12 +880,15 @@ pub fn area2(coordinates: [i64; 6]) -> f64 {
 }
 
 /// Whether the middle point lies strictly between the first and third points.
+/// Only native status 1 maps to true. A caught exception also yields false.
 pub fn between2(coordinates: [i64; 6]) -> bool {
     // SAFETY: the C++ adapter reads six elements.
     unsafe { ec_between2(coordinates.as_ptr()) == 1 }
 }
 
-/// Invokes one of the CORE 2D line relations used by the comparison manifest.
+/// Read four XY pairs for orientation, point membership, parallelism,
+/// intersection dimension, coincidence, vertical or horizontal direction
+/// (selectors 0–6). Panics on short input.
 pub fn line2_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 8);
     // SAFETY: operation-specific input has at least eight elements.
@@ -711,7 +908,8 @@ pub fn line2_intersection(coordinates: [i64; 8]) -> Option<[f64; 2]> {
     }
 }
 
-/// Invokes a CORE 2D segment relation.
+/// Read four XY pairs for point membership, intersection dimension,
+/// coincidence or parallelism (selectors 0–3). Panics on short input.
 pub fn segment2_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 8);
     // SAFETY: operation-specific input has at least eight elements.
@@ -726,7 +924,9 @@ pub fn incircle2(coordinates: [i64; 8]) -> i32 {
 
 /// Returns the sign of CORE's signed distance from a circle boundary to an
 /// infinite line (`0`) or closed segment (`1`). Coordinates are center, start,
-/// and end. Negative/zero/positive means secant-or-contained, tangent, or disjoint.
+/// and end. For a segment the sign compares the minimum center distance with
+/// the radius. Negative permits zero, one or two boundary hits. The native
+/// line metric can clamp overlaps to zero. A caught exception gives −2.
 pub fn circle2_relation(operation: i32, radius: i64, coordinates: [i64; 6]) -> i32 {
     assert!(matches!(operation, 0 | 1));
     assert!(radius >= 0);
@@ -779,21 +979,26 @@ pub fn volume3(coordinates: [i64; 12]) -> f64 {
     unsafe { ec_volume3(coordinates.as_ptr()) }
 }
 
-/// Invokes a CORE 3D line relation.
+/// Read four XYZ triples. Selectors 0–4 test point membership, parallelism,
+/// skew, intersection dimension and coincidence. Panics on short input.
 pub fn line3_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 12);
     // SAFETY: operation-specific input has at least twelve elements.
     unsafe { ec_line3_relation(operation, coordinates.as_ptr()) }
 }
 
-/// Invokes a CORE 3D segment relation.
+/// Read four XYZ triples. Selectors 0–3 test point membership, intersection
+/// dimension, coincidence and coplanarity. Panics on short input.
 pub fn segment3_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 12);
     // SAFETY: operation-specific input has at least twelve elements.
     unsafe { ec_segment3_relation(operation, coordinates.as_ptr()) }
 }
 
-/// Invokes a CORE plane relation.
+/// Read six XYZ triples. For the first plane ABC, selectors 0–1 query point
+/// D, 2–3 line DE, 4–5 segment DE and 6–7 plane DEF. Each pair tests
+/// containment and side or intersection dimension, except the last pair
+/// which tests parallelism and dimension. Panics on short input.
 pub fn plane3_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 18);
     // SAFETY: operation-specific input has at least eighteen elements.
@@ -824,13 +1029,22 @@ pub fn plane3_point_distance(coordinates: [i64; 12]) -> f64 {
     unsafe { ec_plane3_point_distance(coordinates.as_ptr()) }
 }
 
-/// Invokes a CORE 3D triangle relation.
+/// Invokes a CORE 3D triangle relation on six packed XYZ triples. Panics for
+/// fewer than 18 coordinates. ABC defines the triangle. Operations 0–3 test
+/// coplanarity, containment, edge membership and strict interior for D.
+/// Use a coplanar D for containment and interior. Operations 4–6 intersect
+/// the segment DE, infinite line DE or triangle DEF, respectively.
+///
+/// Returns 0 or 1, −2 for a caught exception or −3 for an unknown operation.
+/// This preserves the oracle's known edge-extension and disjointness errors.
 pub fn triangle3_relation(operation: i32, coordinates: &[i64]) -> i32 {
     assert!(coordinates.len() >= 18);
     // SAFETY: operation-specific input has at least eighteen elements.
     unsafe { ec_triangle3_relation(operation, coordinates.as_ptr()) }
 }
 
+/// Provide a fixed text buffer to one native computation and read it only
+/// after checking the operation-specific status for failure.
 fn polynomial_output(
     operation: &'static str,
     call: impl FnOnce(*mut c_char, usize) -> i32,
@@ -982,8 +1196,25 @@ pub fn polynomial_isolate_roots(coefficients: &[i64]) -> Result<Vec<(f64, f64)>,
         .collect())
 }
 
+/// Validate a dense grid before constructing native coefficient rows. Each
+/// axis must be positive and fit the oracle's signed polynomial dimensions.
+/// Compare the checked product so release builds cannot accept a wrapped size.
+fn check_grid(length: usize, x_count: usize, y_count: usize) {
+    assert!(x_count > 0 && y_count > 0, "empty coefficient grid");
+    assert!(
+        c_int::try_from(x_count).is_ok() && c_int::try_from(y_count).is_ok(),
+        "grid exceeds CORE signed dimensions"
+    );
+    assert_eq!(
+        x_count.checked_mul(y_count),
+        Some(length),
+        "invalid coefficient count"
+    );
+}
+
 /// Evaluates a bivariate integer polynomial whose flat layout is
-/// `[x_power][y_power]` with `y_power` varying fastest.
+/// `[x_power][y_power]` with `y_power` varying fastest. Panics for empty,
+/// unrepresentable or inconsistent grid dimensions.
 pub fn bivariate_eval(
     coefficients: &[i64],
     x_count: usize,
@@ -991,14 +1222,16 @@ pub fn bivariate_eval(
     x: i64,
     y: i64,
 ) -> Result<String, OracleError> {
-    assert_eq!(coefficients.len(), x_count * y_count);
+    check_grid(coefficients.len(), x_count, y_count);
     polynomial_output("bivariate_eval", |out, out_len| {
         // SAFETY: the coefficient grid and output buffer match declared sizes.
         unsafe { ec_bivariate_eval(coefficients.as_ptr(), x_count, y_count, x, y, out, out_len) }
     })
 }
 
-/// Evaluates a CORE bivariate resultant at one retained-parameter value.
+/// Eliminate y when requested, otherwise x, and evaluate the resultant at
+/// the retained value. Both grids must satisfy [`bivariate_eval`]'s shape
+/// requirements and have identical dimensions or the call panics.
 pub fn bivariate_resultant_eval(
     eliminate_y: bool,
     left: &[i64],
@@ -1007,8 +1240,8 @@ pub fn bivariate_resultant_eval(
     y_count: usize,
     retained_value: i64,
 ) -> Result<String, OracleError> {
-    assert_eq!(left.len(), x_count * y_count);
-    assert_eq!(right.len(), x_count * y_count);
+    check_grid(left.len(), x_count, y_count);
+    check_grid(right.len(), x_count, y_count);
     polynomial_output("bivariate_resultant", |out, out_len| {
         // SAFETY: both coefficient grids and output match declared sizes.
         unsafe {
@@ -1028,7 +1261,9 @@ pub fn bivariate_resultant_eval(
 
 /// Runs an independent exact O(n⁴) empty-circle enumeration using exactCorelib
 /// scalar arithmetic. The name is retained for compatibility with the original
-/// comparison operation.
+/// comparison operation. The output buffer reserves space for all triples.
+/// Cocircular inputs can yield overlapping cells. Duplicate coordinates
+/// receive no separate rejection in this adapter.
 pub fn delaunay_dt4(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, OracleError> {
     let flattened: Vec<i64> = points.iter().flatten().copied().collect();
     let capacity = points
@@ -1056,9 +1291,68 @@ pub fn delaunay_dt4(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, OracleError> {
 }
 
 #[cfg(test)]
+/// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
 
+    /// Empty vectors and matrices have no native element zero. Check the
+    /// empty sum, empty product and output shapes supplied by the adapter.
+    #[test]
+    fn empty_linear_algebra_uses_the_dimension_zero_identities() {
+        assert_eq!(vector_dot(&[], &[]), 0.0);
+        assert_eq!(vector_norm(&[]), 0.0);
+        for op in [LinearBinary::Add, LinearBinary::Subtract] {
+            assert!(vector_binary(op, &[], &[]).is_empty());
+            assert!(matrix_binary(op, &[], &[]).is_empty());
+        }
+        assert!(matrix_binary(LinearBinary::Multiply, &[], &[]).is_empty());
+        assert!(matrix_transpose(&[]).is_empty());
+        assert_eq!(matrix_determinant(&[]), 1.0);
+        assert_eq!(matrix_adjugate(&[]), (1.0, Vec::new()));
+    }
+
+    /// Exercise shape validation without allocating an oversized fixture.
+    #[test]
+    fn native_shapes_do_not_truncate() {
+        let maximum = c_int::MAX as usize;
+        assert_eq!(vector_dimension(maximum), c_int::MAX as u32);
+        assert!(std::panic::catch_unwind(|| vector_dimension(maximum + 1)).is_err());
+        assert!(std::panic::catch_unwind(|| matrix_dimension(&[1, 2])).is_err());
+        for (x, y) in [(0, 1), (1, 0), (usize::MAX / 2 + 1, 2), (maximum + 1, 1)] {
+            assert!(std::panic::catch_unwind(|| bivariate_eval(&[], x, y, 0, 0)).is_err());
+            assert!(
+                std::panic::catch_unwind(|| bivariate_resultant_eval(true, &[], &[], x, y, 0))
+                    .is_err()
+            );
+        }
+        assert!(
+            std::panic::catch_unwind(|| bivariate_resultant_eval(false, &[1], &[], 1, 1, 0))
+                .is_err()
+        );
+    }
+
+    /// A false expected value for a genuine line hit must fail inside the timed loop.
+    #[test]
+    fn retained_triangle_rejects_wrong_result() {
+        let query = TriangleBenchmark::Line;
+        let coordinates = query.coordinates();
+        // SAFETY: the adapter copies the live array before returning a unique fixture.
+        let native = unsafe { ec_benchmark_triangle_new(query as i32, coordinates.as_ptr(), 0) };
+        let mut fixture = PreparedBenchmark {
+            native: NonNull::new(native).unwrap(),
+            _not_send_or_sync: PhantomData,
+        };
+        fixture.run_iterations(0).unwrap();
+        assert_eq!(
+            fixture.run_iterations(1),
+            Err(OracleError {
+                status: -2,
+                operation: "ec_benchmark_fixture_run",
+            })
+        );
+    }
+
+    /// Cross the native ABI for exact fraction text, planar sign and distinct roots.
     #[test]
     fn native_oracle_links_and_runs() {
         assert_eq!(
@@ -1069,6 +1363,7 @@ mod smoke_tests {
         assert_eq!(polynomial_root_count(&[-2, 0, 1]), 2);
     }
 
+    /// Reuse each native curve, mesh and path fixture twice and reject an unknown ID.
     #[test]
     fn retained_feature_fixtures_construct_and_run() {
         let feature_operations = [

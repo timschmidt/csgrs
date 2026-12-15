@@ -1,5 +1,10 @@
 # exactCorelib / Hyper complete memory-sweep results
 
+The numbered spatial triangle rows include
+[three mismatched workloads](INTEGRATION.md#spatial-triangle-workloads).
+Rows 1 and 3 used an off-plane query. Row 5 compared a line with a segment.
+The measurements and totals below retain the original inputs.
+
 Run date: 2026-08-21 (America/Detroit)
 
 This is the exhaustive generated appendix for the full allocator-instrumented
