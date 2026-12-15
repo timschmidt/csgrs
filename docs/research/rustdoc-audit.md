@@ -59994,12 +59994,80 @@ The scope scan references 2,906 of 3,221 Rust files. All comparison Rust
 sources now have ledger entries, including partial reviews. These counts
 leave the repository-wide review and configuration audit open.
 
+## Checked geometry comparisons (2026-12-14)
+
+### Scope and witnesses
+
+At `541b7c9d9`, the comparison adapters, retained runners and report
+generators owned the P6, P8, P9 and P35–P37 checks for fixed integer
+geometry. Reviewed the four new modules in full.
+
+- `crates/comparisons/src/planar_benchmark.rs`
+- `crates/comparisons/src/curve_benchmark.rs`
+- `crates/comparisons/src/mesh_benchmark.rs`
+- `crates/comparisons/src/path_benchmark.rs`
+
+Followed the registrations through all four Criterion targets, shared
+support, operation catalog, Rust memory dispatch and both native adapters.
+Rechecked the affected geometry and coverage tests, the quick operation
+list and both analyzers. The worker review remains partial. No geometry
+kernel or upstream source changed.
+
+With radius 2⁵³ + 1 the one-shot adapter returned [0, 1, 2, 2, 2] for two
+point distances and three disk gaps that must be [−1, 0, 1, 1, 0]. Both
+radii now enter CORE as exact integer expressions. Only the final distance
+is projected. Native line intersections now release their owned result
+even when coordinate conversion throws. The retained check reads the point
+while it is live.
+
+The catalog regression found zero of the required 27 replacements before
+the changes. The new `.checked` fixtures retain Rust inputs consistently
+and test each result. The old disk clamp silently selected zero on an
+unresolved comparison. Tests cover all signs, refusal, terminal zero,
+a negative root and NaN projection. Structural equality alone rejected
+the unreduced square of √305. The test now proves the positive branch
+and a zero square residual by radical reduction. Both dimensions of
+segment distance require decided projection comparisons in the timing
+and allocation loops.
+
+The directed segment contact at (13,2) requires parameters 1 and 5/8
+through direct and generic dispatch. The mesh witness checks both ends
+of the transverse segment, the other polygon index and certified receipts.
+The full-circle path requires both diameter hits. The retained native
+segment metric reports penetration alone. Both report tests failed before
+the shared qualifications were applied to archived and current IDs.
+See the [fixture guide](../../crates/comparisons/INTEGRATION.md#checked-geometry-workloads)
+for the setup and evidence differences.
+
+### Checks and limits
+
+Used the preceding toolchain and verified all 85 recorded native inputs.
+Serialized comparison tests passed 118 with 18 ignored across all features
+and 64 with eight ignored for the library and five integration targets
+without memory instrumentation. The four Criterion targets passed 480
+dev-profile smoke calls. The analyzer read all 160 pairs from 320 isolated
+workers at two repetitions. It flagged ten adapted and eight divergent
+families among the replacements. Both Node tests and 19 audit-script tests
+passed. Comparison Clippy across all features and targets with warnings
+denied, both formatting checks and diff checks passed. Full CI was waived.
+These runs establish no comparative timing or memory claim.
+
+Private HTML built with warnings denied under default and all features.
+Private all-feature library JSON showed prose on 324 of 324 declarations,
+five named re-exports and two handwritten trait members. The 22 derived
+members have no individual prose. Direct private HTML and JSON covered
+49 declarations across the four benchmark builds including repeated
+support and 42 across the five integration targets. Checked expanded
+test bodies separately. The worker still has 144 declarations and four
+handwritten trait members without prose, plus 19 derived members.
+
+The scope scan references 2,910 of 3,225 Rust files including partial
+reviews. Repository-wide and configuration coverage remain open.
+
 ## Next work
 
-Trace setup and result checking in the curve, path and mesh benchmarks.
-Compare timed path axis classification with the retained worker and check
-what the circle-line and circle-circle probes establish. Check the remaining
-polynomial comparison rows for differentiation, pseudo-remainders,
+Review the comparison memory worker, including its allocation and result
+accounting. Check the remaining polynomial comparison rows for differentiation, pseudo-remainders,
 GCD and square-free part. Verify which projection each adapter checks
 and qualify the archived rows where work differs.
 

@@ -89,10 +89,18 @@ fn segment_distance_hyper(a: &Point2, b: &Point2, query: &Point2) -> f64 {
     let offset = query - a;
     let projection = direction.dot(&offset);
     let length_squared = direction.norm_squared();
-    if projection.partial_cmp(&Real::zero()) == Some(Ordering::Less) || projection == Real::zero() {
+    if projection
+        .partial_cmp(&Real::zero())
+        .expect("integer projection sign")
+        != Ordering::Greater
+    {
         return point_distance_hyper(a, query);
     }
-    if projection.partial_cmp(&length_squared) != Some(Ordering::Less) {
+    if projection
+        .partial_cmp(&length_squared)
+        .expect("integer projection extent")
+        != Ordering::Less
+    {
         return point_distance_hyper(b, query);
     }
     line_distance_hyper(a, b, query)
@@ -326,6 +334,8 @@ fn point_line_and_segment_distances_match() {
         [0, 0, 0, 7, 3, 4],
         [0, 0, 6, 8, 3, 4],
         [-2, 1, 4, 1, 1, 5],
+        [0, 0, 4, 0, 0, 4],
+        [0, 0, 4, 0, 4, 4],
         [0, 0, 4, 0, -3, 4],
         [0, 0, 4, 0, 7, 4],
     ];
@@ -462,4 +472,23 @@ fn strict_between_benchmark_uses_the_middle_point() {
         .run_iterations(2)
         .unwrap();
     assert!(PreparedBenchmark::new("geometry2.between").is_err());
+}
+
+/// The exact radius is one larger than its nearest binary64 projection.
+/// Only the final distance may be converted, even when both radii are large.
+#[test]
+fn circle_distance_preserves_integer_radii_before_subtraction() {
+    use exactcore_hyper_comparison::circle2_distance;
+    let n = 1_i64 << 53;
+    let radius = n + 1;
+    assert_eq!(
+        [
+            circle2_distance(0, radius, 0, [0, 0, n, 0]),
+            circle2_distance(0, radius, 0, [0, 0, radius, 0]),
+            circle2_distance(1, radius, 5, [0, 0, radius + 6, 0]),
+            circle2_distance(1, 5, radius, [0, 0, radius + 6, 0]),
+            circle2_distance(1, radius, radius, [0, 0, 2 * radius, 0]),
+        ],
+        [-1.0, 0.0, 1.0, 1.0, 0.0]
+    );
 }

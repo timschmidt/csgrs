@@ -24,9 +24,8 @@ use exactcore_hyper_comparison::{
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
-    Plane3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
-    construct_line_intersection_point, incircle2 as hyper_incircle2, orient2, orient2d_value,
-    orient3, point_plane_value,
+    Plane3, PredicatePolicy, incircle2 as hyper_incircle2, orient2, orient2d_value, orient3,
+    point_plane_value,
 };
 use hyperreal::{Rational, Real, RealSign};
 use hypersolve::{
@@ -44,7 +43,8 @@ const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 
 /// Shared timing and retained-fixture setup.
 mod support;
-use support::pair;
+use exactcore_hyper_comparison::planar_benchmark;
+use support::{checked, pair};
 
 /// Implementation suffix used by Criterion and both analysis tiers.
 const HYPER_LABEL: &str = "hyper";
@@ -498,15 +498,12 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         || orient2d_value(&a, &b, &query),
     );
     let lines = [0, 0, 13, 2, 3, 17, 19, -7];
-    let c = p2(3, 17);
-    let d = p2(19, -7);
     pair(
         criterion,
-        "geometry2.line_intersection",
-        || line2_intersection(lines),
-        || construct_line_intersection_point(&a, &b, &c, &d),
+        "geometry2.line_intersection.checked",
+        checked(|| line2_intersection(lines), Some([13.0, 2.0])),
+        planar_benchmark::intersection(),
     );
-
     pair(
         criterion,
         "geometry2.incircle",
@@ -515,40 +512,39 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "geometry2.circle_line",
-        || circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]),
-        || classify_circle_line2(&p2(0, 0), &r(25), &p2(-10, 7), &p2(10, 7), POLICY),
+        "geometry2.circle_line.checked",
+        checked(|| circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]), 1),
+        planar_benchmark::circle_line(POLICY),
     );
     pair(
         criterion,
-        "geometry2.circle_segment",
-        || circle2_relation(1, 5, [0, 0, -10, 7, 10, 7]),
-        || classify_circle_segment2(&p2(0, 0), &r(25), &p2(-10, 7), &p2(10, 7), POLICY),
+        "geometry2.circle_segment.checked",
+        checked(|| circle2_relation(1, 5, [0, 0, -10, 7, 10, 7]), 1),
+        planar_benchmark::circle_segment(POLICY),
     );
     pair(
         criterion,
-        "geometry2.circle_point_distance",
-        || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
-        || (&p2(13, 7) - &p2(0, 0)).norm() - r(5),
+        "geometry2.circle_point_distance.checked",
+        planar_benchmark::projected_metric(
+            || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
+            218_f64.sqrt() - 5.0,
+        ),
+        planar_benchmark::circle_point_distance(),
     );
     pair(
         criterion,
-        "geometry2.circle_circle_distance",
-        || circle2_distance(1, 5, 7, [0, 0, 17, 4]),
-        || {
-            let separation = (&p2(17, 4) - &p2(0, 0)).norm() - r(12);
-            if separation.partial_cmp(&Real::zero()) == Some(Ordering::Greater) {
-                separation
-            } else {
-                Real::zero()
-            }
-        },
+        "geometry2.circle_circle_distance.checked",
+        planar_benchmark::projected_metric(
+            || circle2_distance(1, 5, 7, [0, 0, 17, 4]),
+            305_f64.sqrt() - 12.0,
+        ),
+        planar_benchmark::circle_gap(POLICY),
     );
     pair(
         criterion,
-        "geometry2.point_distance",
-        || point2_distance([0, 0, 3, 4]),
-        || (&p2(0, 0) - &p2(3, 4)).norm(),
+        "geometry2.point_distance.checked",
+        checked(|| point2_distance([0, 0, 3, 4]), 5.0),
+        planar_benchmark::point_distance(),
     );
     pair(
         criterion,
@@ -567,9 +563,17 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
             let direction = &b - &a;
             let offset = &query - &a;
             let projection = direction.dot(&offset);
-            if projection.partial_cmp(&Real::zero()) != Some(Ordering::Greater) {
+            if projection
+                .partial_cmp(&Real::zero())
+                .expect("integer projection sign")
+                != Ordering::Greater
+            {
                 offset.norm()
-            } else if projection.partial_cmp(&direction.norm_squared()) != Some(Ordering::Less) {
+            } else if projection
+                .partial_cmp(&direction.norm_squared())
+                .expect("integer projection extent")
+                != Ordering::Less
+            {
                 (&query - &b).norm()
             } else {
                 (direction.wedge(&offset).abs() / direction.norm()).unwrap()
@@ -633,9 +637,17 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
             let direction = &b - &a;
             let offset = &c - &a;
             let projection = direction.dot(&offset);
-            if projection.partial_cmp(&Real::zero()) != Some(Ordering::Greater) {
+            if projection
+                .partial_cmp(&Real::zero())
+                .expect("integer projection sign")
+                != Ordering::Greater
+            {
                 offset.norm()
-            } else if projection.partial_cmp(&direction.norm_squared()) != Some(Ordering::Less) {
+            } else if projection
+                .partial_cmp(&direction.norm_squared())
+                .expect("integer projection extent")
+                != Ordering::Less
+            {
                 (&c - &b).norm()
             } else {
                 (direction.cross(&offset).norm() / direction.norm()).unwrap()

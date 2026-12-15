@@ -1,5 +1,9 @@
 # exactCorelib / Hyper retained-native benchmark comparison
 
+The [27 checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
+change the setup or result checks. These archived measurements predate
+those changes. A native disk metric alone cannot count boundary hits.
+
 The archived cubic discriminant paths returned opposite signs. Both Rust
 count workloads ran whole-line isolation. See the
 [sign and cubic replay notes](INTEGRATION.md#unary-sign-and-cubic-workloads)

@@ -1090,14 +1090,14 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "complex.multiply",
     "vector3.cross",
     "matrix4.inverse",
-    "geometry2.line_intersection",
+    "geometry2.line_intersection.checked",
     "geometry3.triangle_intersects_triangle",
     "polynomial.resultant",
     "bivariate.resultant",
     "triangulation.delaunay_complex",
-    "curve.segment_dispatch",
-    "mesh.triangle_triangle_intersection",
-    "path.circle_segment_intersection",
+    "curve.segment_dispatch.checked",
+    "mesh.triangle_triangle_intersection.checked",
+    "path.circle_segment_intersection.checked",
 ];
 
 fn comma_values<T>(

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -590,16 +591,11 @@ extern "C" int ec_line2_intersection(const std::int64_t *coordinates, double *ou
     try {
         const ::Line2d first(point2(coordinates), point2(coordinates + 2));
         const ::Line2d second(point2(coordinates + 4), point2(coordinates + 6));
-        ::GeomObj *object = first.intersection(second);
-        if (object == 0) return 1;
-        ::Point2d *point = dynamic_cast< ::Point2d *>(object);
-        if (point == 0) {
-            delete object;
-            return 1;
-        }
+        std::unique_ptr<::GeomObj> object(first.intersection(second));
+        const ::Point2d *point = dynamic_cast<const ::Point2d *>(object.get());
+        if (!point) return 1;
         output[0] = numeric(point->X());
         output[1] = numeric(point->Y());
-        delete object;
         return 0;
     } catch (...) {
         return -2;
@@ -671,13 +667,13 @@ extern "C" double ec_circle2_distance(
         if (first_radius < 0 || second_radius < 0) {
             return std::numeric_limits<double>::quiet_NaN();
         }
-        ::Circle2d first(point2(coordinates), static_cast<double>(first_radius));
+        ::Circle2d first(point2(coordinates), integer_expression(first_radius));
         switch (operation) {
             case 0:
                 return numeric(first.distance(point2(coordinates + 2)));
             case 1: {
                 ::Circle2d second(
-                    point2(coordinates + 2), static_cast<double>(second_radius));
+                    point2(coordinates + 2), integer_expression(second_radius));
                 return numeric(first.distance(second));
             }
             default:

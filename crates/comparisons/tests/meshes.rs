@@ -219,7 +219,7 @@ fn convex_triangle_inversion_preserves_closed_set_and_reverses_support() {
 }
 
 #[test]
-/// Compare nonempty contact for a transverse intersection of two triangles.
+/// Check both exact segment endpoints and the coarser native contact flag.
 fn pairwise_triangle_intersection_topology_matches_for_contacts() {
     let base_points = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
     let base = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
@@ -236,13 +236,14 @@ fn pairwise_triangle_intersection_topology_matches_for_contacts() {
             p(other_points[2][0], other_points[2][1], other_points[2][2]),
             1,
         );
-        let relation = intersect_polygons(&CONTEXT, &base, &other, 1)
-            .unwrap()
-            .into_value();
-        assert!(
-            !matches!(relation, PairwiseIntersection::Disjoint),
-            "{context}: relation was {relation:?}"
-        );
+        let relation = intersect_polygons(&CONTEXT, &base, &other, 1).unwrap();
+        assert_eq!(relation.certainty, MeshCertainty::Certified);
+        let PairwiseIntersection::NonCoplanarSegment(segment) = relation.value else {
+            panic!("{context}: expected a segment, got {:?}", relation.value);
+        };
+        assert_eq!(segment.other_polygon_idx, 1);
+        let (a, b) = (p(1, 1, 0), p(4, 1, 0));
+        assert!((segment.v0 == a && segment.v1 == b) || (segment.v0 == b && segment.v1 == a));
         assert_eq!(
             triangle3_relation(6, &core_triangle_coordinates(base_points, other_points)),
             1,

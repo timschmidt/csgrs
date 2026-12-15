@@ -2,140 +2,80 @@
 //! metric can merge contacts that the Rust topology distinguishes.
 
 use criterion::Criterion;
+use exactcore_hyper_comparison::planar_benchmark;
 use exactcore_hyper_comparison::{
     circle2_distance, circle2_relation, line2_intersection, line2_relation, point2_distance,
     segment2_relation,
 };
-use hypercurve::{CircularArc2, LineSeg2, Point2, Real, Segment2};
 
 /// Shared timing and retained-fixture setup.
 mod support;
-use support::pair;
+use exactcore_hyper_comparison::curve_benchmark;
+use support::{checked, pair};
 
 /// Implementation suffix used by Criterion and both analysis tiers.
 const HYPER_LABEL: &str = "hypercurve";
 
-/// Lift a fixed integer coordinate exactly.
-fn r(value: i64) -> Real {
-    value.into()
-}
-
-/// Build an exact point for the retained geometry or a timed query.
-fn p(x: i64, y: i64) -> Point2 {
-    Point2::new(r(x), r(y))
-}
-
-/// Build a counterclockwise radius-five semicircle centered on the x axis.
-/// Both endpoints fit the small integer fixtures. Invalid geometry panics.
-fn arc(center_x: i64) -> CircularArc2 {
-    CircularArc2::try_from_center(
-        p(center_x + 5, 0),
-        p(center_x - 5, 0),
-        p(center_x, 0),
-        false,
-    )
-    .unwrap()
-}
-
-/// Measure segment length, side, incidence, intersections and circle relations.
-/// The topology and witness cases both construct a Rust intersection. Generic
-/// dispatch also clones the input segments inside each timed call.
+/// Both direct intersection runs require the same endpoint and parameters.
+/// One native run tests dimension, the other constructs the support intersection.
 fn curve_benchmarks(criterion: &mut Criterion) {
-    let first = LineSeg2::try_new(p(0, 0), p(13, 2)).unwrap();
-    let second = LineSeg2::try_new(p(3, 17), p(19, -7)).unwrap();
-    let query = p(4, 4);
     let coordinates = [0, 0, 13, 2, 3, 17, 19, -7];
-
     pair(
         criterion,
-        "curve.line_length",
-        || point2_distance([0, 0, 13, 2]),
-        || first.length_squared().sqrt().unwrap(),
+        "curve.line_length.checked",
+        planar_benchmark::projected_metric(|| point2_distance([0, 0, 13, 2]), 173_f64.sqrt()),
+        curve_benchmark::line_length(),
     );
     pair(
         criterion,
-        "curve.line_side",
-        || line2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]),
-        || {
-            first
-                .classify_point(&query)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.line_side.checked",
+        checked(|| line2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]), -1),
+        curve_benchmark::line_side(),
     );
     pair(
         criterion,
-        "curve.line_contains_point",
-        || segment2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]),
-        || {
-            first
-                .contains_point(&query)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.line_contains_point.checked",
+        checked(|| segment2_relation(0, &[0, 0, 13, 2, 4, 4, 0, 0]), 0),
+        curve_benchmark::line_contains_point(),
     );
     pair(
         criterion,
-        "curve.line_intersection_topology",
-        || segment2_relation(1, &coordinates),
-        || {
-            first
-                .intersect_line(&second)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.line_intersection_topology.checked",
+        checked(|| segment2_relation(1, &coordinates), 0),
+        curve_benchmark::intersection(),
     );
     pair(
         criterion,
-        "curve.line_intersection_witness",
-        || line2_intersection(coordinates),
-        || {
-            first
-                .intersect_line(&second)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.line_intersection_witness.checked",
+        checked(|| line2_intersection(coordinates), Some([13.0, 2.0])),
+        curve_benchmark::intersection(),
     );
     pair(
         criterion,
-        "curve.segment_dispatch",
-        || segment2_relation(1, &coordinates),
-        || {
-            Segment2::Line(first.clone())
-                .intersect_segment(&Segment2::Line(second.clone()))
-                .expect("fixed curve fixture must certify")
-        },
-    );
-
-    let first_circle = arc(0);
-    let second_circle = arc(12);
-    let line = LineSeg2::try_new(p(-10, 7), p(10, 7)).unwrap();
-    pair(
-        criterion,
-        "curve.supporting_line_circle",
-        || circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]),
-        || {
-            line.supporting_line_circle_relation(&first_circle)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.segment_dispatch.checked",
+        checked(|| segment2_relation(1, &coordinates), 0),
+        curve_benchmark::segment_dispatch(),
     );
     pair(
         criterion,
-        "curve.circle_point_distance",
-        || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
-        || {
-            p(13, 7)
-                .distance_squared(first_circle.center())
-                .sqrt()
-                .unwrap()
-                - r(5)
-        },
+        "curve.supporting_line_circle.checked",
+        checked(|| circle2_relation(0, 5, [0, 0, -10, 7, 10, 7]), 1),
+        curve_benchmark::supporting_line_circle(),
     );
     pair(
         criterion,
-        "curve.circle_circle_relation",
-        || circle2_distance(1, 5, 5, [0, 0, 12, 0]),
-        || {
-            first_circle
-                .circle_relation(&second_circle)
-                .expect("fixed curve fixture must certify")
-        },
+        "curve.circle_point_distance.checked",
+        planar_benchmark::projected_metric(
+            || circle2_distance(0, 5, 0, [0, 0, 13, 7]),
+            218_f64.sqrt() - 5.0,
+        ),
+        curve_benchmark::circle_point_distance(),
+    );
+    pair(
+        criterion,
+        "curve.circle_circle_relation.checked",
+        checked(|| circle2_distance(1, 5, 5, [0, 0, 12, 0]), 2.0),
+        curve_benchmark::circle_circle_relation(),
     );
 }
 

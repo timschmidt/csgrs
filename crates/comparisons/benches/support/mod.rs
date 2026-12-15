@@ -9,6 +9,19 @@ use exactcore_hyper_comparison::{COMPARABLE_OPERATION_IDS, PreparedBenchmark};
 
 use super::HYPER_LABEL;
 
+/// Check a discrete native result or an exactly representable projection
+/// before returning it to the timing loop. Adapter failures must abort.
+pub(super) fn checked<T: PartialEq + std::fmt::Debug>(
+    mut read: impl FnMut() -> T,
+    expected: T,
+) -> impl FnMut() -> T {
+    move || {
+        let value = read();
+        assert_eq!(value, expected);
+        value
+    }
+}
+
 /// Register an adapter call, a batched native loop timed after setup, and a
 /// Rust closure. Require a catalog ID and successful native construction and
 /// iteration. Black-boxing a return value does not check its success or certainty.

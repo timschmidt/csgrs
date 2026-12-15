@@ -39,6 +39,25 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "geometry3.triangle_intersects_line": "divergent-family",
     "geometry3.triangle_contains": "divergent-family",
   };
+  for (const suffix of ["", ".checked"]) {
+    for (const id of [
+      "geometry2.line_intersection", "geometry2.circle_point_distance", "geometry2.point_distance",
+      "curve.line_length", "curve.line_contains_point", "curve.circle_point_distance",
+      "mesh.plane_point_classification", "path.line_length", "path.line_endpoint_equality",
+    ]) expected[id + suffix] = "matched";
+    for (const id of [
+      "geometry2.circle_line", "geometry2.circle_segment", "curve.line_side",
+      "mesh.triangle_contains_point", "mesh.triangle_contains_point_strictly",
+      "mesh.triangle_boundary_point", "mesh.triangle_triangle_intersection",
+      "path.circle_segment_intersection",
+    ]) expected[id + suffix] = "divergent-family";
+    for (const id of [
+      "geometry2.circle_circle_distance", "curve.line_intersection_topology",
+      "curve.line_intersection_witness", "curve.segment_dispatch", "curve.supporting_line_circle",
+      "curve.circle_circle_relation", "path.line_axis_classification", "path.line_parameter_order",
+      "path.circle_point_membership", "path.circle_circle_relation",
+    ]) expected[id + suffix] = "adapted";
+  }
   for (const operation of Object.keys(expected)) {
     for (const implementation of ["exactCorelib", "exactCorelib-retained", "hypersolve"]) {
       const directory = path.join(root, operation, implementation, "new");
@@ -87,6 +106,11 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
   check("polynomial.root_count_interval", "historical-proxy");
   check("polynomial.root_isolation", "adapted");
   assert.equal(comparableOperations.find((item) => item.operation === "real.sign").semanticStatus, undefined);
+  check("geometry2.circle_segment", "divergent-family");
+  check("curve.segment_dispatch", "adapted");
+  check("mesh.triangle_boundary_point", "divergent-family");
+  check("path.line_axis_classification", "adapted");
+  check("path.circle_segment_intersection", "divergent-family");
   check("geometry2.between", "historical-mismatch");
   for (const [prefix, count] of [
     ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],

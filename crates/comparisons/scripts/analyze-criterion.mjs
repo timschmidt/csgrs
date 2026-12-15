@@ -51,25 +51,11 @@ function family(operation) {
 
 function semanticStatus(operation) {
   if (/^matrix[34]\.determinant$/.test(operation)) return "divergent-family";
-  if (
-    operation === "geometry2.circle_line" ||
-    operation === "geometry2.circle_segment"
-  ) {
-    return "divergent-family";
-  }
-  if (operation === "geometry2.circle_circle_distance") return "adapted";
   // Only the old one-shot adapter rounded the expression before deciding its sign.
   if (tier === "adapter" && operation === "real.sign") return "historical-proxy";
   const warning = measurementWarning(operation);
   if (warning) return warning;
   if (operation.startsWith("triangulation.")) return "adapted";
-  if (
-    operation === "curve.supporting_line_circle" ||
-    operation === "curve.circle_circle_relation"
-  ) {
-    return "adapted";
-  }
-  if (operation.startsWith("mesh.triangle_")) return "divergent-family";
   return "matched";
 }
 

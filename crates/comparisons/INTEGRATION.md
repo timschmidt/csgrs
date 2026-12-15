@@ -70,6 +70,41 @@ After staging, `python3 scripts/verify-import.py --staged` additionally checks
 every imported index blob and mode, including the canonical LFS pointers, so
 line-ending or filter transformations cannot silently alter the stored archive.
 
+## Checked geometry workloads
+
+Use a fresh results directory. Append `.checked` to each archived `curve.*`,
+`mesh.*` and `path.*` ID and to these six `geometry2` operations
+when selecting current workloads.
+
+- `line_intersection`, `circle_line`, `circle_segment`
+- `circle_point_distance`, `circle_circle_distance`, `point_distance`
+
+These 27 replacements retain the Rust inputs before both timing and
+allocation measurement. The old timed loops built some queries, cloned
+segments for dispatch, embedded a vertex, or constructed the horizontal
+path or second circle during each iteration. The old memory workers
+retained those inputs. The current Rust closures and retained CORE loops
+include result checks in each iteration. The one-shot adapter also pays
+for conversion and native construction. Keep the archived measurements
+separate even where the input coordinates agree.
+
+| Rust fixtures | What each run checks | Limits of the comparison |
+| --- | --- | --- |
+| [Planar](src/planar_benchmark.rs) | Intersection at (13,2), disjoint line and segment on y = 7, point distance 5, signed distance √218 − 5 and exterior disk gap √305 − 12 | CORE clamps line secancy and tangency to zero. A disk gap of zero also covers overlap and containment. |
+| [Curve](src/curve_benchmark.rs) | Strict segment predicates, endpoint contact at parameters 1 and 5/8 through both dispatch paths, length √173 and supporting-circle relations | CORE encodes left as −1. The native segment query gives dimension, while line construction uses infinite supports. Neither supplies the Rust parameters. |
+| [Mesh](src/mesh_benchmark.rs) | Certified plane incidence and triangle membership, closed and strict results at a vertex, transverse segment from (4,4,0) to (9,4,0) and the other polygon index | CORE tests nonempty contact. The known unsafe coplanar clipping case stays excluded. |
+| [Path](src/path_benchmark.rs) | Reversal, lengths, directed order, full-circle membership, two diameter crossings and circle separation | The native axis test supplies no length. Betweenness establishes order only for the selected sites. A negative minimum distance excess allows [zero, one or two crossings](tests/paths.rs). |
+
+The circle adapter now imports both radii as exact integers. Previously
+a radius of 2⁵³ + 1 rounded down by one before subtraction, so a point one
+unit inside could appear incident. Only the one-shot metric result crosses
+the bridge as binary64. The small irrational projections use the differential
+tests' relative allowance of 2 × 10⁻¹² with a scale floor of one. Retained
+runs check exact length equations. The Rust gap calculation requires a
+certified sign before clamping. Approximate and unresolved signs abort
+the run. The [report labels](scripts/measurement-status.mjs) apply the
+same family qualifications to old and new IDs.
+
 ## Unary sign and cubic workloads
 
 Use a fresh output directory for these five replacements. Each invocation

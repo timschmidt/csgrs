@@ -101,6 +101,9 @@ node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
 The analyzer uses the current polynomial and geometry qualifications.
+The [checked geometry guide](INTEGRATION.md#checked-geometry-workloads)
+lists 27 IDs that now require a `.checked` suffix and explains the
+differences between native and Rust witnesses.
 The [sign and cubic guide](INTEGRATION.md#unary-sign-and-cubic-workloads)
 maps retired IDs to the checked cases and explains CORE's conditional zeros.
 Archived campaign reports preserve their original classifications.

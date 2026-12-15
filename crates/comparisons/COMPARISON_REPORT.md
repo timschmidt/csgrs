@@ -28,7 +28,8 @@ totals retain their original dates.
 check discrete answers in all three measurement paths. The
 [unary sign and cubic cases](INTEGRATION.md#unary-sign-and-cubic-workloads)
 now check signs, closed counts, individual isolators and the cubic discriminant.
-The historical
+The [checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
+retain the Rust operands and check exact witnesses. The historical
 suite counts below predate these regressions and the active path test.
 
 ## Executive conclusion
@@ -329,8 +330,8 @@ checks in the feature suites.
 | `line-intersection-2d` | matched | `Line2d::intersection` | `construct_line_intersection_point` | Unique intersection witnesses agree; coincident topology is isolated in the divergent row |
 | `segment-relations-2d` | matched | containment, parallel/coincident and line/segment intersections | point/segment and segment/segment classifiers | Crossings, endpoint touches, overlaps, disjoint cases and degenerate contacts agree |
 | `incircle-2d` | matched | `incircle` | `incircle2` | Inside/outside/boundary signs agree for both triangle windings |
-| `circle-line-segment-2d` | divergent | circle/line distance and segment-boundary relation | `classify_circle_line2`, `classify_circle_segment2` | Intersection topology agrees; exactCore clamps line overlap/secancy to zero instead of preserving a signed boundary distance |
-| `circle-point-distance` | matched | center distance minus radius | Hyper center norm minus radius / supporting-circle APIs | Signed inside, boundary and outside values agree |
+| `circle-line-segment-2d` | divergent | circle/line distance and segment-boundary relation | `classify_circle_line2`, `classify_circle_segment2` | The native line metric merges secancy and tangency. An ignored regression records the clamping. Segment penetration alone gives no boundary count. |
+| `circle-point-distance` | matched | center distance minus radius | Hyper center norm minus radius / supporting-circle APIs | Signed values agree for the tested points. The bridge now preserves integer radii above 2⁵³ through subtraction. |
 | `circle-pair-distance` | adapted | nonnegative clamped circle separation | circle relation plus explicitly clamped supporting distance | Results agree under clamping; exactCore cannot distinguish tangent from secant/overlapping circles by distance alone |
 | `point-distance-2d` | matched | `Point2d::distance` | `Point2` displacement norm | Euclidean distances agree |
 | `line-point-distance-2d` | matched | `Line2d::distance` | wedge magnitude over direction norm | Supporting-line distances agree |
@@ -398,9 +399,9 @@ Enabled by feature `curve`. Evidence: [`tests/curves.rs`](tests/curves.rs) and
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
-| `curve-lines` | matched | `Point2d`, `Line2d`, `Segment2d` | `LineSeg2`, `Segment2::Line` dispatch | Length, side, finite containment, topology, witnesses and enum dispatch agree |
+| `curve-lines` | matched | `Point2d`, `Line2d`, `Segment2d` | `LineSeg2`, `Segment2::Line` dispatch | Shared geometry agrees after reversing the native side sign. Rust additionally checks the endpoint parameters through direct and generic dispatch. |
 | `curve-degenerate-line` | divergent | zero-length `Segment2d` accepted | `LineSeg2::try_new` rejects identical endpoints | Constructor contracts differ |
-| `curve-circles` | adapted | `Circle2d` point/line/circle relations | `CircularArc2` supporting-circle APIs | Full supporting-circle semantics agree; a partial arc's sweep/parameterization has no exactCore counterpart |
+| `curve-circles` | adapted | `Circle2d` point/line/circle relations | `CircularArc2` supporting-circle APIs | The fixed cases compare supporting circles. Clamped separation loses contact type and CORE has no partial sweep. |
 
 ### Higher-level mesh surface (3 families)
 
@@ -420,9 +421,9 @@ Enabled by feature `path`. Evidence: [`tests/paths.rs`](tests/paths.rs) and
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
-| `path-lines` | matched | point/line/segment metrics, incidence and betweenness | `LinePathSegment` | Length, axis, endpoints, equality and certified parameter order agree |
-| `path-circles` | matched | circle signed point distance and boundary facts | `ExplicitCircularArc` full-circle APIs | Full-circle point membership and segment boundary contacts agree; partial sweep is outside the pair |
-| `path-contained-segment` | divergent | signed segment-to-circle-boundary metric | `ExplicitCircularArc::intersect_segment` | A segment wholly inside the disk has a negative exactCore boundary metric but correctly has no boundary hit under Hyper's intersection contract |
+| `path-lines` | matched | point/line/segment metrics, incidence and betweenness | `LinePathSegment` | The tested sites agree on order. Rust also reports the axis length and distinguishes reversed parameter order. |
+| `path-circles` | matched | Full-circle point distance and disk metrics | `ExplicitCircularArc` full-circle APIs | Point membership agrees with zero signed distance on full circles. The disk metrics alone cannot distinguish boundary contacts. |
+| `path-contained-segment` | divergent | Minimum center-to-segment distance minus radius | `ExplicitCircularArc::intersect_segment` | The active disk_penetration_preserves_distinct_segment_boundary_contacts regression checks zero, one and two boundary hits at the same negative sign. |
 
 ## Divergence, adaptation and hazard dossier
 

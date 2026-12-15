@@ -626,18 +626,16 @@ ec_benchmark_fixture *area2_fixture(const std::int64_t *coordinates) {
   });
 }
 
-// Curve, mesh and path fixtures share these constructors without a supplied
-// expectation. A geometric dimension of -1 means disjoint and must be checked.
-const int unchecked_relation = -2;
-
+// A dimension of −1 is a legitimate answer. Every caller supplies its
+// expected sign, Boolean or dimension, including the feature fixtures.
 template <typename T> void observe_relation(const T &result, int expected) {
   benchmark_observe(result);
-  if (expected != unchecked_relation && static_cast<int>(result) != expected)
+  if (static_cast<int>(result) != expected)
     throw std::runtime_error("unexpected geometric relation");
 }
 
 ec_benchmark_fixture *between2_fixture(const std::int64_t *coordinates,
-                                       int expected = unchecked_relation) {
+                                       int expected) {
   const std::shared_ptr<ThreePoints2> state(new ThreePoints2(coordinates));
   return fixture([state, expected]() {
     const bool result = ::between(state->a, state->b, state->c);
@@ -662,7 +660,7 @@ struct Lines2 {
 
 ec_benchmark_fixture *line2_relation_fixture(int operation,
                                              const std::int64_t *coordinates,
-                                             int expected = unchecked_relation) {
+                                             int expected) {
   const std::shared_ptr<Lines2> state(new Lines2(coordinates));
   switch (operation) {
   case 0:
@@ -709,18 +707,13 @@ ec_benchmark_fixture *
 line2_intersection_fixture(const std::int64_t *coordinates) {
   const std::shared_ptr<Lines2> state(new Lines2(coordinates));
   return fixture([state]() {
-    ::GeomObj *object = state->first.intersection(state->second);
-    if (object != 0) {
-      ::Point2d *point = dynamic_cast<::Point2d *>(object);
-      if (point != 0) {
-        const CORE::Expr x = point->X();
-        const CORE::Expr y = point->Y();
-        benchmark_observe(x);
-        benchmark_observe(y);
-      }
-      delete object;
-    }
-    benchmark_observe(object);
+    // The only two callers use the same endpoint contact, at parameters
+    // 1 and 5/8 of the directed segments. Check before releasing the point.
+    std::unique_ptr<::GeomObj> object(state->first.intersection(state->second));
+    const ::Point2d *point = dynamic_cast<const ::Point2d *>(object.get());
+    if (!point || point->X() != 13 || point->Y() != 2)
+      throw std::runtime_error("expected the endpoint (13,2)");
+    benchmark_observe(*point);
   });
 }
 
@@ -741,7 +734,7 @@ struct Segments2 {
 
 ec_benchmark_fixture *
 segment2_relation_fixture(int operation, const std::int64_t *coordinates,
-                          int expected = unchecked_relation) {
+                          int expected) {
   const std::shared_ptr<Segments2> state(new Segments2(coordinates));
   switch (operation) {
   case 0:
@@ -806,13 +799,13 @@ struct CircleLine2State {
 };
 
 ec_benchmark_fixture *circle_line2_fixture(std::int64_t radius,
-                                           const std::int64_t *coordinates) {
+                                           const std::int64_t *coordinates, int expected) {
   const std::shared_ptr<CircleLine2State> state(
       new CircleLine2State(radius, coordinates));
-  return fixture([state]() {
+  return fixture([state, expected]() {
     const CORE::Expr distance = state->circle.distance(state->line);
     const int result = CORE::sign(distance);
-    benchmark_observe(result);
+    observe_relation(result, expected);
   });
 }
 
@@ -832,14 +825,14 @@ struct CircleSegment2State {
 };
 
 ec_benchmark_fixture *circle_segment2_fixture(std::int64_t radius,
-                                              const std::int64_t *coordinates) {
+                                              const std::int64_t *coordinates, int expected) {
   const std::shared_ptr<CircleSegment2State> state(
       new CircleSegment2State(radius, coordinates));
-  return fixture([state]() {
+  return fixture([state, expected]() {
     const CORE::Expr distance =
         state->segment.distance(state->center) - state->radius;
     const int result = CORE::sign(distance);
-    benchmark_observe(result);
+    observe_relation(result, expected);
   });
 }
 
@@ -857,33 +850,42 @@ struct CircleDistance2State {
         second(second_center, expression(second_radius)) {}
 };
 
+// Restore the center distance before checking the nonnegative root.
+// Both circle pairs in these fixtures have a positive exterior gap.
+void observe_distance(const CORE::Expr &result, std::int64_t offset, int squared) {
+  const CORE::Expr length = result + expression(offset);
+  if (length < 0 || length * length != squared)
+    throw std::runtime_error("unexpected planar distance");
+  benchmark_observe(result);
+}
+
 ec_benchmark_fixture *
 circle_distance2_fixture(int operation, std::int64_t first_radius,
                          std::int64_t second_radius,
-                         const std::int64_t *coordinates) {
+                         const std::int64_t *coordinates, int squared) {
   const std::shared_ptr<CircleDistance2State> state(
       new CircleDistance2State(first_radius, second_radius, coordinates));
   if (operation == 0)
-    return fixture([state]() {
+    return fixture([state, squared, first_radius]() {
       const CORE::Expr result = state->first.distance(state->second_center);
-      benchmark_observe(result);
+      observe_distance(result, first_radius, squared);
     });
   if (operation == 1)
-    return fixture([state]() {
+    return fixture([state, squared, first_radius, second_radius]() {
       const CORE::Expr result = state->first.distance(state->second);
-      benchmark_observe(result);
+      observe_distance(result, first_radius + second_radius, squared);
     });
   return 0;
 }
 
-ec_benchmark_fixture *point2_distance_fixture(const std::int64_t *coordinates) {
+ec_benchmark_fixture *point2_distance_fixture(const std::int64_t *coordinates, int squared) {
   const std::shared_ptr<::Point2d> first(
       new ::Point2d(point2(coordinates[0], coordinates[1])));
   const std::shared_ptr<::Point2d> second(
       new ::Point2d(point2(coordinates[2], coordinates[3])));
-  return fixture([first, second]() {
+  return fixture([first, second, squared]() {
     const CORE::Expr result = first->distance(*second);
-    benchmark_observe(result);
+    observe_distance(result, 0, squared);
   });
 }
 
@@ -919,22 +921,22 @@ ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
     return orientation2_fixture(triangle);
   if (is(id, "geometry2.area"))
     return area2_fixture(triangle);
-  if (is(id, "geometry2.line_intersection"))
+  if (is(id, "geometry2.line_intersection.checked"))
     return line2_intersection_fixture(lines);
   if (is(id, "geometry2.incircle"))
     return incircle2_fixture(incircle);
-  if (is(id, "geometry2.circle_line"))
-    return circle_line2_fixture(5, circle_line);
-  if (is(id, "geometry2.circle_segment"))
-    return circle_segment2_fixture(5, circle_line);
-  if (is(id, "geometry2.circle_point_distance")) {
-    return circle_distance2_fixture(0, 5, 0, circle_point);
+  if (is(id, "geometry2.circle_line.checked"))
+    return circle_line2_fixture(5, circle_line, 1);
+  if (is(id, "geometry2.circle_segment.checked"))
+    return circle_segment2_fixture(5, circle_line, 1);
+  if (is(id, "geometry2.circle_point_distance.checked")) {
+    return circle_distance2_fixture(0, 5, 0, circle_point, 218);
   }
-  if (is(id, "geometry2.circle_circle_distance")) {
-    return circle_distance2_fixture(1, 5, 7, circle_circle);
+  if (is(id, "geometry2.circle_circle_distance.checked")) {
+    return circle_distance2_fixture(1, 5, 7, circle_circle, 305);
   }
-  if (is(id, "geometry2.point_distance"))
-    return point2_distance_fixture(points);
+  if (is(id, "geometry2.point_distance.checked"))
+    return point2_distance_fixture(points, 25);
   if (is(id, "geometry2.line_point_distance")) {
     return line2_point_distance_fixture(point_distance);
   }
@@ -993,7 +995,7 @@ struct Lines3 {
 
 ec_benchmark_fixture *line3_relation_fixture(int operation,
                                              const std::int64_t *coordinates,
-                                             int expected = unchecked_relation) {
+                                             int expected) {
   const std::shared_ptr<Lines3> state(new Lines3(coordinates));
   switch (operation) {
   case 0:
@@ -1044,7 +1046,7 @@ struct Segments3 {
 
 ec_benchmark_fixture *
 segment3_relation_fixture(int operation, const std::int64_t *coordinates,
-                          int expected = unchecked_relation) {
+                          int expected) {
   const std::shared_ptr<Segments3> state(new Segments3(coordinates));
   switch (operation) {
   case 0:
@@ -1096,7 +1098,7 @@ struct Plane3State {
 
 ec_benchmark_fixture *plane3_relation_fixture(int operation,
                                               const std::int64_t *coordinates,
-                                              int expected = unchecked_relation) {
+                                              int expected) {
   const std::shared_ptr<Plane3State> state(new Plane3State(coordinates));
   switch (operation) {
   case 0:
@@ -1167,53 +1169,45 @@ struct Triangle3State {
         first(a, b, c), segment(d, e), line(d, e), second(d, e, f) {}
 };
 
-// The separate mesh benchmarks use their own fixtures without a supplied
-// expectation. The spatial triangle catalog always supplies zero or one.
-void observe_triangle(bool result, int expected) {
-  benchmark_observe(result);
-  if (expected >= 0 && static_cast<int>(result) != expected)
-    throw std::runtime_error("unexpected triangle relation");
-}
-
 ec_benchmark_fixture *
 triangle3_relation_fixture(int operation, const std::int64_t *coordinates,
-                           int expected = -1) {
+                           int expected) {
   const std::shared_ptr<Triangle3State> state(new Triangle3State(coordinates));
   switch (operation) {
   case 0:
     return fixture([state, expected]() {
       const bool result = state->first.isCoplanar(state->d);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 1:
     return fixture([state, expected]() {
       const bool result = state->first.contains(state->d);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 2:
     return fixture([state, expected]() {
       const bool result = state->first.isOnEdge(state->d);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 3:
     return fixture([state, expected]() {
       const bool result = state->first.inside(state->d);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 4:
     return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->segment);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 5:
     return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->line);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   case 6:
     return fixture([state, expected]() {
       const bool result = state->first.do_intersect(state->second);
-      observe_triangle(result, expected);
+      observe_relation(result, expected);
     });
   default:
     return 0;
@@ -1479,87 +1473,87 @@ ec_benchmark_fixture *curve_fixture(const std::string &id) {
   static const std::int64_t circle_point[] = {0, 0, 13, 7};
   static const std::int64_t circle_circle[] = {0, 0, 12, 0};
 
-  if (is(id, "curve.line_length"))
-    return point2_distance_fixture(line_points);
-  if (is(id, "curve.line_side"))
-    return line2_relation_fixture(0, line_query);
-  if (is(id, "curve.line_contains_point")) {
-    return segment2_relation_fixture(0, line_query);
+  if (is(id, "curve.line_length.checked"))
+    return point2_distance_fixture(line_points, 173);
+  if (is(id, "curve.line_side.checked"))
+    return line2_relation_fixture(0, line_query, -1);
+  if (is(id, "curve.line_contains_point.checked")) {
+    return segment2_relation_fixture(0, line_query, 0);
   }
-  if (is(id, "curve.line_intersection_topology")) {
-    return segment2_relation_fixture(1, intersections);
+  if (is(id, "curve.line_intersection_topology.checked")) {
+    return segment2_relation_fixture(1, intersections, 0);
   }
-  if (is(id, "curve.line_intersection_witness")) {
+  if (is(id, "curve.line_intersection_witness.checked")) {
     return line2_intersection_fixture(intersections);
   }
-  if (is(id, "curve.segment_dispatch")) {
-    return segment2_relation_fixture(1, intersections);
+  if (is(id, "curve.segment_dispatch.checked")) {
+    return segment2_relation_fixture(1, intersections, 0);
   }
-  if (is(id, "curve.supporting_line_circle")) {
-    return circle_line2_fixture(5, circle_line);
+  if (is(id, "curve.supporting_line_circle.checked")) {
+    return circle_line2_fixture(5, circle_line, 1);
   }
-  if (is(id, "curve.circle_point_distance")) {
-    return circle_distance2_fixture(0, 5, 0, circle_point);
+  if (is(id, "curve.circle_point_distance.checked")) {
+    return circle_distance2_fixture(0, 5, 0, circle_point, 218);
   }
-  if (is(id, "curve.circle_circle_relation")) {
-    return circle_distance2_fixture(1, 5, 5, circle_circle);
+  if (is(id, "curve.circle_circle_relation.checked")) {
+    return circle_distance2_fixture(1, 5, 5, circle_circle, 144);
   }
   return 0;
 }
 
 ec_benchmark_fixture *mesh_fixture(const std::string &id) {
   static const std::int64_t point[] = {0, 0, 0, 13, 2, 0, 3, 17, 0,
-                                       4, 4, 0, 0,  0, 0, 0, 0,  0};
+                                       4, 4, 0, 0, 0, 0, 0, 0, 1};
   static const std::int64_t boundary[] = {0,  0, 0, 13, 2, 0, 3, 17, 0,
-                                          13, 2, 0, 0,  0, 0, 0, 0,  0};
+                                          13, 2, 0, 0, 0, 0, 0, 0, 1};
   static const std::int64_t intersection[] = {0, 0, 0,  13, 2, 0, 3, 17, 0,
                                               4, 4, -7, 4,  4, 7, 9, 4,  0};
 
-  if (is(id, "mesh.plane_point_classification")) {
-    return plane3_relation_fixture(1, point);
+  if (is(id, "mesh.plane_point_classification.checked")) {
+    return plane3_relation_fixture(1, point, 0);
   }
-  if (is(id, "mesh.triangle_contains_point")) {
-    return triangle3_relation_fixture(1, point);
+  if (is(id, "mesh.triangle_contains_point.checked")) {
+    return triangle3_relation_fixture(1, point, 1);
   }
-  if (is(id, "mesh.triangle_contains_point_strictly")) {
-    return triangle3_relation_fixture(3, point);
+  if (is(id, "mesh.triangle_contains_point_strictly.checked")) {
+    return triangle3_relation_fixture(3, point, 1);
   }
-  if (is(id, "mesh.triangle_boundary_point")) {
-    return triangle3_relation_fixture(2, boundary);
+  if (is(id, "mesh.triangle_boundary_point.checked")) {
+    return triangle3_relation_fixture(2, boundary, 1);
   }
-  if (is(id, "mesh.triangle_triangle_intersection")) {
-    return triangle3_relation_fixture(6, intersection);
+  if (is(id, "mesh.triangle_triangle_intersection.checked")) {
+    return triangle3_relation_fixture(6, intersection, 1);
   }
   return 0;
 }
 
 ec_benchmark_fixture *path_fixture(const std::string &id) {
   static const std::int64_t line_points[] = {-2, 3, 6, -3};
-  static const std::int64_t axis[] = {0, 4, 12, 4, 0, 0, 0, 0};
+  static const std::int64_t axis[] = {0, 4, 12, 4, 0, 0, 1, 0};
   static const std::int64_t endpoints[] = {-2, 3, 6, -3, 6, -3, -2, 3};
   static const std::int64_t order[] = {0, 0, 2, 0, 8, 0};
   static const std::int64_t circle_point[] = {0, 0, 3, 4};
   static const std::int64_t circle_segment[] = {0, 0, -10, 0, 10, 0};
   static const std::int64_t circle_circle[] = {0, 0, 12, 0};
 
-  if (is(id, "path.line_length"))
-    return point2_distance_fixture(line_points);
-  if (is(id, "path.line_axis_classification")) {
-    return line2_relation_fixture(6, axis);
+  if (is(id, "path.line_length.checked"))
+    return point2_distance_fixture(line_points, 100);
+  if (is(id, "path.line_axis_classification.checked")) {
+    return line2_relation_fixture(6, axis, 1);
   }
-  if (is(id, "path.line_endpoint_equality")) {
-    return segment2_relation_fixture(2, endpoints);
+  if (is(id, "path.line_endpoint_equality.checked")) {
+    return segment2_relation_fixture(2, endpoints, 1);
   }
-  if (is(id, "path.line_parameter_order"))
-    return between2_fixture(order);
-  if (is(id, "path.circle_point_membership")) {
-    return circle_distance2_fixture(0, 5, 0, circle_point);
+  if (is(id, "path.line_parameter_order.checked"))
+    return between2_fixture(order, 1);
+  if (is(id, "path.circle_point_membership.checked")) {
+    return circle_distance2_fixture(0, 5, 0, circle_point, 25);
   }
-  if (is(id, "path.circle_segment_intersection")) {
-    return circle_segment2_fixture(5, circle_segment);
+  if (is(id, "path.circle_segment_intersection.checked")) {
+    return circle_segment2_fixture(5, circle_segment, -1);
   }
-  if (is(id, "path.circle_circle_relation")) {
-    return circle_distance2_fixture(1, 5, 5, circle_circle);
+  if (is(id, "path.circle_circle_relation.checked")) {
+    return circle_distance2_fixture(1, 5, 5, circle_circle, 144);
   }
   return 0;
 }

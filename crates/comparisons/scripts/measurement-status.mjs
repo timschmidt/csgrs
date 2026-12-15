@@ -2,6 +2,23 @@
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
 export function measurementWarning(operation) {
+  // Checked fixtures add result validation and retain all Rust inputs.
+  // The family limitations also apply to the archived measurements.
+  operation = operation.replace(/\.checked$/, "");
+  if (operation === "geometry2.circle_line" || operation === "geometry2.circle_segment" ||
+      operation === "curve.line_side" || operation.startsWith("mesh.triangle_") ||
+      operation === "path.circle_segment_intersection") return "divergent-family";
+
+  // A native dimension, metric or betweenness test can omit the actual
+  // parameters, boundary witnesses or order delivered by the Rust API.
+  if ([
+    "geometry2.circle_circle_distance",
+    "curve.line_intersection_topology", "curve.line_intersection_witness",
+    "curve.segment_dispatch", "curve.supporting_line_circle", "curve.circle_circle_relation",
+    "path.line_axis_classification", "path.line_parameter_order",
+    "path.circle_point_membership", "path.circle_circle_relation",
+  ].includes(operation)) return "adapted";
+
   // The old cubic returned opposite signs. Both Rust count paths ran
   // isolation without projecting the report or applying the interval.
   if (operation === "polynomial.discriminant") return "historical-mismatch";

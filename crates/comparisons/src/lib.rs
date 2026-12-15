@@ -31,8 +31,15 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 pub mod cubic_benchmark;
+#[cfg(feature = "curve")]
+pub mod curve_benchmark;
+#[cfg(feature = "mesh")]
+pub mod mesh_benchmark;
 /// Concrete workload names accepted by both measurement paths.
 mod operation_catalog;
+#[cfg(feature = "path")]
+pub mod path_benchmark;
+pub mod planar_benchmark;
 /// Checked planar and spatial relations shared across measurement paths.
 mod relation_benchmark;
 /// Shared spatial triangle inputs and checked Boolean projections.
@@ -981,9 +988,13 @@ pub fn circle2_relation(operation: i32, radius: i64, coordinates: [i64; 6]) -> i
     unsafe { ec_circle2_relation(operation, radius, coordinates.as_ptr()) }
 }
 
-/// CORE circle distance. Operation `0` is signed circle-to-point distance;
-/// operation `1` is circle-to-circle separation, clamped to zero on overlap.
-/// Coordinates are the first center followed by the point or second center.
+/// Pass integer centers and radii exactly and project only the final distance
+/// to binary64. The first coordinate pair is the first center. The second
+/// pair is the query point for selector 0 or the second center for selector 1.
+/// Selector 0 subtracts the first radius from the point distance.
+/// Selector 1 subtracts both radii and clamps negative results to zero, so
+/// containment, contact and overlap can all produce zero. Negative radii or
+/// other selectors panic. Native exceptions return NaN.
 pub fn circle2_distance(
     operation: i32,
     first_radius: i64,
@@ -1455,27 +1466,27 @@ mod smoke_tests {
     #[test]
     fn retained_feature_fixtures_construct_and_run() {
         let feature_operations = [
-            "curve.line_length",
-            "curve.line_side",
-            "curve.line_contains_point",
-            "curve.line_intersection_topology",
-            "curve.line_intersection_witness",
-            "curve.segment_dispatch",
-            "curve.supporting_line_circle",
-            "curve.circle_point_distance",
-            "curve.circle_circle_relation",
-            "mesh.plane_point_classification",
-            "mesh.triangle_contains_point",
-            "mesh.triangle_contains_point_strictly",
-            "mesh.triangle_boundary_point",
-            "mesh.triangle_triangle_intersection",
-            "path.line_length",
-            "path.line_axis_classification",
-            "path.line_endpoint_equality",
-            "path.line_parameter_order",
-            "path.circle_point_membership",
-            "path.circle_segment_intersection",
-            "path.circle_circle_relation",
+            "curve.line_length.checked",
+            "curve.line_side.checked",
+            "curve.line_contains_point.checked",
+            "curve.line_intersection_topology.checked",
+            "curve.line_intersection_witness.checked",
+            "curve.segment_dispatch.checked",
+            "curve.supporting_line_circle.checked",
+            "curve.circle_point_distance.checked",
+            "curve.circle_circle_relation.checked",
+            "mesh.plane_point_classification.checked",
+            "mesh.triangle_contains_point.checked",
+            "mesh.triangle_contains_point_strictly.checked",
+            "mesh.triangle_boundary_point.checked",
+            "mesh.triangle_triangle_intersection.checked",
+            "path.line_length.checked",
+            "path.line_axis_classification.checked",
+            "path.line_endpoint_equality.checked",
+            "path.line_parameter_order.checked",
+            "path.circle_point_membership.checked",
+            "path.circle_segment_intersection.checked",
+            "path.circle_circle_relation.checked",
         ];
 
         for operation in feature_operations {

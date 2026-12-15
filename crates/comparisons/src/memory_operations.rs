@@ -7,15 +7,11 @@
 use std::cmp::Ordering;
 use std::hint::black_box;
 
-use hypercurve::{CircularArc2, LineSeg2, Point2 as CurvePoint2, Segment2};
-use hyperlattice::{Complex, HomogeneousPoint3, Matrix3, Matrix4, Vector2, Vector3, Vector4};
+use hyperlattice::{Complex, Matrix3, Matrix4, Vector2, Vector3, Vector4};
 use hyperlimit::{
-    Plane3, Point2, Point3, PredicatePolicy, classify_circle_line2, classify_circle_segment2,
-    construct_line_intersection_point, incircle2, orient2, orient2d_value, orient3,
-    point_plane_value,
+    Plane3, PredicatePolicy, incircle2, orient2, orient2d_value, orient3, point_plane_value,
 };
-use hypermesh::{ConvexPolygon, MeshContext, Plane, convex_triangle, intersect_polygons};
-use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment};
+use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
 use hypersolve::{
     BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter,
@@ -26,7 +22,8 @@ use hypertri::{PointD, TriangulationContext};
 
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
-    cubic_benchmark,
+    cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
+    planar_benchmark, planar_benchmark::point as p2,
 };
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -96,21 +93,6 @@ fn real(text: &str) -> Real {
 /// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
-}
-
-/// Construct a Cartesian planar predicate input from integer coordinates.
-fn p2(x: i64, y: i64) -> Point2 {
-    Point2::new(r(x), r(y))
-}
-
-/// Construct a Cartesian spatial predicate input from integer coordinates.
-fn p3(x: i64, y: i64, z: i64) -> Point3 {
-    Point3::new(r(x), r(y), r(z))
-}
-
-/// Construct an integer point in the curve API for segment and arc fixtures.
-fn curve_point(x: i64, y: i64) -> CurvePoint2 {
-    CurvePoint2::new(r(x), r(y))
 }
 
 /// Parse an unsigned byte after a family prefix and enforce the inclusive upper
@@ -443,16 +425,6 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
         _ => {}
     }
 
-    if id == "geometry2.line_intersection" {
-        let a = p2(0, 0);
-        let b = p2(13, 2);
-        let c = p2(3, 17);
-        let d = p2(19, -7);
-        return Some(Box::new(move || {
-            drop(black_box(construct_line_intersection_point(&a, &b, &c, &d)));
-        }));
-    }
-
     match id {
         "geometry2.incircle" => {
             let a = p2(0, 0);
@@ -463,65 +435,18 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
                 black_box(incircle2(&a, &b, &c, &query, POLICY));
             }))
         }
-        "geometry2.circle_line" => {
-            let center = p2(0, 0);
-            let radius_squared = r(25);
-            let a = p2(-10, 7);
-            let b = p2(10, 7);
-            Some(Box::new(move || {
-                let _ = black_box(classify_circle_line2(
-                    &center,
-                    &radius_squared,
-                    &a,
-                    &b,
-                    POLICY,
-                ));
-            }))
+        "geometry2.line_intersection.checked" => Some(measured(planar_benchmark::intersection())),
+        "geometry2.circle_line.checked" => Some(measured(planar_benchmark::circle_line(POLICY))),
+        "geometry2.circle_segment.checked" => {
+            Some(measured(planar_benchmark::circle_segment(POLICY)))
         }
-        "geometry2.circle_segment" => {
-            let center = p2(0, 0);
-            let radius_squared = r(25);
-            let a = p2(-10, 7);
-            let b = p2(10, 7);
-            Some(Box::new(move || {
-                let _ = black_box(classify_circle_segment2(
-                    &center,
-                    &radius_squared,
-                    &a,
-                    &b,
-                    POLICY,
-                ));
-            }))
+        "geometry2.circle_point_distance.checked" => {
+            Some(measured(planar_benchmark::circle_point_distance()))
         }
-        "geometry2.circle_point_distance" => {
-            let center = p2(0, 0);
-            let query = p2(13, 7);
-            let radius = r(5);
-            Some(Box::new(move || {
-                drop(black_box((&query - &center).norm() - radius.clone()));
-            }))
+        "geometry2.circle_circle_distance.checked" => {
+            Some(measured(planar_benchmark::circle_gap(POLICY)))
         }
-        "geometry2.circle_circle_distance" => {
-            let first = p2(0, 0);
-            let second = p2(17, 4);
-            let radii = r(12);
-            Some(Box::new(move || {
-                let separation = (&second - &first).norm() - radii.clone();
-                let output = if separation.partial_cmp(&Real::zero()) == Some(Ordering::Greater) {
-                    separation
-                } else {
-                    Real::zero()
-                };
-                drop(black_box(output));
-            }))
-        }
-        "geometry2.point_distance" => {
-            let a = p2(0, 0);
-            let b = p2(3, 4);
-            Some(Box::new(move || {
-                drop(black_box((&a - &b).norm()));
-            }))
-        }
+        "geometry2.point_distance.checked" => Some(measured(planar_benchmark::point_distance())),
         "geometry2.line_point_distance" => {
             let a = p2(0, 0);
             let b = p2(13, 2);
@@ -541,9 +466,16 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
                 let direction = &b - &a;
                 let offset = &query - &a;
                 let projection = direction.dot(&offset);
-                let output = if projection.partial_cmp(&Real::zero()) != Some(Ordering::Greater) {
+                let output = if projection
+                    .partial_cmp(&Real::zero())
+                    .expect("integer projection sign")
+                    != Ordering::Greater
+                {
                     offset.norm()
-                } else if projection.partial_cmp(&direction.norm_squared()) != Some(Ordering::Less)
+                } else if projection
+                    .partial_cmp(&direction.norm_squared())
+                    .expect("integer projection extent")
+                    != Ordering::Less
                 {
                     (&query - &b).norm()
                 } else {
@@ -618,9 +550,16 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
                 let direction = &b - &a;
                 let offset = &query - &a;
                 let projection = direction.dot(&offset);
-                let output = if projection.partial_cmp(&Real::zero()) != Some(Ordering::Greater) {
+                let output = if projection
+                    .partial_cmp(&Real::zero())
+                    .expect("integer projection sign")
+                    != Ordering::Greater
+                {
                     offset.norm()
-                } else if projection.partial_cmp(&direction.norm_squared()) != Some(Ordering::Less)
+                } else if projection
+                    .partial_cmp(&direction.norm_squared())
+                    .expect("integer projection extent")
+                    != Ordering::Less
                 {
                     (&query - &b).norm()
                 } else {
@@ -756,266 +695,81 @@ fn triangulation_runner(id: &str) -> Option<Runner> {
     }))
 }
 
-/// Construct a radius-five semicircle from opposite horizontal endpoints.
-/// The small integer centers keep both endpoint additions in range.
-fn curve_arc(center_x: i64) -> CircularArc2 {
-    CircularArc2::try_from_center(
-        curve_point(center_x + 5, 0),
-        curve_point(center_x - 5, 0),
-        curve_point(center_x, 0),
-        false,
-    )
-    .expect("fixed circular-arc fixture")
-}
-
-/// Retain lines and arcs for curve queries, including generic segment dispatch.
-/// Both intersection IDs construct the same line witness. Errors in checked
-/// fixture construction or predicates abort the worker.
+/// Use the checked curve timing closures with identical retained operands.
 fn curve_runner(id: &str) -> Option<Runner> {
     match id {
-        "curve.line_length" => {
-            let line = LineSeg2::try_new(curve_point(0, 0), curve_point(13, 2)).unwrap();
-            Some(Box::new(move || {
-                drop(black_box(line.length_squared().sqrt().unwrap()));
-            }))
+        "curve.line_length.checked" => Some(measured(curve_benchmark::line_length())),
+        "curve.line_side.checked" => Some(measured(curve_benchmark::line_side())),
+        "curve.line_contains_point.checked" => {
+            Some(measured(curve_benchmark::line_contains_point()))
         }
-        "curve.line_side" => {
-            let line = LineSeg2::try_new(curve_point(0, 0), curve_point(13, 2)).unwrap();
-            let query = curve_point(4, 4);
-            Some(Box::new(move || {
-                let _ = black_box(
-                    line.classify_point(&query)
-                        .expect("fixed curve fixture must certify"),
-                );
-            }))
+        "curve.line_intersection_topology.checked" => {
+            Some(measured(curve_benchmark::intersection()))
         }
-        "curve.line_contains_point" => {
-            let line = LineSeg2::try_new(curve_point(0, 0), curve_point(13, 2)).unwrap();
-            let query = curve_point(4, 4);
-            Some(Box::new(move || {
-                let _ = black_box(
-                    line.contains_point(&query)
-                        .expect("fixed curve fixture must certify"),
-                );
-            }))
+        "curve.line_intersection_witness.checked" => {
+            Some(measured(curve_benchmark::intersection()))
         }
-        "curve.line_intersection_topology" | "curve.line_intersection_witness" => {
-            let first = LineSeg2::try_new(curve_point(0, 0), curve_point(13, 2)).unwrap();
-            let second = LineSeg2::try_new(curve_point(3, 17), curve_point(19, -7)).unwrap();
-            Some(Box::new(move || {
-                drop(black_box(
-                    first
-                        .intersect_line(&second)
-                        .expect("fixed curve fixture must certify"),
-                ));
-            }))
+        "curve.segment_dispatch.checked" => Some(measured(curve_benchmark::segment_dispatch())),
+        "curve.supporting_line_circle.checked" => {
+            Some(measured(curve_benchmark::supporting_line_circle()))
         }
-        "curve.segment_dispatch" => {
-            let first =
-                Segment2::Line(LineSeg2::try_new(curve_point(0, 0), curve_point(13, 2)).unwrap());
-            let second =
-                Segment2::Line(LineSeg2::try_new(curve_point(3, 17), curve_point(19, -7)).unwrap());
-            Some(Box::new(move || {
-                drop(black_box(
-                    first
-                        .intersect_segment(&second)
-                        .expect("fixed curve fixture must certify"),
-                ));
-            }))
+        "curve.circle_point_distance.checked" => {
+            Some(measured(curve_benchmark::circle_point_distance()))
         }
-        "curve.supporting_line_circle" => {
-            let circle = curve_arc(0);
-            let line = LineSeg2::try_new(curve_point(-10, 7), curve_point(10, 7)).unwrap();
-            Some(Box::new(move || {
-                drop(black_box(
-                    line.supporting_line_circle_relation(&circle)
-                        .expect("fixed curve fixture must certify"),
-                ));
-            }))
+        "curve.circle_circle_relation.checked" => {
+            Some(measured(curve_benchmark::circle_circle_relation()))
         }
-        "curve.circle_point_distance" => {
-            let circle = curve_arc(0);
-            let query = curve_point(13, 7);
-            Some(Box::new(move || {
-                drop(black_box(
-                    query.distance_squared(circle.center()).sqrt().unwrap() - r(5),
-                ));
-            }))
-        }
-        "curve.circle_circle_relation" => {
-            let first = curve_arc(0);
-            let second = curve_arc(12);
-            Some(Box::new(move || {
-                drop(black_box(
-                    first
-                        .circle_relation(&second)
-                        .expect("fixed curve fixture must certify"),
-                ));
-            }))
-        }
+
         _ => None,
     }
 }
 
-/// Embed a finite Cartesian point with unit weight for mesh containment.
-fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
-    HomogeneousPoint3::new(
-        point.x.clone(),
-        point.y.clone(),
-        point.z.clone(),
-        Real::one(),
-    )
-}
-
-/// Build a nondegenerate indexed triangle under the mesh policy. Unwrap the
-/// fixed construction and retain only the polygon, discarding its receipt.
-fn mesh_triangle(points: [[i64; 3]; 3], index: isize) -> ConvexPolygon {
-    convex_triangle(
-        &MESH_CONTEXT,
-        &p3(points[0][0], points[0][1], points[0][2]),
-        &p3(points[1][0], points[1][1], points[1][2]),
-        &p3(points[2][0], points[2][1], points[2][2]),
-        0,
-        index,
-    )
-    .unwrap()
-    .into_value()
-}
-
-/// Retain plane and polygon fixtures for classification, containment or
-/// intersection. The endpoint boundary test unwraps closed and strict
-/// containment and observes their Boolean difference.
+/// Use the checked mesh timing closures with identical retained operands.
 fn mesh_runner(id: &str) -> Option<Runner> {
     match id {
-        "mesh.plane_point_classification" => {
-            let query = p3(4, 4, 0);
-            let plane = Plane::from_points(&p3(0, 0, 0), &p3(13, 2, 0), &p3(3, 17, 0));
-            Some(Box::new(move || {
-                drop(black_box(hypermesh::classify_point(
-                    &MESH_CONTEXT,
-                    &query,
-                    &plane,
-                )));
-            }))
-        }
-        "mesh.triangle_contains_point" => {
-            let triangle = mesh_triangle([[0, 0, 0], [13, 2, 0], [3, 17, 0]], 0);
-            let query = homogeneous(&p3(4, 4, 0));
-            Some(Box::new(move || {
-                drop(black_box(triangle.contains_point(&MESH_CONTEXT, &query)));
-            }))
-        }
-        "mesh.triangle_contains_point_strictly" => {
-            let triangle = mesh_triangle([[0, 0, 0], [13, 2, 0], [3, 17, 0]], 0);
-            let query = homogeneous(&p3(4, 4, 0));
-            Some(Box::new(move || {
-                drop(black_box(
-                    triangle.contains_point_strictly(&MESH_CONTEXT, &query),
-                ));
-            }))
-        }
-        "mesh.triangle_boundary_point" => {
-            let triangle = mesh_triangle([[0, 0, 0], [13, 2, 0], [3, 17, 0]], 0);
-            let endpoint = homogeneous(&p3(13, 2, 0));
-            Some(Box::new(move || {
-                let closed = triangle
-                    .contains_point(&MESH_CONTEXT, &endpoint)
-                    .unwrap()
-                    .into_value();
-                let strict = triangle
-                    .contains_point_strictly(&MESH_CONTEXT, &endpoint)
-                    .unwrap()
-                    .into_value();
-                black_box(closed && !strict);
-            }))
-        }
-        "mesh.triangle_triangle_intersection" => {
-            let first = mesh_triangle([[0, 0, 0], [13, 2, 0], [3, 17, 0]], 0);
-            let second = mesh_triangle([[4, 4, -7], [4, 4, 7], [9, 4, 0]], 1);
-            Some(Box::new(move || {
-                drop(black_box(intersect_polygons(
-                    &MESH_CONTEXT,
-                    &first,
-                    &second,
-                    1,
-                )));
-            }))
-        }
+        "mesh.plane_point_classification.checked" => Some(measured(
+            mesh_benchmark::plane_point_classification(MESH_CONTEXT),
+        )),
+        "mesh.triangle_contains_point.checked" => Some(measured(
+            mesh_benchmark::triangle_contains_point(MESH_CONTEXT),
+        )),
+        "mesh.triangle_contains_point_strictly.checked" => Some(measured(
+            mesh_benchmark::triangle_contains_point_strictly(MESH_CONTEXT),
+        )),
+        "mesh.triangle_boundary_point.checked" => Some(measured(
+            mesh_benchmark::triangle_boundary_point(MESH_CONTEXT),
+        )),
+        "mesh.triangle_triangle_intersection.checked" => Some(measured(
+            mesh_benchmark::triangle_triangle_intersection(MESH_CONTEXT),
+        )),
+
         _ => None,
     }
 }
 
-/// Build a fixed nondegenerate path segment, panicking on invalid input.
-fn path_line(x0: i64, y0: i64, x1: i64, y1: i64) -> LinePathSegment {
-    LinePathSegment::new(p2(x0, y0), p2(x1, y1), POLICY).unwrap()
-}
-
-/// Use equal positive-x endpoints to select a full counterclockwise circle.
-/// The fixed radii are positive and the endpoint sum fits in a signed integer.
-fn path_circle(center_x: i64, radius: i64) -> ExplicitCircularArc {
-    ExplicitCircularArc::new(
-        p2(center_x, 0),
-        r(radius),
-        p2(center_x + radius, 0),
-        p2(center_x + radius, 0),
-        ArcDirection::Ccw,
-        POLICY,
-    )
-    .unwrap()
-}
-
-/// Retain path segments for length, axis, endpoint and parameter comparisons,
-/// or full circles for point membership, diameter intersection and separation.
+/// Use the checked path timing closures with identical retained operands.
 fn path_runner(id: &str) -> Option<Runner> {
     match id {
-        "path.line_length" => {
-            let line = path_line(-2, 3, 6, -3);
-            Some(Box::new(move || {
-                drop(black_box(line.euclidean_length().unwrap()));
-            }))
+        "path.line_length.checked" => Some(measured(path_benchmark::line_length(POLICY))),
+        "path.line_axis_classification.checked" => {
+            Some(measured(path_benchmark::line_axis_classification(POLICY)))
         }
-        "path.line_axis_classification" => {
-            let line = path_line(0, 4, 12, 4);
-            Some(Box::new(move || {
-                drop(black_box(line.axis_length(POLICY)));
-            }))
+        "path.line_endpoint_equality.checked" => {
+            Some(measured(path_benchmark::line_endpoint_equality(POLICY)))
         }
-        "path.line_endpoint_equality" => {
-            let first = path_line(-2, 3, 6, -3);
-            let second = path_line(6, -3, -2, 3);
-            Some(Box::new(move || {
-                let _ = black_box(first.exact_endpoint_equal(&second, POLICY));
-            }))
+        "path.line_parameter_order.checked" => {
+            Some(measured(path_benchmark::line_parameter_order(POLICY)))
         }
-        "path.line_parameter_order" => {
-            let line = path_line(0, 0, 10, 0);
-            let first = p2(2, 0);
-            let second = p2(8, 0);
-            Some(Box::new(move || {
-                let _ = black_box(line.compare_points_along(&first, &second, POLICY));
-            }))
+        "path.circle_point_membership.checked" => {
+            Some(measured(path_benchmark::circle_point_membership(POLICY)))
         }
-        "path.circle_point_membership" => {
-            let circle = path_circle(0, 5);
-            let query = p2(3, 4);
-            Some(Box::new(move || {
-                let _ = black_box(circle.classify_point(&query, POLICY));
-            }))
+        "path.circle_segment_intersection.checked" => Some(measured(
+            path_benchmark::circle_segment_intersection(POLICY),
+        )),
+        "path.circle_circle_relation.checked" => {
+            Some(measured(path_benchmark::circle_circle_relation(POLICY)))
         }
-        "path.circle_segment_intersection" => {
-            let circle = path_circle(0, 5);
-            let crossing = path_line(-10, 0, 10, 0);
-            Some(Box::new(move || {
-                drop(black_box(circle.intersect_segment(&crossing, POLICY)));
-            }))
-        }
-        "path.circle_circle_relation" => {
-            let first = path_circle(0, 5);
-            let second = path_circle(12, 5);
-            Some(Box::new(move || {
-                drop(black_box(first.classify_circle_relation(&second, POLICY)));
-            }))
-        }
+
         _ => None,
     }
 }

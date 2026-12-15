@@ -530,3 +530,29 @@ fn checked_scalar_and_cubic_ids_replace_the_archived_workloads() {
         }
     }
 }
+
+/// Retired probes did not check results or used different setup boundaries.
+/// Reusing a name would mix distinct contracts in one measurement directory.
+#[test]
+fn checked_geometry_fixtures_replace_the_unchecked_runs() {
+    let mut count = 0;
+    for &id in COMPARABLE_OPERATION_IDS {
+        if let Some(archive) = id.strip_suffix(".checked") {
+            count += 1;
+            assert!(!COMPARABLE_OPERATION_IDS.contains(&archive));
+            assert!(exactcore_hyper_comparison::PreparedBenchmark::new(archive).is_err());
+            exactcore_hyper_comparison::PreparedBenchmark::new(id)
+                .unwrap()
+                .run_iterations(2)
+                .unwrap();
+            #[cfg(feature = "memory-profile")]
+            {
+                assert!(exactcore_hyper_comparison::HyperMemoryOperation::new(archive).is_err());
+                exactcore_hyper_comparison::HyperMemoryOperation::new(id)
+                    .unwrap()
+                    .run_iterations(2);
+            }
+        }
+    }
+    assert_eq!(count, 27);
+}
