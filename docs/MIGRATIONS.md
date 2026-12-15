@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit stitching and ts-circuit routing (2026-12-15)
+
+Assign a conductor to each index in a stitching span. A gap now yields
+`LayoutValidationIssue::InvalidZonePolicy` and direct realization stops
+with `ZoneStitchingStop::InvalidPolicy` before the first candidate.
+Check copper keepouts on every connected layer, including internal
+lands. A site must clear each applicable polygon by at least the land
+radius plus the authored edge clearance. Rebuild derived vias, routing
+obstacles and fabrication evidence after applying this change.
+
+For `SimpleRouteJson`, supply unique, nonblank layer names and unique
+indices. Include all conductors between each returned via’s endpoints.
+Successive vias must share the same exact point and the preceding exit
+layer must match the next entry layer. Give the original JSON text to
+`TscircuitRoutingImportReport::from_str`. Parsing and reserializing it
+through binary64 first can erase short segments. Numeric import records
+now retain the original number spelling. Recheck candidates whose
+coordinates previously rounded to the same value.
+
+Handle three new `TscircuitRoutingError` variants. `Scalar` retains
+the field and original arithmetic error. `Undecided` retains the strict
+predicate request and stage. For `CollapsedDimension`, try increasing
+`decimal_places` up to 15 and check that the emitted dimensions and
+board bounds survive. Rebuild the routing problem after layout changes.
+Projection records now show the number token written to JSON, which
+may omit trailing zeros. Line orientation is computed before projection.
+Check proposals against the exact source layout because rounding can
+change clearance even when every dimension survives.
+
 ## Hypercircuit and HyperDRC readiness (2026-12-15)
 
 Handle `DrcHandoffOmission::NetClassResolution` if the class graph has

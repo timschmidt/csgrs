@@ -39460,6 +39460,95 @@ The scope and field suites passed 14 and seven tests respectively.
 The repository budget passed. Of 3,254 tracked Rust sources, 281 still
 lack an exact ledger reference. Full CI remains waived.
 
+## Hypercircuit stitching spans and SimpleRouteJson (2026-12-15)
+
+Read `crates/hypercircuit/src/stitching.rs`,
+`crates/hypercircuit/src/tscircuit_routing.rs` and
+`crates/hypercircuit/examples/tscircuit_router_handoff.rs` through
+the grid, import, export and replay paths. Revisited conductor admission
+in `crates/hypercircuit/src/layout.rs`, adjacent-layer transitions in
+`crates/hypercircuit/src/autoroute.rs`, exact displacement recovery and
+via restoration in `crates/hypercircuit/src/routing.rs` and land emission
+in `crates/hypercircuit/src/materialize.rs`. These last reviews cover the
+named paths only. P6, P8, P19, P30 and P35–P37 govern failure and evidence
+at these boundaries.
+
+Three new cases in `crates/hypercircuit/tests/stitching.rs` failed
+on c498da033. The grid produced vias through absent conductors and
+ignored selected copper layers. Apply the same inclusive span check
+to authored vias, via styles, stitching and imported vias. The shared
+keepout predicate selects a via whenever any of its lands is restricted.
+A four-conductor fixture checks span 0 through 2, a restriction on
+each layer, a disjoint layer, empty and non-copper scopes and the
+surviving land inventory after strict materialization. At radius one
+and edge clearance one, distance one rejects and distance two passes.
+A missing layer stops before examining a center.
+
+Added nine tests in `crates/hypercircuit/tests/autoroute.rs`. Eight
+reproduced failures before the fixes. The ninth checks typed refusal
+and its error source. Reused `crates/hypercircuit/tests/support/symbolic.rs`
+for the strict sign fixture.
+
+- Binary64 parsing merged 1 with 1.000000000000000001 and deleted
+  the connecting wire. Enable serde_json's raw_value feature in
+  `crates/hypercircuit/Cargo.toml` and parse the original numeric
+  tokens into Hyperreal. Preserve exponent spelling, negative zero and
+  trailing zeros in the receipt. A quoted number remains invalid.
+- A second via overwrote the preceding exit without checking its
+  center or layer. Validate each transition using exact equality.
+  Reject ambiguous layer aliases and gaps in a returned span.
+- Decimal output could remove positive widths and collapse board
+  bounds. Check the emitted values and preserve the serialized number
+  spellings. The board of width 0.001 fails at two decimal places and
+  succeeds at three. Missing placement patterns now return errors.
+  A crossing walk through all four corners now records boxing.
+- A diagonal with two rational displacements of 2^-1500 previously
+  returned an untyped exhausted length. Use the routing norm recovery
+  and compute the angle before projection. The direction is 45 degrees
+  even though binary64 cannot carry the legs. The second fixture with
+  one leg scaled by pi preserves the original scalar exhaustion and
+  identifies the failed segment. A refused width order retains the
+  Hyperlimit stage and request separately from a proved zero.
+- The example placed a ground line over the signal. Its assertion on
+  the three ground segments failed before the detour. The corrected
+  example checks every endpoint, appends four routes and validates
+  the layout. A separate Rust consumer linked to the local layout
+  build retained a 10^-30 displacement, shared endpoint and original
+  exponent token through import, then appended the candidate and
+  exported six obstacles. Neither check ran an external router.
+  Projection still has no guarantee of preserved clearance.
+
+Private HTML and JSON under layout alone and with drc, interchange and
+lceda show 123/123 named items in ts-circuit routing, 68/68 in stitching,
+471/471 in autoroute and 440/596 in layout, excluding derived members.
+The example has 2/2. Inspected rendered import, dimension, via scope and
+grid contracts. Expanded bodies carried documentation on 83/83 combined
+library tests, 65/65 autoroute, 19/19 stitching, 2/2 curved routing and
+the routing corpus test. Layout alone had 27/27 library, 61/61 autoroute
+and 1/1 corpus bodies. Counts measure attached documentation separately
+from the source reads.
+
+With rustc 1.100.0 on x86_64 Linux, matching combined dev dependencies
+including raw_value, incremental compilation off and no debuginfo, the
+summed object text in the Hypercircuit rlib grew from 23,405,237 to
+23,458,303 bytes. Archive size grew from 140,372,470 to 140,586,104
+bytes. These isolate the crate sources and exclude the dependency
+feature's own size. Import keeps borrowed raw values and parses each
+record list separately. The conductor check now visits intermediate
+indices. No timing or shipped size improvement is claimed.
+
+The combined library, autoroute, curved routing, layout, materialize,
+release workflow, routing corpus, stitching and workflow targets passed
+212 tests. After rebuilding the handoff from the exact layout used for
+each metric test, all 65 combined autoroute cases passed again. Layout
+alone passed 89 library, autoroute and corpus tests. The example passed.
+Workspace formatting, private Cargo docs and Clippy on the combined
+targets and example passed. Rustdoc and Clippy denied warnings.
+Verbose Cargo builds emitted third-party warnings. The scope and field
+suites passed 14 and seven tests. The repository budget passed. The
+inventory finds 280 of 3,254 Rust sources without an exact ledger
+reference. Full CI remains waived for this session.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39473,9 +39562,13 @@ import. Trace process coverage when aggregation is disabled or blocked,
 inherited materialization certainty and capability profile digest failures.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
-Trace line-length refusals through TSCircuit, copper-scoped via lands in
-stitching, pair and via clearance between provisional paths, unresolved
-placement probe dimensions and ordering failures in routing sort callbacks.
+Continue the layout audit with its remaining private and variant fields,
+placement helpers and class resolver. Check pair and via clearance between
+provisional paths, unresolved placement probe dimensions and ordering
+failures in routing sort callbacks. Follow ts-circuit intake through repeated
+object keys, zero-length paths and semantic restoration diagnostics. Check
+the interaction of back-side pad layer mapping with nonconsecutive conductor
+IDs across import, placement, routing and materialization.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

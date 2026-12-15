@@ -787,6 +787,16 @@ impl PcbRoute {
     }
 }
 
+/// Require a land on every indexed conductor in the inclusive span.
+/// The caller chooses whether a single-layer span is meaningful.
+pub(crate) fn conductor_span_present(
+    first: TraceLayer,
+    last: TraceLayer,
+    has_conductor: impl Fn(TraceLayer) -> bool,
+) -> bool {
+    first <= last && (first.0..=last.0).all(|index| has_conductor(TraceLayer(index)))
+}
+
 /// Retained via connecting a contiguous copper-layer span.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
@@ -919,6 +929,8 @@ impl Default for CopperZoneIslandPolicy {
 }
 
 /// Deterministic square-grid stitching-via realization policy for one zone.
+/// The span must include the zone and have a conductor at every index.
+/// Copper keepouts on any of those conductors constrain the land clearance.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CopperZoneStitchingPolicy {
@@ -1029,6 +1041,20 @@ pub enum KeepoutScope {
 }
 
 impl KeepoutScope {
+    /// Test the entire inclusive copper span, in either traversal direction.
+    /// Each intervening conductor carries a land. Component exclusions do
+    /// not constrain drill sites.
+    pub(crate) fn applies_to_via(&self, first: TraceLayer, last: TraceLayer) -> bool {
+        match self {
+            Self::All | Self::Vias => true,
+            Self::Copper(layers) => {
+                let span = first.min(last)..=first.max(last);
+                layers.iter().any(|layer| span.contains(layer))
+            }
+            Self::Components => false,
+        }
+    }
+
     /// An explicit empty copper selection places no restriction on any feature.
     pub(crate) fn is_empty(&self) -> bool {
         matches!(self, Self::Copper(layers) if layers.is_empty())
@@ -2116,10 +2142,9 @@ impl PcbLayout {
                     net: via.net.clone(),
                 });
             }
-            if via.start_layer > via.end_layer
-                || (via.start_layer.0..=via.end_layer.0)
-                    .any(|layer| !routing_layers.contains(&TraceLayer(layer)))
-                || !is_strictly_positive(&via.land_diameter)
+            if !conductor_span_present(via.start_layer, via.end_layer, |layer| {
+                routing_layers.contains(&layer)
+            }) || !is_strictly_positive(&via.land_diameter)
                 || !is_strictly_positive(&via.drill_diameter)
                 || !matches!(
                     via.drill_diameter.predicate_cmp(&via.land_diameter),
@@ -2215,10 +2240,9 @@ impl PcbLayout {
             let mut spans = BTreeSet::new();
             let spans_valid = style.allowed_spans.iter().all(|span| {
                 span.start_layer < span.end_layer
-                    && routing_layers.contains(&span.start_layer)
-                    && routing_layers.contains(&span.end_layer)
-                    && (span.start_layer.0..=span.end_layer.0)
-                        .all(|layer| routing_layers.contains(&TraceLayer(layer)))
+                    && conductor_span_present(span.start_layer, span.end_layer, |layer| {
+                        routing_layers.contains(&layer)
+                    })
                     && spans.insert((span.start_layer, span.end_layer))
             });
             let mask_valid =

@@ -265,6 +265,118 @@ fn stitching_cap_is_explicit_in_reports_and_exports() {
     )));
 }
 
+/// A generated land exists on every conductor in the inclusive span. Check
+/// the buried land independently of the zone and of the two outer lands.
+#[test]
+fn stitching_respects_each_selected_land_layer() {
+    let (circuit, mut layout) = fixture(100);
+    for index in [2, 3] {
+        layout.stackup.layers.push(StackupLayer {
+            name: format!("L{index}"),
+            kind: StackupLayerKind::Conductor(TraceLayer(index)),
+            thickness: Real::one(),
+            material: None,
+        });
+    }
+    layout.zones[0].stitching.as_mut().unwrap().end_layer = TraceLayer(2);
+    for (scope, blocked) in [
+        (KeepoutScope::Copper(vec![TraceLayer(3)]), false),
+        (KeepoutScope::Copper(vec![]), false),
+        (KeepoutScope::Components, false),
+        (KeepoutScope::All, true),
+        (KeepoutScope::Vias, true),
+        (KeepoutScope::Copper(vec![TraceLayer(1)]), true),
+        (KeepoutScope::Copper(vec![TraceLayer(0)]), true),
+        (KeepoutScope::Copper(vec![TraceLayer(2)]), true),
+    ] {
+        layout.keepouts[0].scope = scope.clone();
+        assert!(layout.validate(&circuit).is_valid());
+        let report = layout.realize_stitching_vias().unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.evidence[0].candidates, 9);
+        assert_eq!(
+            report.evidence[0].rejected.keepout,
+            usize::from(blocked),
+            "{scope:?}"
+        );
+        assert_eq!(report.evidence[0].accepted, 8 - usize::from(blocked));
+        assert_eq!(
+            report.vias.iter().any(|via| via.center == p(8, 8)),
+            !blocked
+        );
+    }
+    layout.keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(1)]);
+    let report = layout
+        .materialize(
+            &circuit,
+            &hypercircuit::MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(report.drills.len(), 8);
+    assert_eq!(report.stitching_realizations[0].rejected.keepout, 1);
+    assert!(
+        !report
+            .copper_features
+            .iter()
+            .any(|f| f.source == "via:ground-zone-stitch-1-1")
+    );
+    let lands = report
+        .copper_features
+        .iter()
+        .filter(|f| f.source == "via:ground-zone-stitch-1-0")
+        .map(|f| f.layer)
+        .collect::<Vec<_>>();
+    assert_eq!(lands, [TraceLayer(0), TraceLayer(1), TraceLayer(2)]);
+}
+
+/// The via center lies outside this back-layer exclusion. Reject intrusion into
+/// the one-unit edge clearance and allow exact equality at radius plus clearance.
+#[test]
+fn stitching_copper_clearance_includes_the_land_radius() {
+    let (_, mut layout) = fixture(100);
+    layout.keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(1)]);
+    for (left, blocked) in [(9, true), (10, false)] {
+        layout.keepouts[0].boundary = vec![p(left, 7), p(11, 7), p(11, 9), p(left, 9)];
+        let report = layout.realize_stitching_vias().unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.evidence[0].rejected.keepout, usize::from(blocked));
+        assert_eq!(
+            report.vias.iter().any(|via| via.center == p(8, 8)),
+            !blocked
+        );
+    }
+}
+
+/// Both endpoints exist but layer 1 is absent. Do not publish a via or let
+/// materialization manufacture copper on the absent layer.
+#[test]
+fn stitching_requires_a_contiguous_conductor_span() {
+    let (circuit, mut layout) = fixture(100);
+    layout.vias.clear();
+    layout.stackup.layers[1].kind = StackupLayerKind::Conductor(TraceLayer(2));
+    layout.zones[0].stitching.as_mut().unwrap().end_layer = TraceLayer(2);
+    let report = layout.realize_stitching_vias().unwrap();
+    assert_eq!(
+        report.evidence[0].stop,
+        Some(hypercircuit::ZoneStitchingStop::InvalidPolicy)
+    );
+    assert_eq!(report.evidence[0].candidates, 0);
+    assert!(report.vias.is_empty());
+    assert!(layout.validate(&circuit).issues.contains(
+        &hypercircuit::LayoutValidationIssue::InvalidZonePolicy(layout.zones[0].id.clone())
+    ));
+    assert!(
+        layout
+            .materialize(
+                &circuit,
+                &hypercircuit::MaterializationContext::STRICT,
+                MaterializationOptions::default()
+            )
+            .is_err()
+    );
+}
+
 /// A one-via cap bounds this regression even when the first invalid grid point is wrongly accepted.
 #[test]
 fn invalid_stitching_policy_never_publishes_a_candidate() {

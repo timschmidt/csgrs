@@ -13,7 +13,7 @@ use hyperreal::{Real, RealSign};
 
 use crate::{
     BoardBoundaryGeometry, BoardBoundaryGeometryError, CopperZone, CopperZoneStitchingPolicy,
-    KeepoutScope, PcbLayout, PcbVia, Plating, StackupLayerKind, ViaId, ViaMaskDisposition, ZoneId,
+    PcbKeepout, PcbLayout, PcbVia, Plating, StackupLayerKind, ViaId, ViaMaskDisposition, ZoneId,
 };
 
 impl CopperZoneStitchingPolicy {
@@ -36,8 +36,11 @@ impl CopperZoneStitchingPolicy {
             || self.start_layer > zone
             || zone > self.end_layer
             || self.start_layer >= self.end_layer
-            || !has_conductor(self.start_layer)
-            || !has_conductor(self.end_layer)
+            || !crate::layout::conductor_span_present(
+                self.start_layer,
+                self.end_layer,
+                has_conductor,
+            )
             || self.maximum_vias == 0
         {
             return Some(false);
@@ -155,7 +158,7 @@ pub struct ZoneStitchingRejectionCounts {
     pub outside_zone: usize,
     /// The clearance disc extended beyond the substrate or into a cutout.
     pub board_or_cutout: usize,
-    /// A via/all-scoped keepout rejected the land.
+    /// A via, all-feature or overlapping copper-layer keepout rejected the land.
     pub keepout: usize,
     /// The generated land conflicted with an authored or earlier generated via.
     pub via_collision: usize,
@@ -228,6 +231,10 @@ impl PcbLayout {
     /// candidate limit counts each examined center. A resource denial, including
     /// cancellation from an enclosing solver scope, discards the entire report.
     ///
+    /// Test the land radius plus edge clearance against via and all-feature
+    /// exclusions and copper exclusions on any connected layer. Exact
+    /// clearance equality passes. An undecided distance leaves a partial grid.
+    ///
     /// Grid origins are derived from each zone's exact lower bound plus the
     /// authored land-radius/edge inset. Candidate order and ids are therefore
     /// stable under unrelated board edits.
@@ -293,6 +300,11 @@ impl PcbLayout {
             let max_y = max.y - inset.clone();
             let mut y = min.y + inset.clone();
             let mut row = 0_usize;
+            let keepouts = self.keepouts.iter().filter(|keepout| {
+                keepout
+                    .scope
+                    .applies_to_via(policy.start_layer, policy.end_layer)
+            });
             'rows: loop {
                 check_stitching_work()?;
                 match y.predicate_cmp(&max_y) {
@@ -331,13 +343,13 @@ impl PcbLayout {
                     evidence.candidates += 1;
                     let center = Point2::new(x.clone(), y.clone());
                     match candidate_status(
-                        self,
+                        keepouts.clone(),
                         board_boundary,
                         zone,
                         &center,
                         &inset,
                         &half_land,
-                        &report.vias,
+                        self.vias.iter().chain(&report.vias),
                     ) {
                         CandidateStatus::Accept => {
                             let id =
@@ -438,15 +450,16 @@ enum CandidateStatus {
     ),
 }
 
-/// Check the zone, board, via-scoped keepouts and prior lands in that order, using the land radius plus the authored edge clearance.
-fn candidate_status(
-    layout: &PcbLayout,
+/// Check the zone, board, applicable keepouts and prior lands in that order.
+/// The boundary radius includes the edge clearance once.
+fn candidate_status<'a, 'b>(
+    keepouts: impl Iterator<Item = &'a PcbKeepout>,
     board_boundary: &BoardBoundaryGeometry,
     zone: &CopperZone,
     center: &Point2,
     boundary_radius: &Real,
     land_radius: &Real,
-    generated: &[PcbVia],
+    prior_vias: impl Iterator<Item = &'b PcbVia>,
 ) -> CandidateStatus {
     match circle_within_polygon(&zone.boundary, center, boundary_radius) {
         Some(true) => {}
@@ -459,12 +472,9 @@ fn candidate_status(
         Ok(Classification::Uncertain(reason)) => return CandidateStatus::BoardUndecided(reason),
         Err(source) => return CandidateStatus::BoardError(source),
     }
-    for keepout in &layout.keepouts {
+    for keepout in keepouts {
         if work_budget::exhaustion().is_some() {
             return CandidateStatus::Indeterminate;
-        }
-        if !matches!(keepout.scope, KeepoutScope::All | KeepoutScope::Vias) {
-            continue;
         }
         match circle_disjoint_from_polygon(&keepout.boundary, center, boundary_radius) {
             Some(true) => {}
@@ -473,7 +483,7 @@ fn candidate_status(
         }
     }
     let edge_clearance = boundary_radius.clone() - land_radius.clone();
-    for via in layout.vias.iter().chain(generated) {
+    for via in prior_vias {
         if work_budget::exhaustion().is_some() {
             return CandidateStatus::Indeterminate;
         }

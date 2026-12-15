@@ -4,6 +4,14 @@
 
 ### Breaking
 
+- Stitching and returned ts-circuit vias require every conductor in
+  the inclusive span. Stitching checks copper keepouts on each land.
+- Handle `TscircuitRoutingError::Scalar`, `Undecided` and
+  `CollapsedDimension`. Export computes line directions before finite
+  projection and records the JSON spelling of emitted values.
+  Import preserves decimal tokens and checks continuity between vias.
+  Conductor names and indices must identify layers unambiguously.
+
 - Handle `DrcHandoffOmission::NetClassResolution`, `DrcHandoffOmission::TestAccess`
   and `TestIntentIssue::UndecidedProbeDiameter`. Unspecified slot plating
   now blocks release. Readiness requires zero blocking coverage records.

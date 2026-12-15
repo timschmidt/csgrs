@@ -1,4 +1,6 @@
-//! Export a checked board to ts-circuit `SimpleRouteJson` and restore a solver result.
+//! Export a two-resistor board to ts-circuit `SimpleRouteJson` and restore a
+//! local candidate. The structural check leaves physical clearance and
+//! electrical connectivity to separate board checks.
 
 use hypercircuit::{
     BoardOutline, Design, Footprint, PcbStackup, Plating, Real, RoutingProblemReport,
@@ -9,6 +11,8 @@ use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 use serde_json::json;
 
+/// Build two resistor connections and check the candidate’s exact detour
+/// before appending it. The example supplies a fixed reply locally.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "tscircuit-router-handoff",
@@ -61,6 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "pcb_trace_id": "GND",
             "route": [
                 {"route_type": "wire", "x": 4, "y": 5, "width": 1, "layer": "F.Cu"},
+                {"route_type": "wire", "x": 4, "y": 8, "width": 1, "layer": "F.Cu"},
+                {"route_type": "wire", "x": 16, "y": 8, "width": 1, "layer": "F.Cu"},
                 {"route_type": "wire", "x": 16, "y": 5, "width": 1, "layer": "F.Cu"}
             ]
         }
@@ -74,6 +80,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             via_plating: Plating::Plated,
         },
     )?;
+    // The return path must rise clear of the signal before crossing its X range.
+    let ground_routes = imported
+        .solution
+        .routes
+        .iter()
+        .filter(|route| route.net.as_str() == "GND");
+    let expected = [((4, 5), (4, 8)), ((4, 8), (16, 8)), ((16, 8), (16, 5))];
+    assert_eq!(ground_routes.clone().count(), expected.len());
+    for (route, (start, end)) in ground_routes.zip(expected) {
+        let point = |(x, y): (i32, i32)| Point2::new(Real::from(x), Real::from(y));
+        assert_eq!(route.segments[0].start(), &point(start));
+        assert_eq!(route.segments[0].end(), &point(end));
+    }
     let routed = imported.solution.append_to(&checked.layout)?;
     assert!(routed.validate(&checked.circuit).is_valid());
 

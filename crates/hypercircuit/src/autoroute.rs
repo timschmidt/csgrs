@@ -5263,7 +5263,7 @@ fn pair_heuristic(
 }
 
 /// Require the expanded via disc inside the board and clear of all-feature and via
-/// exclusions, plus copper exclusions on either incident conductor.
+/// exclusions, plus copper exclusions anywhere in the inclusive conductor span.
 fn via_is_legal(
     layout: &PcbLayout,
     boundary: &BoardBoundaryGeometry,
@@ -5280,13 +5280,7 @@ fn via_is_legal(
         Classification::Uncertain(_) => return None,
     }
     for keepout in &layout.keepouts {
-        let applies = match keepout.scope {
-            KeepoutScope::All | KeepoutScope::Vias => true,
-            KeepoutScope::Copper(ref layers) => {
-                conductors.iter().any(|layer| layers.contains(layer))
-            }
-            KeepoutScope::Components => false,
-        };
+        let applies = keepout.scope.applies_to_via(conductors[0], conductors[1]);
         if applies && !circle_disjoint_from_polygon(&keepout.boundary, point, radius)? {
             return Some(false);
         }

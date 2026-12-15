@@ -3,6 +3,9 @@
 
 #![cfg(feature = "layout")]
 
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
 use std::cmp::Ordering;
 
 use hypercircuit::{
@@ -306,6 +309,292 @@ fn small_metric_line(irrational_y: bool) -> LinePathSegment {
         hyperlimit::PredicatePolicy::STRICT,
     )
     .unwrap()
+}
+
+/// Supply a valid two-layer via policy for exact protocol import tests.
+fn import_options() -> TscircuitRoutingImportOptions {
+    TscircuitRoutingImportOptions {
+        via_land_diameter: Real::one(),
+        via_drill_diameter: (Real::one() / Real::from(2)).unwrap(),
+        via_plating: Plating::Plated,
+    }
+}
+
+/// A difference below binary64 resolution still defines a nonempty wire.
+/// Preserve the spelling of the mantissa, exponent and width.
+#[test]
+fn tscircuit_retains_source_decimal_and_short_segment() {
+    let (circuit, layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let source = r#"{"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+        {"route_type":"wire","x":1,"y":-0.0,"width":0.1000,"layer":"F.Cu"},
+        {"route_type":"wire","x":1.000000000000000001,"y":0E+1,"width":1.00e-1,"layer":"F.Cu"}
+    ]}]}"#;
+    let imported =
+        TscircuitRoutingImportReport::from_str(&handoff.problem, source, import_options()).unwrap();
+    assert_eq!(imported.solution.routes.len(), 1);
+    let wire = &imported.solution.routes[0];
+    assert_eq!(
+        wire.segments[0].end().x.clone() - Real::one(),
+        "1e-18".parse::<Real>().unwrap()
+    );
+    assert_eq!(wire.width, (Real::one() / Real::from(10)).unwrap());
+    assert_eq!(
+        imported
+            .numeric_imports
+            .iter()
+            .map(|i| i.source.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "1",
+            "-0.0",
+            "0.1000",
+            "1.000000000000000001",
+            "0E+1",
+            "1.00e-1"
+        ]
+    );
+    let quoted = source.replace("1.00e-1", "\"1.00e-1\"");
+    assert!(
+        matches!(TscircuitRoutingImportReport::from_str(&handoff.problem, &quoted, import_options()),
+        Err(TscircuitRoutingError::InvalidField(path)) if path == "traces[0].route[1].width")
+    );
+}
+
+/// Each via must start on the previous feature’s exact endpoint and layer,
+/// including a previous via with no intervening wire.
+#[test]
+fn tscircuit_checks_consecutive_via_continuity() {
+    let (circuit, layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let vias = |x, layer| {
+        let source = json!({"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+            {"route_type":"via","x":2,"y":3,"from_layer":"F.Cu","to_layer":"B.Cu"},
+            {"route_type":"via","x":x,"y":3,"from_layer":layer,"to_layer":"F.Cu"}
+        ]}]});
+        TscircuitRoutingImportReport::from_str(
+            &handoff.problem,
+            &source.to_string(),
+            import_options(),
+        )
+    };
+    assert_eq!(vias(2, "B.Cu").unwrap().solution.vias.len(), 2);
+    for result in [vias(3, "B.Cu"), vias(2, "F.Cu")] {
+        assert!(
+            matches!(result, Err(TscircuitRoutingError::InvalidRoute(ref field)) if field.contains("route[1]"))
+        );
+    }
+}
+
+/// Even a positive minimum can disappear at the selected output precision.
+#[test]
+fn tscircuit_refuses_collapsed_positive_dimensions() {
+    let (circuit, layout) = fixture(true);
+    let export = |layout: &PcbLayout, width| {
+        let handoff = RoutingProblemReport::from_layout(&circuit, layout).unwrap();
+        handoff.export_tscircuit_simple_route_json(
+            layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(width),
+                decimal_places: 2,
+            },
+        )
+    };
+    let tiny = (Real::one() / Real::from(1000)).unwrap();
+    assert_eq!(
+        export(&layout, tiny.clone()).unwrap_err(),
+        TscircuitRoutingError::CollapsedDimension("minTraceWidth".into())
+    );
+    let mut tiny_pad = layout.clone();
+    tiny_pad.land_patterns[0].pads[0].shape = PadShape::Circle { diameter: tiny };
+    assert!(
+        matches!(export(&tiny_pad, Real::one()), Err(TscircuitRoutingError::CollapsedDimension(field)) if field.ends_with(".width"))
+    );
+    let ok = export(&layout, Real::one()).unwrap();
+    let document: serde_json::Value = serde_json::from_str(&ok.json).unwrap();
+    let minimum = ok
+        .projections
+        .iter()
+        .find(|p| p.field == "minTraceWidth")
+        .unwrap();
+    assert_eq!(minimum.emitted, document["minTraceWidth"].to_string());
+}
+
+/// A changed layout can lose a footprint after the handoff was constructed.
+#[test]
+fn tscircuit_missing_pattern_is_an_export_error() {
+    let (circuit, mut layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    layout.land_patterns.clear();
+    let result = handoff.export_tscircuit_simple_route_json(
+        &layout,
+        TscircuitRoutingExportOptions {
+            fallback_min_trace_width: Some(Real::one()),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(TscircuitRoutingError::InvalidGeometry(_))
+    ));
+}
+
+/// A crossing four-corner walk loses area information when boxed.
+#[test]
+fn tscircuit_crossed_corners_record_boxing() {
+    let (circuit, mut layout) = fixture(false);
+    let id = KeepoutId::new("crossed").unwrap();
+    layout.keepouts.push(PcbKeepout {
+        id: id.clone(),
+        scope: KeepoutScope::All,
+        boundary: vec![p(1, 1), p(3, 3), p(3, 1), p(1, 3)],
+    });
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let result = handoff
+        .export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        result
+            .omissions
+            .contains(&TscircuitRoutingOmission::KeepoutBoxed(id))
+    );
+}
+
+/// Squaring the two legs can exhaust refinement. The rational witness has
+/// an exact 45-degree direction even though both components underflow.
+#[test]
+fn tscircuit_direction_precedes_numeric_projection() {
+    let (circuit, mut layout) = fixture(false);
+    layout.routes = metric_candidate(small_metric_line(false)).routes;
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let projection = handoff
+        .export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let direction = projection
+        .projections
+        .iter()
+        .find(|p| p.field == "obstacle.route.A[0].ccwRotationDegrees")
+        .unwrap();
+    assert_eq!(direction.emitted.parse::<f64>().unwrap(), 45.0);
+}
+
+/// Duplicate conductor names and missing intermediate conductors cannot
+/// determine the lands of a returned via.
+#[test]
+fn tscircuit_requires_unambiguous_conductor_spans() {
+    let (circuit, layout) = fixture(true);
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let source = r#"{"traces":[{"type":"pcb_trace","pcb_trace_id":"A","route":[
+        {"route_type":"via","x":2,"y":3,"from_layer":"F.Cu","to_layer":"B.Cu"}
+    ]}]}"#;
+    let import =
+        |problem| TscircuitRoutingImportReport::from_str(problem, source, import_options());
+    let mut sparse = handoff.problem.clone();
+    sparse.layer_aliases[1].layer = TraceLayer(2);
+    assert!(import(&sparse).is_err());
+    let mut duplicate = handoff.clone();
+    let mut inner = duplicate.problem.layer_aliases[0].clone();
+    inner.layer = TraceLayer(2);
+    duplicate.problem.layer_aliases.push(inner);
+    assert!(import(&duplicate.problem).is_err());
+    assert!(
+        duplicate
+            .export_tscircuit_simple_route_json(
+                &layout,
+                TscircuitRoutingExportOptions {
+                    fallback_min_trace_width: Some(Real::one()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(import(&handoff.problem).unwrap().solution.vias.len(), 1);
+}
+
+/// Treat a narrow but nonempty board that disappears during projection as a
+/// precision failure. Increasing precision restores the two distinct bounds.
+#[test]
+fn tscircuit_requires_distinct_emitted_bounds() {
+    let (circuit, mut layout) = fixture(false);
+    layout.placements.clear();
+    layout.outline = BoardOutline::rectangle("0.001".parse().unwrap(), Real::one()).unwrap();
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let export = |decimal_places| {
+        handoff.export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                decimal_places,
+            },
+        )
+    };
+    assert_eq!(
+        export(2).unwrap_err(),
+        TscircuitRoutingError::CollapsedDimension("bounds.width".into())
+    );
+    let doc: serde_json::Value = serde_json::from_str(&export(3).unwrap().json).unwrap();
+    assert_eq!(doc["bounds"]["maxX"].as_f64(), Some(0.001));
+}
+
+/// Keep a strict order refusal separate from a proved zero and from the
+/// original exhausted scalar norm on the route lacking rational recovery.
+#[test]
+fn tscircuit_preserves_measurement_and_order_failures() {
+    use std::error::Error;
+    let (circuit, mut layout) = fixture(false);
+    let export = |layout: &PcbLayout, width| {
+        let handoff = RoutingProblemReport::from_layout(&circuit, layout).unwrap();
+        handoff.export_tscircuit_simple_route_json(
+            layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(width),
+                ..Default::default()
+            },
+        )
+    };
+    let width = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        compare_reals(&width, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("fixture requires an unresolved order")
+    };
+    assert_eq!(
+        export(&layout, width).unwrap_err(),
+        TscircuitRoutingError::Undecided {
+            field: "fallback_min_trace_width".into(),
+            needed,
+            stage
+        }
+    );
+    assert_eq!(
+        export(&layout, Real::zero()).unwrap_err(),
+        TscircuitRoutingError::InvalidOptions
+    );
+    layout.routes = metric_candidate(small_metric_line(true)).routes;
+    let error = export(&layout, Real::one()).unwrap_err();
+    assert_eq!(
+        error,
+        TscircuitRoutingError::Scalar {
+            field: "obstacle.route.A[0].length".into(),
+            source: hyperreal::Problem::Exhausted
+        }
+    );
+    assert_eq!(
+        error.source().unwrap().downcast_ref::<hyperreal::Problem>(),
+        Some(&hyperreal::Problem::Exhausted)
+    );
 }
 
 /// Recover both rational legs before reporting the exact diagonal
@@ -3568,9 +3857,7 @@ fn grid_cost_in_pitches_is_independent_of_expansion_count() {
 #[test]
 fn grid_initialization_distinguishes_unknown_order_from_invalid_policy() {
     let (circuit, layout) = fixture(false);
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let zero = symbolic::symbolic_zero();
     assert!(
         compare_reals(&zero, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
             .value()

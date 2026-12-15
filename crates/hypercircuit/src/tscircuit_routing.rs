@@ -1,10 +1,15 @@
 //! Audited `SimpleRouteJson` interoperability for ts-circuit-compatible routers.
 //!
-//! HyperCircuit remains authoritative for logical nets, physical layers, pad
-//! ownership, rules, and process intent. This adapter projects a conservative
-//! rectangular obstacle problem into the finite JSON protocol used by
-//! `@tscircuit/capacity-autorouter`, then reconstructs returned wire/via paths
-//! through HyperPath before they become semantic layout objects.
+//! Use the circuit and layout that produced the routing problem. The adapter
+//! sends rectangular obstacles, connection points and one global minimum
+//! width to a finite JSON router. Boxing can add excluded area, and rounding
+//! can shift or shrink an obstacle. The projection provides no enclosure or
+//! topology guarantee after rounding.
+//!
+//! Import reads decimal tokens exactly relative to the returned document.
+//! HyperPath validates individual primitives. Check the assembled candidate
+//! against the original board for connectivity, clearance and process rules.
+//! A successful import alone establishes none of those properties.
 
 use crate::predicate::RealPredicateExt as _;
 use std::{
@@ -15,13 +20,13 @@ use std::{
 };
 
 use hyperlattice::Point2;
-use hyperlimit::PredicatePolicy;
+use hyperlimit::{PredicateOutcome, PredicatePolicy};
 use hyperpath::{
     LinePathSegment, PcbTrace, PcbViaStack, SpecctraRoute, SweptLineSegment, TraceLayer,
     ViaDrillIntent,
 };
 use hyperreal::Real;
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Number, Value, json, value::RawValue};
 
 use crate::{
     BoardContour, BoardSide, CircuitInstanceId, KeepoutId, KeepoutScope, NetId, PadId, PadShape,
@@ -32,13 +37,15 @@ use crate::{
 /// Finite JSON projection policy for a ts-circuit routing problem.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TscircuitRoutingExportOptions {
-    /// Maximum decimal places written for every exact scalar.
+    /// Fractional digits for fixed rounding after binary64 projection, from 0 to 15.
+    /// JSON serialization can remove trailing zeros or use scientific notation.
     pub decimal_places: usize,
-    /// Explicit global width when retained net classes do not provide one.
+    /// Optional positive width included in the global minimum even when rules exist.
     pub fallback_min_trace_width: Option<Real>,
 }
 
 impl Default for TscircuitRoutingExportOptions {
+    /// Round to six fractional places and require at least one retained rule width.
     fn default() -> Self {
         Self {
             decimal_places: 6,
@@ -52,50 +59,74 @@ impl Default for TscircuitRoutingExportOptions {
 pub struct TscircuitRoutingProjection {
     /// Stable semantic source field.
     pub field: String,
-    /// Exact retained value or exact source expression.
+    /// Display of the retained scalar before projection. Keep the source model
+    /// for exact replay because this text can omit opaque expression details.
     pub exact: String,
     /// Decimal JSON token sent to the external router.
     pub emitted: String,
 }
 
-/// Retained routing facts conservatively lowered to `SimpleRouteJson`.
+/// Shape, layer or rule information lost during projection to `SimpleRouteJson`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TscircuitRoutingOmission {
     /// A non-rectangular board is represented only by its exact exterior bounds.
     BoardBoundaryReducedToBounds,
     /// A non-rectangular cutout became its conservative bounding rectangle.
-    CutoutBoxed { index: usize },
+    CutoutBoxed {
+        /// Zero-based position in the board cutout list.
+        index: usize,
+    },
     /// A non-rectangular keepout became its conservative bounding rectangle.
-    KeepoutBoxed(KeepoutId),
+    KeepoutBoxed(
+        /// Restriction replaced by its axis-aligned bounds.
+        KeepoutId,
+    ),
     /// A via-only or component-only keepout was widened to all routing layers.
-    KeepoutScopeWidened(KeepoutId),
+    KeepoutScopeWidened(
+        /// Restriction projected onto every conductor.
+        KeepoutId,
+    ),
     /// A non-rectangular pad became a conservative rectangular obstacle.
     PadShapeBoxed {
+        /// Placed owner of the terminal.
         instance: CircuitInstanceId,
+        /// Pad within that instance.
         pad: PadId,
     },
     /// A non-rectangular copper zone became a conservative rectangular obstacle.
-    CopperZoneBoxed(ZoneId),
+    CopperZoneBoxed(
+        /// Pour whose polygon was replaced by its bounds.
+        ZoneId,
+    ),
     /// A curved retained route became a conservative bounding obstacle.
-    CurvedRouteBoxed(RouteId),
+    CurvedRouteBoxed(
+        /// Owning route, repeated once for each boxed curve.
+        RouteId,
+    ),
     /// Distinct retained per-net widths became the protocol's one global minimum.
-    PerNetWidthsCollapsed { distinct_widths: usize },
-    /// A plated terminal spanning multiple layers used one protocol endpoint layer.
+    PerNetWidthsCollapsed {
+        /// Count of distinct rule and fallback widths under strict comparison.
+        distinct_widths: usize,
+    },
+    /// A terminal spanning multiple layers used one protocol endpoint layer.
     MultilayerTerminalCollapsed {
+        /// Placed owner of the terminal.
         instance: CircuitInstanceId,
+        /// Pad within that instance.
         pad: PadId,
+        /// Number of candidate conductors before selecting the first.
         layers: usize,
     },
 }
 
-/// A ts-circuit routing problem plus complete projection/loss evidence.
+/// Finite routing document with scalar receipts and recorded shape and rule reductions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TscircuitSimpleRouteJsonReport {
     /// Pretty-printed protocol document.
     pub json: String,
     /// Every exact scalar projected to a finite JSON number.
     pub projections: Vec<TscircuitRoutingProjection>,
-    /// Conservative semantic reductions required by the protocol.
+    /// Reductions recorded here. Also inspect the source routing problem’s omissions.
     pub omissions: Vec<TscircuitRoutingOmission>,
 }
 
@@ -117,7 +148,7 @@ pub struct TscircuitRoutingNumericImport {
     pub field: String,
     /// Source JSON numeric token.
     pub source: String,
-    /// Exact decimal retained by HyperCircuit.
+    /// Display of the imported real. Use the source token for numeric replay.
     pub exact: String,
 }
 
@@ -133,36 +164,85 @@ pub struct TscircuitRoutingImportReport {
 /// Failure at the finite `SimpleRouteJson` adapter boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TscircuitRoutingError {
-    /// Projection precision or fallback width policy is invalid.
+    /// Precision, trace width or the via land and drill policy is invalid.
     InvalidOptions,
     /// No retained or explicitly supplied minimum trace width exists.
     MissingMinimumTraceWidth,
-    /// An exact value has no finite decimal projection.
-    NonFinite(String),
+    /// An exact value has no usable finite binary64 projection.
+    NonFinite(
+        /// Field whose binary64 projection failed.
+        String,
+    ),
+    /// A strictly positive dimension rounded to zero at the chosen precision.
+    CollapsedDimension(
+        /// Protocol field whose finite representation lost its positive extent.
+        String,
+    ),
+    /// A coordinate or geometric measurement could not be constructed.
+    Scalar {
+        /// Input field or derived obstacle quantity that failed.
+        field: String,
+        /// Original scalar failure, including exhausted refinement.
+        source: hyperreal::Problem,
+    },
+    /// A strict order or equality needed by the adapter was undecided.
+    Undecided {
+        /// Quantity or feature whose admission required the decision.
+        field: String,
+        /// Refinement requested by the predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last stage attempted by Hyperlimit.
+        stage: hyperlimit::Escalation,
+    },
     /// Construction of the board or its protocol bounds failed.
     BoardBoundary(
         /// Native boundary failure.
         crate::BoardBoundaryGeometryError,
     ),
-    /// Retained geometry cannot produce a conservative protocol obstacle.
-    InvalidGeometry(String),
+    /// A required geometric feature or conductor alias is missing or invalid.
+    InvalidGeometry(
+        /// Feature or missing reference that prevented projection.
+        String,
+    ),
     /// JSON syntax or shape is invalid.
-    InvalidJson(String),
+    InvalidJson(
+        /// Parser or serializer diagnostic.
+        String,
+    ),
     /// A required protocol field is absent or has the wrong type.
-    InvalidField(String),
+    InvalidField(
+        /// Path to the unusable field or list.
+        String,
+    ),
     /// A returned trace id is not a logical net name from the exported problem.
-    UnknownNet(String),
+    UnknownNet(
+        /// Unmatched logical net name.
+        String,
+    ),
     /// A returned layer name is not a retained physical conductor layer.
-    UnknownLayer(String),
+    UnknownLayer(
+        /// Unmatched name on import or numeric index on export.
+        String,
+    ),
     /// A returned route sequence is disconnected or structurally invalid.
-    InvalidRoute(String),
+    InvalidRoute(
+        /// Location and reason for the rejected path.
+        String,
+    ),
     /// HyperPath rejected returned wire or via geometry.
-    Hyperpath(String),
+    Hyperpath(
+        /// Primitive constructor diagnostic.
+        String,
+    ),
     /// The HyperPath candidate could not be restored to semantic identities.
-    Semantic(String),
+    Semantic(
+        /// Routing adapter diagnostic from candidate restoration.
+        String,
+    ),
 }
 
 impl Display for TscircuitRoutingError {
+    /// Identify the failed protocol field or preserve the underlying diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidOptions => formatter.write_str("invalid ts-circuit routing options"),
@@ -170,6 +250,18 @@ impl Display for TscircuitRoutingError {
                 formatter.write_str("ts-circuit routing requires an explicit minimum width")
             }
             Self::NonFinite(field) => write!(formatter, "non-finite routing field: {field}"),
+            Self::CollapsedDimension(field) => {
+                write!(formatter, "routing dimension rounded to zero at {field}")
+            }
+            Self::Scalar { field, source } => write!(formatter, "routing field {field}: {source}"),
+            Self::Undecided {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "undecided routing comparison at {field} after {stage:?}, needs {needed:?}"
+            ),
             Self::BoardBoundary(source) => write!(formatter, "routing board boundary: {source}"),
             Self::InvalidGeometry(source) => {
                 write!(formatter, "invalid routing geometry: {source}")
@@ -190,30 +282,42 @@ impl Display for TscircuitRoutingError {
 }
 
 impl std::error::Error for TscircuitRoutingError {
-    /// Expose the boundary error that prevented construction of the protocol envelope.
+    /// Preserve native scalar and board failures for programmatic inspection.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::BoardBoundary(source) => Some(source),
+            Self::Scalar { source, .. } => Some(source),
             _ => None,
         }
     }
 }
 
 impl RoutingProblemReport {
-    /// Projects this retained problem and its source layout to `SimpleRouteJson`.
+    /// Project the retained problem and its source layout to `SimpleRouteJson`.
+    ///
+    /// Pass the unchanged layout used to build this report. Terminal centers
+    /// and resolved vias come from the report while outlines, pads, zones,
+    /// keepouts and routes come from the layout. Rebuild after an edit.
+    ///
+    /// Reject missing or ambiguous layer aliases, unavailable or nonpositive
+    /// widths, failed scalar operations and undecided required comparisons.
+    /// An extent that vanishes at output precision yields
+    /// [`TscircuitRoutingError::CollapsedDimension`]. Other rounding can still
+    /// change clearance or connectivity. Use the result for proposals only.
     pub fn export_tscircuit_simple_route_json(
         &self,
         layout: &PcbLayout,
         options: TscircuitRoutingExportOptions,
     ) -> Result<TscircuitSimpleRouteJsonReport, TscircuitRoutingError> {
-        if options.decimal_places > 15
-            || options
-                .fallback_min_trace_width
-                .as_ref()
-                .is_some_and(|width| !positive(width))
+        if options.decimal_places > 15 {
+            return Err(TscircuitRoutingError::InvalidOptions);
+        }
+        if let Some(width) = &options.fallback_min_trace_width
+            && !positive(width, "fallback_min_trace_width")?
         {
             return Err(TscircuitRoutingError::InvalidOptions);
         }
+        conductor_ids(&self.problem)?;
         let mut emitter = JsonEmitter::new(options.decimal_places);
         let mut omissions = Vec::new();
         let all_layers = self
@@ -243,6 +347,15 @@ impl RoutingProblemReport {
             "maxY": emitter.real("bounds.maxY", &bounds_max.y)?,
         });
 
+        for (low, high, extent) in [
+            ("minX", "maxX", "bounds.width"),
+            ("minY", "maxY", "bounds.height"),
+        ] {
+            if bounds[low].as_f64() == bounds[high].as_f64() {
+                return Err(TscircuitRoutingError::CollapsedDimension(extent.into()));
+            }
+        }
+
         let min_trace_width =
             global_minimum_width(&self.problem, options.fallback_min_trace_width.as_ref())?;
         let mut distinct_widths = Vec::<Real>::new();
@@ -255,13 +368,9 @@ impl RoutingProblemReport {
         {
             let mut matched = false;
             for known in &distinct_widths {
-                match known.predicate_cmp(width) {
-                    Some(Ordering::Equal) => {
-                        matched = true;
-                        break;
-                    }
-                    Some(_) => {}
-                    None => return Err(TscircuitRoutingError::InvalidOptions),
+                if compare(known, width, "minTraceWidth")?.is_eq() {
+                    matched = true;
+                    break;
                 }
             }
             if !matched {
@@ -315,7 +424,7 @@ impl RoutingProblemReport {
 
         let document = json!({
             "layerCount": self.problem.layer_aliases.len(),
-            "minTraceWidth": emitter.real("minTraceWidth", &min_trace_width)?,
+            "minTraceWidth": emitter.dimension("minTraceWidth", &min_trace_width)?,
             "obstacles": obstacles,
             "connections": connections,
             "bounds": bounds,
@@ -331,84 +440,74 @@ impl RoutingProblemReport {
 }
 
 impl TscircuitRoutingImportReport {
-    /// Restores a ts-circuit-compatible router result through HyperPath.
+    /// Restore returned `pcb_trace` records using the problem’s conductor and net names.
+    ///
+    /// Each pair of distinct consecutive wire points contributes a straight
+    /// segment with the arriving width. Coincident points add no segment.
+    /// Each via spans its named conductors and all intermediate indices.
+    /// Its entry must match the preceding exit, and any following feature
+    /// must start at its center on the exit layer. Each trace starts independently.
+    ///
+    /// Require positive via dimensions and a drill strictly smaller than the
+    /// land. Missing fields, disconnected paths, unknown names and failed
+    /// decisions return an error without a partial candidate. Numbers retain
+    /// their JSON spelling and exact decimal value. Input size and subsequent
+    /// exact arithmetic are unbounded by the export precision setting.
     pub fn from_str(
         problem: &RoutingProblem,
         source: &str,
         options: TscircuitRoutingImportOptions,
     ) -> Result<Self, TscircuitRoutingError> {
-        if !positive(&options.via_land_diameter)
-            || !positive(&options.via_drill_diameter)
-            || options
-                .via_drill_diameter
-                .predicate_cmp(&options.via_land_diameter)
-                != Some(Ordering::Less)
+        if !positive(&options.via_land_diameter, "via_land_diameter")?
+            || !positive(&options.via_drill_diameter, "via_drill_diameter")?
+            || !compare(
+                &options.via_drill_diameter,
+                &options.via_land_diameter,
+                "via_drill_diameter",
+            )?
+            .is_lt()
         {
             return Err(TscircuitRoutingError::InvalidOptions);
         }
-        let root: Value = serde_json::from_str(source)
+        let conductors = conductor_ids(problem)?;
+        let root: RawFields<'_> = serde_json::from_str(source)
             .map_err(|error| TscircuitRoutingError::InvalidJson(error.to_string()))?;
-        let traces = root
-            .get("traces")
-            .and_then(Value::as_array)
-            .ok_or_else(|| TscircuitRoutingError::InvalidField("traces".into()))?;
+        let traces = records(&root, "traces", "traces")?;
         let mut numeric_imports = Vec::new();
         let mut route_geometry = Vec::new();
         let mut vias = Vec::new();
         for (trace_index, trace) in traces.iter().enumerate() {
-            if trace.get("type").and_then(Value::as_str) != Some("pcb_trace") {
+            if string_field(trace, "type", &format!("traces[{trace_index}]"))? != "pcb_trace" {
                 return Err(TscircuitRoutingError::InvalidField(format!(
                     "traces[{trace_index}].type"
                 )));
             }
             let trace_id = string_field(trace, "pcb_trace_id", &format!("traces[{trace_index}]"))?;
-            let logical = problem
-                .aliases
-                .iter()
-                .find_map(|(logical, _)| (logical.as_str() == trace_id).then_some(logical))
-                .ok_or_else(|| TscircuitRoutingError::UnknownNet(trace_id.into()))?;
             let routing_net = problem
                 .aliases
-                .get(logical)
-                .ok_or_else(|| TscircuitRoutingError::UnknownNet(trace_id.into()))?;
-            let route = trace
-                .get("route")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    TscircuitRoutingError::InvalidField(format!("traces[{trace_index}].route"))
-                })?;
-            let mut previous: Option<WirePoint> = None;
-            let mut pending_via: Option<(Point2, TraceLayer)> = None;
+                .iter()
+                .find_map(|(logical, numeric)| (logical.as_str() == trace_id).then_some(numeric))
+                .ok_or(TscircuitRoutingError::UnknownNet(trace_id))?;
+            let route = records(trace, "route", &format!("traces[{trace_index}].route"))?;
+            let mut previous: Option<Endpoint> = None;
             for (point_index, point) in route.iter().enumerate() {
                 let field = format!("traces[{trace_index}].route[{point_index}]");
-                match point.get("route_type").and_then(Value::as_str) {
-                    Some("wire") => {
+                match string_field(point, "route_type", &field)?.as_str() {
+                    "wire" => {
                         let wire = import_wire_point(problem, point, &field, &mut numeric_imports)?;
-                        if let Some((center, expected_layer)) = pending_via.take() {
-                            let continues =
-                                routing_points_equal(&wire.point, &center).ok_or_else(|| {
-                                    TscircuitRoutingError::InvalidRoute(format!(
-                                        "{field} has indeterminate continuity after a via"
-                                    ))
-                                })?;
-                            if !continues || wire.layer != expected_layer {
-                                return Err(TscircuitRoutingError::InvalidRoute(format!(
-                                    "{field} does not continue the preceding via"
-                                )));
-                            }
-                        }
                         if let Some(prior) = previous.take() {
                             if prior.layer != wire.layer {
                                 return Err(TscircuitRoutingError::InvalidRoute(format!(
                                     "{field} changes layer without a via"
                                 )));
                             }
-                            let same_point = routing_points_equal(&prior.point, &wire.point)
-                                .ok_or_else(|| {
-                                    TscircuitRoutingError::InvalidRoute(format!(
-                                        "{field} has indeterminate segment continuity"
-                                    ))
-                                })?;
+                            let same_point =
+                                routing_points_equal(&prior.point, &wire.point, &field)?;
+                            if prior.after_via && !same_point {
+                                return Err(TscircuitRoutingError::InvalidRoute(format!(
+                                    "{field} does not continue the preceding via"
+                                )));
+                            }
                             if !same_point {
                                 let centerline = LinePathSegment::new(
                                     prior.point,
@@ -434,19 +533,24 @@ impl TscircuitRoutingImportReport {
                                 ));
                             }
                         }
-                        previous = Some(wire);
+                        previous = Some(Endpoint {
+                            point: wire.point,
+                            layer: wire.layer,
+                            after_via: false,
+                        });
                     }
-                    Some("via") => {
+                    "via" => {
                         let center = import_point(point, &field, &mut numeric_imports)?;
                         let from_name = string_field(point, "from_layer", &field)?;
                         let to_name = string_field(point, "to_layer", &field)?;
-                        let from_layer = layer_by_name(problem, from_name)?;
-                        let to_layer = layer_by_name(problem, to_name)?;
+                        let from_layer = layer_by_name(problem, &from_name)?;
+                        let to_layer = layer_by_name(problem, &to_name)?;
                         if let Some(prior) = previous.take()
-                            && (prior.point != center || prior.layer != from_layer)
+                            && (prior.layer != from_layer
+                                || !routing_points_equal(&prior.point, &center, &field)?)
                         {
                             return Err(TscircuitRoutingError::InvalidRoute(format!(
-                                "{field} is disconnected from its preceding wire"
+                                "{field} is disconnected from the preceding feature"
                             )));
                         }
                         let (start_layer, end_layer) = if from_layer <= to_layer {
@@ -454,6 +558,13 @@ impl TscircuitRoutingImportReport {
                         } else {
                             (to_layer, from_layer)
                         };
+                        if !crate::layout::conductor_span_present(start_layer, end_layer, |layer| {
+                            conductors.contains(&layer)
+                        }) {
+                            return Err(TscircuitRoutingError::InvalidRoute(format!(
+                                "{field} spans an absent conductor"
+                            )));
+                        }
                         vias.push(
                             PcbViaStack::with_drill_intent(
                                 routing_net,
@@ -467,7 +578,11 @@ impl TscircuitRoutingImportReport {
                             )
                             .map_err(|error| TscircuitRoutingError::Hyperpath(error.into()))?,
                         );
-                        pending_via = Some((center, to_layer));
+                        previous = Some(Endpoint {
+                            point: center,
+                            layer: to_layer,
+                            after_via: true,
+                        });
                     }
                     _ => {
                         return Err(TscircuitRoutingError::InvalidField(format!(
@@ -487,19 +602,36 @@ impl TscircuitRoutingImportReport {
     }
 }
 
-#[derive(Clone)]
-struct WirePoint {
+/// Exit of the previous route feature, including a via at the start of a path.
+struct Endpoint {
+    /// Exact point at which the preceding feature ends.
     point: Point2,
+    /// Conductor on which the path must continue.
     layer: TraceLayer,
+    /// A wire after a via must first repeat its center before moving.
+    after_via: bool,
+}
+
+/// One wire vertex after exact decimal intake and layer resolution.
+struct WirePoint {
+    /// Board-space centerline position.
+    point: Point2,
+    /// Physical conductor named by this vertex.
+    layer: TraceLayer,
+    /// Positive width for the segment arriving at this vertex.
     width: Real,
 }
 
+/// Collect receipts in emission order for one proposed routing document.
 struct JsonEmitter {
+    /// Fixed fractional rounding precision before JSON number serialization.
     decimal_places: usize,
+    /// Source displays paired with the serialized numeric token.
     projections: Vec<TscircuitRoutingProjection>,
 }
 
 impl JsonEmitter {
+    /// Begin an empty record after checking the requested precision.
     fn new(decimal_places: usize) -> Self {
         Self {
             decimal_places,
@@ -507,44 +639,34 @@ impl JsonEmitter {
         }
     }
 
+    /// Round a finite binary64 projection and record the token emitted by Serde.
     fn real(&mut self, field: &str, value: &Real) -> Result<Value, TscircuitRoutingError> {
         let finite = value
             .to_f64_lossy()
             .filter(|value| value.is_finite())
             .ok_or_else(|| TscircuitRoutingError::NonFinite(field.into()))?;
-        self.finite(field, value.to_string(), finite)
-    }
-
-    fn derived(
-        &mut self,
-        field: &str,
-        exact: String,
-        finite: f64,
-    ) -> Result<Value, TscircuitRoutingError> {
-        self.finite(field, exact, finite)
-    }
-
-    fn finite(
-        &mut self,
-        field: &str,
-        exact: String,
-        finite: f64,
-    ) -> Result<Value, TscircuitRoutingError> {
-        if !finite.is_finite() {
-            return Err(TscircuitRoutingError::NonFinite(field.into()));
-        }
         let emitted = format!("{:.*}", self.decimal_places, finite);
         let number = Number::from_str(&emitted)
             .map_err(|_| TscircuitRoutingError::NonFinite(field.into()))?;
         self.projections.push(TscircuitRoutingProjection {
             field: field.into(),
-            exact,
-            emitted,
+            exact: value.to_string(),
+            emitted: number.to_string(),
         });
         Ok(Value::Number(number))
     }
+
+    /// Reject a positive width or height lost at the requested decimal scale.
+    fn dimension(&mut self, field: &str, value: &Real) -> Result<Value, TscircuitRoutingError> {
+        let number = self.real(field, value)?;
+        if number.as_f64() == Some(0.0) {
+            return Err(TscircuitRoutingError::CollapsedDimension(field.into()));
+        }
+        Ok(number)
+    }
 }
 
+/// Select the least of the rule widths and optional fallback by strict order.
 fn global_minimum_width(
     problem: &RoutingProblem,
     fallback: Option<&Real>,
@@ -559,18 +681,18 @@ fn global_minimum_width(
         return Err(TscircuitRoutingError::MissingMinimumTraceWidth);
     };
     for width in widths {
-        match width.predicate_cmp(&minimum) {
-            Some(Ordering::Less) => minimum = width,
-            Some(_) => {}
-            None => return Err(TscircuitRoutingError::InvalidOptions),
+        if compare(&width, &minimum, "minTraceWidth")?.is_lt() {
+            minimum = width;
         }
     }
-    if !positive(&minimum) {
+    if !positive(&minimum, "minTraceWidth")? {
         return Err(TscircuitRoutingError::InvalidOptions);
     }
     Ok(minimum)
 }
 
+/// Group terminals by logical net, keep each physical pad once and use its
+/// first conductor. Nets with fewer than two distinct pads add no connection.
 fn connection_json(
     problem: &RoutingProblem,
     emitter: &mut JsonEmitter,
@@ -636,6 +758,8 @@ fn connection_json(
     Ok(connections)
 }
 
+/// Rotate each pad box about its local origin, apply component placement and
+/// attach every matching logical net. Back placement reflects conductor indices.
 fn append_pad_obstacles(
     problem: &RoutingProblem,
     layout: &PcbLayout,
@@ -654,7 +778,13 @@ fn append_pad_obstacles(
             .land_patterns
             .iter()
             .find(|pattern| pattern.id == placement.land_pattern)
-            .expect("validated placement land pattern exists");
+            .ok_or_else(|| {
+                TscircuitRoutingError::InvalidGeometry(format!(
+                    "placement {} has no land pattern {}",
+                    placement.instance.as_str(),
+                    placement.land_pattern.as_str()
+                ))
+            })?;
         for pad in &pattern.pads {
             let (shape_center, width, height, boxed) = pad_box(&pad.shape)?;
             if boxed {
@@ -718,6 +848,7 @@ fn append_pad_obstacles(
     Ok(())
 }
 
+/// Exclude the full axis-aligned box of each substrate opening on every layer.
 fn append_cutout_obstacles(
     layout: &PcbLayout,
     all_layers: &[Value],
@@ -792,6 +923,7 @@ fn append_keepout_obstacles(
     Ok(())
 }
 
+/// Project each source zone as one net-connected pour box on its own conductor.
 fn append_zone_obstacles(
     problem: &RoutingProblem,
     layout: &PcbLayout,
@@ -819,6 +951,9 @@ fn append_zone_obstacles(
     Ok(())
 }
 
+/// Emit one obstacle per retained segment and resolved via. Lines use exact
+/// displacement lengths and checked directions before finite projection.
+/// Arcs use the whole supporting circle and cubics use their control hull box.
 fn append_existing_copper_obstacles(
     problem: &RoutingProblem,
     layout: &PcbLayout,
@@ -833,27 +968,29 @@ fn append_existing_copper_obstacles(
             let connected = vec![Value::String(route.net.as_str().into())];
             match segment {
                 PcbRouteSegment::Line(line) => {
-                    let center = midpoint(line.start(), line.end())?;
-                    let length = line.length_squared().sqrt().map_err(|error| {
-                        TscircuitRoutingError::InvalidGeometry(error.to_string())
-                    })? + route.width.clone();
-                    let dx = line.end().x.clone() - line.start().x.clone();
-                    let dy = line.end().y.clone() - line.start().y.clone();
-                    let dx_finite = finite(&dx, &format!("{prefix}.rotation.dx"))?;
-                    let dy_finite = finite(&dy, &format!("{prefix}.rotation.dy"))?;
-                    let angle = dy_finite.atan2(dx_finite).to_degrees();
-                    let rotation = emitter.derived(
-                        &format!("{prefix}.ccwRotationDegrees"),
-                        format!("atan2({dy},{dx})"),
-                        angle,
-                    )?;
-                    output.push(rect_obstacle_with_rotation_value(
+                    let center = midpoint(line.start(), line.end(), &prefix)?;
+                    let dx = &line.end().x - &line.start().x;
+                    let dy = &line.end().y - &line.start().y;
+                    let length = crate::routing::displacement_length(dx.clone(), dy.clone())
+                        .map_err(|source| TscircuitRoutingError::Scalar {
+                            field: format!("{prefix}.length"),
+                            source,
+                        })?
+                        + &route.width;
+                    let degrees = dy
+                        .try_atan2(dx)
+                        .map_err(|source| TscircuitRoutingError::Scalar {
+                            field: format!("{prefix}.ccwRotationDegrees"),
+                            source,
+                        })?
+                        .to_degrees();
+                    output.push(rect_obstacle(
                         emitter,
                         &prefix,
                         &center,
                         &length,
                         &route.width,
-                        Some(rotation),
+                        Some(&degrees),
                         layer,
                         connected,
                         false,
@@ -920,6 +1057,8 @@ fn append_existing_copper_obstacles(
     Ok(())
 }
 
+/// Encode a positive rectangle on at least one layer. Keep optional rotation,
+/// connected net names and pour classification in the protocol object.
 #[allow(clippy::too_many_arguments)]
 fn rect_obstacle(
     emitter: &mut JsonEmitter,
@@ -935,32 +1074,7 @@ fn rect_obstacle(
     let rotation = rotation
         .map(|rotation| emitter.real(&format!("{field}.ccwRotationDegrees"), rotation))
         .transpose()?;
-    rect_obstacle_with_rotation_value(
-        emitter,
-        field,
-        center,
-        width,
-        height,
-        rotation,
-        layers,
-        connected_to,
-        copper_pour,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rect_obstacle_with_rotation_value(
-    emitter: &mut JsonEmitter,
-    field: &str,
-    center: &Point2,
-    width: &Real,
-    height: &Real,
-    rotation: Option<Value>,
-    layers: Vec<Value>,
-    connected_to: Vec<Value>,
-    copper_pour: bool,
-) -> Result<Value, TscircuitRoutingError> {
-    if !positive(width) || !positive(height) || layers.is_empty() {
+    if !positive(width, field)? || !positive(height, field)? || layers.is_empty() {
         return Err(TscircuitRoutingError::InvalidGeometry(field.into()));
     }
     let mut object = Map::new();
@@ -975,11 +1089,11 @@ fn rect_obstacle_with_rotation_value(
     );
     object.insert(
         "width".into(),
-        emitter.real(&format!("{field}.width"), width)?,
+        emitter.dimension(&format!("{field}.width"), width)?,
     );
     object.insert(
         "height".into(),
-        emitter.real(&format!("{field}.height"), height)?,
+        emitter.dimension(&format!("{field}.height"), height)?,
     );
     if let Some(rotation) = rotation {
         object.insert("ccwRotationDegrees".into(), rotation);
@@ -991,6 +1105,7 @@ fn rect_obstacle_with_rotation_value(
     Ok(Value::Object(object))
 }
 
+/// Return the local box center, dimensions and whether boxing lost shape information.
 fn pad_box(shape: &PadShape) -> Result<(Point2, Real, Real, bool), TscircuitRoutingError> {
     match shape {
         PadShape::Circle { diameter } => Ok((
@@ -1020,6 +1135,7 @@ fn pad_box(shape: &PadShape) -> Result<(Point2, Real, Real, bool), TscircuitRout
     }
 }
 
+/// Bound lines by endpoints, arcs by their full circle and cubics by their controls.
 fn contour_points(contour: &BoardContour) -> Vec<Point2> {
     contour
         .segments()
@@ -1051,6 +1167,8 @@ fn contour_points(contour: &BoardContour) -> Vec<Point2> {
         .collect()
 }
 
+/// Compute coordinate extrema in input order. Empty input and unresolved
+/// comparisons cannot provide an obstacle box.
 fn bounds_box(
     points: &[Point2],
     source: &str,
@@ -1058,50 +1176,45 @@ fn bounds_box(
     let Some(first) = points.first() else {
         return Err(TscircuitRoutingError::InvalidGeometry(source.into()));
     };
-    let mut min_x = first.x.clone();
-    let mut max_x = first.x.clone();
-    let mut min_y = first.y.clone();
-    let mut max_y = first.y.clone();
+    let mut min = first.clone();
+    let mut max = first.clone();
     for point in &points[1..] {
-        match point.x.predicate_cmp(&min_x) {
-            Some(Ordering::Less) => min_x = point.x.clone(),
-            Some(_) => {}
-            None => return Err(TscircuitRoutingError::InvalidGeometry(source.into())),
+        if compare(&point.x, &min.x, source)?.is_lt() {
+            min.x = point.x.clone();
         }
-        match point.x.predicate_cmp(&max_x) {
-            Some(Ordering::Greater) => max_x = point.x.clone(),
-            Some(_) => {}
-            None => return Err(TscircuitRoutingError::InvalidGeometry(source.into())),
+        if compare(&point.x, &max.x, source)?.is_gt() {
+            max.x = point.x.clone();
         }
-        match point.y.predicate_cmp(&min_y) {
-            Some(Ordering::Less) => min_y = point.y.clone(),
-            Some(_) => {}
-            None => return Err(TscircuitRoutingError::InvalidGeometry(source.into())),
+        if compare(&point.y, &min.y, source)?.is_lt() {
+            min.y = point.y.clone();
         }
-        match point.y.predicate_cmp(&max_y) {
-            Some(Ordering::Greater) => max_y = point.y.clone(),
-            Some(_) => {}
-            None => return Err(TscircuitRoutingError::InvalidGeometry(source.into())),
+        if compare(&point.y, &max.y, source)?.is_gt() {
+            max.y = point.y.clone();
         }
     }
-    let center = Point2::new(
-        ((min_x.clone() + max_x.clone()) / Real::from(2))
-            .map_err(|error| TscircuitRoutingError::InvalidGeometry(error.to_string()))?,
-        ((min_y.clone() + max_y.clone()) / Real::from(2))
-            .map_err(|error| TscircuitRoutingError::InvalidGeometry(error.to_string()))?,
-    );
-    Ok((center, max_x - min_x, max_y - min_y))
+    let center = midpoint(&min, &max, source)?;
+    Ok((center, max.x - min.x, max.y - min.y))
 }
 
-fn midpoint(left: &Point2, right: &Point2) -> Result<Point2, TscircuitRoutingError> {
+/// Average exact coordinates before projecting either component to binary64.
+fn midpoint(left: &Point2, right: &Point2, field: &str) -> Result<Point2, TscircuitRoutingError> {
     Ok(Point2::new(
-        ((left.x.clone() + right.x.clone()) / Real::from(2))
-            .map_err(|error| TscircuitRoutingError::InvalidGeometry(error.to_string()))?,
-        ((left.y.clone() + right.y.clone()) / Real::from(2))
-            .map_err(|error| TscircuitRoutingError::InvalidGeometry(error.to_string()))?,
+        ((left.x.clone() + right.x.clone()) / Real::from(2)).map_err(|source| {
+            TscircuitRoutingError::Scalar {
+                field: field.into(),
+                source,
+            }
+        })?,
+        ((left.y.clone() + right.y.clone()) / Real::from(2)).map_err(|source| {
+            TscircuitRoutingError::Scalar {
+                field: field.into(),
+                source,
+            }
+        })?,
     ))
 }
 
+/// Rotate counterclockwise about the pad origin using the authored degree angle.
 fn rotate_point(point: &Point2, degrees: &Real) -> Point2 {
     let radians = degrees.clone().to_radians();
     let sin = radians.clone().sin();
@@ -1112,46 +1225,58 @@ fn rotate_point(point: &Point2, degrees: &Real) -> Point2 {
     )
 }
 
+/// Only a linear contour with four ordered rectangle corners avoids a boxing record.
 fn is_axis_aligned_rectangle(contour: &BoardContour) -> bool {
     contour
         .linear_vertices()
         .is_some_and(|vertices| is_rectangle_points(&vertices))
 }
 
-fn routing_points_equal(first: &Point2, second: &Point2) -> Option<bool> {
-    Some(first.x.predicate_eq(&second.x)? && first.y.predicate_eq(&second.y)?)
+/// Compare the two coordinates in order. An unequal X already proves separation.
+fn routing_points_equal(
+    first: &Point2,
+    second: &Point2,
+    field: &str,
+) -> Result<bool, TscircuitRoutingError> {
+    Ok(
+        compare(&first.x, &second.x, field)?.is_eq()
+            && compare(&first.y, &second.y, field)?.is_eq(),
+    )
 }
 
+/// Require opposite extrema and the two remaining corners in cyclic order.
+/// If the proof fails or remains undecided, record the boxing operation.
 fn is_rectangle_points(points: &[Point2]) -> bool {
-    if points.len() != 4 {
+    let [a, b, c, d] = points else {
+        return false;
+    };
+    if a.x.predicate_ne(&c.x) != Some(true) || a.y.predicate_ne(&c.y) != Some(true) {
         return false;
     }
-    let mut xs = Vec::<Real>::new();
-    let mut ys = Vec::<Real>::new();
-    let mut corners = Vec::<Point2>::new();
-    for point in points {
-        if !xs
-            .iter()
-            .any(|x| x.predicate_cmp(&point.x) == Some(Ordering::Equal))
-        {
-            xs.push(point.x.clone());
-        }
-        if !ys
-            .iter()
-            .any(|y| y.predicate_cmp(&point.y) == Some(Ordering::Equal))
-        {
-            ys.push(point.y.clone());
-        }
-        if !corners.iter().any(|corner| {
-            corner.x.predicate_cmp(&point.x) == Some(Ordering::Equal)
-                && corner.y.predicate_cmp(&point.y) == Some(Ordering::Equal)
-        }) {
-            corners.push(point.clone());
-        }
-    }
-    xs.len() == 2 && ys.len() == 2 && corners.len() == 4
+    let corner = |p: &Point2, x: &Point2, y: &Point2| {
+        p.x.predicate_eq(&x.x) == Some(true) && p.y.predicate_eq(&y.y) == Some(true)
+    };
+    (corner(b, a, c) && corner(d, c, a)) || (corner(b, c, a) && corner(d, a, c))
 }
 
+/// Require a one-to-one association between physical conductors and nonblank
+/// protocol names. Return the indices available for inclusive via spans.
+fn conductor_ids(problem: &RoutingProblem) -> Result<BTreeSet<TraceLayer>, TscircuitRoutingError> {
+    let mut layers = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for alias in &problem.layer_aliases {
+        if alias.name.trim().is_empty() || !names.insert(&alias.name) || !layers.insert(alias.layer)
+        {
+            return Err(TscircuitRoutingError::InvalidGeometry(format!(
+                "invalid conductor alias {} ({})",
+                alias.name, alias.layer.0
+            )));
+        }
+    }
+    Ok(layers)
+}
+
+/// Resolve a conductor index using the validated protocol aliases.
 fn layer_name(problem: &RoutingProblem, layer: TraceLayer) -> Result<&str, TscircuitRoutingError> {
     problem
         .layer_aliases
@@ -1161,6 +1286,7 @@ fn layer_name(problem: &RoutingProblem, layer: TraceLayer) -> Result<&str, Tscir
         .ok_or_else(|| TscircuitRoutingError::UnknownLayer(format!("{}", layer.0)))
 }
 
+/// Resolve an imported name literally. The conductor order in JSON is immaterial.
 fn layer_by_name(
     problem: &RoutingProblem,
     name: &str,
@@ -1173,16 +1299,32 @@ fn layer_by_name(
         .ok_or_else(|| TscircuitRoutingError::UnknownLayer(name.into()))
 }
 
+/// Borrow each complete JSON value so decimal fields never pass through binary64.
+type RawFields<'a> = BTreeMap<String, &'a RawValue>;
+
+/// Decode a required array of records while keeping their numeric tokens borrowed.
+fn records<'a>(
+    object: &RawFields<'a>,
+    name: &str,
+    field: &str,
+) -> Result<Vec<RawFields<'a>>, TscircuitRoutingError> {
+    object
+        .get(name)
+        .and_then(|raw| serde_json::from_str(raw.get()).ok())
+        .ok_or_else(|| TscircuitRoutingError::InvalidField(field.into()))
+}
+
+/// Read an exact position, known layer and provably positive width.
 fn import_wire_point(
     problem: &RoutingProblem,
-    value: &Value,
+    value: &RawFields<'_>,
     field: &str,
     numeric_imports: &mut Vec<TscircuitRoutingNumericImport>,
 ) -> Result<WirePoint, TscircuitRoutingError> {
     let point = import_point(value, field, numeric_imports)?;
-    let layer = layer_by_name(problem, string_field(value, "layer", field)?)?;
+    let layer = layer_by_name(problem, &string_field(value, "layer", field)?)?;
     let width = real_field(value, "width", field, numeric_imports)?;
-    if !positive(&width) {
+    if !positive(&width, &format!("{field}.width"))? {
         return Err(TscircuitRoutingError::InvalidRoute(format!(
             "{field}.width is not positive"
         )));
@@ -1194,8 +1336,9 @@ fn import_wire_point(
     })
 }
 
+/// Consume X before Y so the import receipt follows coordinate order.
 fn import_point(
-    value: &Value,
+    value: &RawFields<'_>,
     field: &str,
     numeric_imports: &mut Vec<TscircuitRoutingNumericImport>,
 ) -> Result<Point2, TscircuitRoutingError> {
@@ -1205,8 +1348,10 @@ fn import_point(
     ))
 }
 
+/// Require a JSON number and parse the original validated token as an exact real.
+/// Keep its spelling, including exponent and trailing zeros, alongside the display.
 fn real_field(
-    value: &Value,
+    value: &RawFields<'_>,
     name: &str,
     field: &str,
     numeric_imports: &mut Vec<TscircuitRoutingNumericImport>,
@@ -1214,41 +1359,51 @@ fn real_field(
     let path = format!("{field}.{name}");
     let source = value
         .get(name)
-        .and_then(Value::as_number)
-        .ok_or_else(|| TscircuitRoutingError::InvalidField(path.clone()))?
-        .to_string();
-    let exact =
-        Real::from_str(&source).map_err(|_| TscircuitRoutingError::InvalidField(path.clone()))?;
+        .map(|raw| raw.get())
+        .filter(|token| matches!(token.as_bytes().first(), Some(b'-' | b'0'..=b'9')))
+        .ok_or_else(|| TscircuitRoutingError::InvalidField(path.clone()))?;
+    let exact = Real::from_str(source).map_err(|source| TscircuitRoutingError::Scalar {
+        field: path.clone(),
+        source,
+    })?;
     numeric_imports.push(TscircuitRoutingNumericImport {
         field: path,
-        source,
+        source: source.into(),
         exact: exact.to_string(),
     });
     Ok(exact)
 }
 
-fn string_field<'a>(
-    value: &'a Value,
+/// Decode a required JSON string, including any escaped name characters.
+fn string_field(
+    value: &RawFields<'_>,
     name: &str,
     field: &str,
-) -> Result<&'a str, TscircuitRoutingError> {
+) -> Result<String, TscircuitRoutingError> {
     value
         .get(name)
-        .and_then(Value::as_str)
+        .and_then(|raw| serde_json::from_str(raw.get()).ok())
         .ok_or_else(|| TscircuitRoutingError::InvalidField(format!("{field}.{name}")))
 }
 
-fn positive(value: &Real) -> bool {
-    value.predicate_cmp(&Real::zero()) == Some(Ordering::Greater)
+/// Preserve the strict comparison receipt when validation cannot decide an order.
+fn compare(left: &Real, right: &Real, field: &str) -> Result<Ordering, TscircuitRoutingError> {
+    match hyperlimit::compare_reals(left, right, crate::PREDICATE_POLICY) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(TscircuitRoutingError::Undecided {
+            field: field.into(),
+            needed,
+            stage,
+        }),
+    }
 }
 
-fn finite(value: &Real, field: &str) -> Result<f64, TscircuitRoutingError> {
-    value
-        .to_f64_lossy()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| TscircuitRoutingError::NonFinite(field.into()))
+/// Test a dimension against zero with the same strict policy used for geometry.
+fn positive(value: &Real, field: &str) -> Result<bool, TscircuitRoutingError> {
+    Ok(compare(value, &Real::zero(), field)?.is_gt())
 }
 
+/// Preserve all three process states when constructing a HyperPath via.
 fn drill_intent(plating: Plating) -> ViaDrillIntent {
     match plating {
         Plating::Plated => ViaDrillIntent::Plated,
