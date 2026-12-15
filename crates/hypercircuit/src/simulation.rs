@@ -1270,13 +1270,15 @@ impl TransientSession {
         }
     }
 
-    /// Produces a complete replay and audit report for analog and event execution.
+    /// Collect analog results and replay the event lifecycle. The diagnostic
+    /// fingerprint includes scalar definitions without accelerator state.
+    /// It is version-specific and does not authenticate the report.
     pub fn audit_report(&self) -> TransientSessionAuditReport {
         let transient = self.report();
         let agenda_fingerprint = self.agenda.fingerprint();
         let event_replay = self.agenda.verify_lifecycle();
         let canonical = format!(
-            "transient={transient:?};agenda={};breakpoints={:?};events={:?};applications={:?};logic={:?};switches={:?}",
+            "transient={transient:-?};agenda={};breakpoints={:-?};events={:-?};applications={:-?};logic={:-?};switches={:-?}",
             agenda_fingerprint.value,
             self.breakpoint_schedules,
             self.delivered_events,
@@ -1295,7 +1297,7 @@ impl TransientSession {
             logic_states: self.logic_states.clone(),
             switch_states: self.switch_states.clone(),
             fingerprint: CircuitSimulationFingerprint {
-                algorithm: "hypercircuit-session-fnv1a64-pair-v1".into(),
+                algorithm: "hypercircuit-session-fnv1a64-pair-v2".into(),
                 value: crate::event_simulation::stable_fingerprint(canonical.as_bytes()),
             },
         }

@@ -1,11 +1,13 @@
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg(not(verus_keep_ghost))]
 /// Retained exact-real expression with shared accelerator state and a per-wrapper stop signal.
 /// Approximation is demand-driven for valid graphs and usable precision plans;
 /// this type does not guarantee completion or validate every native construction.
 /// Clone shares the node/caches and clones the signal handle; Debug is structural
-/// and may expose diagnostic cache contents, not exact interchange.
+/// and may expose diagnostic cache contents. The `{:-?}` debug form prints
+/// just the recursive approximation recipe, excluding caches, facts and
+/// stop handles. Neither debug form is an interchange format.
 ///
 /// With serde, recipes are serialized without signals or accelerator facts.
 /// Arc contents are replayed as values, not shared allocation identities. Native
@@ -20,6 +22,26 @@ pub struct Computable {
     /// Optional wrapper-specific stop handle; omitted on serialization and not part of scalar identity.
     pub(crate) signal: Option<Signal>,
 }
+
+#[cfg(not(verus_keep_ghost))]
+/// Expose cache state for ordinary diagnostics and a recipe for definition comparisons.
+impl std::fmt::Debug for Computable {
+    /// The minus flag reaches nested operands through derived debug. Each
+    /// reference expands its recipe, so shared graphs can produce large output.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if f.sign_minus() {
+            return f
+                .debug_struct("Computable")
+                .field("approximation", &self.internal.approximation)
+                .finish();
+        }
+        f.debug_struct("Computable")
+            .field("internal", &self.internal)
+            .field("signal", &self.signal)
+            .finish()
+    }
+}
+
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize), serde(transparent))]
 #[cfg(not(verus_keep_ghost))]

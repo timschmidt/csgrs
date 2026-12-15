@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Scalar diagnostics
+
+- Use `{:-?}` on `Real` and `Computable` to inspect retained definitions
+  without cached approximations, accelerator facts or cancellation handles.
+  Ordinary `{:?}` still exposes runtime diagnostics. Both forms can expand
+  shared subexpressions. Use native interchange for persistence.
+
 ### Planar norms
 
 - When the squared norm exhausts sign refinement, `Real::hypot2` can

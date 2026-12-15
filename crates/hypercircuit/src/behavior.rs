@@ -16,14 +16,24 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BehaviorError {
     /// Exact event scheduling failed.
-    Agenda(CircuitEventAgendaError),
+    Agenda(
+        /// Underlying agenda failure, also available through `Error::source`.
+        CircuitEventAgendaError,
+    ),
     /// No callback is registered for an event target.
-    MissingHandler(CircuitEventTarget),
-    /// Handler rejected an event with typed diagnostic text.
-    Handler(String),
+    MissingHandler(
+        /// Destination with no registered callback.
+        CircuitEventTarget,
+    ),
+    /// A handler rejected the event with an adapter-defined message.
+    Handler(
+        /// Message supplied by the rejecting adapter.
+        String,
+    ),
 }
 
 impl Display for BehaviorError {
+    /// Preserve the scheduling message or identify the missing handler or rejection.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Agenda(error) => Display::fmt(error, formatter),
@@ -33,19 +43,34 @@ impl Display for BehaviorError {
     }
 }
 
-impl std::error::Error for BehaviorError {}
+impl std::error::Error for BehaviorError {
+    /// Expose the agenda failure for downcasting. Other variants have no inner error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Agenda(error) => Some(error),
+            Self::MissingHandler(_) | Self::Handler(_) => None,
+        }
+    }
+}
 
 impl From<CircuitEventAgendaError> for BehaviorError {
+    /// Wrap the scheduling failure without reducing it to diagnostic text.
     fn from(value: CircuitEventAgendaError) -> Self {
         Self::Agenda(value)
     }
 }
 
-/// Restricted component-scoped access to exact event scheduling.
+/// Scheduling access bound to a callback source. The caller supplies the
+/// callback identity and time. Cancellation and replacement select any
+/// pending ID and do not perform an ownership check.
 pub struct BehaviorContext<'a> {
+    /// Source attached to emitted events.
     owner: CircuitEventTarget,
+    /// Delivered event credited with follow-up emissions.
     cause: CircuitEventId,
+    /// Time of the selected event, which may precede the live agenda clock.
     now: Real,
+    /// Authoritative clock, phase barrier and pending events.
     agenda: &'a mut CircuitEventAgenda,
 }
 
@@ -93,7 +118,8 @@ impl<'a> BehaviorContext<'a> {
         })?)
     }
 
-    /// Emits a causally linked event after an exact delay.
+    /// Add the signed delay to callback time. Admission uses the current
+    /// agenda clock and completed phase, including for delayed callbacks.
     pub fn emit_after(
         &mut self,
         delay: Real,
@@ -123,7 +149,8 @@ impl<'a> BehaviorContext<'a> {
         Ok(self.agenda.cancel(event)?)
     }
 
-    /// Atomically replaces a pending event while retaining causal lifecycle evidence.
+    /// Replace a pending event using this callback as the source. The
+    /// agenda records the replaced ID as the new cause.
     pub fn reschedule(
         &mut self,
         event: CircuitEventId,
@@ -159,6 +186,7 @@ pub trait CircuitEventHandler {
 /// Runtime-only callback registry keyed by stable event target.
 #[derive(Default)]
 pub struct BehaviorRuntime {
+    /// One active callback per destination.
     handlers: BTreeMap<CircuitEventTarget, Box<dyn CircuitEventHandler>>,
 }
 
@@ -182,7 +210,8 @@ impl BehaviorRuntime {
         self.handlers.contains_key(target)
     }
 
-    /// Dispatches one delivered event with a restricted scoped context.
+    /// Call the handler for the delivered target or return `MissingHandler`.
+    /// A callback failure does not roll back agenda mutations it completed.
     pub fn dispatch(
         &mut self,
         event: &CircuitEvent,
@@ -214,6 +243,7 @@ impl BehaviorRuntime {
 /// Runtime-only FIFO used by cooperating behavioral activities.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BehaviorQueue<T> {
+    /// Unbounded queue with insertion at the back and removal from the front.
     values: VecDeque<T>,
 }
 
@@ -249,6 +279,7 @@ impl<T> BehaviorQueue<T> {
 /// Runtime mailbox supporting deterministic selective receive.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SelectiveEventMailbox {
+    /// Delivered events still awaiting selection, in arrival order.
     events: VecDeque<CircuitEvent>,
 }
 
@@ -308,7 +339,9 @@ pub trait AsyncCircuitBehavior {
 #[cfg(feature = "behavior-async")]
 #[derive(Default)]
 pub struct AsyncBehaviorRuntime {
+    /// Current activity for each registered destination.
     tasks: BTreeMap<CircuitEventTarget, Box<dyn AsyncCircuitBehavior>>,
+    /// Unselected events retained per target until completion.
     mailboxes: BTreeMap<CircuitEventTarget, SelectiveEventMailbox>,
 }
 
@@ -319,7 +352,8 @@ impl AsyncBehaviorRuntime {
         Self::default()
     }
 
-    /// Registers or replaces one target-scoped asynchronous activity.
+    /// Register or replace one activity. Unselected events already in
+    /// the target mailbox remain available to the replacement.
     pub fn register(
         &mut self,
         target: CircuitEventTarget,
@@ -328,8 +362,11 @@ impl AsyncBehaviorRuntime {
         self.tasks.insert(target, Box::new(task));
     }
 
-    /// Queues a delivered event, selectively receives the first event for its
-    /// target, and resumes that target's task once.
+    /// Return false without queuing for an unregistered target. Otherwise
+    /// enqueue the event and resume at most once, using the oldest accepted
+    /// event's time and ID. True includes a task still waiting for a match.
+    /// Completion discards its mailbox. On failure the selected event stays
+    /// consumed and the activity and its remaining mailbox stay registered.
     pub fn dispatch(
         &mut self,
         event: &CircuitEvent,

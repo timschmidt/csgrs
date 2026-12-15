@@ -1,8 +1,11 @@
+//! Callback scheduling and runtime queues over delivered exact-time events.
+
 use hypercircuit::{
     BehaviorQueue, CircuitEventAgenda, CircuitEventCause, CircuitEventKind, CircuitEventPhase,
     CircuitEventRequest, CircuitEventTarget, CircuitId, Real, SelectiveEventMailbox,
 };
 
+/// Schedule and immediately deliver a behavioral message at the given time.
 fn event(agenda: &mut CircuitEventAgenda, time: i64, kind: &str) -> hypercircuit::CircuitEvent {
     agenda
         .schedule(CircuitEventRequest {
@@ -22,6 +25,7 @@ fn event(agenda: &mut CircuitEventAgenda, time: i64, kind: &str) -> hypercircuit
     agenda.deliver_next().unwrap()
 }
 
+/// Check FIFO order and removal of a matching non-front mailbox item.
 #[test]
 fn typed_queues_and_selective_receive_preserve_deterministic_order() {
     let mut queue = BehaviorQueue::new();
@@ -34,7 +38,7 @@ fn typed_queues_and_selective_receive_preserve_deterministic_order() {
     let first = event(&mut agenda, 0, "first");
     let second = event(&mut agenda, 0, "second");
     let mut mailbox = SelectiveEventMailbox::default();
-    mailbox.push(first);
+    mailbox.push(first.clone());
     mailbox.push(second.clone());
     assert_eq!(
         mailbox
@@ -43,8 +47,11 @@ fn typed_queues_and_selective_receive_preserve_deterministic_order() {
             .id,
         second.id
     );
+    assert_eq!(mailbox.receive_target(&first.target, |_| true), Some(first));
+    assert!(mailbox.receive(|_| true).is_none());
 }
 
+/// Resume once, emit a retained timer and complete the activity.
 #[cfg(feature = "behavior-async")]
 #[test]
 fn cooperative_async_behavior_schedules_retained_timer_events() {
@@ -53,8 +60,10 @@ fn cooperative_async_behavior_schedules_retained_timer_events() {
         BehaviorError, CircuitEvent,
     };
 
+    /// One-shot task that schedules a timer on its own target.
     struct Sleeper;
     impl AsyncCircuitBehavior for Sleeper {
+        /// Schedule the wake-up before retiring the task.
         fn resume(
             &mut self,
             _event: &CircuitEvent,
@@ -85,8 +94,36 @@ fn cooperative_async_behavior_schedules_retained_timer_events() {
     let mut runtime = AsyncBehaviorRuntime::new();
     runtime.register(target, Sleeper);
     assert!(runtime.dispatch(&delivered, &mut agenda).unwrap());
+    assert!(!runtime.dispatch(&delivered, &mut agenda).unwrap());
+    assert_eq!(agenda.pending().len(), 1);
+    assert_eq!(
+        agenda.pending()[0].cause,
+        CircuitEventCause::Event(delivered.id)
+    );
+    assert!(agenda.verify_lifecycle().is_valid());
     assert!(matches!(
         &agenda.pending()[0].kind,
         CircuitEventKind::Timer { key } if key == "wake"
     ));
+}
+
+/// The behavioral boundary must preserve a typed agenda failure, including
+/// when a delayed callback attempts to schedule in the agenda's past.
+#[test]
+fn handler_failure_exposes_the_agenda_error() {
+    use hypercircuit::{BehaviorContext, CircuitEventAgendaError};
+    use std::error::Error;
+    let mut agenda = CircuitEventAgenda::new(Real::zero());
+    let prior = event(&mut agenda, 1, "delayed");
+    agenda.advance_time(Real::from(3)).unwrap();
+    let before = agenda.clone();
+    let mut context = BehaviorContext::new(prior.target, prior.id, prior.time, &mut agenda);
+    let error = context.sleep_until(Real::from(2), "missed").unwrap_err();
+    assert_eq!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<CircuitEventAgendaError>()),
+        Some(&CircuitEventAgendaError::EventInPast)
+    );
+    assert_eq!(agenda, before);
 }

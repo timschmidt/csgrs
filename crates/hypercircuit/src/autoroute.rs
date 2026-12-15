@@ -4,7 +4,7 @@
 //! emitted through hyperpath's exact trace/via carriers before it can re-enter
 //! semantic PCB layout state.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, try_sort_by};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fmt::{Display, Formatter};
@@ -3074,28 +3074,13 @@ fn merge_refinement_regions(
 fn sort_refinement_regions(
     regions: &mut [NegotiatedGridRefinementRegion],
 ) -> Result<(), NegotiatedRouterError> {
-    let mut indeterminate = false;
-    regions.sort_by(|first, second| {
-        first
-            .min
-            .x
-            .predicate_cmp(&second.min.x)
-            .unwrap_or_else(|| {
-                indeterminate = true;
-                Ordering::Equal
-            })
-            .then_with(|| {
-                first.min.y.predicate_cmp(&second.min.y).unwrap_or_else(|| {
-                    indeterminate = true;
-                    Ordering::Equal
-                })
-            })
-    });
-    if indeterminate {
-        Err(NegotiatedRouterError::IndeterminatePredicate)
-    } else {
-        Ok(())
-    }
+    try_sort_by(regions, |first, second| {
+        match first.min.x.predicate_cmp(&second.min.x)? {
+            Ordering::Equal => first.min.y.predicate_cmp(&second.min.y),
+            order => Some(order),
+        }
+    })
+    .ok_or(NegotiatedRouterError::IndeterminatePredicate)
 }
 
 /// Check closed projections on both axes. Contact along an edge or at a corner counts as
@@ -3525,33 +3510,22 @@ fn coordinate_is_in_bounds(
 }
 
 /// Sort by numerical value and coalesce certified equals, preserving the first
-/// representation. Refuse the axis if sorting, adjacent validation or duplicate detection
-/// encounters unknown order.
+/// representation. Refuse the axis if sorting or comparison against the last
+/// retained representative is undecided. Discard the working axis on error.
 fn sort_dedup_coordinates(values: &mut Vec<Real>) -> Result<(), NegotiatedRouterError> {
-    let mut indeterminate = false;
-    values.sort_by(|first, second| {
-        first.predicate_cmp(second).unwrap_or_else(|| {
-            indeterminate = true;
-            Ordering::Equal
-        })
-    });
-    if indeterminate {
-        return Err(NegotiatedRouterError::IndeterminatePredicate);
+    try_sort_by(values, Real::predicate_cmp)
+        .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
+    let mut keep = 1;
+    for index in 1..values.len() {
+        if values[index]
+            .predicate_ne(&values[keep - 1])
+            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?
+        {
+            values.swap(keep, index);
+            keep += 1;
+        }
     }
-    for pair in values.windows(2) {
-        pair[0]
-            .predicate_eq(&pair[1])
-            .ok_or(NegotiatedRouterError::IndeterminatePredicate)?;
-    }
-    values.dedup_by(|left, right| {
-        left.predicate_eq(right).unwrap_or_else(|| {
-            indeterminate = true;
-            false
-        })
-    });
-    if indeterminate {
-        return Err(NegotiatedRouterError::IndeterminatePredicate);
-    }
+    values.truncate(keep);
     Ok(())
 }
 
@@ -4940,6 +4914,28 @@ fn pair_neighbors(
     Some(result)
 }
 
+/// Rank visibility moves by exact squared distance. Use node order
+/// only for a proved tie. The cap limits returned moves, so even a
+/// single requested move needs an ordered candidate list.
+fn ranked_visibility_moves<N: Ord>(
+    mut candidates: Vec<(Real, N, Option<Direction>)>,
+    cap: usize,
+) -> Option<Vec<(N, Direction)>> {
+    try_sort_by(&mut candidates, |first, second| {
+        Some(
+            first
+                .0
+                .predicate_cmp(&second.0)?
+                .then_with(|| first.1.cmp(&second.1)),
+        )
+    })?;
+    candidates
+        .into_iter()
+        .take(cap)
+        .map(|(_, node, direction)| Some((node, direction?)))
+        .collect()
+}
+
 /// Rank other active intersections on this layer by squared distance then node order. Limit
 /// the list before physical checks and require a direction for each retained move.
 fn visibility_neighbors(grid: &Grid, node: Node, cap: usize) -> Option<Vec<(Node, Direction)>> {
@@ -4960,25 +4956,7 @@ fn visibility_neighbors(grid: &Grid, node: Node, cap: usize) -> Option<Vec<(Node
             ));
         }
     }
-    let mut indeterminate = false;
-    candidates.sort_by(|first, second| {
-        first
-            .0
-            .predicate_cmp(&second.0)
-            .unwrap_or_else(|| {
-                indeterminate = true;
-                Ordering::Equal
-            })
-            .then_with(|| first.1.cmp(&second.1))
-    });
-    if indeterminate {
-        return None;
-    }
-    candidates.truncate(cap);
-    candidates
-        .into_iter()
-        .map(|(_, node, direction)| Some((node, direction?)))
-        .collect()
+    ranked_visibility_moves(candidates, cap)
 }
 
 /// Rank only positive destinations with active translated partners, breaking distance ties by
@@ -5013,25 +4991,7 @@ fn pair_visibility_neighbors(
             ));
         }
     }
-    let mut indeterminate = false;
-    candidates.sort_by(|first, second| {
-        first
-            .0
-            .predicate_cmp(&second.0)
-            .unwrap_or_else(|| {
-                indeterminate = true;
-                Ordering::Equal
-            })
-            .then_with(|| first.1.cmp(&second.1))
-    });
-    if indeterminate {
-        return None;
-    }
-    candidates.truncate(cap);
-    candidates
-        .into_iter()
-        .map(|(_, nodes, direction)| Some((nodes, direction?)))
-        .collect()
+    ranked_visibility_moves(candidates, cap)
 }
 
 /// Walk one row or column to its first active neighbor in the requested direction. Skip
@@ -6367,6 +6327,81 @@ mod grid_tests {
         assert_eq!(
             visibility_neighbors(&grid, first, 3),
             Some(vec![(last, Direction::Arbitrary)])
+        );
+    }
+
+    /// A refused comparison after an initial inversion must leave the
+    /// original coordinate representations and multiplicities available.
+    #[test]
+    fn refused_axis_order_preserves_input() {
+        let mut values = vec![Real::from(2), Real::one(), Real::one() + unresolved_zero()];
+        let before = values.clone();
+        assert_eq!(
+            sort_dedup_coordinates(&mut values),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+        assert_eq!(values, before);
+        values[2] = Real::one();
+        sort_dedup_coordinates(&mut values).unwrap();
+        assert_eq!(values, [Real::one(), Real::from(2)]);
+    }
+
+    /// A lower Y cannot break an unproved X tie. A proved tie allows
+    /// exactly that secondary key, retaining source order on equal minima.
+    #[test]
+    fn refused_region_order_preserves_input() {
+        let region = |x, y: i64, far: i64| NegotiatedGridRefinementRegion {
+            min: Point2::new(x, Real::from(y)),
+            max: Point2::new(Real::from(far), Real::from(5)),
+        };
+        let mut values = [
+            region(Real::one(), 2, 4),
+            region(Real::one() + unresolved_zero(), 1, 5),
+            region(Real::one(), 2, 6),
+        ];
+        let before = values.clone();
+        assert_eq!(
+            sort_refinement_regions(&mut values),
+            Err(NegotiatedRouterError::IndeterminatePredicate)
+        );
+        assert_eq!(values, before);
+        values[1].min.x = Real::one();
+        let mut expected = values.clone();
+        expected.swap(0, 1);
+        sort_refinement_regions(&mut values).unwrap();
+        assert_eq!(values, expected);
+    }
+
+    /// The cap cannot resolve a tie in squared distance. Require an
+    /// ordering before selecting one of the equal-length axis steps.
+    #[test]
+    fn refused_visibility_order_blocks_single_and_translated_steps() {
+        let mut grid = diagonal_grid(Real::from(2), Real::from(2) + unresolved_zero());
+        let start = Node {
+            x: 0,
+            y: 0,
+            layer: 0,
+        };
+        let up = Node { y: 1, ..start };
+        grid.xs.extend([Real::from(5), Real::from(6)]);
+        let pair = |positive: Node| PairNodes {
+            positive,
+            negative: Node {
+                x: positive.x + 2,
+                ..positive
+            },
+        };
+        let translation = Point2::new(Real::from(4), Real::zero());
+        assert!(visibility_neighbors(&grid, start, 1).is_none());
+        assert!(pair_visibility_neighbors(&grid, pair(start), &translation, 1).is_none());
+        grid.ys[1] = Real::from(2);
+        assert_eq!(
+            visibility_neighbors(&grid, start, 1),
+            Some(vec![(up, Direction::Vertical)])
+        );
+        assert_eq!(
+            pair_visibility_neighbors(&grid, pair(start), &translation, 1),
+            Some(vec![(pair(up), Direction::Vertical)])
         );
     }
 

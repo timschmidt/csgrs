@@ -56,7 +56,13 @@ pub type Signal = Arc<AtomicBool>;
 /// let answer = nine.sqrt().unwrap();
 /// assert_eq!(answer, three);
 /// ```
-#[derive(Debug)]
+///
+/// Ordinary debug output includes disposable computation state. For
+/// same-version structural diagnostics, `format!("{value:-?}")` writes
+/// the exact scale and class, plus the retained recipe when the class
+/// is opaque. A named basis already determines its optional payload.
+/// This form ignores live caches and stop signals, including in nested
+/// recipes. It is neither a numerical equality test nor a wire format.
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Real {
     /// Exact multiplicative scale; kept separate so native rational/symbolic operations can reuse it.
@@ -72,6 +78,26 @@ pub struct Real {
     /// Synchronized disposable float view, excluded from exact meaning and serialized form.
     #[cfg_attr(feature = "serde", serde(skip, default))]
     pub(super) primitive_approx_cache: AtomicPrimitiveApproxCache,
+}
+
+/// Keep ordinary diagnostic snapshots separate from definition-only debug.
+impl std::fmt::Debug for Real {
+    /// The minus flag propagates through derived debug implementations.
+    /// Opaque recipes can expand shared nodes repeatedly, with no work or
+    /// stack limit. Formatting does not request a numerical approximation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let definition_only = f.sign_minus();
+        let mut out = f.debug_struct("Real");
+        out.field("rational", &self.rational)
+            .field("class", &self.class);
+        if !definition_only || matches!(self.class, Irrational) {
+            out.field("computable", &self.computable);
+        }
+        if !definition_only {
+            out.field("primitive_approx_cache", &self.primitive_approx_cache);
+        }
+        out.finish()
+    }
 }
 
 /// Untrusted wire fields, decoded before the Real invariant is admitted.

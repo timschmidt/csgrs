@@ -1102,3 +1102,30 @@ fn interval_overlap_cannot_override_a_proof_of_inequality() {
     ));
     check_identity(&pi, &rational, "pi and its rational enclosure endpoint");
 }
+
+/// Definition-only debug must traverse through containers and nested
+/// operands without serializing caches or cancellation state. Ordinary
+/// debug remains available for examining the primitive projection.
+#[test]
+fn definition_debug_tracks_recipes_without_runtime_state() {
+    let mut named = Real::pi();
+    let named_recipe = format!("{named:-?}");
+    named.abort(Arc::new(AtomicBool::new(false)));
+    assert_eq!(format!("{named:-?}"), named_recipe);
+    let mut input = (Real::e() + Real::one()).sin();
+    let signal = Arc::new(AtomicBool::new(false));
+    input.abort(signal.clone());
+    let recipe = format!("{:-?}", Some(&input));
+    assert!(recipe.contains("Sin"), "{recipe}");
+    for transient in ["primitive_approx_cache", "signal:", "facts:", "cache:"] {
+        assert!(!recipe.contains(transient), "{transient}");
+    }
+    assert!(input.to_f64_lossy().is_some());
+    assert!(format!("{input:?}").contains("primitive_approx_cache: F64("));
+    signal.store(true, AtomicOrdering::Relaxed);
+    assert_eq!(format!("{:-?}", Some(&input)), recipe);
+    assert_ne!(
+        format!("{:-?}", Some(&(Real::e() + Real::from(2)).sin())),
+        recipe
+    );
+}

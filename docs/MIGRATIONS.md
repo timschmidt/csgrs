@@ -5,6 +5,53 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit event replay and scalar diagnostics (2026-12-15)
+
+Regenerate stored diagnostic fingerprints from the retained inputs.
+The agenda algorithm is now `fnv1a64-pair-v2` and the transient session
+uses `hypercircuit-session-fnv1a64-pair-v2`. Both lanes now multiply
+by `0x100000001b3` after each byte XOR. The first lane starts at
+`0xcbf29ce484222325` and the second at `0x84222325cbf29ce4`.
+Compare fingerprints only
+within one implementation version. Agenda clocks include the retained
+recipe for opaque values. Both fingerprints exclude disposable numeric
+caches. A match cannot authenticate a log or prove mathematical equality.
+
+Hyperreal's `{:-?}` debug form prints the scale and class of a `Real`
+and expands its recipe for an opaque basis. A `Computable` prints its
+recipe. Ordinary `{:?}` includes live accelerator state as before.
+Keep ordinary debug for inspecting cache contents.
+
+When restoring a `CircuitEventAgenda`, preserve the phase of the most
+recent delivery at the current clock. A forward clock advance clears
+that phase. Keep the next identity equal to the number of successful
+schedules, including replacements. An inconsistent snapshot now fails
+during decoding, before a handler or simulation can consume its queue.
+
+Each nonempty `schedule_preordered` call records a half-open range of
+**lifecycle record positions** in `preordered_batches`. For example,
+a single direct schedule followed immediately by a two-event trace
+records `[{"start":1,"end":3}]`. Old JSON without bulk admissions can
+omit the field. For older snapshots with a nonzero `preordered` count,
+replay the original scheduling calls or recover their exact ranges from
+the original trace log before import. The count alone cannot establish
+the boundaries. A missing witness causes a counter mismatch.
+
+Add the following `CircuitEventReplayIssue` cases to exhaustive matches.
+
+- `InvalidSequence` and `NextIdentityMismatch` identify allocation errors.
+- `ClockMismatch` and `InvalidDeliveryOrder` identify a wrong phase,
+  time or skipped predecessor, including a later cancellation.
+- `InvalidPreorderedBatch` and `InvalidRequest` identify bad trace
+  ranges and inadmissible event text. Keep the latter's typed source.
+
+Check `is_valid()` before using reconstructed events. A refused queue
+ordering leaves the replay queue empty. Verify the initial clock,
+intermediate analog advances and external cause claims separately.
+Restoring a `StochasticStream` now checks the generated samples, next
+index and continuation state. The seed cannot establish the intended
+use of a caller-supplied label.
+
 ## Hypercircuit placement search and route tuning (2026-12-15)
 
 Regenerate placement reports when a rotation or board side can change

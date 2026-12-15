@@ -36,3 +36,34 @@ fn agenda_and_stochastic_provenance_round_trip_without_fingerprint_drift() {
     assert_eq!(decoded, stream);
     assert!(decoded.verify().is_ok());
 }
+
+/// Invalid state must not produce the next draw before the consumer
+/// checks replay. Preserve the seed-zero mapping and the exact dyadic.
+#[test]
+fn restored_stream_replays_before_accepting_new_draws() {
+    let mut stream = StochasticStream::new(0);
+    let first = stream.draw_unit("first").unwrap();
+    assert_eq!(first.raw, 0x0d83_b3e2_9a21_487a);
+    assert_eq!(
+        first.value,
+        (Real::from(0x0d83_b3e2_u64) / Real::from(1_u64 << 32)).unwrap()
+    );
+    let saved = serde_json::to_value(&stream).unwrap();
+    for (key, bad) in [("state", 0), ("draw_index", 0), ("seed", 1)] {
+        let mut altered = saved.clone();
+        altered[key] = serde_json::json!(bad);
+        assert!(
+            serde_json::from_value::<StochasticStream>(altered).is_err(),
+            "accepted {key}"
+        );
+    }
+    let mut altered = saved.clone();
+    altered["samples"][0]["raw"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<StochasticStream>(altered).is_err());
+    let mut restored = serde_json::from_value::<StochasticStream>(saved).unwrap();
+    assert_eq!(
+        restored.draw_unit("second").unwrap(),
+        stream.draw_unit("second").unwrap()
+    );
+    restored.verify().unwrap();
+}

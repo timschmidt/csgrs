@@ -1,3 +1,5 @@
+//! Device lowering, exact endpoint histories, event replay and bounded nonlinear residuals.
+
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -14,12 +16,14 @@ use hypercircuit::{
 };
 use hyperlimit::compare_reals;
 
+/// Require a decided strict comparison before checking an error or voltage bound.
 fn real_order(left: &Real, right: &Real) -> Ordering {
     compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
         .expect("test comparison must be decided by the centralized predicate policy")
 }
 
+/// Attach an integer model value and its unit to the simulation fixture.
 fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -29,6 +33,7 @@ fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Declare the two required passive terminals used by all fixture devices.
 fn pins() -> Vec<DevicePin> {
     vec![
         DevicePin {
@@ -44,6 +49,7 @@ fn pins() -> Vec<DevicePin> {
     ]
 }
 
+/// Connect the positive terminal to the output and the negative terminal to ground.
 fn instance(
     id: &str,
     model: &str,
@@ -70,6 +76,7 @@ fn instance(
     }
 }
 
+/// Drive a unit capacitor with a unit current into OUT or a unit inductor with a unit voltage.
 fn reactive_fixture(kind: DeviceModelKind, policy: TransientPolicy) -> Circuit {
     let output = NetId::new("OUT").unwrap();
     let ground = NetId::new("GND").unwrap();
@@ -128,6 +135,7 @@ fn reactive_fixture(kind: DeviceModelKind, policy: TransientPolicy) -> Circuit {
     .with_instance(instance("X1", "reactive", &output, &ground, Vec::new()))
 }
 
+/// Check that the two-ohm instance supersedes the ten-ohm model, including signed source current.
 #[test]
 fn retained_device_models_lower_solve_and_replay_without_manual_stamps() {
     let output = NetId::new("OUT").unwrap();
@@ -188,6 +196,7 @@ fn retained_device_models_lower_solve_and_replay_without_manual_stamps() {
     assert!(solution.replay.accepted);
 }
 
+/// Each unit backward Euler step adds one volt at constant current.
 #[test]
 fn backward_euler_capacitor_steps_replay_and_carry_exact_history() {
     let circuit = reactive_fixture(
@@ -205,11 +214,13 @@ fn backward_euler_capacitor_steps_replay_and_carry_exact_history() {
     let second = circuit
         .transient_step(Real::one(), &first.next_history)
         .unwrap();
+    assert!(second.solution.replay.accepted);
     let second_state = &second.next_history.reactive[&ComponentId::new("X1").unwrap()];
     assert_eq!(second_state.voltage, Real::from(2));
     assert_eq!(second_state.current, Real::one());
 }
 
+/// Starting from zero history, the first interval contributes half the steady voltage increment.
 #[test]
 fn trapezoidal_capacitor_uses_voltage_and_current_history() {
     let circuit = reactive_fixture(DeviceModelKind::Capacitor, TransientPolicy::Trapezoidal);
@@ -230,6 +241,7 @@ fn trapezoidal_capacitor_uses_voltage_and_current_history() {
     );
 }
 
+/// Each unit voltage step adds one ampere to the inductor history.
 #[test]
 fn backward_euler_inductor_integrates_exact_current() {
     let circuit = reactive_fixture(
@@ -251,6 +263,7 @@ fn backward_euler_inductor_integrates_exact_current() {
     );
 }
 
+/// Compare all three accepted endpoint voltages with the retained reactive history.
 #[test]
 fn fixed_transient_run_emits_exact_time_ordered_waveforms() {
     let circuit = reactive_fixture(
@@ -304,6 +317,7 @@ fn fixed_transient_run_emits_exact_time_ordered_waveforms() {
     );
 }
 
+/// Require rejection before convergence, bounded accepted ratios and a final sample at one.
 #[test]
 fn adaptive_transient_run_rejects_then_refines_to_the_exact_stop_time() {
     let circuit = reactive_fixture(DeviceModelKind::Capacitor, TransientPolicy::Trapezoidal);
@@ -355,6 +369,7 @@ fn adaptive_transient_run_rejects_then_refines_to_the_exact_stop_time() {
     );
 }
 
+/// Distinguish the accepted-step cap with retained samples from a minimum-step refusal.
 #[test]
 fn transient_run_returns_audited_limits_instead_of_partial_success() {
     let circuit = reactive_fixture(
@@ -405,6 +420,7 @@ fn transient_run_returns_audited_limits_instead_of_partial_success() {
     assert_eq!(minimum.decisions.len(), 2);
 }
 
+/// An empty forward interval fails before a reactive history can be advanced.
 #[test]
 fn transient_run_rejects_invalid_time_policy_before_stepping() {
     let circuit = reactive_fixture(
@@ -421,6 +437,7 @@ fn transient_run_rejects_invalid_time_policy_before_stepping() {
     assert_eq!(result, Err(TransientRunError::InvalidPolicy));
 }
 
+/// Check the step at its transition and constant extrapolation on both sides of a ramp.
 #[test]
 fn source_waveforms_evaluate_steps_and_exact_linear_interpolation() {
     let step = SourceWaveform::Step {
@@ -452,6 +469,7 @@ fn source_waveforms_evaluate_steps_and_exact_linear_interpolation() {
     assert_eq!(ramp.value_at(&Real::from(4)).unwrap(), Real::one());
 }
 
+/// Check exact edge times, linear ramps and the first repeated rising edge.
 #[test]
 fn pulse_waveforms_repeat_with_exact_phase_values_and_breakpoints() {
     let pulse = SourceWaveform::Pulse {
@@ -484,6 +502,7 @@ fn pulse_waveforms_repeat_with_exact_phase_values_and_breakpoints() {
     }
 }
 
+/// Check quarter-cycle sine values, both exponential contributions and the delay endpoints.
 #[test]
 fn analytic_waveforms_evaluate_exact_sine_and_exponential_laws() {
     let sine = SourceWaveform::Sine {
@@ -540,6 +559,7 @@ fn analytic_waveforms_evaluate_exact_sine_and_exponential_laws() {
     );
 }
 
+/// Replace the scalar current with a ramp to two followed by a constant segment.
 fn driven_capacitor() -> Circuit {
     let mut circuit = reactive_fixture(
         DeviceModelKind::Capacitor,
@@ -573,10 +593,12 @@ fn driven_capacitor() -> Circuit {
     })
 }
 
+/// Require the evaluated source to appear in both the value map and the emitted stamp.
 #[test]
 fn time_aware_lowering_overrides_scalar_source_parameters_with_audited_values() {
     let source = ComponentId::new("S1").unwrap();
-    let lowered = driven_capacitor().lower_linear_devices_at(&Real::one());
+    let mut circuit = driven_capacitor();
+    let lowered = circuit.lower_linear_devices_at(&Real::one());
     assert!(lowered.is_complete());
     assert_eq!(lowered.source_values[&source], Real::one());
     assert!(lowered.stamps.iter().any(|stamp| matches!(
@@ -587,8 +609,22 @@ fn time_aware_lowering_overrides_scalar_source_parameters_with_audited_values() 
             ..
         } if component == &source && current == &Real::one()
     )));
+    // The original fixture omits the scalar entirely. Also provide a
+    // contradictory scalar to exercise precedence over a present value.
+    circuit
+        .instances
+        .iter_mut()
+        .find(|instance| instance.component == source)
+        .unwrap()
+        .parameters
+        .push(parameter("current", 7, "ampere"));
+    let with_scalar = circuit.lower_linear_devices_at(&Real::one());
+    assert!(with_scalar.is_complete());
+    assert_eq!(with_scalar.source_values, lowered.source_values);
+    assert_eq!(with_scalar.stamps, lowered.stamps);
 }
 
+/// Verify the sampled currents and the three accumulated backward Euler voltages.
 #[test]
 fn driven_transient_run_retains_source_and_response_waveforms() {
     let circuit = driven_capacitor();
@@ -629,6 +665,8 @@ fn driven_transient_run_retains_source_and_response_waveforms() {
     );
 }
 
+/// Check exact source replacement, delivery and audit fingerprint
+/// stability after a consumer asks for a cached numeric time projection.
 #[test]
 fn incremental_session_honors_event_breakpoints_and_applies_source_overrides() {
     let half = (Real::one() / Real::from(2)).unwrap();
@@ -673,11 +711,20 @@ fn incremental_session_honors_event_breakpoints_and_applies_source_overrides() {
     assert_eq!(session.status(), TransientSessionStatus::Complete);
     assert_eq!(session.report().samples.last().unwrap().time, Real::from(2));
     assert_eq!(session.delivered_events().len(), 1);
+    let fingerprint = session.audit_report().fingerprint;
+    assert_eq!(
+        fingerprint.algorithm,
+        "hypercircuit-session-fnv1a64-pair-v2"
+    );
+    assert_eq!(session.delivered_events()[0].time.to_f64_lossy(), Some(0.5));
+    assert_eq!(session.audit_report().fingerprint, fingerprint);
 }
 
+/// Reflect a source callback onto OUT at the same exact time.
 struct EchoBehavior;
 
 impl CircuitEventHandler for EchoBehavior {
+    /// Drive OUT high in the post-solve phase and propagate scheduling errors.
     fn on_event(
         &mut self,
         event: &CircuitEvent,
@@ -695,6 +742,7 @@ impl CircuitEventHandler for EchoBehavior {
     }
 }
 
+/// A callback emits a causally linked post-solve event before an authored observation.
 #[test]
 fn session_callbacks_emit_auditable_same_time_followups() {
     let target = CircuitEventTarget::Component(ComponentId::new("S1").unwrap());
@@ -761,6 +809,7 @@ fn session_callbacks_emit_auditable_same_time_followups() {
     assert_eq!(audit.fingerprint.value.len(), 32);
 }
 
+/// An external half-step breakpoint truncates the first proposed unit interval.
 #[test]
 fn session_honors_named_external_breakpoint_schedules() {
     let half = (Real::one() / Real::from(2)).unwrap();
@@ -787,6 +836,7 @@ fn session_honors_named_external_breakpoint_schedules() {
     assert_eq!(session.audit_report().breakpoint_schedules.len(), 1);
 }
 
+/// A long proposed step must still sample each instantaneous rise and fall.
 #[test]
 fn transient_run_lands_on_every_periodic_source_event() {
     let mut circuit = driven_capacitor();
@@ -830,6 +880,7 @@ fn transient_run_lands_on_every_periodic_source_event() {
     );
 }
 
+/// Force endpoints at both exponential delays and the exact stop time.
 #[test]
 fn analytic_source_delays_drive_the_exact_transient_endpoint_grid() {
     let mut circuit = driven_capacitor();
@@ -873,6 +924,7 @@ fn analytic_source_delays_drive_the_exact_transient_endpoint_grid() {
     }
 }
 
+/// Require a rejected step and verify the ramp value at every refined sample.
 #[test]
 fn adaptive_driven_run_evaluates_each_refined_endpoint() {
     let report = driven_capacitor()
@@ -910,6 +962,7 @@ fn adaptive_driven_run_evaluates_each_refined_endpoint() {
     }
 }
 
+/// Retain the given exact coefficient and units with the nonlinear fixture as its source.
 fn exact_parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -919,6 +972,7 @@ fn exact_parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Drive a parallel capacitor and diode through a resistor with a unit voltage step.
 fn mixed_diode_transient_fixture() -> Circuit {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("SUPPLY").unwrap();
@@ -1012,6 +1066,7 @@ fn mixed_diode_transient_fixture() -> Circuit {
     })
 }
 
+/// Check four accepted endpoint replays against both residual bounds and the rising output.
 #[test]
 fn mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint() {
     let tolerance = (Real::one() / Real::from(100_000_000)).unwrap();
@@ -1030,7 +1085,7 @@ fn mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint() {
             &DiodeNewtonPolicy {
                 maximum_iterations: 32,
                 voltage_tolerance: tolerance.clone(),
-                current_tolerance: tolerance,
+                current_tolerance: tolerance.clone(),
                 damping: Real::one(),
             },
             Default::default(),
@@ -1042,6 +1097,9 @@ fn mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint() {
     assert_eq!(report.nonlinear_steps.len(), 4);
     assert!(report.nonlinear_steps.iter().all(|step| step.iterations > 0
         && step.replay_accepted
+        && step.iterations <= 32
+        && !real_order(&step.maximum_kcl_residual, &tolerance).is_gt()
+        && !real_order(&step.maximum_branch_residual, &tolerance).is_gt()
         && matches!(
             real_order(&step.maximum_kcl_residual, &Real::zero()),
             Ordering::Equal | Ordering::Greater

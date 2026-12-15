@@ -5,7 +5,7 @@
 //! `(time, phase, sequence)` ordering; no tolerance or container iteration
 //! order participates in execution.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, try_sort_by};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Display, Formatter};
@@ -26,6 +26,7 @@ pub struct ExactBreakpointError {
 }
 
 impl Display for ExactBreakpointError {
+    /// Identify the provider and preserve its diagnostic text.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -47,10 +48,12 @@ pub trait ExactBreakpointProvider {
 }
 
 impl ExactBreakpointProvider for SourceWaveform {
+    /// Use the shared source-waveform label for all independent sources.
     fn breakpoint_provider_id(&self) -> String {
         "source-waveform".into()
     }
 
+    /// Delegate to the waveform and preserve its error message with the provider label.
     fn next_breakpoint_after(&self, time: &Real) -> Result<Option<Real>, ExactBreakpointError> {
         SourceWaveform::next_breakpoint_after(self, time).map_err(|error| ExactBreakpointError {
             provider: self.breakpoint_provider_id(),
@@ -94,11 +97,20 @@ pub enum CircuitEventPhase {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CircuitEventTarget {
     /// Whole reusable circuit definition.
-    Circuit(CircuitId),
+    Circuit(
+        /// Definition to address in its own scope.
+        CircuitId,
+    ),
     /// One component in the active circuit scope.
-    Component(ComponentId),
+    Component(
+        /// Instance component key in the addressed circuit.
+        ComponentId,
+    ),
     /// One electrical net.
-    Net(NetId),
+    Net(
+        /// Net in the addressed circuit.
+        NetId,
+    ),
     /// One circuit boundary port.
     Port {
         /// Owning circuit definition.
@@ -116,9 +128,15 @@ pub enum CircuitEventTarget {
         member: BundleMemberId,
     },
     /// Hierarchical child scope.
-    Hierarchy(Vec<SubcircuitInstanceId>),
+    Hierarchy(
+        /// Instance path from the root. The empty path selects the root itself.
+        Vec<SubcircuitInstanceId>,
+    ),
     /// Explicit external adapter endpoint.
-    External(String),
+    External(
+        /// Adapter name supplied by the caller. Scheduling rejects blank names.
+        String,
+    ),
 }
 
 /// Serializable value available to typed behavioral events.
@@ -126,15 +144,30 @@ pub enum CircuitEventTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CircuitEventValue {
     /// Exact numeric value.
-    Real(Real),
+    Real(
+        /// Exact scalar without an implied physical unit.
+        Real,
+    ),
     /// Signed integer value.
-    Integer(i64),
+    Integer(
+        /// Signed 64-bit field supplied by the behavior.
+        i64,
+    ),
     /// Boolean value.
-    Boolean(bool),
+    Boolean(
+        /// Two-state flag independent of four-state logic.
+        bool,
+    ),
     /// Four-state logic value.
-    Logic(LogicValue),
+    Logic(
+        /// Logic level, including unknown and high impedance.
+        LogicValue,
+    ),
     /// Retained text value.
-    Text(String),
+    Text(
+        /// Verbatim string. Empty values are allowed.
+        String,
+    ),
 }
 
 /// Closed, serializable circuit-event payload family.
@@ -142,17 +175,37 @@ pub enum CircuitEventValue {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CircuitEventKind {
     /// Digital value transition.
-    DigitalTransition { value: LogicValue },
+    DigitalTransition {
+        /// Level assigned at the event time.
+        value: LogicValue,
+    },
     /// Exact independent-source override.
-    SourceOverride { value: Real },
+    SourceOverride {
+        /// Exact replacement for the independent source value.
+        value: Real,
+    },
     /// Ideal/controlled switch state change.
-    SwitchTransition { state: SwitchState },
+    SwitchTransition {
+        /// New switch state for the target component.
+        state: SwitchState,
+    },
     /// Protection device activation or release.
-    ProtectionState { active: bool },
+    ProtectionState {
+        /// Whether protection is asserted after the transition.
+        active: bool,
+    },
     /// Timer expiration identified within its behavioral component.
-    Timer { key: String },
+    Timer {
+        /// Nonblank timer name chosen by the behavior.
+        key: String,
+    },
     /// Retained external trace sample.
-    TraceSample { channel: String, value: Real },
+    TraceSample {
+        /// Nonblank channel name retained for replay.
+        channel: String,
+        /// Exact value at the event time.
+        value: Real,
+    },
     /// Domain extension with a stable kind and typed fields.
     Behavioral {
         /// Stable behavior-defined kind.
@@ -167,9 +220,15 @@ pub enum CircuitEventKind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CircuitEventCause {
     /// Authored root stimulus or testbench action.
-    Authored { provenance: String },
+    Authored {
+        /// Nonblank caller-supplied origin of the stimulus.
+        provenance: String,
+    },
     /// Event derived while handling an earlier event.
-    Event(CircuitEventId),
+    Event(
+        /// Parent ID supplied by the event handler.
+        CircuitEventId,
+    ),
     /// Event derived from an exact analog threshold observation.
     AnalogThreshold {
         /// Observed net.
@@ -180,12 +239,22 @@ pub enum CircuitEventCause {
         rising: bool,
     },
     /// Event derived from a reproducible stochastic draw.
-    RandomDraw(RandomDrawId),
-    /// Replacement for an obsolete pending event.
-    RescheduledFrom(CircuitEventId),
+    RandomDraw(
+        /// Sample ID from the originating stream.
+        RandomDrawId,
+    ),
+    /// Replacement for an obsolete pending event. On directly authored
+    /// requests this is a caller claim. Only linked lifecycle records
+    /// establish an agenda replacement.
+    RescheduledFrom(
+        /// Identity of the event superseded by the scheduled replacement.
+        CircuitEventId,
+    ),
 }
 
-/// Validated request to schedule one circuit event.
+/// Proposed event before identity allocation. Scheduling checks retained
+/// names, time and phase. Call the validation methods separately for
+/// circuit identities and hierarchy paths.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitEventRequest {
@@ -207,17 +276,32 @@ pub struct CircuitEventRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitEventValidationIssue {
     /// A circuit-qualified address names another circuit.
-    WrongCircuit(CircuitId),
+    WrongCircuit(
+        /// Definition referenced instead of the local circuit.
+        CircuitId,
+    ),
     /// A component address is absent.
-    UnknownComponent(ComponentId),
+    UnknownComponent(
+        /// Component absent from the instance list.
+        ComponentId,
+    ),
     /// A net address is absent.
-    UnknownNet(NetId),
+    UnknownNet(
+        /// Net absent from the circuit.
+        NetId,
+    ),
     /// A boundary-port address is absent.
-    UnknownPort(PortId),
+    UnknownPort(
+        /// Missing port on the correct circuit.
+        PortId,
+    ),
     /// Bundle validation was requested without the corresponding contract library.
     MissingBundleLibrary,
     /// A bundle endpoint is absent from the addressed circuit.
-    UnknownBundleEndpoint(BundleEndpointId),
+    UnknownBundleEndpoint(
+        /// Endpoint absent from the selected circuit in the supplied library.
+        BundleEndpointId,
+    ),
     /// A bundle endpoint does not expose the addressed member.
     UnknownBundleMember {
         /// Bundle endpoint.
@@ -226,13 +310,21 @@ pub enum CircuitEventValidationIssue {
         member: BundleMemberId,
     },
     /// A hierarchy instance path cannot be followed from the library root.
-    UnknownHierarchyPath(Vec<SubcircuitInstanceId>),
+    UnknownHierarchyPath(
+        /// Entire path that failed to resolve from the library root.
+        Vec<SubcircuitInstanceId>,
+    ),
     /// A source override targets a component without retained source stimulus.
-    UnknownSourceStimulus(ComponentId),
+    UnknownSourceStimulus(
+        /// Component missing a retained independent source.
+        ComponentId,
+    ),
 }
 
 impl CircuitEventRequest {
-    /// Validates local circuit and optional signal-bundle identities.
+    /// Check local addresses on both endpoints, including bundle membership.
+    /// Component source overrides additionally need a retained stimulus.
+    /// This does not validate hierarchy paths, phase, or payload semantics.
     pub fn validate_against(
         &self,
         circuit: &Circuit,
@@ -257,7 +349,8 @@ impl CircuitEventRequest {
         issues
     }
 
-    /// Validates a hierarchy path against reusable circuit definitions.
+    /// Follow each hierarchy endpoint from the library root through every
+    /// referenced child definition. Other address types are ignored.
     pub fn validate_hierarchy(&self, library: &CircuitLibrary) -> Vec<CircuitEventValidationIssue> {
         let mut issues = Vec::new();
         for target in self.source.iter().chain(std::iter::once(&self.target)) {
@@ -300,6 +393,8 @@ impl CircuitEventRequest {
     }
 }
 
+/// Collect unresolved local references for one endpoint. External
+/// names and hierarchy paths have separate admission checks.
 fn validate_target(
     target: &CircuitEventTarget,
     circuit: &Circuit,
@@ -390,6 +485,8 @@ pub struct CircuitEvent {
 }
 
 impl CircuitEvent {
+    /// Move a validated request into a scheduled event. The allocated
+    /// ID also breaks ties within a single time and phase.
     fn from_request(id: CircuitEventId, request: CircuitEventRequest) -> Self {
         Self {
             id,
@@ -426,7 +523,8 @@ pub struct CircuitEventLifecycleRecord {
     pub event: CircuitEvent,
     /// Lifecycle action.
     pub action: CircuitEventLifecycleAction,
-    /// Replacement event for a reschedule action.
+    /// Replacement ID on a reschedule, predecessor ID on the immediately
+    /// following schedule, or absent for an unrelated action.
     pub related: Option<CircuitEventId>,
 }
 
@@ -451,15 +549,51 @@ pub struct CircuitEventCounters {
 /// Lifecycle replay inconsistency.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitEventReplayIssue {
-    /// An event identity was scheduled more than once.
-    DuplicateSchedule(CircuitEventId),
+    /// A schedule reused a still-pending identity.
+    DuplicateSchedule(
+        /// Identity already pending when the schedule was encountered.
+        CircuitEventId,
+    ),
     /// A cancellation, reschedule, or delivery referenced no pending event.
-    UnknownTransition(CircuitEventId),
+    UnknownTransition(
+        /// Event ID absent from the pending map at removal.
+        CircuitEventId,
+    ),
     /// Lifecycle evidence for an existing identity changed event content.
-    EventContentMismatch(CircuitEventId),
+    EventContentMismatch(
+        /// ID whose removal differs from its scheduled record.
+        CircuitEventId,
+    ),
     /// Reschedule evidence did not link the old and replacement identities.
-    InvalidRescheduleRelation(CircuitEventId),
-    /// Replayed event times could not be ordered exactly.
+    InvalidRescheduleRelation(
+        /// Event ID at the broken forward or reverse link.
+        CircuitEventId,
+    ),
+    /// A scheduled ID or sequence disagrees with its zero-based position.
+    InvalidSequence(
+        /// Event whose ID or tie breaker is inconsistent.
+        CircuitEventId,
+    ),
+    /// The next identity differs from the number of successful schedules.
+    NextIdentityMismatch,
+    /// The clock precedes a delivery, skips pending work or has the wrong phase.
+    ClockMismatch,
+    /// A previously delivered event bypassed this earlier priority key.
+    InvalidDeliveryOrder(
+        /// Event that should already have left the queue.
+        CircuitEventId,
+    ),
+    /// A bulk range is empty, out of bounds, overlapping or out of order,
+    /// or refers to a transition other than a direct schedule.
+    InvalidPreorderedBatch,
+    /// A scheduled event could not have passed request admission.
+    InvalidRequest {
+        /// Identity of the rejected event.
+        event: CircuitEventId,
+        /// Text validation failure at the offending field.
+        source: CircuitEventAgendaError,
+    },
+    /// An event, bulk range or clock comparison remained undecided.
     IndeterminateOrder,
     /// Replayed pending events differ from retained agenda state.
     PendingMismatch,
@@ -470,16 +604,18 @@ pub enum CircuitEventReplayIssue {
 /// Exact replay result for retained event lifecycle evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitEventReplayReport {
-    /// Every lifecycle inconsistency in evidence order.
+    /// Problems found during record replay and final snapshot checks.
     pub issues: Vec<CircuitEventReplayIssue>,
-    /// Pending events reconstructed from lifecycle evidence.
+    /// Reconstructed pending events in execution order. If replay cannot
+    /// order the pending events this is empty. Inspect `issues` first.
     pub pending: Vec<CircuitEvent>,
-    /// Counters reconstructed from lifecycle evidence.
+    /// Recounted transitions. An invalid bulk range leaves the preordered
+    /// count at zero and adds a replay issue.
     pub counters: CircuitEventCounters,
 }
 
 impl CircuitEventReplayReport {
-    /// True when lifecycle evidence exactly reconstructs agenda state.
+    /// True if the retained snapshot passed every replay consistency check.
     pub fn is_valid(&self) -> bool {
         self.issues.is_empty()
     }
@@ -507,9 +643,15 @@ pub enum CircuitEventAgendaError {
     /// A same-time event was scheduled into a phase that has already completed.
     PhaseInPast,
     /// Selected event identity is not pending.
-    UnknownEvent(CircuitEventId),
+    UnknownEvent(
+        /// Identity requested for cancellation or replacement.
+        CircuitEventId,
+    ),
     /// Preordered requests were not in nondecreasing `(time, phase)` order.
-    TraceOutOfOrder { index: usize },
+    TraceOutOfOrder {
+        /// Zero-based index of the request preceding its immediate predecessor in execution order.
+        index: usize,
+    },
     /// Event identity space was exhausted.
     IdentityExhausted,
     /// A retained agenda counter was exhausted.
@@ -517,10 +659,14 @@ pub enum CircuitEventAgendaError {
     /// Retained agenda state violated an internal ordering invariant.
     InconsistentState,
     /// A required retained name or provenance string was blank.
-    EmptyRetainedText { field: String },
+    EmptyRetainedText {
+        /// Field path or behavioral key category that failed the nonblank check.
+        field: String,
+    },
 }
 
 impl Display for CircuitEventAgendaError {
+    /// Include the offending event, trace position or field when available.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::IndeterminateTime => formatter.write_str("circuit event time is indeterminate"),
@@ -553,16 +699,89 @@ impl Display for CircuitEventAgendaError {
 impl std::error::Error for CircuitEventAgendaError {}
 
 /// Exact deterministic pending-event agenda with retained lifecycle evidence.
-#[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
+/// The clock may start at any exact time. Events at one time use phase
+/// and then allocation order. Successful cancellation and replacement
+/// retain their full payloads. History grows with all transitions.
+/// Interchange replays the history before exposing an executable agenda.
+#[cfg_attr(feature = "interchange", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitEventAgenda {
+    /// Clock after the last advance or delivery.
     now: Real,
-    #[cfg_attr(feature = "interchange", serde(default))]
+    /// Most recently delivered phase at this clock, cleared by a forward advance.
     last_delivered_phase: Option<CircuitEventPhase>,
+    /// First unused identity and sequence number.
     next_id: u64,
+    /// Live events in strict time, phase and sequence order.
     pending: VecDeque<CircuitEvent>,
+    /// Append-only schedule and removal evidence, including replaced events.
     lifecycle: Vec<CircuitEventLifecycleRecord>,
+    /// Totals and high-water mark checked against the action history.
     counters: CircuitEventCounters,
+    /// Disjoint half-open lifecycle ranges, one per nonempty trace admission.
+    #[cfg_attr(feature = "interchange", serde(skip_serializing_if = "Vec::is_empty"))]
+    preordered_batches: Vec<std::ops::Range<usize>>,
+}
+
+/// Decode into temporary storage so a forged queue cannot drive a session
+/// before its lifecycle, clock, identity and ordering checks have run.
+#[cfg(feature = "interchange")]
+impl<'de> serde::Deserialize<'de> for CircuitEventAgenda {
+    /// Reject the snapshot on the first reported replay issue. Histories containing
+    /// bulk schedules need the retained ranges to reproduce the preordered tally.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// Untrusted agenda fields in serialization order.
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "CircuitEventAgenda")]
+        struct Retained {
+            /// Proposed current clock.
+            now: Real,
+            /// Phase barrier claimed at that clock.
+            #[serde(default)]
+            last_delivered_phase: Option<CircuitEventPhase>,
+            /// Next proposed identity.
+            next_id: u64,
+            /// Proposed queue in execution order.
+            pending: VecDeque<CircuitEvent>,
+            /// History to replay before exposing the queue.
+            lifecycle: Vec<CircuitEventLifecycleRecord>,
+            /// Claimed history totals.
+            counters: CircuitEventCounters,
+            /// Half-open record ranges for bulk admissions.
+            #[serde(default)]
+            preordered_batches: Vec<std::ops::Range<usize>>,
+        }
+        let raw = Retained::deserialize(deserializer)?;
+        let agenda = Self {
+            now: raw.now,
+            last_delivered_phase: raw.last_delivered_phase,
+            next_id: raw.next_id,
+            pending: raw.pending,
+            lifecycle: raw.lifecycle,
+            counters: raw.counters,
+            preordered_batches: raw.preordered_batches,
+        };
+        if let Some(issue) = agenda.verify_lifecycle().issues.first() {
+            return Err(serde::de::Error::custom(format!(
+                "invalid event agenda: {issue:?}"
+            )));
+        }
+        Ok(agenda)
+    }
+}
+
+/// An event removed or still pending after a delivery must follow the
+/// delivered key, even when the later action cancels or replaces it.
+fn check_after_delivery(
+    event: &CircuitEvent,
+    previous: &CircuitEvent,
+    issues: &mut Vec<CircuitEventReplayIssue>,
+) {
+    match compare_event_order(event, previous) {
+        Ok(Ordering::Greater) => {}
+        Ok(_) => issues.push(CircuitEventReplayIssue::InvalidDeliveryOrder(event.id)),
+        Err(_) => issues.push(CircuitEventReplayIssue::IndeterminateOrder),
+    }
 }
 
 impl CircuitEventAgenda {
@@ -575,6 +794,7 @@ impl CircuitEventAgenda {
             pending: VecDeque::new(),
             lifecycle: Vec::new(),
             counters: CircuitEventCounters::default(),
+            preordered_batches: Vec::new(),
         }
     }
 
@@ -628,7 +848,9 @@ impl CircuitEventAgenda {
         Ok(())
     }
 
-    /// Schedules one event atomically.
+    /// Insert after all earlier keys, scanning the pending queue in order.
+    /// Reject blank required text, an earlier time or completed phase,
+    /// exhausted IDs or counters and undecided ordering before mutation.
     pub fn schedule(
         &mut self,
         request: CircuitEventRequest,
@@ -663,7 +885,9 @@ impl CircuitEventAgenda {
     /// Atomically appends a trace already sorted by exact time and phase.
     ///
     /// The agenda still validates ordering and merges the trace with existing
-    /// pending events. No request is retained when any request is invalid.
+    /// pending events. It buffers the trace and a merged queue. A rejected
+    /// comparison or request leaves the original queue and history intact.
+    /// Each nonempty trace adds one record range for replay of bulk counts.
     pub fn schedule_preordered<I>(
         &mut self,
         requests: I,
@@ -741,7 +965,11 @@ impl CircuitEventAgenda {
         merged.extend(added);
         self.next_id = next_id;
         self.pending = merged;
+        let start = self.lifecycle.len();
         self.lifecycle.extend(lifecycle);
+        if count != 0 {
+            self.preordered_batches.push(start..self.lifecycle.len());
+        }
         self.counters.scheduled = scheduled;
         self.counters.preordered = preordered;
         self.counters.maximum_pending = self.counters.maximum_pending.max(self.pending.len());
@@ -773,7 +1001,9 @@ impl CircuitEventAgenda {
         Ok(event)
     }
 
-    /// Atomically replaces a pending event with a new request.
+    /// Validate a replacement on a private copy of the agenda, including
+    /// its history. A successful replacement receives a fresh ID and a
+    /// `RescheduledFrom` cause in place of the supplied request cause.
     pub fn reschedule(
         &mut self,
         id: CircuitEventId,
@@ -814,7 +1044,8 @@ impl CircuitEventAgenda {
         Ok(replacement_id)
     }
 
-    /// Delivers the next event and advances the exact agenda clock.
+    /// Remove the earliest event, advance the clock and set its phase as the
+    /// lower bound for new same-time events. An empty queue returns `None`.
     pub fn deliver_next(&mut self) -> Option<CircuitEvent> {
         if self.pending.is_empty() {
             return None;
@@ -835,117 +1066,189 @@ impl CircuitEventAgenda {
     }
 
     /// Produces a deterministic fingerprint of the clock, pending events,
-    /// lifecycle evidence, and counters.
+    /// lifecycle evidence, bulk ranges and counters. This diagnostic uses
+    /// scalar definitions and two seeded hashes. Repeated references can
+    /// expand a shared expression many times. Use replay to check
+    /// consistency and a separate authentication mechanism for untrusted data.
     pub fn fingerprint(&self) -> CircuitSimulationFingerprint {
-        let canonical = format!(
-            "time={};phase={:?};next={};pending={:?};lifecycle={:?};counters={:?}",
-            self.now,
-            self.last_delivered_phase,
-            self.next_id,
-            self.pending,
-            self.lifecycle,
-            self.counters
-        );
+        // Propagate Hyperreal's definition-only debug flag through every
+        // event, including numeric payloads and threshold causes.
+        let canonical = format!("{self:-?}");
         CircuitSimulationFingerprint {
-            algorithm: "fnv1a64-pair-v1".into(),
+            algorithm: "fnv1a64-pair-v2".into(),
             value: stable_fingerprint(canonical.as_bytes()),
         }
     }
 
-    /// Replays retained lifecycle evidence and checks pending state and counters.
+    /// Replay schedules and removals in action order. Check the identity
+    /// sequence, both replacement links, delivery priority, the final clock
+    /// and phase, pending payloads, bulk ranges and all counters.
+    ///
+    /// Every event still pending at a delivery must eventually leave the
+    /// queue or remain in the final snapshot. Checking each removal against
+    /// the last delivery and the final queue against the clock detects a
+    /// skipped predecessor without scanning the queue at every delivery.
+    /// Clock advances between actions and the initial time are not logged.
+    /// Authenticating the source of the log requires separate evidence.
+    /// Replay uses linear scratch storage and O(n log n) key comparisons.
     pub fn verify_lifecycle(&self) -> CircuitEventReplayReport {
+        use CircuitEventLifecycleAction as Action;
+        use CircuitEventReplayIssue as Issue;
         let mut issues = Vec::new();
-        let mut pending = BTreeMap::<CircuitEventId, CircuitEvent>::new();
-        let mut expected_replacements = BTreeMap::<CircuitEventId, CircuitEventId>::new();
-        let mut counters = CircuitEventCounters {
-            preordered: self.counters.preordered,
-            ..CircuitEventCounters::default()
-        };
+        let mut pending = BTreeMap::new();
+        let mut replacement = None;
+        let mut delivered: Option<&CircuitEvent> = None;
+        let mut counters = CircuitEventCounters::default();
         for record in &self.lifecycle {
+            let event = &record.event;
+            let id = event.id;
+            if let Some((old, new)) = replacement.take() {
+                if record.action != Action::Scheduled
+                    || id != new
+                    || record.related != Some(old)
+                    || event.cause != CircuitEventCause::RescheduledFrom(old)
+                {
+                    issues.push(Issue::InvalidRescheduleRelation(old));
+                }
+            } else if record.action == Action::Scheduled && record.related.is_some() {
+                issues.push(Issue::InvalidRescheduleRelation(id));
+            }
+            if record.action == Action::Scheduled {
+                if id.get() != counters.scheduled || event.sequence != id.get() {
+                    issues.push(Issue::InvalidSequence(id));
+                }
+                if let Err(source) = validate_event_text(
+                    event.source.as_ref(),
+                    &event.target,
+                    &event.kind,
+                    &event.cause,
+                ) {
+                    issues.push(Issue::InvalidRequest { event: id, source });
+                }
+                if pending.insert(id, event).is_some() {
+                    issues.push(Issue::DuplicateSchedule(id));
+                }
+                counters.scheduled += 1;
+                counters.maximum_pending = counters.maximum_pending.max(pending.len());
+                continue;
+            }
+            match pending.remove(&id) {
+                None => issues.push(Issue::UnknownTransition(id)),
+                Some(original) if original != event => issues.push(Issue::EventContentMismatch(id)),
+                Some(_) => {}
+            }
+            if let Some(previous) = delivered {
+                check_after_delivery(event, previous, &mut issues);
+            }
+            if record.action != Action::Rescheduled && record.related.is_some() {
+                issues.push(Issue::InvalidRescheduleRelation(id));
+            }
             match record.action {
-                CircuitEventLifecycleAction::Scheduled => {
-                    match (
-                        expected_replacements.remove(&record.event.id),
-                        record.related,
-                    ) {
-                        (None, None) => {}
-                        (Some(expected), Some(actual)) if expected == actual => {}
-                        _ => issues.push(CircuitEventReplayIssue::InvalidRescheduleRelation(
-                            record.event.id,
-                        )),
-                    }
-                    if pending
-                        .insert(record.event.id, record.event.clone())
-                        .is_some()
-                    {
-                        issues.push(CircuitEventReplayIssue::DuplicateSchedule(record.event.id));
-                    }
-                    counters.scheduled += 1;
-                    counters.maximum_pending = counters.maximum_pending.max(pending.len());
-                }
-                CircuitEventLifecycleAction::Canceled
-                | CircuitEventLifecycleAction::Rescheduled
-                | CircuitEventLifecycleAction::Delivered => {
-                    match pending.remove(&record.event.id) {
-                        None => {
-                            issues
-                                .push(CircuitEventReplayIssue::UnknownTransition(record.event.id));
-                        }
-                        Some(event) if event != record.event => {
-                            issues.push(CircuitEventReplayIssue::EventContentMismatch(
-                                record.event.id,
-                            ));
-                        }
-                        Some(_) => {}
-                    }
-                    match record.action {
-                        CircuitEventLifecycleAction::Canceled => counters.canceled += 1,
-                        CircuitEventLifecycleAction::Rescheduled => {
-                            counters.rescheduled += 1;
-                            if let Some(replacement) = record.related {
-                                expected_replacements.insert(replacement, record.event.id);
-                            } else {
-                                issues.push(CircuitEventReplayIssue::InvalidRescheduleRelation(
-                                    record.event.id,
-                                ));
-                            }
-                        }
-                        CircuitEventLifecycleAction::Delivered => counters.delivered += 1,
-                        CircuitEventLifecycleAction::Scheduled => {}
+                Action::Canceled => counters.canceled += 1,
+                Action::Rescheduled => {
+                    counters.rescheduled += 1;
+                    match record.related {
+                        Some(next) => replacement = Some((id, next)),
+                        None => issues.push(Issue::InvalidRescheduleRelation(id)),
                     }
                 }
+                Action::Delivered => {
+                    delivered = Some(event);
+                    counters.delivered += 1;
+                }
+                Action::Scheduled => unreachable!("schedules were handled before removals"),
             }
         }
-        issues.extend(
-            expected_replacements
-                .into_keys()
-                .map(CircuitEventReplayIssue::InvalidRescheduleRelation),
-        );
-        let mut replayed = pending.into_values().collect::<Vec<_>>();
-        let mut indeterminate = false;
-        replayed.sort_by(|left, right| match compare_event_order(left, right) {
-            Ok(ordering) => ordering,
-            Err(_) => {
-                indeterminate = true;
-                Ordering::Equal
-            }
-        });
-        if indeterminate {
-            issues.push(CircuitEventReplayIssue::IndeterminateOrder);
+        if let Some((id, _)) = replacement {
+            issues.push(Issue::InvalidRescheduleRelation(id));
         }
-        if !replayed.iter().eq(self.pending.iter()) {
-            issues.push(CircuitEventReplayIssue::PendingMismatch);
+        if self.next_id != counters.scheduled {
+            issues.push(Issue::NextIdentityMismatch);
+        }
+        match self.replay_preordered() {
+            Ok(count) => counters.preordered = count,
+            Err(issue) => issues.push(issue),
         }
         if counters != self.counters {
-            issues.push(CircuitEventReplayIssue::CounterMismatch);
+            issues.push(Issue::CounterMismatch);
+        }
+        match delivered.map(|event| (event, event.time.predicate_cmp(&self.now))) {
+            Some((_, None)) => issues.push(Issue::IndeterminateOrder),
+            Some((_, Some(Ordering::Greater))) => issues.push(Issue::ClockMismatch),
+            Some((last, Some(Ordering::Equal))) => {
+                if self.last_delivered_phase != Some(last.phase) {
+                    issues.push(Issue::ClockMismatch);
+                }
+            }
+            _ if self.last_delivered_phase.is_some() => issues.push(Issue::ClockMismatch),
+            _ => {}
+        }
+        let mut replayed: Vec<_> = pending.into_values().collect();
+        if try_sort_by(&mut replayed, |left, right| {
+            compare_event_order(left, right).ok()
+        })
+        .is_none()
+        {
+            issues.push(Issue::IndeterminateOrder);
+            replayed.clear();
+        } else {
+            if let Some(first) = replayed.first() {
+                match first.time.predicate_cmp(&self.now) {
+                    None => issues.push(Issue::IndeterminateOrder),
+                    Some(Ordering::Less) => issues.push(Issue::ClockMismatch),
+                    Some(Ordering::Equal) => {
+                        if let Some(previous) = delivered {
+                            check_after_delivery(first, previous, &mut issues);
+                        }
+                    }
+                    Some(Ordering::Greater) => {}
+                }
+            }
+            if !replayed.iter().copied().eq(self.pending.iter()) {
+                issues.push(Issue::PendingMismatch);
+            }
         }
         CircuitEventReplayReport {
             issues,
-            pending: replayed,
+            pending: replayed.into_iter().cloned().collect(),
             counters,
         }
     }
 
+    /// Recount bulk admissions from disjoint nonempty lifecycle ranges.
+    /// Each range must contain only ordinary schedules in execution order.
+    fn replay_preordered(&self) -> Result<u64, CircuitEventReplayIssue> {
+        use CircuitEventReplayIssue as Issue;
+        let mut end = 0;
+        let mut count = 0;
+        for range in &self.preordered_batches {
+            if range.start < end || range.is_empty() {
+                return Err(Issue::InvalidPreorderedBatch);
+            }
+            let batch = self
+                .lifecycle
+                .get(range.clone())
+                .ok_or(Issue::InvalidPreorderedBatch)?;
+            if batch.iter().any(|record| {
+                record.action != CircuitEventLifecycleAction::Scheduled || record.related.is_some()
+            }) {
+                return Err(Issue::InvalidPreorderedBatch);
+            }
+            for pair in batch.windows(2) {
+                if compare_event_order(&pair[0].event, &pair[1].event)
+                    .map_err(|_| Issue::IndeterminateOrder)?
+                    != Ordering::Less
+                {
+                    return Err(Issue::InvalidPreorderedBatch);
+                }
+            }
+            end = range.end;
+            count += batch.len() as u64;
+        }
+        Ok(count)
+    }
+
+    /// Allow the current time or a proved later instant. Preserve undecided order.
     fn validate_future_time(&self, time: &Real) -> Result<(), CircuitEventAgendaError> {
         match time.predicate_cmp(&self.now) {
             Some(Ordering::Less) => Err(CircuitEventAgendaError::EventInPast),
@@ -955,6 +1258,7 @@ impl CircuitEventAgenda {
         }
     }
 
+    /// Enforce the phase barrier on events admitted at the current instant.
     fn validate_future_phase(
         &self,
         time: &Real,
@@ -970,6 +1274,8 @@ impl CircuitEventAgenda {
         Ok(())
     }
 
+    /// Return the first strictly later pending key or the queue length.
+    /// An undecided comparison aborts insertion.
     fn insertion_position(&self, event: &CircuitEvent) -> Result<usize, CircuitEventAgendaError> {
         for (index, existing) in self.pending.iter().enumerate() {
             if compare_event_order(event, existing)? == Ordering::Less {
@@ -981,10 +1287,13 @@ impl CircuitEventAgenda {
 }
 
 impl ExactBreakpointProvider for CircuitEventAgenda {
+    /// Identify the agenda as a single provider across all targets.
     fn breakpoint_provider_id(&self) -> String {
         "circuit-event-agenda".into()
     }
 
+    /// Scan the pending queue without delivery. Skip all phases at the query
+    /// time and decline if a required time comparison remains open.
     fn next_breakpoint_after(&self, time: &Real) -> Result<Option<Real>, ExactBreakpointError> {
         for event in &self.pending {
             match time.predicate_cmp(&event.time) {
@@ -1002,7 +1311,9 @@ impl ExactBreakpointProvider for CircuitEventAgenda {
     }
 }
 
-/// Returns the earliest exact breakpoint supplied by any provider.
+/// Query every provider until a failure or the end. Require candidates
+/// strictly after `time` and retain the first representation on proved
+/// ties. An empty provider list or no future candidates yields `Ok(None)`.
 pub fn earliest_exact_breakpoint_after(
     time: &Real,
     providers: &[&dyn ExactBreakpointProvider],
@@ -1045,6 +1356,7 @@ pub fn earliest_exact_breakpoint_after(
     Ok(earliest)
 }
 
+/// Compare trace requests by time and then phase before allocating IDs.
 fn compare_request_order(
     left: &CircuitEventRequest,
     right: &CircuitEventRequest,
@@ -1056,7 +1368,24 @@ fn compare_request_order(
     }
 }
 
+/// Check required retained text independently of circuit address resolution.
 fn validate_request(request: &CircuitEventRequest) -> Result<(), CircuitEventAgendaError> {
+    validate_event_text(
+        request.source.as_ref(),
+        &request.target,
+        &request.kind,
+        &request.cause,
+    )
+}
+
+/// Apply the same nonblank checks to incoming requests and retained schedules.
+fn validate_event_text(
+    source: Option<&CircuitEventTarget>,
+    target: &CircuitEventTarget,
+    kind: &CircuitEventKind,
+    cause: &CircuitEventCause,
+) -> Result<(), CircuitEventAgendaError> {
+    /// Report the specific field whose trimmed value was empty.
     fn nonblank(value: &str, field: &'static str) -> Result<(), CircuitEventAgendaError> {
         if value.trim().is_empty() {
             Err(CircuitEventAgendaError::EmptyRetainedText {
@@ -1067,13 +1396,13 @@ fn validate_request(request: &CircuitEventRequest) -> Result<(), CircuitEventAge
         }
     }
 
-    if let CircuitEventTarget::External(endpoint) = &request.target {
+    if let CircuitEventTarget::External(endpoint) = target {
         nonblank(endpoint, "target.external")?;
     }
-    if let Some(CircuitEventTarget::External(endpoint)) = &request.source {
+    if let Some(CircuitEventTarget::External(endpoint)) = source {
         nonblank(endpoint, "source.external")?;
     }
-    match &request.kind {
+    match kind {
         CircuitEventKind::Timer { key } => nonblank(key, "kind.timer.key")?,
         CircuitEventKind::TraceSample { channel, .. } => {
             nonblank(channel, "kind.trace_sample.channel")?
@@ -1086,12 +1415,13 @@ fn validate_request(request: &CircuitEventRequest) -> Result<(), CircuitEventAge
         }
         _ => {}
     }
-    if let CircuitEventCause::Authored { provenance } = &request.cause {
+    if let CircuitEventCause::Authored { provenance } = cause {
         nonblank(provenance, "cause.authored.provenance")?;
     }
     Ok(())
 }
 
+/// Use phase and allocation sequence only for certified equal times.
 fn compare_event_order(
     left: &CircuitEvent,
     right: &CircuitEvent,
@@ -1106,11 +1436,14 @@ fn compare_event_order(
     }
 }
 
+/// Concatenate two independently seeded 64-bit wrapping hashes in hex.
+/// The byte order and formatting of the input are chosen by the caller.
 pub(crate) fn stable_fingerprint(bytes: &[u8]) -> String {
+    /// XOR each byte into the state and multiply by the 64-bit FNV prime.
     fn fnv(bytes: &[u8], mut state: u64) -> u64 {
         for byte in bytes {
             state ^= u64::from(*byte);
-            state = state.wrapping_mul(0x1000_0000_01b3);
+            state = state.wrapping_mul(0x100_0000_01b3);
         }
         state
     }
@@ -1149,6 +1482,7 @@ pub enum StochasticStreamError {
 }
 
 impl Display for StochasticStreamError {
+    /// Distinguish exhausted IDs, failed numeric projection and inconsistent evidence.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::IdentityExhausted => formatter.write_str("stochastic draw identity exhausted"),
@@ -1163,13 +1497,51 @@ impl Display for StochasticStreamError {
 impl std::error::Error for StochasticStreamError {}
 
 /// Explicit reproducible pseudo-random stream with retained draw evidence.
-#[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
+/// Interchange verifies the complete retained sequence before another
+/// draw is possible. Labels are caller input and have no independent
+/// witness in the generator. This stream is not cryptographically secure.
+#[cfg_attr(feature = "interchange", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StochasticStream {
+    /// Authored seed, including zero before the initial-state substitution.
     seed: u64,
+    /// State after the last xor-shift step, before output multiplication.
     state: u64,
+    /// First unused sample identity.
     draw_index: u64,
+    /// Sample sequence retained for replay from the authored seed.
     samples: Vec<StochasticSample>,
+}
+
+/// Restore only streams whose stored continuation agrees with a fresh replay.
+#[cfg(feature = "interchange")]
+impl<'de> serde::Deserialize<'de> for StochasticStream {
+    /// Verify every stored sample, the next identity and the continuation state.
+    /// A failed replay becomes a decoder error before the stream is returned.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// Unverified state in the serialized field order.
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "StochasticStream")]
+        struct Retained {
+            /// Initial seed for replay.
+            seed: u64,
+            /// Claimed continuation state.
+            state: u64,
+            /// Claimed next identity.
+            draw_index: u64,
+            /// Draws to reproduce in order.
+            samples: Vec<StochasticSample>,
+        }
+        let raw = Retained::deserialize(deserializer)?;
+        let stream = Self {
+            seed: raw.seed,
+            state: raw.state,
+            draw_index: raw.draw_index,
+            samples: raw.samples,
+        };
+        stream.verify().map_err(serde::de::Error::custom)?;
+        Ok(stream)
+    }
 }
 
 impl StochasticStream {
@@ -1177,7 +1549,7 @@ impl StochasticStream {
     pub const ALGORITHM: &'static str = "xorshift64star-unit32-v1";
 
     /// Creates a deterministic stream. A zero seed is mapped to the documented
-    /// nonzero xorshift initial state while retaining the authored zero seed.
+    /// nonzero initial state `0x9e37_79b9_7f4a_7c15` while retaining seed zero.
     pub fn new(seed: u64) -> Self {
         Self {
             seed,
@@ -1196,19 +1568,40 @@ impl StochasticStream {
         &self.samples
     }
 
-    /// Replays every retained draw from the authored seed.
+    /// Recompute IDs, algorithm, seed, raw output, exact projection and
+    /// continuation state in linear time with one temporary draw at a time.
+    /// A matching label is not evidence of the sample's use by a consumer.
     pub fn verify(&self) -> Result<(), StochasticStreamError> {
-        let mut replay = Self::new(self.seed);
-        for retained in &self.samples {
-            let candidate = replay.draw_unit(retained.label.clone())?;
-            if &candidate != retained {
+        let mut state = Self::new(self.seed).state;
+        for (index, retained) in self.samples.iter().enumerate() {
+            let (next, raw, value) = Self::step(state)?;
+            if retained.id.get() != index as u64
+                || retained.algorithm != Self::ALGORITHM
+                || retained.seed != self.seed
+                || retained.raw != raw
+                || retained.value != value
+            {
                 return Err(StochasticStreamError::EvidenceMismatch);
             }
+            state = next;
         }
-        if replay.state != self.state || replay.draw_index != self.draw_index {
+        if state != self.state || self.samples.len() as u64 != self.draw_index {
             return Err(StochasticStreamError::EvidenceMismatch);
         }
         Ok(())
+    }
+
+    /// Step the nonzero xorshift state. Multiply with wrapping arithmetic
+    /// for the raw word, then divide its high 32 bits by exactly 2^32.
+    fn step(mut state: u64) -> Result<(u64, u64, Real), StochasticStreamError> {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let raw = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
+        let unit_bits = raw >> 32;
+        let value = (Real::from(unit_bits) / Real::from(1_u64 << 32))
+            .map_err(|_| StochasticStreamError::Projection)?;
+        Ok((state, raw, value))
     }
 
     /// Draws one exact value in `[0, 1)` and retains its provenance.
@@ -1220,14 +1613,7 @@ impl StochasticStream {
             .draw_index
             .checked_add(1)
             .ok_or(StochasticStreamError::IdentityExhausted)?;
-        let mut state = self.state;
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        let raw = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
-        let unit_bits = raw >> 32;
-        let value = (Real::from(unit_bits) / Real::from(1_u64 << 32))
-            .map_err(|_| StochasticStreamError::Projection)?;
+        let (state, raw, value) = Self::step(self.state)?;
         let sample = StochasticSample {
             id: RandomDrawId::new(self.draw_index),
             label: label.into(),
@@ -1250,7 +1636,8 @@ impl StochasticStream {
 pub struct ExactBreakpointSchedule {
     /// Stable provider identity retained in diagnostics.
     pub provider: String,
-    /// Strictly increasing exact breakpoint times.
+    /// Exact times in strictly increasing order. Lookup rechecks all adjacent
+    /// pairs because callers and decoders can provide an unvalidated list.
     pub times: Vec<Real>,
 }
 
@@ -1261,33 +1648,45 @@ impl ExactBreakpointSchedule {
         times: Vec<Real>,
     ) -> Result<Self, ExactBreakpointError> {
         let provider = provider.into();
-        if provider.trim().is_empty() {
+        let schedule = Self { provider, times };
+        schedule.validate()?;
+        Ok(schedule)
+    }
+
+    /// Check the current public provider name and every adjacent pair.
+    /// A refused comparison carries a separate diagnostic from an inversion.
+    fn validate(&self) -> Result<(), ExactBreakpointError> {
+        if self.provider.trim().is_empty() {
             return Err(ExactBreakpointError {
-                provider,
+                provider: self.provider.clone(),
                 detail: "provider identity must not be blank".into(),
             });
         }
-        for (index, pair) in times.windows(2).enumerate() {
-            if pair[0].predicate_cmp(&pair[1]) != Some(Ordering::Less) {
-                return Err(ExactBreakpointError {
-                    provider,
-                    detail: format!(
-                        "breakpoint times must be strictly increasing at index {}",
-                        index + 1
-                    ),
-                });
-            }
+        for (index, pair) in self.times.windows(2).enumerate() {
+            let reason = match pair[0].predicate_cmp(&pair[1]) {
+                Some(Ordering::Less) => continue,
+                Some(_) => "breakpoint times must be strictly increasing",
+                None => "breakpoint times cannot be ordered exactly",
+            };
+            return Err(ExactBreakpointError {
+                provider: self.provider.clone(),
+                detail: format!("{reason} at index {}", index + 1),
+            });
         }
-        Ok(Self { provider, times })
+        Ok(())
     }
 }
 
 impl ExactBreakpointProvider for ExactBreakpointSchedule {
+    /// Return the current provider name verbatim.
     fn breakpoint_provider_id(&self) -> String {
         self.provider.clone()
     }
 
+    /// Recheck the public schedule before selecting a future instant. An empty
+    /// schedule returns no candidate. Any needed undecided comparison is an error.
     fn next_breakpoint_after(&self, time: &Real) -> Result<Option<Real>, ExactBreakpointError> {
+        self.validate()?;
         for candidate in &self.times {
             match candidate.predicate_cmp(time) {
                 Some(Ordering::Greater) => return Ok(Some(candidate.clone())),
@@ -1301,5 +1700,26 @@ impl ExactBreakpointProvider for ExactBreakpointSchedule {
             }
         }
         Ok(None)
+    }
+}
+
+/// Pin the two seeded diagnostic hashes independently of event formatting.
+#[cfg(test)]
+mod tests {
+    use super::stable_fingerprint;
+
+    /// Reference vectors use byte XOR followed by multiplication by
+    /// 2^40 + 2^8 + 179 modulo 2^64. Include a zero and a high-bit byte.
+    #[test]
+    fn fingerprint_lanes_use_the_64_bit_multiplier() {
+        assert_eq!(stable_fingerprint(b""), "cbf29ce48422232584222325cbf29ce4");
+        assert_eq!(
+            stable_fingerprint(b"hello"),
+            "a430d84680aabd0bb488351e7eb8cbd4"
+        );
+        assert_eq!(
+            stable_fingerprint(&[0, 255]),
+            "0831c907b4ea2b60361cbbcb04c18ec9"
+        );
     }
 }

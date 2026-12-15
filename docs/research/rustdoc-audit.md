@@ -39726,6 +39726,120 @@ The digest in `docs/evidence-archive.tsv` is
 `58faa0bb73d1be59e330ccb571f843f259bff51ea41f5922e56ee0a459c6f128`.
 The evidence repository was not published.
 
+## Hypercircuit ordering, agenda replay and scalar diagnostics (2026-12-15)
+
+Against `fc1dc8454` read `crates/hypercircuit/src/event_simulation.rs`,
+`crates/hypercircuit/src/behavior.rs`, `crates/hypercircuit/tests/event_simulation.rs`,
+`crates/hypercircuit/tests/behavior.rs` and `crates/hypercircuit/tests/simulation.rs`
+in full. Rechecked `crates/hypercircuit/tests/event_interchange.rs`,
+`crates/hypercircuit/src/predicate.rs` and the relevant consumers in
+`crates/hypercircuit/src/autoroute.rs` and `crates/hypercircuit/src/simulation.rs`.
+Reviewed the scalar formatting changes and their surrounding representation
+contracts in `crates/hyperreal/src/real/arithmetic/representation.rs` and
+`crates/hyperreal/src/computable/node/representation.rs` and the new test in
+`crates/hyperreal/tests/real_representations.rs`. The migration guide and
+both changelogs record the diagnostic and interchange changes.
+
+### Decisions and witnesses
+
+Retained corrections under P4, P6, P8, P10, P19, P30 and P35–P37.
+
+- Axis sorting moved an inverted pair despite an unresolved comparison.
+  Region ordering used Y after an unresolved X. Single and paired visibility
+  sorts and queue replay also substituted equality while setting an error
+  flag. A fallible stable merge now orders indices before permuting values.
+  It stops on refusal and uses two linear index buffers for unordered input.
+  This changes the comparison schedule of the affected sorts. No new
+  comparison authority is introduced. Tests cover every refusal position on
+  repeated-key inputs through length 40, stable ties, original ordering on
+  failure and one-neighbor visibility caps.
+- A restored agenda accepted an already used next ID, delivery before
+  a higher-priority event canceled later, a forged replacement cause
+  and a changed bulk tally. Replay checks strict allocation order, text,
+  payloads, links, pending keys, clock, phase and removal priority. Each
+  skipped event would have to leave later or survive to the snapshot.
+  Replay checks both cases against the preceding delivery or final clock.
+  Disjoint ranges of schedule records supply the bulk count. Histories
+  with bulk calls require those ranges for admission. A bare counter
+  cannot reconstruct the original calls. Initial time, intermediate
+  clock advances and external claims remain outside the recorded history.
+- A reversed public breakpoint schedule returned the later instant.
+  Validate the name and full sequence at lookup and report undecided
+  order separately. Check a failed merge and replacement followed by a
+  successful retry. Keep typed scheduling failures accessible through
+  `BehaviorError::source`. Exercise queue selection and task completion.
+- A restored stochastic stream accepted changed generator state. Recompute
+  each ID, raw word and dyadic value and the final state before exposing
+  the stream. Keep the seed-zero word and continued second draw as tests.
+  A label remains caller input.
+- Reading a floating projection of an unchanged timestamp changed both
+  agenda and session fingerprints. Distinct opaque clocks produced the
+  same input string. Use the `{:-?}` scalar debug form to retain exact
+  recipes without caches, facts or stop flags. Preserve ordinary debug
+  snapshots. Verify named and opaque values through nested containers,
+  including a signaled operand. The v2 diagnostic uses a corrected
+  64-bit multiplier with fixed vectors for both seeds. The separate
+  LCEDA identity algorithm is unchanged. The fingerprint is diagnostic,
+  version-specific and potentially expensive on shared expression graphs.
+- The source-override test supplied no competing scalar. Tests keep that case
+  and add a conflicting seven-ampere input. Also check both nonlinear
+  residual maxima against the configured tolerances at all four endpoints.
+
+### Qualification and cost
+
+Locked Hypercircuit runs passed with default features (37 tests),
+layout (178), drc, interchange, lceda and behavior-async (286), and
+the matched three-feature placement and event probe configuration (44).
+After correcting the multiplier, reran the library, behavior, event
+simulation and simulation targets, plus event interchange where enabled
+(38 default, 67 layout, 130 combined). Hyperreal passed seven default representation tests
+and 17 representation and payload tests with serde, both primitive
+cache features and dispatch tracing. Clippy denied warnings on affected
+libraries, tests and the circuit routing and agenda benches. Private
+Cargo docs, direct private Rustdoc, workspace formatting, 14 scope
+tests, seven field tests and the repository budget passed. Verbose
+Cargo logs contain third-party warnings. Full CI remains waived.
+
+Private HTML and JSON inventories excluding derived trait members give
+245/245 event items and 45/45 behavior items by default and with layout,
+247/247 and 57/57 in the combined build. Predicate has 11/11 by default
+and 18/18 with layout. Autoroute has 472/472 when enabled. Hyperreal's
+two representation files have 52/52 and 94/94 by default and 62/62
+and 113/113 with the tested features. Inspected rendered replay, stream,
+mailbox, ordering and scalar debug contracts. Checked expanded tests,
+including two generated proptest doc attributes and a documented
+expected panic. Of 3,254 Rust paths, 269 still lack an exact ledger
+reference. A reference can describe a partial review.
+
+On x86_64 Linux, Xeon E5-2680 v2, rustc 1.100.0, locked combined
+dev dependencies without incremental compilation or debuginfo,
+summed object text changed from 23,559,765 to 23,492,417 bytes in
+Hypercircuit and from 4,239,426 to 4,248,245 in Hyperreal. The
+corresponding rlibs changed from 141,007,678 to 141,043,580 bytes
+and from 22,072,894 to 22,154,786.
+
+Two runs of the 100,000-event probe checked every pending key against
+the expected time, ID and eventual delivery. Replay requested 44,917,242
+bytes versus 128,514,602, with the same 316,668 allocations. Trace
+admission added one 64-byte allocation. Shuffled 1,024-event replay
+went from 3,245 requests and 1,503,858 bytes to 3,247 and 474,442.
+Verification of 8,192 draws went from 106,508 requests and 6,176,288
+bytes to 73,728 and 3,735,552. All three routing corpus boards retained
+their expansion counts (516, 597, 36), complete quality reports and
+valid applied layouts. Full debug output for routing and quality
+matched byte for byte across revisions. Any-angle routing went from
+880,815 requests and 57,417,850 bytes to 880,852 and 57,268,954.
+The other two allocation counts and totals were unchanged. These
+probes measure requested bytes, without timing or peak memory claims.
+
+
+The local `csgrs-evidence` branch `rustdoc-agenda-20261215` retains
+commit `5a1e3d5edb70c1d28db336cfc2381b6734899cc9`. Verified the
+23 files (94,071 bytes) with `scripts/evidence_archive.py`. The digest
+in `docs/evidence-archive.tsv` is
+`d1f25aec14b3e193e1e6db64ded1d28034a57bd458451c68353cfbd58e2de9d2`.
+The evidence repository remains local.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39748,8 +39862,10 @@ patterns, the loss of individual failures during synthesis, assembly
 count overflow and zone materialization certainty. Check source identity
 on report application and the distinction between undecided alignment
 and unsupported geometry during length measurement. Check pair and via
-clearance between provisional paths and ordering failures in routing sort
-callbacks. Follow ts-circuit intake through repeated
+clearance between provisional paths. Trace step admission and cancellation
+in transient sessions, stale callback times, the cost of rescheduling with
+long histories, and bounded traversal of shared scalar graphs in diagnostic
+formatting. Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 the interaction of back-side pad layer mapping with nonconsecutive conductor
 IDs across import, placement, routing and materialization.

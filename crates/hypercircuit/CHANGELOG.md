@@ -4,6 +4,14 @@
 
 ### Breaking
 
+- Agenda decoding checks the pending queue, clock, phase, identity sequence,
+  replacements and bulk admissions. Bulk snapshots need lifecycle ranges.
+  Update `CircuitEventReplayIssue` matches and regenerate v2 agenda and
+  session fingerprints as described in the [migration notes](../../docs/MIGRATIONS.md).
+- Restored stochastic streams must reproduce their samples and continuation
+  state. Breakpoint lookup checks the current public schedule for strict order.
+- Routing and event replay stop at an undecided sort comparison. A coordinate,
+  region or visibility distance needs proved equality before tie breaking.
 - Placement checks anchor distances using accepted flips and rotations.
   Match the new constraint, clearance and board query failures on
   `PlacementSolveIssue`. See the [migration notes](../../docs/MIGRATIONS.md).
