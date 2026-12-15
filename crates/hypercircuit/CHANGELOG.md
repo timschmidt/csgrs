@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Regenerate KiCad schematics to correct pin connections, library
+  coordinates, placement rotations and shared references. Review
+  legacy frame receipts and new export errors in the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Require logical pin bindings for schematic wires. Regenerate SVG
   previews for corrected decimal coordinates and arc sweeps. Handle
   the new predicate and projection errors in the

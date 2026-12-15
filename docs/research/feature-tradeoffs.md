@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit KiCad schematic projection (15 December 2026)
+
+Keep the coordinate conversions verified by KiCad netlists. Reconstruct
+wire anchors from rounded placement and pin values, and check coincident
+endpoint bindings. Sort free endpoints once by net and exact position
+before assembling runs. Traverse child files using an explicit stack
+and borrow the parsed trees. Recheck projection overhead and label
+incidence on large books at the next coordinated release.
+
+Two fresh development processes per build exported each fixture and
+imported the resulting file or package. Counts include reallocations
+and replay assertions after a warm-up. Each cell gives allocation
+requests and requested bytes. The baseline produced incorrect native
+connections on the rotated fixture even though its own reader could
+recover the original drawing.
+
+| Drawing | `073006107` | Retained |
+| --- | ---: | ---: |
+| Automatic divider | 5,328 / 292,698 | 5,085 / 290,854 |
+| Rotated asymmetric pins | 1,976 / 103,887 | 2,029 / 117,863 |
+| Linked sheets | 5,714 / 284,530 | 3,874 / 219,032 |
+| Bent wire with 64 segments | 54,636 / 1,621,511 | 16,455 / 951,464 |
+
+On x86_64 Linux without default features the development rlib moved
+from 43,298,896 to 43,814,308 bytes, summed object text from 5,138,316
+to 5,180,198 and linked probe text from 5,992,789 to 6,065,147. See
+the [audit](rustdoc-audit.md) for changed dispatch counts and external
+consumer checks. These measurements leave elapsed time, peak memory
+and shipped sizes open.
+
 ### Hypercircuit schematic SVG (15 December 2026)
 
 Keep one fixed decimal token per receipt and stream vertex lists into

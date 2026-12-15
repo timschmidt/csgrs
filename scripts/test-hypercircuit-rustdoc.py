@@ -22,11 +22,18 @@ def check(inventory, root):
     source = Path(crate["span"]["filename"])
     files = {str(source.with_name(name)) for name in (
         "lib.rs", "erc.rs", "identity.rs", "intent.rs", "package.rs", "sexp.rs", "schematic.rs", "schematic_auto.rs",
+        "kicad_schematic.rs",
     )}
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
     required.update({
+        "KiCadSchematicBookExportOptions", "KiCadSchematicBookExportReport", "KiCadSchematicBookFile",
+        "KiCadSchematicBookImportReport", "KiCadSchematicExportError", "KiCadSchematicExportOmission",
+        "KiCadSchematicExportOptions", "KiCadSchematicExportReport", "KiCadSchematicImportError",
+        "KiCadSchematicImportOmission", "KiCadSchematicImportReport", "KiCadSchematicNumericImport",
+        "KiCadSchematicNumericProjection", "KiCadSchematicSheetImport", "KiCadSchematicSheetProjection",
+        "KiCadSchematicSymbolProjection", "KiCadSchematicWireProjection",
         "SchematicBlockPlacement", "SchematicBlockSize", "SchematicBookSvgReport", "SchematicCanvasSettings",
         "SchematicConnectionStyle", "SchematicEndpoint", "SchematicGraphic", "SchematicGraphicFill",
         "SchematicLabel", "SchematicLayout", "SchematicPaperOrientation", "SchematicPinPlacement",

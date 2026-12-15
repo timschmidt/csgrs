@@ -668,6 +668,7 @@ fn installed_kicad_cli_can_follow_the_generated_native_hierarchy() {
     for file in &exported.files {
         std::fs::write(directory.join(&file.projection.filename), &file.schematic).unwrap();
     }
+    assert_divider_net(directory, &directory.join(&exported.root_filename));
     let result = kicad_cli(directory)
         .args(["sch", "export", "svg", "--exclude-drawing-sheet"])
         .arg("--output")
@@ -820,4 +821,413 @@ fn signed_symbol_turns_survive_degree_conversion() {
             turns.rem_euclid(4)
         );
     }
+}
+
+/// Place the shared OUT net on asymmetric pins so reflection or a reversed
+/// quarter turn disconnects the wire in an independent KiCad netlist.
+fn asymmetric_divider(turns: i8) -> (Circuit, SchematicLayout) {
+    use hypercircuit::SchematicPinSide;
+    let (circuit, book) = hierarchical_divider();
+    let mut layout = SchematicLayout {
+        symbol_definitions: book.symbol_definitions,
+        symbols: book.symbols,
+        wires: vec![SchematicWire {
+            id: SchematicWireId::new("link").unwrap(),
+            net: NetId::new("OUT").unwrap(),
+            from: book.wires[0].from.clone(),
+            to: book.wires[1].to.clone(),
+            waypoints: vec![],
+        }],
+        ..SchematicLayout::default()
+    };
+    let definition = layout.symbols[0].definition.clone();
+    layout.symbol_definitions.retain(|d| d.id == definition);
+    let unit = &mut layout.symbol_definitions[0].units[0];
+    unit.body_width = Real::from(10);
+    unit.body_height = Real::from(4);
+    for pin in &mut unit.pins {
+        let top = pin.pin.as_str() == "1";
+        pin.position = if top {
+            SchematicPoint::new(Real::from(-4), Real::from(-7))
+        } else {
+            SchematicPoint::new(Real::from(4), Real::from(7))
+        };
+        pin.side = if top {
+            SchematicPinSide::Top
+        } else {
+            SchematicPinSide::Bottom
+        };
+    }
+    unit.graphics = vec![SchematicGraphic::Line {
+        from: SchematicPoint::new(Real::from(-4), Real::from(-2)),
+        to: SchematicPoint::new(Real::from(4), Real::from(2)),
+        stroke_width: Real::one(),
+    }];
+    for (i, symbol) in layout.symbols.iter_mut().enumerate() {
+        symbol.position =
+            SchematicPoint::new(Real::from(if i == 0 { 40 } else { 100 }), Real::from(60));
+        symbol.quarter_turns = turns;
+    }
+    assert!(layout.validate(&circuit).is_valid());
+    (circuit, layout)
+}
+
+/// A successful drawing render alone cannot detect an open circuit. Ask
+/// KiCad which pins actually share one net for each cardinal placement.
+#[test]
+fn installed_kicad_connects_the_transformed_pins() {
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
+    if kicad_cli(directory).arg("version").output().is_err() {
+        return;
+    }
+    for turns in 0..4 {
+        let (circuit, layout) = asymmetric_divider(turns);
+        let file = layout
+            .export_kicad_schematic(&circuit, Default::default())
+            .unwrap();
+        let path = directory.join(format!("asymmetric-{turns}.kicad_sch"));
+        std::fs::write(&path, file.schematic).unwrap();
+        assert_divider_net(directory, &path);
+    }
+}
+
+/// The only multi-pin net must contain precisely the expected pair,
+/// independent of the order in which the XML exporter lists attributes.
+fn assert_divider_net(directory: &std::path::Path, path: &std::path::Path) {
+    let netlist = path.with_extension("xml");
+    let result = kicad_cli(directory)
+        .args([
+            "sch", "export", "netlist", "--format", "kicadxml", "--output",
+        ])
+        .arg(&netlist)
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let xml = std::fs::read_to_string(&netlist).unwrap();
+    let mut groups = xml
+        .split("<net ")
+        .skip(1)
+        .map(|net| {
+            net.split("<node ")
+                .skip(1)
+                .map(|node| node.split('>').next().unwrap())
+                .collect::<Vec<_>>()
+        })
+        .filter(|nodes| nodes.len() > 1);
+    let nodes = groups.next().expect("KiCad reports an open divider");
+    assert_eq!(nodes.len(), 2);
+    assert!(groups.next().is_none());
+    for (reference, pin) in [("U1", "2"), ("U2", "1")] {
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.contains(&format!(r#"ref="{reference}""#))
+                    && n.contains(&format!(r#"pin="{pin}""#))),
+            "{nodes:?}"
+        );
+    }
+}
+
+/// KiCad embeds Y-up definitions and counterclockwise placements in a
+/// Y-down page. Verify library geometry independently of the inverse map.
+#[test]
+fn library_and_page_frames_are_distinct() {
+    let (circuit, layout) = asymmetric_divider(1);
+    let file = layout
+        .export_kicad_schematic(&circuit, Default::default())
+        .unwrap();
+    for token in [
+        "(at -4.000000 7.000000 270)",
+        "(at 4.000000 -7.000000 90)",
+        "(xy -4.000000 2.000000)",
+        "(xy 4.000000 -2.000000)",
+        "(at 40.000000 60.000000 270)",
+        "(xy 33.000000 64.000000)",
+        "(xy 107.000000 56.000000)",
+    ] {
+        assert!(file.schematic.contains(token), "{token}");
+    }
+    let replay = KiCadSchematicImportReport::from_str(&file.schematic, &circuit).unwrap();
+    assert_eq!(replay.layout.symbol_definitions, layout.symbol_definitions);
+    assert_eq!(replay.layout.symbols, layout.symbols);
+    assert_eq!(replay.layout.wires[0].from, layout.wires[0].from);
+    assert_eq!(replay.layout.wires[0].to, layout.wires[0].to);
+}
+
+/// Round once on exact decimals and preserve a pin when rounding its
+/// placement and offset separately disagrees with rounding the sum.
+#[test]
+fn wire_meets_the_projected_pin_at_decimal_ties() {
+    let (circuit, mut layout) = asymmetric_divider(0);
+    layout.symbols[0].position.x = "40.015".parse().unwrap();
+    let pin = layout.symbol_definitions[0].units[0]
+        .pins
+        .iter_mut()
+        .find(|p| p.pin.as_str() == "2")
+        .unwrap();
+    pin.position.x = "4.015".parse().unwrap();
+    let report = layout
+        .export_kicad_schematic(
+            &circuit,
+            KiCadSchematicExportOptions {
+                decimal_places: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(report.schematic.contains("(at 40.02 60.00 0)"));
+    assert!(report.schematic.contains("(xy 44.04 67.00)"));
+    let replay = KiCadSchematicImportReport::from_str(&report.schematic, &circuit).unwrap();
+    assert_eq!(replay.layout.wires[0].from, layout.wires[0].from);
+}
+
+/// A nonzero segment with identical projected endpoints cannot be
+/// represented at the requested precision.
+#[test]
+fn refuse_collapsed_native_segment() {
+    let (circuit, mut layout) = asymmetric_divider(0);
+    layout.wires[0].waypoints = vec![SchematicPoint::new(
+        "44.0000001".parse().unwrap(),
+        Real::from(67),
+    )];
+    assert!(
+        layout
+            .export_kicad_schematic(&circuit, Default::default())
+            .is_err()
+    );
+    assert!(
+        layout
+            .export_kicad_schematic(
+                &circuit,
+                KiCadSchematicExportOptions {
+                    decimal_places: 7,
+                    ..Default::default()
+                }
+            )
+            .is_ok()
+    );
+}
+
+/// A caller-chosen root name must not overwrite a generated child
+/// when files are collected into a package.
+#[test]
+fn refuse_duplicate_book_basename() {
+    let (circuit, layout) = hierarchical_divider();
+    let files = layout
+        .export_kicad_schematic_book(&circuit, Default::default())
+        .unwrap()
+        .files;
+    let root_filename = files[1].projection.filename.clone();
+    assert!(
+        layout
+            .export_kicad_schematic_book(
+                &circuit,
+                KiCadSchematicBookExportOptions {
+                    root_filename,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+}
+
+/// Native references are global to the project. Each side of this
+/// divider represents a different resistor.
+#[test]
+fn hierarchy_uses_distinct_instance_references() {
+    let (circuit, layout) = hierarchical_divider();
+    let files = layout
+        .export_kicad_schematic_book(&circuit, Default::default())
+        .unwrap()
+        .files;
+    assert!(files[0].schematic.contains(r#"(reference "U1")"#));
+    assert!(files[1].schematic.contains(r#"(reference "U2")"#));
+}
+
+/// A changed sheet pin name breaks the native connection even if
+/// the old hidden identities still match.
+#[test]
+fn book_import_checks_visible_pin_names() {
+    let (circuit, layout) = hierarchical_divider();
+    let report = layout
+        .export_kicad_schematic_book(&circuit, Default::default())
+        .unwrap();
+    let mut files: BTreeMap<_, _> = report
+        .files
+        .into_iter()
+        .map(|f| (f.projection.filename, f.schematic))
+        .collect();
+    let root = files.get_mut(&report.root_filename).unwrap();
+    let changed = root.replacen(r#"(pin "OUT" passive"#, r#"(pin "BROKEN" passive"#, 1);
+    assert_ne!(&changed, root);
+    *root = changed;
+    assert!(
+        KiCadSchematicBookImportReport::from_files(&report.root_filename, &files, &circuit)
+            .is_err()
+    );
+}
+
+/// Reflection cannot be expressed by quarter turns alone.
+#[test]
+fn mirrored_placement_is_not_silently_imported() {
+    let (circuit, layout) = asymmetric_divider(0);
+    let report = layout
+        .export_kicad_schematic(&circuit, Default::default())
+        .unwrap();
+    let changed = report
+        .schematic
+        .replacen("    (unit 1)", "    (mirror x)\n    (unit 1)", 1);
+    assert_ne!(changed, report.schematic);
+    assert!(KiCadSchematicImportReport::from_str(&changed, &circuit).is_err());
+}
+
+/// Two coincident endpoints carrying different circuit nets cannot
+/// resolve a wire by picking the first placement in source order.
+#[test]
+fn reject_conflicting_endpoint_evidence() {
+    let (circuit, mut layout) = asymmetric_divider(0);
+    layout.ports.push(hypercircuit::SchematicPortPlacement {
+        port: PortId::new("VIN").unwrap(),
+        position: SchematicPoint::new(Real::from(44), Real::from(67)),
+    });
+    let report = layout
+        .export_kicad_schematic(&circuit, Default::default())
+        .unwrap();
+    assert!(KiCadSchematicImportReport::from_str(&report.schematic, &circuit).is_err());
+}
+
+/// Only exact degree-two contacts join. Keep reversed chains, branch
+/// points, cycles and adjacent but distinct decimal endpoints separate.
+#[test]
+fn native_junctions_use_exact_coordinates_and_valence() {
+    let circuit = divider();
+    let parse = |pairs: &[(&str, &str)]| {
+        let mut source = String::from("(kicad_sch (lib_symbols)");
+        for (index, (a, b)) in pairs.iter().enumerate() {
+            source.push_str(&format!("(wire (pts (xy {a} 0) (xy {b} 0)) (uuid w{index}))(label OUT (at {a} 0) (uuid l{index}))"));
+        }
+        source.push(')');
+        KiCadSchematicImportReport::from_str(&source, &circuit)
+            .unwrap()
+            .layout
+            .wires
+    };
+    let chain = parse(&[("1.0", "2"), ("1", "0"), ("3", "2.000")]);
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].id.as_str(), "kicad-wire-w0");
+    assert_eq!(chain[0].waypoints.len(), 2);
+    assert_eq!(parse(&[("0", "1"), ("1", "2"), ("1", "3")]).len(), 3);
+    assert_eq!(parse(&[("0", "1"), ("1", "2"), ("2", "0")]).len(), 1);
+    assert_eq!(
+        parse(&[("0", "1"), ("1.00000000000000000001", "2")]).len(),
+        2
+    );
+}
+
+/// Load the unmodified one-turn file emitted on revision 073006107,
+/// report its historical frame and upgrade it without moving either pin.
+#[test]
+fn legacy_library_frame_is_reported_and_upgraded() {
+    let source = include_str!("fixtures/legacy-divider.kicad_sch");
+    let (circuit, layout) = asymmetric_divider(1);
+    let report = KiCadSchematicImportReport::from_str(source, &circuit).unwrap();
+    assert!(
+        report
+            .omissions
+            .contains(&KiCadSchematicImportOmission::LegacyDrawingFrame {
+                definition: layout.symbols[0].definition.clone()
+            })
+    );
+    assert_eq!(report.layout.symbols, layout.symbols);
+    assert_eq!(report.layout.symbol_definitions, layout.symbol_definitions);
+    let file = report
+        .layout
+        .export_kicad_schematic(&circuit, Default::default())
+        .unwrap();
+    assert!(file.schematic.contains("(at -4.000000 7.000000 270)"));
+    let replay = KiCadSchematicImportReport::from_str(&file.schematic, &circuit).unwrap();
+    assert!(
+        !replay
+            .omissions
+            .iter()
+            .any(|o| matches!(o, KiCadSchematicImportOmission::LegacyDrawingFrame { .. }))
+    );
+    assert_eq!(replay.layout.wires[0].to, layout.wires[0].to);
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Preserve the owning page and typed scalar failure on an unresolved
+/// placement. No partial package may escape.
+#[test]
+fn book_projection_preserves_the_scalar_cause() {
+    let (circuit, mut layout) = hierarchical_divider();
+    layout.symbols[0].position.x = symbolic::symbolic_zero();
+    let error = layout
+        .export_kicad_schematic_book(&circuit, Default::default())
+        .unwrap_err();
+    let KiCadSchematicExportError::Sheet { sheet, source } = &error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(sheet, &layout.sheets[0].id);
+    assert!(matches!(
+        **source,
+        KiCadSchematicExportError::Projection {
+            source: hyperreal::Problem::UnknownZero,
+            ..
+        }
+    ));
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .source()
+            .unwrap()
+            .is::<hyperreal::Problem>()
+    );
+}
+
+/// The pin anchor rounds to the body edge, but that cannot justify
+/// treating a strict refusal about the original lead length as zero.
+#[test]
+fn unresolved_pin_lead_is_not_clamped_to_zero() {
+    let (circuit, mut layout) = asymmetric_divider(0);
+    layout.symbol_definitions[0].units[0].pins[0].position.y =
+        symbolic::symbolic_zero() - Real::from(2);
+    let error = layout
+        .export_kicad_schematic(&circuit, Default::default())
+        .unwrap_err();
+    assert!(
+        matches!(error,KiCadSchematicExportError::UndecidedGeometry{field,..} if field.ends_with(".length"))
+    );
+}
+
+/// A hierarchy can share a child file only with a representation for
+/// repeated placements. The current sheet carrier has one parent.
+#[test]
+fn book_rejects_repeated_child_and_flat_import() {
+    let (circuit, layout) = hierarchical_divider();
+    let report = layout
+        .export_kicad_schematic_book(&circuit, Default::default())
+        .unwrap();
+    let mut files: BTreeMap<_, _> = report
+        .files
+        .into_iter()
+        .map(|f| (f.projection.filename, f.schematic))
+        .collect();
+    let root = files.get_mut(&report.root_filename).unwrap();
+    assert!(KiCadSchematicImportReport::from_str(root, &circuit).is_err());
+    let start = root.find("  (sheet\n").unwrap();
+    let end = root.find("  (sheet_instances").unwrap();
+    let duplicate = root[start..end].to_owned();
+    root.insert_str(end, &duplicate);
+    assert!(
+        matches!(KiCadSchematicBookImportReport::from_files(&report.root_filename,&files,&circuit),Err(hypercircuit::KiCadSchematicImportError::InvalidBookMetadata(detail)) if detail.contains("repeated Sheetfile"))
+    );
 }

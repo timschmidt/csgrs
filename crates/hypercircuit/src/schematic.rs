@@ -2134,7 +2134,7 @@ impl SchematicLayout {
 
 /// Traverse the validated root and its descendants in depth-first order.
 /// Push siblings in reverse ID order to visit the lowest first without recursion.
-fn ordered_sheets(sheets: &[SchematicSheet]) -> Vec<&SchematicSheet> {
+pub(crate) fn ordered_sheets(sheets: &[SchematicSheet]) -> Vec<&SchematicSheet> {
     let mut children = BTreeMap::<Option<SchematicSheetId>, Vec<&SchematicSheet>>::new();
     for sheet in sheets {
         children
@@ -2499,7 +2499,10 @@ fn project_symbol_graphic(
 
 /// Rotate a unit-local point clockwise in the Y-down drawing frame,
 /// then translate it to the placed symbol center without projection.
-fn symbol_local_point(symbol: &SchematicSymbol, point: &SchematicPoint) -> SchematicPoint {
+pub(crate) fn symbol_local_point(
+    symbol: &SchematicSymbol,
+    point: &SchematicPoint,
+) -> SchematicPoint {
     let (x, y) = match symbol.quarter_turns.rem_euclid(4) {
         0 => (point.x.clone(), point.y.clone()),
         1 => (-point.y.clone(), point.x.clone()),

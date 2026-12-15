@@ -12,7 +12,9 @@ use std::str::FromStr;
 
 use hyperreal::{Real, RealSign};
 
-use crate::schematic::{drawing_degrees, endpoint_pin_point, endpoint_point};
+use crate::schematic::{
+    drawing_degrees, endpoint_pin_point, endpoint_point, ordered_sheets, symbol_local_point,
+};
 use crate::sexp::{self, Sexp};
 use crate::{
     Circuit, CircuitInstanceId, NetId, PinElectricalKind, PinRef, PortDirection, PortId,
@@ -24,26 +26,38 @@ use crate::{
     SchematicWire, SchematicWireId,
 };
 
+/// KiCad 9 file revision emitted in every schematic header.
 const KICAD_SCHEMATIC_VERSION: &str = "20250114";
+/// Hidden library field distinguishing native Y-up data from the legacy drawing frame.
+const FRAME_PROPERTY: &str = "HyperCircuit Coordinate Frame";
+/// Hidden placement key independent of the editable native reference.
 const SYMBOL_ID_PROPERTY: &str = "HyperCircuit Symbol";
+/// Logical circuit instance retained by each placed unit.
 const INSTANCE_ID_PROPERTY: &str = "HyperCircuit Instance";
+/// Key for sharing a native library definition across placements and pages.
 const DEFINITION_ID_PROPERTY: &str = "HyperCircuit Definition";
+/// Device model against which imported library pin numbers are validated.
 const DEFINITION_MODEL_PROPERTY: &str = "HyperCircuit Definition Model";
+/// Drawing name retained independently of the hashed native library ID.
 const DEFINITION_NAME_PROPERTY: &str = "HyperCircuit Definition Name";
+/// Prefix of the first title-block comment carrying a page identity.
 const SHEET_ID_COMMENT_PREFIX: &str = "hypercircuit-sheet:";
+/// Parent-side cross-check of the ID declared by the child file.
 const CHILD_SHEET_ID_PROPERTY: &str = "HyperCircuit Sheet";
+/// Prefix followed by a one-based sheet-pin metadata index.
 const SHEET_LINK_PROPERTY_PREFIX: &str = "HyperCircuit Link ";
 
 /// Finite-decimal and project-name policy for KiCad schematic export.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KiCadSchematicExportOptions {
-    /// Digits written after the decimal point for exact schematic coordinates.
+    /// Fractional digits from zero through twelve, with nearest-even rounding.
     pub decimal_places: usize,
-    /// KiCad project identity used in symbol instance paths.
+    /// Nonblank project identity used in symbol and sheet instance paths.
     pub project_name: String,
 }
 
 impl Default for KiCadSchematicExportOptions {
+    /// Use six decimal places and `hypercircuit` in native instance paths.
     fn default() -> Self {
         Self {
             decimal_places: 6,
@@ -57,9 +71,10 @@ impl Default for KiCadSchematicExportOptions {
 pub struct KiCadSchematicNumericProjection {
     /// Semantic field being projected.
     pub field: String,
-    /// Exact source expression.
+    /// Diagnostic spelling before rounding in the target coordinate frame.
     pub source: String,
-    /// Decimal token written to KiCad.
+    /// Decimal token written to KiCad. Wire anchors on pins compose the
+    /// projected library offset and projected origin before emission.
     pub emitted: String,
 }
 
@@ -108,7 +123,7 @@ pub enum KiCadSchematicExportOmission {
     },
 }
 
-/// Native `.kicad_sch` text plus replayable projection evidence.
+/// Native `.kicad_sch` text plus an audit of projected values and identities.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KiCadSchematicExportReport {
     /// Standalone KiCad 9 schematic file content.
@@ -119,7 +134,7 @@ pub struct KiCadSchematicExportReport {
     pub symbols: Vec<KiCadSchematicSymbolProjection>,
     /// Stable circuit-wire to native-segment mapping.
     pub wires: Vec<KiCadSchematicWireProjection>,
-    /// Number of native connectivity labels generated for junction-only wires.
+    /// Labels generated for segments without a typed endpoint, including interior segments.
     pub generated_connectivity_labels: usize,
     /// Retained presentation facts not represented exactly by KiCad.
     pub omissions: Vec<KiCadSchematicExportOmission>,
@@ -135,6 +150,7 @@ pub struct KiCadSchematicBookExportOptions {
 }
 
 impl Default for KiCadSchematicBookExportOptions {
+    /// Open `root.kicad_sch` with default numeric and project settings.
     fn default() -> Self {
         Self {
             schematic: KiCadSchematicExportOptions::default(),
@@ -165,7 +181,7 @@ pub struct KiCadSchematicBookFile {
     pub projection: KiCadSchematicSheetProjection,
     /// Native `.kicad_sch` contents.
     pub schematic: String,
-    /// Exact-to-decimal boundaries in this file.
+    /// Projected coordinates and dimensions in this file.
     pub numeric_projections: Vec<KiCadSchematicNumericProjection>,
     /// Symbol mappings emitted in this file.
     pub symbols: Vec<KiCadSchematicSymbolProjection>,
@@ -182,7 +198,7 @@ pub struct KiCadSchematicBookFile {
 pub struct KiCadSchematicBookExportReport {
     /// Basename KiCad should open as the hierarchy root.
     pub root_filename: String,
-    /// Root-first files; every child filename is unique.
+    /// Files in depth-first page ID order with distinct basenames.
     pub files: Vec<KiCadSchematicBookFile>,
 }
 
@@ -196,11 +212,20 @@ pub enum KiCadSchematicExportError {
     /// A book export was requested for an implicit flat schematic.
     BookRequiresExplicitHierarchy,
     /// A package filename was unsafe or lacked the native extension.
-    InvalidBookFilename(String),
+    InvalidBookFilename(
+        /// Rejected root basename, including a generated child name collision.
+        String,
+    ),
     /// A retained boundary port does not participate in a parent/child link.
-    UnlinkedSheetPort(SchematicSheetPortId),
+    UnlinkedSheetPort(
+        /// Boundary with neither a parent nor a child link.
+        SchematicSheetPortId,
+    ),
     /// Validated hierarchy could not be lowered to one internally consistent package.
-    InvalidBookState(String),
+    InvalidBookState(
+        /// Missing or inconsistent record encountered during page planning.
+        String,
+    ),
     /// A validated wire endpoint could not be resolved to a drawing point.
     UnresolvedWireEndpoint {
         /// Circuit-owned wire identity.
@@ -209,16 +234,51 @@ pub enum KiCadSchematicExportError {
         endpoint: &'static str,
     },
     /// Native simplification collapsed a wire to fewer than two distinct points.
-    DegenerateWire(SchematicWireId),
+    DegenerateWire(
+        /// Source wire lost to simplification or projected endpoint coincidence.
+        SchematicWireId,
+    ),
     /// Export options are empty or outside the supported finite projection bound.
     InvalidOptions,
-    /// An exact scalar had no finite projection.
-    NonFiniteScalar(String),
+    /// Failed to compute or round a scalar for the native drawing.
+    Projection {
+        /// Component, coordinate or dimension being emitted.
+        field: String,
+        /// Arithmetic or refinement failure returned by Hyperreal.
+        source: hyperreal::Problem,
+    },
+    /// A strict comparison needed for a pin lead or sheet box could not finish.
+    UndecidedGeometry {
+        /// Which computed feature required the decision.
+        field: String,
+        /// Additional capability requested by the predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last escalation reached by the predicate.
+        stage: hyperlimit::Escalation,
+    },
+    /// A required positive dimension rounded to zero.
+    DegenerateDimension(
+        /// Field that needs finer precision.
+        String,
+    ),
+    /// A page failed during multi-file lowering.
+    Sheet {
+        /// Owning page, including the parent when lowering a child sheet box.
+        sheet: SchematicSheetId,
+        /// Underlying projection, validation or formatting error.
+        source: Box<Self>,
+    },
+    /// Legacy binary64 conversion failure. New exports use [`Self::Projection`].
+    NonFiniteScalar(
+        /// Field name from a legacy projection failure.
+        String,
+    ),
     /// Internal text formatting failed.
     Formatting,
 }
 
 impl Display for KiCadSchematicExportError {
+    /// Include the affected identity or field and any nested page or scalar cause.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidDesign => formatter.write_str("cannot export an invalid schematic"),
@@ -258,15 +318,51 @@ impl Display for KiCadSchematicExportError {
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "KiCad schematic scalar is non-finite: {field}")
             }
+            Self::Projection { field, source } => {
+                write!(formatter, "cannot project {field}: {source}")
+            }
+            Self::UndecidedGeometry {
+                field,
+                needed,
+                stage,
+            } => write!(formatter, "cannot decide {field} at {stage:?}: {needed:?}"),
+            Self::Sheet { sheet, source } => {
+                write!(formatter, "sheet {}: {source}", sheet.as_str())
+            }
+            Self::DegenerateDimension(field) => {
+                write!(formatter, "KiCad dimension rounds to zero: {field}")
+            }
             Self::Formatting => formatter.write_str("failed to format KiCad schematic"),
         }
     }
 }
 
-impl std::error::Error for KiCadSchematicExportError {}
+impl std::error::Error for KiCadSchematicExportError {
+    /// Follow a sheet failure down to its typed cause, including scalar errors.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sheet { source, .. } => Some(source.as_ref()),
+            Self::Projection { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl SchematicLayout {
-    /// Exports this flat circuit-bound drawing as a native KiCad 9 schematic.
+    /// Export an implicit single page as a KiCad 9 drawing.
+    ///
+    /// Project with [`Real::try_fixed_decimal`] down to a refinement floor
+    /// of −4096. Library Y and counterclockwise angles are converted from
+    /// the clockwise Y-down drawing. Pin-bound wires follow the rounded
+    /// placement and pin offset. The audit retains both original and
+    /// emitted coordinates. Other distinct features can coincide after
+    /// rounding or editor quantization. Verify connectivity in the consumer.
+    ///
+    /// # Errors
+    ///
+    /// Reject invalid designs or options, explicit pages, failed scalar
+    /// decisions, vanished required sizes and collapsed wire segments.
+    /// See [`Self::export_kicad_schematic_book`] for explicit hierarchies.
     pub fn export_kicad_schematic(
         &self,
         circuit: &Circuit,
@@ -293,7 +389,13 @@ impl SchematicLayout {
         })
     }
 
-    /// Exports explicit sheet hierarchy as one native KiCad file per page.
+    /// Export one native file per explicit page using the same projection
+    /// rules as [`Self::export_kicad_schematic`]. References are assigned
+    /// from first placement in the complete layout, across all pages.
+    ///
+    /// Require a safe, distinct root basename and links for every boundary.
+    /// A page failure returns [`KiCadSchematicExportError::Sheet`] with
+    /// its underlying cause. No partial package is returned or written.
     pub fn export_kicad_schematic_book(
         &self,
         circuit: &Circuit,
@@ -329,17 +431,26 @@ impl SchematicLayout {
     }
 }
 
+/// Append-only text and projection evidence for one flat drawing or book page.
 struct SchematicEmitter {
+    /// Project identity and fractional precision shared by this page.
     options: KiCadSchematicExportOptions,
+    /// In-progress S-expression discarded on failure.
     output: String,
+    /// Input spellings and emitted decimal tokens in projection order.
     numeric_projections: Vec<KiCadSchematicNumericProjection>,
+    /// Per-placement library IDs and native UUIDs.
     symbols: Vec<KiCadSchematicSymbolProjection>,
+    /// Ordered native segment identities grouped by original wire.
     wires: Vec<KiCadSchematicWireProjection>,
+    /// Labels emitted for segments without a typed end.
     generated_connectivity_labels: usize,
+    /// File-local display names changed for native connectivity.
     omissions: Vec<KiCadSchematicExportOmission>,
 }
 
 impl SchematicEmitter {
+    /// Begin a page with empty output and no projected items.
     fn new(options: KiCadSchematicExportOptions) -> Self {
         Self {
             options,
@@ -352,6 +463,8 @@ impl SchematicEmitter {
         }
     }
 
+    /// Emit the flat root with every retained library definition and one
+    /// instance path. Wire segments precede labels, ports and placements.
     fn emit(
         &mut self,
         circuit: &Circuit,
@@ -379,8 +492,8 @@ impl SchematicEmitter {
         for port in &layout.ports {
             self.emit_port(circuit, port)?;
         }
-        for (index, symbol) in layout.symbols.iter().enumerate() {
-            self.emit_symbol_instance(circuit, layout, symbol, index, &format!("/{root_uuid}"))?;
+        for symbol in &layout.symbols {
+            self.emit_symbol_instance(circuit, layout, symbol, &format!("/{root_uuid}"))?;
         }
         writeln!(self.output, "  (sheet_instances").map_err(formatting)?;
         writeln!(self.output, "    (path \"/\" (page \"1\"))").map_err(formatting)?;
@@ -390,6 +503,9 @@ impl SchematicEmitter {
         Ok(())
     }
 
+    /// Write one shared definition with hidden unit extents and graphic kinds.
+    /// Project local geometry to Y-up coordinates. Look up electrical roles
+    /// on the device model and derive each lead from its nominal body edge.
     fn emit_library_symbol(
         &mut self,
         circuit: &Circuit,
@@ -406,6 +522,7 @@ impl SchematicEmitter {
         writeln!(self.output, "      (exclude_from_sim no)").map_err(formatting)?;
         writeln!(self.output, "      (in_bom yes)").map_err(formatting)?;
         writeln!(self.output, "      (on_board yes)").map_err(formatting)?;
+        self.library_property(FRAME_PROPERTY, "Y-up", "0", "0", true)?;
         self.library_property("Reference", "U", "0", "-2.54", false)?;
         self.library_property("Value", model.id.as_str(), "0", "0", false)?;
         self.library_property("Footprint", "", "0", "0", true)?;
@@ -427,7 +544,7 @@ impl SchematicEmitter {
         )?;
         self.library_property(DEFINITION_NAME_PROPERTY, &definition.name, "0", "0", true)?;
         for unit in &definition.units {
-            let width = self.scalar(
+            let width = self.dimension(
                 &format!(
                     "symbol_definitions[{}].units[{}].body_width",
                     definition.id.as_str(),
@@ -435,7 +552,7 @@ impl SchematicEmitter {
                 ),
                 &unit.body_width,
             )?;
-            let height = self.scalar(
+            let height = self.dimension(
                 &format!(
                     "symbol_definitions[{}].units[{}].body_height",
                     definition.id.as_str(),
@@ -498,10 +615,10 @@ impl SchematicEmitter {
                         unit.unit,
                         pin.pin.as_str()
                     ),
-                    &pin.position.y,
+                    &-pin.position.y.clone(),
                 )?;
                 let angle = pin_angle(pin.side);
-                let length = pin_lead_length(unit, pin);
+                let length = pin_lead_length(unit, pin, &definition.id)?;
                 let length = self.scalar(
                     &format!(
                         "symbol_definitions[{}].units[{}].pins[{}].length",
@@ -530,6 +647,8 @@ impl SchematicEmitter {
         Ok(())
     }
 
+    /// Lower one local graphic. Lines become two-point polylines, closed
+    /// chains repeat the first vertex and text angles use tenths of degrees.
     fn emit_library_graphic(
         &mut self,
         definition: &SchematicSymbolDefinition,
@@ -559,8 +678,8 @@ impl SchematicEmitter {
                 stroke_width,
                 fill,
             } => {
-                let (start_x, start_y) = self.point(&format!("{field}.start"), start)?;
-                let (end_x, end_y) = self.point(&format!("{field}.end"), end)?;
+                let (start_x, start_y) = self.library_point(&format!("{field}.start"), start)?;
+                let (end_x, end_y) = self.library_point(&format!("{field}.end"), end)?;
                 writeln!(self.output, "        (rectangle").map_err(formatting)?;
                 writeln!(self.output, "          (start {start_x} {start_y})")
                     .map_err(formatting)?;
@@ -574,8 +693,8 @@ impl SchematicEmitter {
                 stroke_width,
                 fill,
             } => {
-                let (x, y) = self.point(&format!("{field}.center"), center)?;
-                let radius = self.scalar(&format!("{field}.radius"), radius)?;
+                let (x, y) = self.library_point(&format!("{field}.center"), center)?;
+                let radius = self.dimension(&format!("{field}.radius"), radius)?;
                 writeln!(
                     self.output,
                     "        (circle (center {x} {y}) (radius {radius})"
@@ -592,7 +711,7 @@ impl SchematicEmitter {
             } => {
                 writeln!(self.output, "        (arc").map_err(formatting)?;
                 for (name, point) in [("start", start), ("mid", mid), ("end", end)] {
-                    let (x, y) = self.point(&format!("{field}.{name}"), point)?;
+                    let (x, y) = self.library_point(&format!("{field}.{name}"), point)?;
                     writeln!(self.output, "          ({name} {x} {y})").map_err(formatting)?;
                 }
                 self.emit_graphic_stroke_fill(&field, stroke_width, SchematicGraphicFill::None)?;
@@ -619,9 +738,9 @@ impl SchematicEmitter {
                 size,
                 quarter_turns,
             } => {
-                let (x, y) = self.point(&format!("{field}.position"), position)?;
-                let size = self.scalar(&format!("{field}.size"), size)?;
-                let angle = drawing_degrees(*quarter_turns) * 10;
+                let (x, y) = self.library_point(&format!("{field}.position"), position)?;
+                let size = self.dimension(&format!("{field}.size"), size)?;
+                let angle = native_degrees(*quarter_turns) * 10;
                 writeln!(self.output, "        (text {}", quoted(text)).map_err(formatting)?;
                 writeln!(self.output, "          (at {x} {y} {angle})").map_err(formatting)?;
                 writeln!(
@@ -634,6 +753,7 @@ impl SchematicEmitter {
         }
     }
 
+    /// Project local polyline vertices in traversal order with indexed receipts.
     fn emit_graphic_points<'a>(
         &mut self,
         field: &str,
@@ -641,19 +761,20 @@ impl SchematicEmitter {
     ) -> Result<(), KiCadSchematicExportError> {
         writeln!(self.output, "          (pts").map_err(formatting)?;
         for (index, point) in points.into_iter().enumerate() {
-            let (x, y) = self.point(&format!("{field}.points[{index}]"), point)?;
+            let (x, y) = self.library_point(&format!("{field}.points[{index}]"), point)?;
             writeln!(self.output, "            (xy {x} {y})").map_err(formatting)?;
         }
         writeln!(self.output, "          )").map_err(formatting)
     }
 
+    /// Require a positive projected width and map fill to KiCad's paint choices.
     fn emit_graphic_stroke_fill(
         &mut self,
         field: &str,
         stroke_width: &Real,
         fill: SchematicGraphicFill,
     ) -> Result<(), KiCadSchematicExportError> {
-        let width = self.scalar(&format!("{field}.stroke_width"), stroke_width)?;
+        let width = self.dimension(&format!("{field}.stroke_width"), stroke_width)?;
         writeln!(
             self.output,
             "          (stroke (width {width}) (type default))"
@@ -671,6 +792,7 @@ impl SchematicEmitter {
         .map_err(formatting)
     }
 
+    /// Write a library property with a fixed font and optional hidden flag.
     fn library_property(
         &mut self,
         name: &str,
@@ -695,6 +817,7 @@ impl SchematicEmitter {
         writeln!(self.output, "      )").map_err(formatting)
     }
 
+    /// Write one pin name or number using the logical pin's escaped spelling.
     fn pin_text(&mut self, token: &str, value: &str) -> Result<(), KiCadSchematicExportError> {
         writeln!(
             self.output,
@@ -704,6 +827,9 @@ impl SchematicEmitter {
         .map_err(formatting)
     }
 
+    /// Resolve typed endpoints, simplify the source chain, then emit two-point
+    /// wires. A segment with neither typed end receives a synthetic net label.
+    /// Refuse missing anchors or a segment lost in decimal projection.
     fn emit_wire(
         &mut self,
         layout: &SchematicLayout,
@@ -733,15 +859,30 @@ impl SchematicEmitter {
             native_uuids.push(wire_uuid.clone());
             writeln!(self.output, "  (wire").map_err(formatting)?;
             writeln!(self.output, "    (pts").map_err(formatting)?;
+            let mut first = None;
             for (endpoint, point) in pair.iter().enumerate() {
-                let (x, y) = self.point(
+                let binding = match segment + endpoint {
+                    0 => Some(&wire.from),
+                    i if i == points.len() - 1 => Some(&wire.to),
+                    _ => None,
+                };
+                let (x, y) = self.wire_point(
+                    layout,
                     &format!(
                         "wires[{}].segments[{segment}].points[{endpoint}]",
                         wire.id.as_str()
                     ),
                     point,
+                    binding,
                 )?;
                 writeln!(self.output, "      (xy {x} {y})").map_err(formatting)?;
+                if let Some((a, b)) = &first {
+                    if a == &x && b == &y {
+                        return Err(KiCadSchematicExportError::DegenerateWire(wire.id.clone()));
+                    }
+                } else {
+                    first = Some((x, y));
+                }
             }
             writeln!(self.output, "    )").map_err(formatting)?;
             writeln!(self.output, "    (stroke (width 0) (type solid))").map_err(formatting)?;
@@ -772,6 +913,7 @@ impl SchematicEmitter {
         Ok(())
     }
 
+    /// Use the electrical net ID as the native label and record any displaced caption.
     fn emit_label(&mut self, label: &SchematicLabel) -> Result<(), KiCadSchematicExportError> {
         if label.text != label.net.as_str() {
             self.omissions
@@ -789,6 +931,7 @@ impl SchematicEmitter {
         )
     }
 
+    /// Write an authored or synthetic local label at a projected page point.
     fn emit_native_label(
         &mut self,
         text: &str,
@@ -808,6 +951,7 @@ impl SchematicEmitter {
         writeln!(self.output, "  )").map_err(formatting)
     }
 
+    /// Present a declared circuit port as a hierarchical label with native direction.
     fn emit_port(
         &mut self,
         circuit: &Circuit,
@@ -845,12 +989,14 @@ impl SchematicEmitter {
         writeln!(self.output, "  )").map_err(formatting)
     }
 
+    /// Place a unit under the supplied native path. All units of one instance
+    /// use the index of its first placement in the complete layout for their
+    /// reference. Retain the circuit and drawing keys in hidden properties.
     fn emit_symbol_instance(
         &mut self,
         circuit: &Circuit,
         layout: &SchematicLayout,
         symbol: &SchematicSymbol,
-        index: usize,
         instance_path: &str,
     ) -> Result<(), KiCadSchematicExportError> {
         let instance = circuit
@@ -867,7 +1013,13 @@ impl SchematicEmitter {
             &format!("symbols[{}].position", symbol.id.as_str()),
             &symbol.position,
         )?;
-        let angle = drawing_degrees(symbol.quarter_turns);
+        // Units of one logical instance share a reference across the entire book.
+        let index = layout
+            .symbols
+            .iter()
+            .position(|candidate| candidate.instance == symbol.instance)
+            .ok_or(KiCadSchematicExportError::InvalidDesign)?;
+        let angle = native_degrees(symbol.quarter_turns);
         writeln!(self.output, "  (symbol").map_err(formatting)?;
         writeln!(self.output, "    (lib_id {})", quoted(&library_id)).map_err(formatting)?;
         writeln!(self.output, "    (at {x} {y} {angle})").map_err(formatting)?;
@@ -925,6 +1077,7 @@ impl SchematicEmitter {
         Ok(())
     }
 
+    /// Write a page-space property on a symbol or child sheet using its supplied anchor.
     fn instance_property(
         &mut self,
         name: &str,
@@ -949,6 +1102,74 @@ impl SchematicEmitter {
         writeln!(self.output, "    )").map_err(formatting)
     }
 
+    /// Preserve the page X axis and reverse Y only within library definitions.
+    fn library_point(
+        &mut self,
+        field: &str,
+        point: &SchematicPoint,
+    ) -> Result<(String, String), KiCadSchematicExportError> {
+        Ok((
+            self.scalar(&format!("{field}.x"), &point.x)?,
+            self.scalar(&format!("{field}.y"), &-point.y.clone())?,
+        ))
+    }
+
+    /// Emit a required positive size, refusing an invisible primitive
+    /// or a stroke that KiCad would interpret as its default width.
+    fn dimension(
+        &mut self,
+        field: &str,
+        value: &Real,
+    ) -> Result<String, KiCadSchematicExportError> {
+        let token = self.scalar(field, value)?;
+        if token.bytes().all(|c| matches!(c, b'0' | b'.')) {
+            return Err(KiCadSchematicExportError::DegenerateDimension(
+                field.to_owned(),
+            ));
+        }
+        Ok(token)
+    }
+
+    /// Resolve a pin on the actual rounded symbol. Rounding the original
+    /// sum instead can detach a native wire by one decimal unit.
+    fn wire_point(
+        &mut self,
+        layout: &SchematicLayout,
+        field: &str,
+        point: &SchematicPoint,
+        endpoint: Option<&SchematicEndpoint>,
+    ) -> Result<(String, String), KiCadSchematicExportError> {
+        let Some(SchematicEndpoint::Pin { symbol, pin }) = endpoint else {
+            return self.point(field, point);
+        };
+        let symbol = layout
+            .symbols
+            .iter()
+            .find(|s| &s.id == symbol)
+            .ok_or(KiCadSchematicExportError::InvalidDesign)?;
+        let pin = layout
+            .symbol_unit(symbol)
+            .and_then(|u| u.pins.iter().find(|p| &p.pin == pin))
+            .ok_or(KiCadSchematicExportError::InvalidDesign)?;
+        let round = |value: &Real| {
+            let token = self.decimal(field, value)?;
+            Real::from_str(&token).map_err(|source| KiCadSchematicExportError::Projection {
+                field: field.to_owned(),
+                source,
+            })
+        };
+        let local = SchematicPoint::new(round(&pin.position.x)?, round(&pin.position.y)?);
+        let mut placed = symbol.clone();
+        placed.position =
+            SchematicPoint::new(round(&symbol.position.x)?, round(&symbol.position.y)?);
+        let projected = symbol_local_point(&placed, &local);
+        Ok((
+            self.record(&format!("{field}.x"), &point.x, &projected.x)?,
+            self.record(&format!("{field}.y"), &point.y, &projected.y)?,
+        ))
+    }
+
+    /// Project a page point without the library Y reflection, recording X before Y.
     fn point(
         &mut self,
         field: &str,
@@ -960,11 +1181,35 @@ impl SchematicEmitter {
         ))
     }
 
+    /// Round one real directly to fixed decimals. Canonicalize signed
+    /// zero before comparing endpoints or writing native coordinates.
+    fn decimal(&self, field: &str, value: &Real) -> Result<String, KiCadSchematicExportError> {
+        let mut token = value
+            .try_fixed_decimal(self.options.decimal_places, -4096)
+            .map_err(|source| KiCadSchematicExportError::Projection {
+                field: field.to_owned(),
+                source,
+            })?;
+        if token.starts_with('-') && token[1..].bytes().all(|c| matches!(c, b'0' | b'.')) {
+            token.remove(0);
+        }
+        Ok(token)
+    }
+
+    /// Record the direct decimal projection of a scalar in the target frame.
     fn scalar(&mut self, field: &str, value: &Real) -> Result<String, KiCadSchematicExportError> {
-        let Some(finite) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
-            return Err(KiCadSchematicExportError::NonFiniteScalar(field.into()));
-        };
-        let emitted = format!("{:.*}", self.options.decimal_places, finite);
+        self.record(field, value, value)
+    }
+
+    /// Preserve the original value alongside the actual emitted coordinate.
+    /// Pin-bound wires may depend on more than one rounded operand.
+    fn record(
+        &mut self,
+        field: &str,
+        value: &Real,
+        projected: &Real,
+    ) -> Result<String, KiCadSchematicExportError> {
+        let emitted = self.decimal(field, projected)?;
         self.numeric_projections
             .push(KiCadSchematicNumericProjection {
                 field: field.into(),
@@ -975,14 +1220,20 @@ impl SchematicEmitter {
     }
 }
 
+/// Package planner borrowing an already validated explicit drawing and its circuit.
 struct BookEmitter<'a> {
+    /// Source hierarchy, drawing memberships and inter-page links.
     layout: &'a SchematicLayout,
+    /// Authority for symbol bindings and port roles on every page.
     circuit: &'a Circuit,
+    /// Root basename and shared numeric and project policy.
     options: KiCadSchematicBookExportOptions,
+    /// Root-first table of file IDs and instance paths available to parent pages.
     projections: Vec<KiCadSchematicSheetProjection>,
 }
 
 impl<'a> BookEmitter<'a> {
+    /// Start book planning without generating paths or file contents.
     fn new(
         layout: &'a SchematicLayout,
         circuit: &'a Circuit,
@@ -996,6 +1247,8 @@ impl<'a> BookEmitter<'a> {
         }
     }
 
+    /// Allocate parent paths before child paths in depth-first ID order.
+    /// Reject a collision with the requested root basename before emitting pages.
     fn emit(mut self) -> Result<KiCadSchematicBookExportReport, KiCadSchematicExportError> {
         let ordered = ordered_sheets(&self.layout.sheets);
         let root = ordered
@@ -1038,6 +1291,9 @@ impl<'a> BookEmitter<'a> {
                     stable_uuid(&format!("sheet-object:{}", sheet.id.as_str()))
                 )
             };
+            if page > 1 && filename.eq_ignore_ascii_case(&self.options.root_filename) {
+                return Err(KiCadSchematicExportError::InvalidBookFilename(filename));
+            }
             self.projections.push(KiCadSchematicSheetProjection {
                 sheet: sheet.id.clone(),
                 filename,
@@ -1049,7 +1305,12 @@ impl<'a> BookEmitter<'a> {
 
         let mut files = Vec::with_capacity(ordered.len());
         for sheet in ordered {
-            files.push(self.emit_file(sheet)?);
+            files.push(self.emit_file(sheet).map_err(|source| {
+                KiCadSchematicExportError::Sheet {
+                    sheet: sheet.id.clone(),
+                    source: Box::new(source),
+                }
+            })?);
         }
         Ok(KiCadSchematicBookExportReport {
             root_filename: self.options.root_filename,
@@ -1057,6 +1318,8 @@ impl<'a> BookEmitter<'a> {
         })
     }
 
+    /// Emit a page with only its referenced definitions and assigned items.
+    /// Resolve child objects using the completed package plan.
     fn emit_file(
         &self,
         sheet: &SchematicSheet,
@@ -1117,15 +1380,7 @@ impl<'a> BookEmitter<'a> {
             .iter()
             .filter(|definition| definition_ids.contains(&definition.id))
         {
-            emitter
-                .emit_library_symbol(self.circuit, definition)
-                .map_err(|error| {
-                    KiCadSchematicExportError::InvalidBookState(format!(
-                        "sheet {} library definition {}: {error}",
-                        sheet.id.as_str(),
-                        definition.id.as_str()
-                    ))
-                })?;
+            emitter.emit_library_symbol(self.circuit, definition)?;
         }
         writeln!(emitter.output, "  )").map_err(formatting)?;
 
@@ -1142,13 +1397,7 @@ impl<'a> BookEmitter<'a> {
                         id.as_str()
                     ))
                 })?;
-            emitter.emit_wire(self.layout, wire).map_err(|error| {
-                KiCadSchematicExportError::InvalidBookState(format!(
-                    "sheet {} wire {}: {error}",
-                    sheet.id.as_str(),
-                    wire.id.as_str()
-                ))
-            })?;
+            emitter.emit_wire(self.layout, wire)?;
         }
         for id in &sheet.labels {
             let label = self
@@ -1163,13 +1412,7 @@ impl<'a> BookEmitter<'a> {
                         id.as_str()
                     ))
                 })?;
-            emitter.emit_label(label).map_err(|error| {
-                KiCadSchematicExportError::InvalidBookState(format!(
-                    "sheet {} label {}: {error}",
-                    sheet.id.as_str(),
-                    label.id.as_str()
-                ))
-            })?;
+            emitter.emit_label(label)?;
         }
         for id in &sheet.ports {
             let port = self
@@ -1184,41 +1427,18 @@ impl<'a> BookEmitter<'a> {
                         id.as_str()
                     ))
                 })?;
-            emitter.emit_port(self.circuit, port).map_err(|error| {
-                KiCadSchematicExportError::InvalidBookState(format!(
-                    "sheet {} circuit port {}: {error}",
-                    sheet.id.as_str(),
-                    port.port.as_str()
-                ))
-            })?;
+            emitter.emit_port(self.circuit, port)?;
         }
         for port in self.child_side_ports(&sheet.id) {
-            emitter
-                .emit_sheet_hierarchical_label(port)
-                .map_err(|error| {
-                    KiCadSchematicExportError::InvalidBookState(format!(
-                        "sheet {} boundary label {}: {error}",
-                        sheet.id.as_str(),
-                        port.id.as_str()
-                    ))
-                })?;
+            emitter.emit_sheet_hierarchical_label(port)?;
         }
-        for (index, symbol) in symbols.iter().enumerate() {
-            emitter
-                .emit_symbol_instance(
-                    self.circuit,
-                    self.layout,
-                    symbol,
-                    index,
-                    &projection.instance_path,
-                )
-                .map_err(|error| {
-                    KiCadSchematicExportError::InvalidBookState(format!(
-                        "sheet {} symbol instance {}: {error}",
-                        sheet.id.as_str(),
-                        symbol.id.as_str()
-                    ))
-                })?;
+        for symbol in &symbols {
+            emitter.emit_symbol_instance(
+                self.circuit,
+                self.layout,
+                symbol,
+                &projection.instance_path,
+            )?;
         }
         for child in self
             .layout
@@ -1226,14 +1446,7 @@ impl<'a> BookEmitter<'a> {
             .iter()
             .filter(|candidate| candidate.parent.as_ref() == Some(&sheet.id))
         {
-            self.emit_child_sheet(&mut emitter, sheet, child, &projection)
-                .map_err(|error| {
-                    KiCadSchematicExportError::InvalidBookState(format!(
-                        "sheet {} child {}: {error}",
-                        sheet.id.as_str(),
-                        child.id.as_str()
-                    ))
-                })?;
+            self.emit_child_sheet(&mut emitter, sheet, child, &projection)?;
         }
         if sheet.parent.is_none() {
             writeln!(emitter.output, "  (sheet_instances").map_err(formatting)?;
@@ -1253,6 +1466,7 @@ impl<'a> BookEmitter<'a> {
         })
     }
 
+    /// Select the child ends of incoming links in layout link order.
     fn child_side_ports(&self, sheet: &SchematicSheetId) -> Vec<&SchematicSheetPort> {
         self.layout
             .sheet_links
@@ -1268,6 +1482,9 @@ impl<'a> BookEmitter<'a> {
             .collect()
     }
 
+    /// Generate a box around parent pin anchors. Pair each pin with a child
+    /// label by name and retain both port IDs, original names, net and link
+    /// in a length-prefixed hidden property.
     fn emit_child_sheet(
         &self,
         emitter: &mut SchematicEmitter,
@@ -1416,6 +1633,7 @@ impl<'a> BookEmitter<'a> {
 }
 
 impl SchematicEmitter {
+    /// Emit a child-side passive label with the ID-derived lookup UUID.
     fn emit_sheet_hierarchical_label(
         &mut self,
         port: &SchematicSheetPort,
@@ -1455,12 +1673,27 @@ pub struct KiCadSchematicNumericImport {
 /// Explicit assumptions or identity changes made during schematic import.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadSchematicImportOmission {
+    /// Restored the original Hypercircuit drawing convention for an
+    /// unmarked library. KiCad may have displayed different pin locations.
+    LegacyDrawingFrame {
+        /// Definition whose coordinates and turns were read in the old frame.
+        definition: SchematicSymbolDefinitionId,
+    },
     /// KiCad wire UUIDs became new circuit-owned drawing identities.
-    GeneratedWireIdentities { count: usize },
+    GeneratedWireIdentities {
+        /// Wire count after joining unbranched native segments.
+        count: usize,
+    },
     /// KiCad label UUIDs became new circuit-owned drawing identities.
-    GeneratedLabelIdentities { count: usize },
+    GeneratedLabelIdentities {
+        /// Retained label count after removing synthetic connectivity evidence.
+        count: usize,
+    },
     /// Supplied files not reachable from the root Sheetfile graph were ignored.
-    UnreferencedFiles { filenames: Vec<String> },
+    UnreferencedFiles {
+        /// Parsed but unreachable basenames in key order.
+        filenames: Vec<String>,
+    },
 }
 
 /// Reconstructed circuit-bound drawing and its import audit.
@@ -1468,9 +1701,9 @@ pub enum KiCadSchematicImportOmission {
 pub struct KiCadSchematicImportReport {
     /// Editable schematic presentation validated against the supplied circuit.
     pub layout: SchematicLayout,
-    /// Every finite decimal imported as exact rational data.
+    /// Consumed scalar spellings before converting library coordinates.
     pub numeric_imports: Vec<KiCadSchematicNumericImport>,
-    /// Identity changes that KiCad cannot natively retain.
+    /// Regenerated identities and legacy frame assumptions.
     pub omissions: Vec<KiCadSchematicImportOmission>,
 }
 
@@ -1492,7 +1725,7 @@ pub struct KiCadSchematicBookImportReport {
     pub layout: SchematicLayout,
     /// Root-first file identities.
     pub files: Vec<KiCadSchematicSheetImport>,
-    /// Every native decimal imported as exact rational data.
+    /// Consumed boundary, geometry and dimension tokens across reachable files.
     pub numeric_imports: Vec<KiCadSchematicNumericImport>,
     /// Audited identity changes and unreferenced inputs.
     pub omissions: Vec<KiCadSchematicImportOmission>,
@@ -1502,32 +1735,71 @@ pub struct KiCadSchematicBookImportReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadSchematicImportError {
     /// S-expression structure was malformed or outside the supported subset.
-    Parse(String),
+    Parse(
+        /// Structural failure with the available native context.
+        String,
+    ),
     /// A native numeric token was invalid.
-    InvalidNumber { field: String, token: String },
+    InvalidNumber {
+        /// Coordinate, dimension or rotation being read.
+        field: String,
+        /// Original scalar spelling rejected by the parser.
+        token: String,
+    },
     /// A generated symbol lacks required circuit identity metadata.
-    MissingSymbolMetadata(String),
+    MissingSymbolMetadata(
+        /// Native placement UUID whose identifying property is absent.
+        String,
+    ),
     /// A retained or generated identity was invalid.
-    InvalidIdentifier(String),
-    /// A wire had no authoritative circuit-net evidence.
-    UnresolvedWireNet(String),
+    InvalidIdentifier(
+        /// Rejected spelling or unresolved circuit identity.
+        String,
+    ),
+    /// A wire had absent or conflicting authoritative circuit-net evidence.
+    UnresolvedWireNet(
+        /// Native wire UUID with absent or conflicting net evidence.
+        String,
+    ),
     /// Exact imported drawing incidence remained indeterminate.
-    IndeterminateGeometry(String),
+    IndeterminateGeometry(
+        /// Incidence or ordering comparison that could not be resolved.
+        String,
+    ),
     /// Native geometry produced a drawing that disagrees with the circuit.
-    InvalidImportedLayout { issue_count: usize },
+    InvalidImportedLayout {
+        /// Number of drawing issues, or one for a rejected input circuit.
+        issue_count: usize,
+    },
     /// File input failed.
-    Io(String),
+    Io(
+        /// File read failure rendered by the operating system or UTF-8 decoder.
+        String,
+    ),
     /// A Sheetfile reference was absent from the supplied package.
-    MissingBookFile(String),
+    MissingBookFile(
+        /// Requested root or referenced child basename.
+        String,
+    ),
     /// Two files claimed the same retained sheet identity.
-    DuplicateBookSheet(SchematicSheetId),
+    DuplicateBookSheet(
+        /// Retained page key claimed by more than one reachable file.
+        SchematicSheetId,
+    ),
     /// Native Sheetfile references contain a cycle.
-    BookFileCycle(String),
+    BookFileCycle(
+        /// Basename encountered again on the active traversal path.
+        String,
+    ),
     /// Hidden hierarchy metadata was missing or malformed.
-    InvalidBookMetadata(String),
+    InvalidBookMetadata(
+        /// Failed package identity, boundary correspondence or consistency check.
+        String,
+    ),
 }
 
 impl Display for KiCadSchematicImportError {
+    /// Retain the native key, token or diagnostic context available to the caller.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parse(message) => write!(formatter, "KiCad schematic parse error: {message}"),
@@ -1590,7 +1862,20 @@ impl Display for KiCadSchematicImportError {
 impl std::error::Error for KiCadSchematicImportError {}
 
 impl KiCadSchematicImportReport {
-    /// Imports the supported flat KiCad schematic subset against circuit truth.
+    /// Read the generated single-page subset against a validated circuit.
+    ///
+    /// Embedded definitions and instances require Hypercircuit identities.
+    /// Unmarked definitions use the historical frame and produce a
+    /// [`KiCadSchematicImportOmission::LegacyDrawingFrame`] receipt. Only
+    /// referenced definitions are rebuilt. Native decimal coordinates
+    /// are exact inputs to this new drawing. They cannot recover discarded
+    /// digits of the source.
+    ///
+    /// Wires require consistent circuit evidence at endpoints or labels
+    /// on listed vertices. This does not infer arbitrary intersections or
+    /// reconstruct a KiCad netlist. Reject sheets, mirrored placements,
+    /// unsupported rotations, unresolved evidence and invalid results.
+    /// Parsing and reconstruction have no total memory or work bound.
     pub fn from_str(source: &str, circuit: &Circuit) -> Result<Self, KiCadSchematicImportError> {
         let root = sexp::parse(source).map_err(KiCadSchematicImportError::Parse)?;
         if root.list_name() != Some("kicad_sch") {
@@ -1598,10 +1883,16 @@ impl KiCadSchematicImportReport {
                 "root expression is not kicad_sch".into(),
             ));
         }
+        if root.named_child("sheet").is_some() {
+            return Err(KiCadSchematicImportError::Parse(
+                "sheet objects require multi-file import".into(),
+            ));
+        }
         SchematicImporter::new(&root, circuit).import()
     }
 
-    /// Imports a native `.kicad_sch` file against circuit truth.
+    /// Read the entire file as UTF-8, then apply [`Self::from_str`].
+    /// File and encoding failures return [`KiCadSchematicImportError::Io`].
     pub fn from_path(path: &Path, circuit: &Circuit) -> Result<Self, KiCadSchematicImportError> {
         let source = std::fs::read_to_string(path)
             .map_err(|error| KiCadSchematicImportError::Io(error.to_string()))?;
@@ -1610,7 +1901,14 @@ impl KiCadSchematicImportReport {
 }
 
 impl KiCadSchematicBookImportReport {
-    /// Reconstructs a native multi-file schematic package against circuit truth.
+    /// Reconstruct a generated book from an in-memory basename map.
+    /// Parse every file, including unreachable ones, before following
+    /// sheet references from the root. Require one file per sheet and
+    /// agreement between visible boundary names and retained links.
+    ///
+    /// Reject missing or reused children, cycles, conflicting definitions
+    /// and invalid page-local wire evidence. Report unreferenced files.
+    /// No filesystem access or total package size limit is imposed.
     pub fn from_files(
         root_filename: &str,
         files: &BTreeMap<String, String>,
@@ -1643,32 +1941,50 @@ impl KiCadSchematicBookImportReport {
                 root_filename.into(),
             ));
         }
-        BookImporter::new(roots, circuit).import(root_filename)
+        BookImporter::new(&roots, circuit).import(root_filename)
     }
 }
 
+/// Local label before deciding whether its UUID denotes synthetic net evidence.
 #[derive(Clone)]
 struct NativeLabel {
+    /// Native key used to distinguish generated connectivity labels.
     uuid: String,
+    /// Spelling tested for membership in the circuit net table.
     text: String,
+    /// Page coordinate used for exact incidence with listed wire vertices.
     position: SchematicPoint,
 }
 
+/// File-local reader for generated library metadata and page-space incidence.
 struct SchematicImporter<'a> {
+    /// Frame selected by the current library before reading its unit geometry.
+    native_frame: bool,
+    /// Unmarked definitions interpreted in the old drawing convention.
+    legacy: BTreeSet<SchematicSymbolDefinitionId>,
+    /// Parsed schematic for the current page.
     root: &'a Sexp,
+    /// Borrowed net, port and instance authority.
     circuit: &'a Circuit,
+    /// Consumed numeric spellings before coordinate conversion.
     numeric_imports: Vec<KiCadSchematicNumericImport>,
 }
 
 impl<'a> SchematicImporter<'a> {
+    /// Borrow the file and circuit, resetting projection records and legacy evidence.
     fn new(root: &'a Sexp, circuit: &'a Circuit) -> Self {
         Self {
             root,
             circuit,
+            native_frame: false,
+            legacy: BTreeSet::new(),
             numeric_imports: Vec::new(),
         }
     }
 
+    /// Resolve placements and ports before testing wires. Synthetic labels supply
+    /// connectivity evidence but are excluded from the editable annotations.
+    /// Validate the reconstructed drawing before returning any part of it.
     fn import(mut self) -> Result<KiCadSchematicImportReport, KiCadSchematicImportError> {
         if !self.circuit.validate().is_valid() {
             return Err(KiCadSchematicImportError::InvalidImportedLayout { issue_count: 1 });
@@ -1696,14 +2012,18 @@ impl<'a> SchematicImporter<'a> {
             ..SchematicLayout::default()
         };
         layout.wires =
-            coalesce_native_wires(self.import_wires(&layout, &native_labels, &wire_nodes)?);
+            coalesce_native_wires(self.import_wires(&layout, &native_labels, &wire_nodes)?)?;
         let validation = layout.validate(self.circuit);
         if !validation.is_valid() {
             return Err(KiCadSchematicImportError::InvalidImportedLayout {
                 issue_count: validation.issues.len(),
             });
         }
-        let mut omissions = Vec::new();
+        let mut omissions: Vec<_> = self
+            .legacy
+            .into_iter()
+            .map(|definition| KiCadSchematicImportOmission::LegacyDrawingFrame { definition })
+            .collect();
         if !layout.wires.is_empty() {
             omissions.push(KiCadSchematicImportOmission::GeneratedWireIdentities {
                 count: layout.wires.len(),
@@ -1721,6 +2041,7 @@ impl<'a> SchematicImporter<'a> {
         })
     }
 
+    /// Index embedded libraries by native ID and reject duplicate keys.
     fn library_symbols(&self) -> Result<BTreeMap<String, &'a Sexp>, KiCadSchematicImportError> {
         let libraries = self
             .root
@@ -1731,17 +2052,24 @@ impl<'a> SchematicImporter<'a> {
             let id = symbol.atom_at(1).ok_or_else(|| {
                 KiCadSchematicImportError::Parse("library symbol has no id".into())
             })?;
-            result.insert(id.to_owned(), symbol);
+            if result.insert(id.to_owned(), symbol).is_some() {
+                return Err(KiCadSchematicImportError::Parse(format!(
+                    "duplicate embedded library id {id}"
+                )));
+            }
         }
         Ok(result)
     }
 
+    /// Resolve hidden identities and library frames. Read each definition once,
+    /// reject conflicting aliases and reflections, and retain placement order.
     fn import_symbols(
         &mut self,
         libraries: &BTreeMap<String, &'a Sexp>,
     ) -> Result<(Vec<SchematicSymbolDefinition>, Vec<SchematicSymbol>), KiCadSchematicImportError>
     {
         let mut definitions = BTreeMap::new();
+        let mut owners = BTreeMap::new();
         let mut symbols = Vec::new();
         for node in self.root.named_children("symbol") {
             let library_id = required_child_atom(node, "lib_id", 1)?;
@@ -1751,6 +2079,20 @@ impl<'a> SchematicImporter<'a> {
                 ))
             })?;
             let native_uuid = required_child_atom(node, "uuid", 1)?;
+            if node.named_child("mirror").is_some() {
+                return Err(KiCadSchematicImportError::Parse(format!(
+                    "symbol {native_uuid} has unsupported reflection"
+                )));
+            }
+            self.native_frame = match property(library, FRAME_PROPERTY) {
+                None => false,
+                Some("Y-up") => true,
+                Some(frame) => {
+                    return Err(KiCadSchematicImportError::Parse(format!(
+                        "unsupported library frame {frame}"
+                    )));
+                }
+            };
             let symbol_id = property(node, SYMBOL_ID_PROPERTY)
                 .ok_or_else(|| KiCadSchematicImportError::MissingSymbolMetadata(native_uuid.into()))
                 .and_then(|value| {
@@ -1794,6 +2136,17 @@ impl<'a> SchematicImporter<'a> {
                     SchematicSymbolDefinitionId::new(value)
                         .map_err(|_| KiCadSchematicImportError::InvalidIdentifier(value.into()))
                 })?;
+            if let Some(previous) = owners.insert(definition_id.clone(), library_id)
+                && previous != library_id
+            {
+                return Err(KiCadSchematicImportError::Parse(format!(
+                    "multiple library ids claim {}",
+                    definition_id.as_str()
+                )));
+            }
+            if !self.native_frame {
+                self.legacy.insert(definition_id.clone());
+            }
             if !definitions.contains_key(&definition_id) {
                 let definition = self.import_library_definition(library, native_uuid)?;
                 definitions.insert(definition.id.clone(), definition);
@@ -1804,13 +2157,14 @@ impl<'a> SchematicImporter<'a> {
                 definition: definition_id,
                 unit,
                 position,
-                quarter_turns: i8::try_from(angle.div_euclid(90).rem_euclid(4))
-                    .expect("quarter turn is in range"),
+                quarter_turns: self.drawing_turns(angle.div_euclid(90)),
             });
         }
         Ok((definitions.into_values().collect(), symbols))
     }
 
+    /// Rebuild a named model-bound definition from normal-style unit nodes,
+    /// hidden body dimensions and local graphics. Sort units by their numbers.
     fn import_library_definition(
         &mut self,
         library: &Sexp,
@@ -1862,6 +2216,38 @@ impl<'a> SchematicImporter<'a> {
         })
     }
 
+    /// Reverse only native counterclockwise angles. The quotient is
+    /// already checked for quarter-turn alignment.
+    fn drawing_turns(&self, turns: i32) -> i8 {
+        let turns = turns.rem_euclid(4);
+        if self.native_frame {
+            (-turns).rem_euclid(4) as i8
+        } else {
+            turns as i8
+        }
+    }
+
+    /// Reflect the Y coordinate only for marked native library points.
+    fn drawing_point(&self, mut point: SchematicPoint) -> SchematicPoint {
+        if self.native_frame {
+            point.y = -point.y;
+        }
+        point
+    }
+
+    /// Record native tokens before converting a named library position.
+    fn library_point(
+        &mut self,
+        node: &Sexp,
+        name: &str,
+        field: &str,
+    ) -> Result<SchematicPoint, KiCadSchematicImportError> {
+        let point = self.parse_named_point(node, name, field)?;
+        Ok(self.drawing_point(point))
+    }
+
+    /// Recover electrical anchor positions and sides from numbered axis-aligned
+    /// pins. The circuit supplies electrical meaning independently of native lead art.
     fn library_pins(
         &mut self,
         unit: &Sexp,
@@ -1877,7 +2263,8 @@ impl<'a> SchematicImporter<'a> {
                         "symbol {native_uuid} library pin has no number"
                     ))
                 })?;
-            let position = self.parse_at(pin, &format!("symbols[{native_uuid}].pins[{number}]"))?;
+            let position =
+                self.library_point(pin, "at", &format!("symbols[{native_uuid}].pins[{number}]"))?;
             let angle = pin
                 .named_child("at")
                 .and_then(|at| at.atom_at(3))
@@ -1890,8 +2277,10 @@ impl<'a> SchematicImporter<'a> {
                 })?;
             let side = match angle.rem_euclid(360) {
                 0 => SchematicPinSide::Left,
+                90 if self.native_frame => SchematicPinSide::Bottom,
                 90 => SchematicPinSide::Top,
                 180 => SchematicPinSide::Right,
+                270 if self.native_frame => SchematicPinSide::Top,
                 270 => SchematicPinSide::Bottom,
                 _ => {
                     return Err(KiCadSchematicImportError::Parse(format!(
@@ -1909,6 +2298,7 @@ impl<'a> SchematicImporter<'a> {
         Ok(pins)
     }
 
+    /// Parse the first matching hidden property as a required dimension.
     fn property_number(
         &mut self,
         node: &Sexp,
@@ -1918,6 +2308,8 @@ impl<'a> SchematicImporter<'a> {
         self.number(property(node, name), field)
     }
 
+    /// Check the ordered metadata against supported native graphic nodes,
+    /// distinguishing logical lines from general polyline chains.
     fn library_graphics(
         &mut self,
         library: &Sexp,
@@ -1950,11 +2342,20 @@ impl<'a> SchematicImporter<'a> {
             .zip(kinds)
             .enumerate()
             .map(|(index, (node, kind))| {
+                let native_kind = if kind == "line" { "polyline" } else { kind };
+                if node.list_name() != Some(native_kind) {
+                    return Err(KiCadSchematicImportError::Parse(format!(
+                        "{field}.graphics[{index}] disagrees with library metadata"
+                    )));
+                }
                 self.library_graphic(node, kind, &format!("{field}.graphics[{index}]"))
             })
             .collect()
     }
 
+    /// Recover a primitive in the drawing frame. A repeated terminal vertex
+    /// closes a polyline. Text needs quarter turns in tenths of degrees and
+    /// uses the first font dimension as the retained size.
     fn library_graphic(
         &mut self,
         node: &Sexp,
@@ -1997,13 +2398,13 @@ impl<'a> SchematicImporter<'a> {
                 })
             }
             "rectangle" => Ok(SchematicGraphic::Rectangle {
-                start: self.parse_named_point(node, "start", &format!("{field}.start"))?,
-                end: self.parse_named_point(node, "end", &format!("{field}.end"))?,
+                start: self.library_point(node, "start", &format!("{field}.start"))?,
+                end: self.library_point(node, "end", &format!("{field}.end"))?,
                 stroke_width: stroke_width?,
                 fill: fill()?,
             }),
             "circle" => Ok(SchematicGraphic::Circle {
-                center: self.parse_named_point(node, "center", &format!("{field}.center"))?,
+                center: self.library_point(node, "center", &format!("{field}.center"))?,
                 radius: self.number(
                     node.named_child("radius")
                         .and_then(|radius| radius.atom_at(1)),
@@ -2013,9 +2414,9 @@ impl<'a> SchematicImporter<'a> {
                 fill: fill()?,
             }),
             "arc" => Ok(SchematicGraphic::Arc {
-                start: self.parse_named_point(node, "start", &format!("{field}.start"))?,
-                mid: self.parse_named_point(node, "mid", &format!("{field}.mid"))?,
-                end: self.parse_named_point(node, "end", &format!("{field}.end"))?,
+                start: self.library_point(node, "start", &format!("{field}.start"))?,
+                mid: self.library_point(node, "mid", &format!("{field}.mid"))?,
+                end: self.library_point(node, "end", &format!("{field}.end"))?,
                 stroke_width: stroke_width?,
             }),
             "polyline" => {
@@ -2032,7 +2433,7 @@ impl<'a> SchematicImporter<'a> {
                 })
             }
             "text" => {
-                let position = self.parse_at(node, &format!("{field}.position"))?;
+                let position = self.library_point(node, "at", &format!("{field}.position"))?;
                 let angle = node
                     .named_child("at")
                     .and_then(|at| at.atom_at(3))
@@ -2059,8 +2460,7 @@ impl<'a> SchematicImporter<'a> {
                     position,
                     text: node.atom_at(1).unwrap_or("").to_owned(),
                     size: self.number(size_node.atom_at(1), &format!("{field}.size"))?,
-                    quarter_turns: i8::try_from(angle.div_euclid(900).rem_euclid(4))
-                        .expect("quarter turn is in range"),
+                    quarter_turns: self.drawing_turns(angle.div_euclid(900)),
                 })
             }
             value => Err(KiCadSchematicImportError::Parse(format!(
@@ -2069,6 +2469,7 @@ impl<'a> SchematicImporter<'a> {
         }
     }
 
+    /// Read the local vertex sequence, preserving raw token order in the audit.
     fn library_polyline_points(
         &mut self,
         node: &Sexp,
@@ -2078,10 +2479,15 @@ impl<'a> SchematicImporter<'a> {
             .ok_or_else(|| KiCadSchematicImportError::Parse(format!("{field} has no points")))?
             .named_children("xy")
             .enumerate()
-            .map(|(index, point)| self.parse_xy(point, &format!("{field}.points[{index}]")))
+            .map(|(index, point)| {
+                self.parse_xy(point, &format!("{field}.points[{index}]"))
+                    .map(|point| self.drawing_point(point))
+            })
             .collect()
     }
 
+    /// Bind hierarchical labels to declared circuit ports after excluding
+    /// the child-side boundary UUIDs discovered for this page.
     fn import_ports_excluding(
         &mut self,
         excluded_uuids: &BTreeSet<String>,
@@ -2113,6 +2519,7 @@ impl<'a> SchematicImporter<'a> {
             .collect()
     }
 
+    /// Read local labels with their native UUIDs before filtering generated ones.
     fn import_native_labels(&mut self) -> Result<Vec<NativeLabel>, KiCadSchematicImportError> {
         self.root
             .named_children("label")
@@ -2132,6 +2539,7 @@ impl<'a> SchematicImporter<'a> {
             .collect()
     }
 
+    /// Require label text to name a circuit net and derive a new drawing ID from its UUID.
     fn semantic_label(
         &self,
         label: &NativeLabel,
@@ -2158,6 +2566,9 @@ impl<'a> SchematicImporter<'a> {
         })
     }
 
+    /// Require a unique wire UUID and at least two points. Collect endpoint
+    /// bindings and labels coincident with listed vertices. Exactly one distinct
+    /// circuit net must remain. Unbound positions stay free junctions.
     fn import_wires(
         &mut self,
         layout: &SchematicLayout,
@@ -2165,8 +2576,14 @@ impl<'a> SchematicImporter<'a> {
         nodes: &[&Sexp],
     ) -> Result<Vec<SchematicWire>, KiCadSchematicImportError> {
         let mut result = Vec::new();
+        let mut ids = BTreeSet::new();
         for node in nodes {
             let uuid = required_child_atom(node, "uuid", 1)?;
+            if !ids.insert(uuid) {
+                return Err(KiCadSchematicImportError::Parse(format!(
+                    "duplicate wire UUID {uuid}"
+                )));
+            }
             let points_node = node
                 .named_child("pts")
                 .ok_or_else(|| KiCadSchematicImportError::Parse("wire has no pts".into()))?;
@@ -2182,11 +2599,12 @@ impl<'a> SchematicImporter<'a> {
                     "wire {uuid} has fewer than two points"
                 )));
             }
-            let from_evidence = endpoint_for(layout, self.circuit, &points[0])?;
+            let from_evidence = endpoint_for(layout, self.circuit, &points[0], uuid)?;
             let to_evidence = endpoint_for(
                 layout,
                 self.circuit,
                 points.last().expect("wire has two points"),
+                uuid,
             )?;
             let mut nets = Vec::new();
             if let Some((_, net)) = &from_evidence {
@@ -2234,6 +2652,7 @@ impl<'a> SchematicImporter<'a> {
         Ok(result)
     }
 
+    /// Read an absolute placement anchor independently of its optional angle.
     fn parse_at(
         &mut self,
         node: &Sexp,
@@ -2242,6 +2661,7 @@ impl<'a> SchematicImporter<'a> {
         self.parse_named_point(node, "at", field)
     }
 
+    /// Require the named point record and audit its two coordinate tokens.
     fn parse_named_point(
         &mut self,
         node: &Sexp,
@@ -2254,6 +2674,7 @@ impl<'a> SchematicImporter<'a> {
         self.parse_xy(point, field)
     }
 
+    /// Parse X and Y in file order before any library-frame conversion.
     fn parse_xy(
         &mut self,
         node: &Sexp,
@@ -2264,6 +2685,8 @@ impl<'a> SchematicImporter<'a> {
         Ok(SchematicPoint::new(x, y))
     }
 
+    /// Parse a required scalar directly as a Hyperreal and audit its spelling.
+    /// A failed parse retains the field and the rejected token.
     fn number(
         &mut self,
         token: Option<&str>,
@@ -2284,38 +2707,73 @@ impl<'a> SchematicImporter<'a> {
     }
 }
 
+/// Page content staged before combining shared definitions and resolving wires.
 struct PagePartial {
+    /// Package key used to revisit the native wire records.
     filename: String,
+    /// Retained page ID for assigning members and selecting local boundaries.
     sheet: SchematicSheetId,
+    /// Referenced units reconciled with other copies by definition identity.
     symbol_definitions: Vec<SchematicSymbolDefinition>,
+    /// Placements visible to endpoint searches on this page.
     symbols: Vec<SchematicSymbol>,
+    /// Circuit port anchors on this page after boundary filtering.
     ports: Vec<SchematicPortPlacement>,
+    /// Editable annotations with generated IDs.
     labels: Vec<SchematicLabel>,
+    /// All local labels, including synthetic net evidence.
     native_labels: Vec<NativeLabel>,
 }
 
-struct ChildDescriptor {
-    filename: String,
+/// Pending depth-first traversal action for an in-memory Sheetfile graph.
+enum BookVisit {
+    /// Resolve a file and schedule its children in native order.
+    Enter {
+        /// Basename requested by a parent or the root caller.
+        filename: String,
+        /// Owning page, absent only on the initial root visit.
+        parent: Option<SchematicSheetId>,
+    },
+    /// Retire a file from the active path after its last child.
+    Leave(
+        /// Basename now complete and unavailable for a second placement.
+        String,
+    ),
 }
 
+/// Package traversal and accumulated book evidence over borrowed parsed roots.
 struct BookImporter<'a> {
-    roots: BTreeMap<String, Sexp>,
+    /// Legacy library assumptions combined once per definition across files.
+    legacy: BTreeSet<SchematicSymbolDefinitionId>,
+    /// Parsed files keyed by caller-supplied basenames.
+    roots: &'a BTreeMap<String, Sexp>,
+    /// Authoritative instance and net declarations across pages.
     circuit: &'a Circuit,
+    /// Active path used to distinguish cycles from repeated placements.
     visiting: BTreeSet<String>,
+    /// Completed file names for reuse checks and unreachable-file reporting.
     visited: BTreeSet<String>,
+    /// Page identities already assigned to a file.
     claimed_sheets: BTreeSet<SchematicSheetId>,
+    /// Discovered hierarchy with membership populated after local resolution.
     sheets: Vec<SchematicSheet>,
+    /// Both boundary anchors for each verified child link.
     sheet_ports: Vec<SchematicSheetPort>,
+    /// Connections reconstructed from paired metadata and native names.
     sheet_links: Vec<SchematicSheetLink>,
+    /// Reachable file identities in preorder.
     files: Vec<KiCadSchematicSheetImport>,
+    /// Boundary, drawing and wire coordinate spellings in consumption order.
     numeric_imports: Vec<KiCadSchematicNumericImport>,
 }
 
 impl<'a> BookImporter<'a> {
-    fn new(roots: BTreeMap<String, Sexp>, circuit: &'a Circuit) -> Self {
+    /// Start with no claimed page identities or visited files.
+    fn new(roots: &'a BTreeMap<String, Sexp>, circuit: &'a Circuit) -> Self {
         Self {
             roots,
             circuit,
+            legacy: BTreeSet::new(),
             visiting: BTreeSet::new(),
             visited: BTreeSet::new(),
             claimed_sheets: BTreeSet::new(),
@@ -2327,6 +2785,9 @@ impl<'a> BookImporter<'a> {
         }
     }
 
+    /// Discover the hierarchy, read placements and annotations and reconcile
+    /// shared definitions. Resolve wires against their own page only, then
+    /// validate the complete book and list unreferenced files.
     fn import(
         mut self,
         root_filename: &str,
@@ -2334,7 +2795,7 @@ impl<'a> BookImporter<'a> {
         if !self.circuit.validate().is_valid() {
             return Err(KiCadSchematicImportError::InvalidImportedLayout { issue_count: 1 });
         }
-        self.discover(root_filename, None)?;
+        self.discover(root_filename)?;
 
         let mut partials = Vec::with_capacity(self.files.len());
         for file in &self.files {
@@ -2371,6 +2832,7 @@ impl<'a> BookImporter<'a> {
                 .map(|label| importer.semantic_label(label))
                 .collect::<Result<Vec<_>, _>>()?;
             self.numeric_imports.extend(importer.numeric_imports);
+            self.legacy.extend(importer.legacy);
             partials.push(PagePartial {
                 filename: file.filename.clone(),
                 sheet: file.sheet.clone(),
@@ -2432,7 +2894,7 @@ impl<'a> BookImporter<'a> {
                 &page_layout,
                 &partial.native_labels,
                 &nodes,
-            )?);
+            )?)?;
             self.numeric_imports.extend(importer.numeric_imports);
             let sheet = layout
                 .sheets
@@ -2465,7 +2927,11 @@ impl<'a> BookImporter<'a> {
                 issue_count: validation.issues.len(),
             });
         }
-        let mut omissions = Vec::new();
+        let mut omissions: Vec<_> = self
+            .legacy
+            .into_iter()
+            .map(|definition| KiCadSchematicImportOmission::LegacyDrawingFrame { definition })
+            .collect();
         if !layout.wires.is_empty() {
             omissions.push(KiCadSchematicImportOmission::GeneratedWireIdentities {
                 count: layout.wires.len(),
@@ -2495,56 +2961,74 @@ impl<'a> BookImporter<'a> {
         })
     }
 
-    fn discover(
-        &mut self,
-        filename: &str,
-        parent: Option<SchematicSheetId>,
-    ) -> Result<(), KiCadSchematicImportError> {
-        if self.visited.contains(filename) {
-            return Ok(());
+    /// Visit each reachable file in preorder using an explicit stack.
+    /// An active file signals a cycle. A completed file cannot be placed
+    /// again because each retained sheet has at most one parent.
+    fn discover(&mut self, root_filename: &str) -> Result<(), KiCadSchematicImportError> {
+        let mut stack = vec![BookVisit::Enter {
+            filename: root_filename.to_owned(),
+            parent: None,
+        }];
+        while let Some(visit) = stack.pop() {
+            let (filename, parent) = match visit {
+                BookVisit::Enter { filename, parent } => (filename, parent),
+                BookVisit::Leave(filename) => {
+                    self.visiting.remove(&filename);
+                    self.visited.insert(filename);
+                    continue;
+                }
+            };
+            if self.visited.contains(&filename) {
+                return Err(KiCadSchematicImportError::InvalidBookMetadata(format!(
+                    "repeated Sheetfile {filename}"
+                )));
+            }
+            if !self.visiting.insert(filename.clone()) {
+                return Err(KiCadSchematicImportError::BookFileCycle(filename));
+            }
+            let root = self
+                .roots
+                .get(&filename)
+                .ok_or_else(|| KiCadSchematicImportError::MissingBookFile(filename.clone()))?;
+            let (sheet, title, file_uuid) = file_sheet_metadata(root, &filename)?;
+            if !self.claimed_sheets.insert(sheet.clone()) {
+                return Err(KiCadSchematicImportError::DuplicateBookSheet(sheet));
+            }
+            let children = self.child_descriptors(root, &sheet, &filename)?;
+            self.files.push(KiCadSchematicSheetImport {
+                sheet: sheet.clone(),
+                filename: filename.clone(),
+                file_uuid,
+            });
+            stack.push(BookVisit::Leave(filename));
+            for child in children.into_iter().rev() {
+                stack.push(BookVisit::Enter {
+                    filename: child,
+                    parent: Some(sheet.clone()),
+                });
+            }
+            self.sheets.push(SchematicSheet {
+                id: sheet,
+                title,
+                parent,
+                symbols: Vec::new(),
+                ports: Vec::new(),
+                wires: Vec::new(),
+                labels: Vec::new(),
+            });
         }
-        if !self.visiting.insert(filename.to_owned()) {
-            return Err(KiCadSchematicImportError::BookFileCycle(filename.into()));
-        }
-        let root = self
-            .roots
-            .get(filename)
-            .cloned()
-            .ok_or_else(|| KiCadSchematicImportError::MissingBookFile(filename.into()))?;
-        let (sheet, title, file_uuid) = file_sheet_metadata(&root, filename)?;
-        if !self.claimed_sheets.insert(sheet.clone()) {
-            return Err(KiCadSchematicImportError::DuplicateBookSheet(sheet));
-        }
-        let children = self.child_descriptors(&root, &sheet, filename)?;
-        let current_sheet = sheet.clone();
-        self.files.push(KiCadSchematicSheetImport {
-            sheet: sheet.clone(),
-            filename: filename.into(),
-            file_uuid,
-        });
-        self.sheets.push(SchematicSheet {
-            id: sheet,
-            title,
-            parent,
-            symbols: Vec::new(),
-            ports: Vec::new(),
-            wires: Vec::new(),
-            labels: Vec::new(),
-        });
-        for child in children {
-            self.discover(&child.filename, Some(current_sheet.clone()))?;
-        }
-        self.visiting.remove(filename);
-        self.visited.insert(filename.into());
         Ok(())
     }
 
+    /// Resolve each child file and claimed identity, then check ordered link
+    /// records against native pin UUIDs, pin names and child labels.
+    /// Collect both boundary placements before any page resolves its wires.
     fn child_descriptors(
         &mut self,
         root: &Sexp,
         parent_sheet: &SchematicSheetId,
         parent_filename: &str,
-    ) -> Result<Vec<ChildDescriptor>, KiCadSchematicImportError> {
+    ) -> Result<Vec<String>, KiCadSchematicImportError> {
         let mut children = Vec::new();
         for sheet_node in root.named_children("sheet") {
             let child_filename = property(sheet_node, "Sheetfile")
@@ -2561,10 +3045,10 @@ impl<'a> BookImporter<'a> {
             })?;
             let child_id = SchematicSheetId::new(child_id_text)
                 .map_err(|_| KiCadSchematicImportError::InvalidIdentifier(child_id_text.into()))?;
-            let child_root = self.roots.get(&child_filename).cloned().ok_or_else(|| {
+            let child_root = self.roots.get(&child_filename).ok_or_else(|| {
                 KiCadSchematicImportError::MissingBookFile(child_filename.clone())
             })?;
-            let (claimed_child, _, _) = file_sheet_metadata(&child_root, &child_filename)?;
+            let (claimed_child, _, _) = file_sheet_metadata(child_root, &child_filename)?;
             if claimed_child != child_id {
                 return Err(KiCadSchematicImportError::InvalidBookMetadata(format!(
                     "{parent_filename}: Sheetfile {child_filename:?} claims sheet {}, expected {}",
@@ -2593,7 +3077,14 @@ impl<'a> BookImporter<'a> {
                     pins.len()
                 )));
             }
-            for ((_, encoded), pin_node) in link_properties.iter().zip(pins) {
+            for (offset, ((index, encoded), pin_node)) in
+                link_properties.iter().zip(pins).enumerate()
+            {
+                if *index != offset + 1 {
+                    return Err(KiCadSchematicImportError::InvalidBookMetadata(format!(
+                        "{parent_filename}: expected consecutive one-based link numbers"
+                    )));
+                }
                 let fields = decode_fields(encoded)?;
                 if fields.len() != 6 {
                     return Err(KiCadSchematicImportError::InvalidBookMetadata(format!(
@@ -2643,6 +3134,18 @@ impl<'a> BookImporter<'a> {
                             child_port_id.as_str()
                         ))
                     })?;
+                let expected_pin_uuid =
+                    stable_uuid(&format!("sheet-pin:{}", parent_port_id.as_str()));
+                if pin_node.atom_at(1) != Some(fields[4].as_str())
+                    || child_label.atom_at(1) != Some(fields[4].as_str())
+                    || required_child_atom(pin_node, "uuid", 1)? != expected_pin_uuid
+                {
+                    return Err(KiCadSchematicImportError::InvalidBookMetadata(format!(
+                        "{}: pin or child label disagrees with link {}",
+                        parent_filename,
+                        link_id.as_str()
+                    )));
+                }
                 let child_position = book_at(
                     child_label,
                     &format!("{child_filename}.sheet_port[{}]", child_port_id.as_str()),
@@ -2668,19 +3171,34 @@ impl<'a> BookImporter<'a> {
                     child_port: child_port_id,
                 });
             }
-            children.push(ChildDescriptor {
-                filename: child_filename,
-            });
+            children.push(child_filename);
         }
         Ok(children)
     }
 }
 
+/// Examine coincident pins, circuit ports and sheet boundaries. Keep the
+/// first typed endpoint in that order if all agree on one net. Report a
+/// conflict or undecided incidence instead of treating it as a free junction.
 fn endpoint_for(
     layout: &SchematicLayout,
     circuit: &Circuit,
     point: &SchematicPoint,
+    wire: &str,
 ) -> Result<Option<(SchematicEndpoint, NetId)>, KiCadSchematicImportError> {
+    let mut result = None;
+    let mut consider = |endpoint: SchematicEndpoint, net: NetId| {
+        if let Some((_, current)) = &result {
+            if *current != net {
+                return Err(KiCadSchematicImportError::UnresolvedWireNet(
+                    wire.to_owned(),
+                ));
+            }
+        } else {
+            result = Some((endpoint, net));
+        }
+        Ok(())
+    };
     for symbol in &layout.symbols {
         let instance = circuit
             .instances
@@ -2709,13 +3227,13 @@ fn endpoint_for(
                     })?
                     .net
                     .clone();
-                return Ok(Some((
+                consider(
                     SchematicEndpoint::Pin {
                         symbol: symbol.id.clone(),
                         pin: pin.pin.clone(),
                     },
                     net,
-                )));
+                )?;
             }
         }
     }
@@ -2735,7 +3253,7 @@ fn endpoint_for(
                 })?
                 .net
                 .clone();
-            return Ok(Some((SchematicEndpoint::Port(port.port.clone()), net)));
+            consider(SchematicEndpoint::Port(port.port.clone()), net)?;
         }
     }
     for port in &layout.sheet_ports {
@@ -2745,19 +3263,21 @@ fn endpoint_for(
                 port.id.as_str()
             ))
         })? {
-            return Ok(Some((
+            consider(
                 SchematicEndpoint::SheetPort(port.id.clone()),
                 port.net.clone(),
-            )));
+            )?;
         }
     }
-    Ok(None)
+    Ok(result)
 }
 
+/// Compare X before Y under the strict circuit policy, propagating refusal.
 fn schematic_points_equal(first: &SchematicPoint, second: &SchematicPoint) -> Option<bool> {
     Some(first.x.predicate_eq(&second.x)? && first.y.predicate_eq(&second.y)?)
 }
 
+/// A decided match suffices. Without a match, preserve any unresolved comparison.
 fn any_schematic_point_equal(points: &[SchematicPoint], target: &SchematicPoint) -> Option<bool> {
     let mut indeterminate = false;
     for point in points {
@@ -2770,30 +3290,9 @@ fn any_schematic_point_equal(points: &[SchematicPoint], target: &SchematicPoint)
     if indeterminate { None } else { Some(false) }
 }
 
-fn ordered_sheets(sheets: &[SchematicSheet]) -> Vec<&SchematicSheet> {
-    let mut children = BTreeMap::<Option<SchematicSheetId>, Vec<&SchematicSheet>>::new();
-    for sheet in sheets {
-        children
-            .entry(sheet.parent.clone())
-            .or_default()
-            .push(sheet);
-    }
-    for siblings in children.values_mut() {
-        siblings.sort_by(|left, right| left.id.cmp(&right.id));
-    }
-    let mut ordered = Vec::with_capacity(sheets.len());
-    let mut stack = children.remove(&None).unwrap_or_default();
-    stack.reverse();
-    while let Some(sheet) = stack.pop() {
-        ordered.push(sheet);
-        if let Some(mut descendants) = children.remove(&Some(sheet.id.clone())) {
-            descendants.reverse();
-            stack.extend(descendants);
-        }
-    }
-    ordered
-}
-
+/// Use a default box for a linkless sheet. Otherwise place the right edge at
+/// maximum X with twenty extra horizontal units and 2.54 above and below.
+/// This bounds the anchors without redistributing them along a single edge.
 fn generated_sheet_box(
     points: &[SchematicPoint],
 ) -> Result<(SchematicPoint, Real, Real), KiCadSchematicExportError> {
@@ -2833,19 +3332,30 @@ fn generated_sheet_box(
     Ok((origin, width, height))
 }
 
+/// Compare sheet extrema strictly and retain the reason for an unknown order.
 fn less_than(left: &Real, right: &Real) -> Result<bool, KiCadSchematicExportError> {
-    left.predicate_lt(right)
-        .ok_or(KiCadSchematicExportError::InvalidDesign)
+    crate::predicate::required_order(left, right)
+        .map(|order| order.is_lt())
+        .map_err(|reason| KiCadSchematicExportError::UndecidedGeometry {
+            field: "child sheet bounds".into(),
+            needed: reason.needed,
+            stage: reason.stage,
+        })
 }
 
+/// Require a nonempty stem and lowercase native suffix without path separators
+/// or control characters. This is a package key check, not an OS path validator.
 fn valid_kicad_filename(filename: &str) -> bool {
     !filename.is_empty()
         && filename.ends_with(".kicad_sch")
+        && !filename.chars().any(char::is_control)
         && !filename.contains('/')
         && !filename.contains('\\')
         && filename != ".kicad_sch"
 }
 
+/// Lowercase ASCII letters and collapse unsupported runs to a dash.
+/// The page number disambiguates identical slugs, including the `sheet` fallback.
 fn filename_slug(value: &str) -> String {
     let mut output = String::new();
     for character in value.chars() {
@@ -2863,6 +3373,7 @@ fn filename_slug(value: &str) -> String {
     }
 }
 
+/// Concatenate UTF-8 byte lengths, colons and payloads so delimiters in names survive.
 fn encode_fields(fields: &[&str]) -> String {
     let mut output = String::new();
     for field in fields {
@@ -2871,6 +3382,7 @@ fn encode_fields(fields: &[&str]) -> String {
     output
 }
 
+/// Decode every length-delimited UTF-8 field, rejecting malformed lengths or truncation.
 fn decode_fields(encoded: &str) -> Result<Vec<String>, KiCadSchematicImportError> {
     let mut remaining = encoded;
     let mut fields = Vec::new();
@@ -2902,6 +3414,7 @@ fn decode_fields(encoded: &str) -> Result<Vec<String>, KiCadSchematicImportError
     Ok(fields)
 }
 
+/// Read page title, retained identity from comment one and native file UUID.
 fn file_sheet_metadata(
     root: &Sexp,
     filename: &str,
@@ -2940,6 +3453,7 @@ fn file_sheet_metadata(
     Ok((sheet, title, file_uuid))
 }
 
+/// Record both coordinates of a native sheet pin or child label in package evidence.
 fn book_at(
     node: &Sexp,
     field: &str,
@@ -2971,6 +3485,8 @@ fn book_at(
     ))
 }
 
+/// Drop adjacent equal points and forward collinear interior vertices.
+/// Keep reversals and unproved simplifications in the authored sequence.
 fn simplify_polyline(points: Vec<SchematicPoint>) -> Vec<SchematicPoint> {
     let mut result = Vec::with_capacity(points.len());
     for point in points {
@@ -3002,66 +3518,119 @@ fn simplify_polyline(points: Vec<SchematicPoint>) -> Vec<SchematicPoint> {
     result
 }
 
-fn coalesce_native_wires(mut wires: Vec<SchematicWire>) -> Vec<SchematicWire> {
-    loop {
-        let mut junctions = BTreeMap::<(NetId, String, String), Vec<(usize, bool)>>::new();
-        for (index, wire) in wires.iter().enumerate() {
-            for (at_start, endpoint) in [(true, &wire.from), (false, &wire.to)] {
-                if let SchematicEndpoint::Junction(point) = endpoint {
-                    junctions
-                        .entry((wire.net.clone(), point.x.to_string(), point.y.to_string()))
-                        .or_default()
-                        .push((index, at_start));
-                }
-            }
-        }
-        let Some((_, pair)) = junctions.into_iter().find(|(_, occurrences)| {
-            occurrences.len() == 2 && occurrences[0].0 != occurrences[1].0
-        }) else {
-            break;
-        };
-        let (first_index, first_at_start) = pair[0];
-        let (second_index, second_at_start) = pair[1];
-        let (low, high) = if first_index < second_index {
-            (first_index, second_index)
-        } else {
-            (second_index, first_index)
-        };
-        let second = wires.remove(high);
-        let first = wires.remove(low);
-        let low_at_start = if first_index == low {
-            first_at_start
-        } else {
-            second_at_start
-        };
-        let high_at_start = if second_index == high {
-            second_at_start
-        } else {
-            first_at_start
-        };
-        let first = orient_wire(first, low_at_start);
-        let second = orient_wire(second, !high_at_start);
-        let shared = match &first.to {
-            SchematicEndpoint::Junction(point) => point.clone(),
-            _ => unreachable!("selected first wire ends at junction"),
-        };
-        let mut waypoints = first.waypoints;
-        waypoints.push(shared);
-        waypoints.extend(second.waypoints);
-        wires.insert(
-            low,
-            SchematicWire {
-                id: first.id,
-                net: first.net,
-                from: first.from,
-                waypoints,
-                to: second.to,
-            },
-        );
-    }
-    wires
+/// One free wire end, compared only with other ends on the same page and net.
+struct JunctionEnd<'a> {
+    /// Logical net established from pin, port or label evidence.
+    net: &'a NetId,
+    /// Exact coordinate parsed from the native vertex.
+    point: &'a SchematicPoint,
+    /// Input wire index and endpoint slot (zero for start, one for end).
+    slot: (usize, usize),
 }
 
+/// Join maximal unbranched runs without using display strings as identity.
+/// Sort the free ends once, then link only groups of exactly two distinct
+/// wires. A cycle starts at its earliest segment. For open runs preserve
+/// that segment's direction and identity, including when it lies inside
+/// the chain. Sorting takes O(n log n) comparisons and linear storage
+/// apart from scalar work. Refuse an unresolved coordinate order.
+fn coalesce_native_wires(
+    wires: Vec<SchematicWire>,
+) -> Result<Vec<SchematicWire>, KiCadSchematicImportError> {
+    let mut ends = Vec::new();
+    for (index, wire) in wires.iter().enumerate() {
+        for (side, endpoint) in [&wire.from, &wire.to].into_iter().enumerate() {
+            if let SchematicEndpoint::Junction(point) = endpoint {
+                ends.push(JunctionEnd {
+                    net: &wire.net,
+                    point,
+                    slot: (index, side),
+                });
+            }
+        }
+    }
+    if ends.len() < 2 {
+        return Ok(wires);
+    }
+    let compare = |a: &JunctionEnd<'_>, b: &JunctionEnd<'_>| {
+        let net = a.net.cmp(b.net);
+        if !net.is_eq() {
+            return Some(net);
+        }
+        let x = a.point.x.predicate_cmp(&b.point.x)?;
+        if x.is_eq() {
+            a.point.y.predicate_cmp(&b.point.y)
+        } else {
+            Some(x)
+        }
+    };
+    let refused = || KiCadSchematicImportError::IndeterminateGeometry("junction order".into());
+    crate::predicate::try_sort_by(&mut ends, compare).ok_or_else(refused)?;
+    let mut links = vec![[None; 2]; wires.len()];
+    let mut start = 0;
+    let mut joins = 0;
+    while start < ends.len() {
+        let mut stop = start + 1;
+        while stop < ends.len()
+            && compare(&ends[start], &ends[stop])
+                .ok_or_else(refused)?
+                .is_eq()
+        {
+            stop += 1;
+        }
+        if let [a, b] = &ends[start..stop]
+            && a.slot.0 != b.slot.0
+        {
+            links[a.slot.0][a.slot.1] = Some(b.slot);
+            links[b.slot.0][b.slot.1] = Some(a.slot);
+            joins += 1;
+        }
+        start = stop;
+    }
+    if joins == 0 {
+        return Ok(wires);
+    }
+    drop(ends);
+    let mut pending = wires.into_iter().map(Some).collect::<Vec<_>>();
+    let mut result = Vec::with_capacity(pending.len() - joins);
+    for seed in 0..pending.len() {
+        let Some(seed_wire) = pending[seed].as_ref() else {
+            continue;
+        };
+        let id = seed_wire.id.clone();
+        let (mut index, mut entry) = (seed, 0);
+        // Walk backwards to an open end or once around a cycle.
+        while let Some((prev, side)) = links[index][entry] {
+            if prev == seed {
+                index = seed;
+                entry = 0;
+                break;
+            }
+            index = prev;
+            entry = 1 - side;
+        }
+        let mut wire = orient_wire(pending[index].take().expect("disjoint chain"), entry == 1);
+        wire.id = id;
+        while let Some((next, side)) = links[index][1 - entry] {
+            let Some(segment) = pending[next].take() else {
+                break;
+            };
+            let segment = orient_wire(segment, side == 1);
+            let SchematicEndpoint::Junction(shared) = wire.to else {
+                unreachable!("only free ends are linked")
+            };
+            wire.waypoints.push(shared);
+            wire.waypoints.extend(segment.waypoints);
+            wire.to = segment.to;
+            index = next;
+            entry = side;
+        }
+        result.push(wire);
+    }
+    Ok(result)
+}
+
+/// Swap typed ends and reverse every intermediate point when joining backwards.
 fn orient_wire(mut wire: SchematicWire, reverse: bool) -> SchematicWire {
     if reverse {
         std::mem::swap(&mut wire.from, &mut wire.to);
@@ -3070,12 +3639,14 @@ fn orient_wire(mut wire: SchematicWire, reverse: bool) -> SchematicWire {
     wire
 }
 
+/// Read the first immediate property of this name, ignoring nested graphics.
 fn property<'a>(node: &'a Sexp, name: &str) -> Option<&'a str> {
     node.named_children("property")
         .find(|property| property.atom_at(1) == Some(name))
         .and_then(|property| property.atom_at(2))
 }
 
+/// Require an atom at the specified child index or report a structural failure.
 fn required_child_atom<'a>(
     node: &'a Sexp,
     name: &str,
@@ -3086,34 +3657,68 @@ fn required_child_atom<'a>(
         .ok_or_else(|| KiCadSchematicImportError::Parse(format!("missing {name}")))
 }
 
-fn pin_lead_length(unit: &SchematicSymbolUnit, pin: &SchematicPinPlacement) -> Real {
-    let half_width = divide_two(&unit.body_width).unwrap_or_else(|_| Real::from(0));
-    let half_height = divide_two(&unit.body_height).unwrap_or_else(|_| Real::from(0));
-    let candidate = match pin.side {
-        SchematicPinSide::Left => -half_width - pin.position.x.clone(),
-        SchematicPinSide::Right => pin.position.x.clone() - half_width,
-        SchematicPinSide::Top => -half_height - pin.position.y.clone(),
-        SchematicPinSide::Bottom => pin.position.y.clone() - half_height,
+/// Extend an exterior pin inward to the nominal body edge. An interior
+/// or flush anchor gets zero length only after a decided comparison.
+fn pin_lead_length(
+    unit: &SchematicSymbolUnit,
+    pin: &SchematicPinPlacement,
+    definition: &SchematicSymbolDefinitionId,
+) -> Result<Real, KiCadSchematicExportError> {
+    let (distance, extent) = match pin.side {
+        SchematicPinSide::Left => (-pin.position.x.clone(), &unit.body_width),
+        SchematicPinSide::Right => (pin.position.x.clone(), &unit.body_width),
+        SchematicPinSide::Top => (-pin.position.y.clone(), &unit.body_height),
+        SchematicPinSide::Bottom => (pin.position.y.clone(), &unit.body_height),
     };
-    if candidate.predicate_sign() == Some(RealSign::Positive) {
-        candidate
-    } else {
-        Real::from(0)
+    let field = || {
+        format!(
+            "symbol_definitions[{}].units[{}].pins[{}].length",
+            definition.as_str(),
+            unit.unit,
+            pin.pin.as_str()
+        )
+    };
+    let half = (extent.clone() / Real::from(2)).map_err(|source| {
+        KiCadSchematicExportError::Projection {
+            field: field(),
+            source,
+        }
+    })?;
+    let candidate = distance - half;
+    match hyperlimit::classify_real_sign(&candidate, crate::PREDICATE_POLICY) {
+        hyperlimit::PredicateOutcome::Decided { value, .. } => {
+            Ok(if value == hyperlimit::Sign::Positive {
+                candidate
+            } else {
+                Real::zero()
+            })
+        }
+        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+            Err(KiCadSchematicExportError::UndecidedGeometry {
+                field: field(),
+                needed,
+                stage,
+            })
+        }
     }
 }
 
+/// Qualify the deterministic symbol name in the embedded Hypercircuit namespace.
 fn library_id(id: &SchematicSymbolDefinitionId) -> String {
     format!("hypercircuit:{}", kicad_symbol_name(id))
 }
 
+/// Use an ASCII identifier derived from the drawing key, independent of its caption.
 fn kicad_symbol_name(id: &SchematicSymbolDefinitionId) -> String {
     format!("hc_{}", stable_uuid(id.as_str()).replace('-', "_"))
 }
 
+/// Key the hidden nominal width or height by one-based unit number.
 fn unit_body_property(unit: u16, dimension: &str) -> String {
     format!("HyperCircuit Unit {unit} Body {dimension}")
 }
 
+/// Preserve the original graphic kind across many-to-one native representations.
 fn graphic_kind(graphic: &SchematicGraphic) -> &'static str {
     match graphic {
         SchematicGraphic::Line { .. } => "line",
@@ -3125,6 +3730,7 @@ fn graphic_kind(graphic: &SchematicGraphic) -> &'static str {
     }
 }
 
+/// Decode a numeric unit suffix only for drawing style one.
 fn library_symbol_unit(node: &Sexp) -> Option<u16> {
     let name = node.atom_at(1)?;
     let mut fields = name.rsplit('_');
@@ -3133,19 +3739,23 @@ fn library_symbol_unit(node: &Sexp) -> Option<u16> {
     (style == "1").then(|| unit.parse().ok()).flatten()
 }
 
-fn divide_two(value: &Real) -> Result<Real, KiCadSchematicExportError> {
-    (value.clone() / Real::from(2)).map_err(|_| KiCadSchematicExportError::InvalidDesign)
+/// Convert clockwise drawing turns to KiCad counterclockwise degrees
+/// after widening. This handles `i8::MIN` without negating the input.
+fn native_degrees(turns: i8) -> i32 {
+    (-drawing_degrees(turns)).rem_euclid(360)
 }
 
+/// Aim the lead inward in the native Y-up library frame, in degrees.
 fn pin_angle(side: SchematicPinSide) -> i32 {
     match side {
         SchematicPinSide::Left => 0,
         SchematicPinSide::Right => 180,
-        SchematicPinSide::Top => 90,
-        SchematicPinSide::Bottom => 270,
+        SchematicPinSide::Top => 270,
+        SchematicPinSide::Bottom => 90,
     }
 }
 
+/// Translate the authoritative logical pin role to its KiCad electrical keyword.
 fn kicad_pin_kind(kind: PinElectricalKind) -> &'static str {
     match kind {
         PinElectricalKind::Input => "input",
@@ -3160,6 +3770,7 @@ fn kicad_pin_kind(kind: PinElectricalKind) -> &'static str {
     }
 }
 
+/// Collapse power and ground roles onto the supported hierarchical label shapes.
 fn port_shape(direction: PortDirection) -> &'static str {
     match direction {
         PortDirection::Input | PortDirection::PowerInput | PortDirection::Ground => "input",
@@ -3169,6 +3780,7 @@ fn port_shape(direction: PortDirection) -> &'static str {
     }
 }
 
+/// Quote an S-expression string, escaping delimiters, backslashes and common whitespace.
 fn quoted(value: &str) -> String {
     let mut output = String::with_capacity(value.len() + 2);
     output.push('"');
@@ -3186,7 +3798,11 @@ fn quoted(value: &str) -> String {
     output
 }
 
+/// Derive a stable UUID-shaped identifier from two seeded byte hashes.
+/// The version and variant bits are fixed. This is neither cryptographic
+/// authentication nor a proof of uniqueness.
 fn stable_uuid(value: &str) -> String {
+    /// Fold one byte stream with wrapping FNV-style multiplication.
     fn hash(seed: u64, bytes: &[u8]) -> u64 {
         let mut value = seed;
         for byte in bytes {
@@ -3223,6 +3839,7 @@ fn stable_uuid(value: &str) -> String {
     )
 }
 
+/// Convert a failed text write to the exporter's formatting diagnostic.
 fn formatting(_: std::fmt::Error) -> KiCadSchematicExportError {
     KiCadSchematicExportError::Formatting
 }

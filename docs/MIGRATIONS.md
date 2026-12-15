@@ -5,6 +5,39 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad schematic frames (2026-12-15)
+
+Regenerate flat drawings and every file in a book from the circuit
+and schematic. Earlier exports could place a symbol pin away from its
+wire, or connect a different pin after rotation. Check the regenerated
+netlist in KiCad before relying on it. A successful render or native
+round trip alone cannot detect a disconnected pin.
+
+Keep the hidden `HyperCircuit Coordinate Frame` property on embedded
+definitions. New files use `Y-up` for library anchors and graphics,
+counterclockwise angles, and Y-down page coordinates. Import of
+unmarked definitions restores the legacy drawing interpretation and
+reports `KiCadSchematicImportOmission::LegacyDrawingFrame`. Review
+any edits made in KiCad before upgrading those drawings. Mirrored
+placements require explicit remodeling. The drawing carrier has no
+reflection flag.
+
+Check reference-based links after regeneration. Units of a logical
+instance share the reference assigned to its first placement in the
+whole layout. References no longer restart on each sheet. Use a
+distinct root basename and one child file per placement. Keep
+visible sheet pin and child label names consistent with their hidden
+link metadata. Use book import for files containing child sheets.
+
+Numeric receipts now reflect nearest-even rounding of the original
+real in the native frame. A pin-bound wire follows the combination of
+the rounded anchor and rounded symbol origin. A collapsed segment or
+required dimension needs a representable drawing or finer precision.
+Update exhaustive matches for `Projection`, `UndecidedGeometry`,
+`DegenerateDimension` and `Sheet` in `KiCadSchematicExportError`.
+The sheet error retains its cause. The accepted precision remains
+zero through twelve fractional digits.
+
 ## Hypercircuit schematic validation and SVG review (2026-12-15)
 
 A drawing can show an unwired optional pin. To draw a wire to it, bind

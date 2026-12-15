@@ -41455,6 +41455,88 @@ Verified 35 files (134,530 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `8348937acb0dff85d9ed2ef802693dc5177756814de48c4b17c3b71a96191a45`.
 
+## Hypercircuit KiCad schematic frames and wire incidence (2026-12-15)
+
+Reviewed `crates/hypercircuit/src/kicad_schematic.rs` from file
+constants through the UUID and formatting helpers at `073006107` and
+after editing. Reviewed the affected KiCad consumer tests in
+`crates/hypercircuit/tests/kicad_schematic.rs`, including the installed
+CLI checks. The original native one-turn export is retained in
+`crates/hypercircuit/tests/fixtures/legacy-divider.kicad_sch`. Checked
+the shared page order and local point transform in `src/schematic.rs`,
+fallible ordering in `src/predicate.rs`, S-expression token access and
+the relevant decimal parsing and formatting paths in Hyperreal.
+The adapter owns P6, P19, P29, P30 and P35–P37 for this boundary.
+
+The original 23 tests across the two schematic targets passed. Nine
+additional tests failed. KiCad CLI 9.0.2 found no connection between
+the intended pins in any of the four asymmetric placements. Reversing
+library Y and the vertical pin directions in isolation joined the wrong
+pair at odd quarter turns. Reversing placement rotation as well gave
+exactly U1 pin 2 and U2 pin 1 in all four XML netlists. The final
+independent checks verified the four placements and two-sheet book
+each have exactly this one multi-pin net. The permanent CLI checks
+run when the tool can start. The token and replay tests do not require it.
+
+The new library frame marker distinguishes Y-up geometry and native
+counterclockwise angles from the legacy drawing convention. A legacy
+file reimports with a receipt and upgrades on export. Verify external
+edits to unmarked or stripped definitions before relying on this
+interpretation. A mirror cannot be represented by a turn. A multipart
+instance uses its first placement index for the complete book. Native
+references no longer restart on each page. Reject duplicate package
+names, repeated child placements, contradictory link names or pin
+identities, and flat reads of files with child sheets. A depth-first
+stack now borrows parsed roots during book discovery.
+
+Round directly from Real at zero through twelve fractional digits,
+with nearest-even rounding and a −4096 refinement floor. Compose the
+rounded offset and origin when emitting a wire on a pin. At two places
+`40.015` and `4.015` give `44.04` on the projected pin even though
+the original sum rounds to `44.03`. Reject collapsed wire segments and
+required positive dimensions lost to rounding. Preserve strict pin
+lead and box comparison refusals and the underlying page error.
+The new symbolic tests check the nested error chain and unresolved
+lead. File projection cannot certify editor quantization, arbitrary
+wire intersections or the absence of newly coincident features.
+
+Check all coincident typed endpoint bindings for agreement. The old
+reader kept distinct decimal junctions separate on the tested pair.
+It nevertheless rebuilt a display-string index for each join. The
+retained implementation uses strict coordinate ordering once per
+page and joins degree-two free ends without another sort. Both builds
+passed the close decimal, reversed chain, branch and cycle cases.
+The long fixture checks all 63 intermediate points and both typed
+ends after 64 segments. Label incidence still scans listed vertices.
+
+Focused checks passed without default features (91 tests) and with
+all features (315 tests). Both passed selected Clippy targets and
+private docs with warnings denied and one doctest each. Ran the KiCad
+example through export and reimport, and the workspace format check.
+Private inventories show 288/288 adapter items and 416/416 drawing
+items, eight and four test declarations respectively and documentation
+on 24 and 13 expanded tests. Inspected HTML for errors, frame receipts,
+both book and page helpers, joining and pin lengths. Seven negative
+controls each detected the removed documentation. The paired checks
+covered 314 and 773 documented root exports. The library inventory
+has 3,625/3,625 authored items without default features and
+9,979/10,395 with all features. The 416 remaining gaps are in
+authoring (248), fabrication (51) and materialization (117).
+These counts do not establish repository-wide or semantic coverage.
+
+All-feature dispatch events for the automatic divider, rotated
+asymmetric divider, linked sheets and long wire changed from
+1,469 / 216 / 412 / 23,263 to 1,618 / 283 / 443 / 7,457. The
+[tradeoff ledger](feature-tradeoffs.md) records both allocation
+increases and reductions. The changed native contract and these
+development probes do not establish a speed comparison. Full CI
+was waived. The separate release HyperDRC timing failure remains open.
+
+Verified 36 files (137,080 bytes) on local evidence branch
+`rustdoc-kisch-20261215` at `6dcd93850f1be033492c1abfb1da134a1fe5748e`.
+The digest in `docs/evidence-archive.tsv` is
+`6135307d35c99e7c909be0b4d075a823d64ab9c2f5a6a33031b4cb8cc1e33510`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41486,8 +41568,9 @@ consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 LCEDA document and record namespaces, rounded feature collapse,
-sheet ports, mixed curved route edits and retained zone policies. Check schematic library axes,
-symbol turns and pin placement in an independent KiCad consumer.
+sheet ports, mixed curved route edits and retained zone policies. Extend the KiCad schematic netlist checks to non-grid positions,
+interior wire intersections and post-editor round trips. Check retained
+legacy frame markers and sheet pins on unequal edge coordinates.
 Review high-fanout automatic layout storage, overlapping paths and
 aligned repeated bends. Review sparse via spans, preview overflow and
 routing problems supplied with a different layout.
