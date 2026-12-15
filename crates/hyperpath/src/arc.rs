@@ -396,6 +396,22 @@ pub enum CircularArcError {
     PredicateUnresolved,
 }
 
+impl std::fmt::Display for CircularArcError {
+    /// Identify a disproved radius or endpoint requirement separately from
+    /// a decision that did not resolve under the selected predicate policy.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NegativeRadius => "the arc radius is negative",
+            Self::DegenerateRadius => "the arc radius is zero",
+            Self::StartPointOffCircle => "the arc start is off the circle",
+            Self::EndPointOffCircle => "the arc end is off the circle",
+            Self::PredicateUnresolved => "an arc construction predicate is unresolved",
+        })
+    }
+}
+
+impl std::error::Error for CircularArcError {}
+
 impl CircularArc {
     /// Require a certified positive radius. Identical cardinal directions describe a full turn.
     pub fn cardinal(

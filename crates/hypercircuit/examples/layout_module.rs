@@ -7,9 +7,8 @@ use hypercircuit::{
     CircuitInstanceId, CircuitLibrary, CircuitPort, ComponentId, DeviceModel, DeviceModelId,
     DeviceModelKind, LandPattern, LandPatternId, LayoutAssembly, LayoutModule, LayoutModuleId,
     LayoutModuleInstance, LayoutTransform, Net, NetId, PcbDesignRules, PcbLayout, PcbPlacement,
-    PcbRoute, PcbRouteSegment, PcbStackup, PortDirection, PortId, Real, RouteId, StackupLayer,
-    StackupLayerKind, SubcircuitInstance, SubcircuitInstanceId, SubcircuitPortBinding,
-    TransientPolicy,
+    PcbRoute, PcbRouteSegment, PcbStackup, PortDirection, PortId, Real, RouteId,
+    SubcircuitInstance, SubcircuitInstanceId, SubcircuitPortBinding, TransientPolicy,
 };
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
@@ -20,7 +19,7 @@ fn point(x: i64, y: i64) -> Point2 {
 }
 
 /// Bind both child ports to the same root net and compose one reflected
-/// copy. Check the transformed origins and route directions. The footprints
+/// copy. Check origins, route directions and the two copper faces. The footprints
 /// are empty placeholders for identity and transform checks only.
 fn main() -> Result<(), Box<dyn Error>> {
     let signal = NetId::new("SIGNAL")?;
@@ -126,14 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .expect("integer polygon coordinates are strictly orderable"),
             cutouts: Vec::new(),
         },
-        stackup: PcbStackup {
-            layers: vec![StackupLayer {
-                name: "F.Cu".into(),
-                kind: StackupLayerKind::Conductor(TraceLayer(0)),
-                thickness: Real::one(),
-                material: Some("copper".into()),
-            }],
-        },
+        stackup: PcbStackup::two_layer(Real::one(), Real::from(5), Some("copper".into()), None),
         land_patterns: Vec::new(),
         placements: Vec::new(),
         placement_constraints: Vec::new(),
@@ -195,6 +187,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert_eq!(placed.side, side);
         let route = &report.layout.routes[i];
         assert_eq!(route.net, root_signal);
+        assert_eq!(
+            route.layer,
+            match side {
+                BoardSide::Front => TraceLayer(0),
+                BoardSide::Back => TraceLayer(1),
+            }
+        );
         assert_eq!(route.segments.len(), 1);
         assert_eq!(route.segments[0].start(), &start);
         assert_eq!(route.segments[0].end(), &end);

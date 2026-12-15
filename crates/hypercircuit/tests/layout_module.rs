@@ -553,3 +553,314 @@ fn escaped_module_path_binds_the_original_instance() {
             .starts_with("sensor%2F%252F/")
     );
 }
+
+/// Use the fixture's front conductor plus the supplied board order.
+/// The local span 0..=1 reaches the first two layers in the ordinary case.
+fn multilayer(indices: &[u16]) -> LayoutAssembly {
+    let mut design = assembly();
+    let layers = &mut design.board.stackup.layers;
+    for &id in indices {
+        layers.push(StackupLayer {
+            name: format!("copper-{id}"),
+            kind: StackupLayerKind::Conductor(TraceLayer(id)),
+            thickness: Real::one(),
+            material: None,
+        });
+    }
+    let m = &mut design.modules[0];
+    let mask = ViaMaskIntent {
+        front: hypercircuit::ViaMaskDisposition::Open {
+            margin: Real::one(),
+        },
+        back: hypercircuit::ViaMaskDisposition::Tented,
+    };
+    m.vias[0].end_layer = TraceLayer(1);
+    m.vias[0].mask = mask.clone();
+    m.rules.via_styles[0].mask = mask.clone();
+    m.rules.via_styles[0]
+        .allowed_spans
+        .push(hypercircuit::ViaStyleSpan {
+            start_layer: TraceLayer(0),
+            end_layer: TraceLayer(1),
+        });
+    m.zones[0].stitching = Some(hypercircuit::CopperZoneStitchingPolicy {
+        pitch: Real::from(2),
+        edge_clearance: Real::zero(),
+        start_layer: TraceLayer(0),
+        end_layer: TraceLayer(1),
+        land_diameter: Real::one(),
+        drill_diameter: (Real::one() / Real::from(2)).unwrap(),
+        mask,
+        maximum_vias: 4,
+        maximum_candidates: None,
+    });
+    m.keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(0), TraceLayer(1)]);
+    design
+}
+
+/// In a four-conductor stack a rear module must put its local front
+/// copper on layer 3 and its blind via on 2..=3, with the mask reversed.
+#[test]
+fn reflected_copper_and_policies_follow_the_mounted_face() {
+    let design = multilayer(&[1, 2, 3]);
+    let report = design.compose(&hierarchy()).unwrap();
+    let layout = &report.layout;
+    for (index, outer, start, end) in [
+        (0, TraceLayer(3), TraceLayer(2), TraceLayer(3)),
+        (1, TraceLayer(0), TraceLayer(0), TraceLayer(1)),
+    ] {
+        assert_eq!(layout.routes[index].layer, outer);
+        assert_eq!(layout.zones[index].layer, outer);
+        let via = &layout.vias[index];
+        let grid = layout.zones[index].stitching.as_ref().unwrap();
+        let style = &layout.rules.via_styles[index];
+        let span = &style.allowed_spans[0];
+        let mut mask = design.modules[0].vias[0].mask.clone();
+        if index == 0 {
+            std::mem::swap(&mut mask.front, &mut mask.back);
+        }
+        for (first, last, actual) in [
+            (via.start_layer, via.end_layer, &via.mask),
+            (grid.start_layer, grid.end_layer, &grid.mask),
+            (span.start_layer, span.end_layer, &style.mask),
+        ] {
+            assert_eq!((first, last), (start, end));
+            assert_eq!(actual, &mask);
+        }
+        assert_eq!(
+            layout.rules.route_constraint_regions[index].allowed_layers,
+            [outer]
+        );
+        assert_eq!(layout.rules.escape_policies[index].allowed_layers, [outer]);
+        let other = if index == 0 { start } else { end };
+        assert_eq!(
+            layout.keepouts[index].scope,
+            KeepoutScope::Copper(vec![outer, other])
+        );
+        let copper = layout.routes[index]
+            .to_hyperpath(hyperpath::NetId(1))
+            .unwrap();
+        assert_eq!(copper.traces()[0].layer(), outer);
+    }
+}
+
+/// Reflection on [0, 1, 7] sends the two lands to 7 and 1.
+/// An ordinary inclusive span cannot preserve this selection.
+#[test]
+fn disconnected_reflected_via_span_cannot_be_published() {
+    let design = multilayer(&[1, 7]);
+    assert_eq!(
+        design.compose(&hierarchy()).unwrap_err(),
+        LayoutCompositionError::DisconnectedLayerSpan {
+            module: design.modules[0].id.clone(),
+            start: TraceLayer(0),
+            end: TraceLayer(1)
+        }
+    );
+}
+
+/// Hatch axes rotate with their polygon. Mirroring local X reverses
+/// the stripe angle before adding the parent rotation.
+#[test]
+fn hatched_zone_retains_the_transformed_stripe_direction() {
+    let mut design = assembly();
+    design.modules[0].zones[0].fill = hypercircuit::CopperZoneFill::Hatched {
+        line_width: Real::one(),
+        gap: Real::one(),
+        angle_degrees: Real::from(20),
+    };
+    for instance in &mut design.instances {
+        instance.transform.rotation_degrees = Real::from(90);
+    }
+    let report = design.compose(&hierarchy()).unwrap();
+    for (zone, expected) in report.layout.zones.iter().zip([70, 110]) {
+        let hypercircuit::CopperZoneFill::Hatched { angle_degrees, .. } = &zone.fill else {
+            panic!("missing hatch")
+        };
+        assert_eq!(*angle_degrees, Real::from(expected));
+    }
+}
+
+/// An arbitrary-only selection excludes all four named axes. A 30°
+/// rotation changes which axes are excluded, so retaining it is wrong.
+#[test]
+fn arbitrary_direction_is_a_complement_not_a_wildcard() {
+    let mut design = assembly();
+    let m = &mut design.modules[0];
+    m.routes.clear();
+    m.rules.length_tuning_patterns.clear();
+    m.rules.escape_policies.clear();
+    m.rules.route_constraint_regions[0].allowed_directions = vec![RouteDirection::Arbitrary];
+    design.instances[0].transform.rotation_degrees = Real::from(30);
+    assert!(
+        matches!(design.compose(&hierarchy()),Err(LayoutCompositionError::RoutingConstraintTransform(key)) if key=="sensor-a/local-channel")
+    );
+}
+
+/// Share the undecidable trigonometric identity used by other circuit predicates.
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Refusal to order the rotated line endpoints retains the route and segment.
+/// Removing the route exposes the independent direction predicate and its receipt.
+#[test]
+fn transform_failures_keep_the_original_decision_and_allow_retry() {
+    use hyperlimit::{PredicateOutcome, PredicatePolicy, classify_real_sign};
+    let mut design = assembly();
+    let angle = symbolic::symbolic_zero();
+    design.instances[0].transform.rotation_degrees = angle.clone();
+    let error = design.compose(&hierarchy()).unwrap_err();
+    assert_eq!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<hyperpath::LinePathSegmentError>(),
+        Some(&hyperpath::LinePathSegmentError::PredicateUnresolved)
+    );
+    assert_eq!(
+        error,
+        LayoutCompositionError::LineTransform {
+            route: RouteId::new("sensor-a/local-route").unwrap(),
+            segment: 0,
+            source: hyperpath::LinePathSegmentError::PredicateUnresolved
+        }
+    );
+    design.modules[0].routes.clear();
+    design.modules[0].rules.length_tuning_patterns.clear();
+    let PredicateOutcome::Unknown { needed, stage } =
+        classify_real_sign(&angle.to_radians().sin(), PredicatePolicy::STRICT)
+    else {
+        panic!("expected an undecided sine")
+    };
+    assert_eq!(
+        design.compose(&hierarchy()).unwrap_err(),
+        LayoutCompositionError::UndecidedDirection {
+            constraint: "sensor-a/local-channel".into(),
+            needed,
+            stage
+        }
+    );
+    design.instances[0].transform.rotation_degrees = Real::from(45);
+    let report = design.compose(&hierarchy()).unwrap();
+    assert_eq!(
+        report.layout.rules.route_constraint_regions[0].allowed_directions,
+        [
+            RouteDirection::Horizontal,
+            RouteDirection::DiagonalRising,
+            RouteDirection::Arbitrary
+        ]
+    );
+    assert_eq!(
+        report.layout.rules.escape_policies[0].allowed_directions,
+        [
+            RouteDirection::Vertical,
+            RouteDirection::DiagonalRising,
+            RouteDirection::Arbitrary
+        ]
+    );
+}
+
+/// A qualified full turn may require a terminal incidence decision.
+/// Strict reconstruction must preserve the underlying refusal.
+#[test]
+fn transformed_arc_cannot_promote_qualified_endpoint_evidence() {
+    let zero = (Real::pi() * Real::e()).ln().unwrap()
+        - (Real::pi().ln().unwrap() + Real::e().ln().unwrap());
+    let arc = ExplicitCircularArc::new(
+        point(0, 0),
+        Real::from(5),
+        point(3, 4),
+        Point2::new(Real::from(3) + zero, Real::from(4)),
+        ArcDirection::Cw,
+        hyperlimit::PredicatePolicy::APPROXIMATE_512,
+    )
+    .unwrap();
+    assert!(!arc.facts().has_certified_endpoints());
+    let mut design = assembly();
+    design.modules[0].routes[0].segments = vec![PcbRouteSegment::CircularArc(arc)];
+    let error = design.compose(&hierarchy()).unwrap_err();
+    assert_eq!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<hyperpath::CircularArcError>(),
+        Some(&hyperpath::CircularArcError::PredicateUnresolved)
+    );
+    assert_eq!(
+        error,
+        LayoutCompositionError::ArcTransform {
+            route: RouteId::new("sensor-a/local-route").unwrap(),
+            segment: 0,
+            source: hyperpath::CircularArcError::PredicateUnresolved
+        }
+    );
+}
+
+/// A complete set of directions stays complete at every angle.
+/// A sparse mid-stack conductor remains fixed under reflection.
+#[test]
+fn unrestricted_directions_and_sparse_layers_are_preserved() {
+    use RouteDirection::*;
+    let mut design = multilayer(&[1, 7]);
+    let m = &mut design.modules[0];
+    m.vias.clear();
+    m.rules.via_styles[0].allowed_spans.clear();
+    m.zones[0].stitching = None;
+    m.rules.length_tuning_patterns.clear();
+    m.routes.clear();
+    let all = vec![
+        Horizontal,
+        Vertical,
+        DiagonalRising,
+        DiagonalFalling,
+        Arbitrary,
+    ];
+    m.rules.route_constraint_regions[0].allowed_directions = all.clone();
+    m.rules.escape_policies[0].allowed_directions = all.clone();
+    design.instances[0].transform.rotation_degrees = Real::from(30);
+    let flat = design.compose(&hierarchy()).unwrap().layout;
+    assert_eq!(
+        flat.rules.route_constraint_regions[0].allowed_directions,
+        all
+    );
+    assert_eq!(flat.rules.escape_policies[0].allowed_directions, all);
+    assert_eq!(flat.zones[0].layer, TraceLayer(7));
+    assert_eq!(
+        flat.keepouts[0].scope,
+        KeepoutScope::Copper(vec![TraceLayer(7), TraceLayer(1)])
+    );
+    design.modules[0].keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(4)]);
+    assert_eq!(
+        design.compose(&hierarchy()).unwrap_err(),
+        LayoutCompositionError::UnknownModuleLayer {
+            module: design.modules[0].id.clone(),
+            layer: TraceLayer(4)
+        }
+    );
+}
+
+/// A reflected interval can have different extreme IDs from its mapped
+/// endpoints. Check all lands and reimport the original local intent.
+#[cfg(feature = "interchange")]
+#[test]
+fn replay_permuted_stack_reflects_interior_lands() {
+    let mut design = multilayer(&[1, 2, 4, 3, 5]);
+    let m = &mut design.modules[0];
+    m.vias[0].end_layer = TraceLayer(2);
+    m.rules.via_styles[0].allowed_spans[0].end_layer = TraceLayer(2);
+    m.zones[0].stitching.as_mut().unwrap().end_layer = TraceLayer(2);
+    let decoded: LayoutAssembly =
+        serde_json::from_str(&serde_json::to_string(&design).unwrap()).unwrap();
+    let report = decoded.compose(&hierarchy()).unwrap();
+    let via = &report.layout.vias[0];
+    assert_eq!(
+        (via.start_layer, via.end_layer),
+        (TraceLayer(3), TraceLayer(5))
+    );
+    let doc = hypercircuit::SemanticDocument::new(report.circuit, None)
+        .unwrap()
+        .with_pcb(report.layout)
+        .unwrap();
+    assert_eq!(
+        hypercircuit::SemanticDocument::from_json(&doc.to_json_pretty().unwrap()).unwrap(),
+        doc
+    );
+}

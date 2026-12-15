@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit module mounting (15 December 2026)
+
+Use opposite stack positions for reflected layers and classify the
+rotation of an unoriented axis once per direction set. Store one rear
+layer map per composition that needs it. Checking a reflected via
+span visits each land because the physical stack can permute its IDs.
+
+Two fresh processes per build gave these counts on a one-conductor
+module with a placement group, line, arc, cubic and local rules.
+Each case repeats composition, compares the whole result to a warm-up
+and lowers each route through Hyperpath. The counts include assertions
+and reallocations. Both builds use the same Hyperpath dependency with
+the new error formatting.
+
+| Occurrences | `797e0918e` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| One front | 1,104 / 127,852 | 1,078 / 126,556 |
+| One rear | 1,109 / 128,324 | 1,085 / 127,100 |
+| Rear and front | 1,682 / 184,771 | 1,632 / 182,251 |
+| One rear at 90 degrees | 2,656 / 196,284 | 2,469 / 187,900 |
+
+On x86_64 Linux the layout-only development rlib moved from 92,063,826
+to 92,058,710 bytes, summed object text from 10,895,434 to 10,936,819
+and linked probe text from 8,157,723 to 8,205,075. See the
+[audit](rustdoc-audit.md) for the independent multilayer regression
+cases and predicate counts. Measure deep-stack cost, peak storage
+and shipped images separately before drawing broader conclusions.
+
 ### Hypercircuit LCEDA mapping 6 (15 December 2026)
 
 Retain exact unit conversion and single decimal rounding through JSON

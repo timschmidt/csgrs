@@ -33,9 +33,12 @@ def check(inventory, root):
     if "layout" in modules:
         files.update(str(source.with_name(name)) for name in (
             "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
-            "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs",
+            "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs", "layout_module.rs",
         ))
         required.update({
+            "ComposedLayoutModule", "LayoutAssembly", "LayoutCompositionError",
+            "LayoutCompositionReport", "LayoutModule", "LayoutModuleInstance",
+            "LayoutModuleValidationIssue", "LayoutTransform", "PlacementGroup",
             "PcbStackup", "LandPatternPad", "RoutingProblemReport", "RoutingAdapterError",
             "NegotiatedRouteReport", "PhaseTuningIssue", "TscircuitRoutingError", "PcbSvgReport",
             "KiCadImportError", "KiCadImportOmission", "KiCadImportOptions",

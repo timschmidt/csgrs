@@ -181,15 +181,27 @@ impl PcbStackup {
     /// skipping all nonconductors. A lone or middle conductor maps to itself.
     /// Return `None` for an absent ID. Layout validation rejects duplicate IDs.
     pub(crate) fn placed_layer(&self, layer: TraceLayer, side: BoardSide) -> Option<TraceLayer> {
-        let conductors = self.layers.iter().filter_map(|entry| match entry.kind {
+        match side {
+            BoardSide::Front => self.conductor_ids().find(|&id| id == layer),
+            BoardSide::Back => self
+                .reflected_layers()
+                .find_map(|(local, board)| (local == layer).then_some(board)),
+        }
+    }
+
+    /// Enumerate conductors in physical stack order, skipping dielectric,
+    /// mask and custom layers regardless of their names or thicknesses.
+    fn conductor_ids(&self) -> impl DoubleEndedIterator<Item = TraceLayer> + '_ {
+        self.layers.iter().filter_map(|entry| match entry.kind {
             StackupLayerKind::Conductor(id) => Some(id),
             _ => None,
-        });
-        let position = conductors.clone().position(|id| id == layer)?;
-        match side {
-            BoardSide::Front => Some(layer),
-            BoardSide::Back => conductors.rev().nth(position),
-        }
+        })
+    }
+
+    /// Pair local and rear-mounted conductors by opposite physical positions.
+    /// A layout assembly can index the same permutation once for all modules.
+    pub(crate) fn reflected_layers(&self) -> impl Iterator<Item = (TraceLayer, TraceLayer)> + '_ {
+        self.conductor_ids().zip(self.conductor_ids().rev())
     }
 
     /// Creates a one-copper-layer stackup for simple prototypes.

@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit layout module mounting (2026-12-15)
+
+Recompose boards from the circuit library and `LayoutAssembly` before
+routing, design-rule checks or fabrication. The wire format is unchanged.
+Older flat boards cannot show which layer selections came from a module.
+
+For a rear-mounted module, author copper layers in the local front frame.
+Remove any manual layer swaps made to compensate for earlier composition.
+The parent stack pairs the first conductor with the last, skipping all
+nonconductors. The same permutation now applies to routes, zones, copper
+keepouts, direction and escape rules, vias, via styles and stitching spans.
+Front and rear mask treatments exchange places. Keep pad layers local to
+the footprint. Their final mounted face already accounts for reflection.
+Group placement acts only on the listed components.
+
+Check nonconsecutive and permuted layer IDs. An authored span must still
+cover consecutive indices. If its reflected lands cannot form one
+inclusive span, `LayoutCompositionError::DisconnectedLayerSpan` stops
+composition. Remap conductor IDs consistently or redesign the span.
+`UnknownModuleLayer` identifies an absent rear mapping.
+
+Hatch axes now follow the module turn and reflection. Regenerate fills
+and stitching from the transformed policies. `RouteDirection::Arbitrary`
+selects directions outside the four axis and diagonal families. Rotating
+only that selection by 30 degrees would change the excluded directions.
+Use a representable orientation or revise the rule explicitly. A complete
+direction set remains unrestricted at any angle.
+
+Handle `UndecidedDirection` separately from `RoutingConstraintTransform`.
+The former includes the requested refinement and stage. Match
+`LineTransform` and `ArcTransform` for the path-qualified route, segment
+index and original Hyperpath error. `RouteTransform` remains available
+for older diagnostics.
+
 ## Hypercircuit LCEDA mapping 6 and legacy review entries (2026-12-15)
 
 Regenerate LCEDA review archives from the native design. After exact unit

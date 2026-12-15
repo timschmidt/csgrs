@@ -41281,6 +41281,101 @@ Verified 56 files (348,074 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `5c717c7920d429e370b99d8e75a6efb559fcd25c7812171eefcc5d296d21513f`.
 
+## Hypercircuit reusable PCB module mounting (2026-12-15)
+
+Read `crates/hypercircuit/src/layout_module.rs`,
+`crates/hypercircuit/tests/layout_module.rs` and
+`crates/hypercircuit/examples/layout_module.rs` in full. Traced the
+circuit scope maps and recursive project transforms in
+`crates/hypercircuit/src/hierarchy.rs` and `crates/hypercircuit/src/project.rs`.
+Checked conductor order, mask and span semantics, directions and validation
+in `crates/hypercircuit/src/layout.rs`, the signed angle rule in
+`crates/hypercircuit/src/coordinates.rs` and the consumers of hatch and
+stitching policies. Rechecked the segment constructors in
+`crates/hyperpath/src/segment.rs` and `crates/hyperpath/src/arc.rs`,
+including the arc error type and approximate incidence fixture. This
+entry adds whole-file credit only for the module, its test and example.
+
+### Reproduction and contract
+
+For P6, P19, P30 and P35–P37, assembly owns the mapping of validated
+module-local placement and copper intent into one ordinary flat board.
+The root stack defines physical conductor order. A footprint keeps its
+local geometry and its final placement carries the mounted face. Other
+module copper must move to the corresponding board layers directly.
+Only representable, strictly reconstructed route geometry can be published.
+
+At `797e0918e` the three layout-only tests passed. Four new cases
+failed. A rear route remained on conductor 0 instead of 3, a blind via
+was accepted even though its reflected lands were 1 and 7, the hatch
+angle stayed at 20 degrees instead of 70 and the complement of four
+named directions was retained under a 30 degree turn. A symbolic zero
+angle also returned the same direction error as an unsupported turn.
+A line reconstruction refusal identified only its route.
+
+The stack now supplies one shared pairing for footprints and modules.
+Composition indexes the rear permutation on first use. Map routes, zones,
+keepout selections, via styles, escape and direction policies through
+the same permutation. Exchange surface mask treatments, including those
+on generated-via policies. Check all lands in each reflected span.
+Injectivity and equal interval cardinality establish contiguity even
+when the physical and numeric orders differ. Rotate hatch axes and
+reapply stitching and thermal policies in the board frame. The original
+assembly remains necessary for local constraint replay.
+
+Classify a direction set using the linear rotation only. Its axes are
+unoriented modulo 180 degrees. A proper nonempty selection of the five
+direction families requires a multiple of 45 degrees. The full
+set is invariant. Keep the precise refusal stage and requested refinement.
+Retain the original line or arc cause and segment index through
+`LayoutCompositionError`. Check the per-occurrence solve in release
+builds too. A flat structural check leaves physical clearance, board
+containment, stitching completion and manufacturing readiness to their
+respective consumers. See `docs/MIGRATIONS.md`.
+
+### Validation and costs
+
+Focused tests passed with layout (222) and all features (386), including
+10 and 12 module tests respectively. Counts overlap. Checked mirrored
+and unmirrored siblings, asymmetric masks, sparse and permuted stacks,
+Hyperpath lowering, exact refusal and retry, a qualified full turn,
+native assembly replay and flat semantic replay. The two-layer example
+checked the mounted copper alongside placement and direction.
+Hyperpath passed 22 default explicit circular arc cases and 10 all-feature
+explicit arc arrangement and cell cases. Targeted Clippy, private Rustdoc with warnings denied,
+Hypercircuit doctests, workspace formatting, scope, field, evidence
+archive and repository budget checks passed.
+
+Both private inventories show prose for 140/140 layout module items,
+615/615 layout items, eight test declarations and three example items.
+Checked all expanded tests, the trait method and 14 generated identity
+methods. `scripts/test-hypercircuit-rustdoc.py` now requires the module
+and its nine re-exports. Five independent missing-doc controls failed
+as expected. The all-feature library inventory counts 9,628/10,328
+authored items with prose. The remaining 700 are in authoring, KiCad
+schematic, schematic, materialization and fabrication. Both Hyperpath
+private inventories passed their library check with 193/193 arc items.
+The initial combined dependency build used Hyperpath defaults. Checked
+Hyperpath’s own complete features directly as well. Cargo replaced
+the HTML during JSON generation. Saved the JSON separately, regenerated
+HTML and passed the paired check.
+
+The four one-conductor probes produced identical native document bytes
+between revisions and decoded to their respective inputs. All-feature
+dispatch counts for a front placement, rear placement, both together
+and a 90 degree rear placement changed from 1,642 / 1,696 / 3,192 / 1,818
+to 1,442 / 1,488 / 2,784 / 1,602. The new direction decision avoids
+reconstructing translated displacement vectors for each selection.
+See `docs/research/feature-tradeoffs.md` for the allocation and development
+size measurements. These fixtures do not measure elapsed performance
+or large stacks. The independent release HyperDRC timing failure remains
+open. Full CI and remote push were outside this batch.
+
+Verified 40 files (208,192 bytes) on local evidence branch
+`rustdoc-modules-20261215` at `61bfb84a26fe44661d6b182e32547a526eef156f`.
+The digest in `docs/evidence-archive.tsv` is
+`d0dd28ed027022afffe7322c7f610df6ed1bcef6fef3dbac54c8e23d664c4573`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

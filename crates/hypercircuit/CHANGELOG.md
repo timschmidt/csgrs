@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Recompose rear-mounted layout modules to carry local copper, masks and
+  rules onto the correct physical layers. Check hatch orientation and
+  handle the new span, direction and route construction errors in the
+  [migration notes](../../docs/MIGRATIONS.md).
 - LCEDA mapping 6 rounds once to decimal and preserves distinct editor
   identifiers. Legacy csgrs reports require explicit review entries for
   every captured claim. See the [migration notes](../../docs/MIGRATIONS.md)
