@@ -41984,6 +41984,50 @@ Verified 26 files (63,682 bytes) on local evidence branch
 The record digest is
 `c0c8a83e86b7b0d7199d446319623d6bc3e001adcd798f87d710b376401fc490`.
 
+## HyperDRC archive workspace ownership (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/package_archive.rs` through its tests,
+including extension dispatch, ZIP path normalization, TAR member
+selection, extraction ownership and layer discovery. At `fa49cc0c5`
+an empty request created a directory. After a valid ZIP and a malformed
+TAR the extraction returned an error with the first package still on
+disk. The former existence check and recursive directory creation also
+allowed simultaneous callers to claim the same workspace.
+
+For P6 and P35–P37, skip allocation on an empty request and create the
+private directory exclusively before writing members. Register the owner
+before any subsequent fallible steps. The same best-effort drop applies
+to partial and successful batches. Retain the original 1,001 candidate
+names and retry only collisions. On Unix request owner-only access.
+The four new tests cover empty requests, partial failure and retry,
+overlapping owners and an occupied dangling symlink.
+
+Repeated the converter-only CLI interruption fixture from the preceding
+entry. All four signals now leave zero archive workspaces. The CLI also
+left none after a failed batch followed by a successful retry with ZIP,
+TAR, TGZ and TAR.GZ inputs. Three Linux runs of 16 simultaneous extractions
+verified distinct roots, retained bytes and complete removal. These
+results cover normal return and converter interruption without archives.
+An immediate exit during actual extraction or while holding extracted
+inputs still bypasses destructors. Removal errors cannot be reported
+by drop. Duplicate or skipped members, source-path lifetime in reports
+and aggregate extraction limits require further review.
+
+Passed 52 selected library tests, two README tests, three doctests,
+CLI help, the basic example, all-target Clippy and public and private
+library documentation with warnings denied, plus workspace formatting.
+The archive module had 19/19 and 22/22 documented non-derived entries
+in library and unit builds. Checked seven expanded tests, three rendered
+passages and six deleted-comment controls per build. Including hidden
+items the library has prose on 2,417/4,186 non-derived entries. These
+counts do not establish crate-wide semantic coverage. The session waiver
+applies to full workflow checks for both HyperDRC entries.
+
+Verified 19 files (39,963 bytes) on local evidence branch
+`rustdoc-workspace-20261215` at `a06c2e0590cd0e3d3e0ab0c8c480ea08646bc3f5`.
+The record digest is
+`88a10faf5786bc4eb82aefa21011bfdefd7f0c76f8ae5e612a623c35bdb3b19e`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41997,8 +42041,9 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Complete the hidden HyperDRC application and CLI reviews. Follow
-the library inventory in the converter record and check ownership of
-partially extracted archives. Review pre-existing files in converted
+the library inventory in the archive workspace record. Review duplicate
+and skipped archive members, extraction limits, abrupt exit with archive
+inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit
