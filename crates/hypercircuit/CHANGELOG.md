@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Board validation now checks pad and drill dimensions, conductor
+  references and copper keepouts. Handle new pad and builder errors
+  and check name collisions before adding inline parts. See the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Handle `DrcReadinessError` from both native readiness methods and
   `ReleaseError::Readiness` during release. Invalid or undecidable
   capability profiles now stop the run before checks begin. See the

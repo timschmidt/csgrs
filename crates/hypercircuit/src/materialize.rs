@@ -1016,6 +1016,11 @@ impl std::error::Error for Pcb3dGltfError {}
 /// Failure while lowering retained PCB intent into geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GeometryMaterializationError {
+    /// Local land or drill geometry could not be admitted.
+    PadGeometry(
+        /// Pattern, pad and original geometry failure.
+        Box<crate::PadGeometryIssue>,
+    ),
     /// Stitching resources were denied before the complete via inventory was available.
     Stitching(
         /// Original grid limit or solver denial.
@@ -1071,6 +1076,7 @@ impl Display for GeometryMaterializationError {
     /// Identify the failing stage and include the retained source diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PadGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidSourceModel => formatter.write_str("circuit or PCB layout is invalid"),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
@@ -1099,9 +1105,10 @@ impl Display for GeometryMaterializationError {
 }
 
 impl std::error::Error for GeometryMaterializationError {
-    /// Expose original stitching, boundary, bounds and modeling failures when retained.
+    /// Expose original pad, stitching, boundary, bounds and modeling failures when retained.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Stitching(error) => Some(error),
             Self::BoardBoundary(source) => Some(source),
             Self::Bounds(source) => Some(source),
@@ -1131,7 +1138,13 @@ impl PcbLayout {
         options: MaterializationOptions,
     ) -> Result<PcbMaterializationReport, GeometryMaterializationError> {
         let decisions = MaterializationDecisions::new(context);
-        if !circuit.validate().is_valid() || !self.validate(circuit).is_valid() {
+        if !circuit.validate().is_valid() {
+            return Err(GeometryMaterializationError::InvalidSourceModel);
+        }
+        if let Some(issue) = self.validate(circuit).issues.into_iter().next() {
+            if let crate::LayoutValidationIssue::PadGeometry(problem) = issue {
+                return Err(GeometryMaterializationError::PadGeometry(problem));
+            }
             return Err(GeometryMaterializationError::InvalidSourceModel);
         }
         if options.circular_segments < 8
@@ -3431,6 +3444,7 @@ fn stroked_polygon_profile(
 }
 
 /// Build centered primitive lands or use authored local polygon vertices.
+/// A zero corner radius yields a rectangle without degenerate arcs.
 /// For an obround, compare spans before selecting the semicircle radius.
 fn pad_profile(
     pad: &LandPatternPad,
@@ -3455,13 +3469,23 @@ fn pad_profile(
             width,
             height,
             corner_radius,
-        } => exact_rounded_rectangle_profile(
-            width,
-            height,
-            corner_radius,
-            pad.id.as_str(),
-            decisions,
-        ),
+        } => match decisions.compare_reals(corner_radius, &Real::zero()) {
+            Some(Ordering::Equal) => center_pad_profile(
+                decisions.rectangle(width.clone(), height.clone())?,
+                width,
+                height,
+                decisions,
+            ),
+            Some(Ordering::Greater) => exact_rounded_rectangle_profile(
+                width,
+                height,
+                corner_radius,
+                pad.id.as_str(),
+                decisions,
+            ),
+            Some(Ordering::Less) => Err(GeometryMaterializationError::InvalidSourceModel),
+            None => Err(GeometryMaterializationError::Arithmetic),
+        },
         PadShape::Obround { width, height } => {
             let (profile_width, profile_height, radius) =
                 match decisions.compare_reals(width, height) {
@@ -4485,6 +4509,37 @@ mod tests {
         let projected = project_cubic_bezier(&curve, 1.0, "finite-overflow-chord")
             .expect("a collinear finite cubic needs no recursive refinement");
         assert_eq!(projected, vec![curve.end().clone()]);
+    }
+
+    /// A square corner is an exact rectangle, including through a second Boolean.
+    #[test]
+    fn zero_radius_land_preserves_rectangle() {
+        let mut pad = rounded_pad("square-corners", 0);
+        pad.shape = PadShape::RoundedRectangle {
+            width: Real::from(6),
+            height: Real::from(12),
+            corner_radius: Real::zero(),
+        };
+        for context in [
+            MaterializationContext::STRICT,
+            MaterializationContext::APPROXIMATE_512,
+        ] {
+            let decisions = MaterializationDecisions::new(&context);
+            let profile =
+                pad_profile(&pad, &MaterializationOptions::default(), &decisions).unwrap();
+            let reference = curve::translated(
+                &curve::rectangle(Real::from(6), Real::from(12)).unwrap(),
+                Real::from(-3),
+                Real::from(-6),
+            )
+            .unwrap();
+            let difference = decisions
+                .exact_curve(|| profile.boolean_region(&reference, hypercurve::BooleanOp::Xor))
+                .unwrap();
+            assert!(difference.is_empty());
+            assert!(!profile.is_empty());
+            assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
+        }
     }
 
     /// Find a circular arc or rational quadratic in the rounded boundary and consume the pad

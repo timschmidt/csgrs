@@ -5,6 +5,45 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit structural pad checks and authoring errors (2026-12-15)
+
+Validate every land pattern against the intended board before release,
+including definitions without placements. Every pad layer, copper graphic
+and explicitly selected keepout layer must name a conductor in the stack.
+Empty copper selections and nonconsecutive conductor IDs remain supported.
+Use front-facing conductor IDs within the pattern even for a rear placement.
+Match `LayoutValidationIssue::UnknownPadLayer`, `UnknownGraphicLayer`
+and `UnknownKeepoutLayer` for missing references. KiCad library import
+expands `*.Cu` using `KiCadPartLibraryImportOptions::copper_layers`.
+For a front-only stack, configure that map with just `F.Cu` before
+importing a wildcard pad. The default map selects both outer layers.
+Check import omissions for any explicitly selected unmapped layers.
+
+Provide positive land dimensions, finished drill diameters and slot widths.
+A polygon needs at least three vertices. Rounded corners must lie between
+zero and half the shorter side inclusive. Zero now materializes as a
+rectangle. Board-independent checks also apply to portable parts.
+Signed mask and paste margins are separate. Admission does not certify
+polygon topology, clearance, annular rings or cutter containment.
+
+Handle `PadGeometry` in `LayoutValidationIssue`, `PlacementResolutionIssue`,
+`RoutingAdapterError`, `GeometryMaterializationError` and, for portable
+parts, `PackageResolutionError`. Inspect `PadGeometryError` for the failed
+dimension, an undecided strict comparison or a solver denial. A qualified
+materialization policy does not relax structural admission. Placement
+search still identifies each affected instance for proved envelope errors.
+The original board report retains the full local diagnostic.
+
+Use a nonblank reusable part name and reserve generated model, symbol
+and footprint keys before adding an inline part. A collision now returns
+`DesignBuildError::DuplicatePartDefinition` before committing changes.
+Match `DesignBuildError::RouteSegment` for unresolved line bounds and
+`DesignBuildError::UndecidedLayout` for undecided placement bounds or
+effective via fit. These retain the path error or layout issue. Authoring
+diagnostics include direct edits across root renames. Recheck any
+design after direct edits, since handles can retain earlier names and
+membership. No schema or wire encoding changed.
+
 ## Native manufacturing profile admission (2026-12-15)
 
 Use `handoff.run_readiness(&policy)?` or

@@ -3391,7 +3391,7 @@ mod tests {
             needed,
             stage,
         };
-        assert_eq!(issues, [refusal.clone()]);
+        assert_eq!(issues.as_slice(), std::slice::from_ref(&refusal));
         let handoff = probe_handoff(&intent);
         assert_eq!(handoff.omissions, [DrcHandoffOmission::TestAccess(refusal)]);
         assert!(handoff.test_access[0].locations.is_empty());

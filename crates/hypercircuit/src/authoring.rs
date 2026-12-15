@@ -36,6 +36,8 @@ use crate::{
 #[cfg(feature = "interchange")]
 use crate::{PackageResolutionError, PortablePartDefinition};
 
+/// Process-local counter for handle ownership. Relaxed increments assign IDs until u64 wraparound.
+/// We never serialize the counter.
 static NEXT_DESIGN_OWNER: AtomicU64 = AtomicU64::new(1);
 
 /// Owned Rust source location captured at an authoring API boundary.
@@ -51,6 +53,7 @@ pub struct SourceLocation {
 }
 
 impl SourceLocation {
+    /// Copy the outer tracked call site into a record independent of compiler lifetimes.
     #[track_caller]
     fn caller() -> Self {
         let location = Location::caller();
@@ -63,6 +66,7 @@ impl SourceLocation {
 }
 
 impl Display for SourceLocation {
+    /// Render the compiler path followed by the one-based line and column.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}:{}:{}", self.file, self.line, self.column)
     }
@@ -73,23 +77,50 @@ impl Display for SourceLocation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthoringTarget {
     /// Whole retained circuit.
-    Circuit(CircuitId),
+    Circuit(
+        /// Logical root name at the time the design was opened or edited.
+        CircuitId,
+    ),
     /// Whole retained PCB.
-    Board(BoardId),
+    Board(
+        /// Board name before any changes made through this access.
+        BoardId,
+    ),
     /// Logical net or rail.
-    Net(NetId),
+    Net(
+        /// Signal or supply name shared by the net and its rail intent.
+        NetId,
+    ),
     /// Ordered logical bus.
-    Bus(BusId),
+    Bus(
+        /// Name identifying this ordered collection of signals.
+        BusId,
+    ),
     /// Named retained bus slice.
-    BusSlice(BusSliceId),
+    BusSlice(
+        /// Selection name, independent of its parent bus.
+        BusSliceId,
+    ),
     /// Circuit boundary port.
-    Port(PortId),
+    Port(
+        /// Boundary terminal name used to look up the exposed net.
+        PortId,
+    ),
     /// Executable or custom device model.
-    DeviceModel(DeviceModelId),
+    DeviceModel(
+        /// Model key used by every instance of this definition.
+        DeviceModelId,
+    ),
     /// Reusable schematic symbol definition.
-    SymbolDefinition(SchematicSymbolDefinitionId),
+    SymbolDefinition(
+        /// Shared drawing key used by all its placed units.
+        SchematicSymbolDefinitionId,
+    ),
     /// Logical component instance.
-    Instance(CircuitInstanceId),
+    Instance(
+        /// Logical reference shared by pin and placement records.
+        CircuitInstanceId,
+    ),
     /// Declared logical pin.
     Pin {
         /// Owning instance.
@@ -105,7 +136,10 @@ pub enum AuthoringTarget {
         pin: PinRef,
     },
     /// Reusable physical land pattern.
-    LandPattern(LandPatternId),
+    LandPattern(
+        /// Pattern key shared by all placements using these lands.
+        LandPatternId,
+    ),
     /// Physical pad within one land pattern.
     Pad {
         /// Owning land pattern.
@@ -114,35 +148,80 @@ pub enum AuthoringTarget {
         pad: PadId,
     },
     /// Physical placement of one logical instance.
-    Placement(CircuitInstanceId),
+    Placement(
+        /// Logical instance whose footprint origin was set.
+        CircuitInstanceId,
+    ),
     /// One retained placement equation or predicate.
-    PlacementConstraint(PlacementConstraintId),
+    PlacementConstraint(
+        /// Rule name reported by the placement solver.
+        PlacementConstraintId,
+    ),
     /// One retained routed-copper centerline.
-    Route(RouteId),
+    Route(
+        /// Path key shared by every segment in this route.
+        RouteId,
+    ),
     /// One retained copper-layer transition.
-    Via(ViaId),
+    Via(
+        /// Transition key spanning the selected conductor layers.
+        ViaId,
+    ),
     /// One retained copper-pour source boundary.
-    Zone(ZoneId),
+    Zone(
+        /// Pour key retained across fill and stitching operations.
+        ZoneId,
+    ),
     /// One retained physical keepout.
-    Keepout(KeepoutId),
+    Keepout(
+        /// Restriction key, independent of its selected layers.
+        KeepoutId,
+    ),
     /// One retained manufacturable via construction.
-    ViaStyle(ViaStyleId),
+    ViaStyle(
+        /// Construction referenced by class rules.
+        ViaStyleId,
+    ),
     /// One retained net-class policy.
-    NetClass(NetClassId),
+    NetClass(
+        /// Rule set used to resolve member net constraints.
+        NetClassId,
+    ),
     /// One retained differential-pair declaration.
-    DifferentialPair(DifferentialPairId),
+    DifferentialPair(
+        /// Coupling shared by the positive and negative nets.
+        DifferentialPairId,
+    ),
     /// One retained bounded route-length tuning request.
-    LengthTuningPattern(LengthTuningPatternId),
+    LengthTuningPattern(
+        /// Request that selects where a net can gain length.
+        LengthTuningPatternId,
+    ),
     /// One retained atomic phase-matching group.
-    PhaseTuningGroup(PhaseTuningGroupId),
+    PhaseTuningGroup(
+        /// Group whose patterns must be realized together.
+        PhaseTuningGroupId,
+    ),
     /// Whole retained schematic review model.
-    Schematic(CircuitId),
+    Schematic(
+        /// Circuit name associated with the drawing when accessed.
+        CircuitId,
+    ),
     /// One placed schematic symbol unit.
-    Symbol(SchematicSymbolId),
+    Symbol(
+        /// Placed unit key, distinct from the shared symbol definition.
+        SchematicSymbolId,
+    ),
     /// One typed schematic wire.
-    Wire(SchematicWireId),
+    Wire(
+        /// Wire key generated while joining visible terminals.
+        SchematicWireId,
+    ),
     /// Time-dependent intent attached to one independent source component.
-    Stimulus(ComponentId),
+    Stimulus(
+        /// Independent source component receiving this waveform.
+        ComponentId,
+    ),
 }
 
 /// Kind of authoring operation that produced or changed retained intent.
@@ -188,6 +267,7 @@ impl DesignSourceMap {
             .collect()
     }
 
+    /// Append one event without coalescing repeated declarations or direct edits.
     fn push(&mut self, target: AuthoringTarget, action: AuthoringAction, source: SourceLocation) {
         self.traces.push(AuthoringTrace {
             target,
@@ -197,15 +277,24 @@ impl DesignSourceMap {
     }
 }
 
-/// Structural issue from either authoritative retained validator.
+/// Structural finding from one of the three retained validators.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesignValidationIssue {
     /// Circuit identity, hierarchy, pin, or connectivity issue.
-    Circuit(CircuitValidationIssue),
+    Circuit(
+        /// Original logical validation finding, including any decision receipt.
+        CircuitValidationIssue,
+    ),
     /// PCB identity, placement, geometry-carrier, or rule issue.
-    Layout(LayoutValidationIssue),
+    Layout(
+        /// Original structural board finding before physical realization.
+        LayoutValidationIssue,
+    ),
     /// Schematic drawing identity or connectivity issue.
-    Schematic(SchematicValidationIssue),
+    Schematic(
+        /// Original drawing or endpoint failure from schematic validation.
+        SchematicValidationIssue,
+    ),
 }
 
 /// Structural validation issue correlated to its Rust authoring call sites.
@@ -221,7 +310,7 @@ pub struct DesignDiagnostic {
 /// Failure while lowering fluent declarations into retained circuit/layout intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesignBuildError {
-    /// A typed identity could not be constructed.
+    /// A typed identity is empty or the reusable library name is blank.
     InvalidIdentifier,
     /// A logical net already exists.
     DuplicateNet(
@@ -270,7 +359,7 @@ pub enum DesignBuildError {
         /// Reference already in use by another component.
         String,
     ),
-    /// A reusable part definition already exists.
+    /// A reusable definition or generated inline part key conflicts with an existing record.
     DuplicatePartDefinition(
         /// Part name whose model, symbol or footprint identity conflicts.
         String,
@@ -303,7 +392,7 @@ pub enum DesignBuildError {
         /// Symbol terminal with no corresponding model pin.
         pin: String,
     },
-    /// A reusable symbol definition repeats one unit number.
+    /// A reusable symbol definition repeats one unit number or uses zero.
     DuplicatePartSymbolUnit {
         /// Reusable part declaring the symbol.
         definition: String,
@@ -395,6 +484,18 @@ pub enum DesignBuildError {
     DuplicateRoute(
         /// Name already assigned to a copper path.
         String,
+    ),
+    /// Hyperpath could not certify a straight segment's coordinate bounds.
+    RouteSegment {
+        /// Route under construction.
+        route: String,
+        /// Original failure before inserting the segment.
+        error: hyperpath::LinePathSegmentError,
+    },
+    /// A rule could not be admitted because its strict comparison stopped.
+    UndecidedLayout(
+        /// Original rule identity, requested proof and decision stage.
+        LayoutValidationIssue,
     ),
     /// A route declaration is structurally invalid.
     InvalidRoute(
@@ -491,7 +592,7 @@ pub enum DesignBuildError {
         /// Group with invalid members, target or constraints.
         String,
     ),
-    /// A typed handle belongs to another design.
+    /// The handle belongs to another design or a referenced definition is no longer retained.
     ForeignHandle,
     /// Existing circuit mutation rejected the request.
     Circuit(
@@ -504,7 +605,7 @@ pub enum DesignBuildError {
         /// Original failure resolving a portable part definition.
         PackageResolutionError,
     ),
-    /// Final retained circuit or layout validation rejected the design.
+    /// Final retained circuit, schematic or layout validation rejected the design.
     InvalidDesign(
         /// Collected validation results for the retained design.
         DesignCheckReport,
@@ -639,6 +740,12 @@ impl Display for DesignBuildError {
                 )
             }
             Self::DuplicateRoute(route) => write!(formatter, "duplicate authored route {route}"),
+            Self::RouteSegment { route, error } => {
+                write!(formatter, "authored route {route} failed ({error})")
+            }
+            Self::UndecidedLayout(issue) => {
+                write!(formatter, "layout comparison unresolved ({issue:?})")
+            }
             Self::InvalidRoute(route) => write!(formatter, "authored route {route} is invalid"),
             Self::DuplicateVia(via) => write!(formatter, "duplicate authored via {via}"),
             Self::InvalidVia(via) => write!(formatter, "authored via {via} is invalid"),
@@ -716,11 +823,12 @@ impl Display for DesignBuildError {
 }
 
 impl std::error::Error for DesignBuildError {
-    /// Expose the original circuit or package error. Other cases carry
+    /// Expose the original path, circuit or package error. Other cases carry
     /// identifiers or the combined validation report directly.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Circuit(error) => Some(error),
+            Self::RouteSegment { error, .. } => Some(error),
             #[cfg(feature = "interchange")]
             Self::Package(error) => Some(error),
             _ => None,
@@ -767,8 +875,11 @@ impl NetHandle {
 /// Typed handle to an ordered bus owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BusHandle {
+    /// Design that issued this handle and its member handles.
     owner: u64,
+    /// Retained bus to resolve again when taking a slice.
     id: BusId,
+    /// Declaration-time ordering returned by `Self::members` after direct edits.
     nets: Vec<NetId>,
 }
 
@@ -778,7 +889,7 @@ impl BusHandle {
         &self.id
     }
 
-    /// Returns typed handles for members in authored bus order.
+    /// Return the original member handles in authored order, even after direct bus edits.
     pub fn members(&self) -> Vec<NetHandle> {
         self.nets
             .iter()
@@ -794,8 +905,11 @@ impl BusHandle {
 /// Typed handle to a named retained subset of a bus.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BusSliceHandle {
+    /// Design identity copied into every exposed member handle.
     owner: u64,
+    /// Local name of the retained range selection.
     id: BusSliceId,
+    /// Snapshot after applying the requested slice order to the live bus.
     nets: Vec<NetId>,
 }
 
@@ -805,7 +919,7 @@ impl BusSliceHandle {
         &self.id
     }
 
-    /// Returns typed handles in exposed slice order.
+    /// Return the declaration-time selection in exposed order, independent of later bus edits.
     pub fn members(&self) -> Vec<NetHandle> {
         self.nets
             .iter()
@@ -821,8 +935,11 @@ impl BusSliceHandle {
 /// Typed handle to one circuit boundary port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PortHandle {
+    /// Design that exported this boundary for hierarchical connections.
     owner: u64,
+    /// Port name within the child circuit.
     id: PortId,
+    /// Exposed net at declaration time. Direct edits do not update this snapshot.
     net: NetId,
 }
 
@@ -832,7 +949,7 @@ impl PortHandle {
         &self.id
     }
 
-    /// Returns the typed net exposed by the port.
+    /// Return the original net handle without resolving subsequent port edits.
     pub fn net(&self) -> NetHandle {
         NetHandle {
             owner: self.owner,
@@ -840,6 +957,7 @@ impl PortHandle {
         }
     }
 
+    /// Identify the child design when validating a project connection.
     pub(crate) fn owner(&self) -> u64 {
         self.owner
     }
@@ -848,7 +966,9 @@ impl PortHandle {
 /// Typed handle to one routed-copper object owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Centerline selected by a tuning request.
     id: RouteId,
 }
 
@@ -867,7 +987,9 @@ impl RouteHandle {
 /// Typed handle to one via owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ViaHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Interlayer transition addressed by a source trace.
     id: ViaId,
 }
 
@@ -886,7 +1008,9 @@ impl ViaHandle {
 /// Typed handle to one copper zone owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ZoneHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Source pour retained independently of the materialized fill.
     id: ZoneId,
 }
 
@@ -905,7 +1029,9 @@ impl ZoneHandle {
 /// Typed handle to one physical keepout owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeepoutHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Restriction addressed by scope and boundary diagnostics.
     id: KeepoutId,
 }
 
@@ -924,7 +1050,9 @@ impl KeepoutHandle {
 /// Typed handle to one placement constraint owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlacementConstraintHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Equation or predicate identified in placement reports.
     id: PlacementConstraintId,
 }
 
@@ -943,7 +1071,9 @@ impl PlacementConstraintHandle {
 /// Typed handle to one named via construction owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ViaStyleHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Named via construction resolved for a net class.
     id: ViaStyleId,
 }
 
@@ -962,7 +1092,9 @@ impl ViaStyleHandle {
 /// Typed handle to one named net-class policy owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetClassHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Class that can supply inherited routing constraints.
     id: NetClassId,
 }
 
@@ -981,7 +1113,9 @@ impl NetClassHandle {
 /// Typed handle to one differential-pair declaration owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DifferentialPairHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Coupling that a tuning group can require.
     id: DifferentialPairId,
 }
 
@@ -1000,7 +1134,9 @@ impl DifferentialPairHandle {
 /// Typed handle to one bounded route-length tuning request owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LengthTuningPatternHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Bounded tuning request referenced by phase groups.
     id: LengthTuningPatternId,
 }
 
@@ -1019,7 +1155,9 @@ impl LengthTuningPatternHandle {
 /// Typed handle to one atomic phase-tuning group owned by a [`Design`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhaseTuningGroupHandle {
+    /// Issuer used by `Self::belongs_to` even if the retained record is removed.
     owner: u64,
+    /// Atomic tuning request associated with the final skew check.
     id: PhaseTuningGroupId,
 }
 
@@ -1096,10 +1234,15 @@ impl InstanceHandle {
 /// Fluent logical pin declaration with optional physical-pad mappings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PartPin {
+    /// Local name checked for emptiness and uniqueness when lowering the part.
     name: String,
+    /// Electrical behavior used by rule checks independently of net membership.
     kind: PinElectricalKind,
+    /// Allow this terminal to remain unbound and absent from a symbol.
     optional: bool,
+    /// Explicit land names in declaration order. An empty list allows a same-name match.
     pads: Vec<String>,
+    /// Call site used for the pin trace when lowering an inline part.
     source: SourceLocation,
 }
 
@@ -1175,14 +1318,20 @@ pub fn pin(name: impl Into<String>) -> PartPin {
 /// Embedded footprint geometry used by a fluent [`Part`] declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Footprint {
+    /// Lands in footprint-local coordinates before placement and reflection.
     pads: Vec<LandPatternPad>,
+    /// Artwork retained separately from the electrically mapped pads.
     graphics: Vec<LandPatternGraphic>,
+    /// Optional physical envelope used for review and assembly.
     body: Option<LandPatternBody>,
+    /// External geometry references passed to the model resolver.
     models: Vec<crate::Pcb3dModelReference>,
+    /// Origin used for the pattern and all of its pad declarations.
     source: SourceLocation,
 }
 
 impl Default for Footprint {
+    /// Create an empty pattern with no lands, artwork, envelope or external geometry.
     #[track_caller]
     fn default() -> Self {
         Self::new()
@@ -1228,8 +1377,8 @@ impl Footprint {
 
     /// Creates a horizontal two-pad surface-mount footprint.
     ///
-    /// `offset` is the absolute X distance from the footprint origin to each
-    /// pad center, avoiding a hidden finite/rounding policy.
+    /// The centers lie at `-offset` and `offset` on the local X axis. A negative
+    /// value swaps the sides. Board validation checks both spans and layers.
     #[track_caller]
     pub fn two_pad_smd(
         offset: Real,
@@ -1286,10 +1435,15 @@ impl Footprint {
 /// Fluent routed-copper declaration lowered directly into [`PcbRoute`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
+    /// Proposed path name checked against the board at insertion.
     id: String,
+    /// Conductor supporting all segments in the path.
     layer: TraceLayer,
+    /// Full copper stroke width, checked when the route is submitted.
     width: Real,
+    /// Ordered centerline pieces whose junctions must agree under strict predicates.
     segments: Vec<PcbRouteSegment>,
+    /// Route constructor site used for every retained path diagnostic.
     source: SourceLocation,
 }
 
@@ -1312,11 +1466,16 @@ impl Route {
         self
     }
 
-    /// Appends one exact straight centerline segment.
+    /// Append a straight segment after strict endpoint ordering. Preserve
+    /// the Hyperpath error when a coordinate bound cannot be certified.
     pub fn line(self, start: Point2, end: Point2) -> Result<Self, DesignBuildError> {
-        let route = self.id.clone();
-        let segment = LinePathSegment::new(start, end, crate::PREDICATE_POLICY)
-            .map_err(|_| DesignBuildError::InvalidRoute(route))?;
+        let segment =
+            LinePathSegment::new(start, end, crate::PREDICATE_POLICY).map_err(|error| {
+                DesignBuildError::RouteSegment {
+                    route: self.id.clone(),
+                    error,
+                }
+            })?;
         Ok(self.segment(segment))
     }
 
@@ -1334,14 +1493,23 @@ impl Route {
 /// Fluent via declaration lowered directly into [`PcbVia`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Via {
+    /// Transition name checked before inserting any copper.
     id: String,
+    /// First conductor in the inclusive land span.
     start_layer: TraceLayer,
+    /// Last conductor in the inclusive land span.
     end_layer: TraceLayer,
+    /// Board position shared by the lands and bore.
     center: Point2,
+    /// Full diameter of the circular copper lands.
     land_diameter: Real,
+    /// Finished bore diameter checked against the land.
     drill_diameter: Real,
+    /// Hole-wall intent, initially plated.
     plating: Plating,
+    /// Surface opening choices before process rules are applied.
     mask: ViaMaskIntent,
+    /// Site where the transition geometry was declared.
     source: SourceLocation,
 }
 
@@ -1385,15 +1553,25 @@ impl Via {
 /// Fluent copper-pour declaration lowered directly into [`CopperZone`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
+    /// Pour name checked for uniqueness on the board.
     id: String,
+    /// Conductor on which fill will be generated.
     layer: TraceLayer,
+    /// Board-space vertices in traversal order with implicit closure.
     boundary: Vec<Point2>,
+    /// Requested separation from foreign-net copper, initially zero.
     clearance: Real,
+    /// Solid or hatched source intent before clipping.
     fill: CopperZoneFill,
+    /// How the fill should meet pads and vias on the same net.
     connection: CopperZoneConnection,
+    /// Treatment of disconnected material, initially retaining every island.
     islands: CopperZoneIslandPolicy,
+    /// Optional grid and work limits for generated interlayer connections.
     stitching: Option<CopperZoneStitchingPolicy>,
+    /// Higher values claim overlapping material first.
     priority: i32,
+    /// Constructor site recorded if the zone is admitted.
     source: SourceLocation,
 }
 
@@ -1455,9 +1633,13 @@ impl Zone {
 /// Fluent physical keepout declaration lowered directly into [`PcbKeepout`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keepout {
+    /// Local key for the retained exclusion.
     id: String,
+    /// Board vertices in boundary order with implicit closure.
     boundary: Vec<Point2>,
+    /// Features affected by this restriction. An empty copper selection excludes nothing.
     scope: KeepoutScope,
+    /// Source of the restriction before structural validation.
     source: SourceLocation,
 }
 
@@ -1474,46 +1656,79 @@ impl Keepout {
     }
 }
 
+/// Placement requirements holding design-scoped handles until `Design::constrain` validates and
+/// lowers them.
 #[derive(Clone, Debug, PartialEq)]
 enum PlacementRuleKind {
+    /// Drive one origin directly in board coordinates.
     Fixed {
+        /// Placed component receiving the equation.
         instance: InstanceHandle,
+        /// Required board position of its origin.
         position: Point2,
     },
+    /// Drive one origin from another placed component.
     Relative {
+        /// Component whose position is determined.
         instance: InstanceHandle,
+        /// Reference component supplying the base position.
         anchor: InstanceHandle,
+        /// Vector added to the reference origin in board coordinates.
         offset: Point2,
     },
+    /// Require equal horizontal coordinates.
     AlignX {
+        /// At least two placed origins whose X coordinates must match.
         instances: Vec<InstanceHandle>,
     },
+    /// Require equal vertical coordinates.
     AlignY {
+        /// At least two placed origins whose Y coordinates must match.
         instances: Vec<InstanceHandle>,
     },
+    /// Constrain the origin to a closed axis-aligned box.
     Within {
+        /// Placed component whose origin must lie inside the box.
         instance: InstanceHandle,
+        /// Inclusive lower coordinate bounds.
         min: Point2,
+        /// Inclusive upper bounds checked against the lower bounds.
         max: Point2,
     },
+    /// Limit separation between the centroids of two logical pins' physical mappings.
     PinWithinDistance {
+        /// First logical terminal with mapped lands.
         subject: PinHandle,
+        /// Second terminal used as the distance reference.
         anchor: PinHandle,
+        /// Strictly positive upper bound on Euclidean separation.
         maximum: Real,
     },
+    /// Limit distance between individually selected pad centers.
     PadWithinDistance {
+        /// Placed component supplying the first footprint.
         subject_instance: InstanceHandle,
+        /// Local land name resolved within the first footprint.
         subject_pad: String,
+        /// Placed component supplying the reference footprint.
         anchor_instance: InstanceHandle,
+        /// Local land name resolved within the reference footprint.
         anchor_pad: String,
+        /// Strictly positive maximum distance between centers.
         maximum: Real,
     },
+    /// Restrict the orientation of one placed component.
     AllowedRotations {
+        /// Placement whose angle is constrained.
         instance: InstanceHandle,
+        /// Nonempty list of exact candidate angles in degrees.
         rotations_degrees: Vec<Real>,
     },
+    /// Restrict the mounting face of one component.
     AllowedSides {
+        /// Placement whose mounting face is constrained.
         instance: InstanceHandle,
+        /// Nonempty selection of admissible board faces.
         sides: Vec<BoardSide>,
     },
 }
@@ -1521,8 +1736,11 @@ enum PlacementRuleKind {
 /// Fluent typed placement equation or predicate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementRule {
+    /// Key used to report competing or unsatisfied placement rules.
     id: String,
+    /// Unresolved handles and geometric parameters checked before insertion.
     kind: PlacementRuleKind,
+    /// Rule constructor site associated with the retained constraint.
     source: SourceLocation,
 }
 
@@ -1688,12 +1906,19 @@ impl PlacementRule {
 /// Fluent named via construction selected by net classes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViaStyleRule {
+    /// Construction name used by class references.
     id: String,
+    /// Full diameter of each copper land.
     land_diameter: Real,
+    /// Finished hole diameter for this construction.
     drill_diameter: Real,
+    /// Wall treatment shared by all uses of this style.
     plating: Plating,
+    /// Surface openings retained with the via construction.
     mask: ViaMaskIntent,
+    /// Permitted inclusive conductor intervals. Empty permits any valid span.
     allowed_spans: Vec<ViaStyleSpan>,
+    /// Declaration site for the named construction.
     source: SourceLocation,
 }
 
@@ -1737,20 +1962,35 @@ impl ViaStyleRule {
 /// Fluent typed net-class declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetClassRule {
+    /// Proposed class name within the board rules.
     id: String,
+    /// Earlier class supplying unset dimensions and inherited requirements.
     parent: Option<NetClassHandle>,
+    /// Direct members checked for ownership and conflicting class assignments.
     nets: Vec<NetHandle>,
+    /// Lower trace width bound for members.
     min_trace_width: Option<Real>,
+    /// Requested routing width before applying the minimum.
     preferred_trace_width: Option<Real>,
+    /// Required separation from foreign copper.
     min_clearance: Option<Real>,
+    /// Fallback land diameter when no named style takes precedence.
     preferred_via_land_diameter: Option<Real>,
+    /// Fallback finished hole size paired with the land diameter.
     preferred_via_drill_diameter: Option<Real>,
+    /// Construction overriding direct via dimensions after inheritance.
     preferred_via_style: Option<ViaStyleHandle>,
+    /// Upper bound on routed length per member.
     max_length: Option<Real>,
+    /// Maximum permitted interlayer transitions per member.
     max_via_count: Option<usize>,
+    /// Requested characteristic impedance in ohms.
     target_impedance_ohms: Option<Real>,
+    /// Allowed absolute deviation from the impedance target in ohms.
     impedance_tolerance_ohms: Option<Real>,
+    /// Request reference-plane verification, including through inheritance.
     requires_reference_plane: bool,
+    /// Class declaration site for routing policy diagnostics.
     source: SourceLocation,
 }
 
@@ -1846,14 +2086,23 @@ impl NetClassRule {
 /// Fluent typed complementary-net routing declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DifferentialPairRule {
+    /// Pair key available to subsequent phase constraints.
     id: String,
+    /// Signal assigned to the positive leg.
     positive: NetHandle,
+    /// Distinct signal assigned to the complementary leg.
     negative: NetHandle,
+    /// Target edge-to-edge separation along paired runs.
     spacing: Real,
+    /// Optional absolute length imbalance limit.
     max_skew: Option<Real>,
+    /// Target impedance for the pair in ohms.
     target_impedance_ohms: Option<Real>,
+    /// Absolute tolerance in ohms for differential impedance.
     impedance_tolerance_ohms: Option<Real>,
+    /// Reduced terminal geometry and maximum transition length.
     neckdown: Option<crate::DifferentialPairNeckdown>,
+    /// Site where both nets were coupled.
     source: SourceLocation,
 }
 
@@ -1911,16 +2160,27 @@ impl DifferentialPairRule {
 /// Fluent bounded serpentine request for one typed routed net.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LengthTuningRule {
+    /// Pattern key later referenced by an atomic phase group.
     id: String,
+    /// Net whose total centerline length is targeted.
     net: NetHandle,
+    /// Restrict insertion to one route or allow selection by capacity.
     route: Option<RouteHandle>,
+    /// Board-space polygon intended to contain all new tuning segments.
     region: Vec<Point2>,
+    /// Desired total length across the selected net's routes.
     target_length: Real,
+    /// Permitted absolute deviation, zero by default.
     tolerance: Real,
+    /// Perpendicular excursion of each serpentine cycle.
     amplitude: Real,
+    /// Forward run before each excursion.
     pitch: Real,
+    /// Hard cycle count bound for generated geometry.
     maximum_cycles: usize,
+    /// Directed side of the source span, initially left.
     side: LengthTuningSide,
+    /// Site declaring the tuning request.
     source: SourceLocation,
 }
 
@@ -1973,11 +2233,17 @@ impl LengthTuningRule {
 /// Fluent atomic phase/length-matching declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhaseTuningGroupRule {
+    /// Name shared by all results of this atomic adjustment.
     id: String,
+    /// Ordered requests to apply together or reject together.
     patterns: Vec<LengthTuningPatternHandle>,
+    /// Optional coupling whose two signals must be covered.
     differential_pair: Option<DifferentialPairHandle>,
+    /// Maximum final difference between member centerline lengths.
     maximum_skew: Real,
+    /// Required gap to foreign retained copper and keepouts.
     minimum_clearance: Real,
+    /// Location of the group declaration before any realization.
     source: SourceLocation,
 }
 
@@ -2020,9 +2286,13 @@ impl PhaseTuningGroupRule {
 /// One logical pin's placement on a fluent schematic symbol.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SymbolPin {
+    /// Logical terminal name checked against the part definition.
     name: String,
+    /// Connection point in symbol-local coordinates.
     position: SchematicPoint,
+    /// Drawing edge used for pin presentation.
     side: SchematicPinSide,
+    /// Additional pin trace for inline symbols. Reusable units use the definition site.
     source: SourceLocation,
 }
 
@@ -2042,11 +2312,17 @@ impl SymbolPin {
 /// Single-unit schematic drawing attached to one fluent [`Part`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Symbol {
+    /// Drawing position of the symbol origin.
     position: SchematicPoint,
+    /// Clockwise rotation in the schematic frame.
     quarter_turns: i8,
+    /// Full horizontal extent of the generated rectangular body.
     body_width: Real,
+    /// Full vertical extent of the generated rectangular body.
     body_height: Real,
+    /// Local terminals checked for duplicates and required pin coverage.
     pins: Vec<SymbolPin>,
+    /// Call site for the inline symbol placement.
     source: SourceLocation,
 }
 
@@ -2078,8 +2354,8 @@ impl Symbol {
 
     /// Creates the conventional horizontal drawing for a two-terminal part.
     ///
-    /// `pin_offset` is the absolute X distance from the symbol center to each
-    /// connection point.
+    /// Place pin 1 at `-pin_offset` and pin 2 at `pin_offset` on the local X axis.
+    /// The supplied sign is retained even when this reverses their positions.
     #[track_caller]
     pub fn two_pin_horizontal(
         position: SchematicPoint,
@@ -2106,10 +2382,15 @@ impl Symbol {
 /// Coordinates are symbol-local; placement belongs to [`SymbolUnitPlacement`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartSymbolUnit {
+    /// Nonzero number unique within the shared definition.
     unit: u16,
+    /// Horizontal extent used to center optional body artwork.
     body_width: Real,
+    /// Vertical extent used to center optional body artwork.
     body_height: Real,
+    /// Unit-local terminal positions. Required pins must appear across the set of units.
     pins: Vec<SymbolPin>,
+    /// Ordered drawing primitives retained when the unit is placed.
     graphics: Vec<SchematicGraphic>,
 }
 
@@ -2160,15 +2441,25 @@ impl PartSymbolUnit {
 /// instance value, net binding, or placement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartDefinition {
+    /// Library name used to derive model, symbol and footprint keys.
     id: String,
+    /// Default drawing name and initial custom model description.
     description: String,
+    /// External part reference copied into each new instance.
     part: Option<String>,
+    /// Shared behavior used to interpret terminals and parameters.
     model_kind: DeviceModelKind,
+    /// Shared logical interface in model order.
     pins: Vec<PartPin>,
+    /// Exact values attached to the model independently of instance values.
     model_parameters: Vec<CircuitParameter>,
+    /// Optional drawing name overriding the description.
     symbol_name: Option<String>,
+    /// Numbered drawings sharing this model. Empty omits the symbol definition.
     symbol_units: Vec<PartSymbolUnit>,
+    /// Optional shared geometry whose instances require a board placement.
     footprint: Option<Footprint>,
+    /// Common site for the retained model and symbol definition.
     source: SourceLocation,
 }
 
@@ -2252,12 +2543,19 @@ impl PartDefinition {
 /// Typed design-scoped handle to a lowered reusable part definition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PartDefinitionHandle {
+    /// Issuer checked before instance construction and package export.
     owner: u64,
+    /// Definition name used when exporting a portable part.
     id: String,
+    /// Retained model key looked up again before instantiation.
     model: DeviceModelId,
+    /// Drawing definition required to place numbered units.
     symbol: Option<SchematicSymbolDefinitionId>,
+    /// Shared footprint referenced by each physical placement.
     land_pattern: Option<LandPatternId>,
+    /// Validated external reference copied into each instance.
     part: Option<PartRef>,
+    /// Pin snapshot used for instance handles and declaration traces.
     pins: BTreeSet<PinRef>,
 }
 
@@ -2286,9 +2584,13 @@ impl PartDefinitionHandle {
 /// Placement of one reusable schematic symbol unit for a part instance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SymbolUnitPlacement {
+    /// Definition-local number checked against the shared symbol.
     unit: u16,
+    /// Drawing coordinate of this unit's origin.
     position: SchematicPoint,
+    /// Clockwise orientation of this placement in quarter turns.
     quarter_turns: i8,
+    /// Placement call site used to attribute symbol diagnostics.
     source: SourceLocation,
 }
 
@@ -2314,13 +2616,21 @@ impl SymbolUnitPlacement {
 /// Instance-specific values and placements for a reusable [`PartDefinition`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartInstance {
+    /// Identity shared by the logical instance and its component.
     reference: String,
+    /// Exact instance values with names, units and authoring provenance.
     parameters: Vec<CircuitParameter>,
+    /// Last waveform requested for an independent current or voltage source.
     waveform: Option<SourceWaveform>,
+    /// Site of the last waveform assignment, if any.
     waveform_source: Option<SourceLocation>,
+    /// Explicit unit placements checked for membership and repeated unit numbers.
     symbols: Vec<SymbolUnitPlacement>,
+    /// Optional board position, exact rotation in degrees and mounting face.
     placement: Option<(Point2, Real, BoardSide)>,
+    /// Origin of the logical instance declaration.
     source: SourceLocation,
+    /// Most recent call that selected the board placement.
     placement_source: Option<SourceLocation>,
 }
 
@@ -2390,18 +2700,31 @@ impl PartInstance {
 /// Fluent one-instance declaration lowered atomically by [`Design::add`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
+    /// Identity shared by the logical instance and its component.
     reference: String,
+    /// Initial custom model description retained for inspection.
     description: String,
+    /// External part name checked before insertion.
     part: Option<String>,
+    /// Device behavior used for simulation and stimulus compatibility.
     model_kind: DeviceModelKind,
+    /// Local interface lowered into the generated device model.
     pins: Vec<PartPin>,
+    /// Exact instance values with names, units and authoring provenance.
     parameters: Vec<CircuitParameter>,
+    /// Last waveform requested for an independent current or voltage source.
     waveform: Option<SourceWaveform>,
+    /// Site of the last waveform assignment, if any.
     waveform_source: Option<SourceLocation>,
+    /// Single drawing lowered into a rectangular body and placed unit.
     symbol: Option<Symbol>,
+    /// Local land pattern paired with a required board placement.
     footprint: Option<Footprint>,
+    /// Optional board position, exact rotation in degrees and mounting face.
     placement: Option<(Point2, Real, BoardSide)>,
+    /// Origin of the logical instance declaration.
     source: SourceLocation,
+    /// Most recent call that selected the board placement.
     placement_source: Option<SourceLocation>,
 }
 
@@ -2656,15 +2979,18 @@ pub struct DesignCheckReport {
 }
 
 impl DesignCheckReport {
-    /// Returns true only when both retained containers are structurally valid.
+    /// Require successful circuit, schematic and layout validation together.
     pub fn is_valid(&self) -> bool {
         self.circuit.is_valid() && self.schematic.is_valid() && self.layout.is_valid()
     }
 }
 
-/// Checked retained output consumed by simulation, routing, DRC, and export.
+/// Circuit, schematic and layout that passed structural checks when `Design::finish` ran.
+/// Revalidate after editing the public fields. Placement satisfaction, clearance and
+/// manufacturing readiness require their respective checks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedDesign {
+    /// Issuer of the typed handles retained by this project's connections.
     owner: u64,
     /// Authoritative logical connectivity and simulation intent.
     pub circuit: Circuit,
@@ -2677,11 +3003,12 @@ pub struct CheckedDesign {
 }
 
 impl CheckedDesign {
+    /// Match a project connection to its parent design or the chosen child.
     pub(crate) fn owner(&self) -> u64 {
         self.owner
     }
 
-    /// Splits the checked output into its authoritative retained containers.
+    /// Return all three retained containers, dropping authoring locations and handle ownership.
     pub fn into_parts(self) -> (Circuit, SchematicLayout, PcbLayout) {
         (self.circuit, self.schematic, self.layout)
     }
@@ -2839,7 +3166,9 @@ impl Design {
         Ok(handle)
     }
 
-    /// Declares a power/reference/bias rail with exact voltage and current intent.
+    /// Declare a non-ground net with exact voltage and current intent. Use
+    /// `Self::ground` for the reference net. A ground classification here
+    /// conflicts with the non-ground net during circuit validation.
     #[track_caller]
     pub fn rail(
         &mut self,
@@ -2858,6 +3187,8 @@ impl Design {
         Ok(handle)
     }
 
+    /// Check the proposed name and uniqueness before recording either a net or its declaration
+    /// trace.
     fn add_net(
         &mut self,
         name: String,
@@ -2935,7 +3266,8 @@ impl Design {
         })
     }
 
-    /// Declares a named slice of a typed bus.
+    /// Resolve the current bus by its local handle, then capture the selected
+    /// members. Reject empty, overflowing and out-of-range selections.
     #[track_caller]
     pub fn bus_slice(
         &mut self,
@@ -3048,6 +3380,7 @@ impl Design {
 
     /// Atomically lowers one reusable part library definition.
     ///
+    /// Require a nonblank library name so the definition can be exported.
     /// Device, symbol, and land-pattern records are inserted exactly once and
     /// addressed by the returned design-scoped handle.
     #[track_caller]
@@ -3067,6 +3400,9 @@ impl Design {
             footprint,
             source,
         } = definition;
+        if id.trim().is_empty() {
+            return Err(DesignBuildError::InvalidIdentifier);
+        }
         let model_id = DeviceModelId::new(format!("{id}.model"))
             .map_err(|_| DesignBuildError::InvalidIdentifier)?;
         let symbol_id = SchematicSymbolDefinitionId::new(format!("{id}.symbol"))
@@ -3594,7 +3930,9 @@ impl Design {
         })
     }
 
-    /// Atomically lowers one fluent part into model, instance, footprint, and placement records.
+    /// Insert the inline part and its generated definitions atomically. Reject
+    /// conflicting model, symbol and footprint keys before publishing traces.
+    /// Check pad dimensions and board membership with `Self::check` or `Self::finish`.
     #[track_caller]
     pub fn add(&mut self, part: Part) -> Result<InstanceHandle, DesignBuildError> {
         let add_source = SourceLocation::caller();
@@ -3613,6 +3951,14 @@ impl Design {
         }
         let model_id = DeviceModelId::new(format!("{}.model", instance_id.as_str()))
             .map_err(|_| DesignBuildError::InvalidIdentifier)?;
+        if self
+            .circuit
+            .device_models
+            .iter()
+            .any(|model| model.id == model_id)
+        {
+            return Err(DesignBuildError::DuplicatePartDefinition(part.reference));
+        }
         let component = ComponentId::new(instance_id.as_str())
             .map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if part.waveform.is_some()
@@ -3684,6 +4030,15 @@ impl Design {
                 let definition_id =
                     SchematicSymbolDefinitionId::new(format!("{}:symbol", model_id.as_str()))
                         .map_err(|_| DesignBuildError::InvalidIdentifier)?;
+                if self
+                    .schematic
+                    .symbol_definitions
+                    .iter()
+                    .any(|s| s.id == definition_id)
+                    || self.schematic.symbols.iter().any(|s| s.id == symbol_id)
+                {
+                    return Err(DesignBuildError::DuplicatePartDefinition(part.reference));
+                }
                 let mut symbol_pins = BTreeSet::new();
                 let mut placements = Vec::new();
                 for declared in symbol.pins {
@@ -3771,6 +4126,14 @@ impl Design {
             (Some(footprint), Some((position, rotation_degrees, side))) => {
                 let pattern_id = LandPatternId::new(format!("{}.footprint", instance_id.as_str()))
                     .map_err(|_| DesignBuildError::InvalidIdentifier)?;
+                if self
+                    .layout
+                    .land_patterns
+                    .iter()
+                    .any(|pattern| pattern.id == pattern_id)
+                {
+                    return Err(DesignBuildError::DuplicatePartDefinition(part.reference));
+                }
                 let footprint_source = footprint.source.clone();
                 let mut pad_ids = BTreeSet::new();
                 for pad in &footprint.pads {
@@ -3947,7 +4310,9 @@ impl Design {
         })
     }
 
-    /// Declares one named typed-net routing and verification policy.
+    /// Declare a routing policy after checking ownership and inherited rules.
+    /// An unresolved via fit returns `DesignBuildError::UndecidedLayout`
+    /// without inserting the class or a declaration trace.
     #[track_caller]
     pub fn net_class(&mut self, class: NetClassRule) -> Result<NetClassHandle, DesignBuildError> {
         let id = NetClassId::new(class.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
@@ -4016,13 +4381,20 @@ impl Design {
         let mut probe = self.empty_layout_probe();
         probe.rules = self.layout.rules.clone();
         probe.rules.net_classes.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        if let Some(issue) = report.issues.iter().find(|issue| {
+            matches!(issue,
+                LayoutValidationIssue::UndecidedViaDimensions { class, .. } if class == &id
+            )
+        }) {
+            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+        }
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::DuplicateNetClass(candidate)
                     | LayoutValidationIssue::NetClassInheritanceCycle(candidate)
                     | LayoutValidationIssue::InvalidNetClassConstraint(candidate)
-                    | LayoutValidationIssue::UndecidedViaDimensions { class: candidate, .. }
                     | LayoutValidationIssue::UnknownNetClassParent {
                         class: candidate,
                         ..
@@ -4243,7 +4615,9 @@ impl Design {
         })
     }
 
-    /// Declares one typed placement equation or predicate.
+    /// Check a placement rule before insertion. An unresolved bound or distance
+    /// returns `DesignBuildError::UndecidedLayout`. Structural admission alone
+    /// does not establish that a placement satisfies the rule.
     #[track_caller]
     pub fn constrain(
         &mut self,
@@ -4383,12 +4757,17 @@ impl Design {
         };
         let mut probe = self.layout.clone();
         probe.placement_constraints.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        if let Some(issue) = report.issues.iter().find(|issue| matches!(issue,
+            LayoutValidationIssue::UndecidedPlacementConstraint { constraint, .. } if constraint == &id
+        )) {
+            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+        }
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::DuplicatePlacementConstraint(candidate)
                     | LayoutValidationIssue::InvalidPlacementConstraint(candidate)
-                    | LayoutValidationIssue::UndecidedPlacementConstraint { constraint: candidate, .. }
                     | LayoutValidationIssue::UnknownPlacementConstraintInstance {
                         constraint: candidate,
                         ..
@@ -4594,7 +4973,8 @@ impl Design {
         })
     }
 
-    /// Declares one retained physical-layout keepout.
+    /// Reject duplicate names, fewer than three vertices and missing conductors.
+    /// An empty copper selection restricts nothing. Polygon topology remains unchecked.
     #[track_caller]
     pub fn keepout(&mut self, keepout: Keepout) -> Result<KeepoutHandle, DesignBuildError> {
         let id = KeepoutId::new(keepout.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
@@ -4617,6 +4997,7 @@ impl Design {
             matches!(
                 issue,
                 LayoutValidationIssue::InvalidKeepoutBoundary(_)
+                    | LayoutValidationIssue::UnknownKeepoutLayer { .. }
                     | LayoutValidationIssue::DuplicateKeepout(_)
             )
         }) {
@@ -4634,6 +5015,8 @@ impl Design {
         })
     }
 
+    /// Isolate a candidate on the current outline and stackup, initially without rules or existing
+    /// features.
     fn empty_layout_probe(&self) -> PcbLayout {
         PcbLayout::new(
             self.layout.id.clone(),
@@ -4870,6 +5253,8 @@ impl Design {
         Ok(())
     }
 
+    /// Select the first placed unit exposing this pin. A hidden terminal contributes no wire
+    /// endpoint.
     fn schematic_endpoint_for_pin(
         &self,
         instance: &CircuitInstanceId,
@@ -4891,6 +5276,8 @@ impl Design {
             })
     }
 
+    /// Collect unique target sites in request order, then root edits across renames. Use the root
+    /// declaration when no other site is available.
     fn collect_diagnostic_sources(
         &self,
         targets: impl IntoIterator<Item = AuthoringTarget>,
@@ -4905,10 +5292,16 @@ impl Design {
                 }
             }
         }
-        for trace in self
+        // Direct editing can rename a root after the access was recorded.
+        // Each design owns exactly one root of each of the three kinds.
+        let root = std::mem::discriminant(&fallback);
+        let root_traces = self
             .source_map
-            .traces_for(&fallback)
-            .into_iter()
+            .traces
+            .iter()
+            .filter(|trace| std::mem::discriminant(&trace.target) == root);
+        for trace in root_traces
+            .clone()
             .filter(|trace| trace.action == AuthoringAction::Mutate)
         {
             if seen.insert(trace.source.clone()) {
@@ -4916,7 +5309,7 @@ impl Design {
             }
         }
         if sources.is_empty() {
-            for trace in self.source_map.traces_for(&fallback) {
+            for trace in root_traces {
                 if seen.insert(trace.source.clone()) {
                     sources.push(trace.source.clone());
                 }
@@ -5042,33 +5435,43 @@ impl Design {
         self.collect_diagnostic_sources(targets, AuthoringTarget::Circuit(self.circuit.id.clone()))
     }
 
+    /// Associate board findings with local declarations and referenced objects before adding
+    /// direct board edits.
     fn layout_issue_sources(&self, issue: &LayoutValidationIssue) -> Vec<SourceLocation> {
+        let pad_targets = |land_pattern: &LandPatternId, pad: &PadId| {
+            vec![
+                AuthoringTarget::LandPattern(land_pattern.clone()),
+                AuthoringTarget::Pad {
+                    land_pattern: land_pattern.clone(),
+                    pad: pad.clone(),
+                },
+            ]
+        };
         let targets = match issue {
             LayoutValidationIssue::DuplicateLandPattern(pattern)
             | LayoutValidationIssue::InvalidLandPatternBody(pattern)
             | LayoutValidationIssue::UnknownPlacementLandPattern(pattern) => {
                 vec![AuthoringTarget::LandPattern(pattern.clone())]
             }
-            LayoutValidationIssue::InvalidPcb3dModelReference { land_pattern, .. } => {
+            LayoutValidationIssue::UnknownGraphicLayer { land_pattern, .. }
+            | LayoutValidationIssue::InvalidLandPatternGraphic { land_pattern, .. }
+            | LayoutValidationIssue::DuplicateLandPatternGraphic { land_pattern, .. }
+            | LayoutValidationIssue::InvalidPcb3dModelReference { land_pattern, .. } => {
                 vec![AuthoringTarget::LandPattern(land_pattern.clone())]
             }
-            LayoutValidationIssue::DuplicatePad { land_pattern, pad }
-            | LayoutValidationIssue::UnknownMappedPad { land_pattern, pad } => vec![
-                AuthoringTarget::LandPattern(land_pattern.clone()),
-                AuthoringTarget::Pad {
-                    land_pattern: land_pattern.clone(),
-                    pad: pad.clone(),
-                },
-            ],
-            LayoutValidationIssue::DuplicatePinPadMapping {
+            LayoutValidationIssue::PadGeometry(issue) => {
+                pad_targets(&issue.land_pattern, &issue.pad)
+            }
+            LayoutValidationIssue::UnknownPadLayer {
                 land_pattern, pad, ..
-            } => vec![
-                AuthoringTarget::LandPattern(land_pattern.clone()),
-                AuthoringTarget::Pad {
-                    land_pattern: land_pattern.clone(),
-                    pad: pad.clone(),
-                },
-            ],
+            }
+            | LayoutValidationIssue::DuplicatePad { land_pattern, pad }
+            | LayoutValidationIssue::DuplicatePinPadMapping {
+                land_pattern, pad, ..
+            }
+            | LayoutValidationIssue::UnknownMappedPad { land_pattern, pad } => {
+                pad_targets(land_pattern, pad)
+            }
             LayoutValidationIssue::UnknownPlacedInstance(instance)
             | LayoutValidationIssue::DuplicatePlacement(instance) => vec![
                 AuthoringTarget::Instance(instance.clone()),
@@ -5153,7 +5556,8 @@ impl Design {
             | LayoutValidationIssue::DuplicateZone(zone) => {
                 vec![AuthoringTarget::Zone(zone.clone())]
             }
-            LayoutValidationIssue::InvalidKeepoutBoundary(keepout)
+            LayoutValidationIssue::UnknownKeepoutLayer { keepout, .. }
+            | LayoutValidationIssue::InvalidKeepoutBoundary(keepout)
             | LayoutValidationIssue::DuplicateKeepout(keepout) => {
                 vec![AuthoringTarget::Keepout(keepout.clone())]
             }
@@ -5273,7 +5677,9 @@ impl Design {
         )
     }
 
-    /// Replays authoritative circuit, schematic, and layout structural validation.
+    /// Run structural validators in circuit, schematic and board order and
+    /// correlate each issue to distinct call sites. This does not solve placement
+    /// constraints, construct filled geometry or certify manufacturing readiness.
     pub fn check(&self) -> DesignCheckReport {
         let circuit = self.circuit.validate();
         let schematic = self.schematic.validate(&self.circuit);

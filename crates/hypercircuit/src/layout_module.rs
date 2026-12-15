@@ -496,6 +496,16 @@ impl LayoutAssembly {
                 return Err(LayoutCompositionError::DuplicateModule(module.id.clone()));
             }
             let issues = validate_module(module, &self.board, &definitions);
+            if let [LayoutModuleValidationIssue::InvalidLocalLayout(local)] = issues.as_slice()
+                && let Some(layer) = local
+                    .first()
+                    .and_then(LayoutValidationIssue::unknown_feature_layer)
+            {
+                return Err(LayoutCompositionError::UnknownModuleLayer {
+                    module: module.id.clone(),
+                    layer,
+                });
+            }
             if !issues.is_empty() {
                 return Err(LayoutCompositionError::InvalidModule {
                     module: module.id.clone(),

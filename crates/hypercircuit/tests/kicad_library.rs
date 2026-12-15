@@ -176,38 +176,67 @@ fn native_library_pair_imports_to_one_portable_part_and_checked_design() {
         hypercircuit::Pcb3dModelFormat::WavefrontObj
     );
 
-    let mut design = Design::new(
-        "native-library-consumer",
-        BoardOutline::rectangle(Real::from(10), Real::from(8))
-            .expect("integer rectangle coordinates are strictly orderable"),
-        PcbStackup::single_layer(Real::one(), None),
-    )
-    .unwrap();
-    let ground = design.ground("GND").unwrap();
-    let resistor = design.import_part(&report.part).unwrap();
-    let instance = design
-        .instantiate(
-            &resistor,
-            PartInstance::new("R1")
-                .parameter("resistance", Real::from(1_000), "ohm")
-                .symbol(SymbolUnitPlacement::new(
-                    1,
-                    SchematicPoint::new(Real::from(3), Real::from(3)),
-                ))
-                .at(Point2::new(Real::from(5), Real::from(4))),
+    // The wildcard is expanded at import. The board must provide every selected layer.
+    let mut front_only = options();
+    front_only.copper_layers.remove("B.Cu");
+    let single =
+        KiCadPartLibraryImportReport::from_str(SYMBOL_LIBRARY, "Child", FOOTPRINT, front_only)
+            .unwrap();
+    for (report, two_sided) in [(&report, true), (&single, false)] {
+        let land_pattern = report.part.land_pattern.as_ref().unwrap();
+        assert_eq!(
+            land_pattern.pads[1].copper_layers,
+            if two_sided {
+                vec![TraceLayer(0), TraceLayer(1)]
+            } else {
+                vec![TraceLayer(0)]
+            }
+        );
+        let mut design = Design::new(
+            "native-library-consumer",
+            BoardOutline::rectangle(Real::from(10), Real::from(8))
+                .expect("integer rectangle coordinates are strictly orderable"),
+            PcbStackup::single_layer(Real::one(), None),
         )
         .unwrap();
-    design
-        .connect(
-            &ground,
-            [instance.pin("1").unwrap(), instance.pin("2").unwrap()],
-        )
-        .unwrap();
-    let checked = design.finish().unwrap();
-    assert_eq!(checked.circuit.lower_linear_devices().stamps.len(), 1);
-    assert_eq!(checked.schematic.symbol_definitions.len(), 1);
-    assert_eq!(checked.layout.land_patterns[0].graphics.len(), 2);
-    assert_eq!(checked.layout.land_patterns[0].models.len(), 2);
+        let ground = design.ground("GND").unwrap();
+        let resistor = design.import_part(&report.part).unwrap();
+        let instance = design
+            .instantiate(
+                &resistor,
+                PartInstance::new("R1")
+                    .parameter("resistance", Real::from(1_000), "ohm")
+                    .symbol(SymbolUnitPlacement::new(
+                        1,
+                        SchematicPoint::new(Real::from(3), Real::from(3)),
+                    ))
+                    .at(Point2::new(Real::from(5), Real::from(4))),
+            )
+            .unwrap();
+        design
+            .connect(
+                &ground,
+                [instance.pin("1").unwrap(), instance.pin("2").unwrap()],
+            )
+            .unwrap();
+        if two_sided {
+            assert_eq!(
+                design.check().layout.issues,
+                [hypercircuit::LayoutValidationIssue::UnknownPadLayer {
+                    land_pattern: land_pattern.id.clone(),
+                    pad: land_pattern.pads[1].id.clone(),
+                    layer: TraceLayer(1),
+                }]
+            );
+            design.layout_mut().stackup =
+                PcbStackup::two_layer(Real::one(), Real::one(), None, None);
+        }
+        let checked = design.finish().unwrap();
+        assert_eq!(checked.circuit.lower_linear_devices().stamps.len(), 1);
+        assert_eq!(checked.schematic.symbol_definitions.len(), 1);
+        assert_eq!(checked.layout.land_patterns[0].graphics.len(), 2);
+        assert_eq!(checked.layout.land_patterns[0].models.len(), 2);
+    }
 }
 
 /// When the system libraries exist, validate the pin numbers and pad count of their 0603 resistor.

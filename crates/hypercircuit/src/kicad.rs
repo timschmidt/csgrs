@@ -492,6 +492,13 @@ impl PcbLayout {
             return Err(KiCadExportError::InvalidCircuit(logical.issues));
         }
         let physical = self.validate(circuit);
+        if let Some(layer) = physical
+            .issues
+            .first()
+            .and_then(crate::LayoutValidationIssue::unknown_feature_layer)
+        {
+            return Err(KiCadExportError::UnknownCopperLayer(layer));
+        }
         if !physical.is_valid() {
             return Err(KiCadExportError::InvalidLayout(physical.issues));
         }

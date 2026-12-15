@@ -217,6 +217,11 @@ pub struct RoutingQualityReport {
 /// Structural failure at the circuit/layout/hyperpath boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingAdapterError {
+    /// Local land or drill geometry could not be admitted.
+    PadGeometry(
+        /// Pattern, pad and original geometry failure.
+        Box<crate::PadGeometryIssue>,
+    ),
     /// Stitching resources were denied before the complete via inventory was available.
     Stitching(
         /// Original grid limit or solver denial.
@@ -285,6 +290,7 @@ impl std::fmt::Display for RoutingAdapterError {
     /// Preserve the offending identity or index and delegate stitching errors.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PadGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidCircuit => formatter.write_str("circuit is invalid for routing"),
             Self::InvalidLayout => formatter.write_str("layout is invalid for routing"),
@@ -338,9 +344,10 @@ impl std::fmt::Display for RoutingAdapterError {
 }
 
 impl std::error::Error for RoutingAdapterError {
-    /// Expose the stitching failure that prevented publication.
+    /// Expose the pad or stitching failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::PadGeometry(issue) => Some(issue.as_ref()),
             Self::Stitching(error) => Some(error),
             _ => None,
         }
@@ -363,7 +370,29 @@ impl RoutingProblemReport {
         if !circuit.validate().is_valid() {
             return Err(RoutingAdapterError::InvalidCircuit);
         }
-        if !layout.validate(circuit).is_valid() {
+        let validation = layout.validate(circuit);
+        if !validation.is_valid() {
+            if let Some(crate::LayoutValidationIssue::UnknownPadLayer {
+                land_pattern,
+                pad,
+                layer,
+            }) = validation.issues.first()
+                && let Some(placement) = layout
+                    .placements
+                    .iter()
+                    .find(|p| &p.land_pattern == land_pattern)
+            {
+                return Err(RoutingAdapterError::UnknownPadLayer {
+                    instance: placement.instance.clone(),
+                    pad: pad.clone(),
+                    layer: *layer,
+                });
+            }
+            if let Some(crate::LayoutValidationIssue::PadGeometry(issue)) =
+                validation.issues.into_iter().next()
+            {
+                return Err(RoutingAdapterError::PadGeometry(issue));
+            }
             return Err(RoutingAdapterError::InvalidLayout);
         }
 

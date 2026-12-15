@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit pad admission and source diagnostics (15 December 2026)
+
+Retain board and portable pad checks and the builder diagnostics.
+A two-pad resistor went through authoring, semantic serialization,
+reload and layer aggregation against `bae6f5979`. Both revisions produced
+certified materialization, matching document and source map digests,
+two lands, four process features and complete layer unions. Each build
+used three development processes with one measured warm run per case.
+Allocation requests include reallocations. The counts and requested
+bytes were unchanged.
+
+| Policy | Requests / bytes | Dispatch events before / after | Elapsed ms before / after |
+| --- | ---: | ---: | ---: |
+| STRICT | 4,812 / 643,673 | 13,164 / 13,174 | 13.39–23.51 / 13.24–13.32 |
+| APPROXIMATE_512 | 4,992 / 662,393 | 15,450 / 15,460 | 14.16–24.78 / 14.06–14.17 |
+
+The ten additional events were zero constructions for positive dimension
+checks. The all-feature development rlib grew from 222,044,294 to
+222,279,482 bytes. Summed object text grew from 24,865,972 to
+24,889,712 bytes and linked probe text from 41,354,520 to 41,375,852.
+Concurrent checks increased timing noise. These samples establish no
+speedup and leave release performance, shipped size, peak memory and
+large-board scaling open. Revisit repeated pattern validation at the
+next coordinated release. See the [audit](rustdoc-audit.md) for scope.
+
 ### Native manufacturing profile admission (15 December 2026)
 
 Retain strict validation before native readiness. Previously a release

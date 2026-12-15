@@ -561,19 +561,46 @@ impl PcbLayout {
         };
         let validation = self.validate(circuit);
         if !validation.is_valid() {
-            report
-                .issues
-                .extend(
-                    validation
-                        .into_placement_issues()
-                        .into_iter()
-                        .map(|issue| match issue {
-                            PlacementResolutionIssue::InvalidLayout => {
-                                PlacementSolveIssue::InvalidLayout
+            for issue in validation.into_placement_issues() {
+                match issue {
+                    PlacementResolutionIssue::InvalidLayout => {
+                        report.issues.push(PlacementSolveIssue::InvalidLayout)
+                    }
+                    PlacementResolutionIssue::PadGeometry(problem) => {
+                        // Preserve each affected instance for proved envelope defects.
+                        // Keep unresolved, drill and unplaced failures in their original form.
+                        let before = report.issues.len();
+                        if matches!(
+                            problem.error,
+                            crate::PadGeometryError::NonPositive(
+                                crate::PadDimension::Width
+                                    | crate::PadDimension::Height
+                                    | crate::PadDimension::Diameter
+                            ) | crate::PadGeometryError::CornerRadius
+                                | crate::PadGeometryError::TooFewVertices
+                        ) {
+                            for placement in &self.placements {
+                                if placement.land_pattern == problem.land_pattern {
+                                    report.issues.push(PlacementSolveIssue::InvalidPadEnvelope {
+                                        instance: placement.instance.clone(),
+                                        pad: problem.pad.clone(),
+                                    });
+                                }
                             }
-                            issue => PlacementSolveIssue::ConstraintResolution(issue),
-                        }),
-                );
+                        }
+                        if before == report.issues.len() {
+                            report
+                                .issues
+                                .push(PlacementSolveIssue::ConstraintResolution(
+                                    PlacementResolutionIssue::PadGeometry(problem),
+                                ));
+                        }
+                    }
+                    other => report
+                        .issues
+                        .push(PlacementSolveIssue::ConstraintResolution(other)),
+                }
+            }
             return report;
         }
         match policy.grid_pitch.predicate_sign() {
@@ -649,6 +676,7 @@ impl PcbLayout {
                 matches!(
                     issue,
                     PlacementResolutionIssue::InvalidLayout
+                        | PlacementResolutionIssue::PadGeometry(_)
                         | PlacementResolutionIssue::RelativeCycle(_)
                 )
             })
@@ -1773,27 +1801,16 @@ fn local_envelope(
         .ok_or_else(|| PlacementSolveIssue::MissingEnvelope(instance.clone()))
 }
 
-/// Bound circular pads directly. Rotate polygon vertices or the four corners
-/// of a rectangular enclosure about the pad center. Reject malformed extents,
-/// corner diameters exceeding either side and polygons with fewer than three
-/// points. Ordering failures are separate. Polygon topology needs later checks.
+/// Bound a structurally validated pad. Rotate polygon vertices or the
+/// corners of a rectangular enclosure. Circles need no rotation. Ordering
+/// the transformed extrema may still fail after local dimensions passed.
 fn pad_bounds(
     pad: &crate::LandPatternPad,
     instance: &CircuitInstanceId,
 ) -> Result<Bounds, PlacementSolveIssue> {
-    let invalid = || PlacementSolveIssue::InvalidPadEnvelope {
-        instance: instance.clone(),
-        pad: pad.id.clone(),
-    };
     let undecided = || PlacementSolveIssue::IndeterminateEnvelope(instance.clone());
-    let positive = |value: &Real| match value.predicate_sign() {
-        Some(hyperreal::RealSign::Positive) => Ok(()),
-        Some(_) => Err(invalid()),
-        None => Err(undecided()),
-    };
     let points = match &pad.shape {
         PadShape::Circle { diameter } => {
-            positive(diameter)?;
             let half = (diameter.clone() / Real::from(2)).expect("two is nonzero");
             return Ok(Bounds {
                 min_x: pad.center.x.clone() - half.clone(),
@@ -1805,23 +1822,6 @@ fn pad_bounds(
         PadShape::Rectangle { width, height }
         | PadShape::RoundedRectangle { width, height, .. }
         | PadShape::Obround { width, height } => {
-            positive(width)?;
-            positive(height)?;
-            if let PadShape::RoundedRectangle { corner_radius, .. } = &pad.shape {
-                let diameter = corner_radius + corner_radius;
-                if !crate::layout::orders_hold(
-                    [
-                        (&Real::zero(), corner_radius),
-                        (&diameter, width),
-                        (&diameter, height),
-                    ],
-                    |order| !order.is_gt(),
-                )
-                .map_err(|_| undecided())?
-                {
-                    return Err(invalid());
-                }
-            }
             let half_width = (width.clone() / Real::from(2)).expect("two is nonzero");
             let half_height = (height.clone() / Real::from(2)).expect("two is nonzero");
             vec![
@@ -1831,7 +1831,6 @@ fn pad_bounds(
                 Point2::new(-half_width, half_height),
             ]
         }
-        PadShape::Polygon { vertices } if vertices.len() < 3 => return Err(invalid()),
         PadShape::Polygon { vertices } => vertices.clone(),
     };
     let radians = pad.rotation_degrees.clone().to_radians();

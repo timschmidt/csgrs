@@ -435,7 +435,189 @@ pub struct LandPatternPad {
     pub paste_margin: Option<Real>,
 }
 
+/// Physical quantity checked in the local pad frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PadDimension {
+    /// Diameter of a circular land.
+    Diameter,
+    /// Full extent of the land along local X.
+    Width,
+    /// Full extent of the land along local Y.
+    Height,
+    /// Corner radius bounded by half of each extent.
+    CornerRadius,
+    /// Finished diameter of a round opening.
+    DrillDiameter,
+    /// Diameter of the cutter along a routed slot.
+    SlotWidth,
+}
+
+impl std::fmt::Display for PadDimension {
+    /// Distinguish copper dimensions from the size of an opening.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Diameter => "diameter",
+            Self::Width => "width",
+            Self::Height => "height",
+            Self::CornerRadius => "corner radius",
+            Self::DrillDiameter => "drill diameter",
+            Self::SlotWidth => "slot width",
+        })
+    }
+}
+
+/// First failed condition on a retained pad, independent of any particular stackup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PadGeometryError {
+    /// A land extent or cutter size is zero or negative.
+    NonPositive(
+        /// Dimension whose positive sign was disproved.
+        PadDimension,
+    ),
+    /// A rounded corner is negative or exceeds half of either extent.
+    CornerRadius,
+    /// Fewer than three vertices were supplied for a polygonal land.
+    TooFewVertices,
+    /// The strict policy could not certify a required comparison.
+    Undecided {
+        /// Dimension whose validity is still open.
+        field: PadDimension,
+        /// Refinement or proof requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage reached before the decision stopped.
+        stage: hyperlimit::Escalation,
+    },
+    /// A shared work limit or cancellation stopped the check.
+    WorkDenied(
+        /// First denial in the enclosing solver scope.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
+}
+
+impl std::fmt::Display for PadGeometryError {
+    /// Identify the failed dimension, unresolved predicate or work limit.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NonPositive(field) => write!(f, "pad {field} must be positive"),
+            Self::CornerRadius => {
+                f.write_str("pad radius must lie between zero and half the shorter extent")
+            }
+            Self::TooFewVertices => f.write_str("pad polygon requires at least three vertices"),
+            Self::Undecided {
+                field,
+                needed,
+                stage,
+            } => write!(f, "pad {field} needs {needed:?} at {stage:?}"),
+            Self::WorkDenied(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PadGeometryError {
+    /// Preserve the solver's original receipt on work denial.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Source of a failed geometry check, shared by board consumers even for unplaced patterns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PadGeometryIssue {
+    /// Pattern containing the affected land.
+    pub land_pattern: LandPatternId,
+    /// Local pad to correct or retry.
+    pub pad: PadId,
+    /// Original failure before placement or conversion.
+    pub error: PadGeometryError,
+}
+
+impl std::fmt::Display for PadGeometryIssue {
+    /// Prefix the dimension diagnostic with the local pad and footprint names.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "pattern {} pad {} ({})",
+            self.land_pattern.as_str(),
+            self.pad.as_str(),
+            self.error
+        )
+    }
+}
+
+impl std::error::Error for PadGeometryIssue {
+    /// Keep the original decision or solver diagnostic inspectable.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 impl LandPatternPad {
+    /// Require positive spans and cutter sizes under STRICT. A zero corner
+    /// radius gives square corners. Check polygon arity here, leaving filled
+    /// topology, annular rings and clearance to geometry and process checks.
+    /// Stackup references require a board and are checked by `PcbLayout::validate`.
+    pub(crate) fn validate_geometry(&self) -> Result<(), PadGeometryError> {
+        let check_work = || {
+            hypersolve::work_budget::exhaustion()
+                .map_or(Ok(()), |error| Err(PadGeometryError::WorkDenied(error)))
+        };
+        check_work()?;
+        let decide = |field, result: Result<bool, UndecidedOrder>| {
+            check_work()?;
+            result.map_err(
+                |UndecidedOrder { needed, stage }| PadGeometryError::Undecided {
+                    field,
+                    needed,
+                    stage,
+                },
+            )
+        };
+        // Compare against a shared zero through the same strict order
+        // used for radius bounds. Rational inputs take the borrowed path.
+        let zero = Real::zero();
+        let positive = |field, value: &Real| {
+            if decide(field, required_order(value, &zero).map(Ordering::is_gt))? {
+                Ok(())
+            } else {
+                Err(PadGeometryError::NonPositive(field))
+            }
+        };
+        match &self.shape {
+            PadShape::Circle { diameter } => positive(PadDimension::Diameter, diameter)?,
+            PadShape::Rectangle { width, height }
+            | PadShape::Obround { width, height }
+            | PadShape::RoundedRectangle { width, height, .. } => {
+                positive(PadDimension::Width, width)?;
+                positive(PadDimension::Height, height)?;
+                if let PadShape::RoundedRectangle { corner_radius, .. } = &self.shape {
+                    let twice = corner_radius + corner_radius;
+                    if !decide(
+                        PadDimension::CornerRadius,
+                        orders_hold(
+                            [(&zero, corner_radius), (&twice, width), (&twice, height)],
+                            |order| !order.is_gt(),
+                        ),
+                    )? {
+                        return Err(PadGeometryError::CornerRadius);
+                    }
+                }
+            }
+            PadShape::Polygon { vertices } => {
+                if vertices.len() < 3 {
+                    return Err(PadGeometryError::TooFewVertices);
+                }
+            }
+        }
+        match &self.drill {
+            Some(DrillShape::Round { diameter }) => positive(PadDimension::DrillDiameter, diameter),
+            Some(DrillShape::Slot { width, .. }) => positive(PadDimension::SlotWidth, width),
+            None => Ok(()),
+        }
+    }
+
     /// Check a physical layer filter after placement. An absent filter shows
     /// even pads without copper. Validate every reference, including those
     /// after a match, and return `None` on an unknown conductor.
@@ -759,6 +941,11 @@ pub struct PlacementConstraint {
 pub enum PlacementResolutionIssue {
     /// Source layout failed structural validation.
     InvalidLayout,
+    /// Local land or drill geometry could not be admitted.
+    PadGeometry(
+        /// Pattern, pad and original geometry failure.
+        Box<crate::PadGeometryIssue>,
+    ),
     /// Strict comparison did not determine whether a constraint holds.
     Undecided {
         /// Constraint whose first unresolved comparison remains necessary.
@@ -1787,6 +1974,36 @@ pub enum LayoutValidationIssue {
         /// Local pad named by the offending entry.
         pad: PadId,
     },
+    /// Local land or drill geometry could not be admitted.
+    PadGeometry(
+        /// Pattern, pad and original geometry failure.
+        Box<crate::PadGeometryIssue>,
+    ),
+    /// A pad selects a conductor absent from the physical stack.
+    UnknownPadLayer {
+        /// Pattern containing the layer selection.
+        land_pattern: LandPatternId,
+        /// Local land with the unresolved reference.
+        pad: PadId,
+        /// Original conductor ID before any rear-side reflection.
+        layer: TraceLayer,
+    },
+    /// Footprint artwork targets a conductor absent from the physical stack.
+    UnknownGraphicLayer {
+        /// Pattern containing the artwork.
+        land_pattern: LandPatternId,
+        /// Local artwork key.
+        graphic: LandPatternGraphicId,
+        /// Unresolved front-facing conductor ID.
+        layer: TraceLayer,
+    },
+    /// A copper restriction selects a missing board layer.
+    UnknownKeepoutLayer {
+        /// Restriction with an invalid selection.
+        keepout: KeepoutId,
+        /// Missing conductor ID in board coordinates.
+        layer: TraceLayer,
+    },
     /// Pin map references a pad absent from its land pattern.
     UnknownMappedPad {
         /// Footprint that scopes the local identity.
@@ -2151,8 +2368,21 @@ pub struct LayoutValidationReport {
     pub issues: Vec<LayoutValidationIssue>,
 }
 
+impl LayoutValidationIssue {
+    /// Recover the unresolved source conductor for adapters with an existing
+    /// layer-specific diagnostic. Route and zone errors retain their own paths.
+    pub(crate) fn unknown_feature_layer(&self) -> Option<TraceLayer> {
+        match self {
+            Self::UnknownPadLayer { layer, .. }
+            | Self::UnknownGraphicLayer { layer, .. }
+            | Self::UnknownKeepoutLayer { layer, .. } => Some(*layer),
+            _ => None,
+        }
+    }
+}
+
 impl LayoutValidationReport {
-    /// Keep each placement refusal and collapse unrelated structural
+    /// Keep each placement refusal and pad failure. Collapse unrelated structural
     /// failures to one invalid-layout marker for resolution and search.
     pub(crate) fn into_placement_issues(self) -> Vec<PlacementResolutionIssue> {
         let mut issues = Vec::new();
@@ -2169,6 +2399,8 @@ impl LayoutValidationReport {
                     needed,
                     stage,
                 });
+            } else if let LayoutValidationIssue::PadGeometry(issue) = issue {
+                issues.push(PlacementResolutionIssue::PadGeometry(issue));
             } else if !invalid {
                 invalid = true;
                 issues.push(PlacementResolutionIssue::InvalidLayout);
@@ -2206,9 +2438,10 @@ impl PcbLayout {
     /// Checks include bound pin coverage, route junctions, via spans and
     /// selected rule dimensions. A failed numeric check can mean the strict
     /// policy lacked a proof. Only some issues carry the arithmetic receipt.
-    /// Validate the circuit separately. Pad geometry, pad and keepout layer
-    /// coverage, filled topology, placement satisfaction and physical clearance
-    /// require additional checks before release.
+    /// Every declared pattern must satisfy the pad dimension, polygon arity
+    /// and conductor checks even before placement. Empty copper selections
+    /// remain valid. Validate the circuit, filled topology, placement
+    /// satisfaction and physical clearance separately before release.
     pub fn validate(&self, circuit: &Circuit) -> LayoutValidationReport {
         let mut issues = Vec::new();
         if !self.outline.exterior.is_valid()
@@ -2251,6 +2484,24 @@ impl PcbLayout {
                         pad: pad.id.clone(),
                     });
                 }
+                if let Err(error) = pad.validate_geometry() {
+                    issues.push(LayoutValidationIssue::PadGeometry(Box::new(
+                        PadGeometryIssue {
+                            land_pattern: pattern.id.clone(),
+                            pad: pad.id.clone(),
+                            error,
+                        },
+                    )));
+                }
+                for &layer in &pad.copper_layers {
+                    if !routing_layers.contains(&layer) {
+                        issues.push(LayoutValidationIssue::UnknownPadLayer {
+                            land_pattern: pattern.id.clone(),
+                            pad: pad.id.clone(),
+                            layer,
+                        });
+                    }
+                }
             }
             for mapping in &pattern.pin_map {
                 if !pads.contains(&mapping.pad) {
@@ -2266,6 +2517,15 @@ impl PcbLayout {
                     issues.push(LayoutValidationIssue::DuplicateLandPatternGraphic {
                         land_pattern: pattern.id.clone(),
                         graphic: graphic.id.clone(),
+                    });
+                }
+                if let LayerRole::Copper(layer) = graphic.layer
+                    && !routing_layers.contains(&layer)
+                {
+                    issues.push(LayoutValidationIssue::UnknownGraphicLayer {
+                        land_pattern: pattern.id.clone(),
+                        graphic: graphic.id.clone(),
+                        layer,
                     });
                 }
                 let valid_stroke = graphic
@@ -2636,6 +2896,16 @@ impl PcbLayout {
         for keepout in &self.keepouts {
             if !keepout_ids.insert(keepout.id.clone()) {
                 issues.push(LayoutValidationIssue::DuplicateKeepout(keepout.id.clone()));
+            }
+            if let KeepoutScope::Copper(layers) = &keepout.scope {
+                for &layer in layers {
+                    if !routing_layers.contains(&layer) {
+                        issues.push(LayoutValidationIssue::UnknownKeepoutLayer {
+                            keepout: keepout.id.clone(),
+                            layer,
+                        });
+                    }
+                }
             }
             if keepout.boundary.len() < 3 {
                 issues.push(LayoutValidationIssue::InvalidKeepoutBoundary(

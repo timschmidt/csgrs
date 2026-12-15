@@ -41837,6 +41837,97 @@ Verified 51 files (346,666 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `fca075c2d1744c54c4d6851d37a265490e2a37effce305578fca6b9f1a73d788`.
 
+## Hypercircuit authoring and pad admission (15 December 2026)
+
+Reviewed `crates/hypercircuit/src/authoring.rs` through the final
+builder and diagnostic paths. Traced handle ownership, snapshots after
+direct edits, reusable and inline definitions, generated identifiers,
+pin and bus membership, strict comparisons, candidate validation,
+atomic edits and call-site provenance. Reviewed the changed paths in
+`crates/hypercircuit/src/layout.rs`, `src/package.rs`, `src/placement.rs`,
+`src/routing.rs`, `src/materialize.rs`, `src/layout_module.rs`,
+`src/kicad.rs`, `src/lceda.rs` and the root exports. Rechecked the KiCad
+library test and the affected authoring, layout, placement, interchange
+and LCEDA witnesses. This entry covers P6, P8–P11, P19, P25–P27, P30
+and P35–P37.
+
+At `bae6f5979` the private all-feature inventory reproduced the
+248 missing authoring entries by line and name (441 of 689 documented).
+Ten authoring probes failed, including the initial seven run with layout.
+A separate collision probe accepted an occupied placed-symbol ID.
+A rounded land of radius zero failed with `InvalidPolygon`. Retained
+11 authoring regressions in `crates/hypercircuit/tests/authoring.rs`,
+four in `crates/hypercircuit/tests/layout.rs` and the square-corner
+Boolean in `crates/hypercircuit/src/materialize.rs`.
+
+Reject blank reusable names and colliding generated records before
+publishing state. Preserve mutation sources through root renames and
+the original line, via and placement refusals. The common pad check
+tests positive land and drill dimensions, polygon arity and corner
+radius bounds. Unresolved strict comparisons and denied work remain
+distinct from proved defects. Cancellation permits a later retry.
+Each board checks all selected pad, artwork and keepout conductors,
+including unplaced patterns. Portable parts have no board stack.
+See [migration notes](../MIGRATIONS.md) for public errors and limits.
+Polygon topology, drill containment and physical clearances still need
+separate evidence.
+
+The placement regression caught the loss of affected instance IDs.
+An early sign check raised the mixed-span count from 48 to 80. Strict
+borrowed order restored 48. The LCEDA regression caught a missing
+conductor reduced to a generic design error. A KiCad wildcard selected
+two layers on a one-layer board. The strengthened fixture checks the
+exact missing layer, then all original success assertions with the
+two-layer stack and with front-only import on one layer. Neither
+installed KiCad fixture took its missing-file exit.
+
+| Hypercircuit configuration | Library files | Library items with docs / emitted | Unit build | Root re-exports |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 24 | 3,625 / 3,625 | 3,628 / 3,628 | 314 |
+| Layout | 44 | 7,608 / 7,608 | 7,621 / 7,621 | 588 |
+| Interchange | 52 | 8,942 / 8,942 | 8,960 / 8,960 | 656 |
+| LCEDA | 53 | 9,183 / 9,183 | 9,201 / 9,201 | 669 |
+| All features | 60 | 10,493 / 10,493 | 10,523 / 10,523 | 777 |
+
+The private Rustdoc JSON counts exclude derived trait members.
+Authoring has 689 documented items with layout and 694 with interchange
+or all features. `scripts/test-hypercircuit-rustdoc.py` now checks
+all emitted local source paths alongside explicit module and export
+requirements. Under layout and all features the guard rejected each of
+12 comment deletions, five removed exports, an undocumented helper in
+a new module and a missing source. Checked six rendered passages per
+build. Checked expanded comments for authoring and layout (27 and 57
+tests with layout, 29 and 57 with interchange, 29 and 59 with all
+features), plus nine KiCad library and 18 LCEDA tests with all features.
+These checks leave unexpanded configurations, generated and local items
+absent from the inventories and other targets open.
+
+Focused library and integration runs passed 590 tests with all
+features and 239 with layout. The separate default and interchange
+runs passed 12 and 183. Reruns including the extra collision case
+passed 121 with layout, 148 with interchange and 219 with all features.
+The LCEDA feature run passed 71. Easyduino passed 11 tests
+including the six stored DRC snapshots. These checks materialize
+individual features with zones removed and aggregation disabled.
+The separate full Nano aggregate in the debug build was stopped
+at a five-minute wall limit for this review. Its result remains open.
+No stored snapshots were updated. Both layout and all features passed
+all-target Clippy with warnings denied, private library documentation
+with warnings denied and one doctest each. The fluent example and
+workspace formatting passed. No full workflow run under the session
+waiver.
+
+The two-pad replay retained semantic and source map digests,
+certified policy receipts, exact anchors and horizontal bounds,
+complete process images and allocation counts. The dispatch delta was
+ten extra zero constructions per case. See the
+[tradeoff measurements](feature-tradeoffs.md) for timing and size.
+
+Verified 93 files (341,658 bytes) on local evidence branch
+`rustdoc-authoring-20261215` at `aa1f9fdfafb4fa3aec2dc0a5d73e88c42822c790`.
+The digest in `docs/evidence-archive.tsv` is
+`85007e8be35bd822e419e94db691ad2680876d1c85a78d84b04c32c065463798`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41845,12 +41936,16 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with authoring and the 248 outstanding library gaps.
+Continue Hypercircuit with stale handles after direct edits, including
+removal of a reusable footprint before instantiation, and the distinction
+between an unresolved width and a nonpositive route width. Check model
+and schematic source attribution across direct edits and generated keys.
 Review the hidden HyperDRC app, CLI and process lifecycle modules and
 follow the full library inventory in the capability admission record.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
-Check structural admission of pad geometry and pad and keepout layers.
+Follow pad predicate failures through consumers that retain only a
+generic invalid layout. Check polygon topology and drill containment.
 Trace incomplete class rules, differential pair sizing and authoring
 diagnostics. Check unresolved orientation comparisons during ranking,
 board containment refusals and multi-peer alignment. Follow terminal

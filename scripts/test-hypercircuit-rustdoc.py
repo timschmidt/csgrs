@@ -13,7 +13,7 @@ from check_rustdoc_items import item_coverage
 
 
 def check(inventory, root):
-    """Check electrical, layout, routing, preview, editor, release and replay declarations and exports."""
+    """Check all emitted local declarations and the configured module and export contracts."""
     report = json.loads(inventory.read_text())
     items = report["index"]
     crate = items[str(report["root"])]
@@ -48,10 +48,20 @@ def check(inventory, root):
     })
     if "layout" in modules:
         files.update(str(source.with_name(name)) for name in (
-            "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
+            "authoring.rs", "placement.rs", "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
             "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs", "layout_module.rs",
         ))
         required.update({
+            "PadDimension", "PadGeometryError", "PadGeometryIssue", "parts", "AuthoringAction",
+            "AuthoringTarget", "AuthoringTrace", "BusHandle", "BusSliceHandle", "CheckedDesign", "Design",
+            "DesignBuildError", "DesignCheckReport", "DesignDiagnostic", "DesignSourceMap",
+            "DesignValidationIssue", "DifferentialPairHandle", "DifferentialPairRule", "Footprint",
+            "InstanceHandle", "Keepout", "KeepoutHandle", "LengthTuningPatternHandle", "LengthTuningRule",
+            "NetClassHandle", "NetClassRule", "NetHandle", "Part", "PartDefinition", "PartDefinitionHandle",
+            "PartInstance", "PartPin", "PartSymbolUnit", "PhaseTuningGroupHandle", "PhaseTuningGroupRule",
+            "PinHandle", "PlacementConstraintHandle", "PlacementRule", "PortHandle", "Route", "RouteHandle",
+            "SourceLocation", "Symbol", "SymbolPin", "SymbolUnitPlacement", "Via", "ViaHandle",
+            "ViaStyleHandle", "ViaStyleRule", "Zone", "ZoneHandle", "pin",
             "ComposedLayoutModule", "LayoutAssembly", "LayoutCompositionError",
             "LayoutCompositionReport", "LayoutModule", "LayoutModuleInstance",
             "LayoutModuleValidationIssue", "LayoutTransform", "PlacementGroup",
@@ -141,8 +151,12 @@ def check(inventory, root):
             "LegacyCsgrsElectronicsImportError", "LegacyCsgrsElectronicsOmission",
             "LegacyCsgrsTerminalClaim",
         })
-    coverage = item_coverage(report, files)
-    errors = [f"absent source {name}" for name in coverage["absent_sources"]]
+    # New modules participate immediately. Keep the explicit paths above so
+    # a missing module cannot turn a previously checked scope into an empty pass.
+    coverage = item_coverage(report, set())
+    seen = {item["span"]["filename"] for item in items.values()
+            if item["crate_id"] == crate["crate_id"] and item.get("span")}
+    errors = [f"absent source {name}" for name in sorted(files - seen)]
     for row in coverage["missing"]:
         if row["role"] != "derived trait member":
             errors.append(f"{row['source']}:{row['line']} missing {row['role']} docs for {row['name']}")
@@ -171,7 +185,7 @@ def check(inventory, root):
         errors.append(f"missing public path for {name}")
     if errors:
         raise SystemExit("\n".join(errors))
-    print(f"{len(names)} documented root re-exports and all selected authored items passed")
+    print(f"{len(names)} documented root re-exports and all emitted non-derived items passed")
 
 
 if __name__ == "__main__":

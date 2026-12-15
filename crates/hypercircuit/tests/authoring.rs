@@ -1657,3 +1657,321 @@ fn waveform_guard_exposes_wrapped_build_errors() {
         );
     }
 }
+
+/// Supply one copper layer and no circuit, pattern or placement records.
+fn admission_design() -> Design {
+    Design::new(
+        "admission",
+        BoardOutline::rectangle(Real::from(10), Real::from(10)).unwrap(),
+        PcbStackup::single_layer(Real::one(), None),
+    )
+    .unwrap()
+}
+
+/// A stackup error must keep the location of the edit which also renamed the board.
+#[test]
+fn admission_renamed_roots_keep_diagnostic_sites() {
+    let mut design = admission_design();
+    let board = line!() + 1;
+    let layout = design.layout_mut();
+    layout.id = hypercircuit::BoardId::new("changed").unwrap();
+    layout.stackup.layers.clear();
+    let logical = line!() + 1;
+    let circuit = design.circuit_mut();
+    circuit.id = hypercircuit::CircuitId::new("changed").unwrap();
+    for name in ["A", "B"] {
+        circuit.nets.push(hypercircuit::Net {
+            id: NetId::new(name).unwrap(),
+            is_ground: true,
+        });
+    }
+    let report = design.check();
+    for (issue, line) in [
+        (
+            DesignValidationIssue::Layout(
+                hypercircuit::LayoutValidationIssue::MissingCopperStackup,
+            ),
+            board,
+        ),
+        (
+            DesignValidationIssue::Circuit(CircuitValidationIssue::MultipleGroundNets),
+            logical,
+        ),
+    ] {
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|d| d.issue == issue)
+            .unwrap();
+        assert_eq!(
+            diagnostic
+                .sources
+                .iter()
+                .map(|s| s.line)
+                .collect::<Vec<_>>(),
+            [line]
+        );
+    }
+}
+
+/// A selected missing layer must stop the entire keepout declaration.
+#[test]
+fn admission_keepout_checks_all_layers() {
+    let mut design = admission_design();
+    let boundary = vec![point(0, 0), point(0, 2), point(2, 0)];
+    let before = design.source_map().clone();
+    assert!(matches!(design.keepout(Keepout::new(
+        "restricted", boundary.clone(), KeepoutScope::Copper(vec![TraceLayer(0), TraceLayer(7)])
+    )), Err(DesignBuildError::InvalidKeepout(name)) if name=="restricted"));
+    assert_eq!(*design.source_map(), before);
+    assert!(design.layout().keepouts.is_empty());
+    design
+        .keepout(Keepout::new(
+            "restricted",
+            boundary,
+            KeepoutScope::Copper(vec![]),
+        ))
+        .unwrap();
+    design.finish().unwrap();
+}
+
+/// A footprint with zero land width cannot pass validation before placement.
+#[test]
+fn admission_zero_width_footprint_cannot_finish() {
+    let mut design = admission_design();
+    design
+        .define_part(
+            PartDefinition::new("bad", "empty lands").footprint(Footprint::two_pad_smd(
+                Real::one(),
+                Real::zero(),
+                Real::one(),
+                vec![TraceLayer(0)],
+            )),
+        )
+        .unwrap();
+    assert!(!design.check().is_valid());
+    assert!(matches!(
+        design.finish(),
+        Err(DesignBuildError::InvalidDesign(_))
+    ));
+}
+
+/// Every selected pad layer must exist even when the first is valid.
+#[test]
+fn admission_unknown_pad_layer_cannot_finish() {
+    let mut design = admission_design();
+    design
+        .define_part(PartDefinition::new("bad", "missing conductor").footprint(
+            Footprint::two_pad_smd(
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                vec![TraceLayer(0), TraceLayer(7)],
+            ),
+        ))
+        .unwrap();
+    let check = design.check();
+    assert_eq!(check.layout.issues.len(), 2);
+    for (issue, pad) in check
+        .layout
+        .issues
+        .iter()
+        .zip(&design.layout().land_patterns[0].pads)
+    {
+        assert!(
+            matches!(issue, hypercircuit::LayoutValidationIssue::UnknownPadLayer {
+            pad: id, layer: TraceLayer(7), ..
+        } if id==&pad.id)
+        );
+    }
+}
+
+/// A shared model and a generated model cannot claim the same identity.
+#[test]
+fn admission_inline_model_collision_is_atomic() {
+    let mut design = admission_design();
+    design
+        .define_part(PartDefinition::new("R1", "shared"))
+        .unwrap();
+    let before = design.source_map().clone();
+    assert!(
+        matches!(design.add(parts::resistor("R1",Real::one())), Err(DesignBuildError::DuplicatePartDefinition(name)) if name=="R1")
+    );
+    assert_eq!(*design.source_map(), before);
+    assert!(design.circuit().instances.is_empty());
+    assert_eq!(design.circuit().device_models.len(), 1);
+}
+
+/// A field comparison may be undecided even for two provably positive diameters.
+#[test]
+fn admission_class_preserves_refusal() {
+    let mut design = admission_design();
+    let net = design.signal("N").unwrap();
+    let before = design.source_map().clone();
+    let error = design
+        .net_class(
+            NetClassRule::new("uncertain", [&net])
+                .preferred_via_geometry(Real::one(), Real::one() + symbolic::symbolic_zero()),
+        )
+        .unwrap_err();
+    assert!(matches!(error,DesignBuildError::UndecidedLayout(
+        hypercircuit::LayoutValidationIssue::UndecidedViaDimensions { class, needed, stage }
+    ) if class.as_str()=="uncertain" && (needed,stage)==admission_refusal(Real::one()+symbolic::symbolic_zero(),Real::one())));
+    assert_eq!(*design.source_map(), before);
+    assert!(design.layout().rules.net_classes.is_empty());
+}
+
+/// A missing proof of a region bound must not be classified as a reversed bound.
+#[test]
+fn admission_region_preserves_refusal() {
+    let mut design = admission_design();
+    let part = design
+        .add(
+            parts::resistor("R1", Real::one())
+                .footprint(Footprint::two_pad_smd(
+                    Real::one(),
+                    Real::one(),
+                    Real::one(),
+                    vec![TraceLayer(0)],
+                ))
+                .at(point(2, 2)),
+        )
+        .unwrap();
+    let before = design.source_map().clone();
+    let error = design
+        .constrain(PlacementRule::within(
+            "uncertain",
+            &part,
+            Point2::new(symbolic::symbolic_zero(), Real::zero()),
+            point(0, 1),
+        ))
+        .unwrap_err();
+    assert!(matches!(error,DesignBuildError::UndecidedLayout(
+        hypercircuit::LayoutValidationIssue::UndecidedPlacementConstraint { constraint, needed, stage }
+    ) if constraint.as_str()=="uncertain" && (needed,stage)==admission_refusal(symbolic::symbolic_zero(),Real::zero())));
+    assert_eq!(*design.source_map(), before);
+    assert!(design.layout().placement_constraints.is_empty());
+}
+
+/// A line whose endpoint order is unresolved has no certified bounding box.
+#[test]
+fn admission_line_preserves_refusal() {
+    use std::error::Error;
+    let error = Route::new("line", TraceLayer(0), Real::one())
+        .line(
+            point(0, 0),
+            Point2::new(symbolic::symbolic_zero(), Real::one()),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<hyperpath::LinePathSegmentError>()),
+        Some(&hyperpath::LinePathSegmentError::PredicateUnresolved)
+    );
+}
+
+/// Reusable definitions must have a usable export name before generating suffixed IDs.
+#[test]
+fn admission_blank_definition_does_not_reserve_identifiers() {
+    let mut design = admission_design();
+    let before = design.source_map().clone();
+    for name in ["", "  "] {
+        assert!(matches!(
+            design.define_part(PartDefinition::new(name, "test")),
+            Err(DesignBuildError::InvalidIdentifier)
+        ));
+    }
+    assert_eq!(*design.source_map(), before);
+    assert!(design.circuit().device_models.is_empty());
+}
+
+/// A portable footprint is validated without a board stack but still needs positive lands.
+#[cfg(feature = "interchange")]
+#[test]
+fn admission_portable_definition_checks_pad_geometry() {
+    let mut design = admission_design();
+    let handle = design
+        .define_part(
+            PartDefinition::new("bad", "bad width").footprint(Footprint::two_pad_smd(
+                Real::one(),
+                -Real::one(),
+                Real::one(),
+                vec![TraceLayer(0)],
+            )),
+        )
+        .unwrap();
+    let error = design.export_part(&handle).unwrap_err();
+    assert!(matches!(
+        error,
+        DesignBuildError::Package(hypercircuit::PackageResolutionError::PadGeometry {
+            error: hypercircuit::PadGeometryError::NonPositive(hypercircuit::PadDimension::Width),
+            ..
+        })
+    ));
+}
+
+/// Establish the independent strict receipt used to check the builder boundary.
+fn admission_refusal(
+    left: Real,
+    right: Real,
+) -> (hyperlimit::RefinementNeed, hyperlimit::Escalation) {
+    match hyperlimit::compare_reals(&left, &right, hyperlimit::PredicatePolicy::STRICT) {
+        hyperlimit::PredicateOutcome::Unknown { needed, stage } => (needed, stage),
+        _ => panic!("fixture must require a proof"),
+    }
+}
+
+/// A generated symbol, symbol definition or footprint can collide independently of the model.
+#[test]
+fn admission_inline_physical_collisions_are_atomic() {
+    let part = |name: &str| {
+        parts::resistor(name, Real::from(1000))
+            .symbol(Symbol::two_pin_horizontal(
+                SchematicPoint::new(Real::from(2), Real::from(2)),
+                Real::from(2),
+                Real::from(3),
+                Real::from(2),
+            ))
+            .footprint(Footprint::two_pad_smd(
+                Real::one(),
+                Real::one(),
+                Real::from(2),
+                vec![TraceLayer(0)],
+            ))
+            .at(point(5, 5))
+    };
+    for key in ["R1:A", "R1.model:symbol", "R1.footprint"] {
+        let mut design = admission_design();
+        design.add(part("R0")).unwrap();
+        match key {
+            "R1:A" => {
+                design.schematic_mut().symbols[0].id =
+                    hypercircuit::SchematicSymbolId::new(key).unwrap()
+            }
+            "R1.model:symbol" => {
+                design.schematic_mut().symbol_definitions[0].id =
+                    hypercircuit::SchematicSymbolDefinitionId::new(key).unwrap()
+            }
+            _ => {
+                design.layout_mut().land_patterns[0].id =
+                    hypercircuit::LandPatternId::new(key).unwrap()
+            }
+        }
+        let sources = design.source_map().clone();
+        let circuit = design.circuit().clone();
+        let schematic = design.schematic().clone();
+        let layout = design.layout().clone();
+        assert!(
+            matches!(
+                design.add(part("R1")),
+                Err(DesignBuildError::DuplicatePartDefinition(name)) if name == "R1"
+            ),
+            "collision on {key}"
+        );
+        assert_eq!(design.source_map(), &sources);
+        assert_eq!(design.circuit(), &circuit);
+        assert_eq!(design.schematic(), &schematic);
+        assert_eq!(design.layout(), &layout);
+    }
+}

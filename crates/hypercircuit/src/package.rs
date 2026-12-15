@@ -275,7 +275,8 @@ pub struct PortablePartDefinition {
 
 #[cfg(feature = "interchange")]
 impl PortablePartDefinition {
-    /// Validates cross-domain identities and reusable pin coverage.
+    /// Validate cross-domain identities, reusable pin coverage and local pad
+    /// dimensions. Layer membership depends on the eventual board stackup.
     pub fn validate(&self) -> Result<(), PackageResolutionError> {
         if self.name.trim().is_empty() {
             return Err(PackageResolutionError::InvalidArtifact(
@@ -350,6 +351,12 @@ impl PortablePartDefinition {
                         pad.id.as_str()
                     )));
                 }
+                pad.validate_geometry()
+                    .map_err(|error| PackageResolutionError::PadGeometry {
+                        part: self.name.clone(),
+                        pad: pad.id.clone(),
+                        error,
+                    })?;
             }
             let mut mappings = BTreeSet::new();
             for mapping in &pattern.pin_map {
@@ -1024,6 +1031,16 @@ pub enum PackageResolutionError {
     /// Portable artifact schema identity or version is unsupported.
     #[cfg(feature = "interchange")]
     UnsupportedArtifactSchema,
+    /// A reusable pad failed its board-independent geometry checks.
+    #[cfg(feature = "interchange")]
+    PadGeometry {
+        /// Exported definition name.
+        part: String,
+        /// Pad within the definition's land pattern.
+        pad: crate::PadId,
+        /// Original dimension, decision or work failure.
+        error: crate::PadGeometryError,
+    },
     /// Portable artifact semantic validation failed.
     #[cfg(feature = "interchange")]
     InvalidArtifact(
@@ -1101,6 +1118,12 @@ impl Display for PackageResolutionError {
                 formatter.write_str("unsupported part artifact schema")
             }
             #[cfg(feature = "interchange")]
+            Self::PadGeometry { part, pad, error } => write!(
+                formatter,
+                "part {part} pad {} failed validation ({error})",
+                pad.as_str()
+            ),
+            #[cfg(feature = "interchange")]
             Self::InvalidArtifact(message) => write!(formatter, "invalid part artifact: {message}"),
             #[cfg(feature = "interchange")]
             Self::ArtifactIo(error) => Display::fmt(error, formatter),
@@ -1121,11 +1144,13 @@ impl Display for PackageResolutionError {
 }
 
 impl std::error::Error for PackageResolutionError {
-    /// Expose the native filesystem cause for a failed package read or publication.
+    /// Expose the original pad validation or filesystem error.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             #[cfg(feature = "interchange")]
             Self::ArtifactIo(error) => error.source(),
+            #[cfg(feature = "interchange")]
+            Self::PadGeometry { error, .. } => Some(error),
             _ => None,
         }
     }

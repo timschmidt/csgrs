@@ -2203,3 +2203,207 @@ fn kicad_frame_rear_artwork_and_custom_pad_use_local_axes() {
     assert!(board.contains(r#"(fp_text user "ABC" (at -2 1 -75)"#));
     assert!(board.contains("(justify mirror)"));
 }
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Check pad geometry before placement, without treating signed process margins
+/// or an intentionally empty conductor selection as land dimensions.
+#[test]
+fn admission_pad_geometry_and_drills() {
+    use hypercircuit::{PadDimension, PadGeometryError};
+    let (circuit, mut layout) = fixture();
+    let pattern = &mut layout.land_patterns[0];
+    let key = pattern.id.clone();
+    let pad = &mut pattern.pads[0];
+    let id = pad.id.clone();
+    pad.copper_layers.clear();
+    pad.solder_mask_margin = Some(-Real::one());
+    pad.paste_margin = Some(-Real::one());
+    let rounded = |radius| PadShape::RoundedRectangle {
+        width: Real::from(2),
+        height: Real::from(6),
+        corner_radius: radius,
+    };
+    for radius in [Real::zero(), Real::one()] {
+        layout.land_patterns[0].pads[0].shape = rounded(radius);
+        assert!(layout.validate(&circuit).is_valid());
+    }
+    for (shape, drill, expected) in [
+        (
+            PadShape::Circle {
+                diameter: Real::zero(),
+            },
+            None,
+            PadGeometryError::NonPositive(PadDimension::Diameter),
+        ),
+        (
+            PadShape::Rectangle {
+                width: Real::one(),
+                height: -Real::one(),
+            },
+            None,
+            PadGeometryError::NonPositive(PadDimension::Height),
+        ),
+        (
+            PadShape::Obround {
+                width: Real::zero(),
+                height: Real::one(),
+            },
+            None,
+            PadGeometryError::NonPositive(PadDimension::Width),
+        ),
+        (rounded(Real::from(2)), None, PadGeometryError::CornerRadius),
+        (rounded(-Real::one()), None, PadGeometryError::CornerRadius),
+        (
+            PadShape::Polygon {
+                vertices: vec![p(0, 0), p(1, 0)],
+            },
+            None,
+            PadGeometryError::TooFewVertices,
+        ),
+        (
+            rounded(Real::one()),
+            Some(DrillShape::Round {
+                diameter: Real::zero(),
+            }),
+            PadGeometryError::NonPositive(PadDimension::DrillDiameter),
+        ),
+        (
+            rounded(Real::one()),
+            Some(DrillShape::Slot {
+                start: p(0, 0),
+                end: p(0, 2),
+                width: -Real::one(),
+            }),
+            PadGeometryError::NonPositive(PadDimension::SlotWidth),
+        ),
+    ] {
+        let pad = &mut layout.land_patterns[0].pads[0];
+        pad.shape = shape;
+        pad.drill = drill;
+        let problem = hypercircuit::PadGeometryIssue {
+            land_pattern: key.clone(),
+            pad: id.clone(),
+            error: expected,
+        };
+        assert_eq!(
+            layout.validate(&circuit).issues,
+            [LayoutValidationIssue::PadGeometry(Box::new(problem))]
+        );
+    }
+}
+
+/// The radius is positive but its comparison to half the width is unresolved.
+/// Exercise the original receipt at each consumer before any output is published.
+#[test]
+fn admission_symbolic_radius_stops_consumers() {
+    use hypercircuit::{
+        PadDimension, PadGeometryError, PlacementResolutionIssue, PlacementSolveIssue,
+        PlacementSolvePolicy,
+    };
+    let (circuit, mut layout) = fixture();
+    let pattern = &mut layout.land_patterns[0];
+    let pad = &mut pattern.pads[0];
+    let radius = Real::one() + symbolic::symbolic_zero();
+    let width = Real::from(2);
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::compare_reals(
+        &(&radius + &radius),
+        &width,
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("radius fixture must need more proof")
+    };
+    pad.shape = PadShape::RoundedRectangle {
+        width,
+        height: Real::from(4),
+        corner_radius: radius,
+    };
+    let issue = Box::new(hypercircuit::PadGeometryIssue {
+        land_pattern: pattern.id.clone(),
+        pad: pad.id.clone(),
+        error: PadGeometryError::Undecided {
+            field: PadDimension::CornerRadius,
+            needed,
+            stage,
+        },
+    });
+    assert_eq!(
+        layout.validate(&circuit).issues,
+        [LayoutValidationIssue::PadGeometry(issue.clone())]
+    );
+    assert_eq!(
+        layout.resolve_placement_constraints(&circuit).issues,
+        [PlacementResolutionIssue::PadGeometry(issue.clone())]
+    );
+    let report = layout.solve_placement(&circuit, &PlacementSolvePolicy::default());
+    assert_eq!(
+        report.issues,
+        [PlacementSolveIssue::ConstraintResolution(
+            PlacementResolutionIssue::PadGeometry(issue.clone())
+        )]
+    );
+    assert_eq!(report.placements, layout.placements);
+    assert!(report.moves.is_empty());
+    assert_eq!(
+        RoutingProblemReport::from_layout(&circuit, &layout).unwrap_err(),
+        hypercircuit::RoutingAdapterError::PadGeometry(issue.clone())
+    );
+    #[cfg(feature = "geometry")]
+    for context in [
+        hypercircuit::MaterializationContext::STRICT,
+        hypercircuit::MaterializationContext::APPROXIMATE_512,
+    ] {
+        assert_eq!(
+            layout
+                .materialize(&circuit, &context, Default::default())
+                .unwrap_err(),
+            hypercircuit::GeometryMaterializationError::PadGeometry(issue.clone())
+        );
+    }
+}
+
+/// Cancellation must be observable even for ordinary integer dimensions and a
+/// fresh attempt on the same model must still succeed.
+#[test]
+fn admission_pad_cancellation_is_retryable() {
+    use hypersolve::work_budget::{self, CancellationToken, WorkBudget, WorkKind};
+    let (circuit, layout) = fixture();
+    let token = CancellationToken::new();
+    token.cancel();
+    let outcome = work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(layout.validate(&circuit).issues.iter().any(|issue| matches!(issue,
+            LayoutValidationIssue::PadGeometry(problem) if matches!(problem.error,
+                hypercircuit::PadGeometryError::WorkDenied(error) if error.kind()==WorkKind::Cancellation))));
+    });
+    assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(layout.validate(&circuit).is_valid());
+}
+
+/// Report each missing source conductor even after an earlier selection matched.
+#[test]
+fn admission_pattern_artwork_and_keepout_layers() {
+    let (circuit, mut layout) = fixture();
+    let layer = TraceLayer(19);
+    let pattern = &mut layout.land_patterns[0];
+    pattern.pads[0].copper_layers.push(layer);
+    pattern.graphics[0].layer = LayerRole::Copper(layer);
+    layout.keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(0), layer]);
+    let expected = [
+        LayoutValidationIssue::UnknownPadLayer {
+            land_pattern: pattern.id.clone(),
+            pad: pattern.pads[0].id.clone(),
+            layer,
+        },
+        LayoutValidationIssue::UnknownGraphicLayer {
+            land_pattern: pattern.id.clone(),
+            graphic: pattern.graphics[0].id.clone(),
+            layer,
+        },
+        LayoutValidationIssue::UnknownKeepoutLayer {
+            keepout: layout.keepouts[0].id.clone(),
+            layer,
+        },
+    ];
+    assert_eq!(layout.validate(&circuit).issues, expected);
+}

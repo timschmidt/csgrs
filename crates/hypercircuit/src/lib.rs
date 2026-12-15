@@ -374,12 +374,13 @@ pub use layout::{
     DrillShape, EscapePolicy, KeepoutScope, LandPattern, LandPatternBody, LandPatternGraphic,
     LandPatternGraphicPrimitive, LandPatternPad, LayerRole, LayoutValidationIssue,
     LayoutValidationReport, LengthTuningPattern, LengthTuningSide, NetClass,
-    NetClassResolutionError, PadPinMap, PadShape, Pcb3dModelFormat, Pcb3dModelReference,
-    Pcb3dModelTransform, PcbDesignRules, PcbKeepout, PcbLayout, PcbPlacement, PcbRoute,
-    PcbRouteSegment, PcbStackup, PcbVia, PhaseTuningGroup, PlacementAnchor, PlacementConstraint,
-    PlacementConstraintKind, PlacementResolutionIssue, PlacementResolutionReport, Plating,
-    ResolvedNetClass, RouteConstraintRegion, RouteDirection, RouteRuleRegion, RoutingNetAliases,
-    StackupLayer, StackupLayerKind, ViaMaskDisposition, ViaMaskIntent, ViaStyle, ViaStyleSpan,
+    NetClassResolutionError, PadDimension, PadGeometryError, PadGeometryIssue, PadPinMap, PadShape,
+    Pcb3dModelFormat, Pcb3dModelReference, Pcb3dModelTransform, PcbDesignRules, PcbKeepout,
+    PcbLayout, PcbPlacement, PcbRoute, PcbRouteSegment, PcbStackup, PcbVia, PhaseTuningGroup,
+    PlacementAnchor, PlacementConstraint, PlacementConstraintKind, PlacementResolutionIssue,
+    PlacementResolutionReport, Plating, ResolvedNetClass, RouteConstraintRegion, RouteDirection,
+    RouteRuleRegion, RoutingNetAliases, StackupLayer, StackupLayerKind, ViaMaskDisposition,
+    ViaMaskIntent, ViaStyle, ViaStyleSpan,
 };
 /// Compose repeated board modules against the selected hierarchy paths and electrical
 /// identities.

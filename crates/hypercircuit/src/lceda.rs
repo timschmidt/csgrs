@@ -454,7 +454,9 @@ impl std::error::Error for LcedaImportError {}
 impl LcedaProExportReport {
     /// Export a validated circuit and optional authored views. Circuit-only
     /// exports still require valid digit options. A footprint uses local
-    /// copper IDs and the component carries the mounting side. Inspect
+    /// copper IDs and the component carries the mounting side. If the first
+    /// layout issue is an unknown pad, artwork or keepout conductor,
+    /// `UnknownConductor` identifies the missing source layer. Inspect
     /// `PadCopperSelection` omissions for generic layer projections.
     ///
     /// [`Real::try_fixed_decimal`] rounds once to nearest, with ties
@@ -471,19 +473,21 @@ impl LcedaProExportReport {
         layout: Option<&PcbLayout>,
         options: LcedaProExportOptions,
     ) -> Result<Self, LcedaExportError> {
-        if options.decimal_places == 0
-            || options.decimal_places > 15
-            || !circuit.validate().is_valid()
+        if options.decimal_places == 0 || options.decimal_places > 15 {
+            return Err(LcedaExportError::InvalidOptions);
+        }
+        if !circuit.validate().is_valid()
             || schematic.is_some_and(|drawing| !drawing.validate(circuit).is_valid())
-            || layout.is_some_and(|board| !board.validate(circuit).is_valid())
         {
-            return Err(
-                if options.decimal_places == 0 || options.decimal_places > 15 {
-                    LcedaExportError::InvalidOptions
-                } else {
-                    LcedaExportError::InvalidDesign
-                },
-            );
+            return Err(LcedaExportError::InvalidDesign);
+        }
+        if let Some(board) = layout
+            && let Some(issue) = board.validate(circuit).issues.first()
+        {
+            return Err(issue.unknown_feature_layer().map_or(
+                LcedaExportError::InvalidDesign,
+                LcedaExportError::UnknownConductor,
+            ));
         }
 
         let mut emitter = Emitter::new(options);

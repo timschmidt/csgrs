@@ -96,7 +96,7 @@ fn curved_cutout_requires_certified_panel_geometry() {
             diameter.into(),
         ]));
     let refusal = PanelIssue::CurvedOutlineRequiresCertifiedGeometry(panel.id.clone());
-    assert_eq!(panel.validate(), [refusal.clone()]);
+    assert_eq!(panel.validate().as_slice(), std::slice::from_ref(&refusal));
     assert_eq!(panel.to_svg(), Err(refusal));
 }
 
