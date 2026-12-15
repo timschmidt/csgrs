@@ -202,6 +202,21 @@ flowchart TB
 - `board-outline-duplicate-readiness`
 - `board-outline-nesting-readiness`
 
+`silkscreen-min-width` and `minimum-copper-neck-width` screen individual
+polygons, which can overlap in an authored layer. A convex island can
+clear the rule through a lower bound on its width between parallel
+supporting lines. The proof uses native lines and circular arcs. Changing
+the number of samples in a report cannot establish that a feature is wide
+enough. Otherwise the checks look for material lost by erosion followed
+by dilation at half the rule width, subject to the report area threshold.
+Geometry failures produce uncertainty findings.
+
+An undersized positive axis extent can flag a whole copper island directly
+or flag a legend stroke when opening yields no reportable loss. Copper
+islands still awaiting opening with more than 256 native boundary fragments
+across all loops are retained for review. The finding reports how many
+exceeded this limit. Such a candidate may have no actual neck.
+
 `copper-balance` and `local-copper-density-readiness` are separate CLI checks:
 the former compares whole-layer copper area, while the latter scans matching
 windows for local plating/etch-density imbalance.

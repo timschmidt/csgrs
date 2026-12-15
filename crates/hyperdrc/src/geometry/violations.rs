@@ -4,7 +4,8 @@ use super::{Coord, LineString, MultiPolygon, Polygon};
 use crate::Scalar;
 use crate::report::ViolationPolygon;
 
-/// Run the `multipolygon_to_shapes` design-readiness check or report helper.
+/// Test helper for comparing report rings. Apply a strict area cutoff to
+/// the sampled outlines without checking their native regions or finiteness.
 #[cfg(test)]
 pub fn multipolygon_to_shapes(
     multipolygon: &MultiPolygon<f64>,
@@ -32,7 +33,8 @@ pub fn multipolygon_to_shapes(
 /// predicate in the exact scalar domain.
 ///
 /// The release predicate uses the authoritative native region area. The stored
-/// `ViolationPolygon::area` remains `f64` because it is report/output data.
+/// `ViolationPolygon::area` measures the report rings in `f64` and can differ
+/// from the native area, especially on coarsely sampled arcs.
 /// Missing integrals, unknown thresholds, exhausted budgets and non-finite
 /// report output return an error; no partial list is published.
 pub fn multipolygon_to_shapes_scalar(
@@ -76,6 +78,7 @@ pub fn multipolygon_to_shapes_scalar(
     })
 }
 
+/// Return native filled area or propagate construction, integration or budget failure.
 pub(crate) fn polygon_area_scalar(
     polygon: &Polygon<f64>,
 ) -> Result<Scalar, crate::PcbGeometryUncertainty> {
@@ -84,6 +87,7 @@ pub(crate) fn polygon_area_scalar(
 
 /// Filled-set area, including overlap regularization. Authored report profiles
 /// may overlap or repeat and cannot be summed as independent material.
+#[cfg(test)]
 pub(crate) fn multipolygon_area_scalar(
     multipolygon: &MultiPolygon<f64>,
 ) -> Result<Scalar, crate::PcbGeometryUncertainty> {
@@ -96,12 +100,15 @@ pub(crate) fn multipolygon_area_scalar(
     })
 }
 
+/// Return native extrema in min X, min Y, max X, max Y order. Empty bounds
+/// remain absent. A failed construction or query propagates as uncertainty.
 pub(crate) fn polygon_bounds_scalar(
     polygon: &Polygon<f64>,
 ) -> Result<Option<[Scalar; 4]>, crate::PcbGeometryUncertainty> {
     polygon.try_bounds()
 }
 
+/// Copy report points in traversal order, preserving any closing vertex.
 fn ring_to_coordinates(ring: &LineString<f64>) -> Vec<[f64; 2]> {
     ring.0.iter().map(|Coord { x, y }| [*x, *y]).collect()
 }

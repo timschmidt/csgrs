@@ -98,6 +98,60 @@ fn native_circle(radius: Scalar) -> PcbRegion {
     )
 }
 
+/// Cloning a cold via before expanding layers must share its later successful
+/// projection. Metadata, failure flags and replacement stay local to the owner.
+#[test]
+fn cold_via_clones_share_successful_projection_and_component_identity() {
+    let via = native_circle(Scalar::one());
+    let mut back = via.clone();
+    let failed = via
+        .clone()
+        .with_exact_construction_error("invalid layer source");
+    let front_view = via.try_to_multipolygon().unwrap();
+    assert!(back.views.finite_projection.get().is_some());
+    assert!(failed.try_to_multipolygon().is_err());
+    assert!(failed.exact_component_regions().is_err());
+    let denied =
+        hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
+            crate::test_support::deny_refinement();
+            assert!(back.try_to_multipolygon().is_err());
+            assert!(back.exact_component_regions().is_err());
+        });
+    assert!(denied.result.is_err());
+    let back_view = back.try_to_multipolygon().unwrap();
+    assert_eq!(front_view, back_view);
+    assert!(Arc::ptr_eq(
+        &front_view.0[0].shared_exact_region(),
+        &back.exact_component_regions().unwrap()[0]
+    ));
+    assert!(Arc::ptr_eq(
+        &back_view.0[0].shared_exact_region(),
+        &via.exact_component_regions().unwrap()[0]
+    ));
+    back.replace_native(CurveRegion2::empty());
+    assert!(back.try_to_multipolygon().unwrap().0.is_empty());
+    assert_eq!(via.try_to_multipolygon().unwrap(), front_view);
+}
+
+/// Retain both occurrences of one source in an aggregate while sharing the
+/// successful exact component behind each report polygon.
+#[test]
+fn aggregate_reuses_cold_source_views_without_collapsing_occurrences() {
+    let original = native_circle(Scalar::one());
+    let clone = original.clone();
+    let aggregate = geometry::regions_to_profile(&[&original, &clone], None).unwrap();
+    let view = aggregate.try_to_multipolygon().unwrap();
+    assert_eq!(view.0.len(), 2);
+    let component = &original.exact_component_regions().unwrap()[0];
+    for polygon in view.0 {
+        assert!(Arc::ptr_eq(component, &polygon.shared_exact_region()));
+    }
+    assert_eq!(
+        crate::scalar::compare(&aggregate.try_area().unwrap(), &Scalar::pi()),
+        Some(std::cmp::Ordering::Equal)
+    );
+}
+
 /// Preserve both authored report rings and their sampling when their native union has one component.
 #[test]
 fn authored_report_evidence_keeps_duplicate_profiles_and_sample_counts() {
@@ -129,7 +183,7 @@ fn report_cache_denial_is_retryable_for_authored_cold_and_warm_generated_views()
         if warm {
             assert_eq!(region.try_to_multipolygon().unwrap().0.len(), 1);
         }
-        let was_cached = region.finite_projection.get().is_some();
+        let was_cached = region.views.finite_projection.get().is_some();
         let denied = hypercurve::evaluate_with_budget(
             PREDICATE_POLICY,
             hypercurve::WorkBudget::ZERO,
@@ -137,7 +191,7 @@ fn report_cache_denial_is_retryable_for_authored_cold_and_warm_generated_views()
                 crate::test_support::deny_refinement();
                 let error = region.try_to_multipolygon().unwrap_err();
                 assert!(error.detail.contains("budget exhausted"));
-                assert_eq!(region.finite_projection.get().is_some(), was_cached);
+                assert_eq!(region.views.finite_projection.get().is_some(), was_cached);
             },
         );
         assert!(denied.result.is_err());
@@ -154,8 +208,8 @@ fn projection_failure_is_not_cached_and_mutation_invalidates_components_and_view
     region.replace_native(
         geometry::circle_region(&[Scalar::zero(), Scalar::zero()], &Scalar::from(2)).unwrap(),
     );
-    assert!(region.finite_projection.get().is_none());
-    assert!(region.exact_component_regions.get().is_none());
+    assert!(region.views.finite_projection.get().is_none());
+    assert!(region.views.exact_component_regions.get().is_none());
     let changed = region.try_to_multipolygon().unwrap();
     assert_eq!(
         crate::scalar::compare(
@@ -172,7 +226,7 @@ fn projection_failure_is_not_cached_and_mutation_invalidates_components_and_view
         geometry::circle_region(&[scalar("1e400"), Scalar::zero()], &Scalar::one()).unwrap(),
     );
     assert!(region.try_to_multipolygon().is_err());
-    assert!(region.finite_projection.get().is_none());
+    assert!(region.views.finite_projection.get().is_none());
     region.replace_native(hypercurve::CurveRegion2::empty());
     assert!(region.try_to_multipolygon().unwrap().0.is_empty());
 }

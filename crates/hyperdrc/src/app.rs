@@ -9207,14 +9207,21 @@ pub(crate) mod tests {
         )
     }
 
+    /// Trusted repository package with one KiCad board and optional Gerber inputs.
     struct ComplexProjectFixture {
+        /// Directory name isolating this archive from the other extracted packages.
         label: &'static str,
+        /// Archive path relative to the HyperDRC manifest.
         zip_path: &'static str,
+        /// Required board file within a present package.
         board_path: &'static str,
+        /// Artwork directory for packages exercised by the Gerber timer.
         gerber_dir: Option<&'static str>,
+        /// Outline filename relative to the artwork directory when supplied.
         edge_cuts: Option<&'static str>,
     }
 
+    /// Preserve the same board order for the smoke and neck timing runs.
     const COMPLEX_PROJECT_FIXTURES: &[ComplexProjectFixture] = &[
         ComplexProjectFixture {
             label: "cparti-fpga",
@@ -9232,6 +9239,7 @@ pub(crate) mod tests {
         },
     ];
 
+    /// Separate process-local scratch paths by fixture test label.
     fn complex_zip_temp_root(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "hyperdrc-complex-project-{label}-{}",
@@ -9239,9 +9247,11 @@ pub(crate) mod tests {
         ))
     }
 
+    /// Extract a trusted fixture. Only an absent optional archive may be skipped.
+    /// Any value of `HYPERDRC_REQUIRE_COMPLEX_FIXTURES` makes absence fatal.
     fn extract_complex_project_zip(root: &Path, label: &str, zip_path: &str) -> Option<PathBuf> {
         let zip_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(zip_path);
-        if !zip_path.exists() {
+        if !zip_path.try_exists().expect("inspect fixture archive") {
             assert!(
                 std::env::var_os("HYPERDRC_REQUIRE_COMPLEX_FIXTURES").is_none(),
                 "required complex project fixture is missing: {}",
@@ -9278,6 +9288,23 @@ pub(crate) mod tests {
         Some(package_dir)
     }
 
+    /// Extract each available board as the caller advances the iterator.
+    /// A present package must contain its declared entry. The caller owns
+    /// the extraction root for the lifetime of the returned paths.
+    pub(crate) fn complex_project_boards(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+        COMPLEX_PROJECT_FIXTURES.iter().filter_map(move |fixture| {
+            let package = extract_complex_project_zip(root, fixture.label, fixture.zip_path)?;
+            let board = package.join(fixture.board_path);
+            assert!(
+                board.is_file(),
+                "missing extracted board {}",
+                board.display()
+            );
+            Some(board)
+        })
+    }
+
+    /// Exercise missing archives and unavailable extraction in isolated environments.
     #[test]
     fn complex_fixture_requirement_and_extractor_failures_are_explicit() {
         const CHILD: &str = "HYPERDRC_FIXTURE_FAILURE_CHILD";
@@ -9343,6 +9370,31 @@ pub(crate) mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// The copper timer must fail before measurement if its archives are
+    /// required and extraction is unavailable. Isolate PATH in a child so
+    /// other tests can continue to use the normal extractor.
+    #[test]
+    fn complex_fixture_copper_timer_requires_access_to_both_boards() {
+        let output = process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "zz_complex_project_performance_tests::min_copper_neck_width_completes_on_copper_layers",
+                "--nocapture",
+            ])
+            .env("HYPERDRC_REQUIRE_COMPLEX_FIXTURES", "1")
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "timer skipped required boards");
+        assert!(
+            diagnostic.contains("required complex project fixture is missing")
+                || diagnostic.contains("cannot run unzip for complex project fixture"),
+            "{diagnostic}"
+        );
+    }
+
+    /// Reject corrupt bytes and check the exact payload of a nested board entry.
     #[test]
     fn complex_fixture_corruption_fails_and_valid_extraction_retains_contents() {
         use std::io::Write as _;
@@ -9487,6 +9539,8 @@ pub(crate) mod tests {
         assert!(error.contains("provide at least one"));
     }
 
+    /// Require input reports from the four KiCad smoke checks within the shared
+    /// 120 second timer, including extraction and cleanup. Findings are allowed.
     pub(crate) fn complex_project_zip_kicad_board_completes_smoke_check_suite() {
         let _geometry_guard = super::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()
@@ -9496,19 +9550,7 @@ pub(crate) mod tests {
         fs::create_dir_all(&root).unwrap();
 
         let started = PerformanceTimer::now();
-        for fixture in COMPLEX_PROJECT_FIXTURES {
-            let Some(package_dir) =
-                extract_complex_project_zip(&root, fixture.label, fixture.zip_path)
-            else {
-                continue;
-            };
-            let pcb_path = package_dir.join(fixture.board_path);
-            assert!(
-                pcb_path.exists(),
-                "missing extracted board {}",
-                pcb_path.display()
-            );
-
+        for pcb_path in complex_project_boards(&root) {
             let cli = Cli::parse_from([
                 "hyperdrc",
                 "--kicad-pcb",
@@ -9543,6 +9585,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Run the Gerber smoke suite on packages with artwork and a declared outline.
     pub(crate) fn complex_project_gerber_package_completes_smoke_check_suite() {
         let _geometry_guard = super::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()

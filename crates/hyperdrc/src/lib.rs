@@ -45,6 +45,9 @@
 //! backends and output formats. [`Cli`] can also be parsed by an embedding program.
 
 #![deny(missing_docs)]
+// Rustdoc follows auto traits from borrowed copper features through shared
+// region views into the recursive algebraic field representation.
+#![cfg_attr(doc, recursion_limit = "256")]
 
 pub mod app;
 pub mod arrow_report;
@@ -140,6 +143,9 @@ use std::sync::{Arc, OnceLock};
 /// PCB-owned metadata, retained parser facts, and lossy report projections.
 /// Queries check retained source failures and evaluate under STRICT. Export
 /// with [`Self::try_into_native`] when the caller will own subsequent policy.
+/// Clones share successful component and report views, including results
+/// first computed after cloning. Replacing the native region detaches the
+/// changed owner. Each query checks the current source and work budget.
 ///
 /// Native geometry is not implicitly accessible through this wrapper:
 /// ```compile_fail
@@ -159,11 +165,21 @@ pub struct PcbRegion {
     had_non_finite_input: bool,
     /// Retained source or budget failure that prevents use of the placeholder.
     exact_construction_error: Option<Arc<str>>,
-    /// Finite authored polygons or the first successful derived report view.
-    finite_projection: OnceLock<MultiPolygon<f64>>,
+    /// Per-input views shared by clones until the authoritative region changes.
+    views: Arc<RegionViews>,
     /// Flattened authored leaves for reports. These profiles may overlap.
     finite_projection_sources: Option<Arc<[PcbRegion]>>,
-    /// Native components cached after complete extraction, independently of report rings.
+}
+
+/// Successful views of one immutable input. Component-derived polygons
+/// share their native components across clones. Authored and aggregate
+/// reports retain their original polygon identities instead. Metadata and
+/// construction failures belong to the requesting wrapper.
+#[derive(Debug, Default)]
+struct RegionViews {
+    /// Authored report polygons or a complete finite projection. Failed attempts leave this unset.
+    finite_projection: OnceLock<MultiPolygon<f64>>,
+    /// Native components can be available even when finite projection fails.
     exact_component_regions: OnceLock<Vec<Arc<CurveRegion2>>>,
 }
 
@@ -201,16 +217,7 @@ impl std::error::Error for PcbGeometryUncertainty {}
 impl PcbRegion {
     /// Attach PCB layer metadata to a native filled region.
     pub fn new(region: CurveRegion2, metadata: Option<LayerMetadata>) -> Self {
-        Self {
-            region: Arc::new(region),
-            metadata,
-            exact_bounds: None,
-            had_non_finite_input: false,
-            exact_construction_error: None,
-            finite_projection: OnceLock::new(),
-            finite_projection_sources: None,
-            exact_component_regions: OnceLock::new(),
-        }
+        Self::new_shared(Arc::new(region), metadata)
     }
 
     /// Share native material with a new label and empty caches. The caller
@@ -222,9 +229,8 @@ impl PcbRegion {
             exact_bounds: None,
             had_non_finite_input: false,
             exact_construction_error: None,
-            finite_projection: OnceLock::new(),
+            views: Arc::default(),
             finite_projection_sources: None,
-            exact_component_regions: OnceLock::new(),
         }
     }
 
@@ -283,9 +289,11 @@ impl PcbRegion {
             exact_bounds,
             had_non_finite_input,
             exact_construction_error: None,
-            finite_projection: projection,
+            views: Arc::new(RegionViews {
+                finite_projection: projection,
+                ..Default::default()
+            }),
             finite_projection_sources: None,
-            exact_component_regions: OnceLock::new(),
         }
     }
 

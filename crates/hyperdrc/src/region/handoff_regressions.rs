@@ -193,8 +193,8 @@ fn native_replacement_clears_old_facts_without_changing_clones_or_metadata() {
     assert!(!region.had_non_finite_input());
     assert!(region.exact_construction_error().is_none());
     assert!(region.exact_bounds().is_none());
-    assert!(region.finite_projection.get().is_none());
-    assert!(region.exact_component_regions.get().is_none());
+    assert!(region.views.finite_projection.get().is_none());
+    assert!(region.views.exact_component_regions.get().is_none());
     assert_eq!(
         crate::scalar::compare(&region.try_area().unwrap(), &Scalar::pi()),
         Some(std::cmp::Ordering::Equal)

@@ -42435,6 +42435,105 @@ Verified 35 files (222,539 bytes) on local evidence branch
 The record digest is
 `4c83cff4df9f50ef934a5f9cea9d657d33679e34a566e08db4f2aac21890a409`.
 
+## HyperDRC native widths and shared region views (15 December 2026)
+
+On `f634f57e3` four new width witnesses failed. A wide display ring
+concealed a thin exact rectangle. Long edges excused complete removal
+of a diamond of width `4/√5` at a 1.9 limit. A chord view missed disk
+diameter equality, and the shortcut could accept a comparison without
+an order. Two more failures reproduced separate component and projection
+work when cold owners were cloned across layers. An intermediate chord
+bound missed width equality on a 2.25 by 2 capsule. The original copper
+timer also passed in 0.00 seconds with required archives and no extractor.
+
+### Reviewed scope and decisions
+
+Reviewed all of `crates/hyperdrc/src/checks/layer/width.rs` and
+`crates/hyperdrc/src/geometry/violations.rs`. In
+`crates/hyperdrc/src/checks/layer.rs` reviewed copper and legend width
+screening, minimum bounding dimensions, their fixtures and the timing
+helper. Reviewed the fixture catalog, extraction, failures and smoke
+dispatch in `crates/hyperdrc/src/app.rs`. Traced the component and
+projection caches through `crates/hyperdrc/src/lib.rs`,
+`crates/hyperdrc/src/region/projection.rs`,
+`crates/hyperdrc/src/region/projection_regressions.rs` and
+`crates/hyperdrc/src/region/handoff_regressions.rs`. Followed their
+callers through `crates/hyperdrc/src/geometry.rs`,
+`crates/hyperdrc/src/geometry/region.rs` and
+`crates/hyperdrc/src/kicad/model.rs`. This adds only partial review
+of those files. Updated `crates/hyperdrc/src/checks/README.md` and
+`crates/hyperdrc/CHANGELOG.md`.
+
+- P6, P11, P16 and P19. Require one native material contour without
+  holes for the convex shortcut. Use the exact disk diameter or prove
+  one consistent tangent revolution, checking joins and arc direction.
+  For smooth convex boundaries, twice the least arc radius is a lower
+  bound by integrating the normal displacement over half a turn.
+  Inscribed chord widths supply a second sufficient bound. A declined
+  proof leaves the existing checks available. Remove the report-ring
+  edge and area tolerance exemption. Count native boundary fragments
+  for the 256-fragment copper opening gate. A retained candidate still
+  requires review. These checks work per supplied profile and can
+  receive overlapping authored inputs. They do not prove a minimum
+  local width for the combined fill.
+- P4, P9, P10 and P30. Share successful component and report views
+  across clones while retaining occurrence order, independent diagnostics
+  and current budget checks. Replacement detaches the changed owner.
+  A failed projection leaves its report cell unset. Concurrent cold
+  requests can duplicate work. No persistent board cache was added.
+- P35. Added seven width tests and two clone tests. The new fixture
+  regression runs the actual copper timer with extraction unavailable.
+  The timer now shares the smoke board catalog and extraction checks,
+  and owns a temporary directory that also cleans up on unwind. Only
+  missing optional archives can skip. Both board names, selected copper
+  layers, 60 second check interval and 120 second smoke limit remain.
+
+### Evidence
+
+P36 and P37. Ran the required-archive KiCad release smoke test on both
+boards. Linux worker time was 151.936 seconds before, 133.159 seconds
+after the geometry changes and 132.906 seconds with the shared fixture
+loader. All three runs exceeded 120 seconds. Gerber smoke and front/back copper timing passed.
+The latter excludes parsing and aggregation and discards findings.
+A separate baseline probe spent 48.261 and 10.027 seconds aggregating
+the two boards. A per-feature probe completed CPArti and was stopped
+during HVP109A after expensive later pads. That probe continues past
+the normal layer failure and does not establish smoke completion.
+
+The release CLI with JSON and findings allowed produced byte-identical
+reports before and after. CPArti retained 12 active findings, HVP109A
+201 including three uncertain copper differences on B.Cu, F.Cu and
+In1.Cu. An initial comparison glob also picked up a transient timer
+file after both boards completed. Repeated with the two explicit paths.
+Wall seconds were 89.087 and 53.240 before, 78.098 and 46.929 on the
+repeat. Peak RSS in KiB changed from 865,024 and 255,288 to 864,976
+and 255,544. The release executable grew from 46,638,520 to 46,733,056
+bytes. Kept the extra code for the corrected decisions and shared views.
+These are shared-host observations with warm filesystem caches. No
+universal speedup or geometric completion claim follows.
+
+Passed 976 selected unit tests, 106 downstream tests including native
+aggregation and memory, the power CLI test, two README tests, three
+doctests, example and help runs, formatting, all-feature all-target
+HyperDRC Clippy, public and private Rustdoc with warnings denied, package
+listing and diff checks. Rustdoc initially overflowed inferring the
+feature grid's unwind traits through the shared views. Raised only the
+documentation recursion limit to 256 and checked both rendered traits.
+Full workflow validation remains waived for this session.
+
+Including hidden items and excluding derived trait members, ordinary
+and unit inventories showed 11/11 in the new width module, 5/5 and
+7/7 in violations, 13/13 in projection, 56/140 and 58/145 in layer
+and 2,612/4,174 and 2,723/4,621 overall for HyperDRC. Checked the
+expanded 13 width, 14 projection and three fixture tests, four rendered
+passages and 61 deleted-comment controls. Counts include placeholders
+elsewhere. Repository-wide semantic review remains open.
+
+Verified 65 files (212,981 bytes) on local evidence branch
+`rustdoc-hyperdrc-width-20261215` at `317a5a6af2dcefe00224126fb9949431a88996eb`.
+The record digest is
+`bcf2ae355be6f29db3ef2eea3b2849488a006e8999e5f7f6a2aed3e6e802884f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42447,7 +42546,9 @@ Continue Hypercircuit with stale handles after direct edits, including
 removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
-Continue the HyperDRC application, configuration and policy reviews. Follow
+Continue the HyperDRC application, configuration and policy reviews.
+Trace repeated native contour promotion in board aggregation and the
+three HVP109A opening differences under the original KiCad smoke limit. Follow
 the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board

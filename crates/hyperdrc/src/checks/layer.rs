@@ -1,4 +1,4 @@
-//! Layer-level geometry checks over already-flattened regiones.
+//! Layer-level geometry checks over native regions and their finite report views.
 //!
 //! These checks are independent of KiCad concepts such as nets and drills, so
 //! Gerber-derived layers and KiCad-derived layers share the same behavior.
@@ -7,6 +7,9 @@
 //! boundary-distance fallbacks approximate manufacturing concerns over polygon
 //! data. Double-check suspect results against CAM tooling when geometry is
 //! self-touching, highly fragmented, or near rule thresholds.
+
+mod width;
+use width::convex_polygon_width_at_least;
 
 use hypercurve::{CurveRegion2, LineLineIntersection, LineSeg2};
 use hyperlimit::{Point2, SegmentIntersection, Sign, compare_reals};
@@ -19,8 +22,8 @@ use crate::checks::{
 };
 use crate::geometry::{
     Coord, LineString, MultiPolygon, Polygon, RuleGeometryProvenance, SourceGridFacts,
-    multipolygon_area_scalar, multipolygon_to_shapes_scalar, polygon_area_scalar,
-    polygon_bounds_scalar, polygon_to_profile, polygons_to_profile, rect_polygon,
+    multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
+    polygons_to_profile, rect_polygon,
 };
 use crate::ipc356::Ipc356Point;
 use crate::report::{Severity, Violation};
@@ -1508,7 +1511,11 @@ pub fn silkscreen_clearance(
     )
 }
 
-/// Run the `silkscreen_min_width` design-readiness check or report helper.
+/// Warn about legend material removed by opening each supplied polygon
+/// at half the requested width. Skip convex strokes with certified support
+/// width at least the limit. If opening yields no reportable loss, retain
+/// a stroke whose positive axis extent is already too small. Report shapes
+/// must exceed `min_area`. Geometry failures produce uncertainty findings.
 pub fn silkscreen_min_width(
     silk_name: &str,
     silk: &PcbRegion,
@@ -1676,7 +1683,14 @@ pub fn silkscreen_text_height_readiness(
     })
 }
 
-/// Run the `min_copper_neck_width` design-readiness check or report helper.
+/// Screen copper for narrow features per supplied polygon. Authored polygons
+/// may overlap, so this does not measure necks in a regularized layer union.
+/// Skip certified wide convex shapes and areas at or below `min_area`.
+/// Retain whole islands with a positive undersized axis extent or more
+/// than 256 native boundary fragments. Otherwise report material lost by
+/// opening at half `min_width`, subject to the area gate. A failed geometry
+/// operation produces an uncertainty finding. A retained complex island
+/// needs review even when no narrow feature has been proved.
 pub fn min_copper_neck_width(
     copper_name: &str,
     copper: &PcbRegion,
@@ -1684,7 +1698,8 @@ pub fn min_copper_neck_width(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("minimum-copper-neck-width", &[copper_name], || {
-        const MAX_MORPHOLOGY_VERTICES: usize = 256;
+        /// Maximum native fragment count across all loops of one opening input.
+        const MAX_MORPHOLOGY_FRAGMENTS: usize = 256;
         let radius = crate::scalar::half(min_width);
         let source_polygons = copper.try_to_multipolygon()?.0;
         log::trace!(
@@ -1715,7 +1730,7 @@ pub fn min_copper_neck_width(
                 polygon.interiors().len()
             );
             // A convex island has no local neck narrower than its minimum support
-            // width. Certify that width directly with exact dyadic input scalars so
+            // width. Certify that width from the native boundary so
             // ordinary round/rectangular pads do not enter the much more expensive
             // offset-and-Boolean morphology path.
             if convex_polygon_width_at_least(polygon, min_width) {
@@ -1735,13 +1750,13 @@ pub fn min_copper_neck_width(
                 shapes.extend(multipolygon_to_shapes_scalar(&source, min_area)?);
                 continue;
             }
-            let morphology_vertices = polygon.exterior().0.len()
-                + polygon
-                    .interiors()
-                    .iter()
-                    .map(|ring| ring.0.len())
-                    .sum::<usize>();
-            if morphology_vertices > MAX_MORPHOLOGY_VERTICES {
+            let fragments = polygon
+                .try_exact_region()?
+                .boundary_loops()
+                .iter()
+                .map(|boundary| boundary.len())
+                .sum::<usize>();
+            if fragments > MAX_MORPHOLOGY_FRAGMENTS {
                 // Readiness checks must have a deterministic work bound even for
                 // production pours with enormous merged contours. Retaining the
                 // candidate is conservative and avoids hiding a possible neck.
@@ -1777,9 +1792,6 @@ pub fn min_copper_neck_width(
                 Ok(thin_features) => thin_features.try_to_multipolygon()?,
                 Err(uncertainty) => return Ok(vec![*uncertainty]),
             };
-            if whole_feature_removal_is_width_compliant(&source, &thin, min_width)? {
-                continue;
-            }
             shapes.extend(multipolygon_to_shapes_scalar(&thin, min_area)?);
         }
 
@@ -1805,50 +1817,6 @@ pub fn min_copper_neck_width(
             Some(message),
         )])
     })
-}
-
-fn whole_feature_removal_is_width_compliant(
-    source: &MultiPolygon<f64>,
-    removed: &MultiPolygon<f64>,
-    min_width: &Scalar,
-) -> Result<bool, crate::PcbGeometryUncertainty> {
-    let source_area = multipolygon_area_scalar(source)?;
-    let removed_area = multipolygon_area_scalar(removed)?;
-    if crate::scalar::try_compare(&source_area, &Scalar::zero())?.is_eq()
-        || crate::scalar::try_compare(
-            &(&removed_area - &source_area).abs(),
-            &(&source_area * crate::scalar::scalar("1.0e-6")),
-        )?
-        .is_gt()
-    {
-        return Ok(false);
-    }
-
-    Ok(source.0.iter().all(|polygon| {
-        shortest_exterior_segment_scalar(polygon)
-            .is_some_and(|length| crate::scalar::ge(&length, min_width))
-    }))
-}
-
-fn shortest_exterior_segment_scalar(polygon: &Polygon<f64>) -> Option<Scalar> {
-    let mut lengths = polygon
-        .exterior()
-        .0
-        .windows(2)
-        .filter_map(|segment| {
-            let dx = Scalar::try_from(segment[1].x).ok()? - Scalar::try_from(segment[0].x).ok()?;
-            let dy = Scalar::try_from(segment[1].y).ok()? - Scalar::try_from(segment[0].y).ok()?;
-            (&dx * &dx + &dy * &dy).sqrt().ok()
-        })
-        .filter(|length| crate::scalar::gt(length, &Scalar::zero()));
-    let first = lengths.next()?;
-    Some(lengths.fold(first, |shortest, length| {
-        if crate::scalar::lt(&length, &shortest) {
-            length
-        } else {
-            shortest
-        }
-    }))
 }
 
 /// Run the `solder_mask_sliver` design-readiness check or report helper.
@@ -2340,6 +2308,7 @@ pub fn skinny_layer_feature_readiness(
     })
 }
 
+/// Smaller exact axis extent, absent for empty bounds. Propagate failed bounds and ordering.
 fn polygon_minimum_bounding_dimension_scalar(
     polygon: &Polygon<f64>,
 ) -> Result<Option<Scalar>, crate::PcbGeometryUncertainty> {
@@ -2357,6 +2326,7 @@ fn polygon_minimum_bounding_dimension_scalar(
     ))
 }
 
+/// Require a positive extent strictly below the limit. Empty bounds supply no evidence.
 fn polygon_dimension_below_limit(
     polygon: &Polygon<f64>,
     limit: &Scalar,
@@ -2368,348 +2338,6 @@ fn polygon_dimension_below_limit(
         crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
             && crate::scalar::try_compare(&dimension, limit)?.is_lt(),
     )
-}
-
-#[derive(Clone, Copy)]
-struct OutwardInterval {
-    lower: f64,
-    upper: f64,
-}
-
-impl OutwardInterval {
-    fn exact(value: f64) -> Option<Self> {
-        value.is_finite().then_some(Self {
-            lower: value,
-            upper: value,
-        })
-    }
-
-    fn add(self, other: Self) -> Option<Self> {
-        let lower = (self.lower + other.lower).next_down();
-        let upper = (self.upper + other.upper).next_up();
-        (lower.is_finite() && upper.is_finite()).then_some(Self { lower, upper })
-    }
-
-    fn subtract(self, other: Self) -> Option<Self> {
-        let lower = (self.lower - other.upper).next_down();
-        let upper = (self.upper - other.lower).next_up();
-        (lower.is_finite() && upper.is_finite()).then_some(Self { lower, upper })
-    }
-
-    fn multiply(self, other: Self) -> Option<Self> {
-        let products = [
-            self.lower * other.lower,
-            self.lower * other.upper,
-            self.upper * other.lower,
-            self.upper * other.upper,
-        ];
-        if !products.iter().all(|value| value.is_finite()) {
-            return None;
-        }
-        let lower = products
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min)
-            .next_down();
-        let upper = products
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max)
-            .next_up();
-        Some(Self { lower, upper })
-    }
-
-    fn negate(self) -> Self {
-        Self {
-            lower: -self.upper,
-            upper: -self.lower,
-        }
-    }
-}
-
-/// Quickly certify a threshold-diameter disk inside a convex polygon.
-///
-/// The source coordinates are exactly representable dyadic inputs. Every
-/// projected operation below is rounded outward by one representable float, so
-/// a `true` result proves the corresponding exact inequalities. Failure merely
-/// selects the general exact support-width certificate below.
-fn convex_polygon_contains_threshold_disk(polygon: &Polygon<f64>, min_width: &Scalar) -> bool {
-    if !polygon.interiors().is_empty() || crate::scalar::le(min_width, &Scalar::zero()) {
-        return false;
-    }
-    let ring = &polygon.exterior().0;
-    let vertex_count = if ring.len() >= 2 && ring.first() == ring.last() {
-        ring.len() - 1
-    } else {
-        ring.len()
-    };
-    if vertex_count < 3
-        || !ring[..vertex_count]
-            .iter()
-            .all(|point| point.x.is_finite() && point.y.is_finite())
-    {
-        return false;
-    }
-
-    // Prove an upper f64 bound for the exact rule width. The lossy projection
-    // is only a starting point; lifting it back into Scalar closes the proof.
-    let Some(mut width_upper) = min_width.to_f64_lossy() else {
-        return false;
-    };
-    for _ in 0..32 {
-        if Scalar::try_from(width_upper)
-            .is_ok_and(|projected| crate::scalar::ge(&projected, min_width))
-        {
-            break;
-        }
-        width_upper = width_upper.next_up();
-    }
-    if !width_upper.is_finite() || width_upper <= 0.0 {
-        return false;
-    }
-    let Ok(projected_width_upper) = Scalar::try_from(width_upper) else {
-        return false;
-    };
-    if crate::scalar::lt(&projected_width_upper, min_width) {
-        return false;
-    }
-
-    let mut min_x = ring[0].x;
-    let mut max_x = ring[0].x;
-    let mut min_y = ring[0].y;
-    let mut max_y = ring[0].y;
-    for point in &ring[1..vertex_count] {
-        min_x = min_x.min(point.x);
-        max_x = max_x.max(point.x);
-        min_y = min_y.min(point.y);
-        max_y = max_y.max(point.y);
-    }
-    let Some(half) = OutwardInterval::exact(0.5) else {
-        return false;
-    };
-    let Some(center_x) = OutwardInterval::exact(min_x)
-        .and_then(|minimum| minimum.add(OutwardInterval::exact(max_x)?))
-        .and_then(|sum| sum.multiply(half))
-    else {
-        return false;
-    };
-    let Some(center_y) = OutwardInterval::exact(min_y)
-        .and_then(|minimum| minimum.add(OutwardInterval::exact(max_y)?))
-        .and_then(|sum| sum.multiply(half))
-    else {
-        return false;
-    };
-
-    let Some(width) = OutwardInterval::exact(width_upper) else {
-        return false;
-    };
-    let Some(width_squared) = width.multiply(width) else {
-        return false;
-    };
-    let Some(four) = OutwardInterval::exact(4.0) else {
-        return false;
-    };
-    let mut turn_direction = None;
-    for index in 0..vertex_count {
-        let a = ring[index];
-        let b = ring[(index + 1) % vertex_count];
-        let c = ring[(index + 2) % vertex_count];
-        let Some(edge_x) = OutwardInterval::exact(b.x)
-            .and_then(|value| value.subtract(OutwardInterval::exact(a.x)?))
-        else {
-            return false;
-        };
-        let Some(edge_y) = OutwardInterval::exact(b.y)
-            .and_then(|value| value.subtract(OutwardInterval::exact(a.y)?))
-        else {
-            return false;
-        };
-        let Some(next_x) = OutwardInterval::exact(c.x)
-            .and_then(|value| value.subtract(OutwardInterval::exact(b.x)?))
-        else {
-            return false;
-        };
-        let Some(next_y) = OutwardInterval::exact(c.y)
-            .and_then(|value| value.subtract(OutwardInterval::exact(b.y)?))
-        else {
-            return false;
-        };
-        let Some(turn) = edge_x.multiply(next_y).and_then(|left| {
-            edge_y
-                .multiply(next_x)
-                .and_then(|right| left.subtract(right))
-        }) else {
-            return false;
-        };
-        let direction = if turn.lower > 0.0 {
-            1_i8
-        } else if turn.upper < 0.0 {
-            -1_i8
-        } else {
-            return false;
-        };
-        if turn_direction.is_some_and(|existing| existing != direction) {
-            return false;
-        }
-        turn_direction = Some(direction);
-
-        let Some(center_dx) = center_x.subtract(OutwardInterval::exact(a.x).unwrap()) else {
-            return false;
-        };
-        let Some(center_dy) = center_y.subtract(OutwardInterval::exact(a.y).unwrap()) else {
-            return false;
-        };
-        let Some(mut center_projection) = edge_x.multiply(center_dy).and_then(|left| {
-            edge_y
-                .multiply(center_dx)
-                .and_then(|right| left.subtract(right))
-        }) else {
-            return false;
-        };
-        if direction < 0 {
-            center_projection = center_projection.negate();
-        }
-        if center_projection.lower <= 0.0 {
-            return false;
-        }
-
-        let Some(edge_length_squared) = edge_x
-            .multiply(edge_x)
-            .and_then(|x| edge_y.multiply(edge_y).and_then(|y| x.add(y)))
-        else {
-            return false;
-        };
-        let Some(left) = center_projection
-            .multiply(center_projection)
-            .and_then(|squared| four.multiply(squared))
-        else {
-            return false;
-        };
-        let Some(right) = width_squared.multiply(edge_length_squared) else {
-            return false;
-        };
-        if left.lower < right.upper {
-            return false;
-        }
-    }
-    turn_direction.is_some()
-}
-
-/// Certify that a simple convex polygon's minimum support width meets a limit.
-///
-/// For a convex polygon, a minimum-width enclosing strip has one supporting
-/// line collinear with an edge. Exact rotating calipers find the opposite
-/// supporting vertex for every edge in linear time, proving the global minimum
-/// width without constructing offset contours. Squaring `span / |edge|` keeps
-/// the comparison exact and avoids a square root. Polygons with holes,
-/// non-convex turns, or malformed edges fall back to the general morphology
-/// path.
-fn convex_polygon_width_at_least(polygon: &Polygon<f64>, min_width: &Scalar) -> bool {
-    if convex_polygon_contains_threshold_disk(polygon, min_width) {
-        return true;
-    }
-    if !polygon.interiors().is_empty() || crate::scalar::le(min_width, &Scalar::zero()) {
-        return false;
-    }
-
-    let ring = &polygon.exterior().0;
-    let vertex_count = if ring.len() >= 2 && ring.first() == ring.last() {
-        ring.len() - 1
-    } else {
-        ring.len()
-    };
-    if vertex_count < 3 {
-        return false;
-    }
-    let Some(points) = ring[..vertex_count]
-        .iter()
-        .map(|point| {
-            Some((
-                Scalar::try_from(point.x).ok()?,
-                Scalar::try_from(point.y).ok()?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-
-    let zero = Scalar::zero();
-    let mut turn_direction = None;
-    for index in 0..vertex_count {
-        let a = &points[index];
-        let b = &points[(index + 1) % vertex_count];
-        let c = &points[(index + 2) % vertex_count];
-        let ab_x = &b.0 - &a.0;
-        let ab_y = &b.1 - &a.1;
-        let bc_x = &c.0 - &b.0;
-        let bc_y = &c.1 - &b.1;
-        let turn = &ab_x * &bc_y - &ab_y * &bc_x;
-        let direction = if crate::scalar::gt(&turn, &zero) {
-            1_i8
-        } else if crate::scalar::lt(&turn, &zero) {
-            -1_i8
-        } else {
-            continue;
-        };
-        if turn_direction.is_some_and(|existing| existing != direction) {
-            return false;
-        }
-        turn_direction = Some(direction);
-    }
-    let Some(turn_direction) = turn_direction else {
-        return false;
-    };
-
-    let min_width_squared = min_width * min_width;
-    let mut antipodal_index = 1_usize;
-    for index in 0..vertex_count {
-        let a = &points[index];
-        let b = &points[(index + 1) % vertex_count];
-        let edge_x = &b.0 - &a.0;
-        let edge_y = &b.1 - &a.1;
-        let edge_length_squared = &edge_x * &edge_x + &edge_y * &edge_y;
-        if crate::scalar::eq(&edge_length_squared, &zero) {
-            return false;
-        }
-
-        let signed_projection = |point: &(Scalar, Scalar)| {
-            let projection = &edge_x * (&point.1 - &a.1) - &edge_y * (&point.0 - &a.0);
-            if turn_direction > 0 {
-                projection
-            } else {
-                -projection
-            }
-        };
-        let mut span = signed_projection(&points[antipodal_index]);
-        // Antipodal vertices advance monotonically around a convex polygon.
-        // Strict comparison intentionally keeps the first vertex of a parallel
-        // support edge; the next outer loop can still advance from that plateau.
-        let mut advances = 0_usize;
-        loop {
-            let next_index = (antipodal_index + 1) % vertex_count;
-            let next_span = signed_projection(&points[next_index]);
-            if crate::scalar::le(&next_span, &span) {
-                break;
-            }
-            antipodal_index = next_index;
-            span = next_span;
-            advances += 1;
-            if advances >= vertex_count {
-                return false;
-            }
-        }
-        if crate::scalar::lt(&span, &zero) {
-            return false;
-        }
-        if crate::scalar::lt(
-            &(&span * &span),
-            &(&min_width_squared * &edge_length_squared),
-        ) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Warn when one parsed layer contains duplicate polygon islands.
@@ -4951,8 +4579,6 @@ fn metadata(layer_name: &str) -> LayerMetadata {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
-    use std::process::Command;
     use std::time::{Duration, Instant};
 
     use crate::geometry::{Coord, LineString, Polygon};
@@ -5891,6 +5517,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// An authored trace at four fifths of three mil must trigger the three-mil copper rule.
     #[test]
     fn minimum_line_width_flags_trace_below_three_mil_threshold() {
         let three_mil_mm = 0.0762;
@@ -5911,6 +5538,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A six-mil trace clears the three-mil rule without a corner-removal finding.
     #[test]
     fn minimum_line_width_allows_six_mil_preferred_trace() {
         let six_mil_mm = 0.1524;
@@ -5936,6 +5564,161 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep one exact thin rectangle while changing only the finite outline
+    /// of the first fixture. Neither check may use those points as a width proof.
+    #[test]
+    fn convex_width_never_uses_a_report_ring_as_authority() {
+        let thin = square(0., 0., 4., 0.25);
+        let wide = square(0., 0., 4., 2.);
+        for display in [&thin, &wide] {
+            let polygon = Polygon::from_shared_exact_region(
+                thin.shared_exact_region(),
+                display.exterior().clone(),
+                vec![],
+            );
+            let layer = region("thin", vec![polygon]);
+            for (check, findings) in [
+                (
+                    "minimum-copper-neck-width",
+                    min_copper_neck_width("thin", &layer, &1.into(), &0.into()),
+                ),
+                (
+                    "silkscreen-min-width",
+                    silkscreen_min_width("thin", &layer, &1.into(), &0.into()),
+                ),
+            ] {
+                assert_eq!(findings.len(), 1, "{check}");
+                assert_eq!(findings[0].check, check);
+                assert_eq!(findings[0].polygons.len(), 1);
+            }
+        }
+    }
+
+    /// A circular support width is its native diameter even with coarse chords.
+    #[test]
+    fn convex_width_uses_the_native_disk_diameter() {
+        let above = crate::scalar::scalar("2.00000000000000000001");
+        for n in [16, 37, 300] {
+            let disk = crate::geometry::circle_polygon([0., 0.], 1., n);
+            assert!(convex_polygon_width_at_least(&disk, &2.into()));
+            assert!(!convex_polygon_width_at_least(&disk, &above));
+            let layer = region("disk", vec![disk]);
+            assert!(min_copper_neck_width("disk", &layer, &2.into(), &0.into()).is_empty());
+            assert!(silkscreen_min_width("disk", &layer, &2.into(), &0.into()).is_empty());
+        }
+    }
+
+    /// Endpoints alone underestimate a short capsule. Its width is exactly
+    /// the cap diameter in both axis orientations.
+    #[test]
+    fn convex_width_certifies_short_capsules_at_equality() {
+        for angle in [0., 90.] {
+            let pad = crate::geometry::rounded_rect_polygon([0., 0.], [2.25, 2.], 1., angle, 16);
+            assert!(convex_polygon_width_at_least(&pad, &2.into()));
+            assert!(!convex_polygon_width_at_least(
+                &pad,
+                &crate::scalar::scalar("2.000000000000000001")
+            ));
+            let layer = region("capsule", vec![pad]);
+            assert!(min_copper_neck_width("capsule", &layer, &2.into(), &0.into()).is_empty());
+            assert!(silkscreen_min_width("capsule", &layer, &2.into(), &0.into()).is_empty());
+        }
+    }
+
+    /// Reversing traversal preserves support width. A native hole invalidates
+    /// the certificate even when the displayed square omits it.
+    #[test]
+    fn convex_width_checks_native_holes_and_both_traversals() {
+        let mut ring = square(0., 0., 4., 4.).exterior().clone();
+        for _ in 0..2 {
+            let solid = Polygon::new(ring.clone(), vec![]);
+            assert!(convex_polygon_width_at_least(&solid, &4.into()));
+            let frame = Polygon::new(
+                ring.clone(),
+                vec![square(1., 1., 3., 3.).exterior().clone()],
+            );
+            let displayed = Polygon::from_shared_exact_region(
+                frame.shared_exact_region(),
+                ring.clone(),
+                vec![],
+            );
+            assert!(!convex_polygon_width_at_least(&displayed, &4.into()));
+            ring.0.reverse();
+        }
+    }
+
+    /// A dense report ring cannot send a four-edge native island over the
+    /// morphology limit. Opening must still return the removed diamond.
+    #[test]
+    fn convex_width_counts_native_fragments_for_opening() {
+        let diamond =
+            crate::geometry::polygon_from_points(vec![[0., 1.], [2., 0.], [0., -1.], [-2., 0.]]);
+        let dense = crate::geometry::circle_polygon([0., 0.], 1., 300);
+        assert!(dense.exterior().0.len() > 256);
+        let polygon = Polygon::from_shared_exact_region(
+            diamond.shared_exact_region(),
+            dense.exterior().clone(),
+            vec![],
+        );
+        let layer = region("diamond", vec![polygon]);
+        let findings =
+            min_copper_neck_width("diamond", &layer, &crate::scalar::scalar("1.9"), &0.into());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "minimum-copper-neck-width");
+        assert_eq!(findings[0].total_area, 4.);
+        assert!(
+            !findings[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("complexity")
+        );
+    }
+
+    /// Every edge is sqrt(5), yet the minimum support width is 4/sqrt(5).
+    /// Long report edges cannot excuse complete removal of this thin diamond.
+    #[test]
+    fn convex_width_long_edges_do_not_excuse_removal() {
+        let diamond =
+            crate::geometry::polygon_from_points(vec![[0., 1.], [2., 0.], [0., -1.], [-2., 0.]]);
+        let layer = region("diamond", vec![diamond]);
+        let findings =
+            min_copper_neck_width("diamond", &layer, &crate::scalar::scalar("1.9"), &0.into());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "minimum-copper-neck-width");
+        assert_eq!(findings[0].total_area, 4.);
+    }
+
+    /// An undecided width cannot discharge the exact support test.
+    #[test]
+    fn convex_width_declines_a_missing_order_or_budget() {
+        use crate::Scalar;
+        let rectangle = square(0., 0., 3., 1.);
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        let review = || {
+            assert!(!convex_polygon_width_at_least(&rectangle, &limit));
+            assert!(convex_polygon_width_at_least(&rectangle, &1.into()));
+        };
+        review();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(review);
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                assert!(!convex_polygon_width_at_least(
+                    &rectangle,
+                    &crate::scalar::scalar("0.25")
+                ));
+            },
+        );
+        assert!(denied.result.is_err());
+        review();
+    }
+
+    /// Compare equality and strict excess on a rectangle and reject a rotated narrow diamond.
     #[test]
     fn convex_width_certificate_uses_exact_support_width() {
         let rectangle = square(0.0, 0.0, 2.0, 1.0);
@@ -5967,6 +5750,7 @@ pub(crate) mod tests {
         ));
     }
 
+    /// A reentrant corner requires the full check even when the outer dimensions are large.
     #[test]
     fn convex_width_certificate_rejects_concave_polygons() {
         let concave = Polygon::new(
@@ -5987,14 +5771,8 @@ pub(crate) mod tests {
         ));
     }
 
-    const COMPLEX_PROJECT_FIXTURES: &[(&str, &str)] = &[
-        (
-            "docs/CPArti FPGA dev board.zip",
-            "CPArti FPGA dev board.kicad_pcb",
-        ),
-        ("docs/HVP109A.zip", "HVP109A.kicad_pcb"),
-    ];
-
+    /// Time front and back copper checks across available boards against 60 seconds of wall time.
+    /// Parsing and aggregation are excluded. Findings are discarded, including uncertainty.
     pub(crate) fn min_copper_neck_width_completes_on_complex_project_copper_layers() {
         let _geometry_guard = crate::app::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()
@@ -6004,11 +5782,8 @@ pub(crate) mod tests {
         let min_area = crate::scalar::scalar("1.0e-9");
         let selected_layers = ["F.Cu".to_string(), "B.Cu".to_string()];
 
-        for (zip_path, board_entry) in COMPLEX_PROJECT_FIXTURES {
-            let Some(board_bytes) = unzip_fixture_entry(zip_path, board_entry) else {
-                continue;
-            };
-            let board_path = write_temp_fixture(board_entry, &board_bytes);
+        let root = tempfile::tempdir().expect("create copper fixture directory");
+        for board_path in crate::app::tests::complex_project_boards(root.path()) {
             let board =
                 load_kicad_pcb(&board_path).expect("complex project KiCad fixture should parse");
             let copper_layers = board.copper_layers(&selected_layers).unwrap();
@@ -6017,7 +5792,6 @@ pub(crate) mod tests {
                 let _ = min_copper_neck_width(&layer_name, &copper, &min_width, &min_area);
             }
             check_elapsed += check_started.elapsed();
-            let _ = std::fs::remove_file(board_path);
         }
 
         assert!(
@@ -7225,6 +6999,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A 0.08 mm stroke falls below the 0.12 mm legend rule.
     #[test]
     fn silkscreen_min_width_reports_thin_legend_strokes() {
         let silk = region(
@@ -7242,6 +7017,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// A 1 mm square must clear the 0.12 mm rule despite its sharp corners.
     #[test]
     fn silkscreen_min_width_allows_wide_legend_strokes() {
         let silk = region("silk", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -7857,43 +7633,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn unzip_fixture_entry(zip_name: &str, entry_name: &str) -> Option<Vec<u8>> {
-        let zip_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(zip_name);
-        if !zip_path.exists() {
-            eprintln!(
-                "skipping complex project fixture regression; missing {}",
-                zip_path.display()
-            );
-            return None;
-        }
-
-        let output = Command::new("unzip")
-            .arg("-p")
-            .arg(&zip_path)
-            .arg(entry_name)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            eprintln!(
-                "skipping complex project fixture regression; could not extract {entry_name} from {}",
-                zip_path.display()
-            );
-            return None;
-        }
-
-        Some(output.stdout)
-    }
-
-    fn write_temp_fixture(entry_name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let sanitized = entry_name.replace(['/', '\\'], "_");
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-complex-project-fixture-{}-{sanitized}",
-            std::process::id()
-        ));
-        std::fs::write(&path, bytes).expect("temporary complex project fixture should be writable");
-        path
-    }
-
+    /// Close an axis-aligned rectangular ring and promote it with no holes.
     fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
         Polygon::new(
             LineString(vec![

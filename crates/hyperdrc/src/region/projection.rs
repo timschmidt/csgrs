@@ -174,11 +174,12 @@ impl PcbRegion {
             .map(|metadata| metadata.name.as_str());
         evaluate("region-components", source, || {
             self.ensure_exact_geometry("region-components")?;
-            if self.exact_component_regions.get().is_none() {
+            if self.views.exact_component_regions.get().is_none() {
                 let value = components(&self.region, source)?;
-                let _ = self.exact_component_regions.set(value);
+                let _ = self.views.exact_component_regions.set(value);
             }
             Ok(self
+                .views
                 .exact_component_regions
                 .get()
                 .expect("successful component extraction initialized the cell")
@@ -202,7 +203,9 @@ pub trait PcbRegionExt {
 }
 
 impl PcbRegionExt for PcbRegion {
-    /// Reuse a retained report or project all source owners or exact components before caching the result.
+    /// Return an owned copy of the shared report. A cold query projects all source
+    /// owners or native components before publishing. Concurrent attempts may
+    /// duplicate work but read the same winning view. Errors remain local.
     fn try_to_multipolygon(&self) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
         let source = self
             .metadata()
@@ -210,7 +213,7 @@ impl PcbRegionExt for PcbRegion {
             .map(|metadata| metadata.name.as_str());
         evaluate("report-projection", source, || {
             self.ensure_exact_geometry("report-projection")?;
-            if self.finite_projection.get().is_none() {
+            if self.views.finite_projection.get().is_none() {
                 let projected = if let Some(sources) = &self.finite_projection_sources {
                     let mut polygons = Vec::new();
                     for source in sources.iter() {
@@ -221,9 +224,10 @@ impl PcbRegionExt for PcbRegion {
                     let components = self.exact_component_regions()?;
                     finite_polygons(components, source)?
                 };
-                let _ = self.finite_projection.set(projected);
+                let _ = self.views.finite_projection.set(projected);
             }
             Ok(self
+                .views
                 .finite_projection
                 .get()
                 .expect("successful projection initialized the cell")

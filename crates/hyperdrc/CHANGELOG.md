@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Copper and legend width checks use native geometry for convex width
+  proofs. Long edges can no longer hide a narrow island removed by opening.
+  Copper opening counts native boundary fragments independently of report
+  sampling. PCB region clones share successful component and report views.
 - Power pad and via searches handle exact radii beyond binary64 range.
   Power and teardrop checks preserve independent findings and report
   undecided required measurements on the affected layer.
