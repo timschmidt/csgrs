@@ -16,10 +16,10 @@ use hyperpath::{
 };
 
 use crate::{
-    BoardSide, Circuit, CircuitInstanceId, EscapePolicy, KeepoutId, KeepoutScope,
-    LengthTuningPattern, NetClassId, NetId, PadId, PcbLayout, PcbRoute, PcbRouteSegment, PcbVia,
-    PhaseTuningGroup, PinRef, Plating, Real, ResolvedNetClass, RouteConstraintRegion, RouteId,
-    RouteRuleRegion, RoutingNetAliases, StackupLayerKind, ViaId, ViaStyle,
+    Circuit, CircuitInstanceId, EscapePolicy, KeepoutId, KeepoutScope, LengthTuningPattern,
+    NetClassId, NetId, PadId, PcbLayout, PcbRoute, PcbRouteSegment, PcbVia, PhaseTuningGroup,
+    PinRef, Plating, Real, ResolvedNetClass, RouteConstraintRegion, RouteId, RouteRuleRegion,
+    RoutingNetAliases, StackupLayerKind, ViaId, ViaStyle,
 };
 
 /// One exact placed pad terminal supplied to a board router.
@@ -226,6 +226,15 @@ pub enum RoutingAdapterError {
     InvalidCircuit,
     /// PCB structure must validate before terminal lowering.
     InvalidLayout,
+    /// A terminal or fixed obstacle refers to a conductor outside the stack.
+    UnknownPadLayer {
+        /// Placed component owning the pad.
+        instance: CircuitInstanceId,
+        /// Physical pad in the local pattern.
+        pad: PadId,
+        /// Unresolved conductor ID before reflection.
+        layer: TraceLayer,
+    },
     /// A semantic object referenced a circuit net without a numeric alias.
     MissingNetAlias(
         /// Logical net that could not be encoded.
@@ -279,6 +288,17 @@ impl std::fmt::Display for RoutingAdapterError {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidCircuit => formatter.write_str("circuit is invalid for routing"),
             Self::InvalidLayout => formatter.write_str("layout is invalid for routing"),
+            Self::UnknownPadLayer {
+                instance,
+                pad,
+                layer,
+            } => write!(
+                formatter,
+                "pad {} on {} refers to unknown conductor {}",
+                pad.as_str(),
+                instance.as_str(),
+                layer.0
+            ),
             Self::MissingNetAlias(net) => {
                 write!(
                     formatter,
@@ -329,7 +349,8 @@ impl std::error::Error for RoutingAdapterError {
 
 impl RoutingProblemReport {
     /// Validate the circuit and board before lowering placed terminals,
-    /// routes, authored vias and realized stitching vias. A missing alias,
+    /// routes, authored vias and realized stitching vias. Rear terminals
+    /// reflect across conductor positions. An unknown terminal layer, missing alias,
     /// failed copper conversion or denied stitching request stops the handoff.
     /// When a complete rule has both widths, use the larger for each member.
     /// An undecided order stops emission with [`RoutingAdapterError::UndecidedWidth`].
@@ -889,24 +910,35 @@ fn via_plating(intent: ViaDrillIntent) -> Plating {
     }
 }
 
-/// Expand each validated placement and pin binding into one terminal per mapped pad.
-/// Transform pad centers to board space and reflect back-side layer numbers
-/// about the largest conductor index. A missing net alias aborts the entire list.
+/// Resolve all local lands in authored order for a terminal or fixed pad.
+/// Keep the instance, pad and missing source ID on failure.
+pub(crate) fn placed_pad_layers(
+    layout: &PcbLayout,
+    placement: &crate::PcbPlacement,
+    pad: &crate::LandPatternPad,
+) -> Result<Vec<TraceLayer>, RoutingAdapterError> {
+    pad.copper_layers
+        .iter()
+        .map(|&layer| {
+            layout
+                .stackup
+                .placed_layer(layer, placement.side)
+                .ok_or_else(|| RoutingAdapterError::UnknownPadLayer {
+                    instance: placement.instance.clone(),
+                    pad: pad.id.clone(),
+                    layer,
+                })
+        })
+        .collect()
+}
+
+/// Expand each validated pin binding into one terminal per mapped pad.
+/// Missing aliases and unknown local conductors abort the entire handoff.
 fn routing_terminals(
     circuit: &Circuit,
     layout: &PcbLayout,
     aliases: &RoutingNetAliases,
 ) -> Result<Vec<RoutingTerminal>, RoutingAdapterError> {
-    let last_layer = layout
-        .stackup
-        .layers
-        .iter()
-        .filter_map(|layer| match layer.kind {
-            StackupLayerKind::Conductor(layer) => Some(layer.0),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
     let mut terminals = Vec::new();
     for placement in &layout.placements {
         let instance = circuit
@@ -933,14 +965,7 @@ fn routing_terminals(
                     .iter()
                     .find(|pad| pad.id == mapping.pad)
                     .expect("validated pin mapping pad exists");
-                let layers = pad
-                    .copper_layers
-                    .iter()
-                    .map(|layer| match placement.side {
-                        BoardSide::Front => *layer,
-                        BoardSide::Back => TraceLayer(last_layer.saturating_sub(layer.0)),
-                    })
-                    .collect();
+                let layers = placed_pad_layers(layout, placement, pad)?;
                 terminals.push(RoutingTerminal {
                     instance: instance.id.clone(),
                     pin: binding.pin.clone(),

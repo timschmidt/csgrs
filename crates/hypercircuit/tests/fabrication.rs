@@ -1,3 +1,6 @@
+//! Exercise aggregate PCB images, manufacturing files, versioned manifests
+//! and the evidence retained when a production input is missing or invalid.
+
 #![cfg(feature = "geometry")]
 
 use hypercircuit::{
@@ -15,12 +18,15 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Construct an exact integer point in the fixture’s source length unit.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Decode the embedded lowercase hex pairs for the production text tests.
+/// The face supplies an outline for `A` and leaves `B` unavailable.
 fn demo_font() -> Vec<u8> {
-    // Compact ttf-parser demo fixture containing one outlined `A` glyph.
+    /// Compact ttf-parser demo fixture containing one outlined `A` glyph.
     const HEX: &str = "000100000007004000020030636d617000090076000001000000002c676c7966f1cb6698000001340000005c68656164f235ddf80000007c0000003668686561066100ca000000b400000024686d74780474006a000000f8000000086c6f6361002e00140000012c000000066d6178700005000b000000d8000000200001000000010000f59c29445f0f3cf5000203e800000000b492f40000000000dc2fa65c00060000025802bc000000030002000000000000000100000400fe70000002580006ffff0258000100000000000000000000000000000002000100000002000b00020000000000000000000000000000000000000000000002580064021c000600000001000000030000000c00040020000000040004000100000041ffff00000041ffffffc000010000000000000014002e0000000200640000025802bc00030007000033112111252111216401f4fe3401a4fe5c02bcfd4428026c000200060000021d02900002000a00001333030113331323272307adc463fef8da60dd593eef42010b0140fdb50290fd70c8c800";
     HEX.as_bytes()
         .as_chunks::<2>()
@@ -37,6 +43,11 @@ fn demo_font() -> Vec<u8> {
         .collect()
 }
 
+/// Require aggregated copper before exporting a via with an open front
+/// mask, a tented back and a separate nonplated slot. Check file roles,
+/// synthetic zone metadata, manifest migration and corruption detection.
+/// With DRC enabled, reparse the package and challenge the drill count,
+/// missing manifest and altered connectivity.
 #[test]
 fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -395,6 +406,9 @@ fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
     )));
 }
 
+/// Place a front-local pad and artwork on the rear and export inch input
+/// in millimeters. Distinguish omitted text from an invalid font or missing
+/// glyph, then retry with a valid face under both predicate policies.
 #[test]
 fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -568,6 +582,13 @@ fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
             .copper_features
             .iter()
             .any(|feature| feature.kind == CopperFeatureKind::Artwork && feature.net.is_none())
+    );
+    assert_eq!(materialized.copper_features.len(), 2);
+    assert!(
+        materialized
+            .copper_features
+            .iter()
+            .all(|feature| feature.layer == back)
     );
     assert_eq!(materialized.process_features.len(), 4);
     assert!(materialized.process_layers.iter().any(|image| {

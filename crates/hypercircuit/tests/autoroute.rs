@@ -4442,3 +4442,102 @@ fn tuning_region_checks_open_intervals_between_contacts() {
     assert_eq!(retry.status, LengthTuningStatus::Applied);
     assert_eq!(retry.realized_length, Some(Real::from(10)));
 }
+
+/// Insert an inner pair whose IDs sort after both outer layers.
+fn rear_layer_stack(layout: &mut PcbLayout) {
+    for (name, index) in [("In2.Cu", 7), ("In1.Cu", 2)] {
+        layout.stackup.layers.insert(
+            1,
+            StackupLayer {
+                name: name.into(),
+                kind: StackupLayerKind::Conductor(TraceLayer(index)),
+                thickness: Real::one(),
+                material: None,
+            },
+        );
+    }
+}
+
+/// Use the same physical layer for a routed endpoint and its obstacle, including unbound lands.
+#[test]
+fn rear_layer_simple_route_obstacles_follow_stack_order() {
+    let (circuit, mut layout) = fixture(true);
+    rear_layer_stack(&mut layout);
+    layout.placements[0].side = BoardSide::Back;
+    let mut unbound = layout.land_patterns[0].pads[0].clone();
+    unbound.id = PadId::new("NC").unwrap();
+    unbound.copper_layers = vec![TraceLayer(2)];
+    layout.land_patterns[0].pads.push(unbound);
+    let report = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    let export = report
+        .export_tscircuit_simple_route_json(
+            &layout,
+            TscircuitRoutingExportOptions {
+                fallback_min_trace_width: Some(Real::one()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&export.json).unwrap();
+    assert_eq!(json["obstacles"][0]["layers"], json!(["B.Cu"]));
+    assert_eq!(json["obstacles"][1]["layers"], json!(["In2.Cu"]));
+    assert_eq!(json["obstacles"][2]["layers"], json!(["F.Cu"]));
+    assert_eq!(
+        json["connections"][0]["pointsToConnect"][0]["layer"],
+        "B.Cu"
+    );
+}
+
+/// A rear footprint's local back pad occupies front copper and must block the phase group.
+#[test]
+fn rear_layer_tuning_checks_the_mirrored_foreign_pad() {
+    let (circuit, mut layout) = differential_fixture();
+    rear_layer_stack(&mut layout);
+    let mut pattern = layout.land_patterns[0].clone();
+    pattern.id = LandPatternId::new("with-obstacle").unwrap();
+    let mut unbound = pattern.pads[0].clone();
+    unbound.id = PadId::new("NC").unwrap();
+    unbound.center = p(-1, 1);
+    unbound.copper_layers = vec![TraceLayer(1)];
+    pattern.pads[0].copper_layers = vec![TraceLayer(1)];
+    pattern.pads.push(unbound);
+    layout.placements[0].side = BoardSide::Back;
+    layout.placements[0].land_pattern = pattern.id.clone();
+    layout.land_patterns.push(pattern);
+    let group = install_differential_phase_tuning(&mut layout);
+    assert!(layout.validate(&circuit).is_valid());
+    let report = layout.realize_phase_tuning(&circuit, &group);
+    assert_eq!(
+        report.issues,
+        vec![PhaseTuningIssue::ClearanceViolation {
+            route: RouteId::new("a-phase-route").unwrap(),
+            obstacle: PhaseTuningObstacle::Pad {
+                instance: CircuitInstanceId::new("A0").unwrap(),
+                pad: PadId::new("NC").unwrap()
+            },
+        }]
+    );
+    assert!(report.apply_to(&layout).is_none());
+}
+
+/// Even unbound lands participate in the router's obstacle inventory.
+#[test]
+fn rear_layer_unmapped_obstacle_retains_missing_layer_error() {
+    let (circuit, mut layout) = fixture(true);
+    let mut fixed = layout.land_patterns[0].pads[0].clone();
+    fixed.id = PadId::new("NC").unwrap();
+    fixed.copper_layers = vec![TraceLayer(8)];
+    layout.land_patterns[0].pads.push(fixed);
+    layout.placements[0].side = BoardSide::Back;
+    let error = layout
+        .negotiated_autoroute(&circuit, NegotiatedRoutePolicy::default())
+        .unwrap_err();
+    assert_eq!(
+        error,
+        NegotiatedRouterError::InvalidProblem(hypercircuit::RoutingAdapterError::UnknownPadLayer {
+            instance: CircuitInstanceId::new("A0").unwrap(),
+            pad: PadId::new("NC").unwrap(),
+            layer: TraceLayer(8)
+        })
+    );
+}

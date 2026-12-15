@@ -1865,3 +1865,227 @@ fn kicad_layer_export_separates_precision_and_validation_failures() {
         ])
     );
 }
+
+/// Place a front land and inner artwork on a board ordered 0, 2, 7, 1.
+fn rear_board() -> (Circuit, PcbLayout) {
+    let (circuit, mut layout) = kicad_stack(4);
+    layout.stackup.layers[2].kind = StackupLayerKind::Conductor(TraceLayer(7));
+    layout.placements[0].side = BoardSide::Back;
+    layout.land_patterns[0].graphics[0].layer = LayerRole::Copper(TraceLayer(2));
+    (circuit, layout)
+}
+
+/// Mirror by position across the intervening dielectric and preserve the local layer list.
+#[test]
+fn rear_layer_terminals_follow_physical_positions() {
+    let (circuit, mut layout) = rear_board();
+    for (local, expected) in [(0, 1), (1, 0), (2, 7), (7, 2)] {
+        layout.land_patterns[0].pads[0].copper_layers = vec![TraceLayer(local)];
+        for side in [BoardSide::Back, BoardSide::Front] {
+            layout.placements[0].side = side;
+            let report = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+            assert_eq!(
+                report.problem.terminals[0].layers,
+                [TraceLayer(if side == BoardSide::Back {
+                    expected
+                } else {
+                    local
+                })]
+            );
+        }
+    }
+}
+
+/// Require physical layer names in the file and the inverse mapping in the reusable pattern.
+#[test]
+fn rear_layer_kicad_replays_local_pad_and_places_artwork() {
+    for count in [2, 4] {
+        let (circuit, mut layout) = kicad_stack(count);
+        layout.placements[0].side = BoardSide::Back;
+        if count == 4 {
+            layout.land_patterns[0].graphics[0].layer = LayerRole::Copper(TraceLayer(2));
+        }
+        let board = layout
+            .export_kicad(&circuit, KiCadExportOptions::default())
+            .unwrap()
+            .board;
+        assert!(board.lines().any(|line| line.trim().starts_with("(pad ") && line.contains(r#"(layers "B.Cu")"#)));
+        if count == 4 {
+            assert!(
+                board
+                    .lines()
+                    .any(|line| line.trim().starts_with("(fp_line ")
+                        && line.contains(r#"(layer "In2.Cu")"#))
+            );
+        }
+        let imported = read_net_board(&board).unwrap();
+        assert_eq!(
+            imported.layout.land_patterns[0].pads[0].copper_layers,
+            [TraceLayer(0)]
+        );
+        let next = RoutingProblemReport::from_layout(&imported.circuit, &imported.layout).unwrap();
+        assert_eq!(next.problem.terminals[0].layers, [TraceLayer(count - 1)]);
+    }
+}
+
+/// A footprint authored on the back shares its front-local pattern with an equivalent front copy.
+#[test]
+fn rear_layer_import_converts_board_names_before_pattern_reuse() {
+    let report = read_net_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal)
+          (6 "In2.Cu" signal) (2 "B.Cu" signal))
+        (footprint "P" (property "Reference" "P1") (at 1 1) (layer "B.Cu")
+          (pad "1" smd rect (at 0 0) (size 1 1) (layers "In2.Cu" "B.Cu")))
+        (footprint "P" (property "Reference" "P2") (at 3 1) (layer "F.Cu")
+          (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "In1.Cu")))
+        (gr_rect (start 0 0) (end 10 10) (layer "Edge.Cuts")))"#,
+    )
+    .unwrap();
+    assert_eq!(report.layout.land_patterns.len(), 1);
+    assert_eq!(
+        report.layout.land_patterns[0].pads[0].copper_layers,
+        [TraceLayer(0), TraceLayer(1)]
+    );
+    assert_eq!(report.layout.placements[0].side, BoardSide::Back);
+    assert_eq!(report.layout.placements[1].side, BoardSide::Front);
+}
+
+/// Check the displayed land itself, independent of the always-visible footprint origin.
+#[test]
+fn rear_layer_svg_filters_physical_lands() {
+    let (circuit, layout) = rear_board();
+    for layer in [0, 2, 7, 1] {
+        let image = layout
+            .to_svg(
+                &circuit,
+                hypercircuit::PcbSvgOptions {
+                    layer: Some(TraceLayer(layer)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(image.svg.contains(r#"data-pad="1""#), layer == 1);
+    }
+}
+
+/// A missing reference cannot be reflected into an existing conductor.
+#[test]
+fn rear_layer_missing_pad_is_rejected() {
+    let (circuit, mut layout) = rear_board();
+    layout.land_patterns[0].pads[0].copper_layers = vec![TraceLayer(8)];
+    for side in [BoardSide::Back, BoardSide::Front] {
+        layout.placements[0].side = side;
+        assert_eq!(
+            RoutingProblemReport::from_layout(&circuit, &layout).unwrap_err(),
+            hypercircuit::RoutingAdapterError::UnknownPadLayer {
+                instance: layout.placements[0].instance.clone(),
+                pad: layout.land_patterns[0].pads[0].id.clone(),
+                layer: TraceLayer(8),
+            }
+        );
+        assert_eq!(
+            layout.to_svg(&circuit, Default::default()).unwrap_err(),
+            hypercircuit::PcbSvgError::InvalidLayout
+        );
+        assert_eq!(
+            layout
+                .export_kicad(&circuit, KiCadExportOptions::default())
+                .unwrap_err(),
+            KiCadExportError::UnknownCopperLayer(TraceLayer(8))
+        );
+    }
+}
+
+/// Physical layer selection also determines the process side of the mask opening.
+#[cfg(feature = "geometry")]
+#[test]
+fn rear_layer_materialization_preserves_pad_and_artwork_ownership() {
+    use hypercircuit::{
+        MaterializationContext, MaterializationOptions, MaterializedCopperIdentity,
+        ProcessLayerRole,
+    };
+    let (circuit, mut layout) = rear_board();
+    layout.routes.clear();
+    layout.zones.clear();
+    layout.vias.clear();
+    layout.land_patterns[0].pads[0].rotation_degrees = Real::zero();
+    for context in [
+        &MaterializationContext::STRICT,
+        &MaterializationContext::APPROXIMATE_512,
+    ] {
+        let result = layout
+            .materialize(
+                &circuit,
+                context,
+                MaterializationOptions {
+                    aggregate_layer_images: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(result.copper_features.len(), 2);
+        for feature in result.copper_features {
+            match feature.identity {
+                MaterializedCopperIdentity::Pad { .. } => assert_eq!(feature.layer, TraceLayer(1)),
+                MaterializedCopperIdentity::Artwork { .. } => {
+                    assert_eq!(feature.layer, TraceLayer(7))
+                }
+                other => panic!("unexpected copper {other:?}"),
+            }
+        }
+        assert!(
+            result
+                .process_features
+                .iter()
+                .any(|f| f.role == ProcessLayerRole::BackSolderMask)
+        );
+        assert!(
+            result
+                .process_features
+                .iter()
+                .all(|f| f.role != ProcessLayerRole::FrontSolderMask)
+        );
+    }
+}
+
+/// A single conductor with an arbitrary identifier reflects to itself.
+#[test]
+fn rear_layer_single_conductor_is_fixed() {
+    let (circuit, mut layout) = fixture();
+    layout.stackup = PcbStackup::single_layer(Real::one(), None);
+    let only = TraceLayer(u16::MAX);
+    layout.stackup.layers[0].kind = StackupLayerKind::Conductor(only);
+    layout.land_patterns[0].pads[0].copper_layers = vec![only];
+    layout.placements[0].side = BoardSide::Back;
+    layout.routes.clear();
+    layout.zones.clear();
+    layout.keepouts.clear();
+    layout.vias.clear();
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    assert_eq!(handoff.problem.terminals[0].layers, [only]);
+}
+
+/// Neither pad nor artwork copper may escape the declared layers in a successful report.
+#[cfg(feature = "geometry")]
+#[test]
+fn rear_layer_unknown_features_stop_materialization() {
+    for artwork in [false, true] {
+        let (circuit, mut layout) = rear_board();
+        layout.land_patterns[0].pads[0].rotation_degrees = Real::zero();
+        if artwork {
+            layout.land_patterns[0].graphics[0].layer = LayerRole::Copper(TraceLayer(8));
+        } else {
+            layout.land_patterns[0].pads[0]
+                .copper_layers
+                .push(TraceLayer(8));
+        }
+        assert!(matches!(
+            layout.materialize(
+                &circuit,
+                &hypercircuit::MaterializationContext::STRICT,
+                hypercircuit::MaterializationOptions::default()
+            ),
+            Err(hypercircuit::GeometryMaterializationError::InvalidSourceModel)
+        ));
+    }
+}

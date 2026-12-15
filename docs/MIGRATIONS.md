@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit rear copper placement (2026-12-15)
+
+Keep pad and copper artwork IDs local to the front-facing land pattern.
+List conductors from front to back in the board stack. Rear placement
+reflects their positions, skipping dielectric and other nonconducting
+layers. For a stack with IDs `[0, 2, 7, 1]`, a local land on `0` goes
+to `1` and a local land on `2` goes to `7`. A middle conductor stays
+in place. The order of the numbers has no bearing on this mapping.
+
+KiCad board pad selectors describe physical layers. Import now inverts
+rear selections before sharing patterns. Export resolves each instance's
+lands and copper artwork on the board. Reimport boards saved through
+the old importer from the original KiCad sources. Older native files
+have no marker distinguishing an imported board ID from an authored
+local ID. For edited files, compare each rear instance against the
+source and check shared patterns before changing any IDs. Regenerate
+routing inputs, previews, DRC reports and fabrication outputs. Review
+positions and rotations independently of layer membership. For example,
+an off-center rear pad can still plot on the wrong side of the instance
+origin. Verify the plotted coordinates against your source before using
+the board for fabrication.
+
+Handle `RoutingAdapterError::UnknownPadLayer { instance, pad, layer }`
+in exhaustive matches. The ID names the missing local conductor. Supply
+that conductor or correct the pattern. Structural layout validation
+alone does not check every pattern against the placed stack.
+
 ## KiCad copper selection and failure reporting (2026-12-15)
 
 Hypercircuit board import expects one layer table. Give each copper

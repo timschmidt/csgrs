@@ -1694,7 +1694,7 @@
       {
         "check": "net-constraint-readiness",
         "check_version": 22,
-        "finding_count": 188,
+        "finding_count": 187,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
         "status": "failed",
@@ -1757,7 +1757,7 @@
   },
   "finding_counts": {
     "authored-component-readiness": 31,
-    "net-constraint-readiness": 188,
+    "net-constraint-readiness": 187,
     "stackup-readiness": 9
   },
   "handoff_omissions": [
@@ -2967,12 +2967,6 @@
     {
       "check": "net-constraint-readiness",
       "evidence_id": "sha256:974e28173fc38cc12e0bea189231db2a2112ef82a30fa8119240daa20454e474",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:12ddcc13403fab9afc36ab7591cac4b619d88cf44d9c0e626d68657e9662b0e6",
       "severity": "error",
       "subjects": []
     },

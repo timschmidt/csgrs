@@ -1,4 +1,9 @@
-//! Audited native 2D PCB review rendering.
+//! Review retained boards and negotiated paths in SVG and HTML.
+//!
+//! Coordinates pass through binary64. The audit records each input
+//! projection, while placement, trigonometry and view bounds use finite
+//! arithmetic. Derived values can overflow or lose small separations.
+//! Keep the native source for decisions about clearance and topology.
 
 use std::fmt::{Display, Formatter, Write};
 
@@ -14,15 +19,16 @@ use crate::{NegotiatedRouteConflictGeometry, NegotiatedRouteReport, NegotiatedRo
 /// Native PCB SVG rendering policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PcbSvgOptions {
-    /// Digits emitted after each decimal point.
+    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
-    /// Optional single copper layer; `None` overlays every layer.
+    /// Optional physical copper layer after placement. `None` overlays every layer.
     pub layer: Option<TraceLayer>,
 }
 
 impl Default for PcbSvgOptions {
+    /// Overlay all conductors with a 20-unit margin and six audit decimals.
     fn default() -> Self {
         Self {
             decimal_places: 6,
@@ -37,9 +43,10 @@ impl Default for PcbSvgOptions {
 pub struct PcbSvgProjection {
     /// Semantic source field.
     pub field: String,
-    /// Exact-aware source spelling.
+    /// Display text of the source scalar before projection.
     pub source: String,
-    /// Decimal token written to SVG.
+    /// Fixed-point spelling of the projected source scalar at the requested
+    /// precision. SVG primitives can use different formatting or transformed values.
     pub emitted: String,
 }
 
@@ -57,7 +64,7 @@ pub struct PcbSvgReport {
 pub struct NegotiatedRouteSvgOptions {
     /// Zero-based retained router pass.
     pub iteration: usize,
-    /// Digits emitted after each decimal point.
+    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
@@ -66,6 +73,7 @@ pub struct NegotiatedRouteSvgOptions {
 }
 
 impl Default for NegotiatedRouteSvgOptions {
+    /// Show pass zero on all layers with six audit decimals and a 20-unit margin.
     fn default() -> Self {
         Self {
             iteration: 0,
@@ -98,7 +106,7 @@ pub struct NegotiatedRouteSvgReport {
 /// Self-contained negotiated-routing replay viewer policy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NegotiatedRouteHtmlOptions {
-    /// Digits emitted after each decimal point.
+    /// Fractional digits in projection records. SVG coordinates use binary64 display formatting.
     pub decimal_places: usize,
     /// Display-space margin around the board bounds.
     pub margin: usize,
@@ -109,6 +117,7 @@ pub struct NegotiatedRouteHtmlOptions {
 }
 
 impl Default for NegotiatedRouteHtmlOptions {
+    /// Title the replay and show all layers using the standard margin and audit precision.
     fn default() -> Self {
         Self {
             decimal_places: 6,
@@ -142,14 +151,21 @@ pub struct NegotiatedRouteHtmlReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NegotiatedRouteSvgError {
     /// Shared PCB projection failed.
-    Pcb(PcbSvgError),
+    Pcb(
+        /// Original structural or projection failure.
+        PcbSvgError,
+    ),
     /// The report does not retain any routing passes.
     EmptyReport,
     /// The report does not retain the requested pass.
-    UnknownIteration(usize),
+    UnknownIteration(
+        /// Requested pass number.
+        usize,
+    ),
 }
 
 impl Display for NegotiatedRouteSvgError {
+    /// Name the missing pass or propagate the shared PCB diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Pcb(error) => Display::fmt(error, formatter),
@@ -175,12 +191,13 @@ impl std::error::Error for NegotiatedRouteSvgError {
 }
 
 impl From<PcbSvgError> for NegotiatedRouteSvgError {
+    /// Keep the original PCB error in the iteration failure chain.
     fn from(error: PcbSvgError) -> Self {
         Self::Pcb(error)
     }
 }
 
-/// Failure to produce a faithful finite PCB review artifact.
+/// Failure while preparing a PCB review image.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PcbSvgError {
     /// Stitching resources were denied before the complete via inventory was available.
@@ -188,15 +205,20 @@ pub enum PcbSvgError {
         /// Original grid limit or solver denial.
         crate::ZoneStitchingError,
     ),
-    /// Circuit or PCB structural validation failed.
+    /// Structural validation failed, a placed pad referenced an absent
+    /// conductor or the requested decimal count was zero.
     InvalidLayout,
     /// An exact scalar had no finite display projection.
-    NonFinite(String),
+    NonFinite(
+        /// Source field whose conversion failed.
+        String,
+    ),
     /// No exterior contour was available for review bounds.
     Empty,
 }
 
 impl Display for PcbSvgError {
+    /// Identify the refused field or the structural, outline or stitching failure.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
@@ -218,7 +240,9 @@ impl std::error::Error for PcbSvgError {
 }
 
 impl NegotiatedRouteReport {
-    /// Renders every retained routing pass into a self-contained interactive viewer.
+    /// Embed an SVG per retained pass, aggregate visible counts and keep every
+    /// projection in pass order. Reject empty histories or any failed frame.
+    /// The caller supplies the matching board. All frames reside in memory.
     pub fn replay_html(
         &self,
         layout: &PcbLayout,
@@ -325,7 +349,11 @@ show(0);
         })
     }
 
-    /// Renders one retained provisional routing pass without reconstructing private grid state.
+    /// Draw the first retained state matching the requested iteration.
+    /// Filter planar edges by layer, transitions by either endpoint and via
+    /// conflicts by inclusive span. Count every failure regardless of layer.
+    /// Missing states, empty outlines and failed projections return errors.
+    /// The caller supplies the board used for this routing run.
     pub fn iteration_svg(
         &self,
         layout: &PcbLayout,
@@ -566,6 +594,7 @@ show(0);
     }
 }
 
+/// Cycle through eight display colors by conductor ID. Colors can repeat.
 fn route_layer_color(layer: TraceLayer) -> &'static str {
     const COLORS: [&str; 8] = [
         "#4cc9f0", "#f72585", "#80ed99", "#ff9f1c", "#b5179e", "#ffd166", "#00b4d8", "#ef476f",
@@ -576,8 +605,11 @@ fn route_layer_color(layer: TraceLayer) -> &'static str {
 impl PcbLayout {
     /// Renders board contours, copper zones, routes, vias, placed pads, and origins.
     ///
-    /// This is a review view, not manufacturing output. Every exact scalar
-    /// crossing the SVG boundary is retained in [`PcbSvgReport::projections`].
+    /// The copper filter uses placed layers. An unknown local pad layer
+    /// returns [`PcbSvgError::InvalidLayout`] even in an overlay.
+    /// Draw authored zone boundaries and include realized stitching vias.
+    /// Placement origins stay visible on all layers. The projection log
+    /// covers source scalars, excluding subsequent finite transforms.
     pub fn to_svg(
         &self,
         circuit: &Circuit,
@@ -720,11 +752,13 @@ impl PcbLayout {
                 .iter()
                 .find(|pattern| pattern.id == placement.land_pattern)
                 .expect("validated placement land pattern must exist");
-            for pad in pattern.pads.iter().filter(|pad| {
-                options
-                    .layer
-                    .is_none_or(|layer| pad.copper_layers.contains(&layer))
-            }) {
+            for pad in &pattern.pads {
+                if !pad
+                    .visible_on_layer(&self.stackup, placement.side, options.layer)
+                    .ok_or(PcbSvgError::InvalidLayout)?
+                {
+                    continue;
+                }
                 let local = projector.point(
                     &format!(
                         "placement.{}.pad.{}.center",
@@ -1095,62 +1129,103 @@ impl PcbLayout {
     }
 }
 
+/// Finite path data shared by board contours and routed traces.
 enum RenderedRouteSegment {
+    /// Straight stroke or edge between projected endpoints.
     Line {
+        /// Traversal origin.
         start: (f64, f64),
+        /// Traversal destination.
         end: (f64, f64),
     },
+    /// Circular support and traversal data for SVG arcs or a complete route circle.
     Arc {
+        /// Projected center used by bounds and full route circles.
         center: (f64, f64),
+        /// Support radius in board units.
         radius: f64,
+        /// First point along the selected sweep.
         start: (f64, f64),
+        /// Last point along the selected sweep.
         end: (f64, f64),
+        /// SVG sweep flag, set for clockwise source traversal.
         sweep: bool,
+        /// Source classification used for the large-arc flag and full route circles.
         sweep_class: ExplicitArcSweepClass,
     },
+    /// Cubic path with its two original control handles projected separately.
     CubicBezier {
+        /// Point at parameter zero.
         start: (f64, f64),
+        /// Handle adjacent to the start.
         control0: (f64, f64),
+        /// Handle adjacent to the end.
         control1: (f64, f64),
+        /// Point at parameter one.
         end: (f64, f64),
     },
 }
 
+/// Projected pad outline before adding its drill and source attributes.
 enum RenderedPadShape {
+    /// Disk centered on the placed pad.
     Circle {
+        /// Full disk width before conversion to a radius.
         diameter: f64,
     },
+    /// Oriented rectangle, including rounded and obround pads.
     Rectangle {
+        /// Local extent along the first pad axis.
         width: f64,
+        /// Local extent along the second pad axis.
         height: f64,
+        /// Zero for a square corner and half the shorter side for an obround.
         radius: f64,
     },
+    /// Explicit polygon whose vertices already include local rotation and placement.
     Polygon {
+        /// Projected board vertices in authored sequence.
         points: Vec<(f64, f64)>,
     },
 }
 
+/// One visible land with stable identifiers for SVG data attributes.
 struct RenderedPad {
+    /// Component instance owning this occurrence.
     instance: String,
+    /// Reusable land pattern identifier.
     pattern: String,
+    /// Pad identifier within the pattern.
     pad: String,
+    /// Board-space pivot for rectangles, circles and round drills.
     center: (f64, f64),
+    /// Degrees for rectangle rotation, subtracting the pad angle on the back.
     rotation: f64,
+    /// Finite outline selected from the authored pad family.
     shape: RenderedPadShape,
+    /// Optional opening drawn over this land.
     drill: Option<RenderedDrill>,
 }
 
+/// Finite drill graphics for a visible pad.
 enum RenderedDrill {
+    /// Concentric circular hole.
     Round {
+        /// Full opening width in board units.
         diameter: f64,
     },
+    /// Round-ended stroke between transformed slot centers.
     Slot {
+        /// First cap center after pad rotation and placement.
         start: (f64, f64),
+        /// Last cap center after pad rotation and placement.
         end: (f64, f64),
+        /// Stroke width and cap diameter.
         width: f64,
     },
 }
 
+/// Reflect local X on the back, then rotate and translate in binary64 board space.
 fn transform(
     local: (f64, f64),
     origin: (f64, f64),
@@ -1170,6 +1245,7 @@ fn transform(
     )
 }
 
+/// Rotate a local pad vertex or drill endpoint about the pad origin in degrees.
 fn rotate(point: (f64, f64), rotation_degrees: f64) -> (f64, f64) {
     let angle = rotation_degrees.to_radians();
     let cosine = angle.cos();
@@ -1180,12 +1256,16 @@ fn rotate(point: (f64, f64), rotation_degrees: f64) -> (f64, f64) {
     )
 }
 
+/// Collect scalar projections for one board or routing frame, in consumption order.
 struct Projector {
+    /// Fixed fractional precision for the audit text only.
     decimal_places: usize,
+    /// One record per successful conversion, including repeated fields.
     projections: Vec<PcbSvgProjection>,
 }
 
 impl Projector {
+    /// Begin an empty log with the caller’s requested audit precision.
     fn new(decimal_places: usize) -> Self {
         Self {
             decimal_places,
@@ -1193,6 +1273,7 @@ impl Projector {
         }
     }
 
+    /// Project a vertex list in order, indexing field names for diagnostics.
     fn points(&mut self, field: &str, points: &[Point2]) -> Result<Vec<(f64, f64)>, PcbSvgError> {
         points
             .iter()
@@ -1201,6 +1282,7 @@ impl Projector {
             .collect()
     }
 
+    /// Project each native path segment, keeping its traversal and sweep classification.
     fn contour(
         &mut self,
         field: &str,
@@ -1237,6 +1319,7 @@ impl Projector {
             .collect()
     }
 
+    /// Project X before Y and propagate the first missing finite coordinate.
     fn point(&mut self, field: &str, point: &Point2) -> Result<(f64, f64), PcbSvgError> {
         Ok((
             self.value(&format!("{field}.x"), &point.x)?,
@@ -1244,6 +1327,8 @@ impl Projector {
         ))
     }
 
+    /// Reject unavailable or nonfinite binary64 values. Log the source and formatted
+    /// projection before returning the unrounded binary64 value for drawing.
     fn value(&mut self, field: &str, value: &Real) -> Result<f64, PcbSvgError> {
         let Some(finite) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
             return Err(PcbSvgError::NonFinite(field.into()));
@@ -1257,6 +1342,8 @@ impl Projector {
     }
 }
 
+/// Include line endpoints, full support-circle boxes and cubic control hulls.
+/// These finite bounds can exceed the visible span.
 fn include_contour_bounds(bounds: &mut Bounds, contour: &[RenderedRouteSegment]) {
     for segment in contour {
         match segment {
@@ -1282,6 +1369,8 @@ fn include_contour_bounds(bounds: &mut Bounds, contour: &[RenderedRouteSegment])
     }
 }
 
+/// Emit one closed path in traversal order or an empty string for no segments.
+/// Each arc uses one endpoint command, which cannot show a complete circle.
 fn svg_contour_path(contour: &[RenderedRouteSegment]) -> String {
     let Some(first) = contour.first() else {
         return String::new();
@@ -1329,16 +1418,23 @@ fn svg_contour_path(contour: &[RenderedRouteSegment]) -> String {
     path
 }
 
+/// Axis-aligned review bounds initialized by the first included point.
 #[derive(Default)]
 struct Bounds {
+    /// Leftmost included coordinate before the margin.
     min_x: f64,
+    /// Smallest included vertical coordinate.
     min_y: f64,
+    /// Rightmost included coordinate before the margin.
     max_x: f64,
+    /// Largest included vertical coordinate.
     max_y: f64,
+    /// Whether a point has initialized all four extrema.
     valid: bool,
 }
 
 impl Bounds {
+    /// Seed or extend each component range with a projected point.
     fn include(&mut self, x: f64, y: f64) {
         if self.valid {
             self.min_x = self.min_x.min(x);
@@ -1355,6 +1451,7 @@ impl Bounds {
     }
 }
 
+/// Format projected coordinate pairs as a space-separated SVG point list.
 fn svg_points(points: &[(f64, f64)]) -> String {
     points
         .iter()
@@ -1363,6 +1460,7 @@ fn svg_points(points: &[(f64, f64)]) -> String {
         .join(" ")
 }
 
+/// Escape the five markup characters for text or quoted attributes.
 fn xml(value: &str) -> String {
     value
         .replace('&', "&amp;")

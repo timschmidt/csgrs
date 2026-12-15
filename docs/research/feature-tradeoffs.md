@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit rear copper placement (15 December 2026)
+
+Keep stack-order reflection and explicit failure on absent local conductors.
+The lookup scans conductors without building a per-placement map. The
+four layout probes below made identical allocation requests and produced
+identical dispatch traces before (`49b851102`) and after this change.
+
+| Completed fixture | Requests | Requested bytes | Dispatch events |
+| --- | ---: | ---: | ---: |
+| Board export | 895 | 53,185 | 404 |
+| Edit and reimport | 5,348 | 272,662 | 1,463 |
+| Stackup and rule replay | 6,051 | 318,268 | 1,576 |
+| Composite class import | 3,169 | 178,712 | 927 |
+
+Two fresh development processes per revision agreed on allocations,
+including reallocations, fixture setup and checks on x86_64 Linux.
+Standalone rlib bytes went from 92,026,854 to 92,022,276, summed object
+text from 10,893,024 to 10,894,341 and linked probe text from 31,276,557
+to 31,282,477. These probes exercise existing board workflows. Measure
+large stacks with many rear placements and deployed size at release.
+See the [audit](rustdoc-audit.md) for separate rear-layer regressions.
+
 ### KiCad copper selection and export diagnostics (15 December 2026)
 
 Keep unique copper declarations, checked feature references, selected

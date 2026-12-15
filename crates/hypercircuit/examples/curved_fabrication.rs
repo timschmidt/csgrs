@@ -1,5 +1,6 @@
-//! Release a board with exact cubic exterior/cutout truth through an explicit
-//! bounded CAM projection policy.
+//! Retain cubic board contours in the design and request a polyline
+//! projection for CAM. A clean CAM audit covers that export. Other release
+//! gates and fidelity to the original curves require separate evidence.
 
 use hypercircuit::{
     AdapterKind, BoardContour, BoardId, BoardOutline, CircuitId, Design, FabricationExportOptions,
@@ -9,10 +10,14 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{CubicBezier, LinePathSegment, TraceLayer};
 
+/// Use exact integer millimeter coordinates for endpoints and controls.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Build a one-layer board and cutout with one cubic edge each. Request
+/// a 0.01 mm chord error for fabrication, check both projection records and
+/// require a clean CAM audit. Construction or audit failure panics.
 fn main() {
     let exterior = BoardContour::from_segments(vec![
         LinePathSegment::new(

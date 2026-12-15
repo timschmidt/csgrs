@@ -40858,6 +40858,135 @@ Verified 64 files (345,055 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `2de376f6b949519718ec8ab6e77ab21889c68bb4eed74defb6675fc15e381dd4`.
 
+## Hypercircuit rear copper placement and manufacturing fixtures (2026-12-15)
+
+Reproduced the centered rear pad discrepancy on `49b851102`. KiCad
+CLI 9.0.2 plotted the (5, 5) land on front copper. With conductors
+0, 2, 3, 1 the routing adapter chose 3 instead of 1. Five layout
+tests and two routing tests failed before the change. The acceptance
+domain is a validated stack with distinct conductor IDs and references
+from either side of a reusable pattern. Preserve physical identity,
+report an absent ID and keep the conductor selection through later
+operations (P6, P19, P29–P30 and P35–P37).
+
+- In `crates/hypercircuit/src/layout.rs` the stack owns reflection.
+  Reversing conductor positions twice restores every ID, including an
+  odd stack's middle conductor. Nonconductors have no position in this
+  permutation. A missing ID cannot turn into conductor zero. Checked
+  terminal and fixed obstacle lowering, phase collisions and external
+  obstacles in `crates/hypercircuit/src/routing.rs`,
+  `crates/hypercircuit/src/autoroute.rs`,
+  `crates/hypercircuit/src/route_constraints.rs` and
+  `crates/hypercircuit/src/tscircuit_routing.rs`. Structural validation
+  alone still allows a portable pattern with an unresolved reference.
+- Reviewed placed copper and process roles in
+  `crates/hypercircuit/src/materialize.rs`, pad and artwork emission in
+  `crates/hypercircuit/src/kicad.rs` and board-to-local pad conversion
+  before pattern reuse in `crates/hypercircuit/src/kicad_import.rs`.
+  This review covers the affected paths. Materialization still has
+  117 undocumented authored items in the all-feature inventory.
+  See `docs/MIGRATIONS.md` for recovery from older imports.
+- Reviewed `crates/hypercircuit/src/preview.rs` throughout, including
+  iteration selection, layer and transition filters, conflicts, source
+  attributes, replay storage, finite projections, bounds and XML.
+  The log's fractional precision does not round subsequent drawing
+  arithmetic. A finite input projection cannot rule out later overflow.
+  Layout validation rejects coincident endpoints in board contours.
+  Circular routes have a separate full-circle rendering path.
+- In `crates/hypercircuit/tests/layout.rs` and
+  `crates/hypercircuit/tests/autoroute.rs` the eleven retained regressions
+  exercise sparse and single-layer IDs, both sides, explicit failures,
+  KiCad reuse and replay, visible pads, routed and unbound obstacles,
+  phase tuning and placement under both materialization policies.
+  Independent Gerber plots from two and four layers each contain the
+  (5, 5) flash once on the rear and nowhere else.
+- Reviewed `crates/hypercircuit/tests/materialize.rs` and
+  `crates/hypercircuit/tests/fabrication.rs` throughout. Distinguished
+  feature identity from layer completion, 3D drill evidence from glTF
+  projection and file integrity from independent CAM parsing. The rear
+  process fixture now requires both copper features on the back.
+  The font tests distinguish an omitted text policy, a rejected face
+  and a missing glyph on a valid face. Reviewed the exact source
+  contours and explicit 0.01 mm chord policy in
+  `crates/hypercircuit/examples/curved_fabrication.rs`. Running it
+  produced three files in memory and two recorded cubic projections.
+
+### Easyduino snapshot review
+
+In `crates/hypercircuit/tests/fixtures/easyduino/`, checked the original
+KiCad board selectors for Nano J2 pads 1–6 and RP2040 TP5, TP6 and TP7
+pad 1. Each names `B.Cu` on a rear instance. Changed just nine bytes
+across both native files, keeping historical scalar spellings. Checked
+stored and regenerated hashes independently. Each of the nine pads
+must materialize exactly once on board ID 3 in
+`crates/hypercircuit/tests/easyduino.rs`.
+
+The fast snapshots on the prior native inputs reproduced 228 and 333
+findings. The new files contain 227 and 319. Matched the removed front
+clearances by evidence ID, layer, location and multiplicity. One was
+at (181.8, 95.96), five at (145.1, 107.3), four at (146.45, 107.3)
+and five at (147.25, 107.3). Verified all surviving records in order
+and all remaining coverage metadata.
+
+The ordinary snapshot still held check version 1 across 960 records.
+The new routine test failed at Nano's first check against version 22.
+It checks ordered plan identity and policy across both snapshots and
+reconciles ordinary finding totals internally. Fast runs omit authored
+zones and aggregate images. Their outcomes can differ.
+
+Replayed the selected-board release path in
+`crates/hypercircuit/benches/easyduino_full_pipeline.rs` on all six
+boards, writing each report's snapshot object to scratch. Compared the
+baseline and retained sources with matched release dependencies.
+Uno, ESP32, ESP32S3 and STM32F103 matched byte for byte. Nano lost one
+net clearance error. RP2040 lost fourteen and its front mask spacing
+check went from uncertain to passed. The previous projection failed
+the closed finite ring requirement. Checked each remaining field
+against the baseline. The older stored snapshot also predates changes
+to the CAM and assembly audits. All six assembly audits now pass and
+Uno retains one CAM issue. Every board has release blockers and 145
+skipped checks. The documented `drc,interchange` build reproduced all
+six all-feature snapshot objects byte for byte. Verified array order
+and bytes with the benchmark's serializer. The unfiltered single-process
+benchmark was not timed or run as a unit.
+
+### Audit checks and open work
+
+Focused layout, interchange and all-feature suites passed 204, 336 and
+423 tests respectively. Materialization and fabrication passed five
+more in each of geometry and all features. Both doctest runs passed.
+The optimized routing corpus and all twelve Easyduino tests passed
+across invocations, including Nano's two-policy aggregate. Workspace
+formatting, affected Clippy targets and private HTML builds passed
+with warnings denied for Clippy and rustdoc. The four matched layout
+probes retained all dispatch counts and allocation requests. See
+`docs/research/feature-tradeoffs.md` for sizes and limits.
+
+Extended `scripts/test-hypercircuit-rustdoc.py`. Removing the docs for
+`placed_layer`, `placed_pad_layers` or `RenderedDrill` separately in
+scratch JSON failed the gate. Inspected rendered pages and expanded
+tests, including all six generated Easyduino cases. The library inventory
+excludes derived trait members. Counts measure prose presence only.
+
+| Configuration | Root re-exports | Documented / emitted authored items |
+| --- | ---: | ---: |
+| layout | 585 | 6,840 / 7,446 |
+| interchange | 653 | 8,170 / 8,776 |
+| all features | 773 | 9,368 / 10,264 |
+
+The independent `angleprobe.py` still finds coordinate mismatches.
+For local (2, 1) about (5, 5), the native rear position at zero
+rotation is (3, 6) and the Gerber flash corresponds to (7, 6).
+At 90 degrees native front and rear positions are (4, 7) and (4, 3).
+Both plots correspond to (6, 3). All four apertures retain the same
+30-degree pad rotation. The conductor tests do not certify these
+coordinates. The prior HyperDRC worker-time gate remains unresolved.
+
+Verified 98 files (383,719 bytes) on local evidence branch
+`rustdoc-rear-20261215` at `9e91e95e7c82279b59531850d26bad668964c619`.
+The digest in `docs/evidence-archive.tsv` is
+`d060926a9c445384abca2323aefd6fdcdf3b8a87c2f92bb1c191012a7ade811d`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -40887,9 +41016,10 @@ application. Continue the remaining builder review. Follow unresolved graph
 diagnostics through hierarchy, editing, interface and schematic
 consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
-object keys, zero-length paths and semantic restoration diagnostics. Check
-the interaction of back-side pad layer mapping with nonconsecutive conductor
-IDs across import, placement, routing and materialization.
+object keys, zero-length paths and semantic restoration diagnostics. Trace
+KiCad board axes, pad angles and rear origins through import, export,
+footprint graphics and plotted output. Review sparse via spans, preview
+overflow and routing problems supplied with a different layout.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
@@ -40951,8 +41081,8 @@ output. The mixed-unit access witness uses native panel axes. Trace evidence-spe
 and UTF-8 failures converted into diagnostic text. Reconcile which fabrication files
 and blocker counts are independently checked against the release catalog
 and which come from the inner fabrication manifest.
-Reconcile the unfiltered ordinary Easyduino release snapshot against complete
-release reports separately from the fast snapshots and the selected-board gate.
+Trace the remaining Uno CAM discrepancy and the earlier RP2040 front-mask
+projection failure independently of the rear placement correction.
 
 Trace dense matrix copies, rational row normalization and scalar operations
 between cancellation polls. Dense allocation failure and peak memory still

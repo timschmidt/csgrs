@@ -1,3 +1,6 @@
+//! Follow authored routes, vias and zone policies into strict materialization,
+//! layer images, drill evidence and downstream review formats.
+
 #![cfg(feature = "geometry")]
 
 use hypercircuit::{
@@ -9,10 +12,13 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Construct a board point with exact integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Five connected legs of one trace must yield one source-addressable
+/// copper feature, regardless of the number of supporting line segments.
 #[test]
 fn multi_segment_orthogonal_route_materializes_as_one_source_feature() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -92,6 +98,11 @@ fn multi_segment_orthogonal_route_materializes_as_one_source_feature() {
     assert_eq!(route_features, 1);
 }
 
+/// Pour a hatched thermal zone around a foreign trace, a keepout and a
+/// plated via. Check source identity even when an aggregate has a blocker.
+/// Follow drill subtraction through the realized 3D layers and an added
+/// slot. With DRC enabled, check slot warnings and a blocking keepout
+/// violation or explicit geometry uncertainty, then reparse the KiCad board.
 #[test]
 fn declarative_board_materializes_source_addressable_copper_and_drills() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -413,6 +424,10 @@ fn declarative_board_materializes_source_addressable_copper_and_drills() {
     }
 }
 
+/// Separate three rectangular islands with areas 30, 50 and 90. Only
+/// the middle one touches the route. At threshold 40 the small isolated
+/// island contributes to both pruning counters and the large one survives.
+/// Check representative points and the policy carried by each export.
 #[test]
 fn zone_island_policy_prunes_unconnected_and_exact_undersized_components() {
     let ground = NetId::new("GND").unwrap();

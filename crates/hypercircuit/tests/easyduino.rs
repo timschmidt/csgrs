@@ -261,6 +261,63 @@ fn manifest_pins_the_complete_easyduino_repository_inventory() {
     }
 }
 
+/// Catch stale release evidence without pouring zones. Both runs use the same
+/// default check plan and policy. Their outcomes and findings may differ.
+/// Compare totals within the release since a finding can use a different
+/// name from the check that emitted it.
+#[test]
+fn ordinary_release_tracks_the_default_check_plan_and_accounts_for_every_finding() {
+    let root = fixture_root();
+    let releases: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(root.join("ordinary-release.json")).unwrap()).unwrap();
+    let boards = manifest().boards;
+    assert_eq!(releases.len(), boards.len());
+    for (release, board) in releases.iter().zip(boards) {
+        let slug = board.slug;
+        assert_eq!(release["board"], slug);
+        let path = root.join("fast-drc").join(format!("{slug}.json"));
+        let fast: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            release["capability_profile"], fast["capability_profile"],
+            "{slug}"
+        );
+        assert_eq!(
+            release["coverage"]["registry_version"], fast["coverage"]["registry_version"],
+            "{slug}"
+        );
+        let checks = release["coverage"]["checks"].as_array().unwrap();
+        let expected = fast["coverage"]["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), expected.len(), "{slug}");
+        for (actual, planned) in checks.iter().zip(expected) {
+            for key in [
+                "check",
+                "check_version",
+                "tool",
+                "tool_version",
+                "policy_digest",
+            ] {
+                assert_eq!(
+                    actual.get(key).unwrap(),
+                    &planned[key],
+                    "{slug} {} {key}",
+                    planned["check"]
+                );
+            }
+        }
+        let reported = release["finding_counts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|count| count.as_u64().unwrap())
+            .sum::<u64>();
+        let accounted = checks
+            .iter()
+            .map(|check| check["finding_count"].as_u64().unwrap())
+            .sum::<u64>();
+        assert_eq!(reported, accounted, "{slug} ordinary release findings");
+    }
+}
+
 /// Check file hashes, circuit and layout validity, named copper connectivity, and complete
 /// native document equality.
 #[test]
@@ -352,6 +409,34 @@ fn run_fast_hyperdrc(slug: &str) {
     assert!(materialized.copper_layers.is_empty());
     assert!(materialized.process_layers.is_empty());
     assert!(materialized.copper_features.len() >= board.routes + board.vias);
+
+    // These single-face lands name B.Cu explicitly in the pinned boards.
+    // Their board ID is 3. Check individual pads before comparing DRC totals.
+    let rear_pads: &[(&str, &[&str])] = match slug {
+        "nano" => &[("J2", &["1", "2", "3", "4", "5", "6"])],
+        "rp2040" => &[("TP5", &["1"]), ("TP6", &["1"]), ("TP7", &["1"])],
+        _ => &[],
+    };
+    for &(reference, pads) in rear_pads {
+        let mut lands = materialized
+            .copper_features
+            .iter()
+            .filter_map(|feature| match &feature.identity {
+                MaterializedCopperIdentity::Pad { instance, pad, .. }
+                    if instance.as_str() == reference =>
+                {
+                    Some((pad.as_str(), feature.layer.0))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        lands.sort_unstable();
+        assert_eq!(
+            lands,
+            pads.iter().map(|&id| (id, 3)).collect::<Vec<_>>(),
+            "{slug} {reference} lands"
+        );
+    }
 
     let mut expected = Vec::new();
     for route in &layout.routes {

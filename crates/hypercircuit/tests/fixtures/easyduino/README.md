@@ -23,10 +23,18 @@ cargo run -p hypercircuit --example easyduino_fixture_generator --features "drc 
 ```
 
 Omitting the directory writes to the tracked `native/` fixtures. The manifest
-pins those original bytes with `native_sha256`. Where the current writer emits
+pins the checked-in bytes with `native_sha256`. Where the current writer emits
 the shared `Sqrt2` constant for a historical square-root-of-two expression,
 `regenerated_sha256` pins the fresh output separately. The integration test
 checks both byte digests and compares the decoded board with the fresh import.
+
+The 2026-12-15 rear copper correction changed only the local layer ID
+from 3 to 0 for Nano J2 pads 1–6 and RP2040 TP5, TP6 and TP7 pad 1.
+Each upstream footprint and land selects `B.Cu`. The materialization test
+checks that each pad produces exactly one land on physical conductor 3.
+The fast snapshots lost one front-layer clearance finding on Nano and
+14 on RP2040. All other findings retain their order and identity.
+Revision `49b851102` preserves the earlier files and digests.
 
 The routine tests omit authored zones only while materializing. KiCad's cached
 filled polygons are derived output, while the editable zone boundary/policy is
@@ -48,6 +56,18 @@ time the fabrication, CAM and assembly path after materialization. In
 `profile`, leave `EASYDUINO_CHECK` unset for the default registry, give one
 registered check slug, or use `none` to measure the other stages without DRC.
 Invalid selections fail before board processing.
+
+The routine registry test checks that both snapshots cover the same
+ordered check versions, tool and policy. It also compares the sum of
+the ordinary per-check counts with the number of reported findings.
+Only a full run exercises zone pouring and the manufacturing audits.
+
+The 2026-12-15 refresh covers all six boards at check version 22.
+The previous snapshot used version 1. Comparing full runs on both sides
+of the rear copper change isolated the same 15 clearance findings as
+in the fast run. RP2040 also lost an uncertain front-mask projection
+when the three lands moved to the rear. The other four boards matched
+the pre-change run byte for byte. Every board retains release blockers.
 
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against

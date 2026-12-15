@@ -759,7 +759,7 @@ fn connection_json(
 }
 
 /// Rotate each pad box about its local origin, apply component placement and
-/// attach every matching logical net. Back placement reflects conductor indices.
+/// attach every matching logical net. Back placement reflects conductor positions.
 fn append_pad_obstacles(
     problem: &RoutingProblem,
     layout: &PcbLayout,
@@ -767,12 +767,6 @@ fn append_pad_obstacles(
     omissions: &mut Vec<TscircuitRoutingOmission>,
     output: &mut Vec<Value>,
 ) -> Result<(), TscircuitRoutingError> {
-    let last_layer = problem
-        .layer_aliases
-        .iter()
-        .map(|alias| alias.layer.0)
-        .max()
-        .unwrap_or(0);
     for placement in &layout.placements {
         let pattern = layout
             .land_patterns
@@ -810,11 +804,13 @@ fn append_pad_obstacles(
             let layers = pad
                 .copper_layers
                 .iter()
-                .map(|layer| match placement.side {
-                    BoardSide::Front => *layer,
-                    BoardSide::Back => TraceLayer(last_layer.saturating_sub(layer.0)),
+                .map(|&layer| {
+                    let placed = layout
+                        .stackup
+                        .placed_layer(layer, placement.side)
+                        .ok_or_else(|| TscircuitRoutingError::UnknownLayer(layer.0.to_string()))?;
+                    layer_name(problem, placed).map(|name| Value::String(name.into()))
                 })
-                .map(|layer| layer_name(problem, layer).map(|name| Value::String(name.into())))
                 .collect::<Result<Vec<_>, _>>()?;
             let connected = problem
                 .terminals

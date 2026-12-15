@@ -23,7 +23,7 @@ use hyperpath::{
 use hyperreal::Real;
 
 use crate::{
-    BoardBoundaryGeometry, BoardSide, Circuit, DifferentialPair, DifferentialPairId, EscapePolicy,
+    BoardBoundaryGeometry, Circuit, DifferentialPair, DifferentialPairId, EscapePolicy,
     EscapePolicyId, KeepoutScope, NetId, PadShape, PcbLayout, PcbPlacement, PcbRouteSegment,
     PlacementPinAccessDirection, PlacementPinAccessIssue, PlacementPinAccessPolicy,
     PlacementPinAccessProbeEvidence, PlacementPinAccessReport, PlacementPinAccessStatus,
@@ -2104,10 +2104,11 @@ impl FixedObstacles {
                 let clearance = net
                     .as_ref()
                     .map_or_else(Real::zero, |net| net_rule(handoff, net, policy).1);
-                let layers = terminal.map_or_else(
-                    || placed_pad_layers(layout, placement, &pad.copper_layers),
-                    |terminal| terminal.layers.clone(),
-                );
+                let layers = match terminal {
+                    Some(terminal) => terminal.layers.clone(),
+                    None => crate::routing::placed_pad_layers(layout, placement, pad)
+                        .map_err(NegotiatedRouterError::InvalidProblem)?,
+                };
                 result.pads.push(FixedPad {
                     net,
                     layers,
@@ -2121,32 +2122,6 @@ impl FixedObstacles {
         }
         Ok(result)
     }
-}
-
-/// Preserve front-side layers. Reflect back-side layer numbers about the largest conductor
-/// number with saturating subtraction.
-fn placed_pad_layers(
-    layout: &PcbLayout,
-    placement: &PcbPlacement,
-    layers: &[TraceLayer],
-) -> Vec<TraceLayer> {
-    if placement.side == BoardSide::Front {
-        return layers.to_vec();
-    }
-    let last = layout
-        .stackup
-        .layers
-        .iter()
-        .filter_map(|candidate| match candidate.kind {
-            crate::StackupLayerKind::Conductor(layer) => Some(layer.0),
-            _ => None,
-        })
-        .max()
-        .unwrap_or_default();
-    layers
-        .iter()
-        .map(|layer| TraceLayer(last.saturating_sub(layer.0)))
-        .collect()
 }
 
 /// Take exact magnitude for coordinate spans, offsets and skew.

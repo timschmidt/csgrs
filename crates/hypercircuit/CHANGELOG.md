@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Rear pad lands and copper artwork now follow stack order across
+  routing, preview, materialization and KiCad exchange. Handle
+  `RoutingAdapterError::UnknownPadLayer` and review older imported
+  boards using the [migration notes](../../docs/MIGRATIONS.md).
 - KiCad import checks copper declarations and distinguishes inner,
   outer and all-layer masks. Export preserves drilled pad selections,
   checks routing indices and reports unsupported class policy even

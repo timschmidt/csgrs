@@ -38,7 +38,8 @@ use crate::{
 pub enum LayerRole {
     /// Copper routing or plane layer.
     Copper(
-        /// Routing index referenced by artwork on this copper layer.
+        /// Footprint-local conductor ID. Rear placement reflects its position
+        /// in the physical stack, just as for pad lands.
         #[cfg_attr(
             feature = "interchange",
             serde(with = "crate::interchange::trace_layer")
@@ -174,6 +175,23 @@ pub struct PcbStackup {
 }
 
 impl PcbStackup {
+    /// Map a local copper ID to the board, or invert that mapping on import.
+    /// On a stack with distinct IDs this is an involution. Front placement
+    /// preserves each position and rear placement exchanges opposite positions,
+    /// skipping all nonconductors. A lone or middle conductor maps to itself.
+    /// Return `None` for an absent ID. Layout validation rejects duplicate IDs.
+    pub(crate) fn placed_layer(&self, layer: TraceLayer, side: BoardSide) -> Option<TraceLayer> {
+        let conductors = self.layers.iter().filter_map(|entry| match entry.kind {
+            StackupLayerKind::Conductor(id) => Some(id),
+            _ => None,
+        });
+        let position = conductors.clone().position(|id| id == layer)?;
+        match side {
+            BoardSide::Front => Some(layer),
+            BoardSide::Back => conductors.rev().nth(position),
+        }
+    }
+
     /// Creates a one-copper-layer stackup for simple prototypes.
     pub fn single_layer(thickness: Real, material: Option<String>) -> Self {
         Self {
@@ -385,7 +403,9 @@ pub struct LandPatternPad {
     pub center: Point2,
     /// Counter-clockwise rotation around the pad center in exact degrees.
     pub rotation_degrees: Real,
-    /// Copper layers carrying a land for this pad.
+    /// Conductor IDs carrying lands in the front-facing pattern. Rear placement
+    /// reflects conductor positions in stack order. IDs need not be consecutive.
+    /// A drilled pad may select only a subset of the stack.
     #[cfg_attr(
         feature = "interchange",
         serde(with = "crate::interchange::trace_layers")
@@ -401,6 +421,24 @@ pub struct LandPatternPad {
     pub solder_mask_margin: Option<Real>,
     /// Exact paste expansion/reduction; `None` delegates to downstream policy.
     pub paste_margin: Option<Real>,
+}
+
+impl LandPatternPad {
+    /// Check a physical layer filter after placement. An absent filter shows
+    /// even pads without copper. Validate every reference, including those
+    /// after a match, and return `None` on an unknown conductor.
+    pub(crate) fn visible_on_layer(
+        &self,
+        stackup: &PcbStackup,
+        side: BoardSide,
+        selected: Option<TraceLayer>,
+    ) -> Option<bool> {
+        let mut visible = selected.is_none();
+        for &layer in &self.copper_layers {
+            visible |= Some(stackup.placed_layer(layer, side)?) == selected;
+        }
+        Some(visible)
+    }
 }
 
 /// Mapping from an electrical pin to one or more physical pads.

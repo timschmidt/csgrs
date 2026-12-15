@@ -1694,7 +1694,7 @@
       {
         "check": "net-constraint-readiness",
         "check_version": 22,
-        "finding_count": 259,
+        "finding_count": 245,
         "normalized_input_digests": [],
         "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
         "status": "failed",
@@ -1757,7 +1757,7 @@
   },
   "finding_counts": {
     "authored-component-readiness": 65,
-    "net-constraint-readiness": 259,
+    "net-constraint-readiness": 245,
     "stackup-readiness": 9
   },
   "handoff_omissions": [
@@ -2838,43 +2838,13 @@
     },
     {
       "check": "net-constraint-readiness",
-      "evidence_id": "sha256:824ec43ecec80c1e61ff95390344663a71bb4f28092864f81a042543e0aadd15",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
       "evidence_id": "sha256:e6661ad6263f4454a9284fc711888648cedbf042de6e5db9aa7960b70c46f8c2",
       "severity": "error",
       "subjects": []
     },
     {
       "check": "net-constraint-readiness",
-      "evidence_id": "sha256:32cdbc1fe5953c4924148598a8afe89372d66ae0920cb8887939131c6a43cf2d",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
       "evidence_id": "sha256:2658a2d1470eada5f625c577d599528b13c30ffa1d3e940f8638a62854fcbd7e",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:7485fccd5b0e0d6f31cbb50b7f3863dbc115e4c3a605f3ad600bbb685faa0838",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:145e475a2255383be379975a4470a73d0c3531cccf145889276c9c20dd175c57",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:a3209f2286e0214dc8c480baf3d01fc1819e1d00c7d8abd24f8540f791cac05f",
       "severity": "error",
       "subjects": []
     },
@@ -2994,30 +2964,6 @@
     },
     {
       "check": "net-constraint-readiness",
-      "evidence_id": "sha256:47104308f94b8dc39a3967df129a09389edfbd678ba336200e5e47eb4aa71505",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:ec3f59e93287043b2de49ab4c93239241552857d484d4fdb8a990a65b3bf4c0d",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:da06d7b800d44d03283176aa248ffa8454304b83713634660dd021b4482fab35",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:ec3f59e93287043b2de49ab4c93239241552857d484d4fdb8a990a65b3bf4c0d",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
       "evidence_id": "sha256:2fa498daeac9b7a1892eea2c4ed094e826670caac762cb38447cc63c5cccd02d",
       "severity": "error",
       "subjects": []
@@ -3042,18 +2988,6 @@
     },
     {
       "check": "net-constraint-readiness",
-      "evidence_id": "sha256:29eab078bdd370ea795b535d0f742353d7e0fa6f4f6b346898888aee478e2605",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:9edbf40dadb1cc3f2891fd05721b9421982f672f118d79445bafe247109e54f6",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
       "evidence_id": "sha256:9822e8d50b61d3f5a89e13c211c148d3408150587b04f5086bc36bf2f5d9642d",
       "severity": "error",
       "subjects": []
@@ -3067,24 +3001,6 @@
     {
       "check": "net-constraint-readiness",
       "evidence_id": "sha256:111bf039253e9e078450bbdc74245539bda9594d22492973707f353aa3d954c1",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:907b4c157c4670f3117dd33c40a4737e4ed9033f88caf9de0bb6184c9ed3dc08",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:47961b285213b792f73e4620512cf441ed917cef10ba2a8cb6d7786a44ddfffa",
-      "severity": "error",
-      "subjects": []
-    },
-    {
-      "check": "net-constraint-readiness",
-      "evidence_id": "sha256:907b4c157c4670f3117dd33c40a4737e4ed9033f88caf9de0bb6184c9ed3dc08",
       "severity": "error",
       "subjects": []
     },

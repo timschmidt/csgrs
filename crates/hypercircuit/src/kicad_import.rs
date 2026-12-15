@@ -1577,7 +1577,7 @@ impl Importer {
             };
 
             let (mut pattern, device_pins, pin_bindings) =
-                self.parse_land_pattern(node, index, library_name)?;
+                self.parse_land_pattern(node, index, library_name, &layout.stackup, side)?;
             if let Some(existing) = layout
                 .land_patterns
                 .iter()
@@ -1640,13 +1640,16 @@ impl Importer {
         Ok(())
     }
 
-    /// Build local pad geometry, model links and pad-to-pin mappings. Require the same
+    /// Build local pad geometry, model links and pad-to-pin mappings. Invert
+    /// board copper selections before comparing reusable patterns. Require the same
     /// connection on every pad of a pin. Unsupported shapes use the size rectangle.
     fn parse_land_pattern(
         &mut self,
         footprint: &sexp::Sexp,
         footprint_index: usize,
         library_name: &str,
+        stackup: &PcbStackup,
+        side: BoardSide,
     ) -> Result<(LandPattern, Vec<DevicePin>, Vec<PinBinding>), KiCadImportError> {
         let mut pads = Vec::new();
         let mut pin_map = Vec::new();
@@ -1740,7 +1743,15 @@ impl Importer {
                 }
             };
             let layer_names = atoms_after_name(pad.named_child("layers"));
-            let copper_layers = self.expand_layers(&layer_names)?;
+            let mut copper_layers = self.expand_layers(&layer_names)?;
+            if side == BoardSide::Back {
+                for layer in &mut copper_layers {
+                    *layer = stackup
+                        .placed_layer(*layer, side)
+                        .ok_or_else(|| KiCadImportError::UnknownCopperLayer(layer.0.to_string()))?;
+                }
+                copper_layers.sort_unstable();
+            }
             let drill = self.pad_drill(pad, footprint_index, pad_index)?;
             let plating = match (drill.is_some(), pad.atom_at(2)) {
                 (true, Some("np_thru_hole")) => Plating::NonPlated,

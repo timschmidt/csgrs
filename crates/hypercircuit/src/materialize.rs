@@ -968,7 +968,14 @@ impl std::error::Error for GeometryMaterializationError {
 }
 
 impl PcbLayout {
-    /// Materializes substrate, copper, and drill geometry without discarding sources.
+    /// Build substrate, copper, process features and drill hits for this circuit.
+    /// Each placed pad land and copper graphic uses its physical conductor
+    /// after placement. An unresolved layer on a generated feature returns
+    /// [`GeometryMaterializationError::InvalidSourceModel`].
+    ///
+    /// Inspect the report for projection, omission and certainty records.
+    /// Aggregation is optional. A blocked aggregate can retain a diagnostic
+    /// alongside successful source features.
     pub fn materialize(
         &self,
         circuit: &Circuit,
@@ -2632,14 +2639,24 @@ fn exact_round_drill_sectors(
         .collect()
 }
 
+/// Borrow one operation's decision context and feature buffers while placing patterns.
 struct PlacementMaterialization<'a> {
+    /// Predicate policy and accumulated certainty shared by placement operations.
     decisions: &'a MaterializationDecisions,
+    /// Individual lands and unnetted artwork in board coordinates.
     copper_features: &'a mut Vec<MaterializedCopperFeature>,
+    /// Mask openings, paste apertures and process artwork before aggregation.
     process_features: &'a mut Vec<MaterializedProcessFeature>,
+    /// Source-specific process details that did not produce geometry.
     process_omissions: &'a mut Vec<ProcessMaterializationOmission>,
+    /// One transformed hit per drilled pad regardless of its land count.
     drills: &'a mut Vec<DrillHit>,
 }
 
+/// Resolve the first mapped pin and its optional net for each pad. Place
+/// each land on its physical layer and generate mask and undrilled paste
+/// once per occupied face, applying margins locally. A missing reference,
+/// failed shape, offset or transform aborts the enclosing materialization.
 fn materialize_placements(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -2679,7 +2696,10 @@ fn materialize_placements(
             );
             let mut surface_roles = Vec::new();
             for layer in &pad.copper_layers {
-                let placed = placed_layer(layout, *layer, placement.side);
+                let placed = layout
+                    .stackup
+                    .placed_layer(*layer, placement.side)
+                    .ok_or(GeometryMaterializationError::InvalidSourceModel)?;
                 materialization
                     .copper_features
                     .push(MaterializedCopperFeature {
@@ -2776,6 +2796,8 @@ fn materialize_placements(
     Ok(())
 }
 
+/// Take the outer conductor IDs in stack order. A single conductor supplies
+/// both limits. A stack lacking copper is an invalid source model.
 fn surface_copper_layers(
     layout: &PcbLayout,
 ) -> Result<(TraceLayer, TraceLayer), GeometryMaterializationError> {
@@ -2794,6 +2816,7 @@ fn surface_copper_layers(
     Ok((front, layers.last().copied().unwrap_or(front)))
 }
 
+/// Choose the mask or paste image for a physical surface after reflection.
 fn side_process_role(side: BoardSide, mask: bool) -> ProcessLayerRole {
     match (side, mask) {
         (BoardSide::Front, true) => ProcessLayerRole::FrontSolderMask,
@@ -2803,6 +2826,9 @@ fn side_process_role(side: BoardSide, mask: bool) -> ProcessLayerRole {
     }
 }
 
+/// Skip fabrication and courtyard graphics, record custom layers and
+/// package cuts as omissions and place supported artwork on its physical
+/// layer. Construction failures and missing copper IDs stop the pass.
 fn materialize_pattern_graphics(
     layout: &PcbLayout,
     pattern: &crate::LandPattern,
@@ -2855,7 +2881,10 @@ fn materialize_pattern_graphics(
                     .push(MaterializedCopperFeature {
                         source,
                         net: None,
-                        layer: placed_layer(layout, *layer, placement.side),
+                        layer: layout
+                            .stackup
+                            .placed_layer(*layer, placement.side)
+                            .ok_or(GeometryMaterializationError::InvalidSourceModel)?,
                         kind: CopperFeatureKind::Artwork,
                         identity: MaterializedCopperIdentity::Artwork {
                             instance: placement.instance.clone(),
@@ -2892,6 +2921,8 @@ fn materialize_pattern_graphics(
     Ok(())
 }
 
+/// Exchange front and back mask, paste and silkscreen for rear instances.
+/// Other roles require separate handling and return `None`.
 fn placed_process_role(role: &LayerRole, side: BoardSide) -> Option<ProcessLayerRole> {
     let role = match role {
         LayerRole::FrontSolderMask => ProcessLayerRole::FrontSolderMask,
@@ -3439,23 +3470,6 @@ fn translate_pad_point(point: Point2, pad: &LandPatternPad) -> Point2 {
 
 fn transform_point(point: &Point2, placement: &PcbPlacement) -> Point2 {
     placement.transform_point(point)
-}
-
-fn placed_layer(layout: &PcbLayout, layer: TraceLayer, side: BoardSide) -> TraceLayer {
-    if side == BoardSide::Front {
-        return layer;
-    }
-    let last = layout
-        .stackup
-        .layers
-        .iter()
-        .filter_map(|candidate| match candidate.kind {
-            crate::layout::StackupLayerKind::Conductor(index) => Some(index.0),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(layer.0);
-    TraceLayer(last.saturating_sub(layer.0))
 }
 
 fn route_profile(

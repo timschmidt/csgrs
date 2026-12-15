@@ -427,6 +427,7 @@ impl PcbLayout {
     ///
     /// The 20240108 writer assigns up to 32 conductors in stack order.
     /// It reports canonical name changes and fails on missing copper indices.
+    /// Pad and artwork copper names refer to physical conductors after placement.
     /// Both companions use the same resolved net classes. Inspect policy
     /// omissions even when the report has no custom rules.
     ///
@@ -566,24 +567,16 @@ impl PcbLayout {
                 quote(instance.id.as_str())
             )
             .map_err(|_| KiCadExportError::Formatting)?;
+            let layers = FootprintLayers {
+                stackup: &self.stackup,
+                side: placement.side,
+                conductors: &conductor_layers,
+            };
             for pad in &pattern.pads {
-                emit_pad(
-                    &mut emitter,
-                    pattern,
-                    instance,
-                    pad,
-                    &net_numbers,
-                    &conductor_layers,
-                )?;
+                emit_pad(&mut emitter, pattern, instance, pad, &net_numbers, &layers)?;
             }
             for graphic in &pattern.graphics {
-                emit_land_pattern_graphic(
-                    &mut emitter,
-                    pattern,
-                    graphic,
-                    placement.side,
-                    &conductor_layers,
-                )?;
+                emit_land_pattern_graphic(&mut emitter, pattern, graphic, &layers)?;
             }
             for (model_index, model) in pattern.models.iter().enumerate() {
                 let prefix = format!("land_pattern.{}.models[{model_index}]", pattern.id.as_str());
@@ -1451,6 +1444,29 @@ fn emit_contour(
     Ok(())
 }
 
+/// Resolve pattern-local copper against the same physical stack and names
+/// used by the board layer table. Process roles also depend on the side.
+struct FootprintLayers<'a> {
+    /// Validated front-to-back stack, including nonconductors.
+    stackup: &'a crate::PcbStackup,
+    /// Side of this instance of the pattern.
+    side: BoardSide,
+    /// Canonical board names keyed by routing ID.
+    conductors: &'a [ConductorLayer],
+}
+
+impl FootprintLayers<'_> {
+    /// Look up a copper name after placement. Report an absent local ID
+    /// before it can become a reference to an unrelated conductor.
+    fn copper(&self, layer: TraceLayer) -> Result<&str, KiCadExportError> {
+        let placed = self
+            .stackup
+            .placed_layer(layer, self.side)
+            .ok_or(KiCadExportError::UnknownCopperLayer(layer))?;
+        layer_name(self.conductors, placed)
+    }
+}
+
 /// Number mapped pads by logical pin, preserving shared terminals.
 /// Keep an unmapped pad's identifier unless that would connect it to
 /// a mapped pin. Drilled pads use mask openings on both sides but
@@ -1462,7 +1478,7 @@ fn emit_pad(
     instance: &crate::CircuitInstance,
     pad: &LandPatternPad,
     net_numbers: &BTreeMap<NetId, usize>,
-    conductor_layers: &[ConductorLayer],
+    layers: &FootprintLayers<'_>,
 ) -> Result<(), KiCadExportError> {
     let ambiguous = || KiCadExportError::AmbiguousPad {
         land_pattern: pattern.id.as_str().into(),
@@ -1566,20 +1582,17 @@ fn emit_pad(
     )
     .map_err(|_| KiCadExportError::Formatting)?;
     if pad.drill.is_some()
-        && pad.copper_layers.len() == conductor_layers.len()
-        && conductor_layers
+        && pad.copper_layers.len() == layers.conductors.len()
+        && layers
+            .conductors
             .iter()
             .all(|(_, _, index)| pad.copper_layers.contains(index))
     {
         write!(emitter.board, " \"*.Cu\"").map_err(|_| KiCadExportError::Formatting)?;
     } else {
         for layer in &pad.copper_layers {
-            write!(
-                emitter.board,
-                " {}",
-                quote(layer_name(conductor_layers, *layer)?)
-            )
-            .map_err(|_| KiCadExportError::Formatting)?;
+            write!(emitter.board, " {}", quote(layers.copper(*layer)?))
+                .map_err(|_| KiCadExportError::Formatting)?;
         }
     }
     if pad.drill.is_some() {
@@ -1722,15 +1735,14 @@ fn emit_land_pattern_graphic(
     emitter: &mut Emitter,
     pattern: &crate::LandPattern,
     graphic: &LandPatternGraphic,
-    side: BoardSide,
-    conductor_layers: &[ConductorLayer],
+    layers: &FootprintLayers<'_>,
 ) -> Result<(), KiCadExportError> {
     let prefix = format!(
         "land_pattern.{}.graphic.{}",
         pattern.id.as_str(),
         graphic.id.as_str()
     );
-    let layer = quote(&graphic_layer(&graphic.layer, side, conductor_layers)?);
+    let layer = quote(&graphic_layer(&graphic.layer, layers)?);
     let stroke = graphic_stroke(emitter, pattern, graphic, &prefix)?;
     match &graphic.primitive {
         LandPatternGraphicPrimitive::Line { start, end } => {
@@ -1814,18 +1826,18 @@ fn graphic_stroke(
 }
 
 /// Swap mask, paste and silkscreen roles on rear placements. Select fabrication and
-/// courtyard by side. Keep explicit copper indices, Edge.Cuts and custom names.
+/// courtyard by side. Reflect local copper through the stack and preserve
+/// Edge.Cuts and custom names.
 fn graphic_layer(
     role: &LayerRole,
-    side: BoardSide,
-    conductor_layers: &[ConductorLayer],
+    layers: &FootprintLayers<'_>,
 ) -> Result<String, KiCadExportError> {
-    let swap = |front: &str, back: &str| match side {
+    let swap = |front: &str, back: &str| match layers.side {
         BoardSide::Front => front.to_owned(),
         BoardSide::Back => back.to_owned(),
     };
     Ok(match role {
-        LayerRole::Copper(layer) => layer_name(conductor_layers, *layer)?.into(),
+        LayerRole::Copper(layer) => layers.copper(*layer)?.into(),
         LayerRole::FrontSolderMask => swap("F.Mask", "B.Mask"),
         LayerRole::BackSolderMask => swap("B.Mask", "F.Mask"),
         LayerRole::FrontPaste => swap("F.Paste", "B.Paste"),

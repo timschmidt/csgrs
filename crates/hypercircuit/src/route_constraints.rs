@@ -29,7 +29,7 @@ use crate::autoroute::{
 use crate::{
     Circuit, CircuitInstanceId, DifferentialPairId, KeepoutId, KeepoutScope, LengthTuningPattern,
     LengthTuningPatternId, LengthTuningSide, NetId, PadId, PcbLayout, PcbRoute, PcbRouteSegment,
-    PhaseTuningGroup, PhaseTuningGroupId, RouteId, StackupLayerKind, ViaId, ZoneId,
+    PhaseTuningGroup, PhaseTuningGroupId, RouteId, ViaId, ZoneId,
 };
 #[cfg(feature = "geometry")]
 use crate::{MaterializationOptions, MaterializedCopperIdentity, ZoneMaterializationEvidence};
@@ -1595,13 +1595,10 @@ fn phase_tuning_collision(
                 continue;
             };
             for pad in &pattern.pads {
-                if !pad
-                    .copper_layers
-                    .iter()
-                    .map(|layer| placed_layer(layout, *layer, placement.side))
-                    .any(|layer| layer == tuned.layer)
-                {
-                    continue;
+                match pad.visible_on_layer(&layout.stackup, placement.side, Some(tuned.layer)) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => return Some(PhaseTuningIssue::InvalidContract),
                 }
                 let pad_net = pattern
                     .pin_map
@@ -1772,30 +1769,6 @@ fn route_polygon_collision_issue(
         }
     }
     None
-}
-
-/// Keep front-side indices. On the back, subtract the local index from the
-/// greatest conductor index, saturating at zero. This arithmetic assumes
-/// contiguous zero-based copper numbering.
-fn placed_layer(
-    layout: &PcbLayout,
-    layer: hyperpath::TraceLayer,
-    side: crate::BoardSide,
-) -> hyperpath::TraceLayer {
-    if side == crate::BoardSide::Front {
-        return layer;
-    }
-    let last = layout
-        .stackup
-        .layers
-        .iter()
-        .filter_map(|candidate| match candidate.kind {
-            StackupLayerKind::Conductor(index) => Some(index.0),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(layer.0);
-    hyperpath::TraceLayer(last.saturating_sub(layer.0))
 }
 
 /// Choose the larger required clearance, keeping the first on equality.
