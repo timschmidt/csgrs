@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Check matching Hypercircuit private Rustdoc JSON and HTML artifacts.
+
+Pass hypercircuit.json and the directory containing its HTML index. Run for
+each feature set so isolated and combined export gates are both exercised.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+from check_rustdoc_items import item_coverage
+
+
+def check(inventory, root):
+    """Check authored ERC items, public paths and their local target descriptions."""
+    report = json.loads(inventory.read_text())
+    items = report["index"]
+    crate = items[str(report["root"])]
+    if crate["name"] != "hypercircuit":
+        raise ValueError("expected a Hypercircuit inventory")
+    source = Path(crate["span"]["filename"])
+    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs")}
+    coverage = item_coverage(report, files)
+    errors = [f"absent source {name}" for name in coverage["absent_sources"]]
+    for row in coverage["missing"]:
+        if row["role"] != "derived trait member":
+            errors.append(f"{row['source']}:{row['line']} missing {row['role']} docs for {row['name']}")
+
+    index = (root / "index.html").read_text()
+    names = set()
+    for key in crate["inner"]["module"]["items"]:
+        entry = items[str(key)]
+        binding = entry["inner"].get("use")
+        if not binding or entry["visibility"] != "public":
+            continue
+        name = binding["name"]
+        names.add(name)
+        target = items.get(str(binding["id"]))
+        if binding["source"] == "hyperreal::Real":
+            # External targets are inlined and have no local definition in the JSON.
+            if not (root / "struct.Real.html").is_file():
+                errors.append("missing inlined Real documentation")
+            continue
+        if not target or not (target["docs"] or "").strip():
+            errors.append(f"missing target documentation for {binding['source']}")
+        if f'id="reexport.{name}"' not in index:
+            errors.append(f"missing rendered re-export of {name}")
+
+    for name in sorted({"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"} - names):
+        errors.append(f"missing public path for {name}")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"{len(names)} documented root re-exports and all selected authored items passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inventory", type=Path)
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    check(args.inventory, args.root)

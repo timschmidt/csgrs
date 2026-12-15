@@ -532,3 +532,102 @@ condition = "1 MHz nominal"
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+/// A power declaration without a source must block both CLI modes after native replay.
+#[test]
+fn check_retains_semantic_supply_failures_with_and_without_a_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rail.json");
+    let mut design = project_fixture();
+    let net = NetId::new("VCC").unwrap();
+    design.circuit.nets.push(Net {
+        id: net.clone(),
+        is_ground: false,
+    });
+    design.design_intent.nets.push(hypercircuit::NetIntent {
+        circuit: design.circuit.id.clone(),
+        net,
+        kind: hypercircuit::NetKind::PowerSupply,
+        scope: hypercircuit::NetScope::Local,
+        net_class: None,
+        nominal_value: None,
+    });
+    let mut statuses = Vec::new();
+    for has_board in [true, false] {
+        if !has_board {
+            design.pcb = None;
+        }
+        fs::write(&path, design.to_json_pretty().unwrap()).unwrap();
+        let result = invoke_in(dir.path(), &[Path::new("check"), &path]);
+        statuses.push((
+            result.status.code(),
+            String::from_utf8_lossy(&result.stdout).to_string(),
+        ));
+    }
+    assert!(
+        statuses.iter().all(|(code, _)| *code == Some(2)),
+        "{statuses:?}"
+    );
+    assert!(statuses[0].1.contains("ElectricalRules(1)"));
+    assert!(statuses[1].1.contains("ERC reported 1 issue(s)"));
+}
+
+/// An undriven child must reach the circuit-only check even when the root has no pins.
+#[test]
+fn check_elaborates_child_endpoints_without_a_board() {
+    use hypercircuit::{
+        CircuitInstance, CircuitInstanceId, ComponentId, DeviceModel, DeviceModelId,
+        DeviceModelKind, DevicePin, PinBinding, PinElectricalKind, PinRef, SubcircuitInstance,
+        SubcircuitInstanceId,
+    };
+    let mut doc = project_fixture();
+    doc.pcb = None;
+    let net = NetId::new("n").unwrap();
+    let pin = PinRef::new("1").unwrap();
+    let model = DeviceModelId::new("load").unwrap();
+    let child = Circuit::new(
+        CircuitId::new("child").unwrap(),
+        TransientPolicy::Static,
+        AdapterKind::Dc,
+    )
+    .with_net(Net {
+        id: net.clone(),
+        is_ground: false,
+    })
+    .with_device_model(DeviceModel {
+        id: model.clone(),
+        kind: DeviceModelKind::Custom("load".into()),
+        pins: vec![DevicePin {
+            pin: pin.clone(),
+            kind: PinElectricalKind::Input,
+            optional: false,
+        }],
+        parameters: vec![],
+    })
+    .with_instance(CircuitInstance {
+        id: CircuitInstanceId::new("load").unwrap(),
+        model,
+        component: ComponentId::new("load").unwrap(),
+        part: None,
+        pins: vec![PinBinding { pin, net }],
+        parameters: vec![],
+    });
+    doc.circuit.subcircuits.push(SubcircuitInstance {
+        id: SubcircuitInstanceId::new("u").unwrap(),
+        circuit: child.id.clone(),
+        ports: vec![],
+        parameter_overrides: vec![],
+    });
+    doc.circuit_definitions.push(child);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hierarchy.json");
+    for (kind, code) in [
+        (PinElectricalKind::Input, 2),
+        (PinElectricalKind::Passive, 0),
+    ] {
+        doc.circuit_definitions[0].device_models[0].pins[0].kind = kind;
+        fs::write(&path, doc.to_json_pretty().unwrap()).unwrap();
+        let result = invoke_in(dir.path(), &[Path::new("check"), &path]);
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+    }
+}

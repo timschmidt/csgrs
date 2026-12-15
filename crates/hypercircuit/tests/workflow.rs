@@ -416,6 +416,48 @@ fn checked_fluent_design_reports_cohesive_release_evidence() {
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
 }
 
+/// Identical rail names in different definitions cannot share local DRC connections or pads.
+#[cfg(feature = "interchange")]
+#[test]
+fn physical_role_handoff_resolves_only_the_board_circuit() {
+    let checked = fluent_release_design();
+    let report = checked.release_report(ReleaseOptions::default()).unwrap();
+    let local = checked.circuit.id.clone();
+    let foreign = hypercircuit::CircuitId::new("other").unwrap();
+    let rail = |name: &str, circuit| FunctionalBinding {
+        name: name.into(),
+        target: FunctionalBindingTarget::Net {
+            circuit,
+            net: NetId::new("VCC").unwrap(),
+        },
+    };
+    let intent = DesignIntent {
+        roles: vec![FunctionalRoleAssignment {
+            target: FunctionalRoleTarget::Circuit(local.clone()),
+            role: FunctionalRole::BuckRegulator,
+            bindings: vec![rail("vin", local), rail("vout", foreign)],
+            parameters: Default::default(),
+        }],
+        ..DesignIntent::default()
+    };
+    let handoff = hypercircuit::HyperDrcHandoff::from_materialization_with_intent(
+        &report.resolved_layout,
+        &report.materialization,
+        &checked.circuit,
+        &intent,
+    );
+    let [input, output] = handoff.authored_roles[0].endpoints.as_slice() else {
+        panic!("expected both authored terminals");
+    };
+    assert_eq!(input.name, "input");
+    assert_eq!(input.net.as_deref(), Some("VCC"));
+    assert!(!input.locations.is_empty());
+    assert_eq!(output.name, "output");
+    assert_eq!(output.net, None);
+    assert!(output.locations.is_empty());
+    assert!(output.subject.is_some());
+}
+
 /// Follow authored power-net and termination-role spans into the handoff and failed role check.
 #[cfg(feature = "interchange")]
 #[test]
@@ -488,6 +530,19 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
         .unwrap();
 
     let report = document.release_report(ReleaseOptions::default()).unwrap();
+
+    assert!(report.semantic_erc.iter().any(|issue| matches!(
+        issue,
+        hypercircuit::CopperTraceErcIssue::MissingRoleBinding { binding, .. }
+            if binding == "signal"
+    )));
+    assert!(
+        report
+            .release_blockers()
+            .contains(&hypercircuit::ReleaseBlocker::ElectricalRules(
+                report.erc.issues.len() + report.semantic_erc.len()
+            ))
+    );
 
     let authored = report
         .drc_handoff

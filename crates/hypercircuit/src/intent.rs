@@ -383,6 +383,57 @@ pub enum FunctionalBindingTarget {
     },
 }
 
+/// Translate the exact lowercase endpoint aliases understood by native role checks and retain
+/// unrecognized names verbatim.
+pub(crate) fn canonical_role_binding(name: &str) -> &str {
+    match name {
+        "gnd" | "ground" | "ref" => "reference",
+        "of" => "target",
+        "in" | "vin" | "sig_in" | "line" => "input",
+        "out" | "vout" | "sig_out" | "load" => "output",
+        other => other,
+    }
+}
+
+impl FunctionalRoleTarget {
+    /// Definition containing the role subject, including the parent of a child instance.
+    pub(crate) fn circuit(&self) -> &CircuitId {
+        match self {
+            Self::Circuit(circuit)
+            | Self::Instance { circuit, .. }
+            | Self::Subcircuit { circuit, .. } => circuit,
+        }
+    }
+}
+
+impl FunctionalBindingTarget {
+    /// Definition in which to look up this terminal, which may differ from the role owner.
+    pub(crate) fn circuit(&self) -> &CircuitId {
+        match self {
+            Self::Net { circuit, .. } | Self::Pin { circuit, .. } => circuit,
+        }
+    }
+
+    /// Resolve the actual local connection of an admitted terminal. Foreign
+    /// references and optional pins without wiring have no local connection.
+    pub(crate) fn net_in<'a>(&'a self, definition: &'a crate::Circuit) -> Option<&'a NetId> {
+        if self.circuit() != &definition.id {
+            return None;
+        }
+        match self {
+            Self::Net { net, .. } => Some(net),
+            Self::Pin { instance, pin, .. } => definition
+                .instances
+                .iter()
+                .find(|candidate| candidate.id == *instance)?
+                .pins
+                .iter()
+                .find(|binding| binding.pin == *pin)
+                .map(|binding| &binding.net),
+        }
+    }
+}
+
 /// One named interface/analysis binding in a functional-role contract.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

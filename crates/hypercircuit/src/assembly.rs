@@ -397,13 +397,66 @@ pub struct AssemblyOutputs {
     pub dnp_instances: Vec<CircuitInstanceId>,
 }
 
-impl AssemblyOutputs {
-    /// Derives deterministic assembly views from one structurally valid design.
-    pub fn from_design(circuit: &Circuit, layout: &PcbLayout) -> Option<Self> {
-        if !circuit.validate().is_valid() || !layout.validate(circuit).is_valid() {
-            return None;
+/// First validation stage to refuse BOM and placement construction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AssemblyInputIssue {
+    /// Circuit validation failed before layout checks ran.
+    Circuit(
+        /// Complete structural and numerical findings.
+        crate::CircuitValidationReport,
+    ),
+    /// The design passed circuit validation but the layout failed admission.
+    Layout(
+        /// Complete layout findings including any undecided comparisons.
+        crate::LayoutValidationReport,
+    ),
+}
+
+impl std::fmt::Display for AssemblyInputIssue {
+    /// Identify the refusing stage and number of retained findings.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Circuit(report) => write!(
+                f,
+                "assembly circuit has {} validation issue(s)",
+                report.issues.len()
+            ),
+            Self::Layout(report) => write!(
+                f,
+                "assembly layout has {} validation issue(s)",
+                report.issues.len()
+            ),
         }
-        Some(Self::build(circuit, layout, None))
+    }
+}
+
+impl std::error::Error for AssemblyInputIssue {}
+
+impl TryFrom<(&Circuit, &PcbLayout)> for AssemblyOutputs {
+    /// Retain the original diagnostics from the first failed input check.
+    type Error = AssemblyInputIssue;
+
+    /// Check circuit and layout in dependency order. Group fitted instances
+    /// and record unplaced parts only after both checks succeed.
+    fn try_from((circuit, layout): (&Circuit, &PcbLayout)) -> Result<Self, Self::Error> {
+        let graph = circuit.validate();
+        if !graph.is_valid() {
+            return Err(AssemblyInputIssue::Circuit(graph));
+        }
+        let report = layout.validate(circuit);
+        if !report.is_valid() {
+            return Err(AssemblyInputIssue::Layout(report));
+        }
+        Ok(Self::build(circuit, layout, None))
+    }
+}
+
+impl AssemblyOutputs {
+    /// Derive deterministic assembly views, returning `None` on either
+    /// admission failure. Use `AssemblyOutputs::try_from((circuit, layout))`
+    /// to retain the validation report.
+    pub fn from_design(circuit: &Circuit, layout: &PcbLayout) -> Option<Self> {
+        Self::try_from((circuit, layout)).ok()
     }
 
     /// Derives fitted BOM/PnP and explicit DNP output for one validated variant.

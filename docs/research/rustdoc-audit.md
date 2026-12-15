@@ -40209,6 +40209,118 @@ Verified 22 files (92,687 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `a0a57d3cae8b233c5e3bae04ce2f23a012d7de2a06b53c8fff048f7bfee4f69c`.
 
+## Hypercircuit electrical admission and release (2026-12-15)
+
+Read all of `crates/hypercircuit/src/lib.rs`, `crates/hypercircuit/src/erc.rs`,
+`crates/hypercircuit/tests/erc.rs` and
+`crates/hypercircuit/tests/coppertrace_examples.rs`. Rechecked
+`crates/hypercircuit/src/intent.rs`, `crates/hypercircuit/src/workflow.rs`
+and `crates/hypercircuit/tests/coppertrace_erc.rs`. Followed the affected
+assembly input checks in `crates/hypercircuit/src/assembly.rs`, local
+endpoint projection in `crates/hypercircuit/src/drc.rs`, check and BOM
+commands in `crates/hypercircuit/src/bin/hypercircuit.rs` and their
+regressions in `crates/hypercircuit/tests/cli.rs` and
+`crates/hypercircuit/tests/workflow.rs`. The last set covers the changes
+and their consumers. The root export review does not replace line review
+of every exported definition.
+
+### Reproductions and admission
+
+P6, P8, P11, P19, P30 and P35 cover flat graphs with incomplete model
+or pin evidence, repeated definitions, named supplies, required role
+bindings and release of native documents. Fourteen library regressions
+failed on `68d8f647a`. A graph could lose validation errors and pass an
+ignoring rule deck. A ground port could excuse a power input even on a
+signal. Different regulator subjects and occurrences could collapse into
+one source, an unused definition could contribute one, and pin bindings
+could evade type and source checks. The CLI checks with and without
+a PCB both returned success on the same unsourced VCC. Two
+further failures showed that a removed ground port lost its obligation
+and that a child could ground a declared supply. A physical handoff with
+local and foreign VCC terminals assigned a local net name to the foreign
+binding on the original revision.
+
+Retained 23 additional tests. Local validation and unexpanded children
+block regardless of severity overrides. The hierarchy check validates
+once through elaboration and reuses the resulting flat graph. Count
+physical sources first, then regulator contracts only in their absence.
+Check each terminal against the actual connected net. Preserve the
+assignment subject, occurrence path and selected net through native
+replay. A role cannot satisfy the generic power-input pin check.
+Current-sense checks inspect declared dimensions on resolved evidence.
+They cannot certify part performance, numeric ratings or analog behavior.
+
+Native release combines both electrical reports. A root-only board
+still cannot place unexpanded children. Use the composed project for
+physical modules. Assembly conversion retains the first failing stage
+and its full diagnostics. The earlier optional constructor remains
+available. See `docs/MIGRATIONS.md` and `crates/hypercircuit/CHANGELOG.md`.
+P36 and P37 samples in `docs/research/feature-tradeoffs.md` show higher
+local allocation requests, lower requests in three hierarchy fixtures
+and larger development artifacts. No runtime, peak memory or shipped
+size claim. Expansion has no total work or heap limit.
+
+### Configuration and documentation evidence
+
+Focused locked runs passed 108 default, 146 layout, 189 interchange
+with behavior-async and dispatch-trace, and 253 with drc added. Covered
+library, ERC, CopperTrace ERC, hierarchy, intent, interface, README and
+simulation. Layout added project and layout module. Interchange added
+native replay, CopperTrace examples and dispatch counts. DRC added
+binary, CLI, workflow and manufacturing release. After tightening the
+source and net assertions, repeated all four CopperTrace targets
+(17, 17, 18, 18) and the expanded 12-test workflow including the new
+foreign terminal case. No failed or ignored tests in these runs.
+Clippy passed with warnings denied on those targets and separately
+with drc alone. Workspace formatting and the default and all-features
+crate doctest passed. The owner waived the full CI matrix.
+
+The first default inventory found 314 named re-exports with no attached
+prose. Documented the groups and checked all exposed paths with
+`scripts/test-hypercircuit-rustdoc.py`. The four configurations and all
+features gave 314, 585, 656, 760 and 773 names. Checked the inlined
+external scalar, local target descriptions and rendered root entries.
+Disposable copies with a missing summary, missing target description
+or missing rendered entry each failed the check.
+
+Private HTML and JSON with warnings denied gave 138/138 ERC and 257/257
+intent items in each inventory. All features gave 775/775 root, 168/168
+assembly, 174/174 DRC and 62/62 workflow items, excluding derived trait
+members. Inspected rendered source evidence, admission, report fields
+and private occurrence resolution. Checked generated serialization
+implementations for subcircuit instances, bundle libraries and intent.
+Test inventories gave 4/4 ERC, 6/6 CopperTrace ERC and 7/7 CopperTrace
+example items. Separately checked expanded test comments on 7 default
+ERC tests (8 with layout), 17 CopperTrace tests (18 with interchange)
+and three example tests. The revised workflow gave 9/9 inventory items
+and 12/12 expanded tests.
+
+### Outstanding library documentation
+
+The wider all-feature private inventory found 8,767 of 10,163 named
+items documented across 58 source paths after excluding derived trait
+members. The 1,396 remaining gaps include 842 fields and 474 functions.
+File references elsewhere in this ledger can cover particular fixes or
+previous reviews. They do not establish a clean inventory. Retained each
+source location in the archive's `allinventory`. Recheck each group
+against the implementation and consumers.
+
+| Source under `crates/hypercircuit/src` | Missing | Source | Missing |
+| --- | ---: | --- | ---: |
+| `authoring.rs` | 249 | `kicad_schematic.rs` | 152 |
+| `schematic.rs` | 136 | `materialize.rs` | 129 |
+| `edit.rs` | 123 | `lceda.rs` | 115 |
+| `interchange.rs` | 81 | `kicad_import.rs` | 75 |
+| `preview.rs` | 71 | `kicad_library.rs` | 70 |
+| `kicad.rs` | 68 | `fabrication.rs` | 51 |
+| `layout_module.rs` | 47 | `schematic_auto.rs` | 22 |
+| `legacy_csgrs.rs` | 7 | | |
+
+Verified 46 files (243,126 bytes) on local evidence branch
+`rustdoc-erc-20261215` at `293c66d05fd05b00345966c9978690dfbfdfd212`.
+The digest recorded in `docs/evidence-archive.tsv` is
+`92d80a614e6ac229f46f1604d13d7b0e388e59f0655d1b6179bbce5ef7c8bd7f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

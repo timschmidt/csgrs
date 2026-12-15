@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit electrical evidence (15 December 2026)
+
+Keep local validation and occurrence-specific regulator identities.
+The local checks now retain graph failures. The hierarchy path reuses
+validation performed during flattening. It borrows endpoint identifiers
+until reporting findings and sorts sources only for reported conflicts.
+`SupplySource` grew from 96 to 152 inline bytes. `ErcIssue` stayed at 56
+and `CopperTraceErcIssue` at 272.
+
+Two fresh processes per revision ran identical default development
+fixtures including setup and assertions on x86_64 Linux, rustc 1.100.0.
+Counts include reallocation requests and their requested sizes.
+
+| Fixture | `68d8f647a` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Local driver conflict | 76 / 5,645 | 87 / 7,641 |
+| Local power input and source | 50 / 3,995 | 66 / 6,873 |
+| Local severity overrides | 71 / 5,832 | 101 / 10,815 |
+| Global supply source counts | 571 / 64,685 | 507 / 53,726 |
+| Required role interface | 90 / 10,572 | 71 / 7,600 |
+| Root aliases sharing a source | 219 / 24,076 | 189 / 19,860 |
+
+The development library archive grew by 456,252 bytes, summed object
+text by 66,206 and probe text by 77,208. These figures include the
+accompanying documentation and diagnostics. No timing, peak memory or
+shipped binary claim. At release review measure repeated checks on large
+unchanged graphs and allocation of deep regulator paths. The local archive
+holds samples and commands in `docs/evidence/2026-12-15-hypercircuit-erc`.
+
 ### Hypercircuit hierarchy and connection identity (15 December 2026)
 
 Keep the root alias map, collision checks and explicit traversal stacks.

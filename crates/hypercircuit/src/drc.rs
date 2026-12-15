@@ -42,11 +42,11 @@ use hyperphysics::{
 };
 
 use crate::{
-    BoardSide, Circuit, CircuitId, DesignForTestIntent, DesignIntent, DrillShape,
-    FunctionalBindingTarget, FunctionalRole, FunctionalRoleAssignment, FunctionalRoleTarget,
-    KeepoutScope, LandPatternGraphicPrimitive, LayerRole, MaterializedCopperIdentity, NetKind,
-    PcbLayout, PcbMaterializationReport, Plating, ProcessLayerRole, QuantityDimension, Real,
-    SemanticTarget, SourceSpan, StackupLayerKind, TestCoverageMethod,
+    BoardSide, Circuit, DesignForTestIntent, DesignIntent, DrillShape, FunctionalBindingTarget,
+    FunctionalRole, FunctionalRoleAssignment, FunctionalRoleTarget, KeepoutScope,
+    LandPatternGraphicPrimitive, LayerRole, MaterializedCopperIdentity, NetKind, PcbLayout,
+    PcbMaterializationReport, Plating, ProcessLayerRole, QuantityDimension, Real, SemanticTarget,
+    SourceSpan, StackupLayerKind, TestCoverageMethod,
 };
 
 /// HyperPhysics custom-property key for a dimensionless relative permittivity.
@@ -1347,7 +1347,7 @@ fn authored_functional_role(
     intent: &DesignIntent,
     assignment: &FunctionalRoleAssignment,
 ) -> Option<AuthoredFunctionalRole> {
-    if role_target_circuit(&assignment.target) != &circuit.id {
+    if assignment.target.circuit() != &circuit.id {
         return None;
     }
     let target = role_semantic_target(&assignment.target);
@@ -1363,15 +1363,11 @@ fn authored_functional_role(
         .map(|binding| {
             let semantic_target = binding_semantic_target(&binding.target);
             AuthoredRoleEndpoint {
-                name: canonical_role_binding(&binding.name).into(),
-                net: match &binding.target {
-                    FunctionalBindingTarget::Net { net, .. } => Some(net.as_str().to_owned()),
-                    FunctionalBindingTarget::Pin {
-                        circuit: target_circuit,
-                        instance,
-                        pin,
-                    } => circuit_instance_pin_net(target_circuit, instance, pin, circuit),
-                },
+                name: crate::intent::canonical_role_binding(&binding.name).into(),
+                net: binding
+                    .target
+                    .net_in(circuit)
+                    .map(|net| net.as_str().to_owned()),
                 locations: role_binding_locations(
                     circuit,
                     materialized,
@@ -1486,37 +1482,6 @@ fn role_binding_locations(
         .collect()
 }
 
-/// Look up a local instance’s pin binding. Foreign circuit references and missing bindings
-/// have no resolved net.
-fn circuit_instance_pin_net(
-    target_circuit: &CircuitId,
-    instance: &crate::CircuitInstanceId,
-    pin: &crate::PinRef,
-    circuit: &Circuit,
-) -> Option<String> {
-    (target_circuit == &circuit.id)
-        .then(|| {
-            circuit
-                .instances
-                .iter()
-                .find(|candidate| candidate.id == *instance)?
-                .pins
-                .iter()
-                .find(|binding| binding.pin == *pin)
-                .map(|binding| binding.net.as_str().to_owned())
-        })
-        .flatten()
-}
-
-/// Identify the owning circuit even when the assignment names one of its children.
-fn role_target_circuit(target: &FunctionalRoleTarget) -> &CircuitId {
-    match target {
-        FunctionalRoleTarget::Circuit(circuit)
-        | FunctionalRoleTarget::Instance { circuit, .. }
-        | FunctionalRoleTarget::Subcircuit { circuit, .. } => circuit,
-    }
-}
-
 /// Return the local display label for a role finding, with scope kept separately by the
 /// semantic target.
 fn role_subject_id(target: &FunctionalRoleTarget) -> String {
@@ -1569,18 +1534,6 @@ fn binding_semantic_target(target: &FunctionalBindingTarget) -> SemanticTarget {
             instance: instance.clone(),
             pin: pin.clone(),
         },
-    }
-}
-
-/// Translate the exact lowercase endpoint aliases understood by native role checks and retain
-/// unrecognized names verbatim.
-fn canonical_role_binding(name: &str) -> &str {
-    match name {
-        "gnd" | "ground" | "ref" => "reference",
-        "of" => "target",
-        "in" | "vin" | "sig_in" | "line" => "input",
-        "out" | "vout" | "sig_out" | "load" => "output",
-        other => other,
     }
 }
 
@@ -2127,7 +2080,9 @@ mod tests {
     use hyperphysics::{MaterialAssertion, MaterialState, PropertyValue, SourceSpec};
 
     use super::*;
-    use crate::{BoardId, BoardOutline, NetClass, NetClassId, NetId, PcbStackup, StackupLayer};
+    use crate::{
+        BoardId, BoardOutline, CircuitId, NetClass, NetClassId, NetId, PcbStackup, StackupLayer,
+    };
 
     /// Construct exact fixture dimensions and material constants from an integer ratio with a
     /// nonzero denominator.
@@ -2684,7 +2639,7 @@ mod tests {
     /// requirement on a different circuit. Check the matched claim after repair.
     #[test]
     fn test_access_cannot_cover_a_different_qualified_net() {
-        use crate::{CircuitId, TestAccess, TestRequirement, TestTarget};
+        use crate::{TestAccess, TestRequirement, TestTarget};
         use hyperdrc::NativeTestCoverageStatus;
         let mut layout = controlled_layout(None);
         layout.rules.net_classes.clear();

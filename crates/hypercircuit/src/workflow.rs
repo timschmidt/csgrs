@@ -109,8 +109,12 @@ pub struct ReleaseReport {
     pub placement: PlacementResolutionReport,
     /// Clone of the authoritative layout with resolved placements applied.
     pub resolved_layout: PcbLayout,
-    /// Electrical-rule evidence from authoritative connectivity.
+    /// Flat electrical findings, or local findings if semantic elaboration
+    /// failed. Root-only PCB assembly additionally flags unexpanded children.
     pub erc: ErcReport,
+    /// Semantic supply and role checks for native documents, including
+    /// any intent or hierarchy failure that prevented checking the flat circuit.
+    pub semantic_erc: Vec<crate::CopperTraceErcIssue>,
     /// Source-addressable csgrs geometry projection.
     pub materialization: PcbMaterializationReport,
     /// Typed retained-intent handoff into HyperDRC.
@@ -133,8 +137,9 @@ impl ReleaseReport {
     /// Returns every remaining release gate in deterministic workflow order.
     pub fn release_blockers(&self) -> Vec<ReleaseBlocker> {
         let mut blockers = Vec::new();
-        if !self.erc.issues.is_empty() {
-            blockers.push(ReleaseBlocker::ElectricalRules(self.erc.issues.len()));
+        let electrical = self.erc.issues.len() + self.semantic_erc.len();
+        if electrical != 0 {
+            blockers.push(ReleaseBlocker::ElectricalRules(electrical));
         }
         if !self.drc_handoff.omissions.is_empty() {
             blockers.push(ReleaseBlocker::DrcHandoffOmissions(
@@ -198,6 +203,11 @@ impl ReleaseReport {
 pub enum ReleaseError {
     /// The retained semantic document has no PCB intent to release.
     MissingPcb,
+    /// Final assembly validation failed after fabrication.
+    Assembly(
+        /// Original circuit or resolved-layout diagnostics.
+        crate::AssemblyInputIssue,
+    ),
     /// Placement constraints cannot establish one intended physical layout.
     UnsatisfiedPlacement(
         /// Resolution report retaining the placement issues.
@@ -219,6 +229,7 @@ impl Display for ReleaseError {
     /// Identify the failed release stage and include its reported cause or placement issue count.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Assembly(error) => error.fmt(formatter),
             Self::MissingPcb => formatter.write_str("semantic document has no PCB layout"),
             Self::UnsatisfiedPlacement(report) => write!(
                 formatter,
@@ -232,11 +243,12 @@ impl Display for ReleaseError {
 }
 
 impl std::error::Error for ReleaseError {
-    /// Expose the original materialization or fabrication failure to error-chain consumers.
+    /// Expose the original materialization, fabrication or assembly failure to error-chain consumers.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Materialization(error) => Some(error),
             Self::Fabrication(error) => Some(error),
+            Self::Assembly(error) => Some(error),
             Self::MissingPcb | Self::UnsatisfiedPlacement(_) => None,
         }
     }
@@ -263,7 +275,7 @@ impl CheckedDesign {
     /// they block release. Errors are reserved for stages whose evidence could
     /// not be constructed.
     pub fn release_report(&self, options: ReleaseOptions) -> Result<ReleaseReport, ReleaseError> {
-        release_report(&self.circuit, &self.layout, None, None, options)
+        release_report(&self.circuit, &self.layout, None, None, None, options)
     }
 }
 
@@ -279,6 +291,7 @@ impl CheckedProject {
             &self.composed.layout,
             None,
             None,
+            None,
             options,
         )
     }
@@ -290,7 +303,10 @@ impl SemanticDocument {
     ///
     /// This is the project-file entry point used by command-line and editor
     /// workflows. It consumes the same authoritative [`Circuit`] and
-    /// [`PcbLayout`] as the checked authoring APIs and creates no alternate IR.
+    /// [`PcbLayout`] as the checked authoring APIs. Logical ERC elaborates
+    /// the full hierarchy. PCB outputs use the root layout, so unexpanded
+    /// child instances remain release blockers. Use the composed view of a
+    /// [`CheckedProject`] for physical module placement.
     pub fn release_report(&self, options: ReleaseOptions) -> Result<ReleaseReport, ReleaseError> {
         let layout = self.pcb.as_ref().ok_or(ReleaseError::MissingPcb)?;
         release_report(
@@ -298,6 +314,7 @@ impl SemanticDocument {
             layout,
             Some(&self.design_intent),
             Some(&self.test_intent),
+            Some(self.circuit_library().coppertrace_erc(&self.design_intent)),
             options,
         )
     }
@@ -311,6 +328,7 @@ fn release_report(
     layout: &PcbLayout,
     design_intent: Option<&DesignIntent>,
     test_intent: Option<&DesignForTestIntent>,
+    semantic: Option<crate::CopperTraceErcReport>,
     options: ReleaseOptions,
 ) -> Result<ReleaseReport, ReleaseError> {
     let placement = layout.resolve_placement_constraints(circuit);
@@ -320,7 +338,20 @@ fn release_report(
 
     let mut resolved_layout = layout.clone();
     resolved_layout.placements.clone_from(&placement.placements);
-    let erc = circuit.electrical_rule_check();
+    let (erc, semantic_erc) = match semantic {
+        Some(report) => {
+            let erc = if let Some(mut structural) = report.structural {
+                // Board assembly consumes the root. A successful logical
+                // expansion cannot certify that child parts were placed.
+                structural.issues.extend(circuit.unexpanded_issues());
+                structural
+            } else {
+                circuit.electrical_rule_check()
+            };
+            (erc, report.issues)
+        }
+        None => (circuit.electrical_rule_check(), Vec::new()),
+    };
     let materialization = resolved_layout.materialize(
         circuit,
         &options.materialization_context,
@@ -343,14 +374,15 @@ fn release_report(
     )?;
     let fabrication_integrity = fabrication.verify_integrity();
     let cam_round_trip = fabrication.audit_cam_round_trip();
-    let assembly = AssemblyOutputs::from_design(circuit, &resolved_layout)
-        .expect("checked circuit and resolved release layout remain structurally valid");
+    let assembly =
+        AssemblyOutputs::try_from((circuit, &resolved_layout)).map_err(ReleaseError::Assembly)?;
     let assembly_round_trip = assembly.audit_csv_round_trip();
 
     Ok(ReleaseReport {
         placement,
         resolved_layout,
         erc,
+        semantic_erc,
         materialization,
         drc_handoff,
         drc,

@@ -5,6 +5,41 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit electrical checks and release gates (2026-12-15)
+
+For a single circuit, handle `CircuitValidation` and `UnexpandedSubcircuit`
+in `ErcIssue` and `ErcRuleId`. These findings always block release, even
+when a deck requests suppression. A ground port on a signal cannot power a
+load. For hierarchy, call `CircuitLibrary::coppertrace_erc` with the
+authored intent. Inspect both `structural` and `issues` or use `is_valid`.
+Hierarchy validation can fail before intent validation.
+
+Update matches on `SupplySource::FunctionalRole`. Read the containing
+circuit from `target` and the occurrence from `path` (empty at the root).
+Keep `role` and the full target to distinguish regulators within a scope.
+A supply with no physical power output or root power input counts buck
+and LDO roles once per instantiated owner. Bind an output locally or to
+the selected child. Other references must have one unique flat destination.
+An unused definition supplies nothing.
+
+Bind each required terminal once, including aliases. A pin binding uses
+its connected net. Declare the net kind or mark a local ground. Handle
+`AmbiguousRoleBinding`, `UnconnectedRolePin`, `MissingRoleNetKind`,
+`UnresolvedRoleOutput`, `ChildGroundPortOnSignal` and `SupplyOnGround`
+in `CopperTraceErcIssue`. Handle `CurrentSenseDimensionMismatch` when
+a resolved sense resistor lacks the appropriate dimension for resistance,
+tolerance (relative or absolute resistance) or power rating.
+
+Native `check` includes the hierarchy and semantic rules even without a
+PCB. Findings return exit code 2. Include `ReleaseReport::semantic_erc`
+when constructing or inspecting reports. `ElectricalRules` counts both
+structural and semantic issues. Root PCB assembly still blocks unexpanded
+children. Use `CheckedProject` to release a physically composed design.
+Handle `ReleaseError::Assembly`. For assembly diagnostics, use
+`AssemblyOutputs::try_from((&circuit, &layout))` and match
+`AssemblyInputIssue::Circuit` or `Layout`. The existing `from_design`
+returns `None` on either failure.
+
 ## Hypercircuit hierarchy, bundle and intent admission (2026-12-15)
 
 ### Resolving flattened names

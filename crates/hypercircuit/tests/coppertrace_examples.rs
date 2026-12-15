@@ -1,3 +1,5 @@
+//! Check authored CopperTrace roles and quantities before and after native JSON replay.
+
 #![cfg(feature = "interchange")]
 
 use std::collections::BTreeMap;
@@ -13,6 +15,7 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Create a static definition named by the front-end fixture.
 fn circuit(id: &str) -> Circuit {
     Circuit::new(
         CircuitId::new(id).unwrap(),
@@ -21,6 +24,7 @@ fn circuit(id: &str) -> Circuit {
     )
 }
 
+/// Retain an explicit local reference marker independently of net intent.
 fn net(id: &str, ground: bool) -> Net {
     Net {
         id: NetId::new(id).unwrap(),
@@ -28,6 +32,7 @@ fn net(id: &str, ground: bool) -> Net {
     }
 }
 
+/// Attach an electrical classification and scope to an existing named connection.
 fn net_intent(circuit: &str, net: &str, kind: NetKind, scope: NetScope) -> NetIntent {
     NetIntent {
         circuit: CircuitId::new(circuit).unwrap(),
@@ -39,6 +44,7 @@ fn net_intent(circuit: &str, net: &str, kind: NetKind, scope: NetScope) -> NetIn
     }
 }
 
+/// Select a named local net as the endpoint of a functional contract.
 fn binding(circuit: &str, name: &str, net: &str) -> FunctionalBinding {
     FunctionalBinding {
         name: name.into(),
@@ -49,6 +55,7 @@ fn binding(circuit: &str, name: &str, net: &str) -> FunctionalBinding {
     }
 }
 
+/// Use a fixed synthetic source range so origin equality survives interchange.
 fn origin(circuit: &str, label: &str, line: u32) -> SemanticOrigin {
     SemanticOrigin {
         target: SemanticTarget::Circuit(CircuitId::new(circuit).unwrap()),
@@ -61,8 +68,10 @@ fn origin(circuit: &str, label: &str, line: u32) -> SemanticOrigin {
     }
 }
 
+/// Validate authored intent and compare both ERC reports after replaying the actual decoded intent.
 fn assert_round_trip_and_erc(library: CircuitLibrary, intent: DesignIntent) {
-    assert!(library.coppertrace_erc(&intent).is_valid());
+    let expected = library.coppertrace_erc(&intent);
+    assert!(expected.is_valid(), "{expected:?}");
     let document = SemanticDocument::new(circuit("interchange-placeholder"), None)
         .unwrap()
         .with_circuit_library(library)
@@ -72,14 +81,14 @@ fn assert_round_trip_and_erc(library: CircuitLibrary, intent: DesignIntent) {
     let json = document.to_json_pretty().unwrap();
     let decoded = SemanticDocument::from_json(&json).unwrap();
     assert_eq!(decoded.design_intent, intent);
-    assert!(
-        decoded
-            .circuit_library()
-            .coppertrace_erc(&intent)
-            .is_valid()
-    );
+    let replay = decoded
+        .circuit_library()
+        .coppertrace_erc(&decoded.design_intent);
+    assert!(replay.is_valid());
+    assert_eq!(replay, expected);
 }
 
+/// Check the filter's three named terminals and exact frequency metadata.
 #[test]
 fn spec_rc_lowpass_survives_semantic_interchange_and_role_erc() {
     let filter = circuit("RcLowpass")
@@ -127,6 +136,7 @@ fn spec_rc_lowpass_survives_semantic_interchange_and_role_erc() {
     );
 }
 
+/// Use a physical input port and contract-derived output on a step-down supply.
 #[test]
 fn spec_lt3980_buck_preserves_supply_direction_and_computed_values() {
     let buck = circuit("Buck3v3")
@@ -182,6 +192,7 @@ fn spec_lt3980_buck_preserves_supply_direction_and_computed_values() {
     );
 }
 
+/// Combine one regulator contract with four capacitor roles targeting connected MCU pins.
 #[test]
 fn spec_rp2354a_board_joins_global_rails_and_retains_coppermine_evidence() {
     let rp_part = PartRef::new("CM::LCSC::RP2354A").unwrap();

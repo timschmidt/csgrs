@@ -406,8 +406,8 @@ fn emit_bom(document: &SemanticDocument, output: Option<&Path>) -> Result<bool, 
     }
     let mut resolved = layout.clone();
     resolved.placements = placement.placements;
-    let assembly = AssemblyOutputs::from_design(&document.circuit, &resolved)
-        .ok_or_else(|| "cannot derive BOM from an invalid circuit layout".to_owned())?;
+    let assembly = AssemblyOutputs::try_from((&document.circuit, &resolved))
+        .map_err(|error| format!("cannot derive BOM: {error}"))?;
     let csv = assembly.bom_csv();
     if let Some(output) = output {
         write_file(output, csv.as_bytes())?;
@@ -425,12 +425,19 @@ fn emit_bom(document: &SemanticDocument, output: Option<&Path>) -> Result<bool, 
 /// Run electrical checks on a circuit-only document or complete release reporting on a board-bearing design.
 fn check(loaded: &LoadedDesign) -> Result<bool, String> {
     if loaded.document.pcb.is_none() {
-        let erc = loaded.document.circuit.electrical_rule_check();
+        let erc = loaded
+            .document
+            .circuit_library()
+            .coppertrace_erc(&loaded.document.design_intent);
         println!(
             "semantic document is valid; ERC reported {} issue(s); no PCB is attached",
             erc.issues.len()
+                + erc
+                    .structural
+                    .as_ref()
+                    .map_or(0, |report| report.issues.len())
         );
-        return Ok(erc.issues.is_empty());
+        return Ok(erc.is_valid());
     }
 
     let report = loaded

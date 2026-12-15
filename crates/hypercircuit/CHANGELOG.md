@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Electrical checks retain invalid graphs, unexpanded children and the
+  identity of each regulator occurrence. Native release and CLI checks
+  include semantic supply and role findings. Update diagnostic matches,
+  source paths and release reports using the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Hierarchy flattening records root net aliases, escapes path segments and
   preserves ground and signal types through joins. Bundle binding checks
   the complete proposed edge before mutation. Handle new hierarchy,
