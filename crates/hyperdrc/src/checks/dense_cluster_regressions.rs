@@ -600,3 +600,62 @@ fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
 }
 
 mod assembly;
+
+/// A marker outside the report range on B.Cu cannot erase the
+/// independently reportable F.Cu cluster, even with cross-layer vias.
+#[test]
+fn dense_independent_layer_survives_marker_failure() {
+    for rule in RULES {
+        let mut board = rule.bad_board(Scalar::zero());
+        for mut item in rule.bad_board(scalar("1e400")).copper {
+            item.layer = "B.Cu".into();
+            board.copper.push(item);
+        }
+        let findings = rule.run(&board, &Scalar::one(), &Scalar::one());
+        assert_eq!(findings.len(), 2, "{rule:?}: {findings:?}");
+        uncertain(&findings[..1]);
+        assert_eq!(findings[0].layers, [board.source]);
+        assert_eq!(findings[1].check, rule.check());
+        assert_eq!(findings[1].layers[0], "F.Cu");
+        assert_eq!(findings[1].locations.last(), Some(&[0.0, 0.0]));
+    }
+}
+
+/// An unresolved role affects the layer mean. Suppress the apparent
+/// zero count on that layer only, keeping the other layer's evidence.
+#[test]
+fn dense_independent_registration_excludes_ambiguous_layer() {
+    let mut board = Rule::Fiducial.bad_board(0.into());
+    let mut back = board.copper.clone();
+    let mut target = fiducial(0.into());
+    target.region = native_rectangle(scalar("0.5") + unknown_zero(), scalar("0.5"));
+    back.push(target);
+    for pad in &mut back {
+        pad.layer = "B.Cu".into();
+    }
+    board.copper.extend(back);
+    let findings = Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one());
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    uncertain(&findings[..1]);
+    assert_eq!(findings[1].check, Rule::Fiducial.check());
+    assert_eq!(findings[1].layers, ["F.Cu"]);
+}
+
+/// An unresolved search-radius tie between two eligible vias must
+/// preserve both witnessed shortfalls in source order.
+#[test]
+fn dense_independent_vias_survive_unknown_search_radius() {
+    let mut board = Rule::ViaSpacing.bad_board(0.into());
+    for x in [Scalar::one() + unknown_zero(), scalar("-0.5")] {
+        let mut via = board.copper[16].clone();
+        via.location[0] = x;
+        board.copper.push(via);
+    }
+    let findings = Rule::ViaSpacing.run(&board, &Scalar::one(), &Scalar::one());
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    uncertain(&findings[1..2]);
+    for (i, x) in [(0, 0.5), (2, -0.5)] {
+        assert_eq!(findings[i].check, Rule::ViaSpacing.check());
+        assert_eq!(findings[i].locations[1], [x, 0.0]);
+    }
+}

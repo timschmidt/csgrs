@@ -1,19 +1,30 @@
+//! Shared native point and drill fixtures for policy, range and proximity checks.
+
 use super::*;
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::scalar::scalar;
 
+/// Select one point consumer and its board fixture.
 #[derive(Clone, Copy, Debug)]
 enum Rule {
+    /// Check grounding near the board boundary.
     Edge,
+    /// Look for a ground near a shield connection.
     Chassis,
+    /// Look for a ground near a high-speed via.
     Return,
+    /// Require a distinct power via.
     Power,
+    /// Look for the other member of a differential pair.
     PairProximity,
+    /// Look for a ground near a paired transition.
     PairReturn,
+    /// Review nonplated drill pitch.
     Mouse,
 }
 
+/// Keep the exercise order aligned with the readiness receipt checks.
 const RULES: [Rule; 7] = [
     Rule::Edge,
     Rule::Chassis,
@@ -24,6 +35,7 @@ const RULES: [Rule; 7] = [
     Rule::Mouse,
 ];
 
+/// Hold via copper near an edge while varying its native anchor independently.
 fn copper(net: &str, x: Scalar) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".into(),
@@ -36,6 +48,7 @@ fn copper(net: &str, x: Scalar) -> CopperFeature {
     }
 }
 
+/// Place a nonplated drill of diameter 0.4 on the X axis.
 fn drill(x: Scalar) -> DrillFeature {
     DrillFeature {
         location: [x, Scalar::zero()],
@@ -46,6 +59,7 @@ fn drill(x: Scalar) -> DrillFeature {
 }
 
 impl Rule {
+    /// Build rule-specific nets or drill pairs inside a common square outline model.
     fn board(self, center: Scalar, neighbor: Scalar) -> BoardModel {
         let drills = if matches!(self, Self::Mouse) {
             vec![drill(center.clone()), drill(neighbor.clone())]
@@ -79,10 +93,12 @@ impl Rule {
         }
     }
 
+    /// Review all layers at the supplied search radius.
     fn run(self, board: &BoardModel, radius: &Scalar) -> Vec<Violation> {
         self.run_selected(board, radius, &[])
     }
 
+    /// Dispatch with the supplied layer filter where supported and fixed ancillary limits.
     fn run_selected(
         self,
         board: &BoardModel,
@@ -110,32 +126,39 @@ impl Rule {
     }
 }
 
+/// Force refusal at a mathematical zero to exercise threshold ties.
 fn unknown_zero() -> Scalar {
     let sine = Scalar::e().sin();
     let cosine = Scalar::e().cos();
     crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one())
 }
 
+/// Require a single blocking uncertainty for the board.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
 }
 
+/// Exercise the native range and closed threshold for each point consumer.
 macro_rules! consumer {
     ($name:ident, $rule:ident) => {
+        /// Run the shared controls for this point consumer.
         mod $name {
             use super::*;
+            /// Certify a unit separation beyond finite marker range.
             #[test]
             fn huge_native_centers_do_not_require_report_values() {
                 let x = scalar("1e400");
                 let board = Rule::$rule.board(x.clone(), x + Scalar::one());
                 assert!(Rule::$rule.run(&board, &2.into()).is_empty());
             }
+            /// Use a native radius larger than binary64 can represent.
             #[test]
             fn huge_native_radius_preserves_neighbors() {
                 let board = Rule::$rule.board(0.into(), 1.into());
                 assert!(Rule::$rule.run(&board, &scalar("1e400")).is_empty());
             }
+            /// Do not infer isolation when a closed radius tie is undecidable.
             #[test]
             fn unresolved_radius_is_not_certified_absence() {
                 let board = Rule::$rule.board(0.into(), 1.into());
@@ -154,6 +177,7 @@ consumer!(pair_return, PairReturn);
 consumer!(mouse, Mouse);
 
 #[test]
+/// Distinguish chassis anchors one unit apart at two to the fifty-third.
 fn chassis_native_separation_survives_equal_float_projections() {
     let x = scalar("9007199254740992");
     let board = Rule::Chassis.board(x.clone(), x + Scalar::one());
@@ -163,6 +187,7 @@ fn chassis_native_separation_survives_equal_float_projections() {
 }
 
 #[test]
+/// Preserve the edge anchor gap despite identical rounded coordinates.
 fn edge_native_separation_survives_equal_float_projections() {
     let x = scalar("9007199254740992");
     let board = Rule::Edge.board(x.clone(), x + Scalar::one());
@@ -172,30 +197,35 @@ fn edge_native_separation_survives_equal_float_projections() {
 }
 
 #[test]
+/// Exclude a unit gap for a negative chassis search radius.
 fn chassis_negative_radius_cannot_become_positive_by_squaring() {
     let board = Rule::Chassis.board(0.into(), 1.into());
     assert_eq!(Rule::Chassis.run(&board, &(-2).into()).len(), 1);
 }
 
 #[test]
+/// Exclude a unit gap for a negative edge search radius.
 fn edge_negative_radius_cannot_become_positive_by_squaring() {
     let board = Rule::Edge.board(0.into(), 1.into());
     assert_eq!(Rule::Edge.run(&board, &(-2).into()).len(), 1);
 }
 
 #[test]
+/// Reject a chassis match at zero distance under a negative radius.
 fn chassis_negative_radius_rejects_coincident_centers() {
     let board = Rule::Chassis.board(0.into(), 0.into());
     assert_eq!(Rule::Chassis.run(&board, &(-2).into()).len(), 1);
 }
 
 #[test]
+/// Reject an edge match at zero distance under a negative radius.
 fn edge_negative_radius_rejects_coincident_centers() {
     let board = Rule::Edge.board(0.into(), 0.into());
     assert_eq!(Rule::Edge.run(&board, &(-2).into()).len(), 1);
 }
 
 #[test]
+/// A possible nonplated neighbor cannot be silently discarded.
 fn mouse_unresolved_diameter_cannot_disappear_from_candidates() {
     let mut board = Rule::Mouse.board(0.into(), 1.into());
     board.drills[0].diameter = scalar("0.5") + unknown_zero();
@@ -203,6 +233,7 @@ fn mouse_unresolved_diameter_cannot_disappear_from_candidates() {
 }
 
 #[test]
+/// A certified neighbor suffices when no nearest ordering is needed.
 fn mouse_irrelevant_nearest_order_does_not_block_valid_pitch() {
     let mut board = Rule::Mouse.board(0.into(), 1.into());
     board.drills.push(drill(Scalar::one() + unknown_zero()));
@@ -210,6 +241,7 @@ fn mouse_irrelevant_nearest_order_does_not_block_valid_pitch() {
 }
 
 #[test]
+/// Test inclusive membership at one and isolation just below one.
 fn finite_closed_radius_and_strict_outside_are_preserved() {
     for rule in RULES {
         let board = rule.board(0.into(), 1.into());
@@ -226,6 +258,7 @@ fn finite_closed_radius_and_strict_outside_are_preserved() {
 }
 
 #[test]
+/// Keep a certified alternative after an unresolved ground candidate.
 fn certified_ground_match_wins_after_an_unresolved_candidate() {
     for rule in [Rule::Edge, Rule::Chassis, Rule::Return, Rule::PairReturn] {
         let mut board = rule.board(0.into(), Scalar::one() + unknown_zero());
@@ -235,6 +268,7 @@ fn certified_ground_match_wins_after_an_unresolved_candidate() {
 }
 
 #[test]
+/// Every warning that needs a superrange marker must fail explicitly.
 fn required_unprojectable_finding_markers_fail_typed_for_every_consumer() {
     for rule in RULES {
         let x = scalar("1e400");
@@ -244,6 +278,7 @@ fn required_unprojectable_finding_markers_fail_typed_for_every_consumer() {
 }
 
 #[test]
+/// Warm each rule, deny solver work, then retry outside the scope.
 fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
     let boards = RULES.map(|rule| rule.board(0.into(), 1.into()));
     for (rule, board) in RULES.into_iter().zip(&boards) {
@@ -266,6 +301,7 @@ fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
 }
 
 #[test]
+/// Reject a previously denied scope before an empty check returns.
 fn exhausted_empty_fast_paths_retain_failure() {
     let mut board = Rule::Mouse.board(0.into(), 1.into());
     board.drills.clear();
@@ -284,6 +320,7 @@ fn exhausted_empty_fast_paths_retain_failure() {
 }
 
 #[test]
+/// An enclosing preview preserves serialized strict radius failures.
 fn enclosing_preview_cannot_decide_unresolved_native_radius() {
     for rule in RULES {
         let board = rule.board(0.into(), 1.into());
@@ -302,6 +339,7 @@ fn enclosing_preview_cannot_decide_unresolved_native_radius() {
 }
 
 #[test]
+/// Attribute each refusal to its original board and block coverage.
 fn every_consumer_retains_a_blocking_uncertainty_receipt() {
     use crate::Check;
     let checks = [
@@ -333,6 +371,7 @@ fn every_consumer_retains_a_blocking_uncertainty_receipt() {
 }
 
 #[test]
+/// Excluded layers require neither distance nor finite markers.
 fn selected_out_centers_do_not_require_projection_or_matching() {
     for rule in RULES
         .into_iter()
@@ -348,6 +387,7 @@ fn selected_out_centers_do_not_require_projection_or_matching() {
 }
 
 #[test]
+/// Plated holes bypass diameter and pitch review.
 fn mouse_plated_drill_does_not_require_eligibility_facts() {
     let mut board = Rule::Mouse.board(scalar("1e400"), scalar("-1e400"));
     for drill in &mut board.drills {
@@ -357,6 +397,7 @@ fn mouse_plated_drill_does_not_require_eligibility_facts() {
     assert!(Rule::Mouse.run(&board, &scalar("1e400")).is_empty());
 }
 
+/// Check board drills against decimal pitch bounds and the 0.2 to 0.5 diameter rules.
 fn mouse_with_pitch(board: &BoardModel, minimum: &str, maximum: &str) -> Vec<Violation> {
     mouse_bite_readiness(
         board,
@@ -369,6 +410,7 @@ fn mouse_with_pitch(board: &BoardModel, minimum: &str, maximum: &str) -> Vec<Vio
 }
 
 #[test]
+/// Four drills have certified shortfalls despite a refused alternative.
 fn mouse_certified_bad_pair_wins_over_an_unresolved_candidate() {
     let zero = unknown_zero();
     let mut board = Rule::Mouse.board(0.into(), scalar("0.4") + &zero);
@@ -385,6 +427,7 @@ fn mouse_certified_bad_pair_wins_over_an_unresolved_candidate() {
 }
 
 #[test]
+/// A known neighbor cannot excuse an undecided shortfall.
 fn mouse_valid_neighbor_cannot_erase_unresolved_minimum_pitch() {
     let mut board = Rule::Mouse.board(0.into(), scalar("0.4") + unknown_zero());
     board.drills.push(drill(1.into()));
@@ -392,6 +435,7 @@ fn mouse_valid_neighbor_cannot_erase_unresolved_minimum_pitch() {
 }
 
 #[test]
+/// An alternate neighbor suffices when a possible pair is safely spaced.
 fn mouse_unresolved_maximum_membership_can_be_irrelevant() {
     let mut board = Rule::Mouse.board(0.into(), Scalar::one() + unknown_zero());
     board.drills.push(drill(scalar("0.5")));
@@ -399,6 +443,7 @@ fn mouse_unresolved_maximum_membership_can_be_irrelevant() {
 }
 
 #[test]
+/// Retain three proved shortfalls even when nearest order fails.
 fn mouse_unresolved_bad_neighbor_order_retains_a_certified_finding() {
     let mut board = Rule::Mouse.board(0.into(), 1.into());
     board.drills.push(drill(Scalar::one() + unknown_zero()));
@@ -412,6 +457,7 @@ fn mouse_unresolved_bad_neighbor_order_retains_a_certified_finding() {
 }
 
 #[test]
+/// Coincident copies on two layers provide no distinct power neighbor.
 fn power_coincident_layer_copies_are_not_distinct_neighbors() {
     let mut board = Rule::Power.board(0.into(), 0.into());
     board.copper[1].layer = "B.Cu".into();
@@ -422,12 +468,14 @@ fn power_coincident_layer_copies_are_not_distinct_neighbors() {
 }
 
 #[test]
+/// Unresolved distinctness cannot prove isolation.
 fn power_unresolved_distinctness_cannot_become_isolation() {
     let board = Rule::Power.board(0.into(), unknown_zero());
     uncertain(&Rule::Power.run(&board, &Scalar::one()));
 }
 
 #[test]
+/// A distinct power via settles the search despite a refused earlier candidate.
 fn power_certified_distinct_neighbor_wins_after_unresolved_distinctness() {
     let mut board = Rule::Power.board(0.into(), unknown_zero());
     board.copper.push(copper("VCC", scalar("0.5")));
@@ -435,6 +483,7 @@ fn power_certified_distinct_neighbor_wins_after_unresolved_distinctness() {
 }
 
 #[test]
+/// Nearby copies of both differential nets supply alternative witnesses.
 fn differential_certified_alternatives_resolve_both_sides() {
     let mut board = Rule::PairProximity.board(0.into(), Scalar::one() + unknown_zero());
     board.copper.extend([
@@ -445,6 +494,7 @@ fn differential_certified_alternatives_resolve_both_sides() {
 }
 
 #[test]
+/// Verify the closest violating neighbor in each direction.
 fn mouse_finite_nearest_bad_marker_is_preserved() {
     let mut board = Rule::Mouse.board(0.into(), scalar("0.3"));
     board.drills.push(drill(scalar("0.1")));
@@ -453,4 +503,76 @@ fn mouse_finite_nearest_bad_marker_is_preserved() {
     assert_eq!(findings[0].locations, [[0.0, 0.0], [0.1, 0.0]]);
     assert_eq!(findings[1].locations, [[0.3, 0.0], [0.1, 0.0]]);
     assert_eq!(findings[2].locations, [[0.1, 0.0], [0.0, 0.0]]);
+}
+
+/// A possible neighbor blocks an isolation claim only within reach.
+/// Distant sidecar holes retain their independent warnings.
+#[test]
+fn mouse_independent_isolation_with_unknown_diameter() {
+    let mut board = Rule::Mouse.board(0.into(), 1.into());
+    board.drills[0].diameter = scalar("0.5") + unknown_zero();
+    let findings = mouse_bite_readiness(
+        &board,
+        &[drill(10.into())],
+        &scalar("0.2"),
+        &scalar("0.5"),
+        &scalar("0.4"),
+        &Scalar::one(),
+    );
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    uncertain(&findings[..1]);
+    assert_eq!(findings[1].locations, [[10.0, 0.0]]);
+}
+
+/// An unresolved minimum does not affect diameter evidence or
+/// a separate pair strictly below that minimum.
+#[test]
+fn mouse_independent_pairs_and_diameter_after_unknown_pitch() {
+    let mut board = Rule::Mouse.board(0.into(), scalar("0.4") + unknown_zero());
+    board.drills[0].diameter = scalar("0.1");
+    board
+        .drills
+        .extend([drill(10.into()), drill(scalar("10.25"))]);
+    let findings = mouse_with_pitch(&board, "0.4", "1");
+    assert_eq!(findings.len(), 4, "{findings:?}");
+    assert_eq!(findings[0].locations, [[0.0, 0.0]]);
+    uncertain(&findings[1..2]);
+    assert_eq!(findings[2].locations, [[10.0, 0.0], [10.25, 0.0]]);
+    assert_eq!(findings[3].locations, [[10.25, 0.0], [10.0, 0.0]]);
+}
+
+/// Failure to mark an isolated drill cannot erase either finite neighbor.
+#[test]
+fn mouse_independent_isolation_survives_marker_failure() {
+    let mut board = Rule::Mouse.board(0.into(), scalar("1e400"));
+    board.drills.push(drill(10.into()));
+    let findings = mouse_with_pitch(&board, "0.4", "1");
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    assert_eq!(findings[0].locations, [[0.0, 0.0]]);
+    uncertain(&findings[1..2]);
+    assert_eq!(findings[2].locations, [[10.0, 0.0]]);
+}
+
+/// Unresolved eligibility near a valid drill proves neither a shortfall
+/// nor isolation, even when the center gap itself is too small.
+#[test]
+fn mouse_independent_candidate_must_qualify_before_a_shortfall() {
+    let mut board = Rule::Mouse.board(0.into(), scalar("0.1"));
+    board.drills[0].diameter = scalar("0.5") + unknown_zero();
+    uncertain(&mouse_with_pitch(&board, "0.4", "1"));
+}
+
+/// A small eligible pair is still reportable next to an ambiguous
+/// third drill. Its location cannot be chosen as the nearest marker.
+#[test]
+fn mouse_independent_closer_unknown_cannot_replace_proved_pair() {
+    let mut board = Rule::Mouse.board(0.into(), scalar("0.25"));
+    let mut possible = drill(scalar("0.125"));
+    possible.diameter = scalar("0.5") + unknown_zero();
+    board.drills.push(possible);
+    let findings = mouse_with_pitch(&board, "0.4", "1");
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    uncertain(&findings[..1]);
+    assert_eq!(findings[1].locations, [[0.0, 0.0], [0.25, 0.0]]);
+    assert_eq!(findings[2].locations, [[0.25, 0.0], [0.0, 0.0]]);
 }

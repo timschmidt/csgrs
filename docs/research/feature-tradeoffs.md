@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC fixture access and dense pads (15 December 2026)
+
+Keep independent findings for separate layers, vias, drills, probe
+queries and nets. On `a95359d7f` an unreportable RESET marker hid both
+missing-net warnings for GND and VCC. The new CLI regression requires
+all three findings and an uncertain receipt. The shared offset gateway
+also validates the source and budget on zero-distance reuse.
+
+Seven alternating release pairs on Linux used the same dependency
+artifacts. Each process built 900 unit pads on a five-unit grid and
+eight adjacent RESET pads, 900 probes and 450 pairs of nonplated holes.
+Fixture coverage, accessibility and copper clearance emitted 8, 8 and
+16 warnings. Drill review emitted eight. Local registration, escape,
+mask and via spacing emitted one each. All 44 findings matched byte
+for byte across the 17,314 bytes of JSON in every trial. Timings cover
+the checks through finding construction. The dense group also includes
+adding a single via. Peak RSS includes setup and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Three fixture checks (ms) | 10.547 | 8.756 |
+| Mouse-bite review (ms) | 1.622 | 1.662 |
+| Four dense-pad checks (ms) | 8.890 | 8.927 |
+| Probe peak RSS (KiB) | 19,820 | 19,812 |
+| Development probe (bytes) | 27,517,952 | 27,531,136 |
+| Release CLI (bytes) | 46,609,400 | 46,635,360 |
+| CLI linked text (bytes) | 35,975,793 | 35,991,353 |
+
+Another 21 pairs pinned to CPU 17 gave medians of 10.864 to 8.902 ms
+for fixtures, 1.629 to 1.668 ms for drills and 9.158 to 9.149 ms for
+dense pads. Median peak RSS went from 19,820 to 19,828 KiB. The host
+was shared during both series. Fixture review reused validated probe
+radii. Drill review retained possible neighbors and was slower in
+both series. The release CLI grew by 25,960 bytes. Recheck drill
+cost and retained memory on large crowded rows at release. These
+trials do not measure the separate zero-offset correction.
+
 ### HyperDRC assembly and registration (15 December 2026)
 
 Keep the shared native eligibility test and shape-based scheduling.

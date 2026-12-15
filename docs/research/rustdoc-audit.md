@@ -42913,6 +42913,89 @@ Verified 43 files (327,327 bytes) on local evidence branch
 The record digest is
 `8a43d8f9c8e7ab91f35b402a8389ab073cdb09508ee1b46d02530c50df3591ce`.
 
+## HyperDRC fixture access and dense pads (15 December 2026)
+
+Reviewed these files through private helpers, fixtures and generated
+point-consumer tests under P4–P6, P8–P11, P13, P16, P19, P30 and
+P35–P37. The check gateway review includes the declarations and
+re-exports here. Each child module needs its own review.
+
+- `crates/hyperdrc/src/checks/mod.rs`
+- `crates/hyperdrc/src/checks/assembly/mouse_bite.rs`
+- `crates/hyperdrc/src/checks/assembly/testpoint.rs`
+- `crates/hyperdrc/src/checks/assembly/testpoint/access.rs`
+- `crates/hyperdrc/src/checks/assembly/testpoint/probe.rs`
+- `crates/hyperdrc/src/checks/dense_pad.rs`
+- `crates/hyperdrc/src/checks/dense_pad/cluster.rs`
+- `crates/hyperdrc/src/checks/dense_pad/spacing.rs`
+- `crates/hyperdrc/src/checks/dense_pad/tests.rs`
+- `crates/hyperdrc/src/checks/fixture_access_regressions.rs`
+- `crates/hyperdrc/src/checks/fixture_access_regressions/certification.rs`
+- `crates/hyperdrc/src/checks/point_consumer_regressions.rs`
+- `crates/hyperdrc/tests/fixture_coverage.rs`
+
+Rechecked mixed-layer witnesses in
+`crates/hyperdrc/src/checks/dense_cluster_regressions.rs`, the common
+selector in `crates/hyperdrc/src/checks/board.rs`, point and circle
+scheduling in `crates/hyperdrc/src/checks/spatial.rs` and
+`crates/hyperdrc/src/checks/spatial/drill.rs` and thresholds in
+`crates/hyperdrc/src/checks/measurements.rs` and
+`crates/hyperdrc/src/checks/distance/native.rs`. Traced dispatch through
+`crates/hyperdrc/src/app.rs` and the first uncertainty and finding
+count in `crates/hyperdrc/src/readiness.rs`. Followed validation in
+`crates/hyperdrc/src/lib.rs` and `crates/hyperdrc/src/region/operations.rs`
+with the offset controls in
+`crates/hyperdrc/src/region/operation_regressions.rs`. These were
+focused checks.
+
+On `a95359d7f` 152 selected tests passed. All eleven new mixed cases
+lost independent warnings on a required local refusal. The KiCad CLI
+lost both GND and VCC warnings when the RESET anchor was at `1e400`.
+The regression requires the two finite markers in order, the board
+projection error, a count of three and an uncertain coverage receipt.
+
+A failed dense-pad role now blocks the affected layer's mean. Failed
+via and probe pairs retain independent warnings. Fixture spacing uses
+validated declared radii with one slot per original record. A rejected
+diameter leaves metadata and other probe pairs intact. The first drill
+revision misused possible neighbors as proved shortfalls. Two more tests
+caught that error. An unresolved diameter can now prevent an isolation
+claim without supplying a positive pitch witness. Consecutive identical
+unlocated drill failures share one diagnostic. Shared denial still
+rejects the review. Public check paths and runner version 22 are
+unchanged. Recompute earlier reports to obtain the corrected findings.
+
+Two additional controls caught the identity-offset gateway returning
+success on a failed source and under shared denial. Zero distance now
+uses guarded native evaluation before cloning. Retry checks the empty
+identity, layer name, area and empty symmetric difference. The permanent
+suite adds 17 unit tests and one CLI test.
+
+HyperDRC passed 1,881 release tests with mandatory complex fixtures
+plus the new CLI test separately, 824 focused debug tests, five debug
+integration tests, three doctests, all-feature all-target Clippy and
+warning-denied public and private Rustdoc. Formatting and seven
+downstream Hypercircuit checks passed. Full workspace checks remain
+waived by the owner. All 44 ordinary findings matched across
+[28 paired release trials](feature-tradeoffs.md). Both series showed
+faster combined fixture checks and slower drill review on this shared
+host. The release CLI grew by 25,960 bytes.
+
+Including hidden and private items and excluding derived trait members,
+ordinary library coverage was 2,811/4,194 and unit coverage 3,066/4,661.
+No selected file had an applicable gap. Verified comments for 166
+expanded unit tests including 33 macro cases, the CLI case and two
+README tests. Checked eight public and 17 private rendered passages
+and 235 single-comment removal controls. The temporary expansion scan
+initially missed comments after the test attribute. It now accepts
+either order and checks the number of test attributes in each file.
+The wider audit remains open.
+
+Verified 50 files (420,392 bytes) on local evidence branch
+`rustdoc-hyperdrc-fixture-20261215` at `337d4fc3db1f77bdd91c1d2046bf0b57f51314c8`.
+The record digest is
+`6e49efff0c2942a96e5ecb135ab5081e179816d28993324b06957b757161cd61`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42927,7 +43010,9 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Continue the remaining dense-pad, testpoint and mouse-bite reviews.
+Extend the top-level Boolean gateway guard to nested check modules.
+Account for the dense-pad intersection inside the checked finding
+callback and test failure reporting across that boundary.
 Check independent pair failures in RF, signal, voltage and return-path reviews.
 Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via

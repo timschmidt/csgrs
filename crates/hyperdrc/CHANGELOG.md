@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Fixture and dense-pad checks retain independent findings when an
+  individual probe, drill, pad group or via cannot be certified. A
+  zero-distance offset in a check now validates the source and shared
+  work budget before reuse.
 - Assembly checks now classify unnamed fiducial pads from native spans,
   including decimal sizes near a cutoff. Undecided diameters and pad
   roles remain explicit. A failed pair or marker leaves independent

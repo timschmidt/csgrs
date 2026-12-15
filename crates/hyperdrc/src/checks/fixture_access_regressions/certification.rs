@@ -1,6 +1,9 @@
+//! Cross-check metadata filters, retained sources, policy and readiness receipts.
+
 use super::*;
 
 #[test]
+/// A second certified zone suffices after an unresolved first candidate.
 fn thermal_certified_zone_wins_after_unknown_alternative() {
     let mut board = thermal_board(0.into(), Scalar::one() + unknown_zero());
     board
@@ -9,6 +12,7 @@ fn thermal_certified_zone_wins_after_unknown_alternative() {
     assert!(thermal_copper_area_readiness(&board, &[], &Scalar::one()).is_empty());
 }
 #[test]
+/// Wrong nets and layers require no proximity proof.
 fn thermal_metadata_filters_precede_required_matching() {
     let mut board = thermal_board(0.into(), unknown_zero());
     board.copper[1].layer = "B.Cu".into();
@@ -25,6 +29,7 @@ fn thermal_metadata_filters_precede_required_matching() {
     );
 }
 #[test]
+/// Retained shape failures are irrelevant to these anchor and name queries.
 fn authored_center_proxies_do_not_require_unused_shapes() {
     let mut board = thermal_board(0.into(), scalar("0.5"));
     for feature in &mut board.copper {
@@ -38,6 +43,7 @@ fn authored_center_proxies_do_not_require_unused_shapes() {
     assert!(testpoint_coverage_readiness(&board, &[point(0.into())], &[]).is_empty());
 }
 #[test]
+/// Coincident anchors still fail a negative search radius.
 fn thermal_negative_radius_cannot_be_squared_into_a_match() {
     ordinary(
         &thermal_copper_area_readiness(&thermal_board(0.into(), 0.into()), &[], &Scalar::from(-1)),
@@ -46,6 +52,7 @@ fn thermal_negative_radius_cannot_be_squared_into_a_match() {
     );
 }
 #[test]
+/// A front via match settles parity despite uncertain back copper.
 fn access_expected_side_proof_wins_after_unknown_other_side() {
     let board = board(vec![
         feature(
@@ -59,6 +66,7 @@ fn access_expected_side_proof_wins_after_unknown_other_side() {
     assert!(access(&board, &[point(0.into())], &Scalar::one(), &Scalar::one()).is_empty());
 }
 #[test]
+/// Exclude the opposite side without proving the expected match.
 fn access_absent_opposite_side_does_not_need_expected_match() {
     let board = board(vec![
         feature(
@@ -72,6 +80,7 @@ fn access_absent_opposite_side_does_not_need_expected_match() {
     assert!(access(&board, &[point(0.into())], &Scalar::one(), &Scalar::one()).is_empty());
 }
 #[test]
+/// Two-sided through holes need no single-side parity verdict.
 fn access_both_sides_skip_parity_geometry() {
     let mut point = point(scalar("1e400"));
     point.access_side = Some(Ipc356AccessSide::Both);
@@ -85,6 +94,7 @@ fn access_both_sides_skip_parity_geometry() {
     assert!(access(&board, &[point], &Scalar::one(), &unknown_zero()).is_empty());
 }
 #[test]
+/// A quarter-unit floor certifies parity evidence without ranking the thresholds.
 fn access_spacing_floor_needs_no_threshold_order() {
     let board = board(vec![feature(
         CopperKind::Pad,
@@ -104,6 +114,7 @@ fn access_spacing_floor_needs_no_threshold_order() {
     );
 }
 #[test]
+/// Resolve offsets of one part in ten to the fiftieth around the exact gap limit.
 fn access_spacing_is_native_below_one_float_ulp() {
     let a = point(Scalar::zero());
     let b = point(Scalar::from(2) - scalar("1e-50"));
@@ -121,6 +132,7 @@ fn access_spacing_is_native_below_one_float_ulp() {
     assert!(access(&board(vec![]), &[a, b], &Scalar::one(), &Scalar::one()).is_empty());
 }
 #[test]
+/// An enormous positive spacing threshold still requires a warning.
 fn access_huge_spacing_threshold_is_native() {
     ordinary(
         &access(
@@ -134,6 +146,7 @@ fn access_huge_spacing_threshold_is_native() {
     );
 }
 #[test]
+/// A strict zero threshold excludes even coincident centers.
 fn access_nonpositive_sum_of_radii_and_spacing_cannot_match() {
     assert!(
         access(
@@ -146,6 +159,7 @@ fn access_nonpositive_sum_of_radii_and_spacing_cannot_match() {
     );
 }
 #[test]
+/// Retain both source names and markers after skipping an unsized probe.
 fn access_missing_diameter_preserves_spacing_source_indices() {
     let mut missing = point(100.into());
     missing.diameter = None;
@@ -164,6 +178,7 @@ fn access_missing_diameter_preserves_spacing_source_indices() {
     assert_eq!(findings[1].locations, [[0.0, 0.0], [1.0, 0.0]]);
 }
 #[test]
+/// A failed outline cannot certify interior clearance.
 fn access_outline_source_failure_remains_required() {
     let mut board = board(vec![]);
     board.board_outline = Some(rectangle(0.0, 4.0).with_exact_construction_error("failed outline"));
@@ -175,6 +190,7 @@ fn access_outline_source_failure_remains_required() {
     ));
 }
 #[test]
+/// Test equality, a strictly smaller margin and an unresolved tie at the edge.
 fn access_outline_closed_clearance_is_native() {
     let mut board = board(vec![]);
     board.board_outline = Some(rectangle(0.0, 4.0));
@@ -208,6 +224,7 @@ fn access_outline_closed_clearance_is_native() {
     ));
 }
 #[test]
+/// Skip matching normalized nets before requiring the probe or shape.
 fn copper_same_net_metadata_does_not_require_unused_geometry() {
     let mut feature = feature(CopperKind::Pad, "vcc", "F.Cu", unknown_zero());
     feature.region = feature
@@ -226,6 +243,7 @@ fn copper_same_net_metadata_does_not_require_unused_geometry() {
     );
 }
 #[test]
+/// A certified empty region needs no diameter or location decision.
 fn copper_empty_shapes_are_certified_absence() {
     let mut feature = feature(CopperKind::Pad, "OTHER", "F.Cu", unknown_zero());
     feature.region = polygons_to_profile(Vec::new(), None);
@@ -242,6 +260,7 @@ fn copper_empty_shapes_are_certified_absence() {
     );
 }
 #[test]
+/// A failed shape must survive optional spatial filtering.
 fn copper_shape_failure_survives_unavailable_enclosure() {
     let mut feature = feature(CopperKind::Pad, "OTHER", "F.Cu", Scalar::from(100));
     feature.region = feature
@@ -255,6 +274,7 @@ fn copper_shape_failure_survives_unavailable_enclosure() {
     ));
 }
 #[test]
+/// The minimum probe alone proves contact when diameter order is refused.
 fn copper_minimum_radius_can_prove_a_hit_without_maximum_order() {
     let mut feature = feature(CopperKind::Pad, "OTHER", "F.Cu", Scalar::one());
     feature.region = rectangle(1.0, 1.0);
@@ -272,6 +292,7 @@ fn copper_minimum_radius_can_prove_a_hit_without_maximum_order() {
     );
 }
 #[test]
+/// A detached anchor is a report marker only after a native shape hit.
 fn copper_shape_candidate_does_not_depend_on_authored_center() {
     let mut feature = feature(CopperKind::Pad, "OTHER", "F.Cu", Scalar::from(1000));
     feature.region = rectangle(0.0, 1.0);
@@ -285,6 +306,7 @@ fn copper_shape_candidate_does_not_depend_on_authored_center() {
     assert_eq!(findings[0].locations, [[0.0, 0.0], [1000.0, 0.0]]);
 }
 #[test]
+/// Check fallback indices for absent, unresolved and superrange circle bounds.
 fn circle_index_retains_missing_unknown_and_huge_entries() {
     use crate::checks::spatial::NativeCircleSpatialIndex;
     let centers = [
@@ -316,15 +338,22 @@ fn circle_index_retains_missing_unknown_and_huge_entries() {
     );
 }
 
+/// Select a fixture or thermal rule for common certification checks.
 #[derive(Clone, Copy)]
 enum Rule {
+    /// Compare pad and zone anchors.
     Thermal,
+    /// Match critical net names.
     Coverage,
+    /// Check probe placement and metadata.
     Access,
+    /// Review probe proximity to unrelated copper.
     Copper,
 }
+/// Keep the exercise order aligned with the readiness receipt checks.
 const RULES: [Rule; 4] = [Rule::Thermal, Rule::Coverage, Rule::Access, Rule::Copper];
 impl Rule {
+    /// Apply the chosen rule with unit distances and no layer filter.
     fn run(self, board: &BoardModel, points: &[Ipc356Point]) -> Vec<Violation> {
         match self {
             Self::Thermal => thermal_copper_area_readiness(board, &[], &Scalar::one()),
@@ -340,6 +369,7 @@ impl Rule {
             ),
         }
     }
+    /// Make a warning require an unrepresentable marker.
     fn failed(self) -> (BoardModel, Vec<Ipc356Point>) {
         let huge = scalar("1e400");
         match self {
@@ -358,6 +388,7 @@ impl Rule {
             ),
         }
     }
+    /// Return the registry identity used to evaluate coverage.
     fn check(self) -> crate::Check {
         match self {
             Self::Thermal => crate::Check::ThermalCopperAreaReadiness,
@@ -368,6 +399,7 @@ impl Rule {
     }
 }
 #[test]
+/// Reject cached passes under denial and allow an unrestricted retry.
 fn warm_checks_retain_exhaustion_and_retry() {
     let board = thermal_board(0.into(), scalar("0.5"));
     let points = [point(0.into())];
@@ -390,6 +422,7 @@ fn warm_checks_retain_exhaustion_and_retry() {
     }
 }
 #[test]
+/// Even the empty-input fast paths honor shared denial.
 fn empty_checks_retain_exhaustion() {
     let denied = hypercurve::evaluate_with_budget(
         crate::PREDICATE_POLICY,
@@ -404,6 +437,7 @@ fn empty_checks_retain_exhaustion() {
     assert!(denied.result.is_err());
 }
 #[test]
+/// Keep the serialized refusal stable in an enclosing preview.
 fn preview_cannot_decide_unknown_access_or_thermal_predicates() {
     let unknown = Scalar::one() + unknown_zero();
     let evaluate = || {
@@ -422,6 +456,7 @@ fn preview_cannot_decide_unknown_access_or_thermal_predicates() {
     assert_eq!(expected, preview);
 }
 #[test]
+/// A failed marker blocks readiness with the original board source.
 fn fixture_uncertainty_blocks_readiness_receipts() {
     for rule in RULES {
         let (board, points) = rule.failed();

@@ -3,6 +3,8 @@
 use crate::ipc356::Ipc356Point;
 use crate::{PcbGeometryUncertainty, Scalar};
 
+/// Halve a certified nonnegative diameter. Keep the testpoint source
+/// in the error for negative input and propagate an unresolved sign.
 pub(super) fn radius(diameter: &Scalar) -> Result<Scalar, PcbGeometryUncertainty> {
     if crate::scalar::try_compare(diameter, &Scalar::zero())?.is_lt() {
         return Err(crate::operations::failure(
@@ -31,7 +33,9 @@ pub(super) fn radii(
 }
 
 /// Optional scheduling arithmetic. An unknown enclosure retains candidates.
-/// Required radius validity is checked by radii() after metadata eligibility.
+/// The caller validates the needed diameters after metadata filtering.
+/// Duplicate or invalid sizes may schedule extra work. These sums never
+/// certify a match.
 pub(super) fn candidate_radii(
     point: &Ipc356Point,
     minimum: &Scalar,

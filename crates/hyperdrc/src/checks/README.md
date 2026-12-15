@@ -777,23 +777,33 @@ exactly one qualifying connector pad. Area balance includes the limiting
 gap and requires a ratio strictly above its threshold. These pair queries
 use native enclosures and can still visit all pairs on dense layouts.
 
-Dense-pad local-fiducial and escape-via searches index native points
-before exact center-distance review. Pad/via spacing indexes both vias
-and per-cluster pad candidates. Mask-bridge review uses native shape
-bounds before exact pad-to-pad boundary distance.
+Dense-pad checks group all pads on a selected layer. At least sixteen
+records and one pair within a positive pitch limit qualify the group.
+Local registration excludes targets from the mean and requires two
+nearby targets on that layer. An uncertain role blocks that layer’s
+mean. Escape and via spacing include every pad and search all selected
+via layers. The center tests include equality. The mask and via gap
+checks use strict boundary distances. A failed via query leaves
+independent via warnings intact. Native point indexes schedule center
+queries. Shape indexes schedule boundary queries independently of the
+authored anchors.
 
-Testpoint coverage groups likely critical KiCad nets by normalized
-IPC-D-356 names before reporting missing fixture records. Testpoint
-accessibility combines probe diameter, spacing, board-edge, access-side,
-feature-type, and soldermask metadata when available; probe spacing and
-IPC-D-356/KiCad side-parity searches are bucketed before exact edge-gap, net,
-side, and distance review. Tooling-hole readiness filters non-plated drill
-diameters before exact board-outline proximity review. Mouse-bite row spacing
-uses the shared point grid before exact center-spacing review so sparse
-routed-tab drill fields avoid all-neighbor scans. Testpoint
-copper clearance checks for unrelated selected copper inside the probe keepout,
-using the shared copper spatial index before exact keepout intersection so
-large sparse fixture sidecars avoid all-copper scans.
+Testpoint coverage matches trimmed names ignoring ASCII case and reports
+missing nets by original spelling with at most three markers. Probe
+spacing uses the supplied diameters and warns strictly below the gap
+limit. Missing sizes prompt review. Side, outline and unrelated copper
+checks use the larger of the minimum and supplied diameters, or the
+minimum alone for a missing size. Edge and copper checks include
+tangency. Copper clearance uses distance and point classification, so
+the minimum overlap area does not apply. A failed comparison leaves
+independent metadata and spacing findings intact. Spatial indexes
+schedule probe pairs, side checks and nearby copper.
+
+Mouse-bite review considers non-plated board and sidecar drills up to
+the maximum diameter. A possible neighbor with an unresolved diameter
+can block an isolation claim. Only a certified pair can establish a
+pitch shortfall. A point grid schedules nearby centers. Each drill
+can report a diameter and a pitch warning.
 
 Optical and coating keepouts use native region bounds for scheduling.
 Optical review includes boundary contact with the offset target when
