@@ -5,6 +5,55 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit Newton evidence and small-signal AC (2026-12-15)
+
+### Producing and reusing a bias
+
+In 0.3.0, obtain `DiodeNewtonSolveReport` and `MosfetNewtonSolveReport`
+from a solver. Each report now has a private field. Replace struct
+literals with solver calls and use `..` in destructuring patterns.
+The public fields remain available for inspection. Converged reports
+share the accepted state, tolerances and equations with any promoted
+`AcOperatingPoint`. Iteration-limit reports lack that evidence even
+if their last residual replay passed.
+
+Handle `AcOperatingPointError::InconsistentEvidence` for missing or
+inconsistent final evidence. Editing public values cannot certify a
+different bias. Inspect `current_tolerance()`, `voltage_tolerance()`
+and `provenance()` on the accepted point. A true-law residual can
+satisfy its tolerance without being zero. The diode derivative still
+crosses the binary64 boundary.
+
+A complete small-signal lowering requires the receiving circuit's
+time-zero linear stamps and nonlinear device laws to match the accepted
+equations. Instance order may change. Matching uses the retained scalar
+representations, identities and terminal bindings. This also applies to
+reports from standalone Newton solves. Recompute the DC point after
+changes to the bias equations or their representation. AC amplitudes
+can change independently. A transient companion stamp generally differs
+from the corresponding static device stamp.
+
+### Updating diagnostic matches
+
+- Handle `AcAnalysisError::BiasMismatch` for different DC stamps or
+  incomplete coverage and `BiasLowering` for failures reconstructing the
+  bias. Changed device laws can produce `AcDeviceLoweringIssue::UncertifiedOperatingPoint`.
+  Inspect every issue before using a partial lowering report.
+- Handle `AcAnalysisError::UnresolvedCircuit` and
+  `IndeterminateAngularFrequency`. Both nonlinear DC solvers carry an
+  unresolved validation report in `LinearLowering` through
+  `DeviceLoweringIssue::UnresolvedCircuit`. MOSFET parameter and policy
+  comparisons can return `IndeterminateComparison`.
+- Match `AcDeviceLoweringIssue::IndeterminateParameter`, `Admittance`,
+  `Diode` and `Mosfet` to retain the failed check or original cause.
+  Inspect `CircuitError::LinearDivision` for the scalar failure during
+  real or complex elimination. `LinearSolveArithmetic` remains deprecated
+  for one release. Complex solve and replay propagate `WorkDenied`.
+- Bind the leading positional pins of linear devices explicitly, even
+  when a pin is optional in the model. An auxiliary pin cannot supply its
+  missing role. A Shockley diode needs exactly two bindings. Standalone
+  MOSFET solves require distinct component IDs.
+
 ## Hypercircuit admission and manual stamps (2026-12-15)
 
 Update exhaustive matches for the following changes in 0.3.0.

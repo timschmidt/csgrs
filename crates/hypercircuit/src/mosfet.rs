@@ -5,16 +5,18 @@
 //! replayed through the exact cutoff/triode/saturation law and ordinary MNA
 //! residuals before convergence can be accepted.
 
+use crate::nonlinear::{BiasLaws, NewtonAcceptance};
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use hyperreal::{Real, RealSign};
 
 use crate::{
-    BranchId, Circuit, CircuitInstance, ComponentId, DeviceLoweringIssue, DeviceModel,
-    DeviceModelKind, LinearMnaSystem, LinearStamp, MnaUnknown, MosfetPolarity, NetId, PinRef,
+    BranchId, Circuit, CircuitInstance, ComponentId, DeviceLoweringIssue, DeviceModelKind,
+    LinearMnaSystem, LinearStamp, MnaUnknown, MosfetPolarity, NetId, PinRef,
 };
 
 /// Exact square-law operating region selected at one candidate.
@@ -95,6 +97,7 @@ pub struct MosfetNewtonPolicy {
 }
 
 impl Default for MosfetNewtonPolicy {
+    /// Permit 64 undamped iterations with both absolute tolerances set to 10⁻⁹.
     fn default() -> Self {
         let billion = Real::from(1_000_000_000);
         Self {
@@ -153,7 +156,10 @@ pub enum MosfetNewtonStatus {
     IterationLimit,
 }
 
-/// Bounded MOSFET solve result with every affine proposal and replay retained.
+/// MOSFET Newton history, including every affine proposal and replay.
+/// Obtain reports from a solver. A converged report also retains shared
+/// acceptance evidence proportional to the final state and input network.
+/// Editing displayed fields cannot create new evidence for AC promotion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MosfetNewtonSolveReport {
     /// Terminal status.
@@ -166,53 +172,73 @@ pub struct MosfetNewtonSolveReport {
     pub iterations: Vec<MosfetNewtonIteration>,
     /// True-law replay at the final candidate.
     pub replay: MosfetResidualReplayReport,
-    /// MOSFET derivatives and true-law replay remained exact.
+    /// Always false for this solver. No primitive float enters derivative selection or replay.
     pub used_lossy_linearization: bool,
+    /// Issued only at convergence. AC promotion checks the editable final
+    /// state against this shared evidence before consuming it.
+    pub(crate) acceptance: Option<Arc<NewtonAcceptance>>,
 }
 
 impl MosfetNewtonSolveReport {
-    /// Returns one solved non-ground node voltage.
+    /// Read a non-ground voltage even at the iteration limit. Missing
+    /// names or absent candidate entries in an edited report return `None`.
     pub fn net_voltage(&self, net: &NetId) -> Option<&Real> {
         self.unknowns
             .iter()
             .position(|unknown| matches!(unknown, MnaUnknown::NetVoltage(id) if id == net))
-            .map(|index| &self.candidate[index])
+            .and_then(|index| self.candidate.get(index))
     }
 }
 
 /// Structural, region, or exact-replay failure during MOSFET Newton solving.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MosfetNewtonSolveError {
     /// Retained circuit structure is invalid.
     InvalidCircuit,
     /// No retained MOSFET was available to solve.
     NoMosfets,
-    /// A MOSFET lacks terminals or valid model parameters.
-    InvalidMosfet(ComponentId),
+    /// A MOSFET repeats an identity, lacks terminals or has invalid coefficients.
+    InvalidMosfet(
+        /// Device whose identity, terminals or coefficients failed validation.
+        ComponentId,
+    ),
     /// The candidate requires reverse-channel behavior outside this model.
-    ReverseConduction(ComponentId),
-    /// Linear devices could not be lowered beside the MOSFET set.
-    LinearLowering(Vec<DeviceLoweringIssue>),
+    ReverseConduction(
+        /// Active device with negative polarity-normalized drain voltage.
+        ComponentId,
+    ),
+    /// Graph admission was unresolved or linear devices could not be lowered beside the MOSFET set.
+    LinearLowering(
+        /// Original graph report or diagnostics for the remaining linear network.
+        Vec<DeviceLoweringIssue>,
+    ),
     /// Iteration count, tolerances, or damping are invalid.
     InvalidPolicy,
     /// An initial voltage names a net outside the solved non-ground set.
-    UnknownInitialNet(NetId),
-    /// Exact ordering against a region or convergence boundary was undecidable.
+    UnknownInitialNet(
+        /// Unexpected initial voltage key, including a named ground.
+        NetId,
+    ),
+    /// A model, policy, region or convergence comparison was undecidable.
     IndeterminateComparison,
     /// Exact affine-law arithmetic failed.
     Arithmetic,
     /// Exact MNA assembly, solve, or residual replay failed.
-    Mna(crate::CircuitError),
+    Mna(
+        /// Original matrix failure or solver work receipt.
+        crate::CircuitError,
+    ),
 }
 
 impl Display for MosfetNewtonSolveError {
+    /// Describe the failing component, policy, lowering pass or solver cause.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("invalid circuit for MOSFET Newton solve"),
             Self::NoMosfets => formatter.write_str("circuit contains no executable MOSFET"),
             Self::InvalidMosfet(component) => write!(
                 formatter,
-                "MOSFET {} has invalid terminals or parameters",
+                "MOSFET {} has a duplicate identity, invalid terminals or invalid parameters",
                 component.as_str()
             ),
             Self::ReverseConduction(component) => write!(
@@ -222,7 +248,7 @@ impl Display for MosfetNewtonSolveError {
             ),
             Self::LinearLowering(issues) => write!(
                 formatter,
-                "{} non-MOSFET device(s) could not be lowered",
+                "{} circuit admission or linear lowering issue(s)",
                 issues.len()
             ),
             Self::InvalidPolicy => formatter.write_str("invalid MOSFET Newton policy"),
@@ -230,7 +256,7 @@ impl Display for MosfetNewtonSolveError {
                 write!(formatter, "unknown initial-voltage net {}", net.as_str())
             }
             Self::IndeterminateComparison => {
-                formatter.write_str("MOSFET region or convergence comparison is indeterminate")
+                formatter.write_str("MOSFET scalar comparison is indeterminate")
             }
             Self::Arithmetic => formatter.write_str("exact MOSFET-law arithmetic failed"),
             Self::Mna(error) => write!(formatter, "MOSFET MNA failed: {error}"),
@@ -238,10 +264,23 @@ impl Display for MosfetNewtonSolveError {
     }
 }
 
-impl std::error::Error for MosfetNewtonSolveError {}
+impl std::error::Error for MosfetNewtonSolveError {
+    /// Expose MNA diagnostics, including cancellation and budget receipts.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Mna(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl SquareLawMosfet {
-    /// Evaluates the exact retained law at physical terminal voltages.
+    /// Evaluate physical gate, drain and source voltages without a net lookup.
+    /// Normalize both differences by +1 for N-channel and −1 for P-channel.
+    /// Nonpositive overdrive selects cutoff first. For an active device,
+    /// reverse conduction is unsupported and equality of normalized drain
+    /// voltage and overdrive selects saturation. Apply channel modulation
+    /// to both conducting regions. A refused comparison stops evaluation.
     pub fn operating_point(
         &self,
         gate_voltage: &Real,
@@ -315,7 +354,13 @@ impl SquareLawMosfet {
     }
 }
 
-/// Solves retained square-law MOSFETs using exact Newton derivatives and replay.
+/// Solve a nonempty set of uniquely named square-law MOSFETs.
+/// Use `None` for ground, and supply only non-ground nodes as initial keys.
+/// Other voltages and first-step branch currents start at zero. Each
+/// damped candidate must meet the voltage update and true-law residual
+/// bounds. The iteration limit returns a report without AC acceptance.
+/// Dense linear solves can fail independently of the iteration bound.
+/// History retains a candidate, derivatives and residuals per attempt.
 pub fn solve_square_law_mosfet_newton(
     nets: Vec<NetId>,
     linear_stamps: &[LinearStamp],
@@ -331,8 +376,14 @@ pub fn solve_square_law_mosfet_newton(
     if let Some(net) = initial_voltages.keys().find(|net| !net_set.contains(*net)) {
         return Err(MosfetNewtonSolveError::UnknownInitialNet(net.clone()));
     }
+    let mut components = BTreeSet::new();
     for mosfet in mosfets {
         validate_mosfet(mosfet, Some(&net_set))?;
+        if !components.insert(&mosfet.component) {
+            return Err(MosfetNewtonSolveError::InvalidMosfet(
+                mosfet.component.clone(),
+            ));
+        }
     }
 
     let mut previous = nets
@@ -348,9 +399,8 @@ pub fn solve_square_law_mosfet_newton(
         })
         .collect::<BTreeMap<_, _>>();
     let mut iterations = Vec::new();
-    let mut final_unknowns = Vec::new();
-    let mut final_candidate = Vec::new();
-    for iteration in 0..policy.maximum_iterations {
+    loop {
+        let iteration = iterations.len();
         let mut stamps = linear_stamps.to_vec();
         let mut linearizations = Vec::new();
         for mosfet in mosfets {
@@ -425,17 +475,29 @@ pub fn solve_square_law_mosfet_newton(
             replay: replay.clone(),
             linear_proposal_replay_accepted: proposal.replay.accepted,
         });
-        previous = system
-            .unknowns
-            .iter()
-            .cloned()
-            .zip(candidate.iter().cloned())
-            .collect();
-        final_unknowns.clone_from(&system.unknowns);
-        final_candidate.clone_from(&candidate);
-        if update_accepted && replay.accepted {
+        let converged = update_accepted && replay.accepted;
+        if converged || iterations.len() == policy.maximum_iterations {
+            let acceptance = converged.then(|| {
+                let mut laws = mosfets.to_vec();
+                laws.sort_unstable_by(|a, b| a.component.cmp(&b.component));
+                Arc::new(NewtonAcceptance {
+                    unknowns: system.unknowns.clone(),
+                    candidate: candidate.clone(),
+                    iterations: iterations.len(),
+                    exact_zero: replay.exact_zero,
+                    current_tolerance: policy.current_tolerance.clone(),
+                    voltage_tolerance: policy.voltage_tolerance.clone(),
+                    stamps: linear_stamps.to_vec(),
+                    laws: BiasLaws::Mosfets(laws.into_boxed_slice()),
+                })
+            });
             return Ok(MosfetNewtonSolveReport {
-                status: MosfetNewtonStatus::Converged,
+                acceptance,
+                status: if converged {
+                    MosfetNewtonStatus::Converged
+                } else {
+                    MosfetNewtonStatus::IterationLimit
+                },
                 unknowns: system.unknowns,
                 candidate,
                 iterations,
@@ -443,26 +505,19 @@ pub fn solve_square_law_mosfet_newton(
                 used_lossy_linearization: false,
             });
         }
+        previous = system.unknowns.into_iter().zip(candidate).collect();
     }
-    let final_iteration = iterations
-        .last()
-        .expect("validated positive iteration bound produces an attempt");
-    Ok(MosfetNewtonSolveReport {
-        status: MosfetNewtonStatus::IterationLimit,
-        unknowns: final_unknowns,
-        candidate: final_candidate,
-        iterations: iterations.clone(),
-        replay: final_iteration.replay.clone(),
-        used_lossy_linearization: false,
-    })
 }
 
 impl Circuit {
-    /// Extracts executable MOSFET laws from retained model roles and parameters.
+    /// Resolve drain, gate and source by pin identity after graph admission.
+    /// Instance values override model parameters. Absent modulation defaults
+    /// to zero. Preserve unresolved validation through `LinearLowering`.
     pub fn square_law_mosfets(&self) -> Result<Vec<SquareLawMosfet>, MosfetNewtonSolveError> {
-        if !self.validate().is_valid() {
-            return Err(MosfetNewtonSolveError::InvalidCircuit);
-        }
+        self.validate_for_lowering().map_err(|issue| match issue {
+            DeviceLoweringIssue::InvalidCircuit => MosfetNewtonSolveError::InvalidCircuit,
+            issue => MosfetNewtonSolveError::LinearLowering(vec![issue]),
+        })?;
         self.instances
             .iter()
             .filter_map(|instance| {
@@ -485,11 +540,14 @@ impl Circuit {
                 let drain = bound_terminal(self, instance, drain)?;
                 let gate = bound_terminal(self, instance, gate)?;
                 let source = bound_terminal(self, instance, source)?;
-                let threshold_voltage = mosfet_parameter(instance, model, "threshold_voltage");
+                let threshold_voltage =
+                    crate::simulation::parameter(instance, model, "threshold_voltage").cloned();
                 let transconductance_parameter =
-                    mosfet_parameter(instance, model, "transconductance_parameter");
+                    crate::simulation::parameter(instance, model, "transconductance_parameter")
+                        .cloned();
                 let channel_length_modulation =
-                    mosfet_parameter(instance, model, "channel_length_modulation")
+                    crate::simulation::parameter(instance, model, "channel_length_modulation")
+                        .cloned()
                         .unwrap_or_else(Real::zero);
                 let (Some(threshold_voltage), Some(transconductance_parameter)) =
                     (threshold_voltage, transconductance_parameter)
@@ -514,7 +572,9 @@ impl Circuit {
             .collect()
     }
 
-    /// Executes a retained mixed linear/MOSFET DC solve.
+    /// Use time-zero primitive stamps and the retained MOSFETs. Manual
+    /// stamps are independent. Any other unsupported model blocks the solve.
+    /// Check the returned status before consuming a candidate as converged.
     pub fn solve_mosfet_dc(
         &self,
         policy: &MosfetNewtonPolicy,
@@ -553,6 +613,9 @@ impl Circuit {
     }
 }
 
+/// Replace affine proposals with true drain currents at the damped
+/// candidate. Require the original unknown order, separate KCL and branch
+/// bounds and retain exact-zero status independently of tolerance acceptance.
 fn replay_candidate(
     nets: Vec<NetId>,
     linear_stamps: &[LinearStamp],
@@ -618,17 +681,19 @@ fn replay_candidate(
     })
 }
 
+/// Resolve all three physical voltages before selecting the region.
 fn operating_point_from_unknowns(
     mosfet: &SquareLawMosfet,
     values: &BTreeMap<MnaUnknown, Real>,
 ) -> Result<MosfetOperatingPoint, MosfetNewtonSolveError> {
     mosfet.operating_point(
-        &terminal_value(&mosfet.gate, values),
-        &terminal_value(&mosfet.drain, values),
-        &terminal_value(&mosfet.source, values),
+        &terminal_value(&mosfet.gate, values)?,
+        &terminal_value(&mosfet.drain, values)?,
+        &terminal_value(&mosfet.source, values)?,
     )
 }
 
+/// Resolve a named role and reserve absence for a declared ground net.
 fn bound_terminal(
     circuit: &Circuit,
     instance: &CircuitInstance,
@@ -647,30 +712,19 @@ fn bound_terminal(
     Ok((!net.is_ground).then(|| net.id.clone()))
 }
 
-fn mosfet_parameter(instance: &CircuitInstance, model: &DeviceModel, name: &str) -> Option<Real> {
-    instance
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == name)
-        .or_else(|| {
-            model
-                .parameters
-                .iter()
-                .find(|parameter| parameter.name == name)
-        })
-        .map(|parameter| parameter.value.clone())
-}
-
+/// Require positive threshold and beta, nonnegative modulation and, at
+/// solver admission, a voltage unknown for each named terminal.
 fn validate_mosfet(
     mosfet: &SquareLawMosfet,
     nets: Option<&BTreeSet<NetId>>,
 ) -> Result<(), MosfetNewtonSolveError> {
-    if mosfet.threshold_voltage.predicate_sign() != Some(RealSign::Positive)
-        || mosfet.transconductance_parameter.predicate_sign() != Some(RealSign::Positive)
-        || !matches!(
-            mosfet.channel_length_modulation.predicate_sign(),
-            Some(RealSign::Zero | RealSign::Positive)
-        )
+    let sign = |v: &Real| {
+        v.predicate_sign()
+            .ok_or(MosfetNewtonSolveError::IndeterminateComparison)
+    };
+    if sign(&mosfet.threshold_voltage)? != RealSign::Positive
+        || sign(&mosfet.transconductance_parameter)? != RealSign::Positive
+        || sign(&mosfet.channel_length_modulation)? == RealSign::Negative
         || nets.is_some_and(|nets| {
             [&mosfet.drain, &mosfet.gate, &mosfet.source]
                 .into_iter()
@@ -685,29 +739,39 @@ fn validate_mosfet(
     Ok(())
 }
 
+/// Check count first, then positive tolerances and damping in (0,1].
 fn validate_policy(policy: &MosfetNewtonPolicy) -> Result<(), MosfetNewtonSolveError> {
+    let positive = |v: &Real| {
+        v.predicate_sign()
+            .map(|s| s == RealSign::Positive)
+            .ok_or(MosfetNewtonSolveError::IndeterminateComparison)
+    };
     if policy.maximum_iterations == 0
-        || policy.voltage_tolerance.predicate_sign() != Some(RealSign::Positive)
-        || policy.current_tolerance.predicate_sign() != Some(RealSign::Positive)
-        || policy.damping.predicate_sign() != Some(RealSign::Positive)
-        || !matches!(
-            policy.damping.predicate_cmp(&Real::one()),
-            Some(Ordering::Less | Ordering::Equal)
-        )
+        || !positive(&policy.voltage_tolerance)?
+        || !positive(&policy.current_tolerance)?
+        || !positive(&policy.damping)?
+        || !exact_le(&policy.damping, &Real::one())?
     {
         return Err(MosfetNewtonSolveError::InvalidPolicy);
     }
     Ok(())
 }
 
-fn terminal_value(terminal: &Option<NetId>, values: &BTreeMap<MnaUnknown, Real>) -> Real {
-    terminal
-        .as_ref()
-        .and_then(|net| values.get(&MnaUnknown::NetVoltage(net.clone())))
-        .cloned()
-        .unwrap_or_else(Real::zero)
+/// Only a grounded terminal can omit the voltage entry.
+fn terminal_value(
+    terminal: &Option<NetId>,
+    values: &BTreeMap<MnaUnknown, Real>,
+) -> Result<Real, MosfetNewtonSolveError> {
+    match terminal {
+        None => Ok(Real::zero()),
+        Some(net) => values
+            .get(&MnaUnknown::NetVoltage(net.clone()))
+            .cloned()
+            .ok_or(MosfetNewtonSolveError::Mna(crate::CircuitError::MissingNet)),
+    }
 }
 
+/// Retain the earlier maximum on a tie and propagate an undecided order.
 fn exact_max(current: Real, candidate: Real) -> Result<Real, MosfetNewtonSolveError> {
     match current.predicate_cmp(&candidate) {
         Some(Ordering::Less) => Ok(candidate),
@@ -716,6 +780,7 @@ fn exact_max(current: Real, candidate: Real) -> Result<Real, MosfetNewtonSolveEr
     }
 }
 
+/// Strict region test that requires a decision even at a boundary.
 fn exact_lt(left: &Real, right: &Real) -> Result<bool, MosfetNewtonSolveError> {
     match left.predicate_cmp(right) {
         Some(Ordering::Less) => Ok(true),
@@ -724,6 +789,7 @@ fn exact_lt(left: &Real, right: &Real) -> Result<bool, MosfetNewtonSolveError> {
     }
 }
 
+/// Include exact ties in cutoff, damping and convergence tests.
 fn exact_le(left: &Real, right: &Real) -> Result<bool, MosfetNewtonSolveError> {
     match left.predicate_cmp(right) {
         Some(Ordering::Less | Ordering::Equal) => Ok(true),
@@ -732,10 +798,25 @@ fn exact_le(left: &Real, right: &Real) -> Result<bool, MosfetNewtonSolveError> {
     }
 }
 
+/// Form the update or residual magnitude only after a decided sign.
 fn exact_abs(value: &Real) -> Result<Real, MosfetNewtonSolveError> {
     match value.predicate_cmp(&Real::zero()) {
         Some(Ordering::Less) => Ok(-value.clone()),
         Some(Ordering::Equal | Ordering::Greater) => Ok(value.clone()),
         None => Err(MosfetNewtonSolveError::IndeterminateComparison),
     }
+}
+
+/// Direct map lookup preserves the distinction between missing and grounded terminals.
+#[test]
+fn missing_mosfet_voltage_cannot_select_cutoff() {
+    let net = NetId::new("gate").unwrap();
+    let mut values = BTreeMap::new();
+    assert_eq!(terminal_value(&None, &values), Ok(Real::zero()));
+    assert_eq!(
+        terminal_value(&Some(net.clone()), &values),
+        Err(MosfetNewtonSolveError::Mna(crate::CircuitError::MissingNet))
+    );
+    values.insert(MnaUnknown::NetVoltage(net.clone()), Real::one());
+    assert_eq!(terminal_value(&Some(net), &values), Ok(Real::one()));
 }

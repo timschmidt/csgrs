@@ -11,15 +11,22 @@
 //! replay, so neither device family is accepted from a linear proposal alone.
 
 mod piecewise;
-pub use piecewise::{
-    PiecewiseLinearDevice, PiecewiseLinearSegment, PiecewiseLinearSolveError,
-    PiecewiseLinearSolveReport, solve_piecewise_linear,
-};
+/// Two-terminal current law spanning finitely many affine regions.
+pub use piecewise::PiecewiseLinearDevice;
+/// One closed voltage domain and its affine current coefficients.
+pub use piecewise::PiecewiseLinearSegment;
+/// Region admission, enumeration, solve and comparison failures.
+pub use piecewise::PiecewiseLinearSolveError;
+/// Accepted state with counts for alternatives and unclassified singular regions.
+pub use piecewise::PiecewiseLinearSolveReport;
+/// Enumerate bounded combinations and replay complete states against their domains.
+pub use piecewise::solve_piecewise_linear;
 
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use hyperreal::{Real, RealSign};
 
@@ -27,6 +34,45 @@ use crate::{
     BranchId, Circuit, CircuitParameter, ComponentId, DeviceLoweringIssue, DeviceModelKind,
     LinearMnaSystem, LinearStamp, MnaUnknown, NetId,
 };
+
+/// Nonlinear equations actually replayed at a converged candidate.
+/// Keep the original connections and model parameters in component order.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum BiasLaws {
+    /// Terminal orientation and Shockley scales for each junction.
+    Diodes(
+        /// Junctions sorted by unique component identity.
+        Box<[ShockleyDiode]>,
+    ),
+    /// Named terminal roles and square-law coefficients for each transistor.
+    Mosfets(
+        /// Transistors sorted by unique component identity.
+        Box<[crate::SquareLawMosfet]>,
+    ),
+}
+
+/// Solver-owned evidence for promoting a public, editable report to AC.
+/// Preserve the final state and equations independently of the audit fields.
+/// No intermediate iteration history is copied into this record.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NewtonAcceptance {
+    /// Voltage and branch identities paired with the accepted values.
+    pub(crate) unknowns: Vec<MnaUnknown>,
+    /// Damped candidate that passed both convergence tests.
+    pub(crate) candidate: Vec<Real>,
+    /// Number of attempts ending with this accepted update.
+    pub(crate) iterations: usize,
+    /// True only for a certified zero residual in every equation.
+    pub(crate) exact_zero: bool,
+    /// Admitted KCL residual bound.
+    pub(crate) current_tolerance: Real,
+    /// Admitted branch residual and node update bound.
+    pub(crate) voltage_tolerance: Real,
+    /// Ordered linear equations before adding nonlinear currents.
+    pub(crate) stamps: Vec<LinearStamp>,
+    /// Nonlinear currents used in true-law replay.
+    pub(crate) laws: BiasLaws,
+}
 
 /// Nonlinear device family.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -289,7 +335,10 @@ pub enum DiodeNewtonStatus {
     IterationLimit,
 }
 
-/// Bounded nonlinear solve result with every proposal and replay retained.
+/// Diode Newton history, including every proposal and true-law replay.
+/// Obtain reports from a solver. A converged report also retains shared
+/// acceptance evidence proportional to the final state and input network.
+/// Editing displayed fields cannot create new evidence for AC promotion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiodeNewtonSolveReport {
     /// Terminal status.
@@ -304,6 +353,9 @@ pub struct DiodeNewtonSolveReport {
     pub replay: DiodeResidualReplayReport,
     /// This path used explicit primitive-float linearization proposals.
     pub used_lossy_linearization: bool,
+    /// Issued only at convergence. AC promotion checks the editable final
+    /// state against this shared evidence before consuming it.
+    pub(crate) acceptance: Option<Arc<NewtonAcceptance>>,
 }
 
 impl DiodeNewtonSolveReport {
@@ -318,7 +370,7 @@ impl DiodeNewtonSolveReport {
 }
 
 /// Structural, proposal, or exact-replay failure during diode Newton solving.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DiodeNewtonSolveError {
     /// Retained circuit structure is invalid.
     InvalidCircuit,
@@ -329,7 +381,7 @@ pub enum DiodeNewtonSolveError {
         /// Identity of the offending diode.
         ComponentId,
     ),
-    /// Linear devices could not be lowered beside the diode set.
+    /// Graph admission was unresolved or linear devices could not be lowered beside the diode set.
     LinearLowering(
         /// All retained lowering diagnostics for the non-diode network.
         Vec<DeviceLoweringIssue>,
@@ -367,7 +419,7 @@ impl Display for DiodeNewtonSolveError {
             ),
             Self::LinearLowering(issues) => write!(
                 formatter,
-                "{} non-diode device(s) could not be lowered",
+                "{} circuit admission or linear lowering issue(s)",
                 issues.len()
             ),
             Self::InvalidPolicy => formatter.write_str("invalid diode Newton policy"),
@@ -449,9 +501,8 @@ pub fn solve_shockley_diode_newton(
         })
         .collect::<BTreeMap<_, _>>();
     let mut iterations = Vec::new();
-    let mut final_unknowns = Vec::new();
-    let mut final_candidate = Vec::new();
-    for iteration in 0..policy.maximum_iterations {
+    loop {
+        let iteration = iterations.len();
         let mut stamps = linear_stamps.to_vec();
         let mut linearization_voltages = BTreeMap::new();
         let mut linearizations = Vec::new();
@@ -514,17 +565,29 @@ pub fn solve_shockley_diode_newton(
             replay: replay.clone(),
             linear_proposal_replay_accepted: proposal.replay.accepted,
         });
-        previous = system
-            .unknowns
-            .iter()
-            .cloned()
-            .zip(candidate.iter().cloned())
-            .collect();
-        final_unknowns.clone_from(&system.unknowns);
-        final_candidate.clone_from(&candidate);
-        if update_accepted && replay.accepted {
+        let converged = update_accepted && replay.accepted;
+        if converged || iterations.len() == policy.maximum_iterations {
+            let acceptance = converged.then(|| {
+                let mut laws = diodes.to_vec();
+                laws.sort_unstable_by(|a, b| a.component.cmp(&b.component));
+                Arc::new(NewtonAcceptance {
+                    unknowns: system.unknowns.clone(),
+                    candidate: candidate.clone(),
+                    iterations: iterations.len(),
+                    exact_zero: replay.exact_zero,
+                    current_tolerance: policy.current_tolerance.clone(),
+                    voltage_tolerance: policy.voltage_tolerance.clone(),
+                    stamps: linear_stamps.to_vec(),
+                    laws: BiasLaws::Diodes(laws.into_boxed_slice()),
+                })
+            });
             return Ok(DiodeNewtonSolveReport {
-                status: DiodeNewtonStatus::Converged,
+                acceptance,
+                status: if converged {
+                    DiodeNewtonStatus::Converged
+                } else {
+                    DiodeNewtonStatus::IterationLimit
+                },
                 unknowns: system.unknowns,
                 candidate,
                 iterations,
@@ -532,18 +595,8 @@ pub fn solve_shockley_diode_newton(
                 used_lossy_linearization: true,
             });
         }
+        previous = system.unknowns.into_iter().zip(candidate).collect();
     }
-    let final_iteration = iterations
-        .last()
-        .expect("validated positive iteration bound produces an attempt");
-    Ok(DiodeNewtonSolveReport {
-        status: DiodeNewtonStatus::IterationLimit,
-        unknowns: final_unknowns,
-        candidate: final_candidate,
-        iterations: iterations.clone(),
-        replay: final_iteration.replay.clone(),
-        used_lossy_linearization: true,
-    })
 }
 
 impl Circuit {
@@ -551,9 +604,10 @@ impl Circuit {
     /// Each instance must bind exactly these two pins. Instance parameters override
     /// model values. Positivity is checked when the law is linearized or solved.
     pub fn shockley_diodes(&self) -> Result<Vec<ShockleyDiode>, DiodeNewtonSolveError> {
-        if !self.validate().is_valid() {
-            return Err(DiodeNewtonSolveError::InvalidCircuit);
-        }
+        self.validate_for_lowering().map_err(|issue| match issue {
+            DeviceLoweringIssue::InvalidCircuit => DiodeNewtonSolveError::InvalidCircuit,
+            issue => DiodeNewtonSolveError::LinearLowering(vec![issue]),
+        })?;
         self.instances
             .iter()
             .filter_map(|instance| {

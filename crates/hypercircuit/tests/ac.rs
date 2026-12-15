@@ -1,3 +1,5 @@
+//! Check exact phasor equations and transfer of accepted DC evidence into small-signal AC.
+
 use std::collections::BTreeMap;
 
 use hypercircuit::{
@@ -10,6 +12,7 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Attach units and fixture provenance to a model or instance coefficient.
 fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -19,6 +22,7 @@ fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Preserve positional terminal order and require every listed connection.
 fn pins(names: &[&str]) -> Vec<DevicePin> {
     names
         .iter()
@@ -30,6 +34,7 @@ fn pins(names: &[&str]) -> Vec<DevicePin> {
         .collect()
 }
 
+/// Bind named pins to fixture nets without instance parameter overrides.
 fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -47,6 +52,7 @@ fn instance(id: &str, model: &str, bindings: &[(&str, &NetId)]) -> CircuitInstan
     }
 }
 
+/// Associate a primitive law with its ordered roles and default parameters.
 fn model(
     id: &str,
     kind: DeviceModelKind,
@@ -61,6 +67,7 @@ fn model(
     }
 }
 
+/// Index a solved voltage by net identity in the system’s unknown order.
 fn voltage<'a>(unknowns: &[MnaUnknown], candidate: &'a [Phasor], net: &NetId) -> &'a Phasor {
     let index = unknowns
         .iter()
@@ -69,6 +76,7 @@ fn voltage<'a>(unknowns: &[MnaUnknown], candidate: &'a [Phasor], net: &NetId) ->
     &candidate[index]
 }
 
+/// Drive a one-ohm series resistor and one-farad shunt capacitor.
 fn rc_low_pass() -> (Circuit, NetId) {
     let ground = NetId::new("GND").unwrap();
     let input = NetId::new("IN").unwrap();
@@ -122,6 +130,7 @@ fn rc_low_pass() -> (Circuit, NetId) {
     (circuit, output)
 }
 
+/// Check both components of 1/(1 + jω) in input order and replay each solution.
 #[test]
 fn exact_rc_ac_sweep_solves_and_replays_in_authored_order() {
     let (circuit, output) = rc_low_pass();
@@ -164,6 +173,7 @@ fn exact_rc_ac_sweep_solves_and_replays_in_authored_order() {
     );
 }
 
+/// Balance a two-amp controlled current against an inductive admittance of −j/2.
 #[test]
 fn inductor_and_vccs_share_the_exact_complex_mna_path() {
     let ground = NetId::new("GND").unwrap();
@@ -242,6 +252,7 @@ fn inductor_and_vccs_share_the_exact_complex_mna_path() {
     assert!(solution.replay.accepted);
 }
 
+/// Reject a proved zero frequency and a repeated independent drive.
 #[test]
 fn invalid_frequency_and_excitation_contracts_are_typed() {
     let (circuit, _) = rc_low_pass();
@@ -258,6 +269,7 @@ fn invalid_frequency_and_excitation_contracts_are_typed() {
     );
 }
 
+/// Bias an NMOS through a unit load from five volts with a two-volt gate.
 fn common_source() -> (Circuit, NetId) {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("VDD").unwrap();
@@ -334,6 +346,7 @@ fn common_source() -> (Circuit, NetId) {
     (circuit, drain)
 }
 
+/// Transfer the exact saturated bias and its unit slope, rejecting unqualified reports and devices.
 #[test]
 fn certified_mosfet_operating_point_drives_exact_small_signal_ac() {
     let (circuit, drain) = common_source();
@@ -417,6 +430,7 @@ fn certified_mosfet_operating_point_drives_exact_small_signal_ac() {
     );
 }
 
+/// Bias a Shockley junction through a unit resistor at one volt.
 fn shockley_low_pass() -> (Circuit, NetId) {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("SUPPLY").unwrap();
@@ -481,6 +495,7 @@ fn shockley_low_pass() -> (Circuit, NetId) {
     (circuit, output)
 }
 
+/// Require the proposal qualification and exact AC replay relative to its imported slope.
 #[test]
 fn shockley_small_signal_retains_the_lossy_derivative_boundary() {
     let (circuit, output) = shockley_low_pass();
@@ -528,6 +543,7 @@ fn shockley_small_signal_retains_the_lossy_derivative_boundary() {
 }
 
 #[cfg(feature = "layout")]
+/// Check that typed wiring produces the expected unit-frequency RC response.
 #[test]
 fn fluent_declarative_rc_design_executes_the_same_ac_sweep() {
     use hypercircuit::{BoardOutline, Design, PcbStackup, parts};
@@ -588,5 +604,387 @@ fn fluent_declarative_rc_design_executes_the_same_ac_sweep() {
             (Real::one() / Real::from(2)).unwrap(),
             (-Real::one() / Real::from(2)).unwrap(),
         )
+    );
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// An undecided rail limit survives every solver admission, including alongside a structural fault.
+#[test]
+fn admission_graph_diagnostics_reach_ac_and_both_dc_families() {
+    use hypercircuit::{RailIntent, RailKind};
+    let (mut circuit, _) = common_source();
+    circuit.rails.push(RailIntent {
+        net: NetId::new("VDD").unwrap(),
+        kind: RailKind::Power,
+        nominal_voltage: None,
+        max_current: Some(symbolic::symbolic_zero()),
+    });
+    use hypercircuit::{DeviceLoweringIssue, DiodeNewtonSolveError, MosfetNewtonSolveError};
+    for duplicate_ground in [false, true] {
+        let report = circuit.validate();
+        use hypercircuit::CircuitValidationIssue as Issue;
+        let mut expected = vec![];
+        if duplicate_ground {
+            expected.extend([
+                Issue::DuplicateNet(NetId::new("GND").unwrap()),
+                Issue::MultipleGroundNets,
+            ]);
+        }
+        expected.push(Issue::IndeterminateRailCurrent(NetId::new("VDD").unwrap()));
+        assert_eq!(report.issues, expected);
+        assert_eq!(
+            circuit.lower_ac_devices(Real::one(), &[]),
+            Err(AcAnalysisError::UnresolvedCircuit(report.clone()))
+        );
+        let issues = vec![DeviceLoweringIssue::UnresolvedCircuit(report)];
+        assert_eq!(
+            circuit.solve_mosfet_dc(&Default::default(), &BTreeMap::new()),
+            Err(MosfetNewtonSolveError::LinearLowering(issues.clone()))
+        );
+        assert_eq!(
+            circuit.solve_diode_dc(&Default::default(), &BTreeMap::new()),
+            Err(DiodeNewtonSolveError::LinearLowering(issues))
+        );
+        if !duplicate_ground {
+            circuit.nets.push(circuit.nets[0].clone());
+        }
+    }
+    circuit.rails.clear();
+    assert_eq!(
+        circuit.lower_ac_devices(Real::one(), &[]),
+        Err(AcAnalysisError::InvalidCircuit)
+    );
+    assert_eq!(
+        circuit.shockley_diodes(),
+        Err(DiodeNewtonSolveError::InvalidCircuit)
+    );
+    assert_eq!(
+        circuit.square_law_mosfets(),
+        Err(MosfetNewtonSolveError::InvalidCircuit)
+    );
+}
+
+/// A refused frequency sign must not diagnose a proved zero.
+#[test]
+fn admission_ac_frequency_refusal() {
+    let (circuit, _) = rc_low_pass();
+    assert_eq!(
+        circuit.ac_sweep([Real::one(), symbolic::symbolic_zero()], &[]),
+        Err(AcAnalysisError::IndeterminateAngularFrequency)
+    );
+}
+
+/// Keep the failed sign and parameter name through lowering and system construction.
+#[test]
+fn admission_ac_passive_sign_refusal() {
+    for (kind, name) in [
+        (DeviceModelKind::Resistor, "conductance"),
+        (DeviceModelKind::Resistor, "resistance"),
+        (DeviceModelKind::Capacitor, "capacitance"),
+        (DeviceModelKind::Inductor, "inductance"),
+    ] {
+        let (mut circuit, _) = rc_low_pass();
+        circuit.device_models[1].kind = kind;
+        let parameter = &mut circuit.device_models[1].parameters[0];
+        parameter.name = name.into();
+        parameter.value = symbolic::symbolic_zero();
+        let component = ComponentId::new("R1").unwrap();
+        let issues = vec![AcDeviceLoweringIssue::IndeterminateParameter {
+            component: component.clone(),
+            parameter: name.into(),
+        }];
+        let report = circuit.lower_ac_devices(Real::one(), &[]).unwrap();
+        assert_eq!(report.issues, issues);
+        assert_eq!(report.stamps.len(), 2);
+        assert_eq!(
+            circuit.ac_mna_at(Real::one(), &[]),
+            Err(AcAnalysisError::Incomplete(issues))
+        );
+        circuit.device_models[1].parameters[0].value = Real::zero();
+        assert_eq!(
+            circuit.lower_ac_devices(Real::one(), &[]).unwrap().issues,
+            [AcDeviceLoweringIssue::InvalidParameter {
+                component,
+                parameter: name.into()
+            }]
+        );
+    }
+}
+
+/// A spare terminal cannot become the resistor's positive node after an optional pin is omitted.
+#[test]
+fn admission_optional_terminal_does_not_shift_primitive_roles() {
+    use hypercircuit::{DeviceLoweringIssue, TransientStepError};
+    for index in [1, 2] {
+        let (mut circuit, _) = rc_low_pass();
+        circuit.transient_policy = TransientPolicy::Trapezoidal;
+        circuit.device_models[0]
+            .parameters
+            .push(parameter("voltage", Real::one(), "V"));
+        circuit.device_models[index].pins[0].optional = true;
+        circuit.device_models[index].pins.extend(pins(&["aux"]));
+        circuit.instances[index].pins[0].pin = PinRef::new("aux").unwrap();
+        let component = circuit.instances[index].component.clone();
+        assert!(circuit.validate().is_valid());
+        assert_eq!(
+            circuit.lower_ac_devices(Real::one(), &[]).unwrap().issues,
+            [AcDeviceLoweringIssue::MissingPins {
+                component: component.clone(),
+                required: 2
+            }]
+        );
+        let missing = vec![DeviceLoweringIssue::MissingPins {
+            component,
+            required: 2,
+        }];
+        assert_eq!(circuit.lower_linear_devices().issues, missing);
+        assert_eq!(
+            circuit.transient_step(Real::one(), &Default::default()),
+            Err(TransientStepError::Incomplete(missing))
+        );
+    }
+}
+
+/// Clearing the final proposal must invalidate diode promotion without unwinding.
+#[test]
+fn admission_missing_diode_history() {
+    let (circuit, _) = shockley_low_pass();
+    let mut dc = circuit
+        .solve_diode_dc(&DiodeNewtonPolicy::default(), &BTreeMap::new())
+        .unwrap();
+    dc.iterations.clear();
+    assert_eq!(
+        AcOperatingPoint::from_diode_newton(&dc),
+        Err(AcOperatingPointError::InconsistentEvidence)
+    );
+}
+
+/// An empty attempt list cannot establish a converged MOSFET bias.
+#[test]
+fn admission_missing_mosfet_history() {
+    let (circuit, _) = common_source();
+    let mut dc = circuit
+        .solve_mosfet_dc(&MosfetNewtonPolicy::default(), &BTreeMap::new())
+        .unwrap();
+    dc.iterations.clear();
+    assert_eq!(
+        AcOperatingPoint::from_mosfet_newton(&dc),
+        Err(AcOperatingPointError::InconsistentEvidence)
+    );
+}
+
+/// Replacing even both public copies of a candidate must invalidate the solver receipt.
+#[test]
+fn admission_edited_bias_candidate() {
+    let (circuit, _) = common_source();
+    let mut dc = circuit
+        .solve_mosfet_dc(&MosfetNewtonPolicy::default(), &BTreeMap::new())
+        .unwrap();
+    dc.candidate[0] = Real::zero();
+    dc.iterations
+        .last_mut()
+        .unwrap()
+        .candidate
+        .clone_from(&dc.candidate);
+    assert_eq!(
+        AcOperatingPoint::from_mosfet_newton(&dc),
+        Err(AcOperatingPointError::InconsistentEvidence)
+    );
+}
+
+/// A changed load with identical device and net names invalidates the original DC point.
+#[test]
+fn admission_changed_bias_law() {
+    let (mut circuit, _) = common_source();
+    let dc = circuit
+        .solve_mosfet_dc(&MosfetNewtonPolicy::default(), &BTreeMap::new())
+        .unwrap();
+    let point = AcOperatingPoint::from_mosfet_newton(&dc).unwrap();
+    let policy = MosfetNewtonPolicy::default();
+    assert_eq!(point.voltage_tolerance(), &policy.voltage_tolerance);
+    assert_eq!(point.current_tolerance(), &policy.current_tolerance);
+    let mut reordered = circuit.clone();
+    reordered.instances.reverse();
+    assert!(
+        reordered
+            .small_signal_ac_mna_at(Real::one(), &[], &point)
+            .unwrap()
+            .solve_exact()
+            .unwrap()
+            .replay
+            .accepted
+    );
+    circuit.device_models[1].parameters[0].value = Real::from(2);
+    assert_eq!(
+        circuit.small_signal_ac_mna_at(Real::one(), &[], &point),
+        Err(AcAnalysisError::BiasMismatch)
+    );
+    let fresh = circuit.solve_mosfet_dc(&policy, &BTreeMap::new()).unwrap();
+    let fresh = AcOperatingPoint::from_mosfet_newton(&fresh).unwrap();
+    assert_eq!(
+        fresh.voltage(&NetId::new("DRAIN").unwrap()),
+        Some(&Real::from(4))
+    );
+    let sweep = circuit
+        .small_signal_ac_sweep(
+            [Real::one()],
+            &[AcExcitation::new(
+                ComponentId::new("VG1").unwrap(),
+                Phasor::real(Real::one()),
+            )],
+            &fresh,
+        )
+        .unwrap();
+    assert_eq!(
+        sweep.points[0].net_voltage(&NetId::new("DRAIN").unwrap()),
+        Some(&Phasor::real(Real::from(-2)))
+    );
+    circuit.device_models[1].parameters[0].value = Real::one();
+    circuit.instances[0].parameters[0].value = Real::from(6);
+    assert_eq!(
+        circuit.small_signal_ac_mna_at(Real::one(), &[], &point),
+        Err(AcAnalysisError::BiasMismatch)
+    );
+    circuit.instances[0].parameters[0].value = Real::from(5);
+    circuit.device_models[2].parameters[0].value = Real::from(3);
+    let unqualified = AcDeviceLoweringIssue::UncertifiedOperatingPoint {
+        component: ComponentId::new("M1").unwrap(),
+        required: AcOperatingPointDeviceKind::SquareLawMosfet,
+    };
+    assert_eq!(
+        circuit
+            .lower_small_signal_ac_devices(Real::one(), &[], &point)
+            .unwrap()
+            .issues,
+        std::slice::from_ref(&unqualified)
+    );
+    circuit.device_models[2].parameters[0].value = Real::one();
+    circuit.instances[3].pins[1].net = NetId::new("VDD").unwrap();
+    assert_eq!(
+        circuit.small_signal_ac_mna_at(Real::one(), &[], &point),
+        Err(AcAnalysisError::Incomplete(vec![unqualified]))
+    );
+}
+
+/// A denied solver scope must stop complex replay as well as elimination.
+#[test]
+fn admission_denied_complex_solve() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let (circuit, _) = rc_low_pass();
+    let system = circuit.ac_mna_at(Real::one(), &[]).unwrap();
+    let solved = system.solve_exact().unwrap();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        let err = hypercircuit::CircuitError::WorkDenied(receipt);
+        assert_eq!(system.replay_candidate(&solved.candidate), Err(err.clone()));
+        assert_eq!(system.solve_exact(), Err(err.clone()));
+        let failure = circuit.ac_mna_at(Real::one(), &[]).unwrap_err();
+        assert_eq!(failure, AcAnalysisError::Circuit(err));
+        use std::error::Error;
+        assert_eq!(
+            failure
+                .source()
+                .and_then(Error::source)
+                .and_then(|e| e.downcast_ref::<hypersolve::work_budget::BudgetExceeded>()),
+            Some(&receipt)
+        );
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    assert_eq!(system.solve_exact().unwrap(), solved);
+}
+
+/// A tolerance-qualified junction cannot be promoted as exact or applied to another law.
+#[test]
+fn admission_diode_qualification_and_identity_survive_promotion() {
+    let (mut circuit, _) = shockley_low_pass();
+    let dc = circuit
+        .solve_diode_dc(&Default::default(), &BTreeMap::new())
+        .unwrap();
+    assert!(!dc.replay.exact_zero);
+    let point = AcOperatingPoint::from_diode_newton(&dc).unwrap();
+    let mut edited = dc.clone();
+    edited.used_lossy_linearization = false;
+    assert_eq!(
+        AcOperatingPoint::from_diode_newton(&edited),
+        Err(AcOperatingPointError::InconsistentEvidence)
+    );
+    let mut edited = dc;
+    edited.replay.exact_zero = true;
+    edited.iterations.last_mut().unwrap().replay.exact_zero = true;
+    let failure = AcAnalysisError::from(AcOperatingPoint::from_diode_newton(&edited).unwrap_err());
+    assert_eq!(
+        std::error::Error::source(&failure)
+            .unwrap()
+            .downcast_ref::<AcOperatingPointError>(),
+        Some(&AcOperatingPointError::InconsistentEvidence)
+    );
+    circuit.device_models[2].parameters[0].value = Real::one();
+    assert_eq!(
+        circuit
+            .lower_small_signal_ac_devices(Real::one(), &[], &point)
+            .unwrap()
+            .issues,
+        [AcDeviceLoweringIssue::UncertifiedOperatingPoint {
+            component: ComponentId::new("D1").unwrap(),
+            required: AcOperatingPointDeviceKind::ShockleyDiode
+        }]
+    );
+}
+
+/// Accepting the residual on the last iteration does not establish the update test.
+#[test]
+fn admission_iteration_limit_cannot_be_relabelled_as_converged() {
+    let (circuit, _) = common_source();
+    let mut dc = circuit
+        .solve_mosfet_dc(
+            &MosfetNewtonPolicy {
+                maximum_iterations: 2,
+                ..Default::default()
+            },
+            &BTreeMap::new(),
+        )
+        .unwrap();
+    assert_eq!(dc.status, MosfetNewtonStatus::IterationLimit);
+    assert!(dc.replay.accepted);
+    dc.status = MosfetNewtonStatus::Converged;
+    assert_eq!(
+        AcOperatingPoint::from_mosfet_newton(&dc),
+        Err(AcOperatingPointError::InconsistentEvidence)
+    );
+}
+
+/// Rechecking a bias preserves a source failure even when the AC drive itself is valid.
+#[test]
+fn admission_dc_waveform_failure_survives_small_signal_lowering() {
+    use hypercircuit::{
+        DeviceLoweringIssue, SourceStimulus, SourceWaveform, SourceWaveformEvaluationError,
+    };
+    let (mut circuit, _) = common_source();
+    let dc = circuit
+        .solve_mosfet_dc(&Default::default(), &BTreeMap::new())
+        .unwrap();
+    let point = AcOperatingPoint::from_mosfet_newton(&dc).unwrap();
+    let component = ComponentId::new("VG1").unwrap();
+    circuit.source_stimuli.push(SourceStimulus {
+        component: component.clone(),
+        waveform: SourceWaveform::Step {
+            initial: Real::zero(),
+            final_value: Real::from(2),
+            at: symbolic::symbolic_zero(),
+        },
+    });
+    assert_eq!(
+        circuit.small_signal_ac_mna_at(Real::one(), &[], &point),
+        Err(AcAnalysisError::BiasLowering(vec![
+            DeviceLoweringIssue::Waveform {
+                component,
+                error: SourceWaveformEvaluationError::IndeterminateTime
+            }
+        ]))
     );
 }

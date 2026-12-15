@@ -8,7 +8,7 @@ pub type CircuitResult<T> = Result<T, CircuitError>;
 /// Errors surfaced by circuit construction and replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitError {
-    /// The active solver budget refused a real MNA solve, residual replay, or resistance check.
+    /// The active solver budget refused an MNA operation or resistance check.
     WorkDenied(
         /// Receipt describing cancellation or the exhausted resource and its limit.
         hypersolve::work_budget::BudgetExceeded,
@@ -39,8 +39,17 @@ pub enum CircuitError {
     SingularLinearSystem,
     /// Exact pivot classification could not decide whether a candidate is zero.
     IndeterminateLinearPivot,
-    /// Exact scalar division failed during linear elimination.
+    /// Original unqualified elimination failure retained during migration.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use LinearDivision for the original scalar failure"
+    )]
     LinearSolveArithmetic,
+    /// Dividing a matrix entry or right-hand side by a pivot failed.
+    LinearDivision(
+        /// Checked scalar rejection from real or rectangular complex elimination.
+        hyperreal::Problem,
+    ),
 }
 
 impl Display for CircuitError {
@@ -63,16 +72,24 @@ impl Display for CircuitError {
             Self::DuplicatePinBinding => "instance pin is already connected",
             Self::SingularLinearSystem => "linear MNA system is singular",
             Self::IndeterminateLinearPivot => "linear MNA pivot is indeterminate",
+            Self::LinearDivision(error) => {
+                return write!(formatter, "linear MNA division failed: {error}");
+            }
+            #[expect(
+                deprecated,
+                reason = "display the legacy failure during its migration release"
+            )]
             Self::LinearSolveArithmetic => "linear MNA elimination arithmetic failed",
         })
     }
 }
 
 impl std::error::Error for CircuitError {
-    /// Expose the solver receipt for callers collecting resource diagnostics.
+    /// Expose the original work receipt or scalar division failure.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::WorkDenied(error) => Some(error),
+            Self::LinearDivision(error) => Some(error),
             _ => None,
         }
     }

@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- AC promotion checks solver-issued evidence and rechecks the receiving
+  circuit's bias equations. Obtain Newton reports from the solver. Handle
+  new AC and MNA failures and preserve the positions of optional device
+  terminals. See the [migration notes](../../docs/MIGRATIONS.md).
 - Waveform, rail, passive-device and transient checks distinguish undecided
   predicates from invalid inputs. Update diagnostic matches and handle
   missing models after direct edits. Manual circuit stamps accept the

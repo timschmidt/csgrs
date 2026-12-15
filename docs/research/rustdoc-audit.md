@@ -40028,6 +40028,103 @@ on local evidence branch `rustdoc-waveform-20261215` at
 `docs/evidence-archive.tsv` is
 `6269a745d0658adbd0a0fb3709123f764ca94e99481083624504ae1b08bd5f98`.
 
+## AC bias, exact transistor laws and solver admission (2026-12-15)
+
+Read all authored items and fixtures in `crates/hypercircuit/src/ac.rs`,
+`crates/hypercircuit/src/mosfet.rs`, `crates/hypercircuit/tests/ac.rs`
+and `crates/hypercircuit/tests/mosfet.rs`. This extends the earlier
+partial checks of replay shape and example consumers. Rechecked
+affected graph, solver, binding and error paths in
+`crates/hypercircuit/src/nonlinear.rs`,
+`crates/hypercircuit/src/simulation.rs`,
+`crates/hypercircuit/src/mna.rs` and `crates/hypercircuit/src/error.rs`.
+Checked the shared symbolic fixture, DC and small-signal examples,
+piecewise re-exports, graph validation, strict predicates, work receipts
+and Hyperreal's structural equality contract.
+
+### Failures and retained changes
+
+P6, P8, P11, P19, P30 and P35 apply to source and device admission,
+true-law replay and the transfer of evidence to the next solver. All
+13 initial adversarial cases failed at `12a754b15`. Removing diode
+history or truncating the public MOSFET candidate caused panics.
+MOSFET promotion accepted empty history and a replaced bias candidate.
+Keeping the same names while changing the load also passed AC
+admission. An omitted positional terminal let a later pin change roles.
+Complex replay ignored an existing denial. Separate regressions cover
+unresolved graph checks, frequency, passive signs, MOSFET coefficients
+and damping, and duplicate standalone transistor IDs. A further direct
+phasor division fixture reproduced loss of the scalar error source.
+
+On convergence the solvers retain the accepted state, order, replay
+qualification, attempt count, tolerances and equations. AC promotion
+compares the public final evidence to this private state, preserving
+the distinction between tolerance acceptance and exact-zero replay.
+The public history remains editable. Earlier attempts are not
+replayed or authenticated by promotion. Numeric agreement of two
+edited public candidate copies cannot authorize a different bias.
+An iteration-limit report cannot be promoted by changing the status.
+
+A complete biased AC pass checks the current nonlinear laws, terminal
+bindings and time-zero linear stamps. The linear equation check is
+shared across one immutable sweep. Matching preserves declaration
+reordering and uses structural scalar equality. Two algebraically
+equivalent descriptions can require a fresh DC solve. Partial reports
+may contain stamps and always require inspection of issues. The
+two-ohm load fixture rejects the old point and checks four volts and
+gain −2 after solving again. Additional controls include a changed DC
+drive, a refused waveform sample, changed junction scale, changed gate
+binding, modulation at pinch-off, a singular affine proposal, denied
+complex work followed by retry and exact scalar error chaining.
+The ground-duplication control checks all three issues, including the
+second ground marker and the independent unresolved rail.
+
+Explicit work checks cover entry, pivot search, replay and publication
+of complex solves. They do not establish a total-work or memory bound
+on scalar arithmetic. Empty sweeps still do no validation. Callers
+constructing Newton reports with literals must migrate to solver
+outputs. Updated the changelog and `docs/MIGRATIONS.md` accordingly.
+
+### Checks and costs
+
+Focused locked tests passed 147 by default, 194 with `layout` and
+243 with `interchange,behavior-async,dispatch-trace`. Included library
+tests, AC, MOSFET, nonlinear, simulation, behavior, event simulation,
+MNA, replay shape, declarative, hierarchy, interface and README. Added
+authoring under layout and dispatch trace and both interchange suites
+in the combined build. The four combined examples reproduced the RC
+response, 9/2 drain bias and 1/2 drain current, gain −1 at both test
+frequencies and four replayed diode endpoints, one exactly zero.
+Focused Clippy with warnings denied passed across those configurations.
+Workspace formatting, diff checks, scope and field regressions and
+repository budget checks passed. Full workflow verification is waived.
+
+Combined private Cargo documentation passed with warnings denied.
+Direct private HTML and JSON using each build's Cargo arguments gave
+200/200 AC, 92/92 MOSFET, 123/123 nonlinear, 58/58 MNA, 23/23 circuit
+error and 338/338 simulation items (340/340 combined). Counts exclude
+derived trait members. Checked the rendered promotion, tolerance, work,
+lookup, law and scalar migration pages. The ordinary test inventories
+gave 9/9 AC and 4/4 MOSFET items. Checked expanded top-level test
+comments separately, 17 and 10 by default, 18 and 10 with layout,
+18 and 11 combined. Checked the expanded phasor and terminal unit tests
+and local stamp ordering helper in each configuration.
+
+For P36 and P37, kept the private evidence and replaced the first
+map-based version with sorted device slices. Moved intermediate states
+and stopped cloning the iteration history at the limit. See
+`docs/research/feature-tradeoffs.md` for the before, initial and final
+allocation probes and development sizes. The retained MOSFET and diode
+fixtures requested 3,412 and 2,961 additional bytes respectively
+compared with the baseline. The linear RC probe was unchanged. No
+speedup, peak memory or shipped binary claim.
+
+Verified 22 files (193,909 bytes) with `scripts/evidence_archive.py`
+on local evidence branch `rustdoc-ac-bias-20261215` at
+`e133d946d1bdc01643ee3b502409f3d793d0c485`. The digest recorded in
+`docs/evidence-archive.tsv` is
+`08855a96e9168494d0cac37364e8aee50e7fec15d0a0171472aea7182221a4b0`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -40053,8 +40150,9 @@ and unsupported geometry during length measurement. Check pair and via
 clearance between provisional paths. Check the cost of rescheduling
 with long histories and bounded traversal of shared scalar graphs in
 diagnostic formatting. Trace the scope of address validation in event
-application. Continue the remaining builder review and trace how AC,
-MOSFET and nonlinear consumers classify an unresolved graph report.
+application. Continue the remaining builder review. Follow unresolved graph
+diagnostics through hierarchy, editing, interface and schematic
+consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 the interaction of back-side pad layer mapping with nonconsecutive conductor

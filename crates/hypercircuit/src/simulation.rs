@@ -1992,7 +1992,7 @@ struct ReactiveCompanion {
 impl Circuit {
     /// Preserve a failed proof alongside concurrent validation issues. A
     /// wholly decided invalid graph keeps the original structural diagnostic.
-    fn validate_for_lowering(&self) -> Result<(), DeviceLoweringIssue> {
+    pub(crate) fn validate_for_lowering(&self) -> Result<(), DeviceLoweringIssue> {
         let report = self.validate();
         if report.is_valid() {
             Ok(())
@@ -2580,17 +2580,7 @@ impl Circuit {
         timestep: &Real,
         history: &TransientHistory,
     ) -> Result<ReactiveCompanion, TransientStepError> {
-        let pins = model
-            .pins
-            .iter()
-            .filter_map(|pin| {
-                instance
-                    .pins
-                    .iter()
-                    .find(|binding| binding.pin == pin.pin)
-                    .map(|binding| net_terminal(self, &binding.net))
-            })
-            .collect::<Vec<_>>();
+        let pins = primitive_terminals(self, instance, model, 2);
         if pins.len() < 2 {
             return Err(TransientStepError::Incomplete(vec![
                 DeviceLoweringIssue::MissingPins {
@@ -2976,7 +2966,7 @@ fn lower_instance_at(
     lower_instance(circuit, instance, model, source_value.as_ref(), report);
 }
 
-/// Use connected pins in model order. Stamp supported linear primitives,
+/// Use the leading model pins in declaration order. Stamp supported linear primitives,
 /// open capacitors and short inductors at DC. Direct conductance takes
 /// precedence over resistance. Append issues for incomplete devices.
 fn lower_instance(
@@ -2986,17 +2976,6 @@ fn lower_instance(
     source_value: Option<&Real>,
     report: &mut LinearDeviceLoweringReport,
 ) {
-    let pins = model
-        .pins
-        .iter()
-        .filter_map(|pin| {
-            instance
-                .pins
-                .iter()
-                .find(|binding| binding.pin == pin.pin)
-                .map(|binding| net_terminal(circuit, &binding.net))
-        })
-        .collect::<Vec<_>>();
     let required = match &model.kind {
         DeviceModelKind::ControlledSource => 4,
         DeviceModelKind::Resistor
@@ -3014,6 +2993,7 @@ fn lower_instance(
             return;
         }
     };
+    let pins = primitive_terminals(circuit, instance, model, required);
     if pins.len() < required {
         report.issues.push(DeviceLoweringIssue::MissingPins {
             component: instance.component.clone(),
@@ -3127,8 +3107,31 @@ fn lower_instance(
     }
 }
 
+/// Resolve positional terminals in declared order after graph validation.
+/// Stop at the first unbound slot, even for an optional pin. A later
+/// auxiliary connection cannot stand in for the missing electrical role.
+pub(crate) fn primitive_terminals(
+    circuit: &Circuit,
+    instance: &CircuitInstance,
+    model: &DeviceModel,
+    required: usize,
+) -> Vec<Option<NetId>> {
+    model
+        .pins
+        .iter()
+        .take(required)
+        .map_while(|pin| {
+            instance
+                .pins
+                .iter()
+                .find(|binding| binding.pin == pin.pin)
+                .map(|binding| net_terminal(circuit, &binding.net))
+        })
+        .collect()
+}
+
 /// Look up the first instance override, then the first model default by exact name.
-fn parameter<'a>(
+pub(crate) fn parameter<'a>(
     instance: &'a CircuitInstance,
     model: &'a DeviceModel,
     name: &str,
@@ -3148,7 +3151,7 @@ fn parameter<'a>(
 
 /// Represent ground by absence. Unknown nets also yield absence here, so
 /// callers must validate all bindings before lowering.
-fn net_terminal(circuit: &Circuit, net: &NetId) -> Option<NetId> {
+pub(crate) fn net_terminal(circuit: &Circuit, net: &NetId) -> Option<NetId> {
     circuit
         .nets
         .iter()

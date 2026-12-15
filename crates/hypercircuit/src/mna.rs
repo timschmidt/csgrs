@@ -305,11 +305,9 @@ impl LinearMnaSystem {
             rhs.swap(column, pivot);
             let divisor = matrix[column][column].clone();
             for entry in &mut matrix[column][column..] {
-                *entry = (entry.clone() / divisor.clone())
-                    .map_err(|_| CircuitError::LinearSolveArithmetic)?;
+                *entry = (entry.clone() / divisor.clone()).map_err(CircuitError::LinearDivision)?;
             }
-            rhs[column] =
-                (rhs[column].clone() / divisor).map_err(|_| CircuitError::LinearSolveArithmetic)?;
+            rhs[column] = (rhs[column].clone() / divisor).map_err(CircuitError::LinearDivision)?;
             let pivot_row = matrix[column].clone();
             let pivot_rhs = rhs[column].clone();
 
@@ -368,7 +366,7 @@ fn net_index(
 }
 
 /// Resolve positive then negative terminal, returning the first missing-net error.
-fn net_pair(
+pub(crate) fn net_pair(
     index: &BTreeMap<&NetId, usize>,
     ground: Option<&NetId>,
     pos: &Option<NetId>,

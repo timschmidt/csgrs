@@ -1,9 +1,17 @@
-//! Exact linear frequency-domain analysis over retained device models.
+//! Rectangular frequency-domain analysis over retained device models.
+//!
+//! Exact replay checks the stored complex equations. A nonlinear bias may
+//! satisfy the DC tolerances with nonzero residuals. Shockley derivatives
+//! use imported binary64 coefficients. Keep the bias and derivative evidence
+//! with the sweep when interpreting a small-signal solution.
 
-use crate::predicate::RealPredicateExt as _;
-
+use crate::mna::net_pair;
+use crate::nonlinear::{BiasLaws, NewtonAcceptance};
+use crate::predicate::{RealPredicateExt as _, check_solver_work};
+use crate::simulation::{net_terminal, parameter, primitive_terminals};
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
@@ -43,6 +51,7 @@ impl Phasor {
         self.real.clone() * self.real.clone() + self.imaginary.clone() * self.imaginary.clone()
     }
 
+    /// Require two proved zeros or one proved nonzero component.
     fn zero_status(&self) -> ZeroKnowledge {
         let real = self.real.zero_status();
         let imaginary = self.imaginary.zero_status();
@@ -55,6 +64,7 @@ impl Phasor {
         }
     }
 
+    /// Accumulate rectangular components independently.
     fn add(&self, other: &Self) -> Self {
         Self::new(
             self.real.clone() + other.real.clone(),
@@ -62,6 +72,7 @@ impl Phasor {
         )
     }
 
+    /// Subtract rectangular components in residual and elimination order.
     fn subtract(&self, other: &Self) -> Self {
         Self::new(
             self.real.clone() - other.real.clone(),
@@ -69,6 +80,7 @@ impl Phasor {
         )
     }
 
+    /// Multiply rectangular values using the identity j² = −1.
     fn multiply(&self, other: &Self) -> Self {
         Self::new(
             self.real.clone() * other.real.clone()
@@ -78,6 +90,7 @@ impl Phasor {
         )
     }
 
+    /// Divide by a selected pivot using its conjugate and squared magnitude. Checked component divisions can still fail.
     fn try_divide(&self, other: &Self) -> Result<Self, CircuitError> {
         let denominator = other.real.clone() * other.real.clone()
             + other.imaginary.clone() * other.imaginary.clone();
@@ -86,9 +99,8 @@ impl Phasor {
         let imaginary_numerator = self.imaginary.clone() * other.real.clone()
             - self.real.clone() * other.imaginary.clone();
         Ok(Self::new(
-            (real_numerator / denominator.clone())
-                .map_err(|_| CircuitError::LinearSolveArithmetic)?,
-            (imaginary_numerator / denominator).map_err(|_| CircuitError::LinearSolveArithmetic)?,
+            (real_numerator / denominator.clone()).map_err(CircuitError::LinearDivision)?,
+            (imaginary_numerator / denominator).map_err(CircuitError::LinearDivision)?,
         ))
     }
 }
@@ -109,7 +121,7 @@ impl AcExcitation {
     }
 }
 
-/// Provenance for a certified nonlinear DC operating point.
+/// Provenance for an accepted DC candidate, including its exact-zero status.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AcOperatingPointProvenance {
     /// Bounded Shockley Newton solve with true-law tolerance replay.
@@ -130,7 +142,7 @@ pub enum AcOperatingPointProvenance {
     },
 }
 
-/// Nonlinear model family certified at a DC operating point.
+/// Nonlinear model family covered by true-law replay at the accepted bias.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcOperatingPointDeviceKind {
     /// Two-terminal Shockley exponential law.
@@ -139,7 +151,10 @@ pub enum AcOperatingPointDeviceKind {
     SquareLawMosfet,
 }
 
-/// Certified non-ground DC node voltages used for nonlinear AC linearization.
+/// DC bias for nonlinear AC linearization, shared with a converged Newton
+/// report. Tolerance acceptance and exact-zero replay are distinct. A
+/// matching linear solve certifies the stamped equations, including any
+/// imported dyadic diode slope, without certifying that slope as exact.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcOperatingPoint {
     /// Stable non-ground node voltages from the accepted DC candidate.
@@ -148,24 +163,41 @@ pub struct AcOperatingPoint {
     certified_devices: BTreeMap<ComponentId, AcOperatingPointDeviceKind>,
     /// Solver and replay provenance.
     provenance: AcOperatingPointProvenance,
+    /// The original accepted state and equations shared with the solver report.
+    acceptance: Arc<NewtonAcceptance>,
 }
 
 /// Failure to promote a nonlinear DC solve into an AC operating point.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AcOperatingPointError {
     /// Newton reached its hard iteration bound.
-    NotConverged(&'static str),
+    NotConverged(
+        /// Solver family that stopped without convergence.
+        &'static str,
+    ),
     /// The final true-law residual replay was not accepted.
-    ReplayRejected(&'static str),
+    ReplayRejected(
+        /// Solver family whose final replay failed.
+        &'static str,
+    ),
+    /// No solver acceptance matches the editable final state and attempt record.
+    InconsistentEvidence,
     /// Unknown and candidate vectors did not agree.
     CandidateLengthMismatch,
     /// The solve unexpectedly repeated a non-ground net identity.
-    DuplicateNet(NetId),
+    DuplicateNet(
+        /// Repeated voltage identity.
+        NetId,
+    ),
     /// The replay unexpectedly repeated a nonlinear component identity.
-    DuplicateComponent(ComponentId),
+    DuplicateComponent(
+        /// Repeated identity in the final device evidence.
+        ComponentId,
+    ),
 }
 
 impl Display for AcOperatingPointError {
+    /// Describe the rejected input or underlying diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotConverged(family) => {
@@ -176,6 +208,9 @@ impl Display for AcOperatingPointError {
                     formatter,
                     "{family} DC operating point failed true-law replay"
                 )
+            }
+            Self::InconsistentEvidence => {
+                formatter.write_str("DC operating point lacks matching solver evidence")
             }
             Self::CandidateLengthMismatch => {
                 formatter.write_str("DC operating-point unknown and candidate lengths differ")
@@ -195,7 +230,9 @@ impl Display for AcOperatingPointError {
 impl std::error::Error for AcOperatingPointError {}
 
 impl AcOperatingPoint {
-    /// Promotes an accepted converged Shockley Newton result.
+    /// Promote a converged Shockley result after checking the final
+    /// attempt and solver-issued state. Retain the lossy proposal flag.
+    /// Earlier attempts remain audit data and are not replayed here.
     pub fn from_diode_newton(
         report: &DiodeNewtonSolveReport,
     ) -> Result<Self, AcOperatingPointError> {
@@ -205,13 +242,15 @@ impl AcOperatingPoint {
         if !report.replay.accepted {
             return Err(AcOperatingPointError::ReplayRejected("diode"));
         }
-        let mut certified_devices = BTreeMap::new();
-        for linearization in &report
+        if report.unknowns.len() != report.candidate.len() {
+            return Err(AcOperatingPointError::CandidateLengthMismatch);
+        }
+        let last = report
             .iterations
             .last()
-            .expect("a converged diode report retains at least one iteration")
-            .linearizations
-        {
+            .ok_or(AcOperatingPointError::InconsistentEvidence)?;
+        let mut certified_devices = BTreeMap::new();
+        for linearization in &last.linearizations {
             if certified_devices
                 .insert(
                     linearization.component.clone(),
@@ -224,9 +263,25 @@ impl AcOperatingPoint {
                 ));
             }
         }
+        let acceptance = report
+            .acceptance
+            .as_ref()
+            .ok_or(AcOperatingPointError::InconsistentEvidence)?;
+        if !report.used_lossy_linearization
+            || report.iterations.len() != acceptance.iterations
+            || last.iteration != acceptance.iterations - 1
+            || !last.linear_proposal_replay_accepted
+            || last.replay != report.replay
+            || last.candidate != report.candidate
+            || report.replay.exact_zero != acceptance.exact_zero
+            || !matches!(&acceptance.laws, BiasLaws::Diodes(devices) if devices.iter().map(|d| &d.component).eq(certified_devices.keys()))
+        {
+            return Err(AcOperatingPointError::InconsistentEvidence);
+        }
         Self::from_candidate(
             &report.unknowns,
             &report.candidate,
+            acceptance,
             certified_devices,
             AcOperatingPointProvenance::DiodeNewton {
                 iterations: report.iterations.len(),
@@ -236,7 +291,9 @@ impl AcOperatingPoint {
         )
     }
 
-    /// Promotes an accepted converged square-law MOSFET Newton result.
+    /// Promote a converged square-law result with the original candidate,
+    /// component identities and replay qualification. Missing attempts and
+    /// edited final states fail even if the public status says converged.
     pub fn from_mosfet_newton(
         report: &MosfetNewtonSolveReport,
     ) -> Result<Self, AcOperatingPointError> {
@@ -247,6 +304,13 @@ impl AcOperatingPoint {
             return Err(AcOperatingPointError::ReplayRejected("MOSFET"));
         }
         let mut certified_devices = BTreeMap::new();
+        if report.unknowns.len() != report.candidate.len() {
+            return Err(AcOperatingPointError::CandidateLengthMismatch);
+        }
+        let last = report
+            .iterations
+            .last()
+            .ok_or(AcOperatingPointError::InconsistentEvidence)?;
         for device in &report.replay.operating_points {
             if certified_devices
                 .insert(
@@ -260,9 +324,25 @@ impl AcOperatingPoint {
                 ));
             }
         }
+        let acceptance = report
+            .acceptance
+            .as_ref()
+            .ok_or(AcOperatingPointError::InconsistentEvidence)?;
+        if report.used_lossy_linearization
+            || report.iterations.len() != acceptance.iterations
+            || last.iteration != acceptance.iterations - 1
+            || !last.linear_proposal_replay_accepted
+            || last.replay != report.replay
+            || last.candidate != report.candidate
+            || report.replay.exact_zero != acceptance.exact_zero
+            || !matches!(&acceptance.laws, BiasLaws::Mosfets(devices) if devices.iter().map(|d| &d.component).eq(certified_devices.keys()))
+        {
+            return Err(AcOperatingPointError::InconsistentEvidence);
+        }
         Self::from_candidate(
             &report.unknowns,
             &report.candidate,
+            acceptance,
             certified_devices,
             AcOperatingPointProvenance::MosfetNewton {
                 iterations: report.iterations.len(),
@@ -271,15 +351,15 @@ impl AcOperatingPoint {
         )
     }
 
+    /// Pair voltages with their original identities. Branch entries remain
+    /// part of the acceptance check but are not voltage lookup keys.
     fn from_candidate(
         unknowns: &[MnaUnknown],
         candidate: &[Real],
+        acceptance: &Arc<NewtonAcceptance>,
         certified_devices: BTreeMap<ComponentId, AcOperatingPointDeviceKind>,
         provenance: AcOperatingPointProvenance,
     ) -> Result<Self, AcOperatingPointError> {
-        if unknowns.len() != candidate.len() {
-            return Err(AcOperatingPointError::CandidateLengthMismatch);
-        }
         let mut voltages = BTreeMap::new();
         for (unknown, value) in unknowns.iter().zip(candidate) {
             if let MnaUnknown::NetVoltage(net) = unknown
@@ -288,19 +368,23 @@ impl AcOperatingPoint {
                 return Err(AcOperatingPointError::DuplicateNet(net.clone()));
             }
         }
+        if acceptance.unknowns != unknowns || acceptance.candidate != candidate {
+            return Err(AcOperatingPointError::InconsistentEvidence);
+        }
         Ok(Self {
+            acceptance: Arc::clone(acceptance),
             voltages,
             certified_devices,
             provenance,
         })
     }
 
-    /// Returns every certified non-ground node voltage.
+    /// Borrow every non-ground voltage in the tolerance-accepted DC candidate.
     pub fn voltages(&self) -> &BTreeMap<NetId, Real> {
         &self.voltages
     }
 
-    /// Returns one certified non-ground node voltage.
+    /// Borrow an accepted DC voltage. Ground and absent names return `None`.
     pub fn voltage(&self, net: &NetId) -> Option<&Real> {
         self.voltages.get(net)
     }
@@ -315,19 +399,30 @@ impl AcOperatingPoint {
         &self.provenance
     }
 
+    /// Absolute KCL tolerance used to accept the original true-law replay.
+    pub fn current_tolerance(&self) -> &Real {
+        &self.acceptance.current_tolerance
+    }
+
+    /// Absolute tolerance used for both voltage updates and branch residuals.
+    pub fn voltage_tolerance(&self) -> &Real {
+        &self.acceptance.voltage_tolerance
+    }
+
+    /// Read a terminal after checking that the circuit and point have the
+    /// same non-ground net set. Only the ground terminal supplies zero.
     fn terminal_voltage(&self, terminal: &Option<NetId>) -> Real {
-        terminal
-            .as_ref()
-            .and_then(|net| self.voltages.get(net))
-            .cloned()
-            .unwrap_or_else(Real::zero)
+        match terminal {
+            None => Real::zero(),
+            Some(net) => self.voltages[net].clone(),
+        }
     }
 }
 
 /// Device instance that could not be represented by linear AC analysis.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AcDeviceLoweringIssue {
-    /// A primitive requires more connected pins than the instance supplies.
+    /// One of the required terminal roles is unbound or absent from the model.
     MissingPins {
         /// Component identity.
         component: ComponentId,
@@ -341,15 +436,46 @@ pub enum AcDeviceLoweringIssue {
         /// Parameter name.
         parameter: String,
     },
-    /// A passive value was not certified strictly positive.
+    /// A required positive model parameter had an undecided sign.
+    IndeterminateParameter {
+        /// Device that could not be stamped.
+        component: ComponentId,
+        /// Parameter requiring a sign decision.
+        parameter: String,
+    },
+    /// Division failed while computing a resistance or inductance admittance.
+    Admittance {
+        /// Device missing from the stamp list.
+        component: ComponentId,
+        /// Checked scalar division failure.
+        error: hyperreal::Problem,
+    },
+    /// A Shockley tangent could not be imported.
+    Diode {
+        /// Affected junction.
+        component: ComponentId,
+        /// Original comparison or primitive proposal failure.
+        error: crate::DiodeNewtonSolveError,
+    },
+    /// A square-law derivative could not be evaluated.
+    Mosfet {
+        /// Affected transistor.
+        component: ComponentId,
+        /// Original coefficient or operating region failure.
+        error: crate::MosfetNewtonSolveError,
+    },
+    /// A required positive value was proved nonpositive.
     InvalidParameter {
         /// Component identity.
         component: ComponentId,
         /// Parameter name.
         parameter: String,
     },
-    /// The device family requires a nonlinear small-signal operating-point model.
-    UnsupportedModel(ComponentId),
+    /// The device lacks an AC law or requires a nonlinear DC operating point.
+    UnsupportedModel(
+        /// Component requiring another law or a nonlinear bias.
+        ComponentId,
+    ),
     /// The supplied DC replay did not certify this retained nonlinear model.
     UncertifiedOperatingPoint {
         /// Stable retained component.
@@ -357,7 +483,7 @@ pub enum AcDeviceLoweringIssue {
         /// Model family required for incremental lowering.
         required: AcOperatingPointDeviceKind,
     },
-    /// A retained nonlinear device could not be linearized at the supplied point.
+    /// Terminal roles prevent extracting the nonlinear device.
     NonlinearLinearization {
         /// Stable failing component.
         component: ComponentId,
@@ -371,30 +497,85 @@ pub enum AcDeviceLoweringIssue {
 pub enum AcAnalysisError {
     /// Circuit structure was invalid.
     InvalidCircuit,
-    /// Angular frequency was not certified strictly positive.
+    /// A graph predicate was undecided before frequency admission.
+    UnresolvedCircuit(
+        /// Every issue, including any concurrent structural violations.
+        crate::CircuitValidationReport,
+    ),
+    /// The frequency sign could not be decided under the strict policy.
+    IndeterminateAngularFrequency,
+    /// Reconstructing the receiving circuit's DC equations failed.
+    BiasLowering(
+        /// Component failures or unsatisfied source predicates at time zero.
+        Vec<crate::DeviceLoweringIssue>,
+    ),
+    /// The supplied DC point does not cover the current equations.
+    BiasMismatch,
+    /// Angular frequency was proved nonpositive.
     InvalidAngularFrequency,
     /// More than one excitation addressed the same component.
-    DuplicateExcitation(ComponentId),
+    DuplicateExcitation(
+        /// Repeated independent source.
+        ComponentId,
+    ),
     /// An excitation addressed no circuit instance.
-    UnknownExcitation(ComponentId),
+    UnknownExcitation(
+        /// Name absent from the instance list.
+        ComponentId,
+    ),
     /// An excitation addressed a device other than an independent source.
-    InvalidExcitationTarget(ComponentId),
+    InvalidExcitationTarget(
+        /// Retained device that cannot receive an AC drive.
+        ComponentId,
+    ),
     /// One or more device instances could not be lowered.
-    Incomplete(Vec<AcDeviceLoweringIssue>),
-    /// A nonlinear DC solve could not become certified AC input.
-    OperatingPoint(AcOperatingPointError),
+    Incomplete(
+        /// All component-level issues in traversal order.
+        Vec<AcDeviceLoweringIssue>,
+    ),
+    /// A nonlinear DC solve could not supply an accepted bias.
+    OperatingPoint(
+        /// Original promotion failure.
+        AcOperatingPointError,
+    ),
     /// A circuit net was absent from the supplied operating point.
-    MissingOperatingPointVoltage(NetId),
+    MissingOperatingPointVoltage(
+        /// Non-ground node absent from the accepted state.
+        NetId,
+    ),
     /// The supplied operating point contained a net outside this circuit.
-    UnknownOperatingPointVoltage(NetId),
+    UnknownOperatingPointVoltage(
+        /// Voltage unknown absent from the receiving circuit.
+        NetId,
+    ),
     /// Exact matrix assembly, elimination, or replay failed.
-    Circuit(CircuitError),
+    Circuit(
+        /// Underlying MNA or work-budget failure.
+        CircuitError,
+    ),
 }
 
 impl Display for AcAnalysisError {
+    /// Describe the rejected input or underlying diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("circuit structure is invalid"),
+            Self::UnresolvedCircuit(report) => write!(
+                formatter,
+                "AC circuit admission unresolved ({} issues)",
+                report.issues.len()
+            ),
+            Self::IndeterminateAngularFrequency => {
+                formatter.write_str("AC angular frequency sign is undecided")
+            }
+            Self::BiasLowering(issues) => write!(
+                formatter,
+                "{} issue(s) reconstructing AC bias equations",
+                issues.len()
+            ),
+            Self::BiasMismatch => {
+                formatter.write_str("AC circuit differs from accepted DC equations")
+            }
             Self::InvalidAngularFrequency => {
                 formatter.write_str("AC angular frequency must be exactly positive")
             }
@@ -429,9 +610,19 @@ impl Display for AcAnalysisError {
     }
 }
 
-impl std::error::Error for AcAnalysisError {}
+impl std::error::Error for AcAnalysisError {
+    /// Preserve promotion errors and the MNA work receipt chain.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::OperatingPoint(error) => Some(error),
+            Self::Circuit(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<AcOperatingPointError> for AcAnalysisError {
+    /// Wrap promotion failure without losing the original diagnostic.
     fn from(error: AcOperatingPointError) -> Self {
         Self::OperatingPoint(error)
     }
@@ -529,7 +720,7 @@ pub struct AcDeviceLoweringReport {
 }
 
 impl AcDeviceLoweringReport {
-    /// Returns true when every retained device has a complete AC representation.
+    /// True when lowering recorded no issues. Editing the stamps does not update this flag.
     pub fn is_complete(&self) -> bool {
         self.issues.is_empty()
     }
@@ -589,7 +780,7 @@ pub struct AcSweepReport {
 /// Ordered nonlinear small-signal AC sweep with DC provenance and derivatives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcSmallSignalSweepReport {
-    /// Certified DC node voltages and solver/replay provenance.
+    /// Accepted DC voltages, residual tolerances and solver provenance.
     pub operating_point: AcOperatingPoint,
     /// Incremental diode/MOSF models shared by every frequency point.
     pub nonlinear_linearizations: Vec<AcNonlinearLinearization>,
@@ -613,6 +804,7 @@ impl AcSweepPoint {
 }
 
 impl AcMnaSystem {
+    /// Order node voltages before source currents. Reject duplicate identities or unknown terminals before publishing the dense system.
     fn from_stamps(
         angular_frequency: Real,
         nets: Vec<NetId>,
@@ -654,13 +846,13 @@ impl AcMnaSystem {
                     admittance,
                     ..
                 } => {
-                    let pair = net_pair(&net_indices, pos, neg)?;
+                    let pair = net_pair(&net_indices, None, pos, neg)?;
                     stamp_admittance(&mut matrix, pair.0, pair.1, admittance);
                 }
                 AcStamp::CurrentSource {
                     pos, neg, current, ..
                 } => {
-                    let pair = net_pair(&net_indices, pos, neg)?;
+                    let pair = net_pair(&net_indices, None, pos, neg)?;
                     stamp_current(&mut rhs, pair.0, pair.1, current);
                 }
                 AcStamp::VoltageSource {
@@ -670,7 +862,7 @@ impl AcMnaSystem {
                     voltage,
                     ..
                 } => {
-                    let pair = net_pair(&net_indices, pos, neg)?;
+                    let pair = net_pair(&net_indices, None, pos, neg)?;
                     let branch = branch_indices
                         .get(branch)
                         .copied()
@@ -685,8 +877,8 @@ impl AcMnaSystem {
                     transconductance,
                     ..
                 } => {
-                    let output = net_pair(&net_indices, pos, neg)?;
-                    let control = net_pair(&net_indices, ctrl_pos, ctrl_neg)?;
+                    let output = net_pair(&net_indices, None, pos, neg)?;
+                    let control = net_pair(&net_indices, None, ctrl_pos, ctrl_neg)?;
                     stamp_vccs(
                         &mut matrix,
                         output.0,
@@ -718,9 +910,11 @@ impl AcMnaSystem {
             return Err(CircuitError::CandidateLengthMismatch);
         }
         crate::mna::validate_mna_shape(self.unknowns.len(), &self.matrix, &self.rhs)?;
+        check_solver_work()?;
         let mut residuals = Vec::with_capacity(self.unknowns.len());
         let mut accepted = true;
         for (row, rhs) in self.matrix.iter().zip(&self.rhs) {
+            check_solver_work()?;
             let sum = row
                 .iter()
                 .zip(candidate)
@@ -728,7 +922,9 @@ impl AcMnaSystem {
                     sum.add(&coefficient.multiply(value))
                 });
             let residual = sum.subtract(rhs);
-            match residual.zero_status() {
+            let status = residual.zero_status();
+            check_solver_work()?;
+            match status {
                 ZeroKnowledge::Zero => {}
                 ZeroKnowledge::NonZero => accepted = false,
                 ZeroKnowledge::Unknown => return Err(CircuitError::UnknownResidual),
@@ -741,13 +937,20 @@ impl AcMnaSystem {
         })
     }
 
-    /// Solves and exactly replays this dense complex MNA system.
+    /// Solve the stored square equations by Gauss-Jordan elimination.
+    /// Choose the first provably nonzero pivot. Missing pivots distinguish
+    /// proved singularity from unresolved zero tests. Replay is mandatory.
+    /// Storage is quadratic and the number of phasor operations cubic.
+    /// Active cancellation or denial is checked between columns and during
+    /// replay. This does not bound the work inside a scalar operation.
     pub fn solve_exact(&self) -> Result<AcSolveReport, CircuitError> {
         let dimension = self.unknowns.len();
         crate::mna::validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
+        check_solver_work()?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
         for column in 0..dimension {
+            check_solver_work()?;
             let mut pivot = None;
             let mut unknown_pivot = false;
             for (row, candidate) in matrix.iter().enumerate().skip(column) {
@@ -760,6 +963,7 @@ impl AcMnaSystem {
                     ZeroKnowledge::Zero => {}
                 }
             }
+            check_solver_work()?;
             let Some(pivot) = pivot else {
                 return Err(if unknown_pivot {
                     CircuitError::IndeterminateLinearPivot
@@ -796,6 +1000,7 @@ impl AcMnaSystem {
         if !replay.accepted {
             return Err(CircuitError::UnknownResidual);
         }
+        check_solver_work()?;
         Ok(AcSolveReport {
             candidate: rhs,
             replay,
@@ -804,7 +1009,9 @@ impl AcMnaSystem {
 }
 
 impl Circuit {
-    /// Lowers retained linear devices at one exact positive angular frequency.
+    /// Lower at a strictly positive angular frequency. Unlisted independent
+    /// sources contribute zero AC amplitude. Graph, frequency and excitation
+    /// failures stop the pass. Inspect the returned issues before using stamps.
     pub fn lower_ac_devices(
         &self,
         angular_frequency: Real,
@@ -813,28 +1020,71 @@ impl Circuit {
         self.lower_ac_devices_internal(angular_frequency, excitations, None)
     }
 
-    /// Lowers linear and retained nonlinear devices around one certified DC
-    /// operating point.
+    /// Linearize at a tolerance-accepted DC point. Require the same
+    /// non-ground keys, device laws and complete time-zero linear stamps.
+    /// Component order may change. Scalar comparison of retained definitions
+    /// is structural. Re-solve after a mismatch. Inspect the issue list
+    /// before using any stamps, since partial reports skip the final DC
+    /// equation check. Shockley derivatives retain their lossy origin.
     pub fn lower_small_signal_ac_devices(
         &self,
         angular_frequency: Real,
         excitations: &[AcExcitation],
         operating_point: &AcOperatingPoint,
     ) -> Result<AcDeviceLoweringReport, AcAnalysisError> {
-        self.lower_ac_devices_internal(angular_frequency, excitations, Some(operating_point))
+        let report =
+            self.lower_ac_devices_internal(angular_frequency, excitations, Some(operating_point))?;
+        if report.is_complete() {
+            self.check_bias_equations(operating_point, &report)?;
+        }
+        Ok(report)
     }
 
+    /// Confirm all nonlinear owners and time-zero linear stamps once per
+    /// immutable sweep. Preserve failures from evaluating the source bias.
+    fn check_bias_equations(
+        &self,
+        point: &AcOperatingPoint,
+        report: &AcDeviceLoweringReport,
+    ) -> Result<(), AcAnalysisError> {
+        let mut dc = self.lower_linear_devices();
+        dc.issues.retain(|issue| {
+            !matches!(
+                issue, crate::DeviceLoweringIssue::UnsupportedModel(component)
+                    if point.certified_devices.contains_key(component)
+            )
+        });
+        if !dc.issues.is_empty() {
+            return Err(AcAnalysisError::BiasLowering(dc.issues));
+        }
+        if report.nonlinear_linearizations.len() != point.certified_devices.len()
+            || !same_bias_stamps(&dc.stamps, &point.acceptance.stamps)
+        {
+            return Err(AcAnalysisError::BiasMismatch);
+        }
+
+        check_solver_work().map_err(AcAnalysisError::Circuit)
+    }
+
+    /// Admit the graph and drives before any stamp. Biased callers must
+    /// also check the DC network before returning a complete result.
     fn lower_ac_devices_internal(
         &self,
         angular_frequency: Real,
         excitations: &[AcExcitation],
         operating_point: Option<&AcOperatingPoint>,
     ) -> Result<AcDeviceLoweringReport, AcAnalysisError> {
-        if !self.validate().is_valid() {
-            return Err(AcAnalysisError::InvalidCircuit);
-        }
-        if angular_frequency.predicate_sign() != Some(RealSign::Positive) {
-            return Err(AcAnalysisError::InvalidAngularFrequency);
+        check_solver_work().map_err(AcAnalysisError::Circuit)?;
+        self.validate_for_lowering().map_err(|issue| match issue {
+            crate::DeviceLoweringIssue::UnresolvedCircuit(report) => {
+                AcAnalysisError::UnresolvedCircuit(report)
+            }
+            _ => AcAnalysisError::InvalidCircuit,
+        })?;
+        match angular_frequency.predicate_sign() {
+            Some(RealSign::Positive) => {}
+            Some(_) => return Err(AcAnalysisError::InvalidAngularFrequency),
+            None => return Err(AcAnalysisError::IndeterminateAngularFrequency),
         }
         let excitation_map = validate_excitations(self, excitations)?;
         if let Some(operating_point) = operating_point {
@@ -864,6 +1114,7 @@ impl Circuit {
                 &mut report,
             );
         }
+        check_solver_work().map_err(AcAnalysisError::Circuit)?;
         Ok(report)
     }
 
@@ -889,8 +1140,9 @@ impl Circuit {
         .map_err(AcAnalysisError::Circuit)
     }
 
-    /// Builds one exact complex MNA system around a certified nonlinear DC
-    /// operating point.
+    /// Assemble the linearized complex equations at the accepted bias.
+    /// The matrix retains stamps alone. Use [`Self::small_signal_ac_sweep`]
+    /// to retain the bias and derivative evidence with each analysis.
     pub fn small_signal_ac_mna_at(
         &self,
         angular_frequency: Real,
@@ -917,7 +1169,9 @@ impl Circuit {
         .map_err(AcAnalysisError::Circuit)
     }
 
-    /// Solves an ordered exact angular-frequency sweep.
+    /// Solve and replay each frequency in input order, including repetitions.
+    /// An empty input performs no validation. A failure returns no partial
+    /// sweep. Point storage grows with the number of frequencies and unknowns.
     pub fn ac_sweep(
         &self,
         angular_frequencies: impl IntoIterator<Item = Real>,
@@ -936,8 +1190,10 @@ impl Circuit {
         Ok(AcSweepReport { points })
     }
 
-    /// Solves an ordered exact AC sweep around one certified nonlinear DC
-    /// operating point and retains every incremental device derivative.
+    /// Check DC stamps once and device laws at every frequency. Retain the first
+    /// derivative set and the bias provenance with the ordered solutions.
+    /// An empty input carries the point without validating it or evaluating
+    /// derivatives. An error discards the partial sweep.
     pub fn small_signal_ac_sweep(
         &self,
         angular_frequencies: impl IntoIterator<Item = Real>,
@@ -947,10 +1203,10 @@ impl Circuit {
         let mut points = Vec::new();
         let mut nonlinear_linearizations = None::<Vec<AcNonlinearLinearization>>;
         for angular_frequency in angular_frequencies {
-            let lowering = self.lower_small_signal_ac_devices(
+            let lowering = self.lower_ac_devices_internal(
                 angular_frequency.clone(),
                 excitations,
-                operating_point,
+                Some(operating_point),
             )?;
             if !lowering.is_complete() {
                 return Err(AcAnalysisError::Incomplete(lowering.issues));
@@ -958,7 +1214,8 @@ impl Circuit {
             match &nonlinear_linearizations {
                 Some(existing) => debug_assert_eq!(existing, &lowering.nonlinear_linearizations),
                 None => {
-                    nonlinear_linearizations = Some(lowering.nonlinear_linearizations.clone());
+                    self.check_bias_equations(operating_point, &lowering)?;
+                    nonlinear_linearizations = Some(lowering.nonlinear_linearizations);
                 }
             }
             let system = AcMnaSystem::from_stamps(
@@ -986,6 +1243,33 @@ impl Circuit {
     }
 }
 
+/// Compare complete stamp definitions, allowing a different declaration
+/// order. Do not collapse duplicate owners in a standalone solver input.
+/// Structural mismatch does not prove mathematical inequality.
+fn same_bias_stamps(left: &[crate::LinearStamp], right: &[crate::LinearStamp]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    if left == right {
+        return true;
+    }
+    /// Keep source component keys and every stamp carrying each key.
+    fn ordered(stamps: &[crate::LinearStamp]) -> Vec<&crate::LinearStamp> {
+        use crate::LinearStamp;
+        let mut rows = stamps.iter().collect::<Vec<_>>();
+        rows.sort_by_key(|stamp| match stamp {
+            LinearStamp::Conductance { component, .. }
+            | LinearStamp::CurrentSource { component, .. }
+            | LinearStamp::VoltageSource { component, .. }
+            | LinearStamp::Vccs { component, .. }
+            | LinearStamp::Companion { component, .. } => component,
+        });
+        rows
+    }
+    ordered(left) == ordered(right)
+}
+
+/// Index each explicit amplitude once and require an independent source on the validated graph.
 fn validate_excitations(
     circuit: &Circuit,
     excitations: &[AcExcitation],
@@ -1026,6 +1310,7 @@ fn validate_excitations(
     Ok(values)
 }
 
+/// Require both inclusions of the non-ground voltage key sets before looking up any terminal.
 fn validate_operating_point(
     circuit: &Circuit,
     operating_point: &AcOperatingPoint,
@@ -1049,6 +1334,7 @@ fn validate_operating_point(
     Ok(())
 }
 
+/// Use positional primitive roles or named MOSFET pins. Omit a failed device and record its issue. Nonlinear stamps require the original law.
 fn lower_ac_instance(
     circuit: &Circuit,
     instance: &CircuitInstance,
@@ -1058,17 +1344,6 @@ fn lower_ac_instance(
     operating_point: Option<&AcOperatingPoint>,
     report: &mut AcDeviceLoweringReport,
 ) {
-    let pins = model
-        .pins
-        .iter()
-        .filter_map(|pin| {
-            instance
-                .pins
-                .iter()
-                .find(|binding| binding.pin == pin.pin)
-                .map(|binding| net_terminal(circuit, &binding.net))
-        })
-        .collect::<Vec<_>>();
     let required = match model.kind {
         DeviceModelKind::ControlledSource => 4,
         DeviceModelKind::Resistor
@@ -1091,7 +1366,19 @@ fn lower_ac_instance(
             return;
         }
     };
-    if pins.len() < required {
+    // MOSFET pins have explicit names. Other primitives have positional roles.
+    let named = matches!(model.kind, DeviceModelKind::Mosfet { .. });
+    let pins = if named {
+        Vec::new()
+    } else {
+        primitive_terminals(circuit, instance, model, required)
+    };
+    if (if named {
+        instance.pins.len()
+    } else {
+        pins.len()
+    }) < required
+    {
         report.issues.push(AcDeviceLoweringIssue::MissingPins {
             component: instance.component.clone(),
             required,
@@ -1101,21 +1388,24 @@ fn lower_ac_instance(
     match model.kind {
         DeviceModelKind::Resistor => {
             let conductance = if let Some(value) = parameter(instance, model, "conductance") {
-                if !is_positive(value) {
-                    invalid_parameter(report, instance, "conductance");
+                if !positive_parameter(report, instance, "conductance", value) {
                     return;
                 }
                 value.clone()
             } else if let Some(value) = parameter(instance, model, "resistance") {
-                if !is_positive(value) {
-                    invalid_parameter(report, instance, "resistance");
+                if !positive_parameter(report, instance, "resistance", value) {
                     return;
                 }
-                let Ok(conductance) = Real::one() / value.clone() else {
-                    invalid_parameter(report, instance, "resistance");
-                    return;
-                };
-                conductance
+                match Real::one() / value.clone() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        report.issues.push(AcDeviceLoweringIssue::Admittance {
+                            component: instance.component.clone(),
+                            error,
+                        });
+                        return;
+                    }
+                }
             } else {
                 missing_parameter(report, instance, "resistance or conductance");
                 return;
@@ -1133,8 +1423,7 @@ fn lower_ac_instance(
                 missing_parameter(report, instance, "capacitance");
                 return;
             };
-            if !is_positive(capacitance) {
-                invalid_parameter(report, instance, "capacitance");
+            if !positive_parameter(report, instance, "capacitance", capacitance) {
                 return;
             }
             report.stamps.push(AcStamp::Admittance {
@@ -1153,14 +1442,19 @@ fn lower_ac_instance(
                 missing_parameter(report, instance, "inductance");
                 return;
             };
-            if !is_positive(inductance) {
-                invalid_parameter(report, instance, "inductance");
+            if !positive_parameter(report, instance, "inductance", inductance) {
                 return;
             }
             let denominator = angular_frequency.clone() * inductance.clone();
-            let Ok(susceptance) = -Real::one() / denominator else {
-                invalid_parameter(report, instance, "inductance");
-                return;
+            let susceptance = match -Real::one() / denominator {
+                Ok(value) => value,
+                Err(error) => {
+                    report.issues.push(AcDeviceLoweringIssue::Admittance {
+                        component: instance.component.clone(),
+                        error,
+                    });
+                    return;
+                }
             };
             report.stamps.push(AcStamp::Admittance {
                 component: instance.component.clone(),
@@ -1198,6 +1492,14 @@ fn lower_ac_instance(
             });
         }
         DeviceModelKind::Diode => {
+            if instance.pins.len() != 2 {
+                nonlinear_issue(
+                    report,
+                    instance,
+                    "unexpected auxiliary binding on two-terminal diode",
+                );
+                return;
+            }
             let operating_point =
                 operating_point.expect("nonlinear AC arm requires an operating point");
             if operating_point.certified_devices.get(&instance.component)
@@ -1219,12 +1521,10 @@ fn lower_ac_instance(
                 missing_parameter(report, instance, "thermal_voltage");
                 return;
             };
-            if !is_positive(saturation_current) {
-                invalid_parameter(report, instance, "saturation_current");
+            if !positive_parameter(report, instance, "saturation_current", saturation_current) {
                 return;
             }
-            if !is_positive(thermal_voltage) {
-                invalid_parameter(report, instance, "thermal_voltage");
+            if !positive_parameter(report, instance, "thermal_voltage", thermal_voltage) {
                 return;
             }
             let diode = ShockleyDiode {
@@ -1234,12 +1534,30 @@ fn lower_ac_instance(
                 saturation_current: saturation_current.clone(),
                 thermal_voltage: thermal_voltage.clone(),
             };
+            let certified = match &operating_point.acceptance.laws {
+                BiasLaws::Diodes(devices) => devices
+                    .binary_search_by(|d| d.component.cmp(&instance.component))
+                    .is_ok_and(|index| devices[index] == diode),
+                _ => false,
+            };
+            if !certified {
+                report
+                    .issues
+                    .push(AcDeviceLoweringIssue::UncertifiedOperatingPoint {
+                        component: instance.component.clone(),
+                        required: AcOperatingPointDeviceKind::ShockleyDiode,
+                    });
+                return;
+            }
             let voltage = operating_point.terminal_voltage(&diode.anode)
                 - operating_point.terminal_voltage(&diode.cathode);
             let linearization = match diode.linearize_at(&voltage) {
                 Ok(linearization) => linearization,
                 Err(error) => {
-                    nonlinear_issue(report, instance, error.to_string());
+                    report.issues.push(AcDeviceLoweringIssue::Diode {
+                        component: instance.component.clone(),
+                        error,
+                    });
                     return;
                 }
             };
@@ -1314,6 +1632,21 @@ fn lower_ac_instance(
                 transconductance_parameter: transconductance_parameter.clone(),
                 channel_length_modulation,
             };
+            let certified = match &operating_point.acceptance.laws {
+                BiasLaws::Mosfets(devices) => devices
+                    .binary_search_by(|d| d.component.cmp(&instance.component))
+                    .is_ok_and(|index| devices[index] == mosfet),
+                _ => false,
+            };
+            if !certified {
+                report
+                    .issues
+                    .push(AcDeviceLoweringIssue::UncertifiedOperatingPoint {
+                        component: instance.component.clone(),
+                        required: AcOperatingPointDeviceKind::SquareLawMosfet,
+                    });
+                return;
+            }
             let nonlinear = match mosfet.operating_point(
                 &operating_point.terminal_voltage(&gate),
                 &operating_point.terminal_voltage(&drain),
@@ -1321,7 +1654,10 @@ fn lower_ac_instance(
             ) {
                 Ok(nonlinear) => nonlinear,
                 Err(error) => {
-                    nonlinear_issue(report, instance, error.to_string());
+                    report.issues.push(AcDeviceLoweringIssue::Mosfet {
+                        component: instance.component.clone(),
+                        error,
+                    });
                     return;
                 }
             };
@@ -1350,28 +1686,34 @@ fn lower_ac_instance(
     }
 }
 
-fn parameter<'a>(
-    instance: &'a CircuitInstance,
-    model: &'a DeviceModel,
+/// Require a positive coefficient and retain the failed range decision.
+fn positive_parameter(
+    report: &mut AcDeviceLoweringReport,
+    instance: &CircuitInstance,
     name: &str,
-) -> Option<&'a Real> {
-    instance
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name == name)
-        .or_else(|| {
-            model
-                .parameters
-                .iter()
-                .find(|parameter| parameter.name == name)
-        })
-        .map(|parameter| &parameter.value)
+    value: &Real,
+) -> bool {
+    let sign = value.predicate_sign();
+    if sign == Some(RealSign::Positive) {
+        return true;
+    }
+    let component = instance.component.clone();
+    let parameter = name.to_owned();
+    report.issues.push(if sign.is_some() {
+        AcDeviceLoweringIssue::InvalidParameter {
+            component,
+            parameter,
+        }
+    } else {
+        AcDeviceLoweringIssue::IndeterminateParameter {
+            component,
+            parameter,
+        }
+    });
+    false
 }
 
-fn is_positive(value: &Real) -> bool {
-    value.predicate_sign() == Some(RealSign::Positive)
-}
-
+/// Record the missing device coefficient without inserting a default.
 fn missing_parameter(
     report: &mut AcDeviceLoweringReport,
     instance: &CircuitInstance,
@@ -1383,17 +1725,7 @@ fn missing_parameter(
     });
 }
 
-fn invalid_parameter(
-    report: &mut AcDeviceLoweringReport,
-    instance: &CircuitInstance,
-    parameter: &str,
-) {
-    report.issues.push(AcDeviceLoweringIssue::InvalidParameter {
-        component: instance.component.clone(),
-        parameter: parameter.into(),
-    });
-}
-
+/// Attach a terminal extraction failure to the addressed nonlinear component.
 fn nonlinear_issue(
     report: &mut AcDeviceLoweringReport,
     instance: &CircuitInstance,
@@ -1407,6 +1739,7 @@ fn nonlinear_issue(
         });
 }
 
+/// Distinguish a missing role from a present binding to the reference node.
 fn bound_ac_terminal(
     circuit: &Circuit,
     instance: &CircuitInstance,
@@ -1419,37 +1752,13 @@ fn bound_ac_terminal(
         .map(|binding| net_terminal(circuit, &binding.net))
 }
 
-fn net_terminal(circuit: &Circuit, net: &NetId) -> Option<NetId> {
-    circuit
-        .nets
-        .iter()
-        .find(|candidate| candidate.id == *net)
-        .filter(|candidate| !candidate.is_ground)
-        .map(|candidate| candidate.id.clone())
-}
-
+/// Namespace the AC branch-current unknown by its source instance.
 fn branch(instance: &CircuitInstance) -> BranchId {
     BranchId::new(format!("{}:voltage-ac", instance.id.as_str()))
         .expect("branch generated from nonempty instance id")
 }
 
-fn net_index(
-    index: &BTreeMap<&NetId, usize>,
-    net: &Option<NetId>,
-) -> Result<Option<usize>, CircuitError> {
-    net.as_ref()
-        .map(|net| index.get(net).copied().ok_or(CircuitError::MissingNet))
-        .transpose()
-}
-
-fn net_pair(
-    index: &BTreeMap<&NetId, usize>,
-    pos: &Option<NetId>,
-    neg: &Option<NetId>,
-) -> Result<(Option<usize>, Option<usize>), CircuitError> {
-    Ok((net_index(index, pos)?, net_index(index, neg)?))
-}
-
+/// Add the admittance to both self terms and subtract it at each mutual entry.
 fn stamp_admittance(
     matrix: &mut [Vec<Phasor>],
     pos: Option<usize>,
@@ -1468,6 +1777,7 @@ fn stamp_admittance(
     }
 }
 
+/// Subtract current at the positive node and add it at the negative node.
 fn stamp_current(rhs: &mut [Phasor], pos: Option<usize>, neg: Option<usize>, current: &Phasor) {
     if let Some(pos) = pos {
         rhs[pos] = rhs[pos].subtract(current);
@@ -1477,6 +1787,7 @@ fn stamp_current(rhs: &mut [Phasor], pos: Option<usize>, neg: Option<usize>, cur
     }
 }
 
+/// Couple signed branch current into KCL and impose the source voltage across its terminals.
 fn stamp_voltage(
     matrix: &mut [Vec<Phasor>],
     rhs: &mut [Phasor],
@@ -1497,6 +1808,7 @@ fn stamp_voltage(
     rhs[branch] = rhs[branch].add(voltage);
 }
 
+/// Apply the gain to the control voltage difference with opposite signs at the output nodes.
 fn stamp_vccs(
     matrix: &mut [Vec<Phasor>],
     pos: Option<usize>,
@@ -1517,4 +1829,18 @@ fn stamp_vccs(
     if let (Some(row), Some(column)) = (neg, ctrl_neg) {
         matrix[row][column] = matrix[row][column].add(transconductance);
     }
+}
+
+/// Even a direct invalid pivot keeps the original scalar rejection as an error source.
+#[test]
+fn phasor_division_preserves_the_scalar_problem() {
+    use std::error::Error;
+    let divisor = Phasor::zero();
+    let error = Phasor::real(Real::one()).try_divide(&divisor).unwrap_err();
+    assert_eq!(
+        error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<hyperreal::Problem>()),
+        Some(&hyperreal::Problem::DivideByZero)
+    );
 }

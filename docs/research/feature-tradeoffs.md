@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit DC evidence for small-signal AC (15 December 2026)
+
+Keep the solver-issued acceptance record. A converged report now retains
+the candidate, unknown order, nonlinear laws, linear stamps, tolerances,
+iteration count and exact-zero qualification for AC reuse. The new tests
+reject stale equations, edited public candidates and relabeled iteration
+limits. Removing the record would leave public flags as evidence.
+
+Two fresh default dev processes per revision checked the same successful
+fixtures on x86_64 Linux with rustc 1.100.0. Counts include fixture
+construction, Newton, promotion, the requested sweep and assertions
+where applicable. The initial implementation cloned more solver state
+and kept the accepted device laws in maps. The retained version uses
+sorted slices, moves intermediate candidates and checks DC stamps once
+per immutable sweep.
+
+| Fixture | Baseline requests / bytes | Initial requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: | ---: |
+| Linear RC, two frequencies | 282 / 26,932 | 282 / 26,932 | 282 / 26,932 |
+| Common-source MOSFET, two frequencies | 1,023 / 131,506 | 1,152 / 144,257 | 1,058 / 134,918 |
+| Shockley, one frequency | 4,067 / 233,404 | 4,127 / 240,284 | 4,094 / 236,365 |
+
+Relative to `12a754b15`, the two Newton report types and the AC point
+each grew by eight inline bytes. The library archive grew by 439,522
+bytes, summed object text by 80,149 bytes and development probe text by
+89,988 bytes. The size comparison includes the accompanying admission
+and diagnostic changes. No peak memory, timing or shipped-size claim.
+At release review, check longer transient histories where each accepted
+endpoint retains its own equations. Evidence and commands are under
+`docs/evidence/2026-12-15-hypercircuit-ac-bias` in the local archive.
+
 ### Hyperphysics streaming native mass integration (13 December 2026)
 
 Retain one-facet-at-a-time integration on a native mass cache miss. An
