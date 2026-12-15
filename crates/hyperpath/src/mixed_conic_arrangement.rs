@@ -17,7 +17,7 @@ use crate::bezier_arrangement::{
     HomogeneousPoint2, LineRationalQuadraticBezierIntersection,
     LineRationalQuadraticBezierIntersectionClass, LineRationalQuadraticBezierIntersectionReport,
     LineRationalQuadraticBezierInverseBoundarySource, LineRationalQuadraticBezierInverseRootDomain,
-    LineRationalQuadraticBezierSupportOverlap, compare_contact_roots,
+    LineRationalQuadraticBezierSupportOverlap, compare_contact_roots, homogeneous_derivative_real,
     intersect_line_rational_quadratic_bezier,
 };
 use crate::curve_cell::{
@@ -1650,27 +1650,6 @@ fn homogeneous_eval_real(curve: &RationalQuadraticBezier, parameter: &Real) -> H
             + curve.control().y.clone() * weighted_b1.clone()
             + curve.end().y.clone() * b2.clone(),
         w: b0 + weighted_b1 + b2,
-    }
-}
-
-/// Differentiate the homogeneous Bernstein basis, including the middle weight contribution
-/// to W′.
-fn homogeneous_derivative_real(
-    curve: &RationalQuadraticBezier,
-    parameter: &Real,
-) -> HomogeneousPoint2 {
-    let db0 = -Real::from(2) * (Real::one() - parameter.clone());
-    let db1 = Real::from(2) * (Real::one() - Real::from(2) * parameter.clone());
-    let db2 = Real::from(2) * parameter.clone();
-    let weighted_db1 = db1 * curve.control_weight().clone();
-    HomogeneousPoint2 {
-        x: curve.start().x.clone() * db0.clone()
-            + curve.control().x.clone() * weighted_db1.clone()
-            + curve.end().x.clone() * db2.clone(),
-        y: curve.start().y.clone() * db0.clone()
-            + curve.control().y.clone() * weighted_db1.clone()
-            + curve.end().y.clone() * db2.clone(),
-        w: db0 + weighted_db1 + db2,
     }
 }
 

@@ -26,10 +26,28 @@ use crate::swept::SweptLineSegment;
 
 mod drill_policy;
 
-pub use drill_policy::{
-    ViaAspectRatioReport, ViaFabricationAcceptance, ViaFabricationError, ViaFabricationPolicy,
-    ViaFabricationReport, ViaTransitionPolicyReport, certify_via_fabrication_policy,
-};
+/// Distinguish a proved limit violation from a missing drill or undecided ratio.
+///
+pub use drill_policy::ViaAspectRatioReport;
+/// A proved violation takes precedence over unresolved checks.
+///
+pub use drill_policy::ViaFabricationAcceptance;
+/// Identify invalid fabrication inputs separately from a rejected via.
+///
+pub use drill_policy::ViaFabricationError;
+/// Supply stackup dimensions, process limits and permitted drill transitions.
+///
+pub use drill_policy::ViaFabricationPolicy;
+/// Inspect the contributing transition, drill and aspect checks behind the combined
+/// decision.
+///
+pub use drill_policy::ViaFabricationReport;
+/// Compare the via’s layer transition with the allowed process policy.
+///
+pub use drill_policy::ViaTransitionPolicyReport;
+/// Check the proposed via without changing its drill or copper geometry.
+///
+pub use drill_policy::certify_via_fabrication_policy;
 
 /// Stable PCB net identifier.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

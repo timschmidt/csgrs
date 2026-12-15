@@ -1035,3 +1035,228 @@ fn selected_cubic_large_lead_retains_small_denominator() {
         assert_eq!(report.cubic_breakpoints[0][1].point, p(1, 0));
     }
 }
+
+/// With zero middle weight the diagonal conic is (5,5) times
+/// t²/((1−t)²+t²). The off-line control plays no role in the image.
+#[test]
+fn direct_zero_weight_conic_overlaps_in_both_line_directions() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        arrange_line_segments_with_mixed_beziers, intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        let curve =
+            RationalQuadraticBezier::new(p(0, 0), p(-4, 11), p(5, 5), r(0), policy).unwrap();
+        for (a, b) in [(1, 4), (4, 1)] {
+            let line = LinePathSegment::new(p(a, a), p(b, b), policy).unwrap();
+            let contact = intersect_line_rational_quadratic_bezier(&line, &curve, policy);
+            assert_eq!(contact.class, Class::Overlap);
+            assert_eq!(contact.intersections.len(), 2);
+            for (i, n) in [1, 2].into_iter().enumerate() {
+                assert_eq!(contact.intersections[i].parameter, rq(n, 3));
+                assert_eq!(contact.intersections[i].point, p(n * n, n * n));
+            }
+            let lines = std::slice::from_ref(&line);
+            let curves = std::slice::from_ref(&curve);
+            let report =
+                arrange_line_segments_with_rational_quadratic_beziers(lines, curves, policy)
+                    .unwrap();
+            assert_eq!(report.events[0].intersection, contact);
+            assert_eq!(report.conic_fragments.len(), 3);
+            let middle = &report.conic_fragments[1];
+            assert_eq!(middle.start.point, p(1, 1));
+            assert_eq!(middle.end.point, p(4, 4));
+            assert_eq!(middle.control.w, rq(4, 9));
+            let mixed =
+                arrange_line_segments_with_mixed_beziers(lines, &[], &[], curves, policy).unwrap();
+            assert_eq!(mixed.rational_quadratic_events[0].intersection, contact);
+        }
+        for (a, b, class) in [(5, 7, Class::OnePoint), (6, 7, Class::Disjoint)] {
+            let line = LinePathSegment::new(p(a, a), p(b, b), policy).unwrap();
+            let contact = intersect_line_rational_quadratic_bezier(&line, &curve, policy);
+            assert_eq!(contact.class, class);
+            if a == 5 {
+                assert_eq!(contact.intersections[0].parameter, r(1));
+            } else {
+                assert!(contact.intersections.is_empty());
+            }
+        }
+    }
+}
+
+/// Both lines cross the vertical image transversely. A quadratic
+/// turnaround at the origin makes the support root double in parameter.
+#[test]
+fn direct_stationary_quadratic_contact_is_transverse() {
+    for policy in POLICIES {
+        let curve = QuadraticBezier::new(p(0, 1), p(0, -1), p(0, 1));
+        for slope in [0, 1] {
+            let line = LinePathSegment::new(p(-1, -slope), p(1, slope), policy).unwrap();
+            let contact = intersect_line_quadratic_bezier(&line, &curve, policy);
+            assert_eq!(contact.class, Contact::OnePoint);
+            assert_eq!(contact.intersections.len(), 1);
+            assert_eq!(contact.intersections[0].parameter, rq(1, 2));
+            assert_eq!(contact.intersections[0].point, p(0, 0));
+            let report = arrange_line_segments_with_quadratic_beziers(
+                &[line],
+                std::slice::from_ref(&curve),
+                policy,
+            )
+            .unwrap();
+            assert_eq!(report.events[0].class, Contact::OnePoint);
+            assert_eq!(report.bezier_fragments.len(), 2);
+        }
+    }
+}
+
+/// A degree-elevated vertical quadratic has the same transverse
+/// turnaround at t=1/2. A semicubical cusp also has a vertical tangent.
+#[test]
+fn direct_stationary_cubic_contact_is_transverse() {
+    use hyperpath::{LineCubicBezierIntersectionClass as Class, intersect_line_cubic_bezier};
+    for policy in POLICIES {
+        for slope in [0, 1] {
+            let line = LinePathSegment::new(p(-1, -slope), p(1, slope), policy).unwrap();
+            for k in [0, 1] {
+                // x=k(2t−1)³, y=slope*x+3(2t−1)².
+                let lift = |x, y| p(k * x, slope * k * x + y);
+                let curve = CubicBezier::new(lift(-1, 3), lift(1, -1), lift(-1, -1), lift(1, 3));
+                let contact = intersect_line_cubic_bezier(&line, &curve, policy);
+                assert_eq!(contact.class, Class::OnePoint);
+                assert_eq!(contact.intersections.len(), 1);
+                assert_eq!(contact.intersections[0].parameter, rq(1, 2));
+                assert_eq!(contact.intersections[0].point, p(0, 0));
+            }
+        }
+    }
+}
+
+/// The first nonzero departure of this zero-weight conic is vertical
+/// at both ends, even though its first derivative vanishes there.
+#[test]
+fn direct_stationary_conic_endpoint_is_transverse() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        let curve = RationalQuadraticBezier::new(p(0, 0), p(9, 2), p(0, 4), r(0), policy).unwrap();
+        for slope in [0, 1] {
+            for (y, t) in [(0, 0), (4, 1)] {
+                let line = LinePathSegment::new(p(-1, y - slope), p(1, y + slope), policy).unwrap();
+                let contact = intersect_line_rational_quadratic_bezier(&line, &curve, policy);
+                assert_eq!(contact.class, Class::OnePoint);
+                assert_eq!(contact.intersections.len(), 1);
+                assert_eq!(contact.intersections[0].parameter, r(t));
+                assert_eq!(contact.intersections[0].point, p(0, y));
+            }
+        }
+    }
+}
+
+/// Distinguish absent source curves from malformed per-source event lists.
+#[test]
+fn direct_subdivision_preserves_event_list_counts() {
+    use hyperpath::BezierArrangementError as Error;
+    for policy in POLICIES {
+        let quadratic = QuadraticBezier::new(p(0, 0), p(1, 2), p(2, 0));
+        let cubic = CubicBezier::new(p(0, 0), p(1, 2), p(2, 2), p(3, 0));
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(1, 2), p(2, 0), r(2), policy).unwrap();
+        assert_eq!(
+            arrange_quadratic_beziers(&[], &[], policy).unwrap_err(),
+            Error::EmptyInput
+        );
+        for events in [vec![], vec![vec![], vec![]]] {
+            let errors = [
+                arrange_quadratic_beziers(std::slice::from_ref(&quadratic), &events, policy)
+                    .unwrap_err(),
+                arrange_cubic_beziers(std::slice::from_ref(&cubic), &events, policy).unwrap_err(),
+                arrange_rational_quadratic_beziers(std::slice::from_ref(&conic), &events, policy)
+                    .unwrap_err(),
+            ];
+            for error in errors {
+                assert_eq!(
+                    error,
+                    Error::EventCountMismatch {
+                        curves: 1,
+                        event_lists: events.len()
+                    }
+                );
+            }
+        }
+    }
+}
+
+/// Check the stored conic coefficients and reconstruct N′W−NW′
+/// in the standard Bernstein basis, including the nonunit weight case.
+#[test]
+fn direct_conic_derivative_controls_replay_the_quotient_rule() {
+    for policy in POLICIES {
+        for weight in [0, 1, 2] {
+            let conic =
+                RationalQuadraticBezier::new(p(3, 1), p(3, 4), p(3, 9), r(weight), policy).unwrap();
+            let line = LinePathSegment::new(p(3, 10), p(3, 0), policy).unwrap();
+            let report = hyperpath::intersect_line_rational_quadratic_bezier(&line, &conic, policy);
+            let support = report.support_overlap.unwrap();
+            assert_eq!(
+                support.hodograph_numerator_controls,
+                [r(3 * weight), r(8), r(5 * weight)]
+            );
+            let [a, b, c] = support.derivative_numerator_bernstein();
+            assert_eq!(a, r(6 * weight));
+            assert_eq!(b, r(8));
+            assert_eq!(c, r(10 * weight));
+            // At t=1/2, W=(1+w)/2 and W′=0, while N′=9−1.
+            let numerator = (a + r(2) * b + c) * rq(1, 4);
+            let w = rq(1 + weight, 2);
+            assert_eq!(numerator, r(8) * &w);
+            assert_eq!(
+                numerator,
+                conic
+                    .derivative(BezierParameter::new(1, 2).unwrap())
+                    .unwrap()
+                    .y
+                    * &w
+                    * w
+            );
+        }
+    }
+}
+
+/// A point segment selects the vertex of the arch but has no tangent
+/// direction. Its cached horizontal axis only chooses a support equation.
+#[test]
+fn direct_point_segment_has_no_tangent_direction() {
+    use hyperpath::{
+        LineCubicBezierIntersectionClass as Cubic,
+        LineRationalQuadraticBezierIntersectionClass as Conic, intersect_line_cubic_bezier,
+        intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        let line = LinePathSegment::new(p(3, 3), p(3, 3), policy).unwrap();
+        let quad = QuadraticBezier::new(p(0, 0), p(3, 6), p(6, 0));
+        let cubic = CubicBezier::new(p(0, 0), p(2, 4), p(4, 4), p(6, 0));
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(3, 6), p(6, 0), r(1), policy).unwrap();
+        let q = intersect_line_quadratic_bezier(&line, &quad, policy);
+        let c = intersect_line_cubic_bezier(&line, &cubic, policy);
+        let r = intersect_line_rational_quadratic_bezier(&line, &conic, policy);
+        assert_eq!(
+            (q.class, c.class, r.class),
+            (Contact::OnePoint, Cubic::OnePoint, Conic::OnePoint)
+        );
+        for point in [
+            &q.intersections[0].point,
+            &c.intersections[0].point,
+            &r.intersections[0].point,
+        ] {
+            assert_eq!(point, line.start());
+        }
+        for parameter in [
+            &q.intersections[0].parameter,
+            &c.intersections[0].parameter,
+            &r.intersections[0].parameter,
+        ] {
+            assert_eq!(parameter, &rq(1, 2));
+        }
+    }
+}

@@ -38738,14 +38738,82 @@ Clippy, detached all-bin check and Clippy, scope, field and repository
 budget checks passed. Clippy denied warnings. Verbose detached compilation
 printed third-party num warnings. No timing or sustained fuzzing claim.
 
+## Hyperpath direct contacts and re-export coverage (2026-12-14)
+
+Completed the source review of `crates/hyperpath/src/bezier_arrangement.rs`
+across this and the preceding contact reviews. Checked subdivision,
+homogeneous restriction, scalar projections, inverse equations, clipping,
+multiplicity, sorting and graph error transport. Reused the derivative
+kernels from `crates/hyperpath/src/mixed_bezier_arrangement.rs`,
+`crates/hyperpath/src/mixed_cubic_arrangement.rs` and
+`crates/hyperpath/src/mixed_conic_arrangement.rs` at the direct predicate
+layer. P6, P8–P9 and P16–P19 apply to certified finite contacts and
+event-driven subdivision. The 47 existing overlap tests in
+`crates/hyperpath/tests/path_primitives.rs` passed on `48c00d584`.
+New witnesses in `crates/hyperpath/tests/bezier_cells.rs` cover both policies.
+
+| Input | Reproduced failure and acceptance witness |
+| --- | --- |
+| Vertical turnaround, degree elevation and cusp | Quadratic and cubic predicates reported tangency from a double root. At a stationary double root the second-order normal component is nonzero. Check the one point at t = 1/2 against horizontal and diagonal segments and retain the quadratic split. |
+| Zero-weight conic against a transverse line | Both endpoint derivatives vanish. A double root previously produced a false tangent. Require one contact at the correct endpoint. |
+| Zero-weight conic on x = y | A weight in the projection denominator gave an unknown result. Project affine coordinates before weighting. Recover visits at 1/3 and 2/3 in both segment directions, middle homogeneous weight 4/9, mixed replay, singleton contact and separation. |
+| One curve and zero or two event lists | All three APIs used `EmptyInput`. Retain both counts in `EventCountMismatch` and preserve the empty-source error. |
+| Point segment at the arch maximum | During validation all three families called this a tangent to the cached horizontal support. Require a nonzero segment direction for tangency and keep the midpoint visit. |
+| Conic derivative coefficients | The field was described as standard Bernstein controls. Preserve its tested values. Convert the two outer coefficients by doubling them and check the quotient rule at weights 0, 1 and 2. |
+
+The first five new tests failed before implementation. The point-segment
+test failed on the first revision of the fix. The seventh guards coefficient
+meaning. Direct predicates still require certified decisions. The three
+direct sort routines receive at most two visits, preflight both parameters
+and repeat the comparison during sorting. No changed decision was reproduced.
+This review does not establish a general traversal for reversing overlaps.
+
+Reviewed `crates/hyperpath/src/lib.rs` and checked the public paths against
+their local targets. The original root had 490 named re-exports without
+attached prose. Reviewed and documented the inlined re-exports from
+`crates/hyperpath/src/cam.rs`, `crates/hyperpath/src/pcb.rs`,
+`crates/hyperpath/src/routing.rs` and `crates/hyperpath/src/specctra.rs`.
+Grouped use documentation appeared three times on each of 11 inlined
+Specctra pages. Separate summaries removed the repetition. The crate guide
+now includes an executable stationary-contact example.
+
+Run `python3 scripts/test-hyperpath-rustdoc.py <private-json> <html-directory>`
+with the JSON file and the directory containing the library index from
+matching builds. Save the HTML before generating JSON in the same target
+directory. The test caught 547 missing re-export summaries and 11 repeated
+introductions before the changes. It passed with default and all-feature
+private builds and all-feature public HTML. Inspected the rendered contacts,
+projection, homogeneous derivative basis, subdivision, crate guide and
+inlined summaries. These checks rely on the current Rustdoc page layout.
+
+Both native private inventories recorded attached prose for 3,341/3,341
+declarations, 4/4 handwritten trait implementation members and 558/558
+named re-exports. The compiler supplied 1,086 derived members without
+separate prose. The direct arrangement file accounts for 294 declarations.
+An all-feature test configuration showed 3,348 declarations and all 12
+expanded library tests documented. Direct builds of the Bézier cell and
+path primitive targets found 16/16 and 11/11 declarations respectively,
+including helpers. Expanded test functions had prose on 36/36 and 71/444.
+Reviewed 25 additional contact and subdivision tests including four
+property tests whose expanded comments use doc attributes.
+
+Locked native Hyperpath tests passed 607 default and 611 all-feature cases.
+Private HTML and JSON and public HTML builds denied warnings. Hypercircuit
+with layout passed 19 layout cases and the routing corpus. The dev-profile
+`path_predicates` bench passed 194 smoke cases and the detached Bézier
+target executed five fixed seeds. Workspace and detached formatting,
+Hyperpath all-feature all-target Clippy, detached all-bin check and Clippy,
+scope, field and repository budget checks passed. Clippy denied warnings.
+Verbose detached compilation still emitted third-party num warnings.
+No timing, sustained fuzzing, cross-platform or complete repository claim.
+
 ## Next work
 
-Finish the direct Hyperpath arrangement source. Check repeated
-order comparisons after preflight, endpoint parity at mixed vertices,
-tied tangents, omitted area walks, traversal of coincident supports and
-transport of represented visits into later operations. Review the remaining
-398 expanded path primitive tests. Continue with the remaining pad, via
-and representation fuzz targets, crate root and benchmark.
+Continue the Hyperpath audit with the remaining 373 expanded path
+primitive tests, pad, via and representation fuzz targets and benchmark.
+Check repeated order comparisons in the larger schedulers, endpoint
+parity at mixed vertices, tied tangents, omitted area walks, traversal of
+coincident supports and transport of represented visits into later operations.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

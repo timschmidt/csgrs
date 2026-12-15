@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath direct Bézier contacts and subdivision (2026-12-14)
+
+Update exhaustive matches on `BezierArrangementError` to handle
+`EventCountMismatch { curves, event_lists }`. For nonempty input,
+pass one event list per source, including an empty list for an uncut
+curve. An empty source slice still gives `EmptyInput`.
+
+Recompute cached line contacts. A double root with zero curve velocity
+in a quadratic support equation now gives `OnePoint` when the first
+nonzero displacement is transverse. A segment reduced to a point
+also cannot establish tangency. Mixed arrangements continue to reject
+degenerate lines. Diagonal overlaps can now split a rational quadratic
+whose middle weight is zero.
+
+For an axial conic overlap, the values in `hodograph_numerator_controls`
+remain unchanged. Earlier documentation mislabeled them as Bernstein
+controls. For stored values `[a,b,c]`, use
+`derivative_numerator_bernstein()` to obtain `[2a,b,2c]` for N′W−NW′.
+Divide the evaluated numerator by W² to obtain the coordinate derivative.
+
 ## Hyperpath selected Bézier visits (2026-12-14)
 
 Recompute cached cubic and rational quadratic arrangement reports. An

@@ -23,7 +23,7 @@ use crate::bezier_arrangement::{
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
     LineCubicBezierInverseBoundarySource, LineCubicBezierSupportOverlap, compare_contact_roots,
-    intersect_line_cubic_bezier,
+    derivative_cubic_real, intersect_line_cubic_bezier,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, build_line_cubic_cell_graph,
@@ -2546,23 +2546,6 @@ fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
             + curve.control0().y.clone() * control0_weight
             + curve.control1().y.clone() * control1_weight
             + curve.end().y.clone() * t3,
-    )
-}
-
-/// Evaluate the quadratic Bernstein derivative from three scaled control differences.
-/// Stationary parameters give a zero vector.
-fn derivative_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
-    let one_minus_t = Real::one() - parameter.clone();
-    let omt2 = one_minus_t.clone() * one_minus_t.clone();
-    let t2 = parameter.clone() * parameter.clone();
-    let middle = Real::from(6) * one_minus_t * parameter.clone();
-    Point2::new(
-        (curve.control0().x.clone() - curve.start().x.clone()) * Real::from(3) * omt2.clone()
-            + (curve.control1().x.clone() - curve.control0().x.clone()) * middle.clone()
-            + (curve.end().x.clone() - curve.control1().x.clone()) * Real::from(3) * t2.clone(),
-        (curve.control0().y.clone() - curve.start().y.clone()) * Real::from(3) * omt2
-            + (curve.control1().y.clone() - curve.control0().y.clone()) * middle
-            + (curve.end().y.clone() - curve.control1().y.clone()) * Real::from(3) * t2,
     )
 }
 

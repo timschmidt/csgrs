@@ -2,6 +2,13 @@
 
 ## [0.3.0] - Unreleased
 
+Direct Bézier predicates now distinguish regular tangencies from
+transverse contacts at stationary parameters and from contacts with
+point segments. Diagonal overlaps support zero-weight conics. Conic
+overlap reports can convert their retained derivative coefficients
+to Bernstein controls. Subdivision reports mismatched event counts
+separately from empty input.
+
 Line and Bézier arrangements can now order close algebraic visits and
 recognize equal selections even with overlapping isolators. Cubic contacts
 and axial cubic or conic inverse boundaries recover verified rational

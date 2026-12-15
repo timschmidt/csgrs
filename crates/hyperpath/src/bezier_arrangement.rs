@@ -27,7 +27,7 @@ use hypersolve::{
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, build_cubic_cell_graph,
-    build_quadratic_cell_graph, build_rational_quadratic_cell_graph,
+    build_quadratic_cell_graph, build_rational_quadratic_cell_graph, vector_is_zero,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -36,16 +36,29 @@ use crate::segment::{Axis, LinePathSegment};
 pub enum BezierArrangementError {
     /// No source curve was supplied to arrange.
     EmptyInput,
+    /// A nonempty source list needs exactly one event list per curve.
+    EventCountMismatch {
+        /// Number of input curves.
+        curves: usize,
+        /// Number of supplied parameter lists, including empty lists.
+        event_lists: usize,
+    },
     /// Parameter comparison could not be decided exactly.
     UndecidableParameterOrder,
-    /// A rational conic homogeneous endpoint had zero weight.
+    /// A control construction failed to divide by the polynomial degree.
     HomogeneousDenominatorFailure,
-    /// The same retained conic endpoint could not be de-duplicated exactly.
+    /// A graph endpoint could not be projected or compared exactly.
     UndecidablePointEquality,
-    /// Exact tangent ordering around a retained conic cell vertex was undecidable.
-    UndecidableCellOrder { vertex: usize },
-    /// Exact conic Green-integral face-area replay was unavailable for a retained edge.
-    UndecidableCellArea { edge: usize },
+    /// Outgoing directions could not be ordered at a graph vertex.
+    UndecidableCellOrder {
+        /// Vertex index in the graph under construction.
+        vertex: usize,
+    },
+    /// The graph builder reported a required area calculation failure.
+    UndecidableCellArea {
+        /// Edge index reported by the graph builder.
+        edge: usize,
+    },
 }
 
 /// Certified class for a retained line segment against a quadratic Bezier.
@@ -53,7 +66,7 @@ pub enum BezierArrangementError {
 pub enum LineQuadraticBezierIntersectionClass {
     /// The segment and curve are certified disjoint.
     Disjoint,
-    /// The line is tangent to the curve at one certified point.
+    /// A regular double contact with a segment of nonzero length.
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
@@ -98,13 +111,14 @@ pub struct LineQuadraticBezierIntersectionReport {
 pub enum LineCubicBezierIntersectionClass {
     /// The segment and curve are certified disjoint.
     Disjoint,
-    /// The line is tangent to the curve at one certified point.
+    /// A regular double contact with a segment of nonzero length.
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
     /// The line crosses the curve at two certified points inside the segment bounds.
     TwoPoints,
-    /// The line crosses the curve at three certified points inside the segment bounds.
+    /// Reserved for three certified contacts. The direct solver currently
+    /// retains genuine cubic roots under `Unknown`.
     ThreePoints,
     /// The segment and a monotone cubic line image overlap over a
     /// positive-length interval with certified endpoint witnesses.
@@ -176,7 +190,7 @@ pub struct LineCubicBezierAlgebraicSupportRoot {
 pub enum LineCubicBezierSupportOverlapMonotonicity {
     /// The varying coordinate is strictly monotone, possibly with isolated stationary parameters.
     Monotone,
-    /// The varying-coordinate hodograph changes sign or is exactly constant.
+    /// The derivative changes sign or vanishes identically.
     NonMonotone,
     /// Exact sign comparison of the hodograph controls did not decide.
     Unknown,
@@ -236,8 +250,8 @@ pub struct LineCubicBezierSupportOverlap {
     pub hodograph_controls: [Real; 3],
     /// Certified monotonicity status of the cubic line image.
     pub monotonicity: LineCubicBezierSupportOverlapMonotonicity,
-    /// Algebraic inverse-root evidence for line segment boundaries retained
-    /// whenever concrete endpoint promotion is unavailable or ambiguous.
+    /// Both endpoint equations in segment order, even for a resolved overlap.
+    /// A root list may be empty when isolation fails.
     pub inverse_boundary_roots: Vec<LineCubicBezierInverseBoundaryRoots>,
 }
 
@@ -264,7 +278,7 @@ pub struct LineCubicBezierIntersectionReport {
 pub enum LineRationalQuadraticBezierIntersectionClass {
     /// The segment and conic are certified disjoint.
     Disjoint,
-    /// The line is tangent to the conic at one certified point.
+    /// A regular double contact with a segment of nonzero length.
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the conic.
     OnePoint,
@@ -280,9 +294,9 @@ pub enum LineRationalQuadraticBezierIntersectionClass {
 /// Certified monotonicity of a same-support rational-quadratic line image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierSupportOverlapMonotonicity {
-    /// The rational hodograph numerator has one certified nonzero sign.
+    /// The varying coordinate is strictly monotone. Its speed may vanish at an endpoint.
     Monotone,
-    /// The rational hodograph numerator changes sign or is exactly constant.
+    /// The derivative numerator changes sign or vanishes identically.
     NonMonotone,
     /// Exact sign comparison of the hodograph numerator did not decide.
     Unknown,
@@ -337,31 +351,39 @@ pub struct LineRationalQuadraticBezierInverseBoundaryRoots {
     pub roots: Vec<LineRationalQuadraticBezierAlgebraicInverseRoot>,
 }
 
-/// Retained same-support line/conic overlap evidence.
+/// A conic on an axial support with varying coordinate N/W and a
+/// positive denominator on the unit interval. If the ordinates are
+/// p₀, p₁, p₂ and the middle weight is w, the stored triple is
+/// `[a,b,c] = [w(p₁−p₀), p₂−p₀, w(p₂−p₁)]`.
 ///
-/// A rational quadratic conic lies on a retained axis-aligned line support when
-/// each homogeneous support coefficient `N_i - line W_i` is exactly zero.
-/// Promotion to concrete overlap topology additionally needs a one-dimensional
-/// inverse for the varying coordinate. The `hodograph_numerator_controls`
-/// field stores the Bernstein controls of `N'(t)W(t)-N(t)W'(t)` for that
-/// varying coordinate, which is the rational-curve derivative numerator.
-///
-/// Exact evidence is retained when topology is unsupported. The homogeneous
-/// rational derivative uses the standard conic/Bezier construction, and the
-/// Bernstein sign certificate uses a variation-diminishing predicate.
+/// Writing u = 1−t gives `N′W−NW′ = 2(au² + but + ct²)`.
+/// The common sign test uses these coefficients directly. To evaluate
+/// with the standard quadratic Bernstein basis, use
+/// [`Self::derivative_numerator_bernstein`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierSupportOverlap {
     /// Axis-aligned line family used for the support equation.
     pub axis: Axis,
     /// Exact retained line support coordinate.
     pub fixed: Real,
-    /// Bernstein controls of the rational varying-coordinate derivative numerator.
+    /// Coefficients of half the derivative numerator in u², ut and t².
+    /// The mixed term has no binomial factor in this representation.
     pub hodograph_numerator_controls: [Real; 3],
     /// Certified monotonicity status of the rational line image.
     pub monotonicity: LineRationalQuadraticBezierSupportOverlapMonotonicity,
     /// Algebraic inverse-root evidence for line segment boundaries retained
     /// when the same-support conic image is not certified monotone.
     pub inverse_boundary_roots: Vec<LineRationalQuadraticBezierInverseBoundaryRoots>,
+}
+
+impl LineRationalQuadraticBezierSupportOverlap {
+    /// Return the controls of N′W−NW′ for the basis (u², 2ut, t²),
+    /// with u = 1−t. Divide the evaluated polynomial by W² to obtain
+    /// the derivative of the varying coordinate.
+    pub fn derivative_numerator_bernstein(&self) -> [Real; 3] {
+        let [a, b, c] = &self.hodograph_numerator_controls;
+        [Real::from(2) * a, b.clone(), Real::from(2) * c]
+    }
 }
 
 /// Exact line/rational-quadratic event witness.
@@ -457,15 +479,9 @@ pub struct RationalQuadraticBezierArrangementFragment {
     pub end_control: HomogeneousPoint2,
 }
 
-/// Exact split report for a set of quadratic Beziers.
-///
-/// The construction uses de Casteljau's affine subdivision identities. For a
-/// subinterval `[a,b]`, the fragment is `B(a + (b-a)u)`. Its control points are
-/// recovered from exact endpoint and derivative data. This is the same
-/// retained-object discipline described by Yap, "Towards Exact Geometric
-/// Computation," *Computational Geometry* 7.1-2 (1997): event parameters are
-/// exact objects, and no sampled polyline is introduced before topology is
-/// certified.
+/// Exact quadratic restrictions at supplied cuts. Each local unit interval
+/// maps to the recorded source interval by u ↦ a + (b−a)u. The graph can
+/// only account for intersections already present as endpoints.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadraticBezierArrangementReport {
     /// Retained source curves.
@@ -476,12 +492,10 @@ pub struct QuadraticBezierArrangementReport {
     pub fragments: Vec<QuadraticBezierArrangementFragment>,
     /// Exact-set facts across emitted fragment control points.
     pub fragment_exact: RealExactSetFacts,
-    /// Retained polynomial-Bezier topology graph over exact fragments.
-    ///
-    /// Vertices are de-duplicated by exact endpoint equality, edges retain
-    /// fragment identity, half-edges are sorted by exact endpoint
-    /// hodographs, and nonzero faces replay polynomial Green-integral area.
-    /// Split Bezier objects enter topology only after exact predicate replay.
+    /// Endpoint incidence and walks over the supplied subdivision.
+    /// Outgoing directions use the first nonzero displacement at a
+    /// stationary endpoint. Coincident directions can still tie.
+    /// The face list requires certified nonzero integrated area.
     pub cell_graph: CurveArrangementCellGraph,
 }
 
@@ -496,25 +510,16 @@ pub struct CubicBezierArrangementReport {
     pub fragments: Vec<CubicBezierArrangementFragment>,
     /// Exact-set facts across emitted fragment control points.
     pub fragment_exact: RealExactSetFacts,
-    /// Retained polynomial-Bezier topology graph over exact cubic fragments.
-    ///
-    /// The graph uses exact cubic endpoint hodographs for local angular order
-    /// and exact power-basis integration of `x dy - y dx` for face replay.
-    /// No sampled chord or flattening tolerance is topology evidence. This is
-    /// the object/predicate separation required by Yap, "Towards Exact
-    /// Geometric Computation" (1997), with the polynomial hodograph machinery
-    /// described by Farouki, *Pythagorean Hodograph Curves* (2008).
+    /// Endpoint incidence and walks over the supplied subdivision.
+    /// Outgoing directions use the first nonzero displacement at a
+    /// stationary endpoint. Coincident directions can still tie.
+    /// The face list requires certified nonzero integrated area.
     pub cell_graph: CurveArrangementCellGraph,
 }
 
-/// Exact homogeneous split report for a set of rational quadratic Beziers.
-///
-/// Homogeneous de Casteljau subdivision is the standard exact carrier used by
-/// rational Bezier/conic arrangement kernels, including the CGAL-style
-/// object/predicate split. Farouki's rational-curve treatment similarly works
-/// in homogeneous coordinates before quotient evaluation. This report exposes
-/// those controls directly so later conic overlap promotion does not lose
-/// exactness through endpoint-weight renormalization.
+/// Exact restrictions in homogeneous coordinates. The endpoint weights can
+/// change under subdivision. Keep all three weights to preserve the local
+/// parameterization and recover affine points only at nonzero weight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalQuadraticBezierArrangementReport {
     /// Retained source curves.
@@ -537,6 +542,12 @@ pub struct RationalQuadraticBezierArrangementReport {
 }
 
 /// Arrange quadratic Beziers at exact rational event parameters.
+///
+/// Supply a nonempty curve slice and one list per source. An empty
+/// list leaves the source whole. Endpoints are automatic and repeated
+/// fractions collapse by value. Callers supply all required cuts.
+/// Invalid counts or undecided ordering and graph predicates return
+/// [`BezierArrangementError`].
 pub fn arrange_quadratic_beziers(
     curves: &[QuadraticBezier],
     events: &[Vec<BezierParameter>],
@@ -559,6 +570,12 @@ pub fn arrange_quadratic_beziers(
 }
 
 /// Arrange cubic Beziers at exact rational event parameters.
+///
+/// Supply a nonempty curve slice and one list per source. An empty
+/// list leaves the source whole. Endpoints are automatic and repeated
+/// fractions collapse by value. Callers supply all required cuts.
+/// Invalid counts or undecided ordering and graph predicates return
+/// [`BezierArrangementError`].
 pub fn arrange_cubic_beziers(
     curves: &[CubicBezier],
     events: &[Vec<BezierParameter>],
@@ -581,6 +598,12 @@ pub fn arrange_cubic_beziers(
 }
 
 /// Arrange rational quadratic Beziers at exact rational event parameters.
+///
+/// Supply a nonempty curve slice and one list per source. An empty
+/// list leaves the source whole. Endpoints are automatic and repeated
+/// fractions collapse by value. Callers supply all required cuts.
+/// Invalid counts or undecided ordering and graph predicates return
+/// [`BezierArrangementError`].
 pub fn arrange_rational_quadratic_beziers(
     curves: &[RationalQuadraticBezier],
     events: &[Vec<BezierParameter>],
@@ -602,6 +625,8 @@ pub fn arrange_rational_quadratic_beziers(
     })
 }
 
+/// Carry an unresolved graph decision back to the subdivision caller, keeping any
+/// offending vertex or edge index.
 fn bezier_error_from_curve_cell_error(error: CurveArrangementCellError) -> BezierArrangementError {
     match error {
         CurveArrangementCellError::UndecidablePointEquality => {
@@ -678,7 +703,12 @@ pub fn intersect_line_quadratic_bezier(
     }
     let class = match point_count {
         0 => LineQuadraticBezierIntersectionClass::Disjoint,
-        1 => match implicit_line_quadratic_roots_are_tangent(segment, curve, policy) {
+        1 => match regular_double_contact(
+            segment,
+            implicit_line_quadratic_has_double_root(segment, curve, policy),
+            policy,
+            || derivative_quadratic_real(curve, &intersections[0].parameter),
+        ) {
             Some(true) => LineQuadraticBezierIntersectionClass::Tangent,
             Some(false) => LineQuadraticBezierIntersectionClass::OnePoint,
             None => return line_quadratic_unknown_report(),
@@ -762,7 +792,12 @@ fn intersect_axis_aligned_line_quadratic_bezier_with_axis(
     }
     let class = match point_count {
         0 => LineQuadraticBezierIntersectionClass::Disjoint,
-        1 => match roots_are_tangent(curve, axis, segment, policy) {
+        1 => match regular_double_contact(
+            segment,
+            quadratic_has_double_root(curve, axis, segment, policy),
+            policy,
+            || derivative_quadratic_real(curve, &intersections[0].parameter),
+        ) {
             Some(true) => LineQuadraticBezierIntersectionClass::Tangent,
             Some(false) => LineQuadraticBezierIntersectionClass::OnePoint,
             None => return line_quadratic_unknown_report(),
@@ -834,7 +869,12 @@ pub fn intersect_line_cubic_bezier(
     }
     let class = match point_count {
         0 => LineCubicBezierIntersectionClass::Disjoint,
-        1 => match implicit_line_cubic_roots_are_tangent_up_to_quadratic(segment, curve, policy) {
+        1 => match regular_double_contact(
+            segment,
+            implicit_line_cubic_has_double_root_up_to_quadratic(segment, curve, policy),
+            policy,
+            || derivative_cubic_real(curve, &intersections[0].parameter),
+        ) {
             Some(true) => LineCubicBezierIntersectionClass::Tangent,
             Some(false) => LineCubicBezierIntersectionClass::OnePoint,
             None => return line_cubic_unknown_report(),
@@ -912,7 +952,12 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
     }
     let class = match point_count {
         0 => LineCubicBezierIntersectionClass::Disjoint,
-        1 => match cubic_roots_are_tangent_up_to_quadratic(curve, axis, segment, policy) {
+        1 => match regular_double_contact(
+            segment,
+            cubic_has_double_root_up_to_quadratic(curve, axis, segment, policy),
+            policy,
+            || derivative_cubic_real(curve, &intersections[0].parameter),
+        ) {
             Some(true) => LineCubicBezierIntersectionClass::Tangent,
             Some(false) => LineCubicBezierIntersectionClass::OnePoint,
             None => return line_cubic_unknown_report(),
@@ -944,10 +989,8 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
 /// vanishes, a non-axis monotone line image is handled by the same exact
 /// discipline using the segment's normalized line parameter as the rational
 /// scalar image; nonmonotone general overlaps remain explicit `Unknown`.
-/// This follows Yap, "Towards Exact Geometric
-/// Computation," *Computational Geometry* 7.1-2 (1997): construction is
-/// accepted only after exact predicate replay. The homogeneous rational curve
-/// model follows Farouki, *Pythagorean Hodograph Curves* (2008).
+/// A zero middle weight removes that control from the homogeneous sums.
+/// Projection onto the segment requires only its nonzero squared length.
 pub fn intersect_line_rational_quadratic_bezier(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -993,7 +1036,12 @@ pub fn intersect_line_rational_quadratic_bezier(
     }
     let class = match point_count {
         0 => LineRationalQuadraticBezierIntersectionClass::Disjoint,
-        1 => match implicit_line_rational_quadratic_roots_are_tangent(segment, curve, policy) {
+        1 => match regular_double_contact(
+            segment,
+            implicit_line_rational_quadratic_has_double_root(segment, curve, policy),
+            policy,
+            || scaled_conic_velocity(curve, &intersections[0]),
+        ) {
             Some(true) => LineRationalQuadraticBezierIntersectionClass::Tangent,
             Some(false) => LineRationalQuadraticBezierIntersectionClass::OnePoint,
             None => return line_rational_quadratic_unknown_report(),
@@ -1008,7 +1056,9 @@ pub fn intersect_line_rational_quadratic_bezier(
     }
 }
 
-/// Intersect an axis-aligned line segment with a rational quadratic conic exactly.
+/// Intersect a conic with an axial segment using its homogeneous support
+/// equation. Without a certified axis the result is unknown. Use
+/// [`intersect_line_rational_quadratic_bezier`] for general lines.
 pub fn intersect_axis_aligned_line_rational_quadratic_bezier(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -1067,7 +1117,12 @@ fn intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(
     }
     let class = match point_count {
         0 => LineRationalQuadraticBezierIntersectionClass::Disjoint,
-        1 => match rational_quadratic_roots_are_tangent(curve, axis, segment, policy) {
+        1 => match regular_double_contact(
+            segment,
+            rational_quadratic_has_double_root(curve, axis, segment, policy),
+            policy,
+            || scaled_conic_velocity(curve, &intersections[0]),
+        ) {
             Some(true) => LineRationalQuadraticBezierIntersectionClass::Tangent,
             Some(false) => LineRationalQuadraticBezierIntersectionClass::OnePoint,
             None => return line_rational_quadratic_unknown_report(),
@@ -1082,16 +1137,24 @@ fn intersect_axis_aligned_line_rational_quadratic_bezier_with_axis(
     }
 }
 
+/// Require at least one source and one event list per curve. Test for absent sources
+/// first so an empty curve slice always has the same error.
 fn validate_inputs(curves_len: usize, events_len: usize) -> Result<(), BezierArrangementError> {
     if curves_len == 0 {
         return Err(BezierArrangementError::EmptyInput);
     }
     if curves_len != events_len {
-        return Err(BezierArrangementError::EmptyInput);
+        return Err(BezierArrangementError::EventCountMismatch {
+            curves: curves_len,
+            event_lists: events_len,
+        });
     }
     Ok(())
 }
 
+/// Seed each list with zero and one, then insert the supplied cuts in increasing
+/// value order. Comparisons are fallible and insertion can take quadratic work per
+/// source.
 fn sorted_breakpoints(
     events: &[Vec<BezierParameter>],
     policy: PredicatePolicy,
@@ -1125,6 +1188,8 @@ fn sorted_breakpoints(
         .collect()
 }
 
+/// Scan the sorted prefix for the first equal or greater parameter. Keep the earlier
+/// representation on equality and propagate any undecided order.
 fn insert_breakpoint(
     points: &mut Vec<BezierArrangementBreakpoint>,
     point: BezierArrangementBreakpoint,
@@ -1144,6 +1209,8 @@ fn insert_breakpoint(
     Ok(())
 }
 
+/// Compare exact rational values so equivalent fractions share a cut. Report an
+/// undecided comparison separately from equality.
 fn compare_parameters(
     left: BezierParameter,
     right: BezierParameter,
@@ -1154,6 +1221,8 @@ fn compare_parameters(
         .ok_or(BezierArrangementError::UndecidableParameterOrder)
 }
 
+/// Visit consecutive cuts in source order. Retain the original parameter pair and a
+/// quadratic in its own unit chart, skipping zero-width pairs.
 fn build_quadratic_fragments(
     curves: &[QuadraticBezier],
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
@@ -1179,6 +1248,8 @@ fn build_quadratic_fragments(
     Ok(fragments)
 }
 
+/// Restrict each original cubic between consecutive distinct parameters. Equal
+/// endpoint images alone do not discard a loop.
 fn build_cubic_fragments(
     curves: &[CubicBezier],
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
@@ -1204,6 +1275,8 @@ fn build_cubic_fragments(
     Ok(fragments)
 }
 
+/// Emit one homogeneous restriction per adjacent distinct pair, preserving the
+/// original source and interval. A failed order or division stops construction.
 fn build_rational_quadratic_fragments(
     curves: &[RationalQuadraticBezier],
     breakpoints: &[Vec<BezierArrangementBreakpoint>],
@@ -1224,6 +1297,8 @@ fn build_rational_quadratic_fragments(
     Ok(fragments)
 }
 
+/// Restrict B to `[a,b]` by evaluating both endpoints and using B(a)+(b−a)B′(a)/2 for
+/// the middle control. Propagate failure of the division.
 fn quadratic_subcurve(
     curve: &QuadraticBezier,
     start: BezierParameter,
@@ -1242,6 +1317,8 @@ fn quadratic_subcurve(
     Ok(QuadraticBezier::new(start_point, control, end_point))
 }
 
+/// Rescale endpoint derivatives by b−a. Add one third of the first to B(a) and
+/// subtract one third of the second from B(b) to form the inner controls.
 fn cubic_subcurve(
     curve: &CubicBezier,
     start: BezierParameter,
@@ -1267,6 +1344,9 @@ fn cubic_subcurve(
     Ok(CubicBezier::new(start_point, control0, control1, end_point))
 }
 
+/// Apply quadratic restriction to X, Y and W together. Retain both homogeneous
+/// endpoint values and form the middle control from the scaled derivative at the
+/// first cut.
 fn rational_quadratic_subcurve(
     curve: &RationalQuadraticBezier,
     start: &BezierArrangementBreakpoint,
@@ -1275,7 +1355,7 @@ fn rational_quadratic_subcurve(
     let start_control = homogeneous_eval(curve, start.parameter);
     let end_control = homogeneous_eval(curve, end.parameter);
     let delta = end.parameter.to_real() - start.parameter.to_real();
-    let derivative = homogeneous_derivative(curve, start.parameter);
+    let derivative = homogeneous_derivative_real(curve, &start.parameter.to_real());
     let half_dx = div_real(delta.clone() * derivative.x, Real::from(2))?;
     let half_dy = div_real(delta.clone() * derivative.y, Real::from(2))?;
     let half_dw = div_real(delta * derivative.w, Real::from(2))?;
@@ -1294,6 +1374,9 @@ fn rational_quadratic_subcurve(
     })
 }
 
+/// Evaluate (X,Y,W) at the supplied rational parameter without affine division.
+/// Endpoint weights are one and the middle weight multiplies the entire middle basis
+/// term.
 fn homogeneous_eval(
     curve: &RationalQuadraticBezier,
     parameter: BezierParameter,
@@ -1315,14 +1398,15 @@ fn homogeneous_eval(
     }
 }
 
-fn homogeneous_derivative(
+/// Differentiate the homogeneous Bernstein basis, including the middle weight contribution
+/// to W′.
+pub(crate) fn homogeneous_derivative_real(
     curve: &RationalQuadraticBezier,
-    parameter: BezierParameter,
+    parameter: &Real,
 ) -> HomogeneousPoint2 {
-    let t = parameter.to_real();
-    let db0 = -Real::from(2) * (Real::one() - t.clone());
-    let db1 = Real::from(2) * (Real::one() - Real::from(2) * t.clone());
-    let db2 = Real::from(2) * t;
+    let db0 = -Real::from(2) * (Real::one() - parameter.clone());
+    let db1 = Real::from(2) * (Real::one() - Real::from(2) * parameter.clone());
+    let db2 = Real::from(2) * parameter.clone();
     let weighted_db1 = db1 * curve.control_weight().clone();
     HomogeneousPoint2 {
         x: curve.start().x.clone() * db0.clone()
@@ -1335,6 +1419,8 @@ fn homogeneous_derivative(
     }
 }
 
+/// Collect scalar representation facts from all three affine controls of each
+/// quadratic restriction, counting shared endpoints per occurrence.
 fn quadratic_fragment_facts(fragments: &[QuadraticBezierArrangementFragment]) -> RealExactSetFacts {
     Real::exact_set_facts(
         fragments
@@ -1353,6 +1439,8 @@ fn quadratic_fragment_facts(fragments: &[QuadraticBezierArrangementFragment]) ->
     )
 }
 
+/// Summarize the four control points per emitted cubic. Source parameters and graph
+/// predicates do not enter these scalar facts.
 fn cubic_fragment_facts(fragments: &[CubicBezierArrangementFragment]) -> RealExactSetFacts {
     Real::exact_set_facts(
         fragments
@@ -1373,6 +1461,8 @@ fn cubic_fragment_facts(fragments: &[CubicBezierArrangementFragment]) -> RealExa
     )
 }
 
+/// Summarize the nine homogeneous coordinates per restriction, including weights
+/// before any affine projection.
 fn rational_quadratic_fragment_facts(
     fragments: &[RationalQuadraticBezierArrangementFragment],
 ) -> RealExactSetFacts {
@@ -1396,6 +1486,8 @@ fn rational_quadratic_fragment_facts(
     )
 }
 
+/// Divide a derivative contribution by the degree. Map scalar division errors to the
+/// existing denominator failure variant for all three curve families.
 fn div_real(numerator: Real, denominator: Real) -> Result<Real, BezierArrangementError> {
     (numerator / denominator).map_err(|_| BezierArrangementError::HomogeneousDenominatorFailure)
 }
@@ -1440,6 +1532,9 @@ fn solve_quadratic_implicit_line_roots(
     }
 }
 
+/// Solve the fixed homogeneous coordinate minus its target times W. Return
+/// unrestricted real candidates for later denominator and segment checks. An identity
+/// or failed decision gives no list.
 fn solve_rational_quadratic_coordinate_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -1459,6 +1554,9 @@ fn solve_rational_quadratic_coordinate_roots(
     }
 }
 
+/// Substitute weighted controls into the line determinant and solve the resulting
+/// equation of degree at most two. An unavailable list requires independent support
+/// replay.
 fn solve_rational_quadratic_implicit_line_roots(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -1912,6 +2010,8 @@ fn classify_rational_quadratic_inverse_root_domain(
     }
 }
 
+/// Multiply the axial support residual by the control weight. A zero-weight control
+/// imposes no condition on its affine position.
 fn rational_conic_support_coefficient(
     point: &Point2,
     weight: &Real,
@@ -1921,6 +2021,8 @@ fn rational_conic_support_coefficient(
     weight.clone() * (coordinate(point, axis) - fixed.clone())
 }
 
+/// Evaluate the oriented line determinant on the weighted displacement from its
+/// origin. This avoids dividing by the control weight.
 fn rational_conic_implicit_line_coefficient(
     segment: &LinePathSegment,
     point: &Point2,
@@ -1933,6 +2035,8 @@ fn rational_conic_implicit_line_coefficient(
     dx * y - dy * x
 }
 
+/// Take the signed determinant of the segment direction and point displacement. Zero
+/// proves incidence only with the infinite support for a nondegenerate segment.
 fn implicit_line_support_coefficient(segment: &LinePathSegment, point: &Point2) -> Real {
     let dx = segment.end().x.clone() - segment.start().x.clone();
     let dy = segment.end().y.clone() - segment.start().y.clone();
@@ -2047,6 +2151,9 @@ fn quadratic_line_overlap_report(
     }
 }
 
+/// Require three vanishing line determinants, then clip the monotone projected image
+/// to the unit segment. A reversal blocks classification. Each retained boundary
+/// needs a unique inverse.
 fn quadratic_general_line_overlap_report(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -2125,6 +2232,9 @@ fn quadratic_general_line_overlap_report(
     }
 }
 
+/// Project four certified collinear controls into the directed segment chart. A
+/// nonmonotone or undecided traversal gives an unknown report. A missing inverse
+/// leaves no direct construction.
 fn cubic_general_line_overlap_report(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -2375,6 +2485,9 @@ fn cubic_line_overlap_report(
     }
 }
 
+/// Certify homogeneous support before comparing axial ranges. Preserve inverse
+/// equations on unresolved traversal. On a monotone image, replay each clipped
+/// boundary in affine coordinates.
 fn rational_quadratic_line_overlap_report(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -2466,6 +2579,9 @@ fn rational_quadratic_line_overlap_report(
     }
 }
 
+/// Test all weighted support determinants, then clip a monotone rational projection
+/// to the segment. Require unique finite inverse visits and emit no axial support
+/// record.
 fn rational_quadratic_general_line_overlap_report(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -2560,6 +2676,8 @@ fn rational_quadratic_general_line_overlap_report(
     }
 }
 
+/// Check the midpoint identity in both coordinates. This includes a constant image,
+/// so inversion still needs a nonzero endpoint difference.
 fn is_degree_elevated_line(curve: &QuadraticBezier, policy: PredicatePolicy) -> Option<bool> {
     let x_mid = Real::from(2) * curve.control().x.clone();
     let y_mid = Real::from(2) * curve.control().y.clone();
@@ -2571,6 +2689,9 @@ fn is_degree_elevated_line(curve: &QuadraticBezier, policy: PredicatePolicy) -> 
     )
 }
 
+/// Accept an affine elevation directly. Otherwise require the two derivative controls
+/// to have a common weak sign with at least one nonzero. Unknown signs leave the
+/// traversal open.
 fn quadratic_line_image_monotone(
     curve: &QuadraticBezier,
     axis: Axis,
@@ -2598,6 +2719,8 @@ fn quadratic_line_image_monotone(
     Some(nonconstant && (nonnegative || nonpositive))
 }
 
+/// Certify strict traversal in segment coordinates from the two adjacent differences.
+/// A zero at one end is allowed, a constant or reversal is rejected.
 fn quadratic_scalar_image_monotone(controls: &[Real; 3], policy: PredicatePolicy) -> Option<bool> {
     // The scalar image is a quadratic Bezier in the retained line parameter.
     // Its derivative has Bernstein controls `2(s1-s0)` and `2(s2-s1)`;
@@ -2616,6 +2739,8 @@ fn quadratic_scalar_image_monotone(controls: &[Real; 3], policy: PredicatePolicy
     Some(nonconstant && (nonnegative || nonpositive))
 }
 
+/// Test both inner controls against the one-third and two-thirds points of the
+/// directed chord without division.
 fn is_degree_elevated_cubic_line(curve: &CubicBezier, policy: PredicatePolicy) -> Option<bool> {
     let three_x1 = Real::from(3) * curve.control0().x.clone();
     let three_y1 = Real::from(3) * curve.control0().y.clone();
@@ -2633,6 +2758,8 @@ fn is_degree_elevated_cubic_line(curve: &CubicBezier, policy: PredicatePolicy) -
     )
 }
 
+/// Require all four fixed coordinates to equal the axial line value. An undecided
+/// comparison prevents a support certificate.
 fn cubic_same_support(
     curve: &CubicBezier,
     axis: Axis,
@@ -2651,6 +2778,8 @@ fn cubic_same_support(
     )
 }
 
+/// Require the three Bernstein coefficients of the line determinant to vanish. This
+/// proves support coincidence before finite clipping.
 fn quadratic_general_same_support(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -2666,6 +2795,8 @@ fn quadratic_general_same_support(
     )
 }
 
+/// Check all four implicit line values for exact zero. Collinear endpoints alone
+/// cannot certify the cubic interior.
 fn cubic_general_same_support(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -2823,6 +2954,8 @@ fn represent_cubic_varying_roots(
         .collect()
 }
 
+/// Invert the varying coordinate of an affine quadratic by its endpoint displacement.
+/// Decline a zero or undecided divisor or failed division.
 fn line_image_parameter(
     curve: &QuadraticBezier,
     axis: Axis,
@@ -2838,6 +2971,8 @@ fn line_image_parameter(
     }
 }
 
+/// Convert the varying ordinate minus a boundary value to power form and solve it
+/// without clipping. An identity cannot select a unique visit.
 fn solve_quadratic_varying_roots(
     curve: &QuadraticBezier,
     axis: Axis,
@@ -2856,6 +2991,8 @@ fn solve_quadratic_varying_roots(
     }
 }
 
+/// Use direct division for affine elevations. Otherwise require one distinct inverse
+/// root in the unit interval and decline undecidable membership or equality.
 fn quadratic_line_image_parameter(
     curve: &QuadraticBezier,
     axis: Axis,
@@ -2893,6 +3030,8 @@ fn quadratic_line_image_parameter(
     }
 }
 
+/// Solve for the supplied normalized segment position and return only a unique
+/// in-domain parameter after value deduplication.
 fn quadratic_scalar_image_parameter(
     controls: &[Real; 3],
     value: &Real,
@@ -2925,6 +3064,9 @@ fn quadratic_scalar_image_parameter(
     }
 }
 
+/// Prefer source endpoints and affine inversion. For a reduced equation replay each
+/// unit root against the varying coordinate and require one distinct match. A genuine
+/// cubic interior inverse remains unavailable here.
 fn cubic_line_image_parameter(
     curve: &CubicBezier,
     axis: Axis,
@@ -2981,6 +3123,8 @@ fn cubic_line_image_parameter(
     }
 }
 
+/// Invert a projected monotone cubic at an endpoint or by affine division. Otherwise
+/// accept only a degree-lowered solve with one distinct unit root.
 fn cubic_scalar_image_parameter(
     controls: &[Real; 4],
     value: &Real,
@@ -3025,6 +3169,8 @@ fn cubic_scalar_image_parameter(
     }
 }
 
+/// Certify that the projected inner controls trisect the interval between the
+/// projected endpoints in traversal order.
 fn cubic_scalar_image_is_affine(controls: &[Real; 4], policy: PredicatePolicy) -> Option<bool> {
     let first = Real::from(3) * controls[1].clone()
         - Real::from(2) * controls[0].clone()
@@ -3038,6 +3184,8 @@ fn cubic_scalar_image_is_affine(controls: &[Real; 4], policy: PredicatePolicy) -
     )
 }
 
+/// Solve for a projected boundary value after verifying that the cubic term vanishes.
+/// Decline genuine cubic equations and unresolved coefficient tests.
 fn solve_cubic_scalar_roots_up_to_quadratic(
     controls: &[Real; 4],
     value: Real,
@@ -3059,6 +3207,8 @@ fn solve_cubic_scalar_roots_up_to_quadratic(
     }
 }
 
+/// Solve the axial inverse equation directly only if its degree drops below three. A
+/// missing root list leaves the caller without a native interior cut.
 fn solve_cubic_varying_roots_up_to_quadratic(
     curve: &CubicBezier,
     axis: Axis,
@@ -3075,6 +3225,8 @@ fn solve_cubic_varying_roots_up_to_quadratic(
     }
 }
 
+/// Return descending powers of the varying ordinate minus a segment endpoint value.
+/// The same equation feeds direct inversion and algebraic isolation.
 fn cubic_varying_coordinate_polynomial(
     curve: &CubicBezier,
     axis: Axis,
@@ -3091,6 +3243,8 @@ fn cubic_varying_coordinate_polynomial(
     (a, b, c, d)
 }
 
+/// Test all three weighted fixed-coordinate residuals. The middle affine control may
+/// lie off the support when its weight is zero.
 fn rational_quadratic_same_support(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -3108,6 +3262,8 @@ fn rational_quadratic_same_support(
     )
 }
 
+/// Check the three homogeneous line determinants for exact zero before treating the
+/// rational image as collinear.
 fn rational_quadratic_general_same_support(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -3124,6 +3280,8 @@ fn rational_quadratic_general_same_support(
     )
 }
 
+/// Retain the derivative coefficients and traversal classification. Construct both
+/// endpoint inverse equations only if strict monotonicity was not established.
 fn rational_quadratic_support_overlap(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -3236,6 +3394,8 @@ fn represent_rational_quadratic_inverse_roots(
         .collect()
 }
 
+/// Form the three weighted differences for half of N′W−NW′ in the varying coordinate.
+/// The mixed coefficient uses the full endpoint displacement.
 fn rational_quadratic_hodograph_numerator_controls(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -3250,6 +3410,8 @@ fn rational_quadratic_hodograph_numerator_controls(
     ]
 }
 
+/// Compute the coefficients of half the projected derivative numerator in (1−t)²,
+/// (1−t)t and t². Apply the middle weight once to the two adjacent differences.
 fn rational_quadratic_scalar_hodograph_numerator_controls(
     curve: &RationalQuadraticBezier,
     scalar_controls: &[Real; 3],
@@ -3261,6 +3423,9 @@ fn rational_quadratic_scalar_hodograph_numerator_controls(
     ]
 }
 
+/// A common weak sign and a nonzero term imply strict traversal. For an admitted
+/// positive weight, opposite adjacent signs imply reversal. With zero weight only the
+/// endpoint displacement can survive. A failed sign test leaves the result unknown.
 fn classify_rational_quadratic_hodograph_controls(
     controls: &[Real; 3],
     policy: PredicatePolicy,
@@ -3282,6 +3447,8 @@ fn classify_rational_quadratic_hodograph_controls(
     }
 }
 
+/// Solve the homogeneous varying coordinate equation before projection. The caller
+/// checks unit membership, finite evaluation and the requested ordinate.
 fn solve_rational_quadratic_varying_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -3301,6 +3468,8 @@ fn solve_rational_quadratic_varying_roots(
     }
 }
 
+/// Weight the displacement along the line from a requested boundary value, retaining
+/// a zero contribution from a zero-weight middle control.
 fn rational_conic_varying_coefficient(
     point: &Point2,
     weight: &Real,
@@ -3310,6 +3479,9 @@ fn rational_conic_varying_coefficient(
     weight.clone() * (varying_coordinate(point, axis) - fixed.clone())
 }
 
+/// Require one distinct unit root after affine projection and equality with the
+/// requested axial ordinate. An undecidable comparison or denominator prevents
+/// selection.
 fn rational_quadratic_line_image_parameter(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -3349,6 +3521,8 @@ fn rational_quadratic_line_image_parameter(
     }
 }
 
+/// Invert the directed line position through the rational scalar controls. Replay
+/// each unit root with its denominator and accept only one distinct matching visit.
 fn rational_quadratic_line_parameter_image_parameter(
     curve: &RationalQuadraticBezier,
     scalar_controls: &[Real; 3],
@@ -3389,6 +3563,8 @@ fn rational_quadratic_line_parameter_image_parameter(
     }
 }
 
+/// Solve the weighted projected residual in increasing parameter degree up to two,
+/// leaving chart membership to the caller.
 fn solve_rational_quadratic_scalar_image_roots(
     curve: &RationalQuadraticBezier,
     scalar_controls: &[Real; 3],
@@ -3407,6 +3583,8 @@ fn solve_rational_quadratic_scalar_image_roots(
     }
 }
 
+/// Evaluate the projected conic by a weighted Bernstein quotient. A zero or
+/// uncertified denominator and any division failure yield no line position.
 fn line_parameter_for_point_from_controls(
     curve: &RationalQuadraticBezier,
     scalar_controls: &[Real; 3],
@@ -3432,57 +3610,60 @@ fn line_parameter_for_point_from_controls(
     }
 }
 
+/// Project affine controls before applying the middle weight in the rational
+/// equation. The projection stays defined even when that weight vanishes.
 fn rational_quadratic_line_parameter_controls(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
 ) -> Option<[Real; 3]> {
     Some([
-        normalized_line_parameter_for_weighted_point(segment, curve.start(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(
-            segment,
-            curve.control(),
-            curve.control_weight(),
-        )?,
-        normalized_line_parameter_for_weighted_point(segment, curve.end(), &Real::one())?,
+        normalized_line_parameter(segment, curve.start())?,
+        normalized_line_parameter(segment, curve.control())?,
+        normalized_line_parameter(segment, curve.end())?,
     ])
 }
 
+/// Project all three controls onto the directed segment. Any unavailable projection
+/// withholds the scalar quadratic.
 fn quadratic_line_parameter_controls(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
 ) -> Option<[Real; 3]> {
     Some([
-        normalized_line_parameter_for_weighted_point(segment, curve.start(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(segment, curve.control(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(segment, curve.end(), &Real::one())?,
+        normalized_line_parameter(segment, curve.start())?,
+        normalized_line_parameter(segment, curve.control())?,
+        normalized_line_parameter(segment, curve.end())?,
     ])
 }
 
+/// Project all four controls in source order. Positions may extend outside the
+/// segment until the overlap is clipped.
 fn cubic_line_parameter_controls(
     segment: &LinePathSegment,
     curve: &CubicBezier,
 ) -> Option<[Real; 4]> {
     Some([
-        normalized_line_parameter_for_weighted_point(segment, curve.start(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(segment, curve.control0(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(segment, curve.control1(), &Real::one())?,
-        normalized_line_parameter_for_weighted_point(segment, curve.end(), &Real::one())?,
+        normalized_line_parameter(segment, curve.start())?,
+        normalized_line_parameter(segment, curve.control0())?,
+        normalized_line_parameter(segment, curve.control1())?,
+        normalized_line_parameter(segment, curve.end())?,
     ])
 }
 
-fn normalized_line_parameter_for_weighted_point(
-    segment: &LinePathSegment,
-    point: &Point2,
-    weight: &Real,
-) -> Option<Real> {
+/// Return dot(P−A,D)/dot(D,D) for origin A and direction D, declining a failed
+/// division. Control weights belong to the later rational sum and never enter this
+/// denominator.
+fn normalized_line_parameter(segment: &LinePathSegment, point: &Point2) -> Option<Real> {
     let dx = segment.end().x.clone() - segment.start().x.clone();
     let dy = segment.end().y.clone() - segment.start().y.clone();
     let denominator = dx.clone() * dx.clone() + dy.clone() * dy.clone();
-    let x = weight.clone() * (point.x.clone() - segment.start().x.clone());
-    let y = weight.clone() * (point.y.clone() - segment.start().y.clone());
-    ((x * dx + y * dy) / (weight.clone() * denominator)).ok()
+    let x = point.x.clone() - segment.start().x.clone();
+    let y = point.y.clone() - segment.start().y.clone();
+    ((x * dx + y * dy) / denominator).ok()
 }
 
+/// Map a normalized position back to the directed segment by affine interpolation.
+/// Clipping is the responsibility of the caller.
 fn point_from_line_parameter(segment: &LinePathSegment, parameter: Real) -> Point2 {
     let dx = segment.end().x.clone() - segment.start().x.clone();
     let dy = segment.end().y.clone() - segment.start().y.clone();
@@ -3492,7 +3673,69 @@ fn point_from_line_parameter(segment: &LinePathSegment, parameter: Real) -> Poin
     )
 }
 
-fn roots_are_tangent(
+/// Interpolate the two doubled control differences at the source parameter.
+pub(crate) fn derivative_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
+    let one_minus_t = Real::one() - parameter.clone();
+    let start_weight = Real::from(2) * one_minus_t;
+    let end_weight = Real::from(2) * parameter.clone();
+    Point2::new(
+        (curve.control().x.clone() - curve.start().x.clone()) * start_weight.clone()
+            + (curve.end().x.clone() - curve.control().x.clone()) * end_weight.clone(),
+        (curve.control().y.clone() - curve.start().y.clone()) * start_weight
+            + (curve.end().y.clone() - curve.control().y.clone()) * end_weight,
+    )
+}
+
+/// Evaluate the quadratic Bernstein derivative from three scaled control differences.
+/// Stationary parameters give a zero vector.
+pub(crate) fn derivative_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
+    let one_minus_t = Real::one() - parameter.clone();
+    let omt2 = one_minus_t.clone() * one_minus_t.clone();
+    let t2 = parameter.clone() * parameter.clone();
+    let middle = Real::from(6) * one_minus_t * parameter.clone();
+    Point2::new(
+        (curve.control0().x.clone() - curve.start().x.clone()) * Real::from(3) * omt2.clone()
+            + (curve.control1().x.clone() - curve.control0().x.clone()) * middle.clone()
+            + (curve.end().x.clone() - curve.control1().x.clone()) * Real::from(3) * t2.clone(),
+        (curve.control0().y.clone() - curve.start().y.clone()) * Real::from(3) * omt2
+            + (curve.control1().y.clone() - curve.control0().y.clone()) * middle
+            + (curve.end().y.clone() - curve.control1().y.clone()) * Real::from(3) * t2,
+    )
+}
+
+/// At a double support root the normal component has order exactly two.
+/// If the velocity vanishes, the first nonzero displacement therefore
+/// has a nonzero normal component. Such a visit is transverse even at a
+/// turnaround or cusp. A point segment lacks a tangent direction even
+/// when the cached axis selects a line tangent to a regular curve.
+fn regular_double_contact(
+    segment: &LinePathSegment,
+    repeated: Option<bool>,
+    policy: PredicatePolicy,
+    velocity: impl FnOnce() -> Point2,
+) -> Option<bool> {
+    if !repeated? || point2_equal(segment.start(), segment.end(), policy).value()? {
+        return Some(false);
+    }
+    Some(!vector_is_zero(&velocity(), policy)?)
+}
+
+/// At the admitted affine point P, N′−PW′ equals W times the velocity.
+/// The contact has already passed the nonzero denominator test.
+fn scaled_conic_velocity(
+    curve: &RationalQuadraticBezier,
+    visit: &LineRationalQuadraticBezierIntersection,
+) -> Point2 {
+    let derivative = homogeneous_derivative_real(curve, &visit.parameter);
+    Point2::new(
+        derivative.x - visit.point.x.clone() * derivative.w.clone(),
+        derivative.y - visit.point.y.clone() * derivative.w,
+    )
+}
+
+/// Test the discriminant of the axial support equation. A linear equation has no
+/// double root. Stationarity of the curve itself is a separate decision.
+fn quadratic_has_double_root(
     curve: &QuadraticBezier,
     axis: Axis,
     segment: &LinePathSegment,
@@ -3515,7 +3758,9 @@ fn roots_are_tangent(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
-fn implicit_line_quadratic_roots_are_tangent(
+/// Use the determinant polynomial to test for a repeated quadratic root on a general
+/// line. Unresolved degree or discriminant leaves multiplicity open.
+fn implicit_line_quadratic_has_double_root(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
     policy: PredicatePolicy,
@@ -3533,7 +3778,9 @@ fn implicit_line_quadratic_roots_are_tangent(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
-fn rational_quadratic_roots_are_tangent(
+/// Check multiplicity of the homogeneous fixed-coordinate residual, after the caller
+/// has certified a finite contact.
+fn rational_quadratic_has_double_root(
     curve: &RationalQuadraticBezier,
     axis: Axis,
     segment: &LinePathSegment,
@@ -3557,7 +3804,9 @@ fn rational_quadratic_roots_are_tangent(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
-fn implicit_line_rational_quadratic_roots_are_tangent(
+/// Check the discriminant of the weighted line determinant for a double parameter
+/// root. The affine velocity still determines whether this is tangency.
+fn implicit_line_rational_quadratic_has_double_root(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
     policy: PredicatePolicy,
@@ -3576,7 +3825,9 @@ fn implicit_line_rational_quadratic_roots_are_tangent(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
-fn cubic_roots_are_tangent_up_to_quadratic(
+/// Require an exactly vanishing cubic term before testing the remaining axial
+/// quadratic for a double root. A lower-degree contact is simple.
+fn cubic_has_double_root_up_to_quadratic(
     curve: &CubicBezier,
     axis: Axis,
     segment: &LinePathSegment,
@@ -3604,7 +3855,9 @@ fn cubic_roots_are_tangent_up_to_quadratic(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
-fn implicit_line_cubic_roots_are_tangent_up_to_quadratic(
+/// Test the reduced determinant equation for a quadratic double root. Refuse a
+/// genuine cubic or undecided degree.
+fn implicit_line_cubic_has_double_root_up_to_quadratic(
     segment: &LinePathSegment,
     curve: &CubicBezier,
     policy: PredicatePolicy,
@@ -3620,12 +3873,16 @@ fn implicit_line_cubic_roots_are_tangent_up_to_quadratic(
     Some(compare_reals(&discriminant, &Real::zero(), policy).value()? == Ordering::Equal)
 }
 
+/// Require both endpoint comparisons to certify closed unit membership or exclusion.
+/// Return no decision if either comparison fails.
 fn parameter_in_unit_interval(parameter: &Real, policy: PredicatePolicy) -> Option<bool> {
     let lower = compare_reals(parameter, &Real::zero(), policy).value()?;
     let upper = compare_reals(parameter, &Real::one(), policy).value()?;
     Some(!matches!(lower, Ordering::Less) && !matches!(upper, Ordering::Greater))
 }
 
+/// Check the closed Cartesian box independent of segment orientation. The caller
+/// separately establishes incidence on the supporting line.
 fn point_inside_segment_bounds(
     point: &Point2,
     segment: &LinePathSegment,
@@ -3643,6 +3900,8 @@ fn point_inside_segment_bounds(
     )
 }
 
+/// Return the lesser value, keeping the first on a tie. An undecided comparison gives
+/// no bound.
 fn min_real(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(first, second, policy).value()? {
         Ordering::Less | Ordering::Equal => Some(first.clone()),
@@ -3650,6 +3909,8 @@ fn min_real(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<Real
     }
 }
 
+/// Return the greater value, keeping the second on a tie. An undecided comparison
+/// gives no bound.
 fn max_real(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(first, second, policy).value()? {
         Ordering::Less | Ordering::Equal => Some(second.clone()),
@@ -3813,6 +4074,8 @@ fn sort_cubic_intersections(
     Some(())
 }
 
+/// Read the component perpendicular to the axial line direction for substitution into
+/// the support equation.
 fn coordinate(point: &Point2, axis: Axis) -> Real {
     match axis {
         Axis::X => point.y.clone(),
@@ -3820,10 +4083,13 @@ fn coordinate(point: &Point2, axis: Axis) -> Real {
     }
 }
 
+/// Read the fixed ordinate when testing all controls for coincidence with an axial
+/// support.
 fn support_coordinate(point: &Point2, axis: Axis) -> Real {
     coordinate(point, axis)
 }
 
+/// Read the component along the selected axis for clipping and inverse construction.
 fn varying_coordinate(point: &Point2, axis: Axis) -> Real {
     match axis {
         Axis::X => point.x.clone(),
@@ -3831,6 +4097,8 @@ fn varying_coordinate(point: &Point2, axis: Axis) -> Real {
     }
 }
 
+/// Reassemble a Cartesian witness from a certified support value and a position along
+/// its axis.
 fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     match axis {
         Axis::X => Point2::new(varying, fixed),

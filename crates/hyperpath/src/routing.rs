@@ -29,31 +29,125 @@ mod jerk_schedule;
 mod lookahead;
 mod orthogonal_keepout;
 
-pub use axis_projection::{
-    AffineSpanAxisProjection, AxisMotionLimits, AxisProjectedMotionLimitsReport,
-    AxisProjectionBottleneck, AxisProjectionRowReport, PlannedAxisProjectedMotionLimits,
-    certify_axis_projected_motion_limits, plan_axis_projected_motion_limits,
-};
-pub use feed::{
-    CornerLookaheadJoinClass, CornerLookaheadJoinReport, CornerLookaheadLimitReport,
-    FeedPathElement, JerkLimitedFeedTimeReport, certify_acceleration_limited_feed_time_for_path,
-    certify_constant_feed_time_for_path, certify_corner_lookahead_limits,
-    certify_symmetric_jerk_limited_feed_time, certify_symmetric_jerk_limited_feed_time_for_path,
-};
-pub use jerk_schedule::{
-    JerkRampElementPhaseReport, JerkRampFeedScheduleReport, JerkRampPhaseProposal,
-    JerkRampPhaseReport, JerkRampSpanProposal, JerkRampSpanReport,
-    MultiPhaseJerkRampFeedScheduleReport, PlannedMonotonicJerkTransition,
-    certify_jerk_ramp_feed_schedule, certify_multi_phase_jerk_ramp_feed_schedule,
-    plan_monotonic_jerk_transition,
-};
-pub use lookahead::{
-    JerkFeasibleNodeComponent, LookaheadFeedPlanningLimits, LookaheadFeedSchedule,
-    LookaheadFeedScheduleReport, LookaheadSpanTransitionReport,
-    PlannedJerkFeasibleLookaheadSchedule, PlannedLookaheadFeedSchedule,
-    certify_lookahead_feed_schedule, plan_jerk_feasible_lookahead_schedule,
-    plan_lookahead_feed_schedule,
-};
+/// Provide absolute coordinate changes per unit of path distance.
+///
+pub use axis_projection::AffineSpanAxisProjection;
+/// Bound velocity, acceleration and jerk along one machine coordinate.
+///
+pub use axis_projection::AxisMotionLimits;
+/// Check every projected row before using the proposed scalar limits.
+///
+pub use axis_projection::AxisProjectedMotionLimitsReport;
+/// Locate a span and machine axis attaining the selected bound.
+///
+pub use axis_projection::AxisProjectionBottleneck;
+/// Compare one scaled path constraint with the corresponding machine limits.
+///
+pub use axis_projection::AxisProjectionRowReport;
+/// Inspect which axis limits each path quantity and replay the selected bounds.
+///
+pub use axis_projection::PlannedAxisProjectedMotionLimits;
+/// Verify supplied scalar limits across all span and axis combinations.
+///
+pub use axis_projection::certify_axis_projected_motion_limits;
+/// Derive path limits from constant axis rates and check the proposed result.
+///
+pub use axis_projection::plan_axis_projected_motion_limits;
+/// Choose between straight travel, radius-limited motion and a reversal stop.
+///
+pub use feed::CornerLookaheadJoinClass;
+/// Check the proposed speed and applicable geometric limit at a particular junction.
+///
+pub use feed::CornerLookaheadJoinReport;
+/// Inspect each join of the tangent chain for its own speed decision.
+///
+pub use feed::CornerLookaheadLimitReport;
+/// Select the line, arc or PH span whose length enters the motion calculation.
+///
+pub use feed::FeedPathElement;
+/// Compare peak feed and acceleration with the requested symmetric profile limits.
+///
+pub use feed::JerkLimitedFeedTimeReport;
+/// Replay an acceleration-limited traversal against the combined length of the path
+/// elements.
+///
+pub use feed::certify_acceleration_limited_feed_time_for_path;
+/// Test the proposed time against constant feed and the sum of exact span lengths.
+///
+pub use feed::certify_constant_feed_time_for_path;
+/// Apply the speed rule selected by each oriented tangent join.
+///
+pub use feed::certify_corner_lookahead_limits;
+/// Check a proposed duration for a four-phase traversal over a supplied distance.
+///
+pub use feed::certify_symmetric_jerk_limited_feed_time;
+/// Derive distance from retained spans before replaying the symmetric jerk profile.
+///
+pub use feed::certify_symmetric_jerk_limited_feed_time_for_path;
+/// Check continuity and total phase distance within one route element.
+///
+pub use jerk_schedule::JerkRampElementPhaseReport;
+/// Inspect kinematic evidence separately for each proposed span.
+///
+pub use jerk_schedule::JerkRampFeedScheduleReport;
+/// Assign part of an element’s distance to a constant-jerk ramp.
+///
+pub use jerk_schedule::JerkRampPhaseProposal;
+/// Associate a phase index and proposal with the solver’s decision.
+///
+pub use jerk_schedule::JerkRampPhaseReport;
+/// Supply start and end feeds, accelerations and elapsed time for one ramp.
+///
+pub use jerk_schedule::JerkRampSpanProposal;
+/// Compare scheduled travel with the actual span length and motion limits.
+///
+pub use jerk_schedule::JerkRampSpanReport;
+/// Follow per-element phase partitions and their replay results.
+///
+pub use jerk_schedule::MultiPhaseJerkRampFeedScheduleReport;
+/// Keep the proposed phases and both construction and replay evidence.
+///
+pub use jerk_schedule::PlannedMonotonicJerkTransition;
+/// Check one constant-jerk ramp per retained path span.
+///
+pub use jerk_schedule::certify_jerk_ramp_feed_schedule;
+/// Verify phase distances and transitions within a partitioned feed schedule.
+///
+pub use jerk_schedule::certify_multi_phase_jerk_ramp_feed_schedule;
+/// Construct a transition with zero boundary acceleration and check its phases.
+///
+pub use jerk_schedule::plan_monotonic_jerk_transition;
+/// Identify nodes reduced together and the number of common speed halvings.
+///
+pub use lookahead::JerkFeasibleNodeComponent;
+/// Specify the entry, corner and exit ceilings and proposed blend radii.
+///
+pub use lookahead::LookaheadFeedPlanningLimits;
+/// Associate boundary feeds with a sequence of corner speeds and radii.
+///
+pub use lookahead::LookaheadFeedSchedule;
+/// Inspect corner limits separately from acceleration along each span.
+///
+pub use lookahead::LookaheadFeedScheduleReport;
+/// Check whether one span admits the requested change between endpoint speeds.
+///
+pub use lookahead::LookaheadSpanTransitionReport;
+/// Compare the acceleration plan with its refined speeds and jerk evidence.
+///
+pub use lookahead::PlannedJerkFeasibleLookaheadSchedule;
+/// Follow effective ceilings and forward speeds into the final schedule and replay.
+///
+pub use lookahead::PlannedLookaheadFeedSchedule;
+/// Test a supplied schedule against geometric joins and span lengths.
+///
+pub use lookahead::certify_lookahead_feed_schedule;
+/// Refine positive speed components within a bounded search for jerk-feasible
+/// transitions.
+///
+pub use lookahead::plan_jerk_feasible_lookahead_schedule;
+/// Propagate speed constraints in both directions and replay the resulting proposal.
+///
+pub use lookahead::plan_lookahead_feed_schedule;
 use orthogonal_keepout::{
     segment_intersects_orthogonal_keepout, validate_orthogonal_keepout_vertices,
 };

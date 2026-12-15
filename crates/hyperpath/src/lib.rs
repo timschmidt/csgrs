@@ -1,9 +1,41 @@
-//! Exact path planning primitives for the hyper geometry stack.
+//! Path geometry, routing and manufacturing checks over exact scalars.
 //!
-//! `hyperpath` owns path-domain carriers and scheduling facts for CAM and PCB
-//! routing. It deliberately delegates scalar arithmetic to `hyperreal` and
-//! topology predicates to `hyperlimit`. Path search may generate candidates, but exact
-//! predicates certify the topology before the candidate becomes output.
+//! Start with [`LinePathSegment`], [`ExplicitCircularArc`] or the
+//! [Bézier carriers](bezier). Arithmetic uses `hyperreal`, geometric
+//! decisions use `hyperlimit` and constraint replay uses `hypersolve`.
+//! A computed candidate can still have a violated or undecided constraint.
+//! Inspect the report for the operation you need.
+//!
+//! | Task | Evidence to inspect |
+//! | --- | --- |
+//! | [Split a Bézier](bezier_arrangement) | Supply curve-curve cuts. Direct line predicates distinguish native visits from represented roots. |
+//! | [Combine curve families](mixed_curve_arrangement) | Check pair events, native fragments and [walks](curve_cell). Missing faces alone cannot prove an empty region. |
+//! | [Propose an offset](offset) | A sample describes a point at one parameter. Contour joins and trimming remain separate. |
+//! | [Plan motion](routing) | Check span, join and machine constraints for the proposed schedule. |
+//! | [Check a board](pcb) | Inspect individual clearance and via policy decisions. [Interchange](specctra) preserves a supported subset of grid records. |
+//! | [Plan rectangular cuts](cam) | Check ring stops, candidate links and rest-material area replay. |
+//!
+//! # A transverse contact at a stationary parameter
+//!
+//! The curve below follows y = (2t−1)² along the vertical axis. Its
+//! velocity vanishes at the origin. The horizontal segment meets the
+//! image once, and the line is transverse to the vertical departure.
+//!
+//! ```
+//! use hyperlimit::{Point2, PredicatePolicy};
+//! use hyperpath::{LinePathSegment, LineQuadraticBezierIntersectionClass,
+//!     QuadraticBezier, intersect_line_quadratic_bezier};
+//! use hyperreal::Real;
+//!
+//! let point = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+//! let policy = PredicatePolicy::STRICT;
+//! let segment = LinePathSegment::new(point(-1, 0), point(1, 0), policy).unwrap();
+//! let curve = QuadraticBezier::new(point(0, 1), point(0, -1), point(0, 1));
+//! let report = intersect_line_quadratic_bezier(&segment, &curve, policy);
+//! assert_eq!(report.class, LineQuadraticBezierIntersectionClass::OnePoint);
+//! assert_eq!(report.intersections.len(), 1);
+//! assert_eq!(report.intersections[0].point, point(0, 0));
+//! ```
 
 pub mod arc;
 pub mod arrangement;
@@ -34,6 +66,8 @@ mod specctra_syntax;
 pub mod swept;
 pub mod tangent;
 
+/// Circle support and directed sweep evidence distinguish complete circles from the
+/// selected arcs.
 pub use arc::{
     ArcDirection, CardinalPoint, CircularArc, CircularArcError, CircularArcFacts,
     ExplicitArcArrangementClass, ExplicitArcArrangementReport, ExplicitArcIntersectionClass,
@@ -43,6 +77,8 @@ pub use arc::{
     ExplicitCircularArc, ExplicitCircularArcFacts, LineExplicitArcIntersectionClass,
     LineExplicitArcIntersectionReport,
 };
+/// Segment and arc arrangements retain source indices through splitting and graph
+/// construction.
 pub use arrangement::{
     ExplicitArcArrangementBreakpoint, ExplicitArcArrangementError, ExplicitArcArrangementFragment,
     ExplicitArcSetArrangementEvent, ExplicitArcSetArrangementReport, LineArcArrangementEvent,
@@ -53,11 +89,15 @@ pub use arrangement::{
     LineArrangementHalfEdge, LineArrangementReport, arrange_explicit_arcs, arrange_line_segments,
     arrange_line_segments_with_explicit_arcs,
 };
+/// Validated unit parameters drive evaluation of polynomial spans and normalized
+/// rational quadratics.
 pub use bezier::{
     BezierParameter, BezierParameterError, CubicBezier, CubicBezierFacts, HigherOrderBezier,
     HigherOrderBezierError, HigherOrderBezierFacts, QuadraticBezier, QuadraticBezierFacts,
     RationalQuadraticBezier, RationalQuadraticBezierError, RationalQuadraticBezierFacts,
 };
+/// Separate supplied subdivision parameters from discovered line contacts and
+/// algebraic inverse evidence.
 pub use bezier_arrangement::{
     BezierArrangementBreakpoint, BezierArrangementError, CubicBezierArrangementFragment,
     CubicBezierArrangementReport, HomogeneousPoint2, LineCubicAlgebraicPointDomain,
@@ -81,6 +121,8 @@ pub use bezier_arrangement::{
     intersect_axis_aligned_line_rational_quadratic_bezier, intersect_line_cubic_bezier,
     intersect_line_quadratic_bezier, intersect_line_rational_quadratic_bezier,
 };
+/// Rectangular machining and deposition plans retain stock, pass and connector
+/// decisions for replay.
 pub use cam::{
     AdditiveBeadLine, AdditiveInfillLink, BeadFillAxis, InfillGraphError, PocketLinkGraphError,
     PocketLinkSegment, PocketOffsetRing, PocketRingError, PocketRingReport, PocketRingSegment,
@@ -94,18 +136,23 @@ pub use cam::{
     rectangular_pocket_rings, rectangular_rest_material_graph, rectangular_serpentine_infill_graph,
     rectangular_support_footprint, subtract_rectangular_region,
 };
+/// Inspect incidence and successor links before using face areas and loop roles.
 pub use curve_cell::{
     CurveArrangementCellEdge, CurveArrangementCellEdgeKind, CurveArrangementCellError,
     CurveArrangementCellFace, CurveArrangementCellFaceClass, CurveArrangementCellGraph,
     CurveArrangementCellVertex, CurveArrangementHalfEdge, CurveArrangementLoopRoleBlocker,
     CurveArrangementLoopRoleClass, CurveArrangementLoopRoleReport,
 };
+/// Line contacts split quadratics at native real parameters, including separate
+/// visits to one point.
 pub use mixed_bezier_arrangement::{
     LineQuadraticBezierArrangementError, LineQuadraticBezierArrangementEvent,
     LineQuadraticBezierArrangementFacts, LineQuadraticBezierArrangementReport,
     MixedLineArrangementBreakpoint, MixedLineArrangementFragment, QuadraticBezierRealBreakpoint,
     QuadraticBezierRealFragment, arrange_line_segments_with_quadratic_beziers,
 };
+/// Rational quadratic restrictions preserve all homogeneous weights and the origin of
+/// promoted visits.
 pub use mixed_conic_arrangement::{
     LineRationalQuadraticBezierAlgebraicBreakpoint,
     LineRationalQuadraticBezierAlgebraicBreakpointDomain,
@@ -125,6 +172,8 @@ pub use mixed_conic_arrangement::{
     MixedConicLineArrangementFragment, RationalQuadraticBezierRealBreakpoint,
     RationalQuadraticBezierRealFragment, arrange_line_segments_with_rational_quadratic_beziers,
 };
+/// Cubic line contacts retain root selections and projected order separately from
+/// native cuts.
 pub use mixed_cubic_arrangement::{
     CubicBezierRealBreakpoint, CubicBezierRealFragment, LineCubicBezierAlgebraicBreakpoint,
     LineCubicBezierAlgebraicBreakpointDomain, LineCubicBezierAlgebraicBreakpointOrder,
@@ -148,6 +197,8 @@ pub use mixed_cubic_arrangement::{
     LineCubicBezierSupportOverlapCandidate, MixedCubicLineArrangementBreakpoint,
     MixedCubicLineArrangementFragment, arrange_line_segments_with_cubic_beziers,
 };
+/// Mixed schedules require evidence for interactions between fragments from distinct
+/// curve sources.
 pub use mixed_curve_arrangement::{
     LineMixedBezierArrangementError, LineMixedBezierArrangementFacts,
     LineMixedBezierArrangementReport, LineMixedCubicAlgebraicEvidence,
@@ -156,12 +207,16 @@ pub use mixed_curve_arrangement::{
     MixedCurveFragmentSeparationClass, MixedCurveSourceRef,
     arrange_line_segments_with_mixed_beziers, arrange_line_segments_with_mixed_curves,
 };
+/// A line or arc offset describes one support. A Bézier sample describes only one
+/// parameter.
 pub use offset::{
     ArcOffsetCandidate, ArcOffsetError, BezierOffsetError, BezierOffsetSampleCandidate,
     ExplicitArcOffsetCandidate, LineOffsetCandidate, LineOffsetError, OffsetSide,
     offset_axis_aligned_segment, offset_cardinal_arc, offset_cubic_bezier_sample,
     offset_explicit_arc, offset_higher_order_bezier_sample, offset_quadratic_bezier_sample,
 };
+/// Board and copper clearance reports and via process decisions retain the geometry
+/// and policy being checked.
 pub use pcb::{
     BoardContourError, BoardContourOrientation, CardinalRotation, ClearanceStatus,
     DrillBoardClearanceReport, NetId, PadBoardClearanceReport, PcbBoardOutline, PcbCardinalRectPad,
@@ -180,39 +235,51 @@ pub use pcb::{
     check_trace_rounded_rect_pad_clearance, check_trace_via_clearance,
     check_trace_via_drill_clearance, check_via_drill_board_clearance,
 };
+/// Test swept traces and circular pads against the inside of a disk.
 pub use pcb_circular_board::{
     PcbCircularBoardOutline, PcbCircularBoardOutlineFacts,
     check_circular_pad_circular_board_clearance, check_trace_circular_board_clearance,
 };
+/// Check a strictly convex polygon pad against the board or a swept trace.
 pub use pcb_convex_pad::{
     PcbConvexPad, PcbConvexPadFacts, check_convex_pad_board_clearance,
     check_trace_convex_pad_clearance,
 };
+/// A spine and diameter describe the board boundary used for trace and circular pad
+/// clearance.
 pub use pcb_obround_board::{
     PcbObroundBoardOutline, PcbObroundBoardOutlineFacts,
     check_circular_pad_obround_board_clearance, check_trace_obround_board_clearance,
 };
+/// Check capsule-shaped copper using its center segment and diameter.
 pub use pcb_obround_pad::{
     PcbObroundPad, PcbObroundPadFacts, check_obround_pad_board_clearance,
     check_trace_obround_pad_clearance,
 };
+/// Test board and trace separation from a rectangular pad in its own orientation.
 pub use pcb_oriented::{
     PcbOrientedRectPad, PcbOrientedRectPadFacts, check_oriented_rect_pad_board_clearance,
     check_trace_oriented_rect_pad_clearance,
 };
+/// Rectilinear pad checks retain concavities in the supplied polygon.
 pub use pcb_orthogonal_pad::{
     PcbOrthogonalPad, PcbOrthogonalPadFacts, check_orthogonal_pad_board_clearance,
     check_trace_orthogonal_pad_clearance,
 };
+/// The polynomial speed of a Pythagorean hodograph supports exact length and inverse
+/// candidate replay.
 pub use ph::{
     CubicPhFacts, CubicPhInverseLengthReport, CubicPythagoreanHodograph, PhCurveError,
     QuinticPhFacts, QuinticPhInverseLengthReport, QuinticPythagoreanHodograph,
     certify_cubic_ph_inverse_length, certify_quintic_ph_inverse_length,
 };
+/// Verify a supplied quintic span against oriented endpoint requirements.
 pub use ph_smoothing::{
     QuinticPhG1SmoothingReport, certify_quintic_ph_g1_smoothing,
     certify_quintic_ph_g1_smoothing_between,
 };
+/// Route candidates, feed schedules and machine limits require independent checks of
+/// the retained constraints.
 pub use routing::{
     AccelerationLimitedFeedProfileClass, AccelerationLimitedFeedTimeReport,
     AffineSpanAxisProjection, AxisMotionLimits, AxisProjectedMotionLimitsReport,
@@ -243,9 +310,12 @@ pub use routing::{
     plan_jerk_feasible_lookahead_schedule, plan_lookahead_feed_schedule,
     plan_monotonic_jerk_transition, single_detour_meander,
 };
+/// A directed finite segment carries its endpoints, bounds and available axial
+/// ordering evidence.
 pub use segment::{
     Axis, LinePathSegment, LinePathSegmentError, LinePathSegmentFacts, SegmentParameterOrder,
 };
+/// Lower domain requirements into solver expressions for subsequent candidate replay.
 pub use solve::{
     PcbConstraintSet, RectangularRegion, ToolpathConstraintSet, bezier_offset_sample_constraints,
     center_clearance_squared_constraint, constant_feed_time_equation,
@@ -253,6 +323,8 @@ pub use solve::{
     rectangular_region_area_equation, rectangular_region_containment_constraints,
     symmetric_jerk_limited_feed_time_equation,
 };
+/// Import, export and audit the supported fixed-grid route records and their rule
+/// scopes.
 pub use specctra::{
     SpecctraArcWireRecord, SpecctraGridArcWireRecord, SpecctraGridKeepoutRecord,
     SpecctraGridKeepoutShape, SpecctraGridRouteRecords, SpecctraGridRouteRuleRecord,
@@ -274,7 +346,9 @@ pub use specctra::{
     specctra_grid_keepout_record, specctra_grid_route_rule_record, specctra_grid_trace_record,
     specctra_grid_via_record,
 };
+/// Retain centerline and width facts together for tool or trace clearance.
 pub use swept::{SweptLineSegment, SweptLineSegmentFacts};
+/// Test endpoint continuity and forward alignment with exact vector relations.
 pub use tangent::{
     G1ChainCertificationReport, G1JoinProblem, TangentAlignment, TangentAlignmentProblem,
     TangentChainReport, TangentJoinClass, TangentJoinReport, TangentSpan, certify_g1_chain,

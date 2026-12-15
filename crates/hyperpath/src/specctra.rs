@@ -24,14 +24,39 @@ use crate::swept::SweptLineSegment;
 
 mod rule_audit;
 
-/// Rule selection, width checks and pairwise straight-trace clearance reports.
-pub use rule_audit::{
-    SpecctraRouteRuleAudit, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemAudit,
-    SpecctraRouteRuleItemKind, SpecctraRouteRuleScopeClass, SpecctraRouteRuleTraceClearanceAudit,
-    SpecctraRouteRuleTraceClearancePairAudit, SpecctraRouteRuleTraceClearanceStatus,
-    SpecctraRouteRuleWidthStatus, audit_specctra_route_rule_widths,
-    audit_specctra_trace_rule_clearances,
-};
+/// Inspect width decisions for straight traces followed by circular arcs.
+///
+pub use rule_audit::SpecctraRouteRuleAudit;
+/// Identify invalid rule inputs separately from a certified width violation.
+///
+pub use rule_audit::SpecctraRouteRuleAuditError;
+/// Trace a width decision back to an input index and matching rules.
+///
+pub use rule_audit::SpecctraRouteRuleItemAudit;
+/// Select which source list an audited item index addresses.
+///
+pub use rule_audit::SpecctraRouteRuleItemKind;
+/// Resolve competing global, layer, net and combined rules.
+///
+pub use rule_audit::SpecctraRouteRuleScopeClass;
+/// Inspect per-trace rule selection alongside ordered pair results.
+///
+pub use rule_audit::SpecctraRouteRuleTraceClearanceAudit;
+/// Locate both straight traces behind a clearance decision.
+///
+pub use rule_audit::SpecctraRouteRuleTraceClearancePairAudit;
+/// Distinguish missing rules and exempt pairs from geometric clearance decisions.
+///
+pub use rule_audit::SpecctraRouteRuleTraceClearanceStatus;
+/// Distinguish a missing rule from a decided or unresolved width comparison.
+///
+pub use rule_audit::SpecctraRouteRuleWidthStatus;
+/// Select the applicable scope and test each retained trace or arc width.
+///
+pub use rule_audit::audit_specctra_route_rule_widths;
+/// Replay pairwise spacing of straight traces under the selected clearance rules.
+///
+pub use rule_audit::audit_specctra_trace_rule_clearances;
 
 /// Exact route-level net alias retained from a Specctra DSN/SES-style file.
 ///

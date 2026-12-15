@@ -1500,6 +1500,7 @@ fn curve_cell_graph_merges_exact_duplicate_curved_spans() {
     assert_eq!(conic_report.cell_graph.edges[0].fragments.len(), 2);
 }
 
+/// The closing chord meets the arch at both ends of the unit interval.
 #[test]
 fn line_quadratic_bezier_intersection_finds_endpoint_events() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(8, 0));
@@ -1519,6 +1520,7 @@ fn line_quadratic_bezier_intersection_finds_endpoint_events() {
     assert_eq!(report.intersections[1].point, p(8, 0));
 }
 
+/// A horizontal at the arch maximum has one regular double root at t=1/2.
 #[test]
 fn line_quadratic_bezier_intersection_classifies_tangent_event() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(8, 0));
@@ -1533,6 +1535,7 @@ fn line_quadratic_bezier_intersection_classifies_tangent_event() {
     assert_eq!(report.intersections[0].point, p(4, 2));
 }
 
+/// Shortening the chord to the left endpoint excludes the other support root.
 #[test]
 fn line_quadratic_bezier_intersection_clips_to_segment_bounds() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(8, 0));
@@ -1547,6 +1550,7 @@ fn line_quadratic_bezier_intersection_clips_to_segment_bounds() {
     assert_eq!(report.intersections[0].point, p(0, 0));
 }
 
+/// The middle half of an affine quadratic lifts to parameters 1/4 and 3/4.
 #[test]
 fn line_quadratic_bezier_intersection_promotes_degree_elevated_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 0), p(8, 0));
@@ -1563,6 +1567,8 @@ fn line_quadratic_bezier_intersection_promotes_degree_elevated_overlap() {
     assert_eq!(report.intersections[1].point, p(6, 0));
 }
 
+/// Only the general predicate can clip the diagonal through the quarter and half
+/// visits.
 #[test]
 fn line_quadratic_bezier_intersection_solves_general_diagonal_secant() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -1588,6 +1594,7 @@ fn line_quadratic_bezier_intersection_solves_general_diagonal_secant() {
     assert_eq!(report.intersections[1].point, p(2, 2));
 }
 
+/// The line y=x+1/2 touches the arch once at (1,3/2).
 #[test]
 fn line_quadratic_bezier_intersection_solves_general_diagonal_tangent() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 4), p(4, 0));
@@ -1601,6 +1608,7 @@ fn line_quadratic_bezier_intersection_solves_general_diagonal_tangent() {
     assert_eq!(report.intersections[0].point, pq(1, 1, 3, 2));
 }
 
+/// Invert both endpoints on the diagonal image x=y=2t+t².
 #[test]
 fn line_quadratic_bezier_intersection_promotes_general_nonlinear_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(1, 1), p(3, 3));
@@ -1898,6 +1906,7 @@ fn line_quadratic_bezier_arrangement_rejects_degenerate_line_order() {
     );
 }
 
+/// The degree-elevated arch reaches height 9/4 at both quarter points.
 #[test]
 fn line_cubic_bezier_intersection_finds_quadratic_secant_events() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -1913,6 +1922,7 @@ fn line_cubic_bezier_intersection_finds_quadratic_secant_events() {
     assert_eq!(report.intersections[1].point, pq(6, 1, 9, 4));
 }
 
+/// Retain one visit at the regular maximum of the degree-elevated arch.
 #[test]
 fn line_cubic_bezier_intersection_classifies_quadratic_tangent() {
     let tangent_curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -1930,6 +1940,8 @@ fn line_cubic_bezier_intersection_classifies_quadratic_tangent() {
     assert_eq!(report.intersections[0].point, p(4, 3));
 }
 
+/// Substitution of the diagonal lowers the cubic to a quadratic with roots 1/6 and
+/// 1/2.
 #[test]
 fn line_cubic_bezier_intersection_solves_general_diagonal_quadratic_secant() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -1952,6 +1964,7 @@ fn line_cubic_bezier_intersection_solves_general_diagonal_quadratic_secant() {
     assert_eq!(report.intersections[1].point, p(4, 3));
 }
 
+/// The diagonal y=x+1/3 touches the elevated arch at t=1/6.
 #[test]
 fn line_cubic_bezier_intersection_solves_general_diagonal_quadratic_tangent() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -1965,6 +1978,7 @@ fn line_cubic_bezier_intersection_solves_general_diagonal_quadratic_tangent() {
     assert_eq!(report.intersections[0].point, pq(4, 3, 5, 3));
 }
 
+/// Interior inverse values on a genuine diagonal cubic lack direct split witnesses.
 #[test]
 fn line_cubic_bezier_intersection_keeps_general_collinear_overlap_unknown() {
     let curve = CubicBezier::new(p(0, 0), p(1, 1), p(7, 7), p(8, 8));
@@ -1978,6 +1992,7 @@ fn line_cubic_bezier_intersection_keeps_general_collinear_overlap_unknown() {
     assert!(report.algebraic_support_roots.is_empty());
 }
 
+/// The trisection controls make projected position affine on the diagonal.
 #[test]
 fn line_cubic_bezier_intersection_promotes_general_degree_elevated_overlap() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 8, 3), pq(16, 3, 16, 3), p(8, 8));
@@ -1995,6 +2010,7 @@ fn line_cubic_bezier_intersection_promotes_general_degree_elevated_overlap() {
     assert!(report.algebraic_support_roots.is_empty());
 }
 
+/// A segment covering the whole monotone cubic uses its original parameter endpoints.
 #[test]
 fn line_cubic_bezier_intersection_promotes_general_nonlinear_endpoint_overlap() {
     let curve = CubicBezier::new(p(0, 0), p(1, 1), p(7, 7), p(8, 8));
@@ -3015,6 +3031,7 @@ fn line_cubic_bezier_arrangement_rejects_degenerate_line_order() {
     );
 }
 
+/// The unit-weight conic reaches height three at t=1/4 and t=3/4.
 #[test]
 fn line_rational_quadratic_bezier_intersection_finds_exact_conic_secants() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), r(1)).unwrap();
@@ -3037,6 +3054,8 @@ fn line_rational_quadratic_bezier_intersection_finds_exact_conic_secants() {
     assert_eq!(report.intersections[1].point, p(6, 3));
 }
 
+/// The unit-weight arch has nonzero horizontal velocity at its unique height-two
+/// visit.
 #[test]
 fn line_rational_quadratic_bezier_intersection_classifies_tangent() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 4), p(8, 0), r(1)).unwrap();
@@ -3057,6 +3076,7 @@ fn line_rational_quadratic_bezier_intersection_classifies_tangent() {
     assert_eq!(report.intersections[0].point, p(4, 2));
 }
 
+/// Keep both projected diagonal contacts even when the axial predicate declines.
 #[test]
 fn line_rational_quadratic_bezier_intersection_solves_general_diagonal_secant() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(1)).unwrap();
@@ -3085,6 +3105,7 @@ fn line_rational_quadratic_bezier_intersection_solves_general_diagonal_secant() 
     assert_eq!(report.intersections[1].point, p(2, 2));
 }
 
+/// The conic touches the diagonal at t=1/4 with nonzero velocity.
 #[test]
 fn line_rational_quadratic_bezier_intersection_solves_general_diagonal_tangent() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(1)).unwrap();
@@ -3101,6 +3122,7 @@ fn line_rational_quadratic_bezier_intersection_solves_general_diagonal_tangent()
     assert_eq!(report.intersections[0].point, pq(1, 1, 3, 2));
 }
 
+/// Invert a clipped diagonal segment on an affine unit-weight conic.
 #[test]
 fn line_rational_quadratic_bezier_intersection_promotes_general_collinear_overlap() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 2), p(4, 4), r(1)).unwrap();
@@ -3120,6 +3142,7 @@ fn line_rational_quadratic_bezier_intersection_promotes_general_collinear_overla
     assert!(report.support_overlap.is_none());
 }
 
+/// Restrict the diagonal conic at the segment ends and keep the line whole.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_splits_general_collinear_overlap() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 2), p(4, 4), r(1)).unwrap();
@@ -3143,6 +3166,7 @@ fn line_rational_quadratic_bezier_arrangement_splits_general_collinear_overlap()
     assert_eq!(report.conic_breakpoints[0][2].parameter, rq(3, 4));
 }
 
+/// A reversing diagonal conic cannot supply a unique overlap traversal.
 #[test]
 fn line_rational_quadratic_bezier_intersection_keeps_general_nonmonotone_overlap_unknown() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 4), p(0, 0), r(1)).unwrap();
@@ -14602,6 +14626,8 @@ proptest! {
         prop_assert!(report.arc_breakpoints[0].iter().any(|breakpoint| breakpoint.point == p(cx + radius, cy)));
     }
 
+    /// The shared split point must equal direct evaluation between the original
+    /// endpoints.
     #[test]
     fn quadratic_bezier_arrangement_generated_split_preserves_endpoints(
         x0 in -50_i16..=50,
@@ -14627,6 +14653,7 @@ proptest! {
         prop_assert_eq!(report.fragments[1].curve.end(), curve.end());
     }
 
+    /// Scaling the arch preserves both chord endpoints and their source parameters.
     #[test]
     fn line_quadratic_bezier_generated_endpoint_events_survive_scale(
         x0 in -20_i16..=20,
@@ -14654,6 +14681,8 @@ proptest! {
         prop_assert_eq!(report.intersections[1].point.clone(), curve.end().clone());
     }
 
+    /// Across translated and scaled arches the half-height tangent splits each source
+    /// once.
     #[test]
     fn line_quadratic_bezier_arrangement_generated_tangencies_split_once(
         x0 in -20_i16..=20,
@@ -15022,6 +15051,8 @@ proptest! {
         prop_assert_eq!(report.cubic_breakpoints[0].len(), 2);
     }
 
+    /// For positive weight w the arch touches y=w·lift/(w+1) at the unique midpoint
+    /// visit.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_tangencies_split_once(
         x0 in -20_i16..=20,

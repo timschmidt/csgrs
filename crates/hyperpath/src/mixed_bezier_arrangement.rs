@@ -14,7 +14,8 @@ use hyperreal::{Real, RealExactSetFacts};
 use crate::bezier::QuadraticBezier;
 use crate::bezier_arrangement::{
     LineQuadraticBezierIntersection, LineQuadraticBezierIntersectionClass,
-    LineQuadraticBezierIntersectionReport, eval_quadratic_at_real, intersect_line_quadratic_bezier,
+    LineQuadraticBezierIntersectionReport, derivative_quadratic_real, eval_quadratic_at_real,
+    intersect_line_quadratic_bezier,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, build_line_quadratic_cell_graph,
@@ -632,19 +633,6 @@ fn quadratic_subcurve_real(curve: &QuadraticBezier, start: &Real, end: &Real) ->
         start_point.y.clone() + (delta * derivative.y / half).expect("nonzero two"),
     );
     QuadraticBezier::new(start_point, control, end_point)
-}
-
-/// Interpolate the two doubled control differences at the source parameter.
-fn derivative_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
-    let one_minus_t = Real::one() - parameter.clone();
-    let start_weight = Real::from(2) * one_minus_t;
-    let end_weight = Real::from(2) * parameter.clone();
-    Point2::new(
-        (curve.control().x.clone() - curve.start().x.clone()) * start_weight.clone()
-            + (curve.end().x.clone() - curve.control().x.clone()) * end_weight.clone(),
-        (curve.control().y.clone() - curve.start().y.clone()) * start_weight
-            + (curve.end().y.clone() - curve.control().y.clone()) * end_weight,
-    )
 }
 
 /// Aggregate scalar representation facts for all authored endpoints and controls.

@@ -19,14 +19,40 @@ use hyperreal::{Real, RealExactSetFacts};
 mod pocket_link;
 mod rest;
 
-pub use pocket_link::{
-    PocketLinkGraphError, PocketLinkSegment, PocketRingSegment, PocketRingSide,
-    RectangularPocketLinkGraph, rectangular_pocket_link_graph,
-};
-pub use rest::{
-    RectangularRestCutRecord, RectangularRestMaterialError, RectangularRestMaterialGraph,
-    RectangularRestMaterialStage, rectangular_rest_material_graph,
-};
+/// Identify a failed ring schedule, comparison or connector endpoint.
+///
+pub use pocket_link::PocketLinkGraphError;
+/// Trace one connector leg to its two neighboring ring indices.
+///
+pub use pocket_link::PocketLinkSegment;
+/// Locate a directed boundary segment by ring and side.
+///
+pub use pocket_link::PocketRingSegment;
+/// Select the fixed coordinate of a rectangular ring edge.
+///
+pub use pocket_link::PocketRingSide;
+/// Inspect the stop condition alongside the emitted rings and links.
+///
+pub use pocket_link::RectangularPocketLinkGraph;
+/// Generate candidate connectors without claiming cutter engagement or stock
+/// clearance.
+///
+pub use pocket_link::rectangular_pocket_link_graph;
+/// Reconcile the removed region with the difference for one stock piece.
+///
+pub use rest::RectangularRestCutRecord;
+/// Distinguish missing cutters, failed region operations and unavailable area proof.
+///
+pub use rest::RectangularRestMaterialError;
+/// Follow the remaining stock and area balance across all cutters.
+///
+pub use rest::RectangularRestMaterialGraph;
+/// Compare the stock before and after one indexed cutter.
+///
+pub use rest::RectangularRestMaterialStage;
+/// Apply rectangular cutters in order and replay area conservation at each stage.
+///
+pub use rest::rectangular_rest_material_graph;
 
 /// Exact axis-aligned rectangular pocket boundary.
 #[derive(Clone, Debug, PartialEq)]
