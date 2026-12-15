@@ -247,10 +247,10 @@ pub(super) struct NativePointSpatialIndex {
 }
 
 /// Candidate regions scheduled by certified native shape enclosures. Authored
-/// anchors never constrain this index. Unknown or oversized bounds and native
-/// radii retain candidates for the caller's required geometric predicate.
+/// anchors can optionally enlarge the indexed shape boxes. A missing
+/// enclosure keeps the candidate for the required geometric predicate.
 pub(super) struct NativeRegionSpatialIndex {
-    /// Grid keyed by region bounds independently of copper feature anchors.
+    /// Grid keyed by the enclosures selected at construction.
     envelopes: envelope::EnvelopeSpatialIndex,
 }
 
@@ -272,6 +272,33 @@ impl NativeRegionSpatialIndex {
         }
     }
 
+    /// Also enclose authored feature anchors for rules that accept
+    /// either an interior center or copper contact. A detached anchor
+    /// can enlarge a shape box. Missing either enclosure keeps that
+    /// feature eligible on every query.
+    pub(super) fn including_anchors(features: &[&CopperFeature], radius: &crate::Scalar) -> Self {
+        let bounds = features
+            .iter()
+            .map(|f| {
+                let region = f.region.conservative_bounds()?;
+                let anchor = native_point_enclosure(&f.location)?;
+                Some(Rect::new(
+                    crate::geometry::Coord {
+                        x: region.min().x.min(anchor.min().x),
+                        y: region.min().y.min(anchor.min().y),
+                    },
+                    crate::geometry::Coord {
+                        x: region.max().x.max(anchor.max().x),
+                        y: region.max().y.max(anchor.max().y),
+                    },
+                ))
+            })
+            .collect();
+        Self {
+            envelopes: envelope::EnvelopeSpatialIndex::new(bounds, native_radius_upper(radius)),
+        }
+    }
+
     /// Count occupied grid cells for diagnostic logging.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
@@ -286,6 +313,17 @@ impl NativeRegionSpatialIndex {
     ) -> Vec<usize> {
         self.envelopes
             .near_enclosure(region.conservative_bounds(), native_radius_upper(radius))
+    }
+
+    /// Refine even an oversized grid query by testing closed axis
+    /// intervals. Keep unknown bounds and exact contact for native review.
+    pub(super) fn candidates_near_by_axis(
+        &self,
+        region: &crate::PcbRegion,
+        radius: &crate::Scalar,
+    ) -> Vec<usize> {
+        self.envelopes
+            .near_enclosure_by_axis(region.conservative_bounds(), native_radius_upper(radius))
     }
 
     /// Query native shape enclosures around an authored point without building

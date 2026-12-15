@@ -42771,6 +42771,77 @@ Verified 39 files (289,614 bytes) on local evidence branch
 The record digest is
 `9f5a8f6d1cd7712b1abdecea34f85696f71ed46009f6103562ccadd8446f1b0f`.
 
+## HyperDRC point spread and thermal checks (15 December 2026)
+
+On `877bcce90` all 11 existing spread and distribution tests passed.
+All 17 new cases reproduced defects. Undecided X or Y order could
+panic. Missing turn or threshold decisions could produce warnings.
+Even passing fields could require a finite marker. A single unusable
+anchor or region could erase independent thermal findings. These changes
+cover P4–P6, P8–P11, P13, P16, P19, P30 and P35–P37 for the retained
+board model.
+
+Reviewed these files through their private helpers and applicable tests.
+
+- `crates/hyperdrc/src/checks/spread.rs`
+- `crates/hyperdrc/src/checks/thermal.rs`
+- `crates/hyperdrc/src/checks/thermal/vias.rs`
+- `crates/hyperdrc/src/checks/thermal/copper_area.rs`
+- `crates/hyperdrc/src/checks/measurements.rs`
+- `crates/hyperdrc/src/checks/drill_native_regressions/spread.rs`
+
+Rechecked the shared fallible merge caller in
+`crates/hyperdrc/src/checks/drill/keepout.rs`, native enclosures in
+`crates/hyperdrc/src/checks/spatial.rs` and
+`crates/hyperdrc/src/checks/spatial/envelope.rs` and test registration in
+`crates/hyperdrc/src/checks/drill_native_regressions.rs`. Partial review
+of `crates/hyperdrc/src/checks/mechanical.rs` covered hardware eligibility
+and distribution. Checked layer and net selection in
+`crates/hyperdrc/src/checks/board.rs` and the CLI multipliers in
+`crates/hyperdrc/src/app.rs`.
+
+Both distribution rules use one strict monotone hull and rotating
+calipers. Signed area changes advance the opposite support. Parallel
+edges require checking both ends for deterministic tied witnesses.
+Tests compare all 512 subsets of a three by three grid with independent
+integer distances and repeat with reversal and duplication. Further
+cases cover algebraic coordinates, superrange translations, unknown
+support and distance orders, tied markers, detached anchors, shared
+denial and retry. The suite adds 23 tests. The KiCad CLI accepted a
+quarter-unit via spread at equality and warned for a clearance just
+above one sixteenth. Both releases agreed on all four CLI cases.
+
+The first thermal correction missed two existing sparse-field time
+limits. The grid retained every via on oversized queries. Outward axis
+filters now remove certified gaps before exact membership. The first
+release run also caught a board-source receipt changed to a layer in
+`crates/hyperdrc/src/checks/fixture_access_regressions/certification.rs`.
+Restored board attribution for the copper-area proxy and checked both
+independent warning markers and their layers in the new regression.
+No existing assertion or time limit changed.
+
+HyperDRC passed 1,847 all-feature release tests with mandatory complex
+fixtures, 588 selected debug tests, two CLI tests, two README tests,
+three doctests, warning-denied public and private Rustdoc and all-target
+all-feature Clippy. Workspace formatting and seven downstream Hypercircuit
+checks passed. The owner waived full workspace checks. In
+[seven paired trials](feature-tradeoffs.md), all three findings matched
+byte for byte. The convex hardware fixture median fell from 11.036 to
+0.469 ms. The linked CLI shrank by 73,864 bytes.
+
+Library inventories including private and hidden items and excluding
+derived trait members found comments on 2,723/4,184 ordinary items and
+2,882/4,645 unit items. The six reviewed files had no applicable gaps.
+Checked 55 expanded tests across spread, thermal and spatial modules,
+the Boolean gateway guard, both CLI and both README tests. Eight public
+and 13 private rendered passages and 105 comment removal controls passed.
+These checks leave the wider library audit open.
+
+Verified 43 files (323,349 bytes) on local evidence branch
+`rustdoc-hyperdrc-spread-20261215` at `d6fe0ee9a47dbbb26685f35259e5c13c025c1a68`.
+The record digest is
+`490e7db72b4e7611d233832ad6f1c06364e4df6093f4f83d5bb4d2f758fa0ef5`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42786,8 +42857,13 @@ and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Follow finite centers in fiducial and coating queries, exact eligibility
-of unnamed pads and the spread and mechanical hull comparisons. Check
-independent pair failures in RF, signal, voltage and return-path reviews.
+of unnamed pads and preservation of independent assembly findings.
+On both binaries in the spread record, `fiducial.rs` reproduced the
+missing count warning for a square of side `0.4999999999999999999999999999`
+paired with a unit square. Compare the native dimensional predicate in
+`crates/hyperdrc/src/checks/dense_pad/cluster.rs` with the projected
+assembly predicate in `crates/hyperdrc/src/checks/assembly.rs`.
+Check independent pair failures in RF, signal, voltage and return-path reviews.
 Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board

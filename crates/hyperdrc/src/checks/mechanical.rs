@@ -128,85 +128,61 @@ pub fn mounting_hole_edge_clearance_readiness(
     )
 }
 
-/// Run the `mounting_hole_distribution_readiness` design-readiness check or report helper.
-///
-/// The check compares the exact maximum span of likely hardware holes against
-/// the requested review spacing. The span calculation reduces exact hole
-/// centers to an exact monotone-chain convex hull, then compares hull pairs in
-/// hyperreal squared-distance space and takes a single square root for the
-/// winning span. Andrew (1979), "Another Efficient Algorithm for Convex Hulls
-/// in Two Dimensions", describes the hull primitive used here.
+/// Screen plated and non-plated board holes for clustered hardware.
+/// Include diameters at least a quarter of the requested spacing,
+/// clamped to [1, 3.2] in board units. An empty selection produces
+/// no finding. A single eligible hole always prompts review. For two or
+/// more records warn only if the maximum native center distance falls
+/// strictly below the limit. Coincident records have no distinct pair.
+/// Report only the winning pair in deterministic hull order. A failed
+/// decision or required marker produces uncertainty for the board.
 pub fn mounting_hole_distribution_readiness(
     board: &BoardModel,
     minimum_spacing: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "mounting-hole-distribution-readiness",
-        &[&board.source],
-        || {
-            let mut failures = Vec::new();
-            let Some(holes) = crate::checks::geometry_result_for_check(
-                likely_hardware_holes(board, minimum_spacing),
-                "mounting-hole-distribution-readiness",
-                &[&board.source],
-                &mut failures,
-            ) else {
-                return Ok(failures);
+    const CHECK: &str = "mounting-hole-distribution-readiness";
+    crate::checks::run_geometry_check(CHECK, &[&board.source], || {
+        crate::operations::evaluate(CHECK, Some(&board.source), || {
+            let holes = likely_hardware_holes(board, minimum_spacing)?;
+            let (locations, message) = match holes.as_slice() {
+                [] => return Ok(Vec::new()),
+                [only] => (
+                    vec![only.try_location_f64()?],
+                    "only one likely mounting hole was parsed; review enclosure support, board retention, or intentional single-fastener design".to_string(),
+                ),
+                _ => {
+                    let spread = super::spread::maximum_point_spread(
+                        holes.iter().map(|hole| &hole.location),
+                    )?;
+                    log::trace!(
+                        "mounting-hole distribution readiness: source={} holes={} hull_points={} caliper_steps={} maximum_spacing={:#.6} minimum_spacing={:#.6}",
+                        board.source, holes.len(), spread.hull_points, spread.caliper_steps,
+                        spread.distance.diagnostic_decimal(-256), minimum_spacing.diagnostic_decimal(-256),
+                    );
+                    if crate::scalar::try_compare(&spread.distance, minimum_spacing)?.is_ge() {
+                        return Ok(Vec::new());
+                    }
+                    let markers = spread.endpoints.iter().flatten()
+                        .map(super::measurements::report_point)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    (markers, format!(
+                        "likely mounting holes span only {maximum_spacing:#.6}, below review spacing {minimum_spacing:#.6}; review enclosure support and board retention distribution",
+                        maximum_spacing = spread.distance.diagnostic_decimal(-256),
+                        minimum_spacing = minimum_spacing.diagnostic_decimal(-256),
+                    ))
+                }
             };
-            if holes.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            if holes.len() == 1 {
-                return Ok(vec![Violation::new(
-                "mounting-hole-distribution-readiness",
-                Severity::Warning,
-                vec![board.source.clone()],
-                None,
-                Vec::new(),
-                vec![holes[0].try_location_f64()?],
-                Some("only one likely mounting hole was parsed; review enclosure support, board retention, or intentional single-fastener design".to_string()),
-            )]);
-            }
-
-            let Some((maximum_spacing, endpoints)) = maximum_exact_point_spread(&holes) else {
-                return Ok(Vec::new());
-            };
-            let span_locations = endpoints
-                .map(|[left, right]| Ok(vec![left.try_location_f64()?, right.try_location_f64()?]))
-                .transpose()?
-                .unwrap_or_default();
-            log::trace!(
-                "mounting-hole distribution readiness: source={} holes={} maximum_spacing={maximum_spacing:#.6} minimum_spacing={minimum_spacing:#.6}",
-                board.source,
-                holes.len(),
-                maximum_spacing = maximum_spacing.diagnostic_decimal(-256),
-                minimum_spacing = minimum_spacing.diagnostic_decimal(-256),
-            );
-
-            if crate::scalar::ge(&maximum_spacing, minimum_spacing) {
-                return Ok(Vec::new());
-            }
-
-            // IPC-2221B frames board mounting and hardware features as part of the
-            // mechanical design envelope. A clustered set of fastener holes can be valid
-            // for small modules, but it is weak release evidence for larger enclosure or
-            // fixture retention, so report it as review-only readiness.
             Ok(vec![Violation::new(
-                "mounting-hole-distribution-readiness",
+                CHECK,
                 Severity::Warning,
                 vec![board.source.clone()],
                 None,
                 Vec::new(),
-                span_locations,
-                Some(format!(
-                    "likely mounting holes span only {maximum_spacing:#.6}, below review spacing {minimum_spacing:#.6}; review enclosure support and board retention distribution",
-                    maximum_spacing = maximum_spacing.diagnostic_decimal(-256),
-                    minimum_spacing = minimum_spacing.diagnostic_decimal(-256),
-                )),
+                locations,
+                Some(message),
             )])
-        },
-    )
+        })
+    })
 }
 
 /// Review edge-to-edge spacing between likely hardware holes.
@@ -581,6 +557,8 @@ fn likely_mounting_holes<'a>(
     })
 }
 
+/// Preserve board order and both plating states. Clamp the diameter
+/// cutoff with checked comparisons and retain equality at either limit.
 fn likely_hardware_holes<'a>(
     board: &'a BoardModel,
     spacing_hint: &Scalar,
@@ -731,86 +709,6 @@ fn mounting_hole_edge_violation(
             edge_clearance = edge_clearance.diagnostic_decimal(-256),
         )),
     ))
-}
-
-fn maximum_exact_point_spread<'a>(
-    holes: &[&'a DrillFeature],
-) -> Option<(Scalar, Option<[&'a DrillFeature; 2]>)> {
-    let hull = exact_point_hull(holes);
-    if hull.len() < 2 {
-        return Some((Scalar::zero(), None));
-    }
-    let mut maximum_squared = Scalar::zero();
-    let mut endpoints = None;
-    for left_index in 0..hull.len() - 1 {
-        for right_index in left_index + 1..hull.len() {
-            let dx = &hull[right_index].location[0] - &hull[left_index].location[0];
-            let dy = &hull[right_index].location[1] - &hull[left_index].location[1];
-            let distance_squared = &dx * &dx + &dy * &dy;
-            if endpoints.is_none() || crate::scalar::gt(&distance_squared, &maximum_squared) {
-                maximum_squared = distance_squared;
-                endpoints = Some([hull[left_index], hull[right_index]]);
-            }
-        }
-    }
-    Some((maximum_squared.sqrt().ok()?, endpoints))
-}
-
-fn exact_point_hull<'a>(holes: &[&'a DrillFeature]) -> Vec<&'a DrillFeature> {
-    let mut points = holes.to_vec();
-    points.sort_by(|left, right| {
-        crate::scalar::compare(&left.location[0], &right.location[0])
-            .expect("exact drill x coordinates must be comparable")
-            .then_with(|| {
-                crate::scalar::compare(&left.location[1], &right.location[1])
-                    .expect("exact drill y coordinates must be comparable")
-            })
-    });
-    points.dedup_by(|left, right| {
-        crate::scalar::eq(&left.location[0], &right.location[0])
-            && crate::scalar::eq(&left.location[1], &right.location[1])
-    });
-    if points.len() <= 1 {
-        return points;
-    }
-
-    let mut lower = Vec::new();
-    for point in &points {
-        while lower.len() >= 2
-            && crate::scalar::le(
-                &exact_cross(lower[lower.len() - 2], lower[lower.len() - 1], point),
-                &Scalar::zero(),
-            )
-        {
-            lower.pop();
-        }
-        lower.push(*point);
-    }
-
-    let mut upper = Vec::new();
-    for point in points.iter().rev() {
-        while upper.len() >= 2
-            && crate::scalar::le(
-                &exact_cross(upper[upper.len() - 2], upper[upper.len() - 1], point),
-                &Scalar::zero(),
-            )
-        {
-            upper.pop();
-        }
-        upper.push(*point);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
-}
-
-fn exact_cross(origin: &DrillFeature, left: &DrillFeature, right: &DrillFeature) -> Scalar {
-    let left_x = &left.location[0] - &origin.location[0];
-    let left_y = &left.location[1] - &origin.location[1];
-    let right_x = &right.location[0] - &origin.location[0];
-    let right_y = &right.location[1] - &origin.location[1];
-    left_x * right_y - left_y * right_x
 }
 
 fn selected_copper_features<'a>(

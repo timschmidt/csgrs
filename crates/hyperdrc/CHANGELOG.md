@@ -11,6 +11,9 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Hardware and thermal-via distribution now report undecidable hull and
+  threshold comparisons as uncertainty. Passing fields need no finite
+  markers. Thermal checks retain independent findings on local failure.
 - Plane clearance now filters the actual hole and zone intersection.
   Assembly, thermal and mounting checks preserve independent findings
   on local failure. Oversized native search radii disable finite culling

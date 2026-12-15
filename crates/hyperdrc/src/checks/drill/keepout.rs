@@ -257,45 +257,15 @@ pub(in crate::checks) fn mechanical_drills<'a>(
             .collect::<Vec<_>>()
     };
     let mut drills = collect();
-    if drills.len() > 1 {
-        let mut scratch = drills.clone();
-        if sort_holes(&mut drills, &mut scratch).is_none() {
-            return collect();
+    let sorted = crate::checks::measurements::try_sort_by(&mut drills, |x, y| {
+        let mut order = crate::scalar::compare(&x.location[0], &y.location[0])?;
+        if order.is_eq() {
+            order = crate::scalar::compare(&x.location[1], &y.location[1])?;
         }
-    }
-    drills
-}
-
-/// Stable merge with short-circuiting comparisons. Never feed an
-/// unresolved order to an infallible comparator. The caller discards
-/// the working copy on failure. Scratch has the same length as holes.
-fn sort_holes<'a>(holes: &mut [&'a DrillFeature], scratch: &mut [&'a DrillFeature]) -> Option<()> {
-    if holes.len() < 2 {
-        return Some(());
-    }
-    let mid = holes.len() / 2;
-    let (left, right) = holes.split_at_mut(mid);
-    sort_holes(left, &mut scratch[..mid])?;
-    sort_holes(right, &mut scratch[mid..])?;
-    let (mut a, mut b) = (&*left, &*right);
-    for slot in scratch.iter_mut() {
-        let take_left = match (a.first(), b.first()) {
-            (Some(x), Some(y)) => {
-                let mut order = crate::scalar::compare(&x.location[0], &y.location[0])?;
-                if order.is_eq() {
-                    order = crate::scalar::compare(&x.location[1], &y.location[1])?;
-                }
-                if order.is_eq() {
-                    order = crate::scalar::compare(&x.diameter, &y.diameter)?;
-                }
-                order.is_le()
-            }
-            _ => b.is_empty(),
-        };
-        let input = if take_left { &mut a } else { &mut b };
-        *slot = input[0];
-        *input = &input[1..];
-    }
-    holes.copy_from_slice(scratch);
-    Some(())
+        if order.is_eq() {
+            order = crate::scalar::compare(&x.diameter, &y.diameter)?;
+        }
+        Some(order)
+    });
+    if sorted.is_some() { drills } else { collect() }
 }

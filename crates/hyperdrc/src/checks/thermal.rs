@@ -1,525 +1,340 @@
 //! Thermal and heat-spreading readiness checks.
 //!
-//! These checks operate on parsed KiCad copper and drill data. They cover
-//! thermal-relief intent, thermal-via count and spread, exposed-pad via support,
-//! hot-copper spacing, and mechanical keepouts around likely hot features.
-//!
-//! Reliability note: these checks are not thermal simulation. Net-name heat
-//! inference, copper-area proxies, and via-count rules are suspect near heat
-//! spreaders, enclosures, unusual airflow, and package-specific requirements.
+//! These screens use selected KiCad copper, authored anchors, drill
+//! records and net names. They cannot infer temperature, cooling,
+//! connection intent or actual heat flow. Native queries run under
+//! STRICT. Missing certificates block the affected review. Shared solver
+//! exhaustion rejects the whole check. A grid can still admit every pair.
 
-use super::drill::keepout::DiskReview;
-use super::drill::keepout::mechanical_drills;
-use super::spatial::native_radius_upper;
-use crate::checks::spatial::CopperSpatialIndex;
-use crate::checks::spread::maximum_point_spread;
-use crate::checks::{intersection_for_check, offset_for_check};
+use super::board::{looks_ground_net, looks_high_current_net, selected_copper_features};
+use super::drill::keepout::{DiskReview, mechanical_drills};
+use super::spatial::NativeRegionSpatialIndex;
+use super::{geometry_result_for_check, intersection_for_check, offset_for_check};
 use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
-use crate::{PcbRegion, PcbRegionExt, Scalar};
+use crate::{PcbGeometryUncertainty, PcbRegion, PcbRegionExt, Scalar};
 
 mod copper_area;
+mod vias;
+/// Review authored zone center proximity as a placement proxy.
 pub use copper_area::thermal_copper_area_readiness;
+/// Review the number and spread of matched via records per power zone.
+pub use vias::{thermal_via_distribution_readiness, thermal_via_readiness};
 
-/// Run the `thermal_relief_readiness` design-readiness check or report helper.
-///
-/// Same-net zone candidates use the shared copper spatial index before exact
-/// pad/via-to-zone CSG intersection, so sparse power/ground pours do not
-/// devolve into all-zone scans.
+/// Accumulate independent warnings and failed queries in encounter
+/// order. A global error or shared budget denial invalidates the batch.
+fn review(
+    board: &BoardModel,
+    check: &str,
+    body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
+) -> Vec<Violation> {
+    crate::checks::run_geometry_check(check, &[&board.source], || {
+        crate::operations::evaluate(check, Some(&board.source), || {
+            let mut findings = Vec::new();
+            body(&mut findings)?;
+            Ok(findings)
+        })
+    })
+}
+
+/// Keep a failed Boolean or checked query at its position in the report.
+fn record<T>(findings: &mut Vec<Violation>, result: Result<T, Box<Violation>>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(failure) => {
+            findings.push(*failure);
+            None
+        }
+    }
+}
+
+/// Warn on each pad or via with a known net whose regularized overlap
+/// with a same-net zone on its layer has a component strictly above
+/// `min_area`. An empty selection includes every layer. Report both
+/// anchors and every qualifying overlap component. Pure contact is
+/// insufficient. The warning cannot distinguish relief from direct ties.
 pub fn thermal_relief_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("thermal-relief-readiness", &[&board.source], || {
+    const CHECK: &str = "thermal-relief-readiness";
+    review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let anchors = features
-            .iter()
-            .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Via))
-            .copied()
-            .collect::<Vec<_>>();
-        let zones = features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Zone)
-            .copied()
-            .collect::<Vec<_>>();
-        let zone_index = CopperSpatialIndex::new(&zones, 0.0);
-        let mut violations = Vec::new();
-        let mut candidate_zones = 0usize;
-
-        for anchor in &anchors {
-            if anchor.net.is_none() {
-                continue;
-            }
-            let candidates = zone_index.same_layer_near_feature(anchor, 0.0);
-            candidate_zones += candidates.len();
-            for zone_index in candidates {
-                let zone = zones[zone_index];
-                if anchor.net != zone.net {
-                    continue;
-                }
-
-                let overlap = match intersection_for_check(
-                    &anchor.region,
-                    &zone.region,
-                    "thermal-relief-readiness",
-                    vec![anchor.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                if shapes.is_empty() {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "thermal-relief-readiness",
-                Severity::Warning,
-                vec![anchor.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    anchor.try_location_f64()?,
-                    zone.try_location_f64()?,
-                ],
-                Some(format!(
-                    "same-net {:?} copper intersects a copper zone; confirm thermal relief or intentional direct plane connection",
-                    anchor.kind
-                )),
-            ));
-            }
-        }
-        log::trace!(
-            "thermal-relief readiness: source={} anchors={} zones={} zone_buckets={} candidate_zones={} violations={}",
-            board.source,
-            anchors.len(),
-            zones.len(),
-            zone_index.bucket_count(),
-            candidate_zones,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `thermal_via_readiness` design-readiness check or report helper.
-///
-/// Same-layer via candidates use the shared copper spatial index before exact
-/// zone/via touch review. This is only a broad phase, still
-/// requiring exact CSG or boundary-distance confirmation before a via counts.
-pub fn thermal_via_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    minimum_vias: usize,
-    anchor_tolerance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("thermal-via-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let vias = features
+        let zones: Vec<_> = features
             .iter()
             .copied()
-            .filter(|feature| feature.kind == CopperKind::Via)
-            .collect::<Vec<_>>();
-        let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
-        let via_index = CopperSpatialIndex::new(&vias, broad_phase_tolerance);
-        let mut violations = Vec::new();
-        let mut candidate_vias = 0usize;
-
-        for zone in features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Zone)
+            .filter(|f| f.kind == CopperKind::Zone)
+            .collect();
+        let index = NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &Scalar::zero());
+        let mut candidates = 0;
+        for anchor in features
+            .into_iter()
+            .filter(|f| matches!(f.kind, CopperKind::Pad | CopperKind::Via) && f.net.is_some())
         {
-            let Some(net) = &zone.net else {
-                continue;
-            };
-            if !looks_high_current_net(net) {
-                continue;
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-
-            let (zone_vias, zone_candidate_vias) = match thermal_zone_vias_indexed(
-                &vias,
-                &via_index,
-                zone,
-                anchor_tolerance,
-                broad_phase_tolerance,
-                "thermal-via-readiness",
-            ) {
-                Ok(result) => result,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            candidate_vias += zone_candidate_vias;
-            let via_count = zone_vias.len();
-            if via_count >= minimum_vias {
-                continue;
+            let nearby = index.candidates_near_by_axis(&anchor.region, &Scalar::zero());
+            candidates += nearby.len();
+            for zone in nearby
+                .into_iter()
+                .map(|i| zones[i])
+                .filter(|z| z.net == anchor.net && z.layer == anchor.layer)
+            {
+                let Some(overlap) = record(
+                    findings,
+                    intersection_for_check(
+                        &anchor.region,
+                        &zone.region,
+                        CHECK,
+                        vec![anchor.layer.clone()],
+                    ),
+                ) else {
+                    continue;
+                };
+                let result = pair_finding(anchor, zone, &overlap, min_area, None);
+                if let Some(Some(hit)) =
+                    geometry_result_for_check(result, CHECK, &[&anchor.layer], findings)
+                {
+                    findings.push(hit);
+                }
             }
-
-            violations.push(Violation::new(
-                "thermal-via-readiness",
-                Severity::Warning,
-                vec![zone.layer.clone()],
-                None,
-                Vec::new(),
-                vec![zone.try_location_f64()?],
-                Some(format!(
-                    "likely power or thermal zone {net} has {via_count} parsed same-net via(s), below review threshold {minimum_vias}"
-                )),
-            ));
         }
-
         log::trace!(
-            "thermal-via readiness: source={} features={} vias={} via_buckets={} candidate_vias={} minimum_vias={} violations={}",
+            "{CHECK} source={} zones={} zone_buckets={} candidate_zones={candidates} violations={}",
             board.source,
-            features.len(),
-            vias.len(),
-            via_index.bucket_count(),
-            candidate_vias,
-            minimum_vias,
-            violations.len()
+            zones.len(),
+            index.bucket_count(),
+            findings.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-/// Warn when a likely thermal via set exists but is too clustered to distribute
-/// heat across the local copper area.
-///
-/// This is a geometry readiness check, not a thermal solver. It reports cases
-/// where a power/thermal zone has the requested number of same-net vias, but the
-/// via field has a small maximum span. Thermal-via count and distribution are
-/// retained as influential PCB heat-distribution parameters.
-pub fn thermal_via_distribution_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    minimum_vias: usize,
-    minimum_spread: &Scalar,
-    anchor_tolerance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "thermal-via-distribution-readiness",
-        &[&board.source],
-        || {
-            if minimum_vias < 2 || crate::scalar::le(minimum_spread, &Scalar::zero()) {
-                return Ok(Vec::new());
-            }
-
-            let features = selected_copper_features(board, selected_layers);
-            let vias = features
-                .iter()
-                .copied()
-                .filter(|feature| feature.kind == CopperKind::Via)
-                .collect::<Vec<_>>();
-            let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
-            let via_index = CopperSpatialIndex::new(&vias, broad_phase_tolerance);
-            let mut violations = Vec::new();
-            let mut candidate_vias = 0usize;
-
-            for zone in features
-                .iter()
-                .filter(|feature| feature.kind == CopperKind::Zone)
-            {
-                let Some(net) = zone.net.as_deref() else {
-                    continue;
-                };
-                if !looks_high_current_net(net) {
-                    continue;
-                }
-
-                let (zone_vias, zone_candidate_vias) = match thermal_zone_vias_indexed(
-                    &vias,
-                    &via_index,
-                    zone,
-                    anchor_tolerance,
-                    broad_phase_tolerance,
-                    "thermal-via-distribution-readiness",
-                ) {
-                    Ok(result) => result,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                candidate_vias += zone_candidate_vias;
-                if zone_vias.len() < minimum_vias {
-                    continue;
-                }
-                let points = zone_vias
-                    .iter()
-                    .map(|via| Ok((via.location.clone(), via.try_location_f64()?)))
-                    .collect::<Result<Vec<_>, crate::PcbGeometryUncertainty>>()?;
-                let spread = maximum_point_spread(points);
-                log::trace!(
-                    "thermal-via distribution readiness: source={} zone_net={net} vias={} hull_points={} caliper_steps={} spread={:.6}",
-                    board.source,
-                    zone_vias.len(),
-                    spread.hull_points,
-                    spread.caliper_steps,
-                    spread.distance
-                );
-                if crate::scalar::ge(&spread.distance, minimum_spread) {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "thermal-via-distribution-readiness",
-                Severity::Warning,
-                vec![zone.layer.clone()],
-                None,
-                Vec::new(),
-                zone_vias.iter().map(|via| via.try_location_f64()).collect::<Result<Vec<_>, _>>()?,
-                Some(format!(
-                    "likely power or thermal zone {net} has {} parsed same-net vias but via-field spread {:.6} is below {minimum_spread:.6}; review thermal via distribution and heat spreading",
-                    zone_vias.len(),
-                    spread.distance
-                )),
-            ));
-            }
-
-            log::trace!(
-                "thermal-via distribution readiness: source={} features={} vias={} via_buckets={} candidate_vias={} minimum_vias={} minimum_spread={minimum_spread:.6} violations={}",
-                board.source,
-                features.len(),
-                vias.len(),
-                via_index.bucket_count(),
-                candidate_vias,
-                minimum_vias,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
-/// Review large thermal/power pads for same-net via-in-pad evidence.
-///
-/// Same-layer via candidates use `CopperSpatialIndex` before exact via/pad CSG
-/// intersection. The index is only a conservative broad phase. Exposed-pad and
-/// via geometry remain package-level thermal review data rather than a simple
-/// copper DRC.
+/// Warn for likely high-current or ground pads without intersecting
+/// same-net via copper on the same selected layer. Require a nonempty
+/// axis-aligned envelope whose shorter span reaches `minimum_pad_dimension`
+/// and whose longer span is at most three times the shorter. An empty
+/// selection includes every layer. A proved overlap establishes support
+/// even after another candidate fails. Boundary contact alone does not.
 pub fn thermal_pad_via_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_pad_dimension: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("thermal-pad-via-readiness", &[&board.source], || {
+    const CHECK: &str = "thermal-pad-via-readiness";
+    review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let vias = features
+        let vias: Vec<_> = features
             .iter()
             .copied()
-            .filter(|feature| feature.kind == CopperKind::Via)
-            .collect::<Vec<_>>();
-        let via_index = CopperSpatialIndex::new(&vias, 0.0);
-        let mut violations = Vec::new();
-        let mut candidate_vias = 0usize;
-        let mut exact_via_checks = 0usize;
-
-        for pad in &features {
-            if pad.kind != CopperKind::Pad {
-                continue;
+            .filter(|f| f.kind == CopperKind::Via)
+            .collect();
+        let index = NativeRegionSpatialIndex::new(vias.iter().map(|f| &f.region), &Scalar::zero());
+        let mut candidates = 0;
+        let mut tested = 0;
+        for pad in features.into_iter().filter(|f| f.kind == CopperKind::Pad) {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-            let Some(net) = pad.net.as_deref() else {
-                continue;
-            };
-            if !looks_ground_net(net) && !looks_high_current_net(net) {
-                continue;
-            }
-            let Some(Some((min_dimension, max_dimension))) =
-                crate::checks::geometry_result_for_check(
-                    super::measurements::bounding_dimensions(&pad.region),
-                    "thermal-pad-via-readiness",
-                    &[&pad.layer],
-                    &mut violations,
-                )
+            let Some(net) = pad
+                .net
+                .as_deref()
+                .filter(|n| looks_ground_net(n) || looks_high_current_net(n))
             else {
                 continue;
             };
-            if crate::scalar::lt(&min_dimension, minimum_pad_dimension) {
+            if geometry_result_for_check(
+                eligible_pad(&pad.region, minimum_pad_dimension),
+                CHECK,
+                &[&pad.layer],
+                findings,
+            ) != Some(true)
+            {
                 continue;
             }
-            let Ok(aspect_ratio) = max_dimension / min_dimension else {
-                continue;
-            };
-            if crate::scalar::gt(&aspect_ratio, &crate::scalar::scalar("3")) {
-                continue;
-            }
-
-            let candidates = via_index.same_layer_near_feature(pad, 0.0);
-            candidate_vias += candidates.len();
-            let mut has_same_net_via = false;
-            for via_index in candidates {
-                let via = vias[via_index];
-                if via.net != pad.net {
-                    continue;
-                }
-                exact_via_checks += 1;
-                let overlap = match intersection_for_check(
+            let nearby = index.candidates_near_by_axis(&pad.region, &Scalar::zero());
+            candidates += nearby.len();
+            let applicable = nearby
+                .into_iter()
+                .map(|i| vias[i])
+                .filter(|via| via.layer == pad.layer && via.net == pad.net);
+            let supported = super::measurements::any_match(applicable, |via| {
+                tested += 1;
+                let overlap = intersection_for_check(
                     &via.region,
                     &pad.region,
-                    "thermal-pad-via-readiness",
+                    CHECK,
                     vec![pad.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let empty = match crate::checks::is_empty_for_check(
+                )?;
+                Ok(!super::is_empty_for_check(
                     &overlap,
-                    "thermal-pad-via-readiness",
+                    CHECK,
                     vec![pad.layer.clone()],
-                ) {
-                    Ok(empty) => empty,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                if !empty {
-                    has_same_net_via = true;
-                    break;
-                }
-            }
-            if has_same_net_via {
+                )?)
+            });
+            if record(findings, supported) != Some(false) {
                 continue;
             }
-
-            violations.push(Violation::new(
-                "thermal-pad-via-readiness",
+            let Some(location) =
+                geometry_result_for_check(pad.try_location_f64(), CHECK, &[&pad.layer], findings)
+            else {
+                continue;
+            };
+            findings.push(Violation::new(
+                CHECK,
                 Severity::Warning,
                 vec![pad.layer.clone()],
                 None,
                 Vec::new(),
-                vec![pad.try_location_f64()?],
-                Some(format!(
-                    "large likely thermal pad on net {net:?} has no parsed same-net via in pad; review exposed-pad thermal via array, fill, tent, and solder-voiding intent"
-                )),
+                vec![location],
+                Some(format!("large likely thermal pad on net {net:?} has no parsed same-net via in pad; review exposed-pad thermal via array, fill, tent, and solder-voiding intent")),
             ));
         }
         log::trace!(
-            "thermal-pad via readiness: source={} features={} vias={} via_buckets={} candidate_vias={} exact_via_checks={} violations={}",
+            "{CHECK} source={} vias={} via_buckets={} candidate_vias={candidates} exact_via_checks={tested} violations={}",
             board.source,
-            features.len(),
             vias.len(),
-            via_index.bucket_count(),
-            candidate_vias,
-            exact_via_checks,
-            violations.len()
+            index.bucket_count(),
+            findings.len()
         );
-        debug_assert!(exact_via_checks <= candidate_vias);
-
-        Ok(violations)
+        debug_assert!(tested <= candidates);
+        Ok(())
     })
 }
 
-/// Review spacing from likely hot features to neighboring non-ground copper.
-///
-/// This is not thermal simulation. A broad phase precedes exact offset
-/// intersections that should be reviewed against derating, airflow, enclosure,
-/// and package thermal data.
+/// Check both inclusive size limits by multiplication on positive
+/// native spans. An empty region has no pad dimensions.
+fn eligible_pad(region: &PcbRegion, minimum: &Scalar) -> Result<bool, PcbGeometryUncertainty> {
+    let Some((short, long)) = super::measurements::bounding_dimensions(region)? else {
+        return Ok(false);
+    };
+    Ok(crate::scalar::try_compare(&short, minimum)?.is_ge()
+        && crate::scalar::try_compare(&short, &Scalar::zero())?.is_gt()
+        && crate::scalar::try_compare(&long, &(short * Scalar::from(3)))?.is_le())
+}
+
+/// For each likely hot pad or zone, screen selected same-layer neighbors
+/// outside its net, excluding ground. An empty selection includes all layers.
+/// Warn for overlap components above `min_area` after offset by `spacing`
+/// or for original boundary distance at most `spacing` when none qualify.
+/// Two hot features may each be reviewed as the source of a warning.
 pub fn hot_component_spacing_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     spacing: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("hot-component-spacing-readiness", &[&board.source], || {
+    const CHECK: &str = "hot-component-spacing-readiness";
+    review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
-        let broad_phase_spacing = native_radius_upper(spacing);
-        let feature_index = CopperSpatialIndex::new(&features, broad_phase_spacing);
-        let hot_features = features
-            .iter()
-            .copied()
-            .filter(|feature| {
-                feature.net.as_deref().is_some_and(looks_hot_component_net)
-                    && matches!(feature.kind, CopperKind::Pad | CopperKind::Zone)
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "hot-component spacing readiness: source={} hot_features={} features={} buckets={} spacing={spacing:.6}",
-            board.source,
-            hot_features.len(),
-            features.len(),
-            feature_index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-        let mut exact_pair_count = 0_usize;
-
-        for hot in hot_features {
-            for neighbor_index in feature_index.same_layer_near_feature(hot, broad_phase_spacing) {
-                candidate_count += 1;
-                let neighbor = features[neighbor_index];
-                if std::ptr::eq(hot, neighbor) {
-                    continue;
-                }
-                if hot.net == neighbor.net || neighbor.net.as_deref().is_some_and(looks_ground_net)
-                {
-                    continue;
-                }
-                if !regiones_within_clearance(&hot.region, &neighbor.region, broad_phase_spacing) {
-                    continue;
-                }
-                exact_pair_count += 1;
-
-                let expanded = match offset_for_check(
-                    &hot.region,
-                    spacing.clone(),
-                    "hot-component-spacing-readiness",
-                    vec![hot.layer.clone()],
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let overlap = match intersection_for_check(
-                    &expanded,
-                    &neighbor.region,
-                    "hot-component-spacing-readiness",
-                    vec![hot.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let fallback_hit = shapes.is_empty()
-                    && crate::checks::boundaries_within_for_check(
-                        &hot.region,
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), spacing);
+        let mut candidates = 0;
+        let mut tested = 0;
+        for &hot in features.iter().filter(|f| {
+            matches!(f.kind, CopperKind::Pad | CopperKind::Zone)
+                && f.net.as_deref().is_some_and(looks_hot_component_net)
+        }) {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            let nearby = index.candidates_near_by_axis(&hot.region, spacing);
+            candidates += nearby.len();
+            let mut selected = nearby
+                .into_iter()
+                .map(|i| features[i])
+                .filter(|f| {
+                    f.layer == hot.layer
+                        && f.net != hot.net
+                        && !f.net.as_deref().is_some_and(looks_ground_net)
+                })
+                .peekable();
+            if selected.peek().is_none() {
+                continue;
+            }
+            let Some(expanded) = record(
+                findings,
+                offset_for_check(&hot.region, spacing.clone(), CHECK, vec![hot.layer.clone()]),
+            ) else {
+                continue;
+            };
+            for neighbor in selected {
+                tested += 1;
+                let Some(overlap) = record(
+                    findings,
+                    intersection_for_check(
+                        &expanded,
                         &neighbor.region,
-                        spacing,
-                        "hot-component-spacing-readiness",
-                        &[&hot.layer],
-                        &mut violations,
-                    ) == Some(true);
-                if shapes.is_empty() && !fallback_hit {
+                        CHECK,
+                        vec![hot.layer.clone()],
+                    ),
+                ) else {
                     continue;
+                };
+                let result = pair_finding(hot, neighbor, &overlap, min_area, Some(spacing));
+                if let Some(Some(hit)) =
+                    geometry_result_for_check(result, CHECK, &[&hot.layer], findings)
+                {
+                    findings.push(hit);
                 }
-
-                violations.push(Violation::new(
-                "hot-component-spacing-readiness",
-                Severity::Warning,
-                vec![hot.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    hot.try_location_f64()?,
-                    neighbor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely hot feature {:?} is within thermal spacing {spacing:.6} of neighboring net {:?}; review heat spreading, derating, and component placement",
-                    hot.net, neighbor.net
-                )),
-            ));
             }
         }
-
         log::trace!(
-            "hot-component spacing readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
+            "{CHECK} source={} buckets={} candidate_pairs={candidates} exact_pairs={tested} violations={}",
             board.source,
-            candidate_count,
-            exact_pair_count,
-            violations.len()
+            index.bucket_count(),
+            findings.len()
         );
-        debug_assert!(exact_pair_count <= candidate_count);
-
-        Ok(violations)
+        debug_assert!(tested <= candidates);
+        Ok(())
     })
+}
+
+/// Apply strict component area filtering, then the inclusive boundary
+/// fallback only for spacing. Delay marker conversion until a hit.
+fn pair_finding(
+    anchor: &CopperFeature,
+    neighbor: &CopperFeature,
+    overlap: &PcbRegion,
+    min_area: &Scalar,
+    spacing: Option<&Scalar>,
+) -> Result<Option<Violation>, PcbGeometryUncertainty> {
+    let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
+    if shapes.is_empty() {
+        let Some(limit) = spacing else {
+            return Ok(None);
+        };
+        if !super::distance::region_boundaries_within(&anchor.region, &neighbor.region, limit)? {
+            return Ok(None);
+        }
+    }
+    let (check, message) = match spacing {
+        None => (
+            "thermal-relief-readiness",
+            format!(
+                "same-net {:?} copper intersects a copper zone; confirm thermal relief or intentional direct plane connection",
+                anchor.kind
+            ),
+        ),
+        Some(limit) => (
+            "hot-component-spacing-readiness",
+            format!(
+                "likely hot feature {:?} is within thermal spacing {limit:.6} of neighboring net {:?}; review heat spreading, derating, and component placement",
+                anchor.net, neighbor.net
+            ),
+        ),
+    };
+    Ok(Some(Violation::new(
+        check,
+        Severity::Warning,
+        vec![anchor.layer.clone()],
+        None,
+        shapes,
+        vec![anchor.try_location_f64()?, neighbor.try_location_f64()?],
+        Some(message),
+    )))
 }
 
 /// Compare selected copper on likely hot nets with board and sidecar
@@ -542,113 +357,8 @@ pub fn thermal_mechanical_keepout_readiness(
     DiskReview::Thermal.review(board, &drills, &hot, keepout, min_area)
 }
 
-fn thermal_zone_vias_indexed<'a>(
-    vias: &[&'a CopperFeature],
-    via_index: &CopperSpatialIndex<'a>,
-    zone: &CopperFeature,
-    anchor_tolerance: &Scalar,
-    broad_phase_tolerance: f64,
-    requested_check: &str,
-) -> Result<(Vec<&'a CopperFeature>, usize), Box<Violation>> {
-    let candidates = via_index.same_layer_near_feature(zone, broad_phase_tolerance);
-    let candidate_count = candidates.len();
-    let mut zone_vias = Vec::new();
-    for via_index in candidates {
-        let via = vias[via_index];
-        if via.net != zone.net {
-            continue;
-        }
-        if feature_contains_point_scalar(zone, &via.location, requested_check)?
-            || copper_features_touch_scalar(via, zone, anchor_tolerance, requested_check)?
-        {
-            zone_vias.push(via);
-        }
-    }
-    Ok((zone_vias, candidate_count))
-}
-
-fn copper_features_touch_scalar(
-    left: &CopperFeature,
-    right: &CopperFeature,
-    tolerance: &Scalar,
-    requested_check: &str,
-) -> Result<bool, Box<Violation>> {
-    let overlap = intersection_for_check(
-        &left.region,
-        &right.region,
-        requested_check,
-        vec![left.layer.clone()],
-    )?;
-    Ok(
-        !crate::checks::is_empty_for_check(&overlap, requested_check, vec![left.layer.clone()])?
-            || crate::checks::distance::region_boundaries_within(
-                &left.region,
-                &right.region,
-                tolerance,
-            )
-            .map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    requested_check,
-                    vec![left.layer.clone()],
-                    uncertainty,
-                ))
-            })?,
-    )
-}
-
-fn feature_contains_point_scalar(
-    feature: &CopperFeature,
-    point: &[Scalar; 2],
-    requested_check: &str,
-) -> Result<bool, Box<Violation>> {
-    feature
-        .region
-        .classify_xy(point[0].clone(), point[1].clone())
-        .map(|location| location == hypercurve::RegionPointLocation::Inside)
-        .map_err(|uncertainty| {
-            Box::new(crate::checks::geometry_uncertainty_violation(
-                requested_check,
-                vec![feature.layer.clone()],
-                uncertainty,
-            ))
-        })
-}
-
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
-fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
-    let Some(left_bounds) = left.conservative_bounds() else {
-        return true;
-    };
-    let Some(right_bounds) = right.conservative_bounds() else {
-        return true;
-    };
-
-    left_bounds.min().x - clearance <= right_bounds.max().x
-        && left_bounds.max().x + clearance >= right_bounds.min().x
-        && left_bounds.min().y - clearance <= right_bounds.max().y
-        && left_bounds.max().y + clearance >= right_bounds.min().y
-}
-
-fn looks_high_current_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "VBAT", "VBUS", "VIN", "VCC", "VDD", "VOUT", "PWR", "POWER", "MOTOR", "PHASE", "+12V",
-        "+5V", "+3V3", "12V", "5V", "3V3", "1V8",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
+/// Recognize power rails and thermal-pad or regulator name fragments.
+/// Matching is ASCII case insensitive and does not establish power loss.
 fn looks_thermal_or_power_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
@@ -659,6 +369,8 @@ fn looks_thermal_or_power_net(net: &str) -> bool {
     looks_high_current_net(net) || tokens.iter().any(|token| normalized.contains(token))
 }
 
+/// Include switching and motor-drive names alongside likely high-current
+/// nets. Any matching substring is sufficient to request a review.
 fn looks_hot_component_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
@@ -669,15 +381,7 @@ fn looks_hot_component_net(net: &str) -> bool {
     looks_high_current_net(net) || tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_ground_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "GND" | "GROUND" | "PGND" | "AGND" | "DGND"
-    ) || normalized.ends_with("_GND")
-        || normalized.ends_with("-GND")
-}
-
+/// Check threshold behavior, layer selection and sparse-board scheduling.
 #[cfg(test)]
 mod tests {
     use crate::LayerMetadata;
@@ -690,6 +394,7 @@ mod tests {
         thermal_via_distribution_readiness, thermal_via_readiness,
     };
 
+    /// Flag two VOUT vias a quarter unit apart under a unit spread requirement.
     #[test]
     fn thermal_via_distribution_reports_clustered_via_array() {
         let board = board_with_copper(vec![
@@ -716,6 +421,7 @@ mod tests {
         );
     }
 
+    /// Accept sufficient separation and defer a lone via to count review.
     #[test]
     fn thermal_via_distribution_allows_wide_or_sparse_vias() {
         let wide = board_with_copper(vec![
@@ -750,6 +456,7 @@ mod tests {
         );
     }
 
+    /// Restrict the distribution warning to the selected back layer.
     #[test]
     fn thermal_via_distribution_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -781,6 +488,7 @@ mod tests {
         );
     }
 
+    /// Bound the time to measure a dense field of two thousand centers.
     #[test]
     fn thermal_via_distribution_handles_large_clustered_via_fields() {
         let mut copper = vec![copper_rect(
@@ -818,6 +526,7 @@ mod tests {
         );
     }
 
+    /// Cull two thousand distant vias while retaining the local pair.
     #[test]
     fn thermal_via_distribution_culls_sparse_via_fields_per_zone() {
         let mut copper = (0..2_000)
@@ -856,6 +565,7 @@ mod tests {
         );
     }
 
+    /// Request relief review for positive GND pad and zone overlap.
     #[test]
     fn thermal_relief_readiness_reports_pad_embedded_in_same_net_zone() {
         let board = board_with_copper(vec![
@@ -869,6 +579,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-relief-readiness");
     }
 
+    /// Keep only the same-layer overlap among distant and stacked zones.
     #[test]
     fn thermal_relief_readiness_culls_sparse_zone_fields() {
         let mut copper = sparse_rects("GND", CopperKind::Zone, 2_000, 100.0);
@@ -903,6 +614,7 @@ mod tests {
         );
     }
 
+    /// Warn when a VDD_3V3 zone misses its via count.
     #[test]
     fn thermal_via_readiness_reports_power_zone_with_too_few_vias() {
         let board = board_with_copper(vec![copper_rect(
@@ -921,6 +633,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-via-readiness");
     }
 
+    /// Exclude distant records before testing power-zone membership.
     #[test]
     fn thermal_via_readiness_culls_sparse_via_fields_per_zone() {
         let mut copper = (0..2_000)
@@ -951,6 +664,7 @@ mod tests {
         );
     }
 
+    /// Report a large ground pad with no same-net via copper.
     #[test]
     fn thermal_pad_via_readiness_reports_large_power_or_ground_pads_without_vias() {
         let board = board_with_copper(vec![copper_rect(
@@ -969,6 +683,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-pad-via-readiness");
     }
 
+    /// Remote vias cannot supply the missing ground-pad overlap.
     #[test]
     fn thermal_pad_via_readiness_culls_sparse_via_fields() {
         let mut copper = (0..2_000)
@@ -999,6 +714,7 @@ mod tests {
         );
     }
 
+    /// Warn when VOUT lacks a zone center within the search radius.
     #[test]
     fn thermal_copper_area_readiness_reports_power_feature_without_nearby_zone() {
         let board = board_with_copper(vec![
@@ -1012,6 +728,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-copper-area-readiness");
     }
 
+    /// Find the nearby same-layer zone in a sparse field.
     #[test]
     fn thermal_copper_area_readiness_culls_sparse_zone_fields() {
         let mut copper = sparse_rects("VOUT", CopperKind::Zone, 2_000, 100.0);
@@ -1041,6 +758,7 @@ mod tests {
         );
     }
 
+    /// Flag the sensor inside the LED pad’s 0.3 spacing band.
     #[test]
     fn hot_component_spacing_readiness_reports_hot_feature_near_neighbor() {
         let board = board_with_copper(vec![
@@ -1060,6 +778,7 @@ mod tests {
         assert_eq!(violations[0].check, "hot-component-spacing-readiness");
     }
 
+    /// Exclude distant and other-layer sensors from the spacing report.
     #[test]
     fn hot_component_spacing_readiness_culls_sparse_neighbors() {
         let mut copper = sparse_rects("SENSOR", CopperKind::Pad, 2_000, 100.0);
@@ -1105,6 +824,7 @@ mod tests {
         }));
     }
 
+    /// Detect a heater pad inside the expanded non-plated drill radius.
     #[test]
     fn thermal_mechanical_keepout_readiness_reports_hot_feature_near_hole() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -1138,6 +858,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-mechanical-keepout-readiness");
     }
 
+    /// Retain the near heater while culling seven hundred distant pads.
     #[test]
     fn thermal_mechanical_keepout_culls_large_sparse_hot_fields() {
         let mut copper = Vec::new();
@@ -1190,6 +911,7 @@ mod tests {
         );
     }
 
+    /// Isolate the supplied copper from drills, outlines and panel geometry.
     fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
         BoardModel {
             source: "test".to_string(),
@@ -1200,6 +922,7 @@ mod tests {
         }
     }
 
+    /// Build a centered axis-aligned fixture from opposite box corners.
     fn copper_rect(
         net: &str,
         kind: CopperKind,
@@ -1230,6 +953,7 @@ mod tests {
         }
     }
 
+    /// Use the front layer for a polygonal disc with the given diameter.
     fn copper_disc(
         net: &str,
         kind: CopperKind,
@@ -1239,6 +963,7 @@ mod tests {
         copper_disc_on_layer(net, kind, "F.Cu", location, diameter)
     }
 
+    /// Keep the authored center alongside a 32-edge disc proxy on the chosen layer.
     fn copper_disc_on_layer(
         net: &str,
         kind: CopperKind,
@@ -1263,6 +988,7 @@ mod tests {
         }
     }
 
+    /// Lay out half-unit squares in rows of at most a hundred named nets.
     fn sparse_rects(
         prefix: &str,
         kind: CopperKind,

@@ -407,14 +407,28 @@ bounded while preserving the documented loop-area and return-path heuristics.
 - `hot-component-spacing-readiness`
 - `thermal-mechanical-keepout-readiness`
 
-Thermal relief, thermal-via count/distribution, exposed-pad via support,
-copper-area support, hot-component spacing, and mechanical thermal keepout
-checks use the shared copper spatial index before exact center-distance, via
-spread, or CSG intersection review, keeping sparse heat-spreading layouts
-bounded.
-Thermal pad-via, hot-component spacing, and thermal-mechanical keepout traces
-now separate broad candidate counts from exact via/intersection work for
-pathological fixture triage.
+Thermal relief and exposed-pad support use same-layer, same-net copper
+overlap. A pad with one proved overlapping via has support even if another
+candidate was undecidable. Hot-component spacing expands each eligible
+source once for its selected neighbors. If no overlap component clears the
+area filter, the original boundary distance can still establish proximity.
+The copper-area screen measures distance between authored centers. None
+of these screens estimates temperature or heat flux.
+
+Via count and distribution select same-layer, same-net records for each
+likely power zone. An interior anchor, a regularized copper overlap or a
+boundary gap within tolerance suffices. The index encloses both the via
+anchor and its copper. Unknown bounds keep candidates and large queries
+can still visit every record. Coincident records count separately.
+A distribution screen requires a positive spread limit and a minimum
+count of at least two. A zone meeting that count warns only when the
+maximum center distance falls strictly below the limit. The warning
+lists all matched anchors in board order.
+
+A failed required decision or report projection produces uncertainty
+alongside other independent findings. Shared solver exhaustion blocks
+the check as a whole.
+
 - `different-net-spacing`
 - `layer-registration-tolerance`
 - `panelization-clearance`
@@ -435,9 +449,7 @@ geometry that is not visible from a single Gerber layer alone. Companion checks
 such as antenna keepout, inductor keepout, thermal-via distribution, ESD return
 path, mixed-signal partitioning, and dense-pad via/mask review are independently
 selectable from the CLI even when they belong to the same module and design
-review family. Thermal-via distribution first buckets candidate vias by layer,
-then uses the shared point-spread helper's convex-hull diameter pass for exact
-via-field spread without all-pairs distance scans. Split-plane crossing and
+review family. Split-plane crossing and
 reference-plane void review
 bucket ground zones before exact distance or feature-minus-plane subtraction, and
 orphaned-zone review buckets parsed anchors before exact zone-connectivity
@@ -558,10 +570,13 @@ graphics can be registered against the board outline instead of floating as
 unverifiable mechanical notes. Plating-intent readiness reports large plated
 mounting-style holes without ground/chassis bonding evidence, also using the
 shared copper spatial index before exact center-distance review. Distribution
-readiness catches single-point or clustered hardware holes that may not provide
-useful enclosure or retention support, using the shared
-convex-hull/rotating-calipers point-spread helper instead of checking every hole
-pair. Spacing readiness reports hardware holes whose edge-to-edge gap is below
+readiness flags a lone eligible board hole or a maximum center distance
+strictly below the requested spacing. Like thermal-via distribution, it
+uses a native convex hull and rotating calipers with checked ordering,
+turns, support changes and distances. Only warnings require finite markers.
+For tied diameters the first pair in counterclockwise hull order wins,
+starting at the least XY point. Coincident holes have no distinct pair.
+Spacing readiness reports hardware holes whose edge-to-edge gap is below
 the mechanical review clearance, using the shared drill spatial index before
 exact pair review. Edge-plating intent readiness flags selected copper that
 reaches or crosses the outline and should have explicit edge plating,

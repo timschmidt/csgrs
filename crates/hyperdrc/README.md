@@ -538,6 +538,14 @@ does not measure heat-spreading area. These four checks retain required failures
 and exhausted budgets as uncertainty. See the
 [fixture-access evidence](PERFORMANCE.md#native-fixture-access-consumers-2026-10-09).
 
+Mounting-hole and thermal-via distribution measure the greatest separation
+of native centers. Equality meets the requested spread. The thermal screen
+counts same-net vias on the zone layer by interior anchor, copper overlap
+or boundary proximity. A cluster warning shows all matched vias. A hardware
+warning shows the farthest pair when one exists. A failed decision or marker
+on one zone leaves independent findings intact. A shared solver budget
+denial blocks the check.
+
 Profile aggregation validates every selected source before applying union
 identities. Empty operands and repeated references to one native owner can
 reuse its boundary. A hole-free axis-aligned rectangle can also supply the

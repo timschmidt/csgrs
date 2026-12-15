@@ -81,10 +81,10 @@ fn compare_point_radius(
 /// Stop at the first certified match, even after an unresolved candidate.
 /// Otherwise return the first error, or `false` if all candidates were
 /// rejected or the input was empty. The predicate owns its work checks.
-pub(super) fn any_match<T>(
+pub(super) fn any_match<T, E>(
     candidates: impl IntoIterator<Item = T>,
-    mut predicate: impl FnMut(T) -> Result<bool, PcbGeometryUncertainty>,
-) -> Result<bool, PcbGeometryUncertainty> {
+    mut predicate: impl FnMut(T) -> Result<bool, E>,
+) -> Result<bool, E> {
     let mut uncertainty = None;
     for candidate in candidates {
         match predicate(candidate) {
@@ -234,4 +234,46 @@ pub(super) fn segment_length_proxy(
         }
         Ok(maximum)
     })
+}
+
+/// Stable order for borrowed geometry records. Return `None` at the
+/// first unresolved comparison. Callers must discard the working order
+/// on failure. A single scratch allocation serves the entire merge tree.
+pub(super) fn try_sort_by<T: Copy>(
+    values: &mut [T],
+    compare: impl Fn(T, T) -> Option<std::cmp::Ordering> + Copy,
+) -> Option<()> {
+    if values.len() < 2 {
+        return Some(());
+    }
+    let mut scratch = values.to_vec();
+    merge_sort(values, &mut scratch, compare)
+}
+
+/// Merge adjacent sorted halves, taking the left record on equality.
+/// Scratch must have the same length as the working slice.
+fn merge_sort<T: Copy>(
+    values: &mut [T],
+    scratch: &mut [T],
+    compare: impl Fn(T, T) -> Option<std::cmp::Ordering> + Copy,
+) -> Option<()> {
+    if values.len() < 2 {
+        return Some(());
+    }
+    let mid = values.len() / 2;
+    let (left, right) = values.split_at_mut(mid);
+    merge_sort(left, &mut scratch[..mid], compare)?;
+    merge_sort(right, &mut scratch[mid..], compare)?;
+    let (mut a, mut b) = (&*left, &*right);
+    for slot in scratch.iter_mut() {
+        let take_left = match (a.first(), b.first()) {
+            (Some(&x), Some(&y)) => compare(x, y)?.is_le(),
+            _ => b.is_empty(),
+        };
+        let input = if take_left { &mut a } else { &mut b };
+        *slot = input[0];
+        *input = &input[1..];
+    }
+    values.copy_from_slice(scratch);
+    Some(())
 }

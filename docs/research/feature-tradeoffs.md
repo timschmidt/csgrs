@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC point spread and thermal review (15 December 2026)
+
+Keep the shared fallible hull and rotating calipers. On `877bcce90`,
+an undecided coordinate comparison could panic during sorting. A failed
+thermal marker could erase neighboring warnings. Both now have regression
+tests. Closed envelope filters also retain vias whose authored centers
+and copper occupy different locations.
+
+Seven paired trials used the same Linux release dependencies. Each
+process measured three complete calls with a limit of one million board
+units. The hardware inputs were a 30 by 30 grid and the 160 integer
+points `(x, x²)` starting at zero. A single power zone covered a 20 by
+20 via field. All 5,667 bytes of the three combined findings matched in
+every trial. Timings include finding construction. Peak RSS includes
+model setup and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Hardware grid (ms) | 2.052 | 0.948 |
+| Convex hardware field (ms) | 11.036 | 0.469 |
+| Thermal via field (ms) | 2.701 | 2.341 |
+| Probe peak RSS (KiB) | 16,076 | 16,076 |
+| Development probe (bytes) | 26,888,688 | 26,914,168 |
+| Release CLI (bytes) | 46,724,176 | 46,650,312 |
+| CLI linked text (bytes) | 36,085,497 | 36,004,213 |
+
+The release CLI shrank by 73,864 bytes. The probe grew by 25,480
+bytes. The host also ran builds and tests. These timings cover small
+integer inputs. Check large algebraic coordinates, oversized queries
+and the development binary size again at the next release.
+
 ### HyperDRC disk review and radius bounds (15 December 2026)
 
 Keep the native disk queries and rule-specific contact decisions. On
