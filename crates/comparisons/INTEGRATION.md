@@ -70,6 +70,43 @@ After staging, `python3 scripts/verify-import.py --staged` additionally checks
 every imported index blob and mode, including the canonical LFS pointers, so
 line-ending or filter transformations cannot silently alter the stored archive.
 
+## Unary sign and cubic workloads
+
+Use a fresh output directory for these five replacements. Each invocation
+checks the answer, including the retained C++ loop and Rust memory worker.
+The August archives retain the original inputs, timings and classifications.
+
+| Archived ID | Current ID | What changed |
+| --- | --- | --- |
+| `real.sign` | `real.sin_sign` | Require a positive sign for sin(1/3). The one-shot adapter formerly tested a binary64 projection. Retained CORE already called its sign routine. |
+| `polynomial.discriminant` | `polynomial.cubic_discriminant` | Require 4. The old Rust path returned the derivative resultant −4. |
+| `polynomial.root_count` | `polynomial.sturm_total` | Count all three distinct real roots by Sturm variations. Rust previously returned a full isolation report. |
+| `polynomial.root_count_interval` | `polynomial.sturm_closed_1_2` | Count both endpoints of [1,2] and exclude 3. The archived native interval [0,4] contained all roots. Rust ignored the bounds. |
+| `polynomial.root_isolation` | `polynomial.isolate_cubic` | Check three ordered isolators against 1, 2 and 3. The Rust report and retained CORE intervals use their native endpoints. The one-shot bridge returns binary64 projections. |
+
+The [sign adapter](cpp/exactcore_oracle.cpp) first handles rational
+arguments that give an exact zero. Checking before construction also
+avoids the stall reproduced for acos(1). CORE can assert a conditional zero at
+its refinement limit. The adapter returns −3 for a zero without such a
+witness, and −2 on an invalid selector, invalid root degree or caught
+exception. For example, the pinned library asserted zero for
+ln(1 + 10⁻⁴⁰⁰⁰). Its warning goes to a local diagnostic file, so the
+regression runs in an isolated temporary directory. The API supplies no
+general termination or certainty guarantee for transcendental signs.
+
+The [Rust cubic cases](src/cubic_benchmark.rs) use ascending coefficients
+of p = (x−1)(x−2)(x−3). Rust differentiates p and computes
+−Res(p,p′)/lc(p). CORE's `disc` proxy returns 4 on this input. For 2p
+it returns 128 instead of 64, and for x³−2 it returns −18 instead of −108.
+Retain the family warning even when the fixed case passes.
+
+CORE computes a Cauchy bound for total counts. Rust uses the known bound
+12 for this fixed monic polynomial. For closed counts Rust adds the
+lower endpoint when it is a root to the Sturm count on (a,b]. Singleton
+intervals need only the endpoint check. Isolation remains an adapted
+comparison because the input representations and delivered evidence differ.
+Projected containment alone cannot certify the original isolators.
+
 ## Line, segment and plane workloads
 
 The August campaigns and the current suite each include 29 discrete

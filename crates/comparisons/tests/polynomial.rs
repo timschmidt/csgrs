@@ -489,3 +489,12 @@ fn polynomial_discriminant_matches_the_standard_definition() {
         "cubic discriminant",
     );
 }
+
+/// Pin the monic benchmark and distinguish the proxy on two other cubics.
+/// The standard discriminants are 4, 64 and −108 respectively.
+#[test]
+fn native_discriminant_agreement_is_specific_to_the_benchmark_cubic() {
+    assert_eq!(polynomial_discriminant(&[-6, 11, -6, 1]).unwrap(), "4");
+    assert_eq!(polynomial_discriminant(&[-12, 22, -12, 2]).unwrap(), "128");
+    assert_eq!(polynomial_discriminant(&[-2, 0, 0, 1]).unwrap(), "-18");
+}

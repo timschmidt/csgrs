@@ -10,16 +10,17 @@ use criterion::Criterion;
 use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, LinearBinary, RELATION_BENCHMARKS, RationalBinary,
     RationalUnary, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
-    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, delaunay_dt4,
-    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
-    line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate, matrix_binary,
-    matrix_determinant, matrix_transpose, orientation2, orientation3, plane3_point_distance,
-    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
-    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
-    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
-    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
-    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation,
-    vector_binary, vector_cross3, vector_dot, vector_norm, volume3,
+    circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
+    delaunay_dt4, expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary,
+    incircle2, line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate,
+    matrix_binary, matrix_determinant, matrix_transpose, orientation2, orientation3,
+    plane3_point_distance, point2_distance, point3_distance, polynomial_binary_eval,
+    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
+    polynomial_isolate_roots, polynomial_resultant, polynomial_root_count,
+    polynomial_root_count_interval, polynomial_square_free_degree, rational_binary,
+    rational_compare, rational_parts, rational_unary, segment2_point_distance,
+    segment3_point_distance, triangle3_relation, vector_binary, vector_cross3, vector_dot,
+    vector_norm, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -27,11 +28,11 @@ use hyperlimit::{
     construct_line_intersection_point, incircle2 as hyper_incircle2, orient2, orient2d_value,
     orient3, point_plane_value,
 };
-use hyperreal::{Rational, Real};
+use hyperreal::{Rational, Real, RealSign};
 use hypersolve::{
-    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter, Expr, Problem,
-    SymbolId, isolate_univariate_polynomial_expr, resultant_bivariate_polynomial_system,
-    resultant_univariate_polynomials, square_free_part, subresultant_chain_univariate_polynomials,
+    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter,
+    resultant_bivariate_polynomial_system, resultant_univariate_polynomials, square_free_part,
+    subresultant_chain_univariate_polynomials,
 };
 use hypertri::{PointD, TriangulationContext};
 
@@ -230,9 +231,17 @@ fn scalar_benchmarks(criterion: &mut Criterion) {
     pair(criterion, "real.e", || expr_constant(1), Real::e);
     pair(
         criterion,
-        "real.sign",
-        || expr_sign_unary(ExprUnary::Sin, unary_input, 0),
-        || input.clone().sin().refine_sign_until(-128),
+        "real.sin_sign",
+        || {
+            let sign = expr_sign_unary(ExprUnary::Sin, unary_input, 0);
+            assert_eq!(sign, 1);
+            sign
+        },
+        || {
+            let sign = input.clone().sin().refine_sign_until(-128);
+            assert_eq!(sign, Some(RealSign::Positive));
+            sign
+        },
     );
     pair(
         criterion,
@@ -667,23 +676,12 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     }
 }
 
-/// Build a Horner expression from coefficients in ascending power order.
-/// An empty coefficient list gives the zero expression.
-fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
-    coefficients
-        .iter()
-        .rev()
-        .fold(Expr::zero(), |value, coefficient| {
-            value * symbol.clone() + Expr::int(*coefficient)
-        })
-}
-
-/// Exercise a cubic with roots 1, 2, 3 and its quadratic factor, plus a linear
-/// bivariate system. Rust uses full isolation for both counts, evaluates a fixed
-/// second derivative and returns the resultant with the first derivative for
-/// the discriminant probe. The latter omits the cubic sign correction.
+/// Exercise the monic cubic with roots 1, 2, 3 and its quadratic factor, plus
+/// a linear bivariate system. The derivative row evaluates a fixed second
+/// derivative. The checked discriminant row computes the derivative at runtime.
+/// Sturm counts and isolation have separate result contracts.
 fn polynomial_benchmarks(criterion: &mut Criterion) {
-    let left = [-6, 11, -6, 1];
+    let left = cubic_benchmark::COEFFICIENTS;
     let right = [2, -3, 1];
     let left_real = left.map(r);
     let right_real = right.map(r);
@@ -732,12 +730,13 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "polynomial.discriminant",
-        || polynomial_discriminant(&left).unwrap(),
+        "polynomial.cubic_discriminant",
         || {
-            let derivative = [r(11), r(-12), r(3)];
-            resultant_univariate_polynomials(&left_real, &derivative, -128).unwrap()
+            let value = polynomial_discriminant(&left).unwrap();
+            assert_eq!(value, "4");
+            value
         },
+        cubic_benchmark::discriminant(),
     );
     pair(
         criterion,
@@ -752,27 +751,42 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         || square_free_part(left_real.to_vec(), POLICY),
     );
 
-    let x = Expr::symbol(SymbolId(0), "x");
-    let mut problem = Problem::default();
-    problem.add_variable("x", Real::zero());
-    let expression = polynomial_expr(&left, &x);
     pair(
         criterion,
-        "polynomial.root_count",
-        || polynomial_root_count(&left),
-        || isolate_univariate_polynomial_expr(0, &expression, &problem, POLICY),
+        "polynomial.sturm_total",
+        || {
+            let count = polynomial_root_count(&left);
+            assert_eq!(count, 3);
+            count
+        },
+        cubic_benchmark::total(POLICY),
     );
     pair(
         criterion,
-        "polynomial.root_count_interval",
-        || polynomial_root_count_interval(&left, 0, 4),
-        || isolate_univariate_polynomial_expr(0, &expression, &problem, POLICY),
+        "polynomial.sturm_closed_1_2",
+        || {
+            let count = polynomial_root_count_interval(&left, 1, 2);
+            assert_eq!(count, 2);
+            count
+        },
+        cubic_benchmark::closed_interval(POLICY),
     );
     pair(
         criterion,
-        "polynomial.root_isolation",
-        || polynomial_isolate_roots(&left).unwrap(),
-        || isolate_univariate_polynomial_expr(0, &expression, &problem, POLICY),
+        "polynomial.isolate_cubic",
+        || {
+            let intervals = polynomial_isolate_roots(&left).unwrap();
+            assert_eq!(intervals.len(), 3);
+            for (i, &(lower, upper)) in intervals.iter().enumerate() {
+                assert!(lower.is_finite() && upper.is_finite());
+                for root in 1..=3 {
+                    let witness = root as f64;
+                    assert_eq!(lower <= witness && witness <= upper, root == i + 1);
+                }
+            }
+            intervals
+        },
+        cubic_benchmark::isolation(POLICY),
     );
 
     let left_flat = [0, 1, -1, 0];

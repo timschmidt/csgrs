@@ -1,5 +1,10 @@
 # exactCorelib / Hyper benchmark comparison
 
+The archived cubic discriminant paths returned opposite signs. Both Rust
+count workloads ran whole-line isolation. See the
+[sign and cubic replay notes](INTEGRATION.md#unary-sign-and-cubic-workloads)
+before interpreting these measurements.
+
 For betweenness and the numbered line, segment and plane queries, see the
 [historical workload qualifications](INTEGRATION.md#line-segment-and-plane-workloads).
 Some measurements used different points or stopped at an intermediate result.

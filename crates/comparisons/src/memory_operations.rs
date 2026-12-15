@@ -16,16 +16,17 @@ use hyperlimit::{
 };
 use hypermesh::{ConvexPolygon, MeshContext, Plane, convex_triangle, intersect_polygons};
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment};
-use hyperreal::{Rational, Real};
+use hyperreal::{Rational, Real, RealSign};
 use hypersolve::{
-    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter, Expr, Problem,
-    SymbolId, isolate_univariate_polynomial_expr, resultant_bivariate_polynomial_system,
-    resultant_univariate_polynomials, square_free_part, subresultant_chain_univariate_polynomials,
+    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter,
+    resultant_bivariate_polynomial_system, resultant_univariate_polynomials, square_free_part,
+    subresultant_chain_univariate_polynomials,
 };
 use hypertri::{PointD, TriangulationContext};
 
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
+    cubic_benchmark,
 };
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -257,10 +258,13 @@ fn real_runner(id: &str) -> Option<Runner> {
     match id {
         "real.pi" => Some(Box::new(|| drop(black_box(Real::pi())))),
         "real.e" => Some(Box::new(|| drop(black_box(Real::e())))),
-        "real.sign" => {
+        "real.sin_sign" => {
             let input = real("1/3");
             Some(Box::new(move || {
-                black_box(input.clone().sin().refine_sign_until(-128));
+                assert_eq!(
+                    black_box(input.clone().sin().refine_sign_until(-128)),
+                    Some(RealSign::Positive)
+                );
             }))
         }
         "real.floor" => {
@@ -642,22 +646,15 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
     }
 }
 
-/// Build a Horner expression from coefficients in ascending power order.
-/// An empty coefficient list gives the zero expression.
-fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
-    coefficients
-        .iter()
-        .rev()
-        .fold(Expr::zero(), |value, coefficient| {
-            value * symbol.clone() + Expr::int(*coefficient)
-        })
+/// Observe each checked output and release it in the measured iteration.
+fn measured<T>(run: impl Fn() -> T + 'static) -> Runner {
+    Box::new(move || drop(black_box(run())))
 }
 
-/// Retain a monic cubic and quadratic factor for evaluation and algebra. Some
-/// probes observe a subresultant chain or derivative resultant directly. Both
-/// count variants isolate all roots of the same cubic, which lie in (0,4).
+/// Retain a monic cubic and quadratic factor for evaluation and algebra.
+/// Reuse the latency fixtures for the discriminant, counts and isolation.
 fn polynomial_runner(id: &str) -> Option<Runner> {
-    let left = [-6, 11, -6, 1].map(r);
+    let left = cubic_benchmark::COEFFICIENTS.map(r);
     let right = [2, -3, 1].map(r);
 
     if id == "polynomial.evaluate" {
@@ -698,14 +695,7 @@ fn polynomial_runner(id: &str) -> Option<Runner> {
                 resultant_univariate_polynomials(&left, &right, -128).unwrap(),
             ));
         })),
-        "polynomial.discriminant" => {
-            let derivative = [r(11), r(-12), r(3)];
-            Some(Box::new(move || {
-                drop(black_box(
-                    resultant_univariate_polynomials(&left, &derivative, -128).unwrap(),
-                ));
-            }))
-        }
+        "polynomial.cubic_discriminant" => Some(measured(cubic_benchmark::discriminant())),
         "polynomial.gcd" => Some(Box::new(move || {
             drop(black_box(
                 subresultant_chain_univariate_polynomials(&left, &right, -128).unwrap(),
@@ -714,22 +704,9 @@ fn polynomial_runner(id: &str) -> Option<Runner> {
         "polynomial.square_free" => Some(Box::new(move || {
             drop(black_box(square_free_part(left.to_vec(), POLICY)));
         })),
-        "polynomial.root_count"
-        | "polynomial.root_count_interval"
-        | "polynomial.root_isolation" => {
-            let x = Expr::symbol(SymbolId(0), "x");
-            let mut problem = Problem::default();
-            problem.add_variable("x", Real::zero());
-            let expression = polynomial_expr(&[-6, 11, -6, 1], &x);
-            Some(Box::new(move || {
-                drop(black_box(isolate_univariate_polynomial_expr(
-                    0,
-                    &expression,
-                    &problem,
-                    POLICY,
-                )));
-            }))
-        }
+        "polynomial.sturm_total" => Some(measured(cubic_benchmark::total(POLICY))),
+        "polynomial.sturm_closed_1_2" => Some(measured(cubic_benchmark::closed_interval(POLICY))),
+        "polynomial.isolate_cubic" => Some(measured(cubic_benchmark::isolation(POLICY))),
         _ => None,
     }
 }

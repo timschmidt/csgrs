@@ -500,3 +500,33 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
         );
     }
 }
+
+/// Ensure archived measurements cannot be replayed under different contracts.
+/// Invoke the new retained checks twice to catch state changes between calls.
+#[test]
+fn checked_scalar_and_cubic_ids_replace_the_archived_workloads() {
+    for (archive, current) in [
+        ("real.sign", "real.sin_sign"),
+        ("polynomial.discriminant", "polynomial.cubic_discriminant"),
+        ("polynomial.root_count", "polynomial.sturm_total"),
+        (
+            "polynomial.root_count_interval",
+            "polynomial.sturm_closed_1_2",
+        ),
+        ("polynomial.root_isolation", "polynomial.isolate_cubic"),
+    ] {
+        assert!(!COMPARABLE_OPERATION_IDS.contains(&archive));
+        assert!(exactcore_hyper_comparison::PreparedBenchmark::new(archive).is_err());
+        exactcore_hyper_comparison::PreparedBenchmark::new(current)
+            .unwrap()
+            .run_iterations(2)
+            .unwrap();
+        #[cfg(feature = "memory-profile")]
+        {
+            assert!(exactcore_hyper_comparison::HyperMemoryOperation::new(archive).is_err());
+            exactcore_hyper_comparison::HyperMemoryOperation::new(current)
+                .unwrap()
+                .run_iterations(2);
+        }
+    }
+}

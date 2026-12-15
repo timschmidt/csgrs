@@ -1,7 +1,19 @@
 // In the archived betweenness and plane probes the adapters received
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
-export function geometryStatus(operation) {
+export function measurementWarning(operation) {
+  // The old cubic returned opposite signs. Both Rust count paths ran
+  // isolation without projecting the report or applying the interval.
+  if (operation === "polynomial.discriminant") return "historical-mismatch";
+  if (operation === "polynomial.root_count" || operation === "polynomial.root_count_interval") {
+    return "historical-proxy";
+  }
+  if (operation === "polynomial.cubic_discriminant" || operation === "polynomial.resultant") {
+    return "divergent-family";
+  }
+  if (operation === "polynomial.root_isolation" || operation === "polynomial.isolate_cubic") {
+    return "adapted";
+  }
   if (operation === "geometry2.between" || /^geometry3\.plane_relation_[0-7]$/.test(operation)) {
     return "historical-mismatch";
   }

@@ -30,6 +30,7 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+pub mod cubic_benchmark;
 /// Concrete workload names accepted by both measurement paths.
 mod operation_catalog;
 /// Checked planar and spatial relations shared across measurement paths.
@@ -140,7 +141,7 @@ unsafe extern "C" {
     ) -> c_double;
     /// Convert π or e to binary64. Unknown selectors return NaN.
     fn ec_expr_constant(operation: c_int) -> c_double;
-    /// Compare the binary64 unary observation with zero. NaN returns −2.
+    /// Return a sign, −2 on invalid selector, zero root degree or exception, or −3 on unproved zero.
     fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
     /// Write integer text after floor for selector zero or ceiling otherwise.
     fn ec_expr_floor_ceil(
@@ -656,7 +657,9 @@ pub fn rational_parts(value: &str) -> Result<(String, String), OracleError> {
     Ok((read_output(&numerator), read_output(&denominator)))
 }
 
-/// Convert a unary CORE expression to binary64. A zero nth-root degree yields NaN.
+/// Recognize exact zeros on rational inputs before constructing the unary
+/// expression, including acos(1). Otherwise return CORE's binary64 projection,
+/// which may underflow. A zero nth-root degree or caught exception yields NaN.
 pub fn expr_unary(operation: ExprUnary, value: &str, root_degree: u32) -> f64 {
     let value = c_string(value);
     // SAFETY: the C string lives through the call.
@@ -684,9 +687,12 @@ pub fn expr_constant(operation: i32) -> f64 {
     unsafe { ec_expr_constant(operation) }
 }
 
-/// Return the sign of the converted binary64 value, or −2 for NaN.
-/// Underflow can turn a nonzero expression into zero. This is a comparison
-/// observation and carries no certified sign evidence.
+/// Return the unary sign (−1, 0 or 1) on valid rational inputs. Exact
+/// rational argument identities establish zeros. Other signs come from
+/// CORE before binary64 projection. CORE can assert a conditional zero at
+/// its refinement limit. Such a zero returns −3, while an invalid root
+/// degree or caught exception returns −2. Neither code denotes a sign.
+/// CORE supplies no separate certainty receipt and can log diagnostics.
 pub fn expr_sign_unary(operation: ExprUnary, value: &str, root_degree: u32) -> i32 {
     let value = c_string(value);
     // SAFETY: the C string lives through the call.
@@ -1172,7 +1178,9 @@ pub fn polynomial_resultant(left: &[i64], right: &[i64]) -> Result<String, Oracl
     })
 }
 
-/// Computes CORE's legacy `disc` function.
+/// Return CORE's legacy `disc` proxy. It calls CORE's resultant with the
+/// derivative, omitting conventional sign and leading-coefficient factors.
+/// CORE's resultant can itself differ from the Sylvester determinant.
 pub fn polynomial_discriminant(coefficients: &[i64]) -> Result<String, OracleError> {
     assert!(!coefficients.is_empty());
     polynomial_output("polynomial_discriminant", |out, out_len| {
@@ -1197,14 +1205,16 @@ pub fn polynomial_square_free_degree(coefficients: &[i64]) -> i32 {
     unsafe { ec_polynomial_square_free_degree(coefficients.as_ptr(), coefficients.len()) }
 }
 
-/// Counts all distinct real roots with CORE's Sturm sequence.
+/// Counts distinct real roots by Sturm variations at CORE's Cauchy bounds.
+/// The zero polynomial reports −1 for infinitely many roots. Exceptions return −4.
 pub fn polynomial_root_count(coefficients: &[i64]) -> i32 {
     assert!(!coefficients.is_empty());
     // SAFETY: the slice matches its declared length.
     unsafe { ec_polynomial_root_count(coefficients.as_ptr(), coefficients.len()) }
 }
 
-/// Counts real roots in a closed integer interval with CORE's Sturm sequence.
+/// Counts distinct roots on the closed interval, including a singleton root.
+/// Reversed bounds panic. Infinite root count is −1 and caught exceptions return −4.
 pub fn polynomial_root_count_interval(coefficients: &[i64], lower: i64, upper: i64) -> i32 {
     assert!(!coefficients.is_empty());
     assert!(lower <= upper);

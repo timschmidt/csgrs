@@ -1,62 +1,113 @@
+//! Compare planar empty-circle triples by original site index. Cocircular
+//! sites may contribute overlapping cells. A planar triangulation selects
+//! a compatible subset, so require equality only on the unique cases.
+
 use std::collections::BTreeSet;
 
 use exactcore_hyper_comparison::delaunay_dt4;
-use hypertri::{ExactPoint, Point2, PointD, PredicatePolicy, Real, TriangulationContext};
+use hypertri::{
+    ExactPoint, Point2, PointD, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext,
+};
 use proptest::prelude::*;
 
+/// Allow the approximate terminal, then require certified outcomes on these integer inputs.
 const CONTEXT: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift two integer coordinates to the planar triangulator without rounding.
 fn exact_point(point: [i64; 2]) -> ExactPoint {
     Point2::new(Real::from(point[0]), Real::from(point[1]))
 }
 
+/// Store the same two exact coordinates for the arbitrary-dimensional complex.
 fn point_d(point: [i64; 2]) -> PointD {
     PointD::new(vec![Real::from(point[0]), Real::from(point[1])])
 }
 
-fn canonical_core(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
-    delaunay_dt4(points)
-        .unwrap()
-        .into_iter()
-        .map(|triangle| {
-            let mut triangle = triangle.map(|index| index as usize);
-            triangle.sort_unstable();
-            triangle
-        })
-        .collect()
+/// Compare unoriented triples without allowing set insertion to conceal
+/// repeated faces, repeated vertices or indices outside the input.
+fn checked_cells(
+    site_count: usize,
+    cells: impl IntoIterator<Item = [usize; 3]>,
+) -> BTreeSet<[usize; 3]> {
+    let mut result = BTreeSet::new();
+    for mut face in cells {
+        face.sort_unstable();
+        let [a, b, c] = face;
+        assert!(
+            a < b && b < c && c < site_count,
+            "invalid triangle {face:?}"
+        );
+        assert!(result.insert(face), "repeated triangle {face:?}");
+    }
+    result
 }
 
+/// Drop native winding and iteration order after checking each index triple.
+fn canonical_core(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
+    let cells = delaunay_dt4(points).unwrap();
+    checked_cells(
+        points.len(),
+        cells
+            .into_iter()
+            .map(|face| face.map(|index| index as usize)),
+    )
+}
+
+/// Require certified construction and geometric validation of the exhaustive complex before projecting its cells.
 fn canonical_hyper_complex(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
     let points = points.iter().copied().map(point_d).collect::<Vec<_>>();
-    hypertri::nd::delaunay_complex(&CONTEXT, &points)
-        .unwrap()
-        .value
-        .cells()
-        .iter()
-        .map(|simplex| {
-            let mut triangle: [usize; 3] = simplex.indices().try_into().unwrap();
-            triangle.sort_unstable();
-            triangle
-        })
-        .collect()
+    let result = hypertri::nd::delaunay_complex(&CONTEXT, &points).unwrap();
+    assert_eq!(result.certainty, TriangulationCertainty::Certified);
+    let complex = result.value;
+    assert_eq!(complex.points(), points);
+    assert_eq!(
+        complex.validate(&CONTEXT).unwrap().certainty,
+        TriangulationCertainty::Certified
+    );
+    checked_cells(
+        points.len(),
+        complex
+            .cells()
+            .iter()
+            .map(|cell| cell.indices().try_into().unwrap()),
+    )
 }
 
+/// Require separate certified receipts for planar construction and validation before discarding winding.
 fn canonical_hyper_triangulation(points: &[[i64; 2]]) -> BTreeSet<[usize; 3]> {
     let points = points.iter().copied().map(exact_point).collect::<Vec<_>>();
-    let result = hypertri::cdt::delaunay(&CONTEXT, &points).unwrap().value;
-    result.validate(&CONTEXT).unwrap();
-    result
-        .triangles()
-        .iter()
-        .map(|triangle| {
-            let mut triangle = *triangle;
-            triangle.sort_unstable();
-            triangle
+    let result = hypertri::cdt::delaunay(&CONTEXT, &points).unwrap();
+    assert_eq!(result.certainty, TriangulationCertainty::Certified);
+    let mesh = result.value;
+    assert_eq!(mesh.points(), points);
+    assert_eq!(
+        mesh.validate(&CONTEXT).unwrap().certainty,
+        TriangulationCertainty::Certified
+    );
+    checked_cells(points.len(), mesh.triangles().iter().copied())
+}
+
+/// Sorting opposite windings must still expose a repeated face.
+#[test]
+#[should_panic(expected = "repeated triangle")]
+fn repeated_triangle_is_not_silently_deduplicated() {
+    checked_cells(3, [[0, 1, 2], [2, 1, 0]]);
+}
+
+/// Reject coincident site coordinates before attempting to classify their cells.
+#[test]
+fn hypertri_rejects_duplicate_sites() {
+    let points = [[0, 0], [4, 0], [0, 4], [0, 0]].map(point_d);
+    assert!(matches!(
+        hypertri::nd::delaunay_complex(&CONTEXT, &points),
+        Err(hypertri::Error::InvalidInput {
+            reason: "duplicate D-dimensional points are not supported"
         })
-        .collect()
+    ));
 }
 
 #[test]
+/// Compare every empty-circle triple, including a cocircular square and a collinear set.
 fn exhaustive_empty_circle_delaunay_cells_match() {
     let cases: &[&[[i64; 2]]] = &[
         &[[0, 0], [4, 0], [0, 3]],
@@ -77,6 +128,7 @@ fn exhaustive_empty_circle_delaunay_cells_match() {
 }
 
 #[test]
+/// Require the unique planar triangulation to realize exactly the enumerated empty-circle triples.
 fn ordinary_hypertri_delaunay_equals_core_when_the_complex_is_simplicial() {
     let cases: &[&[[i64; 2]]] = &[
         &[[0, 0], [4, 0], [0, 3]],
@@ -95,6 +147,7 @@ fn ordinary_hypertri_delaunay_equals_core_when_the_complex_is_simplicial() {
 }
 
 #[test]
+/// A square admits four independent triples but only two faces in a planar triangulation.
 fn cocircular_core_complex_contains_hypertri_tie_broken_triangulation() {
     let points = [[0, 0], [4, 0], [4, 4], [0, 4]];
     let core = canonical_core(&points);
@@ -108,6 +161,7 @@ fn cocircular_core_complex_contains_hypertri_tie_broken_triangulation() {
 }
 
 #[test]
+/// Horizontal and sloping collinear sites have no independent triples.
 fn collinear_inputs_have_no_two_dimensional_cells() {
     for points in [
         vec![[0, 0], [1, 0], [2, 0]],
@@ -126,6 +180,7 @@ proptest! {
     })]
 
     #[test]
+    /// Generate three to eight distinct integer sites in the square `[−12,12]²` for exhaustive comparison.
     fn integer_point_delaunay_complexes_match(
         points in prop::collection::vec((-12_i64..=12, -12_i64..=12), 3..9),
     ) {
@@ -142,6 +197,7 @@ proptest! {
 
 #[test]
 #[ignore = "the exactCore-backed adapter accepts duplicate coordinates while hypertri rejects them explicitly"]
+/// Retain the native acceptance of coincident coordinates as an explicit precondition discrepancy.
 fn duplicate_point_preconditions_match() {
     let points = [[0, 0], [4, 0], [0, 4], [0, 0]];
     let hyper_points = points.iter().copied().map(point_d).collect::<Vec<_>>();

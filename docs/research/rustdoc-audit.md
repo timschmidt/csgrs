@@ -59904,14 +59904,104 @@ documentation and rendered pages for the inputs, relation, shared timing
 helper and semicircle fixture. The scope scan references 2,902 of 3,220
 Rust files including partial reviews. The repository-wide audit remains open.
 
+## Unary signs, cubic comparisons and remaining comparison tests (2026-12-14)
+
+### Scope and witnesses
+
+Applied P6, P8, P9 and P35–P37 to the standalone comparison harness.
+Read `crates/comparisons/tests/scalars.rs`,
+`crates/comparisons/tests/linear_algebra.rs`,
+`crates/comparisons/tests/triangulation.rs` and the new
+`crates/comparisons/src/cubic_benchmark.rs` throughout. Revisited the
+affected cases in `crates/comparisons/tests/polynomial.rs` and
+`crates/comparisons/tests/coverage_manifest.rs`, their adapters in
+`crates/comparisons/src/lib.rs`, `crates/comparisons/benches/comparable.rs`,
+`crates/comparisons/src/memory_operations.rs` and
+`crates/comparisons/src/operation_catalog.rs`, the native bridge and the
+two analyzers. Traced the rational division and normalization paths, Sturm
+ownership, matrix inversion, triangulation construction and validation
+receipts. The changes are confined to comparison and audit material.
+
+The one-shot sign test initially returned 0 for the negation of 10⁻⁴⁰⁰.
+Testing the CORE expression directly recovered −1 but exposed a second
+issue. The native library logged a conditional zero for sin(0) and for
+ln(1 + 10⁻⁴⁰⁰⁰). The latter is positive. A standalone probe returned 1
+for the smaller exponent 400 and 0 for 4000. With explicit zero witnesses
+it returns 1 and −3 respectively. The second status is a refusal. The
+regression isolates the diagnostic file in a temporary child directory.
+The exact zero controls also stalled at acos(5/5). After stopping the
+running test, a separate process for each operation reproduced the stall
+on selector 13. Both value and sign paths recognize exact rational zeros
+before expression construction and check root degree first. This does
+not establish general termination or transcendental sign certification.
+
+The scalar suite now checks signed reduced parts and zero-divisor errors
+including 0/0. It distinguishes exact text from numerical projections and
+names the invalid domains exercised only on Hyperreal. The matrix cases
+now check both inverse products exactly and require the zero-divisor error
+on singular integer fixtures. The planar complex and triangulation checks
+require separate certified construction and validation receipts. Repeated
+faces can no longer disappear during canonical set insertion. Controls
+exercise reversed duplicate faces and invalid duplicate sites.
+
+### Cubic workloads and archival labels
+
+On (x−1)(x−2)(x−3) the legacy native disc proxy returned 4 while the
+Rust derivative resultant was −4. Scaling the input by two gave native
+128 and standard discriminant 64. The retained x³−2 case gave native −18
+and standard −108. The new Rust runner differentiates, applies the cubic
+sign and divides by the leading coefficient. The pinned native discrepancy
+remains explicit. The timed case checks 4 in both adapters and Rust.
+
+Both archived Rust counts returned an isolation report. The current
+Sturm queries count three real roots using the known Cauchy bound and
+two on [1,2] with both endpoints included. Tests cover singletons and
+the old [0,4] bounds. Isolation separately checks the expected root of
+each interval. Both policies passed. The one-shot bridge still projects
+bounds to binary64. Report tests initially failed on the archived labels.
+The [comparison guide](../../crates/comparisons/INTEGRATION.md#unary-sign-and-cubic-workloads)
+records the five replacements and distinguishes the one-shot sign probe
+from the retained implementation. The original measurements remain intact.
+
+### Checks and limits
+
+Used Rust 1.100.0, g++ 14.2.0, Node 24.21.0 and exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`. Verified all 85 recorded
+native inputs. Serialized all-feature comparison tests passed 107 with
+18 ignored. Without memory instrumentation the library and five affected
+integration suites passed 60 with six ignored. Both Node report tests and
+19 audit-script tests passed. The four dev-profile Criterion targets
+completed 480 smoke executions. The memory sweep completed 320 isolated
+workers for 160 pairs at two repetitions and the analyzer read the result.
+No comparative performance, allocation or dispatch claim follows.
+
+Private Rustdoc first interpreted two interval labels as unresolved links.
+After marking the intervals as code, private HTML for the library and
+worker and private JSON for the library built with warnings denied.
+The library inventory found prose on all 287 declarations, five named
+re-exports and two handwritten trait members. The 22 derived members
+lack individual prose. Direct private Rustdoc using Cargo's compiled
+dependencies found all 22 declarations documented in the comparable
+benchmark and 50 in the five integration targets. Separately checked the
+expanded bodies of 50 tests for attached prose, including the generated
+property cases. Reviewed rendered entries for the closed count, expression
+sign, fraction parser, matrix check, cell collection and polynomial runner.
+Comparison Clippy for all targets and features with warnings denied, both
+formatting checks and diff checks passed. Full CI was waived for this
+session.
+
+The scope scan references 2,906 of 3,221 Rust files. All comparison Rust
+sources now have ledger entries, including partial reviews. These counts
+leave the repository-wide review and configuration audit open.
+
 ## Next work
 
 Trace setup and result checking in the curve, path and mesh benchmarks.
 Compare timed path axis classification with the retained worker and check
-what the circle-line and circle-circle probes establish. Follow binary64
-sign observations through the unary expression adapter.
-Trace how the polynomial discriminant benchmark handles the cubic sign and
-how count and isolation labels describe the work each adapter performs.
+what the circle-line and circle-circle probes establish. Check the remaining
+polynomial comparison rows for differentiation, pseudo-remainders,
+GCD and square-free part. Verify which projection each adapter checks
+and qualify the archived rows where work differs.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

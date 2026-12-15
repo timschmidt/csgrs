@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { geometryStatus } from "./geometry-status.mjs";
+import { measurementWarning } from "./measurement-status.mjs";
 
 const input = path.resolve(process.argv[2] ?? "target/memory-sweep/results.tsv");
 const format = process.argv[3] ?? "summary";
@@ -145,7 +145,7 @@ const comparableOperations = [...pairs.values()]
   .sort((left, right) => left.exact.workload.localeCompare(right.exact.workload))
   .map(({ exact, hyper }) => ({
     operation: exact.workload,
-    semanticStatus: geometryStatus(exact.workload),
+    semanticStatus: measurementWarning(exact.workload),
     repetitions: exact.repetitions,
     fixture: {
       exactBytes: exact.fixture_live_bytes,
@@ -246,7 +246,7 @@ function summaryObject() {
 }
 
 function qualifiedName(operation) {
-  const status = geometryStatus(operation);
+  const status = measurementWarning(operation);
   return status ? `${operation} (${status})` : operation;
 }
 

@@ -101,6 +101,8 @@ node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
 The analyzer uses the current polynomial and geometry qualifications.
+The [sign and cubic guide](INTEGRATION.md#unary-sign-and-cubic-workloads)
+maps retired IDs to the checked cases and explains CORE's conditional zeros.
 Archived campaign reports preserve their original classifications.
 Run `node --test scripts/test-analyze-criterion.mjs` to check the current
 labels on both tiers and in memory reports.
@@ -164,8 +166,9 @@ The checkout contains substantially more than elementary predicates:
 - An exact-number tower: arbitrary-precision integers and rationals, MPFR-backed
   floating values, interval and filter machinery, and lazy `Expr` real values.
   At the configured level, `Expr` includes exact algebraic arithmetic and
-  certified signs alongside square/nth roots, powers, logarithms,
+  sign refinement alongside square/nth roots, powers, logarithms,
   exponentials, trigonometric functions, constants, floor, and ceiling.
+  The unary sign adapter distinguishes a conditional zero from a proved one.
 - Algebra: generic complex numbers; univariate and bivariate polynomials;
   evaluation, arithmetic, composition, derivatives, pseudo-division,
   resultants, discriminants, GCD/square-free helpers, Sturm/Descartes-style

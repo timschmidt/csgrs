@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { geometryStatus } from "./geometry-status.mjs";
+import { measurementWarning } from "./measurement-status.mjs";
 
 const criterionRoot = path.resolve(process.argv[2] ?? "target/criterion");
 const format = process.argv[3] ?? "summary";
@@ -58,10 +58,10 @@ function semanticStatus(operation) {
     return "divergent-family";
   }
   if (operation === "geometry2.circle_circle_distance") return "adapted";
-  const geometry = geometryStatus(operation);
-  if (geometry) return geometry;
-  if (operation === "polynomial.resultant") return "divergent-family";
-  if (operation === "polynomial.discriminant") return "divergent-family";
+  // Only the old one-shot adapter rounded the expression before deciding its sign.
+  if (tier === "adapter" && operation === "real.sign") return "historical-proxy";
+  const warning = measurementWarning(operation);
+  if (warning) return warning;
   if (operation.startsWith("triangulation.")) return "adapted";
   if (
     operation === "curve.supporting_line_circle" ||

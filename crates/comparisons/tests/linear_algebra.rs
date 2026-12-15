@@ -1,3 +1,7 @@
+//! Compare rational complex results exactly and vector and matrix observations
+//! in binary64. Independently verify exact inverse identities and keep the
+//! native column-pivot discrepancy separate from no-swap cases.
+
 use exactcore_hyper_comparison::{
     ComplexBinary, LinearBinary, area2, complex_binary, complex_norm_squared, matrix_adjugate,
     matrix_binary, matrix_determinant, matrix_transpose, vector_binary, vector_cross3, vector_dot,
@@ -6,20 +10,24 @@ use exactcore_hyper_comparison::{
 use hyperlattice::{Complex, Matrix3, Matrix4, Rational, Real, Vector2, Vector3, Vector4};
 use proptest::prelude::*;
 
+/// Embed one integer component exactly.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Parse a fixture fraction as an exact real component.
 fn rr(text: &str) -> Real {
     Real::new(text.parse::<Rational>().unwrap())
 }
 
+/// Require a rational normal form for the complex arithmetic result.
 fn exact(value: &Real) -> Rational {
     value
         .exact_rational_normal_form()
         .unwrap_or_else(|| panic!("expected exact rational, got {value}"))
 }
 
+/// Compare the native fraction with the exact rational component, identifying the operation on failure.
 fn assert_exact_text(value: &Real, expected: &str, context: &str) {
     assert_eq!(
         exact(value),
@@ -28,6 +36,7 @@ fn assert_exact_text(value: &Real, expected: &str, context: &str) {
     );
 }
 
+/// Bound the finite projection difference by 2e-12 times the maximum of one and the two magnitudes.
 fn assert_close(left: f64, right: f64, context: &str) {
     let scale = 1.0_f64.max(left.abs()).max(right.abs());
     assert!(
@@ -36,6 +45,7 @@ fn assert_close(left: f64, right: f64, context: &str) {
     );
 }
 
+/// Require equal component counts and check finite projections in storage order.
 fn assert_real_vector(core: &[f64], hyper: &[Real], context: &str) {
     assert_eq!(core.len(), hyper.len());
     for (index, (core, hyper)) in core.iter().zip(hyper).enumerate() {
@@ -47,6 +57,7 @@ fn assert_real_vector(core: &[f64], hyper: &[Real], context: &str) {
     }
 }
 
+/// Lay out nine exact integers in row-major order to match the native buffer.
 fn matrix3(values: [i64; 9]) -> Matrix3 {
     Matrix3::new([
         [r(values[0]), r(values[1]), r(values[2])],
@@ -55,6 +66,7 @@ fn matrix3(values: [i64; 9]) -> Matrix3 {
     ])
 }
 
+/// Lay out sixteen exact integers in row-major order to match the native buffer.
 fn matrix4(values: [i64; 16]) -> Matrix4 {
     Matrix4::new([
         [r(values[0]), r(values[1]), r(values[2]), r(values[3])],
@@ -64,15 +76,18 @@ fn matrix4(values: [i64; 16]) -> Matrix4 {
     ])
 }
 
+/// Copy all three rows in order for component-wise observation.
 fn flatten3(matrix: &Matrix3) -> Vec<Real> {
     matrix.0.iter().flatten().cloned().collect()
 }
 
+/// Copy all four rows in order for component-wise observation.
 fn flatten4(matrix: &Matrix4) -> Vec<Real> {
     matrix.0.iter().flatten().cloned().collect()
 }
 
 #[test]
+/// Check both Cartesian components and squared norm as fractions, using nonzero right operands.
 fn complex_cartesian_arithmetic_and_norm_match() {
     let cases = [
         (("1/3", "-2/5"), ("7/11", "13/17")),
@@ -102,6 +117,7 @@ fn complex_cartesian_arithmetic_and_norm_match() {
 }
 
 #[test]
+/// Compare component arithmetic, dot products and lengths, with the planar wedge and spatial cross product.
 fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     let left2 = [3, -4];
     let right2 = [7, 11];
@@ -190,6 +206,7 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
 }
 
 #[test]
+/// Compare the self-dot and Euclidean norm in dimensions two through four, including zero vectors.
 fn vector_squared_norm_and_zero_vectors_match() {
     let vectors: [&[i64]; 4] = [&[0, 0], &[0, 0, 0], &[3, 4, 0], &[1, -2, 3, -4]];
     for values in vectors {
@@ -219,6 +236,7 @@ fn vector_squared_norm_and_zero_vectors_match() {
     }
 }
 
+/// Compare row-major operations and the inverse from the native adjugate. Check both exact products or the zero divisor.
 fn check_matrix3(left: [i64; 9], right: [i64; 9]) {
     let a = matrix3(left);
     let b = matrix3(right);
@@ -246,15 +264,18 @@ fn check_matrix3(left: [i64; 9], right: [i64; 9]) {
 
     let (core_det, core_adjugate) = matrix_adjugate(&left);
     if core_det != 0.0 {
-        let inverse = a.inverse().unwrap();
+        let inverse = a.clone().inverse().unwrap();
+        assert_eq!(&a * &inverse, Matrix3::identity());
+        assert_eq!(&inverse * &a, Matrix3::identity());
         let expected_inverse: Vec<f64> =
             core_adjugate.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten3(&inverse), "matrix3 inverse");
     } else {
-        assert!(a.inverse().is_err());
+        assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
     }
 }
 
+/// Check four-dimensional matrix operations, both exact inverse products and the singular error.
 fn check_matrix4(left: [i64; 16], right: [i64; 16]) {
     let a = matrix4(left);
     let b = matrix4(right);
@@ -282,22 +303,26 @@ fn check_matrix4(left: [i64; 16], right: [i64; 16]) {
 
     let (core_det, core_adjugate) = matrix_adjugate(&left);
     if core_det != 0.0 {
-        let inverse = a.inverse().unwrap();
+        let inverse = a.clone().inverse().unwrap();
+        assert_eq!(&a * &inverse, Matrix4::identity());
+        assert_eq!(&inverse * &a, Matrix4::identity());
         let expected_inverse: Vec<f64> =
             core_adjugate.iter().map(|value| value / core_det).collect();
         assert_real_vector(&expected_inverse, &flatten4(&inverse), "matrix4 inverse");
     } else {
-        assert!(a.inverse().is_err());
+        assert_eq!(a.inverse(), Err(hyperlattice::Problem::DivideByZero));
     }
 }
 
 #[test]
+/// Use one invertible matrix and one with a doubled first row as its second row.
 fn matrix3_operations_determinant_and_inverse_match() {
     check_matrix3([2, -1, 3, 4, 0, 5, -2, 7, 1], [1, 2, 0, -3, 4, 1, 5, -2, 6]);
     check_matrix3([1, 2, 3, 2, 4, 6, 7, 8, 9], [9, 8, 7, 6, 5, 4, 3, 2, 1]);
 }
 
 #[test]
+/// Exercise an invertible matrix and a rank-deficient matrix with proportional rows.
 fn matrix4_operations_determinant_and_inverse_match() {
     check_matrix4(
         [2, 1, 0, 3, -1, 4, 2, 0, 5, 0, 3, 1, 2, -2, 1, 6],
@@ -313,6 +338,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
     #[test]
+    /// Require identical binary64 observations of small integer products and sums, all within exact range.
     fn vector3_integer_properties_match(left in prop::array::uniform3(-100_i64..=100), right in prop::array::uniform3(-100_i64..=100)) {
         let a = Vector3::new(left.map(r));
         let b = Vector3::new(right.map(r));
@@ -323,6 +349,7 @@ proptest! {
     }
 
     #[test]
+    /// Compare integer determinants with nonzero first and second leading minors to avoid native pivot swaps.
     fn matrix3_integer_determinants_match(values in prop::array::uniform9(-12_i64..=12)) {
         // CORE's legacy Bareiss implementation performs untracked column swaps.
         // Exercise its correctly implemented no-swap path here; the swap defect
@@ -337,9 +364,11 @@ proptest! {
 
 #[test]
 #[ignore = "known exactCorelib Bareiss column-pivot defect; run with --ignored to characterize"]
+/// Preserve the determinant-one signed permutation that triggers the native pivot defect.
 fn exactcore_matrix_determinant_loses_column_swap_sign_and_position() {
     let values = [0, 0, -1, 0, 1, 0, 1, 0, 0];
     let core = matrix_determinant(&values);
+    assert_eq!(matrix3(values).determinant(), r(1));
     let hyper = matrix3(values).determinant().to_f64_lossy().unwrap();
     assert_eq!(
         core, hyper,

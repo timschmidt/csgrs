@@ -21,7 +21,16 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "geometry2.line_intersection": "matched",
     "geometry3.plane_plane_dimension": "divergent-family",
     "geometry3.plane_point_distance": "matched",
-    "polynomial.root_count": "matched",
+    "real.sign": "historical-proxy",
+    "real.sin_sign": "matched",
+    "polynomial.root_count": "historical-proxy",
+    "polynomial.root_count_interval": "historical-proxy",
+    "polynomial.root_isolation": "adapted",
+    "polynomial.discriminant": "historical-mismatch",
+    "polynomial.cubic_discriminant": "divergent-family",
+    "polynomial.sturm_total": "matched",
+    "polynomial.sturm_closed_1_2": "matched",
+    "polynomial.isolate_cubic": "adapted",
     "polynomial.resultant": "divergent-family",
     "geometry3.triangle_relation_1": "historical-mismatch",
     "geometry3.triangle_relation_3": "historical-mismatch",
@@ -54,11 +63,14 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
-    assert.deepEqual(statuses, expected);
+    assert.deepEqual(statuses, {
+      ...expected,
+      "real.sign": tier === "adapter" ? "historical-proxy" : "matched",
+    });
   }
 });
 
-test("both memory tables qualify the archived discrete geometry workloads", () => {
+test("both memory tables qualify archived polynomial and geometry workloads", () => {
   const analyzer = fileURLToPath(new URL("./analyze-memory.mjs", import.meta.url));
   const input = fileURLToPath(new URL("../results/memory-sweep-2026-08-21.tsv", import.meta.url));
   const analyze = (format) => execFileSync(process.execPath, [analyzer, input, format], {
@@ -70,6 +82,11 @@ test("both memory tables qualify the archived discrete geometry workloads", () =
     assert.equal(comparableOperations.find((item) => item.operation === id).semanticStatus, expected);
     assert.equal(markdown.split(`${id} (${expected})`).length - 1, 2);
   };
+  check("polynomial.discriminant", "historical-mismatch");
+  check("polynomial.root_count", "historical-proxy");
+  check("polynomial.root_count_interval", "historical-proxy");
+  check("polynomial.root_isolation", "adapted");
+  assert.equal(comparableOperations.find((item) => item.operation === "real.sign").semanticStatus, undefined);
   check("geometry2.between", "historical-mismatch");
   for (const [prefix, count] of [
     ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],

@@ -25,7 +25,10 @@ totals retain their original dates.
 
 **Qualification update, 2026-12-14.** The current
 [line, segment and plane fixtures](INTEGRATION.md#line-segment-and-plane-workloads)
-check discrete answers in all three measurement paths. The historical
+check discrete answers in all three measurement paths. The
+[unary sign and cubic cases](INTEGRATION.md#unary-sign-and-cubic-workloads)
+now check signs, closed counts, individual isolators and the cubic discriminant.
+The historical
 suite counts below predate these regressions and the active path test.
 
 ## Executive conclusion
@@ -276,14 +279,14 @@ Evidence: [`tests/scalars.rs`](tests/scalars.rs) and the scalar groups in
 
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
-| `rational-binary` | matched | `BigRat + - * /` | `Rational` operators | Canonical reduced outputs agree for signed tables and 256 randomized fraction cases; division-by-zero domains agree |
-| `rational-unary` | matched | negation, absolute value, inverse | `Rational` negation, `abs`, inverse | Exact outputs and zero inverse rejection agree |
+| `rational-binary` | matched | `BigRat + - * /` | `Rational` operators | Canonical reduced outputs agree for signed tables and 256 randomized fraction cases. The bridge and checked division reject zero divisors. |
+| `rational-unary` | matched | negation, absolute value, inverse | `Rational` negation, magnitude by sign and inverse | Exact outputs and zero inverse rejection agree |
 | `rational-order` | matched | `BigRat` comparison | `Rational::partial_cmp` | Exact trichotomy agrees |
 | `rational-representation` | matched | canonical numerator, denominator, sign, zero/one queries | normalized parts and queries | Reduction, denominator sign and large integer parts agree |
-| `real-unary` | matched | negation, absolute value, roots, exponentials, logarithms, trigonometry and inverse trigonometry | shared `Real` elementary functions | Shared valid-domain values agree numerically; shared invalid domains reject |
+| `real-unary` | matched | negation, absolute value, roots, exponentials, logarithms, trigonometry and inverse trigonometry | shared `Real` elementary functions | Sampled projections agree. The adapter rejects degree zero. Negative square root, log of zero and out-of-range arcsine errors are checked on Hyperreal only. |
 | `real-binary` | matched | `Expr + - * /`, integer `pow` | `Real` arithmetic, `powi_i64` | Rational inputs and algebraic results agree on the shared domain |
 | `real-constants` | matched | `CORE::pi`, `CORE::e` | `Real::pi`, `Real::e` | Numeric evaluations agree at the suite tolerance |
-| `real-sign` | matched | sign of refined `Expr` | `Real::refine_sign_until` | Certified sign decisions agree for composed expressions |
+| `real-sign` | matched | CORE expression sign and rational zero checks | `Real::refine_sign_until` | Sampled signs agree. The bridge reports an unwitnessed native zero separately. See the [sign and cubic replay notes](INTEGRATION.md#unary-sign-and-cubic-workloads) |
 | `real-integer-rounding` | matched | `floor`, `ceil` | `floor_certified`, `ceil_certified` | Exact integer output agrees, including negative nonintegers and large rationals |
 
 Not counted as separate algorithms: constructors, parsing, display, aliases, cached
@@ -373,9 +376,9 @@ uses 128 cases in addition to deterministic identities.
 | `polynomial-discriminant` | divergent | `disc()` cheap resultant proxy | standard normalized discriminant | exactCore omits the conventional sign and division by the leading coefficient |
 | `polynomial-gcd` | matched | polynomial GCD degree | terminal subresultant-chain degree | Shared-factor and coprime cases agree |
 | `polynomial-square-free` | matched | `sqFreePart` degree | `square_free_part` | Repeated-root factor cases agree |
-| `polynomial-root-count` | matched | total Sturm root count | Hyper certified isolator count | Both implementations count three roots of `(x-1)(x-2)(x-3)` |
-| `polynomial-interval-count` | matched | Sturm count on an integer interval | isolated roots filtered to an open interval | Counts agree for the tested integer bounds, all of which are nonroots |
-| `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | Distinct counts agree and projected intervals overlap. The three integer-root isolators each contain exactly the expected root |
+| `polynomial-root-count` | matched | total Sturm root count | `UnivariateSturmSequence` on the known Cauchy bounds | Both count three roots of (x−1)(x−2)(x−3) |
+| `polynomial-interval-count` | matched | closed Sturm count | half-open Sturm count plus the lower root when present | Cases include both endpoints, singleton intervals and nonroots |
+| `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | The cubic checks each isolator against all three roots. The one-shot bridge projects bounds to binary64 |
 | `bivariate-evaluation` | matched | `BiPoly::eval`/specialization | `BivariatePolynomial` coefficient evaluation | Exact specialization in either variable agrees |
 | `bivariate-resultant` | matched | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Both elimination directions agree when evaluated in the retained variable |
 

@@ -387,9 +387,11 @@ ec_benchmark_fixture *expr_fixture(const std::string &id) {
       const CORE::Expr result = CORE::e();
       benchmark_observe(result);
     });
-  if (is(id, "real.sign"))
+  if (is(id, "real.sin_sign"))
     return fixture([state]() {
       const int result = CORE::sign(sin(state->unary));
+      if (result != 1)
+        throw std::runtime_error("expected a positive sine");
       benchmark_observe(result);
     });
   if (is(id, "real.floor"))
@@ -1354,9 +1356,12 @@ ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
       const CORE::BigInt result = CORE::res(state->left, state->right);
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.discriminant"))
+  if (is(id, "polynomial.cubic_discriminant"))
     return fixture([state]() {
+      // This proxy agrees with the standard discriminant only on some inputs.
       const CORE::BigInt result = CORE::disc(state->left);
+      if (result != 4)
+        throw std::runtime_error("unexpected cubic discriminant proxy");
       benchmark_observe(result);
     });
   if (is(id, "polynomial.gcd"))
@@ -1371,25 +1376,38 @@ ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
       result.sqFreePart();
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.root_count"))
+  if (is(id, "polynomial.sturm_total"))
     return fixture([state]() {
       const CORE::Sturm<CORE::BigInt> roots(state->left);
       const int result = roots.numberOfRoots();
+      if (result != 3)
+        throw std::runtime_error("expected three distinct real roots");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.root_count_interval"))
+  if (is(id, "polynomial.sturm_closed_1_2"))
     return fixture([state]() {
       const CORE::Sturm<CORE::BigInt> roots(state->left);
       const int result =
-          roots.numberOfRoots(CORE::BigFloat(static_cast<long>(0)),
-                              CORE::BigFloat(static_cast<long>(4)));
+          roots.numberOfRoots(CORE::BigFloat(1L), CORE::BigFloat(2L));
+      if (result != 2)
+        throw std::runtime_error("expected both closed endpoints");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.root_isolation"))
+  if (is(id, "polynomial.isolate_cubic"))
     return fixture([state]() {
       const CORE::Sturm<CORE::BigInt> roots(state->left);
       CORE::BFVecInterval intervals;
       roots.isolateRoots(intervals);
+      if (intervals.size() != 3)
+        throw std::runtime_error("expected three cubic isolators");
+      for (std::size_t i = 0; i < intervals.size(); ++i) {
+        for (long root = 1; root <= 3; ++root) {
+          const CORE::BigFloat witness(root);
+          const bool contains = intervals[i].first <= witness && witness <= intervals[i].second;
+          if (contains != (root == static_cast<long>(i + 1)))
+            throw std::runtime_error("incorrect cubic isolator");
+        }
+      }
       benchmark_observe(intervals);
     });
   return 0;

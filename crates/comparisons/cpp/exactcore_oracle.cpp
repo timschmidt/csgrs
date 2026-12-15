@@ -196,35 +196,59 @@ extern "C" int ec_rational_parts(
     }
 }
 
+enum class UnaryStatus { Invalid, ExactZero, Expression };
+
+// CORE can assert a conditional zero at its escape or cutoff bound. Prove
+// zeros on rational inputs before construction, which also avoids the pinned
+// library's acos(1) construction stall. Nonzero multiples of pi and odd
+// multiples of pi/2 are irrational.
+static UnaryStatus unary_expression(int operation, const char *text, std::uint32_t root_degree,
+                                    CORE::Expr &result) {
+    if (operation == 4 && root_degree == 0) return UnaryStatus::Invalid;
+    const CORE::BigRat input = rational(text);
+    switch (operation) {
+        case 0: case 1: case 2: case 3: case 4: case 15: // algebraic
+        case 9: case 11: case 12: case 14: // sin, tan, asin, atan
+            if (input == 0) return UnaryStatus::ExactZero;
+            break;
+        case 6: case 7: case 8: case 13: // logarithms and acos
+            if (input == 1) return UnaryStatus::ExactZero;
+            break;
+    }
+    const CORE::Expr value(input);
+    switch (operation) {
+        case 0: result = -value; break;
+        case 1: result = CORE::abs(value); break;
+        case 2: result = sqrt(value); break;
+        case 3: result = cbrt(value); break;
+        case 4:
+            result = root(value, root_degree);
+            break;
+        case 5: result = exp(value); break;
+        case 6: result = log(value); break;
+        case 7: result = log2(value); break;
+        case 8: result = log10(value); break;
+        case 9: result = sin(value); break;
+        case 10: result = cos(value); break;
+        case 11: result = tan(value); break;
+        case 12: result = asin(value); break;
+        case 13: result = acos(value); break;
+        case 14: result = atan(value); break;
+        case 15: result = value * value; break;
+        case 16: result = exp2(value); break;
+        case 17: result = exp10(value); break;
+        case 18: result = cot(value); break;
+        default: return UnaryStatus::Invalid;
+    }
+    return UnaryStatus::Expression;
+}
+
 extern "C" double ec_expr_unary(int operation, const char *text, std::uint32_t root_degree) {
     try {
-        const CORE::Expr value = expression(text);
         CORE::Expr result;
-        switch (operation) {
-            case 0: result = -value; break;
-            case 1: result = CORE::abs(value); break;
-            case 2: result = sqrt(value); break;
-            case 3: result = cbrt(value); break;
-            case 4:
-                if (root_degree == 0) return std::numeric_limits<double>::quiet_NaN();
-                result = root(value, root_degree);
-                break;
-            case 5: result = exp(value); break;
-            case 6: result = log(value); break;
-            case 7: result = log2(value); break;
-            case 8: result = log10(value); break;
-            case 9: result = sin(value); break;
-            case 10: result = cos(value); break;
-            case 11: result = tan(value); break;
-            case 12: result = asin(value); break;
-            case 13: result = acos(value); break;
-            case 14: result = atan(value); break;
-            case 15: result = value * value; break;
-            case 16: result = exp2(value); break;
-            case 17: result = exp10(value); break;
-            case 18: result = cot(value); break;
-            default: return std::numeric_limits<double>::quiet_NaN();
-        }
+        const UnaryStatus status = unary_expression(operation, text, root_degree, result);
+        if (status == UnaryStatus::Invalid) return std::numeric_limits<double>::quiet_NaN();
+        if (status == UnaryStatus::ExactZero) return 0.0;
         return result.doubleValue();
     } catch (...) {
         return std::numeric_limits<double>::quiet_NaN();
@@ -267,9 +291,16 @@ extern "C" double ec_expr_constant(int operation) {
 }
 
 extern "C" int ec_expr_sign_unary(int operation, const char *text, std::uint32_t root_degree) {
-    const double value = ec_expr_unary(operation, text, root_degree);
-    if (std::isnan(value)) return -2;
-    return value < 0.0 ? -1 : (value > 0.0 ? 1 : 0);
+    try {
+        CORE::Expr result;
+        const UnaryStatus status = unary_expression(operation, text, root_degree, result);
+        if (status == UnaryStatus::Invalid) return -2;
+        if (status == UnaryStatus::ExactZero) return 0;
+        const int sign = CORE::sign(result);
+        return sign == 0 ? -3 : sign;
+    } catch (...) {
+        return -2;
+    }
 }
 
 extern "C" int ec_expr_floor_ceil(

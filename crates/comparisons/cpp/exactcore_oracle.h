@@ -17,6 +17,8 @@ int ec_rational_parts(const char *value, char *numerator, size_t numerator_len, 
 double ec_expr_unary(int operation, const char *value, uint32_t root_degree);
 double ec_expr_binary(int operation, const char *left, const char *right, int64_t integer_parameter);
 double ec_expr_constant(int operation);
+/* Rational input. Return -1, 0 or 1, -2 on invalid selector/degree or
+   exception, and -3 for a native zero without an exact zero witness. */
 int ec_expr_sign_unary(int operation, const char *value, uint32_t root_degree);
 int ec_expr_floor_ceil(int operation, const char *value, char *out, size_t out_len);
 

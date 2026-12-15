@@ -1,32 +1,41 @@
+//! Compare exact rational text, expression signs and integer rounding.
+//! Floating-point agreement on the sampled elementary values supplies no
+//! proof of expression equality. Run the native calls serially.
+
 use std::cmp::Ordering;
 
 use exactcore_hyper_comparison::{
-    ExprBinary, ExprUnary, RationalBinary, RationalUnary, expr_binary, expr_constant,
+    ExprBinary, ExprUnary, OracleError, RationalBinary, RationalUnary, expr_binary, expr_constant,
     expr_floor_ceil, expr_sign_unary, expr_unary, rational_binary, rational_compare,
     rational_parts, rational_unary,
 };
-use hyperreal::{Rational, Real, RealSign};
+use hyperreal::{Problem, Rational, Real, RealSign};
 use proptest::prelude::*;
 
+/// Parse an exact fraction and include the input in any fixture failure.
 fn rational(text: &str) -> Rational {
     text.parse()
         .unwrap_or_else(|error| panic!("failed to parse {text:?}: {error:?}"))
 }
 
+/// Embed the parsed fraction directly without a floating-point conversion.
 fn real(text: &str) -> Real {
     Real::new(rational(text))
 }
 
+/// Parse an owned native result so comparison uses rational equality.
 fn oracle_rational(text: String) -> Rational {
     rational(&text)
 }
 
+/// Observe the expression in binary64 and require a successful conversion.
 fn real_f64(value: Real) -> f64 {
     value
         .to_f64_lossy()
         .expect("test value has a finite approximation")
 }
 
+/// Reject nonfinite projections and allow error up to 2e-12 times the larger magnitude or one.
 fn assert_close(left: f64, right: f64, context: &str) {
     assert!(left.is_finite(), "{context}: exactCore returned {left}");
     assert!(right.is_finite(), "{context}: Hyperreal returned {right}");
@@ -37,11 +46,13 @@ fn assert_close(left: f64, right: f64, context: &str) {
     );
 }
 
+/// Encode the signed numerator and positive test denominator for both parsers.
 fn rational_text(numerator: i64, denominator: u64) -> String {
     format!("{numerator}/{denominator}")
 }
 
 #[test]
+/// Compare reduction and classification through the native normalized parts, including large numerators.
 fn rational_construction_reduction_parts_and_queries_match() {
     let cases = [
         (0, 1),
@@ -60,6 +71,12 @@ fn rational_construction_reduction_parts_and_queries_match() {
         let core = rational(&format!("{core_numerator}/{core_denominator}"));
 
         assert_eq!(hyper, core, "normalization mismatch for {text}");
+        assert_eq!(hyper.is_negative(), core_numerator.starts_with('-'));
+        assert_eq!(
+            hyper.numerator().to_string(),
+            core_numerator.trim_start_matches('-')
+        );
+        assert_eq!(hyper.denominator().to_string(), core_denominator);
         assert_eq!(hyper.is_zero(), core_numerator == "0");
         assert_eq!(hyper.is_one(), core_numerator == core_denominator);
         assert_eq!(hyper.is_integer(), core_denominator == "1");
@@ -70,6 +87,7 @@ fn rational_construction_reduction_parts_and_queries_match() {
 }
 
 #[test]
+/// Check exact binary operations with nonzero divisors and compare the three possible order codes.
 fn rational_arithmetic_and_comparison_tables_match() {
     let cases = [
         ("1/3", "2/5"),
@@ -107,6 +125,7 @@ fn rational_arithmetic_and_comparison_tables_match() {
 }
 
 #[test]
+/// Check negation, absolute value and reciprocal of positive and negative nonzero fractions.
 fn rational_unary_operations_match() {
     for text in ["1", "-1", "7/11", "-123456789/97"] {
         let value = rational(text);
@@ -131,6 +150,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
+    /// Generate signed fractions with denominators 1 through 10000. Skip only division by zero.
     fn rational_binary_properties_match(
         a in -1_000_000_i64..=1_000_000,
         b in 1_u64..=10_000,
@@ -182,7 +202,8 @@ proptest! {
 }
 
 #[test]
-fn exact_real_arithmetic_constants_roots_and_elementary_functions_match() {
+/// Compare finite projections of arithmetic, constants, powers and unary expressions on valid inputs.
+fn real_arithmetic_and_elementary_projections_match() {
     let binary_cases = [
         (
             ExprBinary::Add,
@@ -290,6 +311,7 @@ fn exact_real_arithmetic_constants_roots_and_elementary_functions_match() {
 }
 
 #[test]
+/// Check signs against independent expectations at a −128 refinement limit, then compare exact floor and ceiling text.
 fn exact_real_sign_floor_and_ceil_match() {
     let sign_cases = [
         (ExprUnary::Sqrt, "2", 0, RealSign::Positive),
@@ -334,10 +356,116 @@ fn exact_real_sign_floor_and_ceil_match() {
 }
 
 #[test]
-fn shared_domain_failures_are_rejected() {
-    assert!(real("-1").sqrt().is_err());
-    assert!(real("0").ln().is_err());
-    assert!(real("2").asin().is_err());
-    assert!(real("0").inverse().is_err());
-    assert!(rational("0").inverse().is_err());
+/// Compare the native zero-divisor status with checked Hyperreal division,
+/// including zero over zero. The infallible operator requires a nonzero divisor.
+fn rational_zero_divisors_preserve_the_failure() {
+    for numerator in ["0", "-7/11"] {
+        assert_eq!(
+            rational_binary(RationalBinary::Divide, numerator, "0/5"),
+            Err(OracleError {
+                operation: "rational_binary",
+                status: -3
+            })
+        );
+        assert_eq!(
+            rational(numerator).checked_div(&rational("0/5")),
+            Err(Problem::DivideByZero)
+        );
+    }
+    assert_eq!(
+        rational_unary(RationalUnary::Reciprocal, "0/5"),
+        Err(OracleError {
+            operation: "rational_unary",
+            status: -3
+        })
+    );
+    assert_eq!(rational("0/5").inverse(), Err(Problem::DivideByZero));
+}
+
+#[test]
+/// Require the specific Hyperreal domain errors. Invalid native expressions may abort the process.
+fn hyperreal_domain_failures_are_typed() {
+    assert_eq!(real("-1").sqrt(), Err(Problem::SqrtNegative));
+    assert_eq!(real("0").ln(), Err(Problem::NotANumber));
+    assert_eq!(real("2").asin(), Err(Problem::NotANumber));
+    assert_eq!(real("0").inverse(), Err(Problem::DivideByZero));
+    assert_eq!(rational("0").inverse(), Err(Problem::DivideByZero));
+}
+
+/// The reciprocal of 10^400 rounds to zero in binary64. Preserve both
+/// nonzero signs and keep an invalid degree distinct from a zero result.
+#[test]
+fn native_expression_sign_precedes_projection() {
+    let tiny = format!("1/1{}", "0".repeat(400));
+    assert_eq!(expr_unary(ExprUnary::Negate, &tiny, 0), 0.0);
+    assert_eq!(expr_sign_unary(ExprUnary::Negate, &tiny, 0), -1);
+    assert_eq!(expr_sign_unary(ExprUnary::Absolute, &tiny, 0), 1);
+    assert_eq!(expr_sign_unary(ExprUnary::RootN, "1", 0), -2);
+}
+
+/// CORE writes an escape warning in the working directory when it cannot
+/// separate ln(1 + 10^−4000) from zero. Isolate the native call so this
+/// diagnostic cannot append to a user's log or affect concurrent tests.
+#[test]
+fn unproved_log_sign_is_distinct_from_zero() {
+    /// Select the isolated invocation so the child runs the probe exactly once.
+    const WORKER: &str = "CSGRS_CORE_LOG_SIGN_WORKER";
+    if std::env::var_os(WORKER).is_some() {
+        let near_one = format!("1{}1/1{}", "0".repeat(3999), "0".repeat(4000));
+        let sign = expr_sign_unary(ExprUnary::Ln, &near_one, 0);
+        assert!(
+            matches!(sign, 1 | -3),
+            "positive logarithm or explicit refusal required, got {sign}"
+        );
+        return;
+    }
+    let directory =
+        std::env::temp_dir().join(format!("csgrs-core-log-sign-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "unproved_log_sign_is_distinct_from_zero",
+            "--test-threads=1",
+        ])
+        .env(WORKER, "1")
+        .current_dir(&directory)
+        .output();
+    std::fs::remove_dir_all(directory).unwrap();
+    let output = result.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
+/// Zero-valued operations must recognize equivalent rational spellings
+/// without requiring a transcendental escape to stand in for proof.
+#[test]
+fn native_unary_zeros_follow_the_exact_input() {
+    for operation in [
+        ExprUnary::Negate,
+        ExprUnary::Absolute,
+        ExprUnary::Square,
+        ExprUnary::Sqrt,
+        ExprUnary::Cbrt,
+        ExprUnary::RootN,
+        ExprUnary::Sin,
+        ExprUnary::Tan,
+        ExprUnary::Asin,
+        ExprUnary::Atan,
+    ] {
+        assert_eq!(expr_sign_unary(operation, "0/5", 3), 0, "{operation:?}");
+    }
+    for operation in [
+        ExprUnary::Ln,
+        ExprUnary::Log2,
+        ExprUnary::Log10,
+        ExprUnary::Acos,
+    ] {
+        assert_eq!(expr_sign_unary(operation, "5/5", 0), 0, "{operation:?}");
+    }
+    assert_eq!(expr_unary(ExprUnary::Acos, "5/5", 0), 0.0);
+    assert_eq!(expr_sign_unary(ExprUnary::RootN, "0", 0), -2);
+    assert!(expr_unary(ExprUnary::RootN, "0", 0).is_nan());
+    assert_eq!(expr_sign_unary(ExprUnary::Cos, "0", 0), 1);
+    assert_eq!(expr_sign_unary(ExprUnary::Exp, "0", 0), 1);
 }
