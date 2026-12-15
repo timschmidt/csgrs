@@ -6,6 +6,11 @@
 //! Inspect inputs, diagnostics and coverage together. Missing targets can
 //! yield inapplicable checks. An incomplete layer pairing can leave coverage
 //! uncertain even if another side was checked successfully.
+//!
+//! Single-layer width, text height, mask island, acute copper corner and
+//! copper-to-outline checks can use generic Gerber artwork when the requested
+//! role is absent. This fallback excludes recognized roles and individual
+//! layer assignments. Explicit pairs independently select their two inputs.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -248,7 +253,7 @@ pub enum Check {
     ThermalViaDistributionReadiness,
     /// Look for a same-net zone on likely high-current routes.
     PowerPlaneReadiness,
-    /// Check high-current copper against the preferred power width.
+    /// Compare the shorter envelope span of power-like copper with the preferred width.
     HighCurrentNeckReadiness,
     /// Screen narrow power pad entries for nearby pours or via support.
     PowerPadEntryReadiness,
@@ -839,7 +844,9 @@ pub struct Cli {
     #[arg(long = "copper-layer")]
     pub copper_layers: Vec<usize>,
 
-    /// KiCad copper layer name. Repeat to restrict KiCad copper checks, for example F.Cu.
+    /// Repeat to restrict KiCad copper checks by exact name, for example F.Cu.
+    /// This list replaces the configured names. Each requested name needs
+    /// parsed copper on each board for those checks to have complete coverage.
     #[arg(long = "kicad-copper-layer")]
     pub kicad_copper_layers: Vec<String>,
 
@@ -861,7 +868,8 @@ pub struct Cli {
     #[arg(long = "mask-layer")]
     pub mask_layers: Vec<usize>,
 
-    /// Use SILK:BLOCKER indices. Inference prefers same-side mask, then copper.
+    /// Use SILK:BLOCKER indices. Inference requires a unique same-side mask
+    /// or, if no mask is present on that side, a unique copper layer.
     #[arg(long = "silk-pair")]
     pub silk_pairs: Vec<String>,
 

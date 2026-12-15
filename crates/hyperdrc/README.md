@@ -211,6 +211,23 @@ code. For example, if two front copper files prevent automatic paste pairing,
 inspect the layer order and use `--paste-pair PASTE:COPPER` to select the
 intended zero-based indices. An explicit list defines the scope for that role.
 
+For a silkscreen check, two same-side masks make the blocker ambiguous.
+Select one with `--silk-pair SILK:BLOCKER`. Automatic pairing uses copper
+only when that side has no mask. Standalone checks such as mask sliver
+can still use unclassified Gerbers when no mask is selected. Use
+`--mask-layer`, `--silk-layer` and `--copper-layer` to assign generic files.
+
+Repeat `--kicad-copper-layer` to select exact names such as `F.Cu`. The CLI
+list replaces the configured list. If any board has no parsed features on
+a requested layer, checks using the filter report uncertain coverage and
+keep findings on matched layers. A declared empty layer and a misspelled
+name can produce the same diagnostic.
+
+KiCad copper width and high-current neck checks use the shorter span of
+each feature's axis-aligned bounding box. A wide box can hide a narrow
+diagonal trace or a local constriction. An unresolved comparison or a
+failed report coordinate produces a geometry uncertainty for that layer.
+
 Use `--check` to select check families, `--config` and rule flags to resolve
 policy, `--waiver` and baseline options to govern known findings, and
 `--help` for the complete generated option list. Converter entry points include

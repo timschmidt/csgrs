@@ -36,65 +36,79 @@ use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
-/// Warn when parsed KiCad copper is narrower than the configured width.
+/// Count a positive native envelope once, then request the report anchor only
+/// for a certified shortfall. Empty and nonpositive envelopes supply no witness.
+/// The caller attributes a failed comparison or projection to this feature.
+fn narrow_copper_witness(
+    feature: &CopperFeature,
+    minimum: &Scalar,
+    measured_features: &mut usize,
+) -> Result<Option<(Scalar, [f64; 2])>, crate::PcbGeometryUncertainty> {
+    let Some(width) = minimum_bounding_dimension(&feature.region)? else {
+        return Ok(None);
+    };
+    if crate::scalar::try_compare(&width, &Scalar::zero())?.is_le() {
+        return Ok(None);
+    }
+    *measured_features += 1;
+    if crate::scalar::try_compare(&width, minimum)?.is_ge() {
+        return Ok(None);
+    }
+    Ok(Some((width, feature.try_location_f64()?)))
+}
+
+/// Report an error when the shorter axis-aligned span of a selected KiCad
+/// copper feature is positive and strictly below `minimum_width` in millimeters.
 ///
-/// IPC-2221B treats conductor geometry as a board-level design constraint.
-/// This check keeps etch-sensitive narrow copper visible during readiness
-/// review and uses the parsed feature bounding box as a conservative
-/// proxy, so suspect findings should be verified against the native CAD rule
-/// deck and fabrication limits.
+/// An empty layer list includes all features. Other names match exactly.
+/// Empty envelopes are skipped. A diagonal trace or a feature with a local
+/// constriction can have a large envelope despite narrow copper. Verify
+/// etch limits and actual conductor widths against the native design rules.
+/// A failed bound, comparison or finite anchor projection produces a layer
+/// uncertainty and leaves the other features eligible for inspection.
 pub fn copper_width_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_width: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("copper-width-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let mut measured_features = 0usize;
-        let mut violations = Vec::new();
+    let features = selected_copper_features(board, selected_layers);
+    let mut measured_features = 0usize;
+    let mut violations = Vec::new();
 
-        for feature in &features {
-            let Some(Some(width)) = crate::checks::geometry_result_for_check(
-                minimum_bounding_dimension(&feature.region),
-                "copper-width-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::scalar::le(&width, &Scalar::zero()) {
-                continue;
-            }
-            measured_features += 1;
-            if crate::scalar::ge(&width, minimum_width) {
-                continue;
-            }
+    for feature in &features {
+        let Some(Some((width, location))) = crate::checks::geometry_result_for_check(
+            narrow_copper_witness(feature, minimum_width, &mut measured_features),
+            "copper-width-readiness",
+            &[&feature.layer],
+            &mut violations,
+        ) else {
+            continue;
+        };
 
-            violations.push(Violation::new(
-                "copper-width-readiness",
-                Severity::Error,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "parsed {:?} copper width {width:.6} is below minimum {minimum_width:.6}",
-                    feature.kind
-                )),
-            ));
-        }
+        violations.push(Violation::new(
+            "copper-width-readiness",
+            Severity::Error,
+            vec![feature.layer.clone()],
+            None,
+            Vec::new(),
+            vec![location],
+            Some(format!(
+                "parsed {:?} copper width {width:.6} is below minimum {minimum_width:.6}",
+                feature.kind
+            )),
+        ));
+    }
 
-        log::trace!(
-            "copper-width readiness: source={} selected_features={} measured_features={} selected_layers={} minimum_width={minimum_width:.6} violations={}",
-            board.source,
-            features.len(),
-            measured_features,
-            selected_layers.len(),
-            violations.len()
-        );
+    log::trace!(
+        "copper-width readiness: source={} selected_features={} measured_features={} selected_layers={} minimum_width={minimum_width:.6} violations={}",
+        board.source,
+        features.len(),
+        measured_features,
+        selected_layers.len(),
+        violations.len()
+    );
 
-        Ok(violations)
-    })
+    violations
 }
 
 /// Warn when parsed KiCad copper has no assigned net.
@@ -1795,74 +1809,66 @@ pub fn power_plane_readiness(board: &BoardModel, selected_layers: &[String]) -> 
     })
 }
 
-/// Warn when likely high-current copper has a narrow local neck.
+/// Warn when a selected feature with a power-like net name has a positive
+/// shorter envelope span below `minimum_power_width` in millimeters.
 ///
-/// IPC-2152 covers board-level current-carrying capacity. This check reviews
-/// local current-density constrictions using parsed copper bounds as a conservative
-/// neck proxy, so suspect findings should be verified against native geometry,
-/// stackup, copper weight, temperature rise, and current requirements.
+/// Net matching uses case-insensitive ASCII substrings such as `VBUS`.
+/// The layer filter, axis-aligned proxy and per-feature uncertainty follow
+/// [`copper_width_readiness`]. This screen can miss local constrictions.
+/// Current capacity also depends on stackup, copper weight and temperature rise.
 pub fn high_current_neck_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     minimum_power_width: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("high-current-neck-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let mut high_current_features = 0usize;
-        let mut measured_features = 0usize;
-        let mut violations = Vec::new();
+    let features = selected_copper_features(board, selected_layers);
+    let mut high_current_features = 0usize;
+    let mut measured_features = 0usize;
+    let mut violations = Vec::new();
 
-        for feature in &features {
-            let Some(net) = feature.net.as_deref() else {
-                continue;
-            };
-            if !looks_high_current_net(net) {
-                continue;
-            }
-            high_current_features += 1;
-
-            let Some(Some(width)) = crate::checks::geometry_result_for_check(
-                minimum_bounding_dimension(&feature.region),
-                "high-current-neck-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::scalar::le(&width, &Scalar::zero()) {
-                continue;
-            }
-            measured_features += 1;
-            if crate::scalar::ge(&width, minimum_power_width) {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "high-current-neck-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely high-current net {net} has {:?} copper neck width {width:.6} below preferred power width {minimum_power_width:.6}",
-                    feature.kind
-                )),
-            ));
+    for feature in &features {
+        let Some(net) = feature.net.as_deref() else {
+            continue;
+        };
+        if !looks_high_current_net(net) {
+            continue;
         }
+        high_current_features += 1;
 
-        log::trace!(
-            "high-current neck readiness: source={} selected_features={} high_current_features={} measured_features={} selected_layers={} minimum_power_width={minimum_power_width:.6} violations={}",
-            board.source,
-            features.len(),
-            high_current_features,
-            measured_features,
-            selected_layers.len(),
-            violations.len()
-        );
+        let Some(Some((width, location))) = crate::checks::geometry_result_for_check(
+            narrow_copper_witness(feature, minimum_power_width, &mut measured_features),
+            "high-current-neck-readiness",
+            &[&feature.layer],
+            &mut violations,
+        ) else {
+            continue;
+        };
 
-        Ok(violations)
-    })
+        violations.push(Violation::new(
+            "high-current-neck-readiness",
+            Severity::Warning,
+            vec![feature.layer.clone()],
+            None,
+            Vec::new(),
+            vec![location],
+            Some(format!(
+                "likely high-current net {net} has {:?} copper neck width {width:.6} below preferred power width {minimum_power_width:.6}",
+                feature.kind
+            )),
+        ));
+    }
+
+    log::trace!(
+        "high-current neck readiness: source={} selected_features={} high_current_features={} measured_features={} selected_layers={} minimum_power_width={minimum_power_width:.6} violations={}",
+        board.source,
+        features.len(),
+        high_current_features,
+        measured_features,
+        selected_layers.len(),
+        violations.len()
+    );
+
+    violations
 }
 
 /// Warn when likely card-edge/gold-finger nets contain via copper.
@@ -2281,6 +2287,7 @@ fn looks_high_speed_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
+/// Match ASCII power hints anywhere in the net name, including inside longer labels.
 fn looks_high_current_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
@@ -2937,6 +2944,8 @@ fn copper_components(
     })
 }
 
+/// Borrow matching features once in board order. An empty filter includes all
+/// layers and repeated names do not duplicate a feature.
 fn selected_copper_features<'a>(
     board: &'a BoardModel,
     selected_layers: &[String],
@@ -3674,6 +3683,92 @@ mod tests {
         );
     }
 
+    /// A mathematically equal but unresolved limit must block both strict and preview callers.
+    #[test]
+    fn copper_width_readiness_requires_a_certified_order() {
+        use crate::Scalar;
+        let board = board_with_copper(vec![copper_rect(
+            "VBUS",
+            CopperKind::Pad,
+            "F.Cu",
+            0.,
+            0.,
+            1.,
+            2.,
+        )]);
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        assert_eq!(crate::scalar::compare(&Scalar::one(), &limit), None);
+        let verify = || {
+            for (check, run) in [
+                (
+                    crate::Check::HighCurrentNeckReadiness,
+                    high_current_neck_readiness
+                        as fn(&BoardModel, &[String], &Scalar) -> Vec<crate::Violation>,
+                ),
+                (crate::Check::CopperWidthReadiness, copper_width_readiness),
+            ] {
+                let mut findings = Vec::new();
+                let coverage = crate::ReadinessRunner::new([check])
+                    .run(&mut findings, |_, sink| {
+                        sink.extend(run(&board, &[], &limit));
+                        Ok::<_, std::convert::Infallible>(crate::CheckRunDisposition::Executed)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    coverage.checks[0].status,
+                    crate::CheckExecutionStatus::Uncertain
+                );
+                assert_eq!(coverage.blocking_count(), 1);
+                assert_eq!(findings.len(), 1);
+                assert_eq!(findings[0].check, "geometry-uncertainty");
+                assert_eq!(findings[0].layers, ["F.Cu"]);
+                assert!(
+                    findings[0]
+                        .message
+                        .as_ref()
+                        .unwrap()
+                        .contains("scalar-comparison")
+                );
+                assert!(run(&board, &[], &Scalar::one()).is_empty());
+            }
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1.0, 1.0)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// A failed anchor projection keeps earlier and later narrow features in input order.
+    #[test]
+    fn copper_width_readiness_preserves_neighboring_evidence() {
+        let mut middle = copper_rect("VBUS", CopperKind::Pad, "B.Cu", 2., 0., 3., 2.);
+        middle.location[0] = crate::scalar::scalar("1e400");
+        let board = board_with_copper(vec![
+            copper_rect("VBUS", CopperKind::Pad, "F.Cu", 0., 0., 1., 2.),
+            middle,
+            copper_rect("VBUS", CopperKind::Pad, "F.Cu", 4., 0., 5., 2.),
+        ]);
+        for (name, findings) in [
+            (
+                "high-current-neck-readiness",
+                high_current_neck_readiness(&board, &[], &2.into()),
+            ),
+            (
+                "copper-width-readiness",
+                copper_width_readiness(&board, &[], &2.into()),
+            ),
+        ] {
+            assert_eq!(findings.len(), 3);
+            assert_eq!(findings[0].check, name);
+            assert_eq!(findings[0].locations, [[0.5, 1.]]);
+            assert_eq!(findings[1].check, "geometry-uncertainty");
+            assert_eq!(findings[1].layers, ["B.Cu"]);
+            assert_eq!(findings[2].check, name);
+            assert_eq!(findings[2].locations, [[4.5, 1.]]);
+        }
+    }
+
+    /// A horizontal 0.08 mm stroke falls below the 0.12 mm envelope threshold.
     #[test]
     fn copper_width_readiness_reports_narrow_kicad_feature() {
         let board = board_with_copper(vec![copper_line(
@@ -3690,6 +3785,7 @@ mod tests {
         assert_eq!(violations[0].check, "copper-width-readiness");
     }
 
+    /// Skip an empty zone and accept a stroke above the width limit.
     #[test]
     fn copper_width_readiness_allows_wide_or_degenerate_features() {
         let mut degenerate = copper_disc("SIG", CopperKind::Zone, [2.0, 0.0], 0.0);
@@ -3702,6 +3798,7 @@ mod tests {
         assert!(copper_width_readiness(&board, &[], &crate::scalar::scalar("0.12")).is_empty());
     }
 
+    /// A front-only filter excludes a narrow back trace that a back-only filter catches.
     #[test]
     fn copper_width_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -3732,6 +3829,7 @@ mod tests {
         );
     }
 
+    /// Check that 2,000 separated compliant traces finish within the local two-second gate.
     #[test]
     fn copper_width_readiness_handles_large_sparse_feature_sets() {
         let copper = (0..2_000)
@@ -6096,6 +6194,7 @@ mod tests {
         );
     }
 
+    /// A narrow VBUS trace qualifies for the preferred power-width warning.
     #[test]
     fn high_current_neck_readiness_reports_narrow_power_copper() {
         let board = board_with_copper(vec![copper_line(
@@ -6112,6 +6211,7 @@ mod tests {
         assert_eq!(violations[0].check, "high-current-neck-readiness");
     }
 
+    /// Exclude a narrow GPIO trace by name and a VBUS trace by width.
     #[test]
     fn high_current_neck_readiness_allows_low_current_or_wide_power_copper() {
         let board = board_with_copper(vec![
@@ -6124,6 +6224,7 @@ mod tests {
         );
     }
 
+    /// Apply the layer filter before warning about narrow 12V copper.
     #[test]
     fn high_current_neck_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -6154,6 +6255,7 @@ mod tests {
         );
     }
 
+    /// Find the lone narrow VBUS stroke among 2,000 GPIO traces within two seconds.
     #[test]
     fn high_current_neck_readiness_handles_large_sparse_power_fields() {
         let mut copper = (0..2_000)
@@ -10210,6 +10312,7 @@ mod tests {
         copper_disc(net, CopperKind::Pad, location, 0.5)
     }
 
+    /// Keep copper in fixture order on a board without holes, outline or panel data.
     fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
         BoardModel {
             source: "test".to_string(),
@@ -10239,6 +10342,7 @@ mod tests {
         )
     }
 
+    /// Close an axis-aligned rectangle from the supplied binary64 corners without holes.
     fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
         Polygon::new(
             LineString::from(vec![
@@ -10315,6 +10419,7 @@ mod tests {
         }
     }
 
+    /// Construct a front-layer segment fixture from its centerline and width.
     fn copper_line(
         net: &str,
         kind: CopperKind,
@@ -10325,6 +10430,7 @@ mod tests {
         copper_line_on_layer(net, kind, "F.Cu", start, end, width)
     }
 
+    /// Build a supported test stroke on the requested layer with a binary64 midpoint anchor.
     fn copper_line_on_layer(
         net: &str,
         kind: CopperKind,
@@ -10350,6 +10456,7 @@ mod tests {
         }
     }
 
+    /// Attach the rectangle to one net and layer, with its binary64 center as the report anchor.
     fn copper_rect(
         net: &str,
         kind: CopperKind,

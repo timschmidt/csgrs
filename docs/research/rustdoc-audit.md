@@ -42188,6 +42188,91 @@ Verified 30 files (85,003 bytes) on local evidence branch
 The record digest is
 `a7bf5ee81b661ea27a2486f76166452f492b1ae122fd4dc49696d5d5433d2c57`.
 
+## HyperDRC layer evidence and copper width (15 December 2026)
+
+On `0a3936997`, filtering a single front pad to `B.Cu` produced passes
+for width and net intent. A copper-only Gerber passed mask and legend
+checks. Two front masks led the automatic legend checks to use copper
+and issue two findings. The board width and high-current checks both
+reported a definite shortfall when STRICT could not order a unit span
+against one plus an unresolved trigonometric zero. A failed projection
+of the middle of three anchors replaced the entire result with a single
+board-level uncertainty. Two test-only patches each reproduced five
+failures, exercising each width check first in turn.
+
+### Reviewed scope and decisions
+
+Reviewed all of `crates/hyperdrc/src/checks/measurements.rs`, covering
+drill proxies, open and closed point predicates, existential decisions,
+native bounds and distance, finite report output and the material
+contour chord proxy. Traced the strict guards, comparison and native
+contour selection through `crates/hyperdrc/src/region/operations.rs`,
+`crates/hyperdrc/src/checks/distance/native.rs` and
+`crates/hypercurve/src/bezier_region.rs`. A declined line/arc view
+permits the envelope fallback. A failed construction does not.
+Reviewed both width functions, witness, layer and power filters,
+ten width tests and supporting fixtures in
+`crates/hyperdrc/src/checks/board.rs`. Other consumers remain partial.
+
+Reviewed `crates/hyperdrc/src/app/coverage.rs` and revisited the
+individual layer and pairing paths, direct and cached selections and
+regressions in `crates/hyperdrc/src/app.rs`. Updated the corresponding
+options in `crates/hyperdrc/src/cli.rs`, the filter field in
+`crates/hyperdrc/src/config.rs`, `crates/hyperdrc/README.md` and
+`crates/hyperdrc/CHANGELOG.md`. The shared execution schema, geometry
+uncertainty mapping and native adapter are unchanged.
+
+- P6, P8, P9, P19 and P30. Compare the shorter axis-aligned envelope
+  span to zero and then to the threshold. Require a strict ordering
+  before reporting a narrow feature. Equality passes. An undecided
+  comparison or failed report anchor produces a layer-specific refusal
+  and leaves other findings in order. The tests use both ordinary and
+  approximate preview callers, retry with an exact limit and check
+  finite anchors on either side of an unprojectable one. The envelope
+  cannot certify local neck width or current capacity.
+- P35 and P37. The file adapter checks the requested copper names
+  against populated layers on each board when a check consumes the
+  filter. It reports the first missing board/name pair, keeping findings
+  from matched layers. A declared empty layer can cause the same
+  uncertainty as a typo. The check does not validate the source layer
+  table. Direct board queries still filter features by name.
+- Automatic standalone fallback uses unrecognized artwork without
+  individual role assignments. Pair lists remain independently scoped.
+  Automatic legend pairing requires an unambiguous same-side mask if
+  present. Copper remains eligible where there is no same-side mask.
+  The all-pairs overlap default remains unchanged. Generic artwork
+  still requires human review of the selected role.
+
+### Evidence
+
+P36 comparisons used four alternating process pairs on each of 18 CLI
+fixtures. JSON was byte stable within each build. Verified the expected
+coverage changes and removal of the two wrong-blocker findings, with
+all other fields preserved. Six malformed pairs failed before reporting.
+The Linux development CLI grew from 114,905,224 to 114,931,040 bytes.
+Source checks retained 163 selections, 184 check calls and 99 direct
+or cached copper selections in order. These are static counts. Shared
+host samples do not establish release cost or dynamic trace equivalence.
+
+Passed 340 focused library tests, 92 integration tests, two README
+tests and three doctests. Checked the basic example, CLI help, package
+list, workspace formatting, all-target Clippy and public and private
+library docs with warnings denied. The owner's full-workflow waiver
+applies. The prior release timing failure remains open.
+
+Including hidden items and excluding derived trait members, the ordinary
+and unit inventories each showed 15/15 for measurements and 20/20 for
+application coverage. Board showed 36/96 and 41/110. Application showed
+48/399 and 49/426. Library totals were 2,504/4,207 and 2,585/4,663.
+Checked the expanded width and file coverage tests, 12 rendered passages
+and 34 deleted-comment controls per inventory. Counts elsewhere include
+placeholders. Full semantic review remains open.
+
+Verified 29 files (127,730 bytes) on local evidence branch
+`rustdoc-hyperdrc-layers-20261215` at `034215ce76337bf922ac3229bb5b10731bc8b2a4`.
+The record digest is
+`7e8b0fc7dab7a13f8749c8a89f2f9aca516f69d8b0b89a803686fe75f96bfe6d`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42201,10 +42286,10 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews. Follow
-the file applicability inventory. Check unmatched KiCad layer filters,
-the all-layer fallback for missing Gerber roles, ambiguous mask selection
-with a unique silk-to-copper fallback and the geometry predicates in
-copper width readiness. Review duplicate
+the file applicability inventory through explicit pair assignments, mixed
+unrecognized artwork and directory names in path inference. Check remaining
+feature eligibility decisions and required width comparisons in teardrops,
+differential pairs, power integrity and net constraints. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

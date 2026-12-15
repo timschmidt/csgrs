@@ -16,6 +16,11 @@ CAM engine: a passing report does not guarantee manufacturability.
   produce uncertain coverage. Text reports include coverage gaps and JSON
   retains per-check explanations. Waiver governance now records the outcome
   of the post-match audit.
+- Checks using KiCad layer filters report missing feature evidence. Gerber
+  role fallback excludes recognized or individually assigned artwork.
+  Duplicate same-side masks require explicit silkscreen pairing.
+- Copper width and high-current neck checks preserve other features'
+  findings when a width comparison or report coordinate is unavailable.
 - JSON rule thresholds retain their numeric spelling through exact parsing,
   including decimal differences below binary64 resolution.
 - Conversion now fingerprints input before running the tool and rejects

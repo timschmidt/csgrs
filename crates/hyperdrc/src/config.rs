@@ -121,7 +121,9 @@ pub struct RuleConfig {
     pub required_artifacts: ArtifactRequirementsConfig,
     /// Field `required_layers`.
     pub required_layers: LayerRequirementsConfig,
-    /// Field `kicad_copper_layers`.
+    /// Exact KiCad copper names for the file runner. Empty selects all layers.
+    /// CLI names replace this list. Checks using these names report uncertainty
+    /// if any supplied board lacks a parsed feature on a requested layer.
     pub kicad_copper_layers: Vec<String>,
     /// Field `stackup`.
     pub stackup: Option<StackupConfig>,

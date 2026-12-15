@@ -1,7 +1,14 @@
-//! Checked native envelope dimensions used by readiness proxies.
+//! Native distances, axis-aligned envelopes and report coordinates for readiness checks.
+//!
+//! Keep comparisons in the input coordinate system. A successful strict query
+//! describes the retained model, which may itself be a proxy for a source feature.
+//! Only report projections round to binary64. Guarded queries propagate a denied
+//! shared solver budget. They impose no separate limit on input size or iteration.
 
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
+/// Halve a nonnegative diameter, including zero. A negative diameter or
+/// an unresolved sign fails before the radius enters a distance calculation.
 pub(super) fn drill_radius(diameter: &Scalar) -> Result<Scalar, PcbGeometryUncertainty> {
     if crate::scalar::try_compare(diameter, &Scalar::zero())?.is_lt() {
         return Err(crate::operations::failure(
@@ -49,6 +56,9 @@ pub(super) fn points_closer_than_radius(
     compare_point_radius(left, right, radius, false)
 }
 
+/// Reject a negative radius before squaring. Zero can admit coincident points
+/// only for a closed ball. Propagate undecided signs and distance comparisons
+/// even when called from a preview context.
 fn compare_point_radius(
     left: &[Scalar; 2],
     right: &[Scalar; 2],
@@ -68,8 +78,9 @@ fn compare_point_radius(
     })
 }
 
-/// Existence needs one certified match. Unresolved candidates matter only when
-/// no candidate proves the predicate; they must never become certified absence.
+/// Stop at the first certified match, even after an unresolved candidate.
+/// Otherwise return the first error, or `false` if all candidates were
+/// rejected or the input was empty. The predicate owns its work checks.
 pub(super) fn any_match<T>(
     candidates: impl IntoIterator<Item = T>,
     mut predicate: impl FnMut(T) -> Result<bool, PcbGeometryUncertainty>,
@@ -87,6 +98,8 @@ pub(super) fn any_match<T>(
     uncertainty.map_or(Ok(false), Err)
 }
 
+/// Compute the Euclidean distance between two native XY anchors. A failed
+/// hypotenuse construction or missing strict receipt remains an uncertainty.
 pub(super) fn point_distance(
     left: &[Scalar; 2],
     right: &[Scalar; 2],
@@ -97,6 +110,9 @@ pub(super) fn point_distance(
     })
 }
 
+/// Midpoint of the native bounding box, absent for an empty polygon. This
+/// anchor can lie outside a concave polygon or in a hole. Propagate any
+/// source or bounds failure before constructing either coordinate.
 pub(super) fn polygon_center_scalar(
     polygon: &crate::geometry::Polygon<f64>,
 ) -> Result<Option<[Scalar; 2]>, PcbGeometryUncertainty> {
@@ -110,6 +126,8 @@ pub(super) fn polygon_center_scalar(
     })
 }
 
+/// Round a native XY pair for display. Reject the whole pair if either
+/// coordinate lacks a finite projection. Distinct points can round together.
 pub(super) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryUncertainty> {
     crate::operations::evaluate("point-report-projection", None, || {
         let mut result = [0.0; 2];
@@ -129,6 +147,8 @@ pub(super) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryU
     })
 }
 
+/// Project the bounding-box center for a finding. Only an empty polygon
+/// yields `None`. Bounds and finite projection failures remain distinct errors.
 pub(super) fn polygon_report_center(
     polygon: &crate::geometry::Polygon<f64>,
 ) -> Result<Option<[f64; 2]>, PcbGeometryUncertainty> {
@@ -138,6 +158,9 @@ pub(super) fn polygon_report_center(
         .transpose()
 }
 
+/// Return the two axis-aligned spans in ascending order, retaining ties.
+/// Use the validated region bounds across all components. Empty geometry
+/// has no spans. Unresolved extent or ordering queries propagate to the caller.
 pub(super) fn bounding_dimensions(
     region: &PcbRegion,
 ) -> Result<Option<(Scalar, Scalar)>, PcbGeometryUncertainty> {
@@ -161,21 +184,27 @@ pub(super) fn bounding_dimensions(
     )
 }
 
+/// Select the shorter axis-aligned span. Preserve emptiness and failures.
+/// This proxy can overstate a local trace width or the width of a rotated pad.
 pub(super) fn minimum_bounding_dimension(
     region: &PcbRegion,
 ) -> Result<Option<Scalar>, PcbGeometryUncertainty> {
     Ok(bounding_dimensions(region)?.map(|(minimum, _)| minimum))
 }
 
+/// Select the longer axis-aligned span. Preserve emptiness and failures.
+/// Disconnected features can include the gap between components in this span.
 pub(super) fn maximum_bounding_dimension(
     region: &PcbRegion,
 ) -> Result<Option<Scalar>, PcbGeometryUncertainty> {
     Ok(bounding_dimensions(region)?.map(|(_, maximum)| maximum))
 }
 
-/// Readiness proxy: longest native exterior endpoint span, with native envelope
-/// size for families without a line/arc view. This is not routed-path length.
-/// Missing certificates and source failures cannot select the envelope fallback.
+/// Take the longest individual endpoint chord on a native material contour.
+/// Ignore holes and return `None` when there are no such segments. The result
+/// can understate arc length and never sums a routed path. When line/arc
+/// recognition declines, use the longer envelope span instead. Propagate
+/// errors from recognition, chord construction and comparison.
 pub(super) fn segment_length_proxy(
     region: &PcbRegion,
 ) -> Result<Option<Scalar>, PcbGeometryUncertainty> {

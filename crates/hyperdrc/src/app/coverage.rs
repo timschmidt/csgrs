@@ -8,19 +8,35 @@
 
 use super::{Check, CheckRunDisposition, Cli, Violation, kicad};
 
-/// Sources left unpaired during automatic role selection. An explicit
+/// Unassigned artwork and gaps in automatic role selection. An explicit
 /// pair list defines its own scope even if other layers are present.
 #[derive(Default)]
-pub(super) struct PairGaps {
+pub(super) struct GerberSelection {
+    /// Generic artwork with neither a recognized role nor an individual layer assignment.
+    pub(super) unassigned: Vec<usize>,
     /// Some recognized paste lacks a unique same-side copper partner.
-    pub(super) paste: bool,
+    pub(super) paste_gap: bool,
     /// Some recognized mask lacks a unique same-side copper partner.
-    pub(super) mask: bool,
+    pub(super) mask_gap: bool,
     /// Some recognized legend lacks a unique same-side blocker.
-    pub(super) silk: bool,
+    pub(super) silk_gap: bool,
 }
 
-impl PairGaps {
+impl GerberSelection {
+    /// Preserve the selected order. Only generic artwork can stand in for a
+    /// missing role in checks that historically accept standalone Gerbers.
+    pub(super) fn selected<'a>(
+        &'a self,
+        indices: &'a [usize],
+    ) -> impl ExactSizeIterator<Item = usize> + 'a {
+        let targets = if indices.is_empty() {
+            &self.unassigned
+        } else {
+            indices
+        };
+        targets.iter().copied()
+    }
+
     /// Missing evidence for part of a selection also matters when another
     /// side produced ordinary findings or a clean result.
     fn reason(&self, check: Check) -> Option<&'static str> {
@@ -36,7 +52,7 @@ impl PairGaps {
             | Check::MinimumPasteAperture
             | Check::PasteApertureSpacing
             | Check::PasteMaskAlignment
-                if self.paste =>
+                if self.paste_gap =>
             {
                 Some("paste lacks an unambiguous copper pair. Supply --paste-pair")
             }
@@ -46,16 +62,36 @@ impl PairGaps {
             | Check::SolderMaskAnnularRingReadiness
             | Check::SolderMaskExpansion
             | Check::SolderMaskOverlapClearance
-                if self.mask =>
+                if self.mask_gap =>
             {
                 Some("mask lacks an unambiguous copper pair. Supply --mask-pair")
             }
-            Check::SilkscreenOverlap | Check::SilkscreenClearance if self.silk => {
+            Check::SilkscreenOverlap | Check::SilkscreenClearance if self.silk_gap => {
                 Some("silkscreen lacks an unambiguous blocker. Supply --silk-pair")
             }
             _ => None,
         }
     }
+}
+
+/// Return the first requested name with no feature on a supplied board.
+/// BoardModel retains populated layers only, so this cannot distinguish
+/// a declared empty layer from a typo or an incomplete import.
+pub(super) fn missing_copper_input(
+    boards: &[kicad::BoardModel],
+    names: &[String],
+) -> Option<String> {
+    for board in boards {
+        for name in names {
+            if !board.copper.iter().any(|feature| feature.layer == *name) {
+                return Some(format!(
+                    "{} has no parsed copper features on requested layer {name}",
+                    board.source
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// Borrow the runner's append-only output for one selection.
@@ -104,11 +140,12 @@ impl<'a> FileCheck<'a> {
         &self,
         check: Check,
         cli: &Cli,
-        gaps: &PairGaps,
+        gerbers: &GerberSelection,
+        missing_copper: Option<&str>,
         boards: &[kicad::BoardModel],
     ) -> CheckRunDisposition {
         use CheckRunDisposition::{Executed, NotApplicable, Uncertain};
-        if let Some(reason) = gaps.reason(check) {
+        if let Some(reason) = missing_copper.or_else(|| gerbers.reason(check)) {
             return Uncertain(reason.into());
         }
         if needs_board_outline(check) && boards.iter().any(|board| board.board_outline.is_none()) {

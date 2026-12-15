@@ -5,7 +5,7 @@
 
 mod coverage;
 
-use coverage::{FileCheck, PairGaps};
+use coverage::{FileCheck, GerberSelection};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -87,8 +87,9 @@ pub struct RunOutcome {
 ///
 /// Loads inputs and rules, schedules checks, matches waivers and completes
 /// any waiver audit. A check without applicable inputs is recorded as
-/// inapplicable. Unresolved pairings and required missing outlines can
-/// make coverage uncertain even with no active findings. Inspect the
+/// inapplicable. Unresolved pairings, required missing outlines and
+/// requested KiCad copper names without features on a supplied board can
+/// leave coverage uncertain even with no active findings. Inspect the
 /// ordered [`Report::coverage`] alongside the findings.
 ///
 /// Prints progress to standard error and the selected
@@ -249,7 +250,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 &conversion_outputs,
             )
         })?;
-        let (cli, pair_gaps) = status_activity("infer Gerber layer roles", || {
+        let (cli, gerbers) = status_activity("infer Gerber layer roles", || {
             Ok(cli_with_inferred_layer_roles(cli, &layers))
         })?;
         let mut boards = status_activity("load KiCad boards", || load_boards(&cli.kicad_pcbs))?;
@@ -350,7 +351,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             &rules,
             &kicad_copper_layers,
             &cli,
-            &pair_gaps,
+            &gerbers,
             &layers,
             &boards,
             &excellon_reports,
@@ -728,6 +729,8 @@ fn progress_check_item(
 
 #[allow(clippy::too_many_arguments)]
 /// Execute the ordered plan with one shared KiCad copper cache for checks that reuse it.
+/// A missing copper match on even one supplied board makes checks
+/// that consume the filter uncertain. Keep findings from all matched features.
 /// Record inspected targets independently of finding count. A geometry refusal becomes
 /// an attributed finding and other errors abort the plan. The caller must finalize
 /// waiver governance after matching the returned findings.
@@ -737,7 +740,7 @@ fn run_checks(
     rules: &EffectiveRules,
     kicad_copper_layers: &[String],
     cli: &Cli,
-    pair_gaps: &PairGaps,
+    gerbers: &GerberSelection,
     layers: &[Layer],
     boards: &[kicad::BoardModel],
     excellon_reports: &[excellon::ExcellonReport],
@@ -751,7 +754,9 @@ fn run_checks(
         std::cell::LazyCell::new(|| ipc356_points.iter().any(|point| point.diameter.is_some()));
     let board_copper_layers = std::cell::OnceCell::<Vec<Vec<(String, PcbRegion)>>>::new();
 
-    let cached_board_copper_layers = || {
+    let missing_copper =
+        std::cell::LazyCell::new(|| coverage::missing_copper_input(boards, kicad_copper_layers));
+    let cached_board_copper_layers = |kicad_copper_layers: &[String]| {
         crate::operations::evaluate("copper-layers", None, || {
             if board_copper_layers.get().is_none() {
                 let layers = boards
@@ -773,10 +778,17 @@ fn run_checks(
         let mut results = FileCheck::new(violations);
         eprintln!("hyperdrc: starting check {check_name}");
 
+        // Observe consumption at the call site, including cache hits. An unrelated
+        // check must never inherit a missing layer from an earlier selection.
+        let mut missing_input = None;
+        let mut selected_copper = || {
+            missing_input = missing_copper.as_deref();
+            kicad_copper_layers
+        };
         let check_result: Result<()> = (|| {
             match check {
                 Check::MaskIslandKeepout => {
-                    for layer_index in selected_layers(layers.len(), &cli.mask_layers) {
+                    for layer_index in gerbers.selected(&cli.mask_layers) {
                         let layer = &layers[layer_index];
                         results.record(checks::mask_island_keepout(
                             &layer_name(layer),
@@ -814,16 +826,18 @@ fn run_checks(
                 Check::BoardEdgeClearance => run_board_edge_clearance(
                     &mut results,
                     rules,
-                    kicad_copper_layers,
+                    selected_copper(),
                     cli,
+                    gerbers,
                     layers,
                     boards,
                 ),
                 Check::BoardOutlineCutoutClearance => run_board_outline_cutout_clearance(
                     &mut results,
                     rules,
-                    kicad_copper_layers,
+                    selected_copper(),
                     cli,
+                    gerbers,
                     layers,
                     boards,
                 ),
@@ -1078,7 +1092,7 @@ fn run_checks(
                                 &layer_name(paste),
                                 &paste.region,
                                 board,
-                                kicad_copper_layers,
+                                selected_copper(),
                                 &rules.min_area,
                             ));
                         }
@@ -1308,9 +1322,9 @@ fn run_checks(
                     }
                 }
                 Check::SilkscreenMinWidth => {
-                    let silk_layers = selected_layers(layers.len(), &cli.silk_layers);
+                    let silk_layers = gerbers.selected(&cli.silk_layers);
                     let item_count = silk_layers.len();
-                    for (item_index, silk_index) in silk_layers.into_iter().enumerate() {
+                    for (item_index, silk_index) in silk_layers.enumerate() {
                         let silk = &layers[silk_index];
                         let name = layer_name(silk);
                         progress_check_item(
@@ -1329,9 +1343,9 @@ fn run_checks(
                     }
                 }
                 Check::SilkscreenTextHeightReadiness => {
-                    let silk_layers = selected_layers(layers.len(), &cli.silk_layers);
+                    let silk_layers = gerbers.selected(&cli.silk_layers);
                     let item_count = silk_layers.len();
-                    for (item_index, silk_index) in silk_layers.into_iter().enumerate() {
+                    for (item_index, silk_index) in silk_layers.enumerate() {
                         let silk = &layers[silk_index];
                         let name = layer_name(silk);
                         progress_check_item(
@@ -1350,12 +1364,12 @@ fn run_checks(
                     }
                 }
                 Check::MinCopperNeck => {
-                    let gerber_copper_layers = selected_layers(layers.len(), &cli.copper_layers);
+                    let gerber_copper_layers = gerbers.selected(&cli.copper_layers);
                     let gerber_copper_layer_count = gerber_copper_layers.len();
                     let item_count = gerber_copper_layer_count
-                        + selected_kicad_copper_layer_count(boards, kicad_copper_layers);
+                        + selected_kicad_copper_layer_count(boards, selected_copper());
 
-                    for (item_index, copper_index) in gerber_copper_layers.into_iter().enumerate() {
+                    for (item_index, copper_index) in gerber_copper_layers.enumerate() {
                         let copper = &layers[copper_index];
                         let name = layer_name(copper);
                         progress_check_item(
@@ -1373,7 +1387,7 @@ fn run_checks(
                         ));
                     }
                     let mut item_index = gerber_copper_layer_count;
-                    for (board, copper_layers) in boards.iter().zip(cached_board_copper_layers()?) {
+                    for (board, copper_layers) in boards.iter().zip(cached_board_copper_layers(selected_copper())?) {
                         for (layer_name, copper) in copper_layers {
                             let name = format!("{}:{layer_name}", board.source);
                             progress_check_item(
@@ -1394,7 +1408,7 @@ fn run_checks(
                     }
                 }
                 Check::AcidTrap => {
-                    for copper_index in selected_layers(layers.len(), &cli.copper_layers) {
+                    for copper_index in gerbers.selected(&cli.copper_layers) {
                         let copper = &layers[copper_index];
                         results.record(checks::acid_trap_candidates(
                             &layer_name(copper),
@@ -1402,7 +1416,7 @@ fn run_checks(
                             &rules.acid_trap_angle,
                         ));
                     }
-                    for (board, copper_layers) in boards.iter().zip(cached_board_copper_layers()?) {
+                    for (board, copper_layers) in boards.iter().zip(cached_board_copper_layers(selected_copper())?) {
                         for (layer_name, copper) in copper_layers {
                             results.record(checks::acid_trap_candidates(
                                 &format!("{}:{layer_name}", board.source),
@@ -1416,7 +1430,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::trace_junction_acid_trap_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.acid_trap_angle,
                             &rules.min_area,
                         ));
@@ -1454,7 +1468,7 @@ fn run_checks(
                         !explicit_layers.is_empty(),
                         checks::duplicate_layer_geometry_readiness(&explicit_layers, &rules.min_area),
                     );
-                    for (board, kicad_layers) in boards.iter().zip(cached_board_copper_layers()?) {
+                    for (board, kicad_layers) in boards.iter().zip(cached_board_copper_layers(selected_copper())?) {
                         for (layer_name, copper) in kicad_layers {
                             let name = format!("{}:{layer_name}", board.source);
                             results.record(checks::layer_sanity(
@@ -1515,7 +1529,7 @@ fn run_checks(
                     }
                     for board in boards {
                         let kicad_copper = board
-                            .copper_layers(kicad_copper_layers)?
+                            .copper_layers(selected_copper())?
                             .into_iter()
                             .map(|(layer_name, copper)| {
                                 (format!("{}:{layer_name}", board.source), copper)
@@ -1553,7 +1567,7 @@ fn run_checks(
                     }
                     for board in boards {
                         let kicad_copper = board
-                            .copper_layers(kicad_copper_layers)?
+                            .copper_layers(selected_copper())?
                             .into_iter()
                             .map(|(layer_name, copper)| {
                                 (format!("{}:{layer_name}", board.source), copper)
@@ -1580,9 +1594,9 @@ fn run_checks(
                     }
                 }
                 Check::SolderMaskSliver => {
-                    let mask_layers = selected_layers(layers.len(), &cli.mask_layers);
+                    let mask_layers = gerbers.selected(&cli.mask_layers);
                     let item_count = mask_layers.len();
-                    for (item_index, mask_index) in mask_layers.into_iter().enumerate() {
+                    for (item_index, mask_index) in mask_layers.enumerate() {
                         let mask = &layers[mask_index];
                         let name = layer_name(mask);
                         progress_check_item(
@@ -1636,7 +1650,7 @@ fn run_checks(
                         results.record(checks::annular_ring(
                             board,
                             &rules.annular_ring,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -1646,7 +1660,7 @@ fn run_checks(
                             board,
                             &rules.annular_ring,
                             &rules.registration_tolerance,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -1654,7 +1668,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::plating_intent(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.ipc356_tolerance,
                         ));
                     }
@@ -1682,7 +1696,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::via_in_pad_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -1701,7 +1715,7 @@ fn run_checks(
                             excellon_drills,
                             excellon_drill_grid,
                             &rules.drill_clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -1839,21 +1853,21 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::copper_width_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_width,
                         ));
                     }
                 }
                 Check::CopperNetIntent => {
                     for board in boards {
-                        results.record(checks::copper_net_intent(board, kicad_copper_layers));
+                        results.record(checks::copper_net_intent(board, selected_copper()));
                     }
                 }
                 Check::TeardropReadiness => {
                     for board in boards {
                         results.record(checks::teardrop_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_width,
                             &rules.min_area,
                         ));
@@ -1863,7 +1877,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_relief_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -1872,7 +1886,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::plane_clearance_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -1881,7 +1895,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::board_edge_exposure_with_grid(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                             SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                         ));
@@ -1891,7 +1905,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::high_speed_edge_readiness_with_grid(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("2")),
                             &rules.min_area,
                             SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
@@ -1902,7 +1916,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::edge_copper_pullback_readiness_with_grid(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                             &rules.min_area,
                             SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
@@ -1914,7 +1928,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::high_voltage_edge_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &edge_clearance,
                             &rules.min_area,
                         ));
@@ -1924,7 +1938,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::controlled_impedance_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -1932,7 +1946,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -1940,7 +1954,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -1949,7 +1963,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_width_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_width,
                             &(&rules.min_width * crate::scalar::scalar("0.5")),
                         ));
@@ -1959,7 +1973,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_neckdown_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_width,
                             &(&rules.net_clearance * crate::scalar::scalar("8")),
                         ));
@@ -1969,7 +1983,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_skew_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -1978,7 +1992,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_to_pair_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("6")),
                         ));
                     }
@@ -1987,7 +2001,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_via_proximity_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -1996,7 +2010,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_via_return_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -2005,7 +2019,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_via_symmetry_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -2013,21 +2027,21 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::differential_pair_return_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("2")),
                         ));
                     }
                 }
                 Check::ReferencePlaneReadiness => {
                     for board in boards {
-                        results.record(checks::reference_plane_readiness(board, kicad_copper_layers));
+                        results.record(checks::reference_plane_readiness(board, selected_copper()));
                     }
                 }
                 Check::ReferencePlaneVoidReadiness => {
                     for board in boards {
                         results.record(checks::reference_plane_void_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2036,7 +2050,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::split_plane_crossing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                             &rules.min_area,
                         ));
@@ -2047,7 +2061,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::return_path_proximity_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &maximum_return_distance,
                         ));
                     }
@@ -2056,7 +2070,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::orphaned_zone_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                         ));
                     }
@@ -2065,7 +2079,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::same_net_island_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                         ));
                     }
@@ -2075,7 +2089,7 @@ fn run_checks(
                         results.record(checks::same_net_drill_break_readiness(
                             board,
                             excellon_drills,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2084,7 +2098,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::different_net_short_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2094,20 +2108,20 @@ fn run_checks(
                         results.record(checks::return_path_readiness(
                             board,
                             &rules.net_clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
                 Check::HighCurrentReadiness => {
                     for board in boards {
-                        results.record(checks::high_current_readiness(board, kicad_copper_layers));
+                        results.record(checks::high_current_readiness(board, selected_copper()));
                     }
                 }
                 Check::PowerViaArrayReadiness => {
                     for board in boards {
                         results.record(checks::power_via_array_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -2117,7 +2131,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::power_via_return_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &return_distance,
                         ));
                     }
@@ -2126,7 +2140,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_via_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             2,
                             &rules.net_clearance,
                         ));
@@ -2136,7 +2150,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_via_distribution_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             2,
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                             &rules.net_clearance,
@@ -2145,7 +2159,7 @@ fn run_checks(
                 }
                 Check::PowerPlaneReadiness => {
                     for board in boards {
-                        results.record(checks::power_plane_readiness(board, kicad_copper_layers));
+                        results.record(checks::power_plane_readiness(board, selected_copper()));
                     }
                 }
                 Check::HighCurrentNeckReadiness => {
@@ -2153,7 +2167,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::high_current_neck_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &minimum_power_width,
                         ));
                     }
@@ -2163,7 +2177,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::power_pad_entry_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                             &minimum_entry_width,
                             2,
@@ -2176,7 +2190,7 @@ fn run_checks(
                         results.record(checks::voltage_clearance_readiness(
                             board,
                             &clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2186,7 +2200,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::protective_earth_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &clearance,
                             &rules.min_area,
                         ));
@@ -2197,7 +2211,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::surge_protection_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &keepout,
                             &rules.min_area,
                         ));
@@ -2209,7 +2223,7 @@ fn run_checks(
                         results.record(checks::sensitive_net_spacing_readiness(
                             board,
                             &clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2220,7 +2234,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::mixed_signal_partition_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &separation,
                             &guard_distance,
                             &rules.min_area,
@@ -2232,7 +2246,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::sensitive_return_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &guard_distance,
                         ));
                     }
@@ -2243,7 +2257,7 @@ fn run_checks(
                         results.record(checks::rf_keepout_readiness(
                             board,
                             &clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2253,7 +2267,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::antenna_copper_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &keepout,
                             &rules.min_area,
                         ));
@@ -2264,7 +2278,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::rf_via_fence_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &fence_distance,
                         ));
                     }
@@ -2273,7 +2287,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::chassis_stitching_readiness_with_grid(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                             SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
                         ));
@@ -2283,7 +2297,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::edge_stitching_readiness_with_grid(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                             &(&rules.net_clearance * crate::scalar::scalar("6")),
                             &rules.min_area,
@@ -2293,14 +2307,14 @@ fn run_checks(
                 }
                 Check::GoldFingerReadiness => {
                     for board in boards {
-                        results.record(checks::gold_finger_readiness(board, kicad_copper_layers));
+                        results.record(checks::gold_finger_readiness(board, selected_copper()));
                     }
                 }
                 Check::GoldFingerEdgeReadiness => {
                     for board in boards {
                         results.record(checks::gold_finger_edge_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
                         ));
                     }
@@ -2309,7 +2323,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::gold_finger_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance,
                             &rules.min_area,
                         ));
@@ -2320,7 +2334,7 @@ fn run_checks(
                         results.record(checks::gold_finger_drill_keepout_readiness(
                             board,
                             excellon_drills,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
                             &rules.min_area,
                         ));
@@ -2330,7 +2344,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::component_edge_clearance_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.component_edge_clearance,
                         ));
                     }
@@ -2340,7 +2354,7 @@ fn run_checks(
                         results.record(checks::component_hole_clearance_readiness(
                             board,
                             excellon_drills,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.component_hole_clearance,
                             &rules.min_area,
                         ));
@@ -2350,7 +2364,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::component_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.component_edge_clearance,
                             &rules.assembly.connector_min_pad_dimension,
                         ));
@@ -2360,7 +2374,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::connector_rework_clearance_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.connector_rework_clearance,
                             &rules.assembly.connector_min_pad_dimension,
                         ));
@@ -2370,7 +2384,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::pad_pair_asymmetry_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.pad_pair_max_gap,
                             &rules.assembly.pad_pair_max_area_ratio,
                             &rules.assembly.pad_pair_max_pad_dimension,
@@ -2381,7 +2395,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::connector_return_path_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
                             &(&rules.net_clearance * crate::scalar::scalar("6")),
                         ));
@@ -2391,7 +2405,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::decoupling_proximity_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("6")),
                         ));
                     }
@@ -2400,7 +2414,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::esd_protection_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
                             &(&rules.net_clearance * crate::scalar::scalar("8")),
                         ));
@@ -2410,7 +2424,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::esd_return_path_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -2419,7 +2433,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::switch_node_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance * crate::scalar::scalar("4"),
                             &rules.min_area,
                         ));
@@ -2429,7 +2443,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::inductor_copper_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.net_clearance * crate::scalar::scalar("6"),
                             &rules.min_area,
                         ));
@@ -2440,7 +2454,7 @@ fn run_checks(
                         results.record(checks::testpoint_coverage_readiness(
                             board,
                             ipc356_points,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ));
                     }
                 }
@@ -2465,7 +2479,7 @@ fn run_checks(
                             checks::testpoint_copper_clearance_readiness(
                                 board,
                                 ipc356_points,
-                                kicad_copper_layers,
+                                selected_copper(),
                                 &rules.assembly.testpoint_min_diameter,
                                 &rules.assembly.testpoint_min_spacing,
                                 &rules.min_area,
@@ -2500,7 +2514,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::fiducial_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.fiducial_edge_clearance,
                         ));
                     }
@@ -2509,7 +2523,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::local_fiducial_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.local_fiducial_pitch,
                             &rules.assembly.local_fiducial_search_radius,
                         ));
@@ -2519,7 +2533,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::fiducial_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.fiducial_edge_clearance,
                             &rules.min_area,
                         ));
@@ -2529,7 +2543,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::dense_pad_escape_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.dense_pad_pitch,
                             &rules.assembly.dense_pad_via_search_radius,
                         ));
@@ -2539,7 +2553,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::dense_pad_via_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.dense_pad_pitch,
                             &rules.assembly.dense_pad_via_search_radius,
                             &rules.net_clearance,
@@ -2551,7 +2565,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::dense_pad_mask_bridge_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.dense_pad_pitch,
                             &rules.min_mask_width,
                         ));
@@ -2569,7 +2583,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::selective_wave_solder_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             keepout,
                             &rules.min_area,
                         ));
@@ -2579,7 +2593,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::press_fit_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.press_fit_keepout,
                             &rules.min_area,
                         ));
@@ -2589,7 +2603,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::conformal_coating_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.assembly.conformal_coating_keepout,
                             &rules.min_area,
                         ));
@@ -2599,7 +2613,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_pad_via_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.min_width * crate::scalar::scalar("12")),
                         ));
                     }
@@ -2608,7 +2622,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_copper_area_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("8")),
                         ));
                     }
@@ -2617,7 +2631,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::hot_component_spacing_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.net_clearance * crate::scalar::scalar("6")),
                             &rules.min_area,
                         ));
@@ -2628,7 +2642,7 @@ fn run_checks(
                         results.record(checks::thermal_mechanical_keepout_readiness(
                             board,
                             excellon_drills,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("3")),
                             &rules.min_area,
                         ));
@@ -2638,7 +2652,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::mounting_hole_grounding_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.panel_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -2647,7 +2661,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::mounting_hole_copper_keepout_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.panel_clearance,
                             &rules.min_area,
                         ));
@@ -2666,7 +2680,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::mounting_hole_plating_intent_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &(&rules.panel_clearance * crate::scalar::scalar("4")),
                         ));
                     }
@@ -2700,7 +2714,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::edge_plating_intent_readiness(
                             board,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.panel_clearance,
                             &rules.min_area,
                         ));
@@ -2726,7 +2740,7 @@ fn run_checks(
                         results.record(checks::net_spacing(
                             board,
                             &rules.net_clearance,
-                            kicad_copper_layers,
+                            selected_copper(),
                             &rules.min_area,
                         ));
                     }
@@ -2840,7 +2854,7 @@ fn run_checks(
                             &config.net_classes,
                             config.stackup.as_ref(),
                             boards,
-                            kicad_copper_layers,
+                            selected_copper(),
                         ),
                     );
                 }
@@ -2883,7 +2897,7 @@ fn run_checks(
                 return Err(error);
             }
         }
-        let disposition = results.disposition(check, cli, pair_gaps, boards);
+        let disposition = results.disposition(check, cli, gerbers, missing_input, boards);
         if let CheckRunDisposition::Uncertain(reason) = &disposition {
             eprintln!("hyperdrc: uncertain {check_name}: {reason}");
         }
@@ -3575,12 +3589,13 @@ fn run_board_edge_clearance(
     rules: &EffectiveRules,
     kicad_copper_layers: &[String],
     cli: &Cli,
+    gerbers: &GerberSelection,
     layers: &[Layer],
     boards: &[kicad::BoardModel],
 ) {
     if let Some(board_index) = cli.board_outline {
         let board = &layers[board_index];
-        for copper_index in selected_layers(layers.len(), &cli.copper_layers) {
+        for copper_index in gerbers.selected(&cli.copper_layers) {
             if copper_index == board_index {
                 continue;
             }
@@ -3627,12 +3642,13 @@ fn run_board_outline_cutout_clearance(
     rules: &EffectiveRules,
     kicad_copper_layers: &[String],
     cli: &Cli,
+    gerbers: &GerberSelection,
     layers: &[Layer],
     boards: &[kicad::BoardModel],
 ) {
     if let Some(board_index) = cli.board_outline {
         let outline = &layers[board_index];
-        for copper_index in selected_layers(layers.len(), &cli.copper_layers) {
+        for copper_index in gerbers.selected(&cli.copper_layers) {
             if copper_index == board_index {
                 continue;
             }
@@ -3700,15 +3716,25 @@ enum InferredGerberRole {
     BottomSilk,
     /// Profile candidate selected automatically only when unique.
     Outline,
-    /// Unrecognized role that remains eligible for explicit selection.
+    /// Unrecognized role eligible for explicit selection or standalone fallback.
     Other,
 }
 
 /// Fill only unspecified selections, retaining evidence of ambiguous or missing partners.
 /// Inference needs a unique outline and a unique pair on each recognized side.
-fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, PairGaps) {
-    let mut gaps = PairGaps::default();
+fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, GerberSelection) {
     let roles = layers.iter().map(infer_gerber_role).collect::<Vec<_>>();
+
+    let mut gerbers = GerberSelection {
+        unassigned: layer_indexes_with_roles(&roles, &[InferredGerberRole::Other]),
+        ..Default::default()
+    };
+    gerbers.unassigned.retain(|index| {
+        cli.board_outline != Some(*index)
+            && !cli.copper_layers.contains(index)
+            && !cli.mask_layers.contains(index)
+            && !cli.silk_layers.contains(index)
+    });
 
     if cli.board_outline.is_none() {
         let outlines = layer_indexes_with_roles(&roles, &[InferredGerberRole::Outline]);
@@ -3752,7 +3778,7 @@ fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, PairGa
         ))
         .map(|(paste, copper)| format!("{paste}:{copper}"))
         .collect();
-        gaps.paste = cli.paste_pairs.len()
+        gerbers.paste_gap = cli.paste_pairs.len()
             < roles
                 .iter()
                 .filter(|role| {
@@ -3777,7 +3803,7 @@ fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, PairGa
         ))
         .map(|(copper, mask)| format!("{copper}:{mask}"))
         .collect();
-        gaps.mask = cli.mask_pairs.len()
+        gerbers.mask_gap = cli.mask_pairs.len()
             < roles
                 .iter()
                 .filter(|role| {
@@ -3793,7 +3819,7 @@ fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, PairGa
             .into_iter()
             .map(|(silk, blocker)| format!("{silk}:{blocker}"))
             .collect();
-        gaps.silk = cli.silk_pairs.len()
+        gerbers.silk_gap = cli.silk_pairs.len()
             < roles
                 .iter()
                 .filter(|role| {
@@ -3815,7 +3841,7 @@ fn cli_with_inferred_layer_roles(mut cli: Cli, layers: &[Layer]) -> (Cli, PairGa
         cli.mask_pairs,
         cli.silk_pairs
     );
-    (cli, gaps)
+    (cli, gerbers)
 }
 
 /// Prefer a recognized file function over path conventions and retain unknown roles.
@@ -3981,49 +4007,20 @@ fn inferred_same_side_pairs(
     }
 }
 
-/// Prefer a unique mask for each side’s legend, falling back to unique copper on that side.
+/// Require a unique same-side mask when present. Only a side without
+/// masks can fall back to a unique copper blocker.
 fn inferred_silkscreen_pairs(roles: &[InferredGerberRole]) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    pairs.extend(inferred_same_side_pairs(
-        roles,
-        InferredGerberRole::TopSilk,
-        InferredGerberRole::TopMask,
-    ));
-    if pairs
-        .iter()
-        .all(|(silk, _)| roles[*silk] != InferredGerberRole::TopSilk)
-    {
-        pairs.extend(inferred_same_side_pairs(
-            roles,
-            InferredGerberRole::TopSilk,
-            InferredGerberRole::TopCopper,
-        ));
-    }
-    pairs.extend(inferred_same_side_pairs(
-        roles,
-        InferredGerberRole::BottomSilk,
-        InferredGerberRole::BottomMask,
-    ));
-    if pairs
-        .iter()
-        .all(|(silk, _)| roles[*silk] != InferredGerberRole::BottomSilk)
-    {
-        pairs.extend(inferred_same_side_pairs(
-            roles,
-            InferredGerberRole::BottomSilk,
-            InferredGerberRole::BottomCopper,
-        ));
-    }
-    pairs
-}
-
-/// Use explicit indices in the specified order or all Gerber indices when empty.
-fn selected_layers(layer_count: usize, explicit_layers: &[usize]) -> Vec<usize> {
-    if explicit_layers.is_empty() {
-        return (0..layer_count).collect();
-    }
-
-    explicit_layers.to_vec()
+    use InferredGerberRole::*;
+    [
+        (TopSilk, TopMask, TopCopper),
+        (BottomSilk, BottomMask, BottomCopper),
+    ]
+    .into_iter()
+    .flat_map(|(silk, mask, copper)| {
+        let blocker = if roles.contains(&mask) { mask } else { copper };
+        inferred_same_side_pairs(roles, silk, blocker)
+    })
+    .collect()
 }
 
 /// Count distinct selected feature layer names per board for the progress denominator.
@@ -8845,6 +8842,186 @@ pub(crate) mod tests {
                 .iter()
                 .all(|record| record.status == Passed)
         );
+    }
+
+    /// Restrict single-role checks to the selected family, with unassigned input as fallback.
+    #[test]
+    fn file_coverage_restricts_gerber_fallback() {
+        use crate::CheckExecutionStatus::{NotApplicable as Absent, Passed};
+        let dir = tempfile::tempdir().unwrap();
+        let mut cli = Cli::parse_from([
+            "hyperdrc",
+            "--min-width",
+            "0",
+            "--min-mask-width",
+            "0",
+            "--keepout",
+            "0",
+        ]);
+        cli.checks = vec![
+            Check::SilkscreenMinWidth,
+            Check::SilkscreenTextHeightReadiness,
+            Check::SolderMaskSliver,
+            Check::MaskIslandKeepout,
+            Check::MinCopperNeck,
+            Check::AcidTrap,
+        ];
+        for (name, assigned, expected) in [
+            (
+                "a.gtl",
+                false,
+                [Absent, Absent, Absent, Absent, Passed, Passed],
+            ),
+            (
+                "a.gts",
+                false,
+                [Absent, Absent, Passed, Passed, Absent, Absent],
+            ),
+            (
+                "a.gto",
+                false,
+                [Passed, Passed, Absent, Absent, Absent, Absent],
+            ),
+            ("a.gko", false, [Absent; 6]),
+            ("unknown.gbr", false, [Passed; 6]),
+            (
+                "unknown.gbr",
+                true,
+                [Passed, Passed, Absent, Absent, Absent, Absent],
+            ),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(
+                &path,
+                "G04 pad*\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10R,1X2*%\nD10*\nX0Y0D03*\nM02*\n",
+            )
+            .unwrap();
+            cli.files = vec![path];
+            cli.silk_layers = if assigned { vec![0] } else { vec![] };
+            let report = run(cli.clone()).unwrap().report;
+            assert_eq!(
+                report
+                    .coverage
+                    .checks
+                    .iter()
+                    .map(|r| r.status)
+                    .collect::<Vec<_>>(),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    /// Copper can stand in for an absent mask. Duplicate masks require an explicit blocker.
+    #[test]
+    fn file_coverage_preserves_ambiguous_silk_blockers() {
+        use crate::CheckExecutionStatus::{Failed, Uncertain};
+        let dir = tempfile::tempdir().unwrap();
+        let mut cli = Cli::parse_from(["hyperdrc"]);
+        cli.checks = vec![Check::SilkscreenOverlap, Check::SilkscreenClearance];
+        for name in ["a.gto", "a.gtl", "a.gts", "b.gts"] {
+            let path = dir.path().join(name);
+            fs::write(&path, VALID_GERBER).unwrap();
+            cli.files.push(path);
+        }
+        let report = run(cli.clone()).unwrap().report;
+        assert!(report.coverage.checks.iter().all(|r| r.status == Uncertain));
+        assert!(report.violations.is_empty());
+        let mut both = cli.clone();
+        for name in ["a.gbo", "a.gbl"] {
+            let path = dir.path().join(name);
+            fs::write(&path, VALID_GERBER).unwrap();
+            both.files.push(path);
+        }
+        let report = run(both).unwrap().report;
+        assert!(report.coverage.checks.iter().all(|r| r.status == Uncertain));
+        assert_eq!(report.violations.len(), 2);
+        assert!(
+            report
+                .violations
+                .iter()
+                .all(|v| v.layers.iter().any(|name| name.ends_with("a.gbl")))
+        );
+        let mut explicit = cli.clone();
+        explicit.silk_pairs = vec!["0:2".into()];
+        cli.files.truncate(2);
+        for (input, blocker) in [(explicit, "a.gts"), (cli, "a.gtl")] {
+            let report = run(input).unwrap().report;
+            assert!(report.coverage.checks.iter().all(|r| r.status == Failed));
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .all(|v| v.layers.iter().any(|name| name.ends_with(blocker)))
+            );
+        }
+    }
+
+    /// Check filter evidence across direct feature checks and cached layer consumers.
+    /// An unrelated board check still reports its own missing outline.
+    #[test]
+    fn file_coverage_tracks_unmatched_kicad_copper_names() {
+        use crate::CheckExecutionStatus::{Failed, Passed, Uncertain};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pad.kicad_pcb");
+        fs::write(
+            &path,
+            r#"(kicad_pcb (net 1 signal) (footprint "Fixture" (layer "F.Cu") (at 0 0)
+            (pad "1" smd rect (at 0 0) (size 1 2) (layers "F.Cu") (net 1 signal))))"#,
+        )
+        .unwrap();
+        let config = dir.path().join("rules.json");
+        fs::write(&config, r#"{"kicad_copper_layers":["B.Cu"]}"#).unwrap();
+        let mut cli = Cli::parse_from([
+            "hyperdrc",
+            "--kicad-pcb",
+            path.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ]);
+        cli.checks = vec![
+            Check::CopperWidthReadiness,
+            Check::CopperNetIntent,
+            Check::LayerSanity,
+            Check::MinCopperNeck,
+            Check::BoardOutlineSanity,
+        ];
+        for mixed in [false, true] {
+            if mixed {
+                cli.kicad_copper_layers = vec!["F.Cu".into(), "B.Cu".into()];
+                cli.min_width = Some("2".parse().unwrap());
+            }
+            let report = run(cli.clone()).unwrap().report;
+            assert_eq!(report.coverage.checks[4].status, Failed);
+            for record in &report.coverage.checks[..4] {
+                assert_eq!(record.status, Uncertain);
+                assert!(record.reason.as_ref().unwrap().contains("B.Cu"));
+            }
+            assert_eq!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.check == "copper-width-readiness"),
+                mixed
+            );
+        }
+        cli.kicad_copper_layers = vec!["F.Cu".into()];
+        cli.min_width = Some("0.1".parse().unwrap());
+        let report = run(cli.clone()).unwrap().report;
+        assert!(
+            report.coverage.checks[..4]
+                .iter()
+                .all(|r| r.status == Passed)
+        );
+        let empty = dir.path().join("declared-empty.kicad_pcb");
+        fs::write(&empty, r#"(kicad_pcb (layers (0 "F.Cu" signal)))"#).unwrap();
+        cli.kicad_pcbs.push(empty);
+        let report = run(cli).unwrap().report;
+        for record in &report.coverage.checks[..4] {
+            assert_eq!(record.status, Uncertain);
+            let reason = record.reason.as_ref().unwrap();
+            assert!(reason.contains("declared-empty.kicad_pcb") && reason.contains("F.Cu"));
+        }
     }
 
     /// A unit-wide pad fails a just-larger JSON minimum and passes an exact CLI override.
