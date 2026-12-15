@@ -784,3 +784,5 @@ fn native_keepout_grid_rejects_certified_axis_gaps() {
     assert_eq!(at(2.into(), scalar("1e400")), [0, 1, 2]);
     assert_eq!(at(scalar("1e400"), 1.into()), [0, 1, 2]);
 }
+
+mod keepout;

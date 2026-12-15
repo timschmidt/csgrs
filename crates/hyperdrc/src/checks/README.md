@@ -452,8 +452,28 @@ turning each layer pair into a full cross product.
 IPC-D-356 annotation, coverage, and drill-diameter checks use point/drill
 spatial indexes before exact tolerance matching so large electrical-test
 sidecars do not scan every parsed KiCad feature.
-Plane-clearance readiness indexes copper zones before exact non-plated
-drill-keepout overlap review, keeping sparse mechanical/plane fields bounded.
+Plane-clearance readiness intersects non-plated drill disks with selected
+zones. Only connected overlap components strictly above the area cutoff
+qualify. A zone may contain the center while covering only part of the hole.
+The location pair identifies the drill and the zone anchor. The polygons
+show the qualifying overlap.
+
+Component-hole, thermal, solder, press-fit and mounting reviews also
+schedule native disks against outward copper bounds. An unavailable
+finite radius or center keeps candidates eligible. Sparse grids can
+reduce the work, but a review may still need every pair. Local failures
+retain other findings. Exhaustion rejects the review.
+
+| Rule | When no overlap component exceeds the area cutoff |
+| --- | --- |
+| Plane clearance and press-fit | No warning |
+| Component-hole, thermal-mechanical and selective wave solder | Warn on boundary contact |
+| Mounting-hole copper keepout | Warn within a second keepout distance from the expanded boundary |
+
+Solder and press-fit skip pads on the same known net. Mounting review
+excludes ground and chassis copper. It needs finite markers only for a
+boundary-only warning. The separate grounding and plating checks compare
+native anchor distances and keep each hole's diagnostics in board order.
 Panelization clearance uses a blocker/copper AABB broad phase before exact
 panel-feature intersection or boundary-distance review.
 Via-in-pad readiness uses the copper spatial index before same-net

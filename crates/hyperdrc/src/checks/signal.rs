@@ -8,6 +8,7 @@
 //! return-current paths. Results are suspect around split planes, unusual net
 //! names, and intentional guard structures that are not parsed as copper.
 
+use super::spatial::native_radius_upper;
 use crate::PcbRegionExt;
 use crate::Scalar;
 
@@ -48,7 +49,7 @@ pub fn sensitive_net_spacing_readiness(
             .copied()
             .filter(|feature| feature.net.as_deref().is_some_and(looks_noisy_net))
             .collect::<Vec<_>>();
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let noisy_index = CopperSpatialIndex::new(&noisy_features, broad_phase_clearance);
         log::trace!(
             "sensitive-net spacing readiness: source={} features={} sensitive={} noisy={} buckets={} clearance={clearance:.6}",
@@ -167,7 +168,7 @@ pub fn sensitive_return_readiness(
             .copied()
             .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
             .collect::<Vec<_>>();
-        let broad_phase_guard = scalar_broad_phase_radius(guard_distance);
+        let broad_phase_guard = native_radius_upper(guard_distance);
         let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_guard);
         log::trace!(
             "sensitive-return readiness: source={} features={} ground_features={} buckets={} guard_distance={guard_distance:.6}",
@@ -262,7 +263,7 @@ pub fn mixed_signal_partition_readiness(
             .copied()
             .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
             .collect::<Vec<_>>();
-        let broad_phase_guard = scalar_broad_phase_radius(guard_distance);
+        let broad_phase_guard = native_radius_upper(guard_distance);
         let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_guard);
         let sensitive_indices = features
             .iter()
@@ -285,7 +286,7 @@ pub fn mixed_signal_partition_readiness(
                     .is_some_and(looks_digital_control_net)
             })
             .collect::<Vec<_>>();
-        let broad_phase_separation = scalar_broad_phase_radius(separation);
+        let broad_phase_separation = native_radius_upper(separation);
         let digital_index = CopperSpatialIndex::new(&digital_features, broad_phase_separation);
         log::trace!(
             "mixed-signal partition readiness: source={} features={} sensitive={} digital={} digital_buckets={} ground_features={} ground_buckets={} separation={separation:.6} guard_distance={guard_distance:.6}",
@@ -494,11 +495,7 @@ fn copper_features_touch(
     tolerance: &Scalar,
     requested_check: &str,
 ) -> Result<bool, Box<Violation>> {
-    if !regiones_within_clearance(
-        &left.region,
-        &right.region,
-        scalar_broad_phase_radius(tolerance),
-    ) {
+    if !regiones_within_clearance(&left.region, &right.region, native_radius_upper(tolerance)) {
         return Ok(false);
     }
 
@@ -520,17 +517,6 @@ fn copper_features_touch(
                 uncertainty,
             ))
         })
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("signal broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
 }
 
 fn regiones_within_clearance(

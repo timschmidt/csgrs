@@ -8,13 +8,16 @@
 //! inference, copper-area proxies, and via-count rules are suspect near heat
 //! spreaders, enclosures, unusual airflow, and package-specific requirements.
 
+use super::drill::keepout::DiskReview;
+use super::drill::keepout::mechanical_drills;
+use super::spatial::native_radius_upper;
 use crate::checks::spatial::CopperSpatialIndex;
 use crate::checks::spread::maximum_point_spread;
 use crate::checks::{intersection_for_check, offset_for_check};
 use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
+use crate::{PcbRegion, PcbRegionExt, Scalar};
 
 mod copper_area;
 pub use copper_area::thermal_copper_area_readiness;
@@ -121,7 +124,7 @@ pub fn thermal_via_readiness(
             .copied()
             .filter(|feature| feature.kind == CopperKind::Via)
             .collect::<Vec<_>>();
-        let broad_phase_tolerance = scalar_broad_phase_radius(anchor_tolerance);
+        let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
         let via_index = CopperSpatialIndex::new(&vias, broad_phase_tolerance);
         let mut violations = Vec::new();
         let mut candidate_vias = 0usize;
@@ -210,7 +213,7 @@ pub fn thermal_via_distribution_readiness(
                 .copied()
                 .filter(|feature| feature.kind == CopperKind::Via)
                 .collect::<Vec<_>>();
-            let broad_phase_tolerance = scalar_broad_phase_radius(anchor_tolerance);
+            let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
             let via_index = CopperSpatialIndex::new(&vias, broad_phase_tolerance);
             let mut violations = Vec::new();
             let mut candidate_vias = 0usize;
@@ -418,7 +421,7 @@ pub fn hot_component_spacing_readiness(
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("hot-component-spacing-readiness", &[&board.source], || {
         let features = selected_copper_features(board, selected_layers);
-        let broad_phase_spacing = scalar_broad_phase_radius(spacing);
+        let broad_phase_spacing = native_radius_upper(spacing);
         let feature_index = CopperSpatialIndex::new(&features, broad_phase_spacing);
         let hot_features = features
             .iter()
@@ -519,13 +522,11 @@ pub fn hot_component_spacing_readiness(
     })
 }
 
-/// Review likely hot copper against mechanical keepout holes.
-///
-/// Heatsink screws, standoffs, chassis contacts, and airflow blockers are
-/// mechanical/thermal constraints that copper DRC alone cannot prove. This
-/// check uses non-plated drill keepouts and exact CSG overlap after spatial
-/// culling to flag packages that need heatsink, enclosure, or assembly drawing
-/// review.
+/// Compare selected copper on likely hot nets with board and sidecar
+/// non-plated holes expanded by `keepout`. Report components above
+/// `min_area` or exact boundary contact when none qualify. A failed
+/// query stays uncertain. This geometric screen cannot prove heat flow
+/// or hardware clearance for unmodeled objects.
 pub fn thermal_mechanical_keepout_readiness(
     board: &BoardModel,
     extra_drills: &[DrillFeature],
@@ -533,131 +534,12 @@ pub fn thermal_mechanical_keepout_readiness(
     keepout: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "thermal-mechanical-keepout-readiness",
-        &[&board.source],
-        || {
-            let mut mechanical_drills = board
-                .drills
-                .iter()
-                .chain(extra_drills.iter())
-                .filter(|drill| !drill.plated)
-                .collect::<Vec<_>>();
-            mechanical_drills.sort_by(|left, right| {
-                crate::scalar::compare(&left.location[0], &right.location[0])
-                    .expect("exact drill x coordinates must be comparable")
-                    .then_with(|| {
-                        crate::scalar::compare(&left.location[1], &right.location[1])
-                            .expect("exact drill y coordinates must be comparable")
-                    })
-                    .then_with(|| {
-                        crate::scalar::compare(&left.diameter, &right.diameter)
-                            .expect("exact drill diameters must be comparable")
-                    })
-            });
-
-            let hot_features = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.net.as_deref().is_some_and(looks_hot_component_net))
-                .collect::<Vec<_>>();
-            let broad_phase_keepout = scalar_broad_phase_radius(keepout);
-            let hot_index = CopperSpatialIndex::new(&hot_features, broad_phase_keepout);
-            log::trace!(
-                "thermal mechanical-keepout readiness: source={} hot_features={} buckets={} mechanical_drills={} keepout={keepout:#.6}",
-                board.source,
-                hot_features.len(),
-                hot_index.bucket_count(),
-                mechanical_drills.len(),
-                keepout = keepout.diagnostic_decimal(-256),
-            );
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-
-            for drill in mechanical_drills {
-                let drill_radius = crate::scalar::half(&drill.diameter);
-                let keepout_radius = drill_radius + keepout;
-                let broad_phase_radius = scalar_broad_phase_radius(&keepout_radius);
-                let center = drill.try_location_f64()?;
-                let broad_candidates = hot_index.all_layers_near_circle(center, broad_phase_radius);
-                candidate_count += broad_candidates.len();
-                let candidates = broad_candidates
-                    .into_iter()
-                    .filter(|&index| {
-                        feature_may_touch_circle(hot_features[index], center, broad_phase_radius)
-                    })
-                    .collect::<Vec<_>>();
-                if candidates.is_empty() {
-                    continue;
-                }
-                let keepout_region = PcbRegion::new(
-                    crate::geometry::circle_region(
-                        &[drill.location[0].clone(), drill.location[1].clone()],
-                        &(keepout_radius),
-                    )?,
-                    Some(LayerMetadata {
-                        name: "thermal mechanical keepout".to_string(),
-                    }),
-                );
-
-                for hot_index in candidates {
-                    let hot = hot_features[hot_index];
-                    exact_pair_count += 1;
-                    let overlap = match intersection_for_check(
-                        &keepout_region,
-                        &hot.region,
-                        "thermal-mechanical-keepout-readiness",
-                        vec![hot.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && (crate::checks::boundaries_within_for_check(
-                            &keepout_region,
-                            &hot.region,
-                            &Scalar::zero(),
-                            "thermal-mechanical-keepout-readiness",
-                            &[&hot.layer],
-                            &mut violations,
-                        ) == Some(true));
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "thermal-mechanical-keepout-readiness",
-                Severity::Warning,
-                vec![hot.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    drill.try_location_f64()?,
-                    hot.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely hot feature {:?} is inside mechanical thermal keepout {keepout:#.6}; review heatsink, standoff, screw, chassis, and airflow clearance",
-                    hot.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "thermal mechanical-keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
+    let drills = mechanical_drills(board, extra_drills);
+    let hot = selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter(|f| f.net.as_deref().is_some_and(looks_hot_component_net))
+        .collect::<Vec<_>>();
+    DiskReview::Thermal.review(board, &drills, &hot, keepout, min_area)
 }
 
 fn thermal_zone_vias_indexed<'a>(
@@ -732,17 +614,6 @@ fn feature_contains_point_scalar(
         })
 }
 
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("thermal broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
-}
-
 fn selected_copper_features<'a>(
     board: &'a BoardModel,
     selected_layers: &[String],
@@ -766,17 +637,6 @@ fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64
         && left_bounds.max().x + clearance >= right_bounds.min().x
         && left_bounds.min().y - clearance <= right_bounds.max().y
         && left_bounds.max().y + clearance >= right_bounds.min().y
-}
-
-fn feature_may_touch_circle(feature: &CopperFeature, center: [f64; 2], radius: f64) -> bool {
-    let Some(bounds) = feature.region.conservative_bounds() else {
-        return true;
-    };
-
-    center[0] - radius <= bounds.max().x
-        && center[0] + radius >= bounds.min().x
-        && center[1] - radius <= bounds.max().y
-        && center[1] + radius >= bounds.min().y
 }
 
 fn looks_high_current_net(net: &str) -> bool {

@@ -8,6 +8,9 @@
 //! bodies, tooling envelopes, and process keepouts. Suspect results need review
 //! against the assembly drawing, package data, and fixture/process constraints.
 
+use super::drill::keepout::DiskReview;
+use super::drill::keepout::mechanical_drills;
+use super::spatial::native_radius_upper;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::checks::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect_margin};
@@ -46,7 +49,7 @@ pub fn component_edge_clearance_readiness(
             };
 
             let outline_rect = axis_aligned_outline_rect(outline);
-            let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+            let broad_phase_clearance = native_radius_upper(clearance);
             let candidate_pads = selected_copper_features(board, selected_layers)
                 .into_iter()
                 .filter(|feature| feature.kind == CopperKind::Pad)
@@ -110,13 +113,11 @@ pub fn component_edge_clearance_readiness(
     )
 }
 
-/// Review component-pad proxies against non-plated mechanical-hole keepouts.
-///
-/// IPC-7351B treats component placement envelopes, courtyard spacing, and
-/// board-edge/process keepouts as assembly constraints. Because the current
-/// model does not carry full package bodies, this check uses parsed pads as
-/// conservative component proxies and applies a spatial broad phase before
-/// exact circular keepout intersection.
+/// Warn on selected non-fiducial pad proxies near board or sidecar
+/// non-plated holes. Expand the native hole radius by the signed clearance.
+/// Report overlap components strictly above `min_area` or, if none qualify,
+/// exact boundary contact. Pads stand in for component bodies. Invalid
+/// radii and failed geometry or marker conversions produce uncertainty.
 pub fn component_hole_clearance_readiness(
     board: &BoardModel,
     extra_drills: &[DrillFeature],
@@ -124,125 +125,9 @@ pub fn component_hole_clearance_readiness(
     clearance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "component-hole-clearance-readiness",
-        &[&board.source],
-        || {
-            let mut mechanical_drills = board
-                .drills
-                .iter()
-                .chain(extra_drills.iter())
-                .filter(|drill| !drill.plated)
-                .collect::<Vec<_>>();
-            mechanical_drills.sort_by(|left, right| {
-                crate::scalar::compare(&left.location[0], &right.location[0])
-                    .expect("exact drill x coordinates must be comparable")
-                    .then_with(|| {
-                        crate::scalar::compare(&left.location[1], &right.location[1])
-                            .expect("exact drill y coordinates must be comparable")
-                    })
-                    .then_with(|| {
-                        crate::scalar::compare(&left.diameter, &right.diameter)
-                            .expect("exact drill diameters must be comparable")
-                    })
-            });
-
-            let pads = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.kind == CopperKind::Pad)
-                .filter(|feature| !likely_fiducial(feature))
-                .collect::<Vec<_>>();
-            let broad_phase_clearance = scalar_broad_phase_radius(clearance);
-            let pad_index = FeatureGridIndex::new(&pads, broad_phase_clearance);
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            log::trace!(
-                "component-hole clearance readiness: source={} mechanical_drills={} pads={} buckets={} clearance={clearance:#.6} min_area={min_area:#.9}",
-                board.source,
-                mechanical_drills.len(),
-                pads.len(),
-                pad_index.bucket_count(),
-                clearance = clearance.diagnostic_decimal(-256),
-                min_area = min_area.diagnostic_decimal(-256),
-            );
-
-            for drill in mechanical_drills {
-                let drill_radius = crate::scalar::half(&drill.diameter);
-                let keepout_radius = drill_radius + clearance;
-                let broad_phase_radius = scalar_broad_phase_radius(&keepout_radius);
-                let center = drill.try_location_f64()?;
-                let broad_candidates = pad_index.near_circle(center, broad_phase_radius);
-                candidate_count += broad_candidates.len();
-                let candidates = broad_candidates
-                    .into_iter()
-                    .filter(|&index| {
-                        feature_may_touch_circle(pads[index], center, broad_phase_radius)
-                    })
-                    .collect::<Vec<_>>();
-                if candidates.is_empty() {
-                    continue;
-                }
-                let keepout = PcbRegion::new(
-                    crate::geometry::circle_region(
-                        &[drill.location[0].clone(), drill.location[1].clone()],
-                        &(keepout_radius),
-                    )?,
-                    Some(LayerMetadata {
-                        name: "mechanical hole keepout".to_string(),
-                    }),
-                );
-
-                for pad_index in candidates {
-                    let pad = pads[pad_index];
-                    let overlap = match intersection_for_check(
-                        &keepout,
-                        &pad.region,
-                        "component-hole-clearance-readiness",
-                        vec![pad.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && (crate::checks::boundaries_within_for_check(
-                            &keepout,
-                            &pad.region,
-                            &Scalar::zero(),
-                            "component-hole-clearance-readiness",
-                            &[&pad.layer],
-                            &mut violations,
-                        ) == Some(true));
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "component-hole-clearance-readiness",
-                Severity::Warning,
-                vec![pad.layer.clone()],
-                None,
-                shapes,
-                vec![drill.try_location_f64()?, pad.try_location_f64()?],
-                Some(format!(
-                    "component pad is within mechanical hole clearance {clearance:#.6}; review screw, standoff, slot, chassis, or connector keepout",
-                    clearance = clearance.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "component-hole clearance readiness: source={} candidate_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
+    let drills = mechanical_drills(board, extra_drills);
+    let pads = component_pads(board, selected_layers);
+    DiskReview::Component.review(board, &drills, &pads, clearance, min_area)
 }
 
 /// Review spacing between large component-pad proxies on the same side.
@@ -285,7 +170,7 @@ pub fn component_spacing_readiness(
             }
         }
 
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let candidate_pairs = same_layer_feature_candidate_pairs(&pads, broad_phase_clearance);
         log::trace!(
             "component spacing readiness: source={} pads={} candidate_pairs={} clearance={clearance:#.6} minimum_pad_dimension={minimum_pad_dimension:#.6}",
@@ -412,7 +297,7 @@ pub fn connector_rework_clearance_readiness(
                 }
             }
 
-            let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+            let broad_phase_clearance = native_radius_upper(clearance);
             let candidate_pairs = same_layer_feature_candidate_pairs(&pads, broad_phase_clearance);
             log::trace!(
                 "connector rework clearance readiness: source={} pads={} connectors={} candidate_pairs={} clearance={clearance:#.6} minimum_pad_dimension={minimum_pad_dimension:#.6}",
@@ -537,7 +422,7 @@ pub fn pad_pair_asymmetry_readiness(
             .iter()
             .map(|(feature, _, _)| *feature)
             .collect::<Vec<_>>();
-        let broad_phase_gap = scalar_broad_phase_radius(max_pair_gap);
+        let broad_phase_gap = native_radius_upper(max_pair_gap);
         let candidate_pairs = same_layer_feature_candidate_pairs(&pad_features, broad_phase_gap);
         let candidate_pair_count = candidate_pairs.len();
         let mut exact_pair_count = 0_usize;
@@ -754,7 +639,7 @@ pub fn fiducial_readiness(
     edge_clearance: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("fiducial-readiness", &[&board.source], || {
-        let broad_phase_clearance = scalar_broad_phase_radius(edge_clearance);
+        let broad_phase_clearance = native_radius_upper(edge_clearance);
         let mut candidates_by_layer: BTreeMap<String, Vec<&CopperFeature>> = BTreeMap::new();
         for feature in selected_copper_features(board, selected_layers) {
             if likely_fiducial(feature) {
@@ -878,7 +763,7 @@ pub fn fiducial_keepout_readiness(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("fiducial-keepout-readiness", &[&board.source], || {
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let features = selected_copper_features(board, selected_layers);
         let fiducials = features
             .iter()
@@ -990,151 +875,43 @@ pub fn fiducial_keepout_readiness(
     })
 }
 
-/// Review likely wave/selective-solder process holes against nearby pads.
-///
-/// IPC J-STD-001H treats soldering as a controlled process, and IPC-7530
-/// profiling guidance reinforces that solder process windows are not captured
-/// by copper spacing alone. This check uses plated, solder-process-like drill
-/// nets as conservative anchors so reviewers can confirm pallet, solder-thief,
-/// and masking intent. A broad phase precedes exact circular keepout intersection.
+/// Review plated holes on solder-process or connector-like nets.
+/// Check selected non-fiducial pads outside the drill net against the
+/// expanded disk. Include exact boundary contact when no overlap component
+/// exceeds `min_area`. Failed geometry and marker queries stay uncertain.
+/// This screen cannot establish pallet or masking intent.
 pub fn selective_wave_solder_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "selective-wave-solder-keepout-readiness",
-        &[&board.source],
-        || {
-            let pads = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.kind == CopperKind::Pad)
-                .filter(|feature| !likely_fiducial(feature))
-                .collect::<Vec<_>>();
-            let broad_phase_keepout = scalar_broad_phase_radius(keepout);
-            let pad_index = FeatureGridIndex::new(&pads, broad_phase_keepout);
-            let solder_drills = board
-                .drills
-                .iter()
-                .filter(|drill| drill.plated)
-                .filter(|drill| drill.net.as_deref().is_some_and(looks_solder_process_net))
-                .collect::<Vec<_>>();
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-            log::trace!(
-                "selective/wave solder keepout readiness: source={} drills={} pads={} buckets={} keepout={keepout:#.6} min_area={min_area:#.9}",
-                board.source,
-                solder_drills.len(),
-                pads.len(),
-                pad_index.bucket_count(),
-                keepout = keepout.diagnostic_decimal(-256),
-                min_area = min_area.diagnostic_decimal(-256),
-            );
-
-            for drill in solder_drills {
-                let drill_radius = crate::scalar::half(&drill.diameter);
-                let keepout_radius = drill_radius + keepout;
-                let broad_phase_radius = scalar_broad_phase_radius(&keepout_radius);
-                let center = drill.try_location_f64()?;
-                let broad_candidates = pad_index.near_circle(center, broad_phase_radius);
-                candidate_count += broad_candidates.len();
-                let candidates = broad_candidates
-                    .into_iter()
-                    .filter(|&index| drill.net.is_none() || drill.net != pads[index].net)
-                    .filter(|&index| {
-                        feature_may_touch_circle(pads[index], center, broad_phase_radius)
-                    })
-                    .collect::<Vec<_>>();
-                if candidates.is_empty() {
-                    continue;
-                }
-                let keepout_region = PcbRegion::new(
-                    crate::geometry::circle_region(
-                        &[drill.location[0].clone(), drill.location[1].clone()],
-                        &(keepout_radius),
-                    )?,
-                    Some(LayerMetadata {
-                        name: "selective/wave solder keepout".to_string(),
-                    }),
-                );
-                for pad_index in candidates {
-                    let pad = pads[pad_index];
-                    exact_pair_count += 1;
-                    let overlap = match intersection_for_check(
-                        &keepout_region,
-                        &pad.region,
-                        "selective-wave-solder-keepout-readiness",
-                        vec![pad.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let touching = shapes.is_empty()
-                        && (crate::checks::boundaries_within_for_check(
-                            &keepout_region,
-                            &pad.region,
-                            &Scalar::zero(),
-                            "selective-wave-solder-keepout-readiness",
-                            &[&pad.layer],
-                            &mut violations,
-                        ) == Some(true));
-                    if shapes.is_empty() && !touching {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "selective-wave-solder-keepout-readiness",
-                Severity::Warning,
-                vec![pad.layer.clone()],
-                None,
-                shapes,
-                vec![drill.try_location_f64()?, pad.try_location_f64()?],
-                Some(format!(
-                    "likely through-hole solder feature on net {:?} is within solder-process keepout {keepout:#.6} of neighboring pad {:?}; review selective/wave solder pallet, solder thief, and masking clearance",
-                    drill.net,
-                    pad.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "selective/wave solder keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
+    process_keepouts(
+        board,
+        selected_layers,
+        keepout,
+        min_area,
+        DiskReview::Solder,
+        looks_solder_process_net,
     )
 }
 
-/// Review press-fit insertion clearance around likely connector holes.
-///
-/// Press-fit hardware needs insertion-tool and deformation clearance that is not
-/// represented by copper clearance alone. IEC 60352-5 press-in guidance
-/// motivates the conservative net-name filter and exact keepout intersection.
+/// Review plated holes on insertion or connector-like nets. Warn only
+/// for overlap components strictly above `min_area` on selected non-fiducial
+/// pads outside the drill net. Pure tangency is allowed. Failed geometry
+/// and marker conversions stay uncertain. Insertion tools are unmodeled.
 pub fn press_fit_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    process_drill_keepout_readiness(
+    process_keepouts(
         board,
         selected_layers,
         keepout,
         min_area,
-        "press-fit-keepout-readiness",
-        "press-fit insertion",
+        DiskReview::PressFit,
         looks_press_fit_net,
     )
 }
@@ -1167,7 +944,7 @@ pub fn conformal_coating_keepout_readiness(
                 .copied()
                 .filter(|feature| feature.kind == CopperKind::Pad)
                 .collect::<Vec<_>>();
-            let broad_phase_keepout = scalar_broad_phase_radius(keepout);
+            let broad_phase_keepout = native_radius_upper(keepout);
             let pad_index = FeatureGridIndex::new(&pads, broad_phase_keepout);
             let mut violations = Vec::new();
             let mut candidate_count = 0usize;
@@ -1330,17 +1107,6 @@ fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64
         && left_bounds.max().y + clearance >= right_bounds.min().y
 }
 
-fn feature_may_touch_circle(feature: &CopperFeature, center: [f64; 2], radius: f64) -> bool {
-    let Some(bounds) = feature.region.conservative_bounds() else {
-        return true;
-    };
-
-    center[0] - radius <= bounds.max().x
-        && center[0] + radius >= bounds.min().x
-        && center[1] - radius <= bounds.max().y
-        && center[1] + radius >= bounds.min().y
-}
-
 fn likely_fiducial(feature: &CopperFeature) -> bool {
     if feature.kind != CopperKind::Pad || feature.net.is_some() {
         return false;
@@ -1357,123 +1123,37 @@ fn likely_fiducial(feature: &CopperFeature) -> bool {
     min_dimension >= 0.5 && max_dimension <= 2.5 && min_dimension / max_dimension >= 0.75
 }
 
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("assembly broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
+/// Retain parsed pads in board order on selected layers (all if empty),
+/// excluding unnamed features with fiducial-like projected dimensions.
+fn component_pads<'a>(board: &'a BoardModel, layers: &[String]) -> Vec<&'a CopperFeature> {
+    selected_copper_features(board, layers)
+        .into_iter()
+        .filter(|pad| pad.kind == CopperKind::Pad && !likely_fiducial(pad))
+        .collect()
 }
 
-fn process_drill_keepout_readiness(
+/// Select plated process holes by net name before any radius or
+/// location conversion. Preserve the rule's own contact convention.
+fn process_keepouts(
     board: &BoardModel,
-    selected_layers: &[String],
+    layers: &[String],
     keepout: &Scalar,
     min_area: &Scalar,
-    check: &str,
-    process_label: &str,
-    net_predicate: fn(&str) -> bool,
+    rule: DiskReview,
+    matches_net: fn(&str) -> bool,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(check, &[process_label], || {
-        let pads = selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.kind == CopperKind::Pad)
-            .filter(|feature| !likely_fiducial(feature))
-            .collect::<Vec<_>>();
-        let broad_phase_keepout = scalar_broad_phase_radius(keepout);
-        let pad_index = FeatureGridIndex::new(&pads, broad_phase_keepout);
-        let drills = board
-            .drills
-            .iter()
-            .filter(|drill| drill.plated)
-            .filter(|drill| drill.net.as_deref().is_some_and(net_predicate))
-            .collect::<Vec<_>>();
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-        let mut exact_pair_count = 0_usize;
-        log::trace!(
-            "{check}: source={} process={} drills={} pads={} buckets={} keepout={keepout:#.6} min_area={min_area:#.9}",
-            board.source,
-            process_label,
-            drills.len(),
-            pads.len(),
-            pad_index.bucket_count(),
-            keepout = keepout.diagnostic_decimal(-256),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-
-        for drill in drills {
-            let drill_radius = crate::scalar::half(&drill.diameter);
-            let keepout_radius = drill_radius + keepout;
-            let broad_phase_radius = scalar_broad_phase_radius(&keepout_radius);
-            let center = drill.try_location_f64()?;
-            let broad_candidates = pad_index.near_circle(center, broad_phase_radius);
-            candidate_count += broad_candidates.len();
-            let candidates = broad_candidates
-                .into_iter()
-                .filter(|&index| drill.net.is_none() || drill.net != pads[index].net)
-                .filter(|&index| feature_may_touch_circle(pads[index], center, broad_phase_radius))
-                .collect::<Vec<_>>();
-            if candidates.is_empty() {
-                continue;
-            }
-            let keepout_region = PcbRegion::new(
-                crate::geometry::circle_region(
-                    &[drill.location[0].clone(), drill.location[1].clone()],
-                    &(keepout_radius),
-                )?,
-                Some(LayerMetadata {
-                    name: format!("{process_label} keepout"),
-                }),
-            );
-            for pad_index in candidates {
-                let pad = pads[pad_index];
-                exact_pair_count += 1;
-                let overlap = match intersection_for_check(
-                    &keepout_region,
-                    &pad.region,
-                    check,
-                    vec![pad.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                if shapes.is_empty() {
-                    continue;
-                }
-                violations.push(Violation::new(
-                check,
-                Severity::Warning,
-                vec![pad.layer.clone()],
-                None,
-                shapes,
-                vec![drill.try_location_f64()?, pad.try_location_f64()?],
-                Some(format!(
-                    "likely {process_label} feature on net {:?} is within keepout {keepout:#.6} of neighboring pad {:?}; review insertion tooling, component keepout, and assembly drawing notes",
-                    drill.net,
-                    pad.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-            }
-        }
-
-        log::trace!(
-            "{check}: source={} candidate_pairs={} exact_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_count);
-
-        Ok(violations)
-    })
+    let drills = board
+        .drills
+        .iter()
+        .filter(|hole| hole.plated && hole.net.as_deref().is_some_and(matches_net))
+        .collect::<Vec<_>>();
+    rule.review(
+        board,
+        &drills,
+        &component_pads(board, layers),
+        keepout,
+        min_area,
+    )
 }
 
 fn looks_edge_intent_net(net: &str) -> bool {

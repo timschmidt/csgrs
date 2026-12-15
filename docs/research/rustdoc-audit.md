@@ -42692,6 +42692,85 @@ Verified 50 files (585,322 bytes) on local evidence branch
 The record digest is
 `57f063bb270e70b3b516441138a130de7789fea769aefe18992168d9512519ec`.
 
+## HyperDRC disk reviews and edge bands (15 December 2026)
+
+On `760bc4ada` all 14 initial regressions failed. Eight check modules
+assumed every native search radius had a finite binary64 projection.
+A remote hole could require a marker even without a hit. One missing
+pad marker could erase neighboring findings. Mechanical sorting
+panicked on an undecided diameter order. The baseline CLI reported
+a disk of projected area 3.140174967645764 for a unit zone at an area
+cutoff of one. At 0.99 both builds reported the unit square. At one
+the revised CLI correctly reported no overlap above the cutoff.
+With net clearance `2.5e399`, RF review at four times that distance
+changed from CLI exit 101 to one unit-area finding on F.Cu.
+
+Reviewed these files through their private items and applicable tests
+under P4–P6, P8–P11, P13, P16, P19, P20, P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/drill/keepout.rs`
+- `crates/hyperdrc/src/checks/drill_native_regressions/keepout.rs`
+- `crates/hyperdrc/src/checks/mechanical/bonding.rs`
+- `crates/hyperdrc/src/checks/outline.rs`
+- `crates/hyperdrc/tests/drill_clearance.rs`
+
+Partial review covered disk callers, layer and net selection, native
+radius consumers and boundary culling in
+`crates/hyperdrc/src/checks/assembly.rs`,
+`crates/hyperdrc/src/checks/board.rs`,
+`crates/hyperdrc/src/checks/thermal.rs`,
+`crates/hyperdrc/src/checks/mechanical.rs`,
+`crates/hyperdrc/src/checks/return_path.rs`,
+`crates/hyperdrc/src/checks/safety.rs`,
+`crates/hyperdrc/src/checks/rf.rs` and
+`crates/hyperdrc/src/checks/signal.rs`. Rechecked the shared drill
+gateway in `crates/hyperdrc/src/checks/drill.rs`, enclosure conversion
+in `crates/hyperdrc/src/region/projection.rs` and zone parsing in
+`crates/hyperdrc/src/kicad.rs`. Checked the RF rule's CLI multiplier
+in `crates/hyperdrc/src/app.rs`.
+
+Strict rectangle rejection is sound with a certified upper margin.
+Each side uses a single rounded sum or difference. A representable
+bound strictly beyond that rounded result also clears the exact
+threshold by monotonicity. Equality stays eligible. The old conversion
+assumed finite representability. Native upper enclosures now disable
+finite rejection on refusal. Outside corners use independent axis gaps.
+
+Plane and press-fit warnings require an intersection component strictly
+above the area limit. Component, thermal and solder review retain
+boundary contact. Mounting review also checks a second distance band.
+A follow-up test caught a signed shrink applied twice in scheduling.
+The query now covers the entire disk. Another failure isolated a lost
+warning on either side of an unreportable bonding marker. Unresolved
+display ordering falls back to source order. Per-hole and per-pair
+failures keep attribution. Shared budget exhaustion rejects the review.
+The permanent suite adds 21 unit tests and one CLI regression.
+
+HyperDRC passed 1,824 all-feature release tests with the mandatory
+complex fixtures, 514 selected debug tests, both CLI cases, both README
+tests, three doctests, warning-denied public and private Rustdoc and
+all-feature all-target Clippy. Workspace formatting and seven downstream
+Hypercircuit checks passed. An initial test assumed a tight one-ulp
+enclosure for non-dyadic rationals. The implemented bound encloses
+leading words and can be wider. The corrected test checks the exact
+decimal against the lifted upper endpoint and tightness for a separate
+representable dyadic. The owner waived full workspace checks.
+[Seven paired trials](feature-tradeoffs.md) matched all 120 ordinary
+findings byte for byte. The linked release CLI grew by 23,496 bytes.
+
+Library Rustdoc inventories recorded 2,702/4,187 ordinary and
+2,847/4,643 unit items with comments, including hidden items and
+excluding derived trait members. The five reviewed files had no gaps
+in the applicable inventories. Checked 91 expanded unit test comments
+in drill, spatial and outline modules plus two gateway and teardrop
+controls, both CLI tests and two README tests. Eight rendered passages
+and 66 comment deletion controls passed. The library audit remains open.
+
+Verified 39 files (289,614 bytes) on local evidence branch
+`rustdoc-hyperdrc-disk-20261215` at `0829398e52c917c517753c46b45a5e1dba6c2cd8`.
+The record digest is
+`9f5a8f6d1cd7712b1abdecea34f85696f71ed46009f6103562ccadd8446f1b0f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42706,11 +42785,10 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Follow finite center and radius conversions in board plane clearance,
-component and thermal keepouts, mechanical, RF, safety, return-path and
-signal checks. Check the effect of rounded margins on finite outline
-culling. Follow
-the file applicability inventory through explicit pair assignments, mixed
+Follow finite centers in fiducial and coating queries, exact eligibility
+of unnamed pads and the spread and mechanical hull comparisons. Check
+independent pair failures in RF, signal, voltage and return-path reviews.
+Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board
 pair suffix parser. Check retention of independent findings on via refusal,

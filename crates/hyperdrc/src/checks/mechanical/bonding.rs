@@ -9,7 +9,7 @@ use crate::{PcbGeometryUncertainty, Scalar};
 /// Check the native mounting-size proxy without ordering the two thresholds.
 /// `diameter >= max(1, hint)` needs both bounds; a certified failure of either
 /// bound proves ineligibility even if the other comparison is unresolved.
-pub(super) fn mounting_hole_eligible(
+pub(in crate::checks) fn mounting_hole_eligible(
     drill: &DrillFeature,
     hint: &Scalar,
 ) -> Result<bool, PcbGeometryUncertainty> {
@@ -19,9 +19,12 @@ pub(super) fn mounting_hole_eligible(
     .map(|too_small| !too_small)
 }
 
-/// Review native NPTH mounting centers for ground/chassis copper proximity.
-/// Hole eligibility, radius construction and required matches retain typed
-/// failure. The result remains a mechanical bonding-intent proxy.
+/// Warn when a non-plated hole of diameter at least both one and
+/// `grounding_distance` has no selected ground or chassis anchor within
+/// its radius plus that distance. Equality counts as proximity. A drill
+/// net alone cannot exempt a non-plated hole. This tests authored centers,
+/// so a match cannot establish electrical or physical contact. Missing
+/// decisions and required report markers stay uncertain for that hole.
 pub fn mounting_hole_grounding_readiness(
     board: &BoardModel,
     selected_layers: &[String],
@@ -30,9 +33,10 @@ pub fn mounting_hole_grounding_readiness(
     bonding_readiness(board, selected_layers, grounding_distance, false)
 }
 
-/// Review large plated mounting-style holes for explicit bonding intent.
-/// An authored ground/chassis net is sufficient by itself; otherwise nearby
-/// copper must certify the native center/radius match.
+/// Apply the [grounding proxy](mounting_hole_grounding_readiness) to
+/// plated holes. A ground or chassis drill net establishes intent without
+/// a size or proximity query. Otherwise the same inclusive thresholds,
+/// selected copper anchors and local uncertainty rules apply.
 pub fn mounting_hole_plating_intent_readiness(
     board: &BoardModel,
     selected_layers: &[String],
@@ -41,6 +45,9 @@ pub fn mounting_hole_plating_intent_readiness(
     bonding_readiness(board, selected_layers, grounding_distance, true)
 }
 
+/// Index selected ground anchors on all requested layers. A proved
+/// anchor match suffices even after an undecided candidate. Preserve
+/// per-hole source order and reject the review on shared exhaustion.
 fn bonding_readiness(
     board: &BoardModel,
     selected_layers: &[String],
@@ -67,61 +74,68 @@ fn bonding_readiness(
                 ground.iter().map(|feature| &feature.location),
                 grounding_distance,
             );
-            let mut violations = Vec::new();
             let mut candidate_holes = 0;
             let mut candidate_count = 0;
             let mut exact_distance_count = 0;
-            for drill in board.drills.iter().filter(|drill| drill.plated == plated) {
-                // This metadata proves the plated-hole intent regardless of
-                // eligibility or proximity; no optional geometry is required.
-                if plated
-                    && drill
-                        .net
-                        .as_deref()
-                        .is_some_and(looks_ground_or_chassis_net)
-                {
-                    continue;
-                }
-                if !mounting_hole_eligible(drill, grounding_distance)? {
-                    continue;
-                }
-                candidate_holes += 1;
-                let radius = measurements::drill_radius(&drill.diameter)? + grounding_distance;
-                let candidates = index.candidates_near_with_radius(&drill.location, &radius);
-                candidate_count += candidates.len();
-                let has_ground = measurements::any_match(candidates, |other| {
-                    exact_distance_count += 1;
-                    measurements::points_within_radius(
-                        &drill.location,
-                        &ground[other].location,
-                        &radius,
-                    )
-                })?;
-                if has_ground {
-                    continue;
-                }
-                let message = if plated {
-                    format!(
-                        "large plated mounting-style hole diameter {:.6} has no parsed ground/chassis net or nearby bonding copper; review plated versus isolated hardware intent",
-                        drill.diameter.fixed_decimal(),
-                    )
-                } else {
-                    format!(
-                        "likely mounting hole diameter {:.6} has no parsed ground or chassis copper within {:.6}; review chassis bonding, isolation, or keepout intent",
-                        drill.diameter.fixed_decimal(),
-                        grounding_distance.fixed_decimal(),
-                    )
-                };
-                violations.push(Violation::new(
-                    check,
-                    Severity::Warning,
-                    vec![board.source.clone()],
-                    None,
-                    Vec::new(),
-                    vec![measurements::report_point(&drill.location)?],
-                    Some(message),
-                ));
-            }
+            let violations = crate::checks::drill::review_drills(
+                &board.drills,
+                check,
+                &board.source,
+                |drill| {
+                    if drill.plated != plated {
+                        return Ok(None);
+                    }
+                    // This metadata proves the plated-hole intent regardless of
+                    // eligibility or proximity; no optional geometry is required.
+                    if plated
+                        && drill
+                            .net
+                            .as_deref()
+                            .is_some_and(looks_ground_or_chassis_net)
+                    {
+                        return Ok(None);
+                    }
+                    if !mounting_hole_eligible(drill, grounding_distance)? {
+                        return Ok(None);
+                    }
+                    candidate_holes += 1;
+                    let radius = measurements::drill_radius(&drill.diameter)? + grounding_distance;
+                    let candidates = index.candidates_near_with_radius(&drill.location, &radius);
+                    candidate_count += candidates.len();
+                    let has_ground = measurements::any_match(candidates, |other| {
+                        exact_distance_count += 1;
+                        measurements::points_within_radius(
+                            &drill.location,
+                            &ground[other].location,
+                            &radius,
+                        )
+                    })?;
+                    if has_ground {
+                        return Ok(None);
+                    }
+                    let message = if plated {
+                        format!(
+                            "large plated mounting-style hole diameter {:.6} has no parsed ground/chassis net or nearby bonding copper; review plated versus isolated hardware intent",
+                            drill.diameter.fixed_decimal(),
+                        )
+                    } else {
+                        format!(
+                            "likely mounting hole diameter {:.6} has no parsed ground or chassis copper within {:.6}; review chassis bonding, isolation, or keepout intent",
+                            drill.diameter.fixed_decimal(),
+                            grounding_distance.fixed_decimal(),
+                        )
+                    };
+                    Ok(Some(Violation::new(
+                        check,
+                        Severity::Warning,
+                        vec![board.source.clone()],
+                        None,
+                        Vec::new(),
+                        vec![measurements::report_point(&drill.location)?],
+                        Some(message),
+                    )))
+                },
+            );
             log::trace!(
                 "{check}: source={} candidate_holes={} grounding_features={} buckets={} candidate_pairs={} exact_distance_checks={} grounding_distance={:.6} violations={}",
                 board.source,

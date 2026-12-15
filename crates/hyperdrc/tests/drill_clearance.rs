@@ -78,3 +78,64 @@ fn drill_keepouts_preserve_contact_area_and_layer_scope() {
         );
     }
 }
+
+/// A diameter-two non-plated hole surrounds a unit copper zone. The
+/// JSON area, anchors and pass status must follow the intersection
+/// through both KiCad import and the configured strict area threshold.
+#[test]
+fn plane_clearance_reports_only_zone_material() {
+    let directory = tempfile::tempdir().unwrap();
+    let board = directory.path().join("zone.kicad_pcb");
+    std::fs::write(
+        &board,
+        r#"(kicad_pcb (net 1 GND)
+    (footprint fixture (at 0 0)
+        (pad "1" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu")))
+    (zone (net 1) (layer "F.Cu")
+        (polygon (pts (xy -0.5 -0.5) (xy 0.5 -0.5) (xy 0.5 0.5) (xy -0.5 0.5)))))"#,
+    )
+    .unwrap();
+    let check = "plane-clearance-readiness";
+    for (area, status, count) in [("0.99", "failed", 1), ("1", "passed", 0)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hyperdrc"))
+            .arg("--kicad-pcb")
+            .arg(&board)
+            .args([
+                "--check",
+                check,
+                "--min-area",
+                area,
+                "--format",
+                "json",
+                "--allow-findings",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let checks = report["coverage"]["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0]["check"], check);
+        assert_eq!(checks[0]["status"], status);
+        assert_eq!(checks[0]["finding_count"], count);
+        let findings = report["violations"].as_array().unwrap();
+        assert_eq!(findings.len(), count);
+        if count == 1 {
+            let hit = &findings[0];
+            assert_eq!(hit["check"], check);
+            assert_eq!(
+                hit["layers"],
+                serde_json::json!(["F.Cu", "KiCad NPTH drills"])
+            );
+            assert_eq!(hit["total_area"], 1.);
+            assert_eq!(
+                hit["locations"],
+                serde_json::json!([[0., 0.], [-0.5, -0.5]])
+            );
+        }
+    }
+}

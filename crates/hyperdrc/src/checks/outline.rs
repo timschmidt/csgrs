@@ -88,7 +88,8 @@ pub(super) fn feature_bounds_inside_rect_with_grid(
         && exact_le_with_grid(feature_max.y, max.y, grid)
 }
 
-/// Return whether feature bounds are strictly outside an edge-clearance band.
+/// Require a nonnegative upper bound on the edge width and strict
+/// separation on all four sides. An unavailable bound keeps the feature.
 pub(super) fn feature_bounds_inside_rect_margin(
     feature: &CopperFeature,
     rect: &Rect<f64>,
@@ -102,13 +103,21 @@ pub(super) fn feature_bounds_inside_rect_margin(
     )
 }
 
-/// Return whether feature bounds clear an edge band using retained grid facts.
+/// Reject interior features only for a finite nonnegative upper margin.
+/// Each edge combines two binary64 values in one correctly rounded step.
+/// A representable feature bound strictly beyond the rounded sum must
+/// also be beyond the exact sum by monotonicity of rounding. Equality
+/// must remain a candidate. Grid lifting cannot repair an underestimated
+/// margin, so callers supply the upper enclosure of the native rule.
 pub(super) fn feature_bounds_inside_rect_margin_with_grid(
     feature: &CopperFeature,
     rect: &Rect<f64>,
     margin: f64,
     grid: SourceGridFacts,
 ) -> bool {
+    if !margin.is_finite() || margin < 0.0 {
+        return false;
+    }
     let Some(bounds) = feature.region.conservative_bounds() else {
         return false;
     };
@@ -336,6 +345,37 @@ mod tests {
             !feature_bounds_inside_rect_margin(&touches_margin, &rect, 1.0),
             "features touching the review band must stay on the exact CSG path"
         );
+    }
+
+    /// A margin just above one rounds to one under nearest conversion.
+    /// Its certified upper bound retains exact band contact and a missing
+    /// upper bound must disable all rejection, even at the center.
+    #[test]
+    fn edge_band_uses_a_certified_upper_margin() {
+        let rect = axis_aligned_outline_rect(&region_rect([4., 4.], [8., 8.])).unwrap();
+        let margin = crate::scalar::scalar("1.00000000000000001");
+        let upper = crate::checks::spatial::native_radius_upper(&margin);
+        // Rational enclosures may be wider than one ulp. Compare the
+        // lifted endpoint with the exact decimal, then check a dyadic
+        // input whose tight upper endpoint is representable.
+        assert!(upper.is_finite());
+        assert!(
+            crate::scalar::try_compare(&crate::geometry::exact_real(upper), &margin)
+                .unwrap()
+                .is_gt()
+        );
+        let adjacent = crate::geometry::exact_real(1_f64.next_up());
+        assert_eq!(
+            crate::checks::spatial::native_radius_upper(&adjacent),
+            1_f64.next_up()
+        );
+        let contact = copper_rect([2., 4.], [2., 2.]);
+        let inside = copper_rect([4., 4.], [2., 2.]);
+        assert!(!feature_bounds_inside_rect_margin(&contact, &rect, upper));
+        assert!(feature_bounds_inside_rect_margin(&inside, &rect, upper));
+        for rejected in [f64::INFINITY, f64::NAN, -1.] {
+            assert!(!feature_bounds_inside_rect_margin(&inside, &rect, rejected));
+        }
     }
 
     /// Check a central finite keepout under Excellon source metadata.

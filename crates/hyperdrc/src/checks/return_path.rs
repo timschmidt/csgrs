@@ -10,6 +10,7 @@
 
 use super::difference_for_check;
 use super::distance::{minimum_metric, region_boundary_distance};
+use super::spatial::native_radius_upper;
 
 use super::spatial::CopperSpatialIndex;
 use crate::geometry::Rect;
@@ -50,7 +51,7 @@ pub fn split_plane_crossing_readiness(
             .iter()
             .map(|zone| zone.feature)
             .collect::<Vec<_>>();
-        let broad_phase_distance = scalar_broad_phase_radius(search_distance);
+        let broad_phase_distance = native_radius_upper(search_distance);
         let ground_index = CopperSpatialIndex::new(&indexed_ground_features, broad_phase_distance);
 
         let mut candidate_segments = 0usize;
@@ -178,7 +179,7 @@ pub fn return_path_proximity_readiness(
             .copied()
             .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
             .collect::<Vec<_>>();
-        let broad_phase_distance = scalar_broad_phase_radius(maximum_return_distance);
+        let broad_phase_distance = native_radius_upper(maximum_return_distance);
         let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_distance);
 
         let mut candidate_features = 0usize;
@@ -355,17 +356,6 @@ fn expanded_rects_overlap(left: &Rect<f64>, right: &Rect<f64>, expansion: f64) -
         && left.max().x + expansion >= right.min().x
         && left.min().y - expansion <= right.max().y
         && left.max().y + expansion >= right.min().y
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("return-path broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]

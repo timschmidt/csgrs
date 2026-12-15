@@ -20,6 +20,7 @@ use super::{
     union_for_check,
 };
 
+pub(super) mod keepout;
 mod plating;
 /// Compare plated and mechanical hole intent against nearby copper anchors.
 pub use plating::plating_intent;
@@ -130,7 +131,7 @@ fn review_rings(
 
 /// Review each drill independently, retaining failures at their original
 /// positions. A successful `None` means this rule needs no finding.
-fn review_drills(
+pub(super) fn review_drills(
     drills: &[DrillFeature],
     check: &str,
     source: &str,

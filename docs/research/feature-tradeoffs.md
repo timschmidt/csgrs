@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC disk review and radius bounds (15 December 2026)
+
+Keep the native disk queries and rule-specific contact decisions. On
+`760bc4ada` a unit zone could yield a full disk warning above the
+actual overlap threshold. An unreportable drill could erase unrelated
+findings. A search radius of `1e400` could abort the CLI's underlying
+checks. These inputs now have regression coverage.
+
+Seven paired trials linked the base and revised HyperDRC libraries
+against the same Linux release dependencies. Each fresh process used
+900 front-layer unit squares and 120 holes, switching copper kind and
+plating for the relevant checks. Each check reported 20 full squares.
+All 61,991 bytes of the combined JSON matched in every trial. Timings
+include finding construction. Peak RSS includes setup and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Component-hole (ms) | 79.791 | 79.992 |
+| Thermal-mechanical (ms) | 78.785 | 80.628 |
+| Mounting-hole copper (ms) | 132.335 | 78.841 |
+| Plane clearance (ms) | 125.973 | 79.012 |
+| Press-fit (ms) | 78.476 | 79.161 |
+| Selective wave solder (ms) | 78.687 | 79.300 |
+| Probe peak RSS (KiB) | 17,272 | 17,212 |
+| Development probe (bytes) | 27,143,576 | 27,040,928 |
+| Release CLI (bytes) | 46,700,680 | 46,724,176 |
+| CLI linked text (bytes) | 36,065,001 | 36,085,497 |
+
+The CLI grew by 23,496 bytes. The shared host also ran builds and
+tests during measurement. These medians describe only this sparse
+workload. Recheck the thermal timing, dense fallback cost and linked
+growth at the next release.
+
 ### HyperDRC drill scheduling and failure reporting (15 December 2026)
 
 Keep the native copper index and closed axis separation test. On

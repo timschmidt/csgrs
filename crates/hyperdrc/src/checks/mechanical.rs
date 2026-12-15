@@ -9,130 +9,42 @@
 //! stackups, fixtures, plating notes, and chassis bonds. Treat suspect findings
 //! as prompts for mechanical drawing and fabrication-note verification.
 
+use super::difference_for_check;
+use super::drill::keepout::DiskReview;
 use super::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect};
-use super::spatial::{CopperSpatialIndex, DrillSpatialIndex};
-use super::{difference_for_check, intersection_for_check};
+use super::spatial::DrillSpatialIndex;
+use super::spatial::native_radius_upper;
 use crate::geometry::{Rect, multipolygon_to_shapes_scalar, polygons_to_profile};
 use crate::kicad::{BoardModel, CopperFeature, DrillFeature};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
-mod bonding;
+pub(super) mod bonding;
+/// Screen mounting intent using drill plating, net labels and native anchor distances.
 pub use bonding::{mounting_hole_grounding_readiness, mounting_hole_plating_intent_readiness};
 
-/// Review likely mounting-hole screw/standoff keepouts against non-ground copper.
-///
-/// IPC-2221B frames mounting hardware, edge constraints, and conductor clearance
-/// as layout review data. This check models the hardware region as a circular
-/// keepout, uses the copper spatial index as a broad phase, then reports exact
-/// CSG or boundary-distance hits against non-ground copper.
+/// Screen non-plated holes with diameter at least one and at least
+/// `keepout` against selected non-ground, non-chassis copper. First
+/// expand the hole radius by `keepout` and report components above
+/// `min_area`. If none qualify, warn with markers when boundary distance
+/// to that disk is at most another `keepout`. A failed eligibility,
+/// geometry or marker query produces uncertainty for the affected input.
 pub fn mounting_hole_copper_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "mounting-hole-copper-keepout-readiness",
-        &[&board.source],
-        || {
-            let holes = likely_mounting_holes(board, keepout)?;
-            let copper = selected_copper_features(board, selected_layers);
-            let broad_phase_keepout = scalar_broad_phase_radius(keepout);
-            let copper_index = CopperSpatialIndex::new(&copper, broad_phase_keepout);
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-            log::trace!(
-                "mounting-hole copper keepout readiness: source={} holes={} copper={} buckets={} keepout={keepout:#.6} min_area={min_area:#.9}",
-                board.source,
-                holes.len(),
-                copper.len(),
-                copper_index.bucket_count(),
-                keepout = keepout.diagnostic_decimal(-256),
-                min_area = min_area.diagnostic_decimal(-256),
-            );
-
-            for drill in holes {
-                let keepout_region = drill_keepout(drill, keepout)?;
-                let drill_radius = crate::scalar::half(&drill.diameter);
-                let query_radius = drill_radius + &(keepout * crate::scalar::scalar("2"));
-                let broad_phase_radius = scalar_broad_phase_radius(&query_radius);
-                for feature_index in copper_index
-                    .all_layers_near_circle(drill.try_location_f64()?, broad_phase_radius)
-                {
-                    candidate_count += 1;
-                    let feature = copper[feature_index];
-                    if feature
-                        .net
-                        .as_deref()
-                        .is_some_and(looks_ground_or_chassis_net)
-                    {
-                        continue;
-                    }
-                    exact_pair_count += 1;
-
-                    // IPC-2221B treats mounting holes, conductive hardware, and board
-                    // edge/mechanical constraints as layout-clearance concerns. This is
-                    // a conservative geometric readiness check: model the screw/hole
-                    // region as a circular keepout and report nearby non-ground copper
-                    // so the release package makes the grounding/isolation intent clear.
-                    let overlap = match intersection_for_check(
-                        &keepout_region,
-                        &feature.region,
-                        "mounting-hole-copper-keepout-readiness",
-                        vec![feature.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && (crate::checks::boundaries_within_for_check(
-                            &keepout_region,
-                            &feature.region,
-                            keepout,
-                            "mounting-hole-copper-keepout-readiness",
-                            &[&feature.layer],
-                            &mut violations,
-                        ) == Some(true));
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "mounting-hole-copper-keepout-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                shapes,
-                if fallback_hit {
-                    vec![drill.try_location_f64()?, feature.try_location_f64()?]
-                } else {
-                    Vec::new()
-                },
-                Some(format!(
-                    "non-ground {:?} copper is inside likely mounting-hole keepout {:#.6}; review screw, standoff, washer, or chassis clearance",
-                    feature.kind,
-                    (keepout).diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "mounting-hole copper keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
+    let holes = board
+        .drills
+        .iter()
+        .filter(|d| !d.plated)
+        .collect::<Vec<_>>();
+    let copper = selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter(|f| !f.net.as_deref().is_some_and(looks_ground_or_chassis_net))
+        .collect::<Vec<_>>();
+    DiskReview::Mounting.review(board, &holes, &copper, keepout, min_area)
 }
 
 /// Review mounting-hole screw/washer keepouts against the parsed board outline.
@@ -493,7 +405,7 @@ pub fn edge_plating_intent_readiness(
         };
 
         let outline_rect = axis_aligned_outline_rect(outline);
-        let broad_phase_edge_distance = scalar_broad_phase_radius(edge_distance);
+        let broad_phase_edge_distance = native_radius_upper(edge_distance);
         let mut violations = Vec::new();
         let mut exact_boundary_count = 0_usize;
         let mut skipped_interior_count = 0_usize;
@@ -719,6 +631,9 @@ fn plated_edge_holes<'a>(
     Ok(holes)
 }
 
+/// Retain possible boundary contacts with a rectangular outline.
+/// A certified upper distance bounds each axis independently. Outside
+/// a corner, avoid rejecting a pair by a rounded Euclidean norm.
 fn feature_near_rect_outline(
     feature: &CopperFeature,
     rect: &Rect<f64>,
@@ -732,26 +647,15 @@ fn feature_near_rect_outline(
     let feature_min = bounds.min();
     let feature_max = bounds.max();
 
-    let outside = feature_max.x < min.x
+    if feature_max.x < min.x
         || feature_min.x > max.x
         || feature_max.y < min.y
-        || feature_min.y > max.y;
-    if outside {
-        let dx = if feature_max.x < min.x {
-            min.x - feature_max.x
-        } else if feature_min.x > max.x {
-            feature_min.x - max.x
-        } else {
-            0.0
-        };
-        let dy = if feature_max.y < min.y {
-            min.y - feature_max.y
-        } else if feature_min.y > max.y {
-            feature_min.y - max.y
-        } else {
-            0.0
-        };
-        return dx.hypot(dy) <= edge_distance;
+        || feature_min.y > max.y
+    {
+        return min.x - feature_max.x <= edge_distance
+            && feature_min.x - max.x <= edge_distance
+            && min.y - feature_max.y <= edge_distance
+            && feature_min.y - max.y <= edge_distance;
     }
 
     let inside_gap = (feature_min.x - min.x)
@@ -907,17 +811,6 @@ fn exact_cross(origin: &DrillFeature, left: &DrillFeature, right: &DrillFeature)
     let right_x = &right.location[0] - &origin.location[0];
     let right_y = &right.location[1] - &origin.location[1];
     left_x * right_y - left_y * right_x
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("mechanical broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
 }
 
 fn selected_copper_features<'a>(

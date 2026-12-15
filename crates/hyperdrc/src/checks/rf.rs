@@ -10,6 +10,7 @@
 //! suspect for custom naming schemes, shields, and intentional copper near
 //! radiators. Verify findings against the RF layout plan or measured constraints.
 
+use super::spatial::native_radius_upper;
 use crate::PcbRegionExt;
 use crate::Scalar;
 
@@ -36,7 +37,7 @@ pub fn rf_keepout_readiness(
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("rf-keepout-readiness", &[&board.source], || {
         let features = selected_copper_features(board, selected_layers);
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let feature_index = CopperSpatialIndex::new(&features, broad_phase_clearance);
         log::trace!(
             "RF keepout readiness: source={} features={} rf_buckets={} clearance={clearance:.6}",
@@ -171,7 +172,7 @@ pub fn antenna_copper_keepout_readiness(
         }
 
         let features = selected_copper_features(board, selected_layers);
-        let broad_phase_keepout = scalar_broad_phase_radius(keepout);
+        let broad_phase_keepout = native_radius_upper(keepout);
         let feature_index = CopperSpatialIndex::new(&features, broad_phase_keepout);
         log::trace!(
             "antenna copper keepout readiness: source={} features={} buckets={} keepout={keepout:.6}",
@@ -304,17 +305,6 @@ fn regiones_within_clearance(
         && left_bounds.max().x + clearance >= right_bounds.min().x
         && left_bounds.min().y - clearance <= right_bounds.max().y
         && left_bounds.max().y + clearance >= right_bounds.min().y
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("RF broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
 }
 
 fn looks_rf_or_antenna_net(net: &str) -> bool {

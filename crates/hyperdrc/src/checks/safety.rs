@@ -8,6 +8,7 @@
 //! isolated domains, chassis strategies, and untranslated safety rules. Verify
 //! against creepage/clearance standards and the system grounding design.
 
+use super::spatial::native_radius_upper;
 use crate::PcbRegionExt;
 use crate::Scalar;
 
@@ -38,7 +39,7 @@ pub fn high_voltage_edge_readiness(
             return Ok(Vec::new());
         };
         let outline_rect = axis_aligned_outline_rect(outline);
-        let broad_phase_clearance = scalar_broad_phase_radius(edge_clearance);
+        let broad_phase_clearance = native_radius_upper(edge_clearance);
         let allowed = match offset_for_check(
             outline,
             -edge_clearance.clone(),
@@ -123,7 +124,7 @@ pub fn voltage_clearance_readiness(
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("voltage-clearance-readiness", &[&board.source], || {
         let features = selected_copper_features(board, selected_layers);
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let feature_index = CopperSpatialIndex::new(&features, broad_phase_clearance);
         let high_voltage_indices = features
             .iter()
@@ -271,7 +272,7 @@ pub fn protective_earth_spacing_readiness(
                         .is_some_and(looks_protective_earth_net)
                 })
                 .collect::<Vec<_>>();
-            let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+            let broad_phase_clearance = native_radius_upper(clearance);
             let protective_index = CopperSpatialIndex::new(&protective, broad_phase_clearance);
             log::trace!(
                 "protective-earth spacing readiness: source={} high_voltage={} protective={} buckets={} clearance={clearance:.6}",
@@ -394,7 +395,7 @@ pub fn surge_protection_keepout_readiness(
                         .is_some_and(looks_surge_protection_net)
                 })
                 .collect::<Vec<_>>();
-            let broad_phase_keepout = scalar_broad_phase_radius(keepout);
+            let broad_phase_keepout = native_radius_upper(keepout);
             let feature_index = CopperSpatialIndex::new(&features, broad_phase_keepout);
             log::trace!(
                 "surge protection keepout readiness: source={} features={} surge_features={} buckets={} keepout={keepout:.6}",
@@ -521,17 +522,6 @@ fn regiones_within_clearance(
         && left_bounds.max().y + clearance >= right_bounds.min().y
 }
 
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("safety broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
-}
-
 fn exact_point_distance_scalar(left: &[Scalar; 2], right: &[Scalar; 2]) -> Option<Scalar> {
     let dx = &left[0] - &right[0];
     let dy = &left[1] - &right[1];
@@ -564,7 +554,7 @@ pub fn esd_protection_readiness(
                 })
             })
             .collect::<Vec<_>>();
-        let broad_phase_radius = scalar_broad_phase_radius(protection_search_radius);
+        let broad_phase_radius = native_radius_upper(protection_search_radius);
         let protection_index = CopperSpatialIndex::new(&protection_features, broad_phase_radius);
         log::trace!(
             "ESD protection readiness: source={} features={} protection_features={} buckets={} edge_distance={edge_distance:#.6} protection_radius={protection_search_radius:#.6}",
@@ -680,7 +670,7 @@ pub fn esd_return_path_readiness(
                     .is_some_and(|net| looks_ground_net(net) || looks_chassis_net(net))
             })
             .collect::<Vec<_>>();
-        let broad_phase_radius = scalar_broad_phase_radius(return_search_radius);
+        let broad_phase_radius = native_radius_upper(return_search_radius);
         let return_index = CopperSpatialIndex::new(&return_features, broad_phase_radius);
         log::trace!(
             "ESD return-path readiness: source={} features={} return_features={} buckets={} radius={return_search_radius:#.6}",

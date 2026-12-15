@@ -466,6 +466,13 @@ feature. This estimate cannot prove minimum pad width or containment.
 Failed drill comparisons and required report projections remain visible
 alongside independent findings.
 
+Plane clearance measures the actual overlap between each non-plated
+hole and zone. Each reported component must exceed the area cutoff.
+Component, thermal and solder reviews also flag boundary contact.
+Press-fit requires qualifying area. Mounting review searches a second
+keepout distance beyond the expanded disk. Missing finite grid bounds
+retain candidates for native review.
+
 IPC net annotation and coverage also match native centers through certified
 enclosures. `apply_ipc356_nets` returns a typed result and stages metadata before
 publishing: an unresolved required match, invalid copied diameter or denied

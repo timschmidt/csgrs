@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Plane clearance now filters the actual hole and zone intersection.
+  Assembly, thermal and mounting checks preserve independent findings
+  on local failure. Oversized native search radii disable finite culling
+  across board, assembly, mechanical, thermal, safety, RF, signal and
+  return-path checks.
 - Drill clearance and gold-finger keepouts use native center and radius
   enclosures. Extreme finite values no longer require a binary64 grid
   coordinate. Unresolved hole, ring and slot decisions retain uncertainty

@@ -6,10 +6,10 @@
 //! custom footprints, filled zones, and panel drawings; release decisions should
 //! double-check the source board and fabrication notes.
 
+use super::drill::keepout::DiskReview;
 use super::minimum_bounding_dimension;
+use super::spatial::native_radius_upper;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use hyperlimit::compare_reals;
 
 use super::outline::{
     axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
@@ -27,7 +27,6 @@ pub use ipc::{apply_ipc356_nets, ipc356_coverage, ipc356_drill_diameter};
 
 use super::spatial::CopperSpatialIndex;
 use super::{difference_for_check, intersection_for_check, offset_for_check};
-use crate::PREDICATE_POLICY;
 use crate::checks::drill::{drill_radius_with_clearance, drills_to_region};
 use crate::geometry::{
     MultiPolygon, Rect, SourceGridFacts, multipolygon_to_shapes_scalar, polygons_to_profile,
@@ -361,114 +360,26 @@ pub fn teardrop_readiness(
     violations
 }
 
-/// Run the `plane_clearance_readiness` design-readiness check or report helper.
-///
-/// Non-plated drill keepouts are matched to candidate copper zones with a
-/// deterministic grid broad phase before exact CSG overlap review. This preserves the
-/// conservative antipad-readiness predicate while avoiding every drill scanning
-/// every zone on sparse mechanical-heavy boards.
+/// Warn for each non-plated board hole whose actual overlap with a
+/// selected copper zone contains a component strictly above `min_area`.
+/// Center inclusion alone cannot certify the disk area. Tangency has
+/// no regularized area. Geometry and marker failures retain attribution
+/// without replacing findings for other pairs.
 pub fn plane_clearance_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("plane-clearance-readiness", &[&board.source], || {
-        let zones = selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.kind == CopperKind::Zone)
-            .collect::<Vec<_>>();
-        let maximum_drill_radius = board
-            .drills
-            .iter()
-            .filter(|drill| !drill.plated)
-            .filter_map(DrillFeature::diameter_f64_compatibility)
-            .map(|diameter| diameter / 2.0)
-            .fold(0.0_f64, f64::max);
-        let zone_index = CopperSpatialIndex::new(&zones, maximum_drill_radius);
-        let mut violations = Vec::new();
-        let mut drill_count = 0usize;
-        let mut candidate_pairs = 0usize;
-
-        for drill in &board.drills {
-            if drill.plated {
-                continue;
-            }
-            drill_count += 1;
-            let drill_radius = crate::scalar::half(&drill.diameter);
-            let broad_phase_radius = scalar_broad_phase_radius(&drill_radius);
-            let candidates =
-                zone_index.all_layers_near_circle(drill.try_location_f64()?, broad_phase_radius);
-            candidate_pairs += candidates.len();
-            if candidates.is_empty() {
-                continue;
-            }
-            let hole = PcbRegion::new(
-                crate::geometry::circle_region(
-                    &[drill.location[0].clone(), drill.location[1].clone()],
-                    &(drill_radius.clone()),
-                )?,
-                Some(LayerMetadata {
-                    name: "mechanical hole".to_string(),
-                }),
-            );
-
-            for candidate_index in candidates {
-                let zone = zones[candidate_index];
-                let overlap = match intersection_for_check(
-                    &hole,
-                    &zone.region,
-                    "plane-clearance-readiness",
-                    vec![zone.layer.clone(), "KiCad NPTH drills".into()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let mut shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let hole_contained = zone
-                    .region
-                    .classify_xy(drill.location[0].clone(), drill.location[1].clone())?
-                    == hypercurve::RegionPointLocation::Inside;
-                if shapes.is_empty() && hole_contained {
-                    // A hole wholly contained by a zone has no boundary crossing.
-                    // Classify the exact center against the exact filled region so
-                    // containment does not depend on a finite polygon fallback.
-                    shapes = multipolygon_to_shapes_scalar(&hole.try_to_multipolygon()?, min_area)?;
-                }
-                let hole_area = Scalar::pi() * &drill_radius * &drill_radius;
-                let contained_area_exceeds_gate = hole_contained
-                    && compare_reals(&hole_area, min_area, PREDICATE_POLICY).value()
-                        == Some(std::cmp::Ordering::Greater);
-                if shapes.is_empty() && !contained_area_exceeds_gate {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "plane-clearance-readiness",
-                Severity::Warning,
-                vec![zone.layer.clone(), "KiCad NPTH drills".to_string()],
-                None,
-                shapes,
-                vec![drill.try_location_f64()?, zone.try_location_f64()?],
-                Some(
-                    "non-plated mechanical hole intersects copper zone; review plane antipad or pour clearance intent"
-                        .to_string(),
-                ),
-            ));
-            }
-        }
-        log::trace!(
-            "plane clearance readiness: source={} zones={} non_plated_drills={} spatial_buckets={} candidate_pairs={} violations={}",
-            board.source,
-            zones.len(),
-            drill_count,
-            zone_index.bucket_count(),
-            candidate_pairs,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
+    let drills = board
+        .drills
+        .iter()
+        .filter(|d| !d.plated)
+        .collect::<Vec<_>>();
+    let zones = selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter(|feature| feature.kind == CopperKind::Zone)
+        .collect::<Vec<_>>();
+    DiskReview::Plane.review(board, &drills, &zones, &Scalar::zero(), min_area)
 }
 
 /// Run the `board_edge_exposure` design-readiness check or report helper.
@@ -590,7 +501,7 @@ pub fn high_speed_edge_readiness_with_grid(
             return Ok(Vec::new());
         };
         let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-        let broad_phase_clearance = scalar_broad_phase_radius(edge_clearance);
+        let broad_phase_clearance = native_radius_upper(edge_clearance);
         let allowed = match offset_for_check(
             outline,
             -edge_clearance.clone(),
@@ -699,7 +610,7 @@ pub fn edge_copper_pullback_readiness_with_grid(
             return Ok(Vec::new());
         };
         let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-        let broad_phase_clearance = scalar_broad_phase_radius(edge_clearance);
+        let broad_phase_clearance = native_radius_upper(edge_clearance);
         let allowed = match offset_for_check(
             outline,
             -edge_clearance.clone(),
@@ -1110,7 +1021,7 @@ pub fn differential_pair_spacing_readiness(
             let mut candidate_pairs = 0usize;
             let mut exact_pairs = 0usize;
             let mut violations = Vec::new();
-            let broad_phase_gap = scalar_broad_phase_radius(maximum_pair_gap);
+            let broad_phase_gap = native_radius_upper(maximum_pair_gap);
             for (pair, usage) in pairs {
                 let mut layers = BTreeSet::new();
                 layers.extend(usage.positive.iter().map(|feature| feature.layer.clone()));
@@ -1320,7 +1231,7 @@ pub fn differential_pair_return_readiness(
                 .copied()
                 .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
                 .collect::<Vec<_>>();
-            let broad_phase_distance = scalar_broad_phase_radius(guard_distance);
+            let broad_phase_distance = native_radius_upper(guard_distance);
             let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_distance);
             let mut violations = Vec::new();
             let mut candidate_pairs = 0usize;
@@ -1572,7 +1483,7 @@ pub fn orphaned_zone_readiness(
             .copied()
             .filter(|feature| feature.kind != CopperKind::Zone)
             .collect::<Vec<_>>();
-        let broad_phase_tolerance = scalar_broad_phase_radius(anchor_tolerance);
+        let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
         let anchor_index = CopperSpatialIndex::new(&anchors, broad_phase_tolerance);
         let mut violations = Vec::new();
         let mut candidate_anchors = 0usize;
@@ -2053,7 +1964,7 @@ pub fn gold_finger_spacing_readiness(
             .filter(|feature| feature.net.as_deref().is_some_and(looks_gold_finger_net))
             .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Segment))
             .collect::<Vec<_>>();
-        let broad_phase_spacing = scalar_broad_phase_radius(minimum_spacing);
+        let broad_phase_spacing = native_radius_upper(minimum_spacing);
         let finger_index = CopperSpatialIndex::new(&fingers, broad_phase_spacing);
         let mut exact_pair_count = 0_usize;
         let mut violations = Vec::new();
@@ -2391,7 +2302,7 @@ pub fn net_spacing(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("different-net-spacing", &[&board.source], || {
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let features = selected_copper_features(board, selected_layers);
         let bounds = features
             .iter()
@@ -2456,11 +2367,7 @@ fn collect_net_spacing_violation(
     min_area: &Scalar,
     violations: &mut Vec<Violation>,
 ) -> Result<(), Box<Violation>> {
-    if !regiones_within_clearance(
-        &left.region,
-        &right.region,
-        scalar_broad_phase_radius(clearance),
-    ) {
+    if !regiones_within_clearance(&left.region, &right.region, native_radius_upper(clearance)) {
         return Ok(());
     }
 
@@ -2548,7 +2455,7 @@ pub fn registration_tolerance(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("layer-registration-tolerance", &[&board.source], || {
-        let broad_phase_tolerance = scalar_broad_phase_radius(tolerance);
+        let broad_phase_tolerance = native_radius_upper(tolerance);
         let features = selected_copper_features(board, &[]);
         let bounds = features
             .iter()
@@ -2629,11 +2536,7 @@ fn collect_registration_tolerance_violation(
     min_area: &Scalar,
     violations: &mut Vec<Violation>,
 ) -> Result<(), Box<Violation>> {
-    if !regiones_within_clearance(
-        &left.region,
-        &right.region,
-        scalar_broad_phase_radius(tolerance),
-    ) {
+    if !regiones_within_clearance(&left.region, &right.region, native_radius_upper(tolerance)) {
         return Ok(());
     }
 
@@ -2715,7 +2618,7 @@ pub fn panelization_clearance(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     crate::checks::run_geometry_check("panelization-clearance", &[&board.source], || {
-        let broad_phase_clearance = scalar_broad_phase_radius(clearance);
+        let broad_phase_clearance = native_radius_upper(clearance);
         let mut blockers = Vec::new();
 
         if let Some(panel_features) = &board.panel_features {
@@ -2863,7 +2766,7 @@ fn copper_features_touch_scalar(
     tolerance: &Scalar,
     requested_check: &str,
 ) -> Result<bool, Box<Violation>> {
-    let broad_phase_tolerance = scalar_broad_phase_radius(tolerance);
+    let broad_phase_tolerance = native_radius_upper(tolerance);
     if !regiones_within_clearance(&left.region, &right.region, broad_phase_tolerance) {
         return Ok(false);
     }
@@ -2908,7 +2811,7 @@ fn copper_components(
     features: &[&CopperFeature],
     tolerance: &Scalar,
 ) -> Result<CopperComponentResult, Box<Violation>> {
-    let broad_phase_tolerance = scalar_broad_phase_radius(tolerance);
+    let broad_phase_tolerance = native_radius_upper(tolerance);
     let feature_index = CopperSpatialIndex::new(features, broad_phase_tolerance);
     let mut visited = vec![false; features.len()];
     let mut components = Vec::new();
@@ -2964,17 +2867,6 @@ pub(super) fn selected_copper_features<'a>(
         .iter()
         .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
         .collect()
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("board-check broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
-    }
 }
 
 fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
