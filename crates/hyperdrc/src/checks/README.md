@@ -257,14 +257,24 @@ polygon-vertex traps operate on flattened copper, while trace-junction traps use
 KiCad segment identity before the board copper is flattened into layer shapes.
 Trace-junction candidates use the shared copper spatial index before exact
 same-net overlap and angle review.
-`layer-sanity` includes both per-layer validation and set-level sanity passes:
-tiny polygon islands at or below the configured reportable-area threshold are
-reported as aperture-flash or fractured-sliver review items, long skinny
-islands below the feature-width threshold are reported as hairline-fragment
-review items, duplicate islands within one layer are reported as repeated-flash
-or repeated-contour review items, and duplicate geometry across layers is
-reported so stale or double-exported fabrication layers appear during the same
-package sanity sweep.
+
+[Layer sanity](layer/sanity.rs) reviews finite artwork for missing
+bounds, invalid coordinates and ring crossings. It compares the
+regularized material area against an optional maximum. Repeated flashes
+can contribute several report shapes while adding material only once.
+
+Tiny and skinny features use native area and axis extents. A selected
+feature needs a finite report shape. Up to eight available box centers
+serve as markers. A failed profile can leave other warnings visible.
+Geometry uncertainty still blocks the review.
+
+[Duplicate checks](layer/duplicates.rs) examine individual profiles
+within a layer and compare regularized fills between layers. A
+whole-layer match requires comparable bounds and areas and at least
+99.9999% coverage of each layer by the other. The first layer in
+lexical order supplies optional markers. Report only connected overlap
+components above the area cutoff. A proved match can have no report
+polygons.
 
 These checks mostly work by combining
 [Hypercurve](https://github.com/timschmidt/csgrs/tree/main/crates/hypercurve) exact Boolean operations

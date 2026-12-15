@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC layer sanity reports (2026-12-15)
+
+Recompute layer sanity baselines and review affected waivers. The
+public check signatures and readiness implementation version 22
+remain unchanged.
+
+- Feature and duplicate checks can now finish without a display view
+  of every profile. The general ring inspection still requires one.
+  Nonpositive feature limits disable selection after validation.
+- A failed local measurement or required report can appear beside
+  independent findings. Treat geometry uncertainty as blocking even
+  when warnings include some display polygons.
+- A feature refusal identifies the original zero-based profile
+  position. Whole-layer preparation failures include the source name
+  as a subject. When a layer label repeats, source and pair findings
+  distinguish occurrences by zero-based caller order within the label.
+  Those identifiers can change when equal-named inputs are reordered.
+
 ## HyperDRC board contours (2026-12-15)
 
 Regenerate board nesting, cutout and duplicate reports, then review

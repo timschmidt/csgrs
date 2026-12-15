@@ -75,7 +75,9 @@ impl crate::projection::NativeProfile<'_> {
 
 /// Copy rings after the caller has certified the native area gate.
 /// Reject non-finite coordinates or overflow in the display area.
-fn finite_shape(polygon: &Polygon<f64>) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
+pub(crate) fn finite_shape(
+    polygon: &Polygon<f64>,
+) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
     let area = polygon.unsigned_area();
     let exterior = ring_to_coordinates(polygon.exterior());
     let holes = polygon

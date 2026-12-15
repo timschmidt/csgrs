@@ -36,6 +36,8 @@ pub use source_units::{
     ExactLiftKind, RuleGeometryProvenance, SourceGridFacts, SourceScalar, SourceUnit,
 };
 pub use types::{Coord, LineString, MultiPolygon, Polygon, Rect};
+/// Copy a checked polygon only after a native feature gate has selected it.
+pub(crate) use violations::finite_shape;
 #[cfg(test)]
 pub(crate) use violations::multipolygon_area_scalar;
 #[cfg(test)]

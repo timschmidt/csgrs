@@ -235,12 +235,15 @@ using KiCad 9.0.2.
 - `acid-trap`: report copper polygon vertices whose angle is below a configured
   threshold. Board-context trace-junction candidates use a copper spatial index
   before exact same-net overlap and angle review.
-- `layer-sanity`: report empty polygon geometry, missing bounds, malformed
-  contours, optional maximum-area excursions, tiny polygon islands at or below
-  the configured reportable-area threshold, skinny polygon islands below the
-  configured feature-width threshold, duplicate polygon islands within one
-  layer, and duplicate layer geometry that can indicate polarity, layer-role,
-  stale-output, or double-export problems.
+- `layer-sanity` checks displayed contours and bounds and compares
+  regularized area with the optional maximum. The feature checks use
+  individual source profiles, including repeated flashes. Tiny features
+  have positive native area at or below the configured cutoff. Above
+  that cutoff, a positive shorter axis extent strictly below the width
+  limit flags a skinny feature. The same area gate selects islands for
+  duplicate review. Whole-layer comparisons use the joined fills.
+  [Layer sanity checks](../src/checks/README.md) describe reporting and
+  failure behavior.
 - `copper-balance`: compare selected Gerber copper layers or parsed KiCad
   copper layers and warn when largest-to-smallest copper area exceeds a
   configured ratio.

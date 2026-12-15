@@ -1,11 +1,15 @@
+//! Verify layer ordering, source selection and deterministic duplicate findings.
+
 use super::layer::duplicate_layer_geometry_readiness;
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::{LayerMetadata, PcbRegion, Scalar};
 
+/// Supply one centered square with native area four.
 fn whole() -> PcbRegion {
     polygons_to_profile(vec![rect_polygon([0.0, 0.0], [2.0, 2.0], 0.0)], None)
 }
+/// Partition the same square into two adjacent source profiles.
 fn split() -> PcbRegion {
     polygons_to_profile(
         vec![
@@ -15,9 +19,11 @@ fn split() -> PcbRegion {
         None,
     )
 }
+/// Serialize complete duplicate findings so order, evidence and markers participate.
 fn findings(layers: &[(String, &PcbRegion)]) -> Vec<u8> {
     serde_json::to_vec(&duplicate_layer_geometry_readiness(layers, &Scalar::zero())).unwrap()
 }
+/// Create twenty layers in reverse lexical order with identical copper.
 fn board() -> BoardModel {
     BoardModel {
         source: "layer-order fixture".into(),
@@ -37,6 +43,7 @@ fn board() -> BoardModel {
     }
 }
 
+/// Verify equal material before checking order independence across different decompositions.
 #[test]
 fn duplicate_pair_order_preserves_complete_serialized_finding() {
     let whole = whole();
@@ -52,6 +59,7 @@ fn duplicate_pair_order_preserves_complete_serialized_finding() {
     assert_eq!(findings(&forward), findings(&reversed));
 }
 
+/// Compare all six input permutations with the same ordered three-pair report.
 #[test]
 fn all_three_layer_permutations_preserve_pair_rows_and_ids() {
     let whole = whole();
@@ -75,6 +83,7 @@ fn all_three_layer_permutations_preserve_pair_rows_and_ids() {
     }
 }
 
+/// Reversing two failed sources must preserve the complete uncertainty report.
 #[test]
 fn source_failure_choice_and_layer_labels_are_order_independent() {
     let failed = |name: &str| {
@@ -94,6 +103,7 @@ fn source_failure_choice_and_layer_labels_are_order_independent() {
     );
 }
 
+/// Reversing source features cannot change lexical copper order or filled area.
 #[test]
 fn copper_layer_names_repeat_in_lexical_order() {
     let mut board = board();
@@ -113,6 +123,7 @@ fn copper_layer_names_repeat_in_lexical_order() {
     }
 }
 
+/// Ignore repeated and missing selections while preserving canonical output order.
 #[test]
 fn layer_filter_order_and_duplicates_do_not_change_ordered_projection() {
     let board = board();
@@ -139,6 +150,7 @@ fn layer_filter_order_and_duplicates_do_not_change_ordered_projection() {
     }
 }
 
+/// Keep both source centers from the lexically first layer despite material equivalence.
 #[test]
 fn canonical_first_layer_keeps_its_authored_optional_markers() {
     let whole = whole();
@@ -152,6 +164,7 @@ fn canonical_first_layer_keeps_its_authored_optional_markers() {
     assert_eq!(rows[0].total_area, 4.0);
 }
 
+/// Equal areas on separated supports must remain clear in either lexical position.
 #[test]
 fn canonical_order_does_not_create_duplicate_geometry() {
     let whole = whole();

@@ -43660,6 +43660,82 @@ Verified 75 files (899,795 bytes) on local evidence branch
 The record digest is
 `15c9504d4bc5f582f009b6f0aeb6c113b084c0d66d4f4dadcd31210a484ea586`.
 
+## HyperDRC native layer sanity and duplicate reports (15 December 2026)
+
+Reviewed every declaration and test in the following files for P1,
+P4–P6, P8–P11, P13, P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/layer/sanity.rs`
+- `crates/hyperdrc/src/checks/layer/duplicates.rs`
+- `crates/hyperdrc/src/checks/layer/sanity_regressions.rs`
+- `crates/hyperdrc/src/checks/layer_order_regressions.rs`
+- `crates/hyperdrc/src/geometry/violations.rs`
+- `crates/hyperdrc/tests/layer_sanity.rs`
+
+In `crates/hyperdrc/src/checks/layer.rs` reviewed the former rules,
+feature and duplicate helpers and 16 inline tests. In
+`crates/hyperdrc/src/checks/spatial.rs` checked the layer polygon
+grid and its native enclosure input. Traced Gerber and board copper
+selection in `crates/hyperdrc/src/app.rs`, the report boundary in
+`crates/hyperdrc/src/geometry.rs`, native source validation, projection,
+strict evaluation and finding identity. These are partial reviews.
+The 20 public signatures across the affected layer files are unchanged,
+as are 153 pre-existing test bodies in the layer, order and grid modules.
+
+Ten of eleven new cases failed at `66dbc0b2c`. Projecting entire
+inputs before deciding whether individual profiles, layers and
+intersection components qualified made a disk at 10^400 block a
+local feature and an unrelated duplicate pair. Disabled rules accepted
+failed construction. A refused upper limit discarded existing empty
+and missing-bounds warnings. Feature checks now use native integrals
+and extents. The area cutoff is inclusive for tiny features and
+exclusive for skinny features, repeated islands and whole layers.
+Explicit ring inspection still requires a finite report. The report
+area measures displayed rings, including their holes. A failed local
+measurement or projection remains blocking alongside independent
+findings. Shared denial still rejects a warmed batch and permits retry.
+
+Further cases reproduced colliding refusal IDs for different layers
+and repeated profiles, then colliding failure and duplicate IDs for
+equal layer labels. Source subjects now preserve profile positions
+or names with caller order within ties. See the
+[migration](../MIGRATIONS.md#hyperdrc-layer-sanity-reports-2026-12-15).
+The exact overlap threshold test initially expected decimal text.
+The existing formatter renders the same percentage as a mixed
+fraction. Both sides of the box and coverage gates are tested, as
+are width differences below display resolution. The KiCad command
+reported four findings and matched all 4,268 ordinary JSON bytes.
+The [timing and size comparison](feature-tradeoffs.md#hyperdrc-layer-sanity-15-december-2026)
+includes the cost of the whole-layer review and the avoided second
+integral for selected features.
+
+An early concurrent release rebuild removed the previous library
+during two doctests. Discarded that run for qualification. A fresh
+`HYPERDRC_REQUIRE_COMPLEX_FIXTURES=1 cargo test --locked -p hyperdrc --release --all-features -vv -- --test-threads=6`
+passed all 2,051 cases including doctests. After rustfmt moved one
+documented import, passed 47 focused release cases, 434
+selected debug cases, 41 integration cases, three doctests and 32
+downstream Hypercircuit tests. Workspace formatting, HyperDRC
+all-target Clippy and public and private Rustdoc passed with warnings
+denied on Clippy and Rustdoc. Verbose test output includes dependency
+warnings. The archive's `runs` file records commands. The owner waived
+the full workspace checks.
+
+Inventory with hidden items and without derived trait members reached
+3,122/4,348 in the HyperDRC library and 3,481/4,853 in its unit
+configuration. Selected files had 41/41 library, 51/51 unit and 1/1
+integration declarations. Checked 43 expanded tests separately.
+Removing comments individually exposed 93 selected gaps and ten
+additional grid method gaps. Rustdoc JSON omitted the private
+`finite_shape` re-export. Verified its comment directly in both
+compiler expansions and checked the absence control. Verified seven
+private and six public rendered passages.
+
+Verified 86 files (1,085,098 bytes) on local evidence branch
+`rustdoc-hyperdrc-layer-sanity-20261215` at `70baf42529642407f41ac5ef2c1c83dd0d0c7df1`.
+The record digest is
+`4226f56f68d2b0dc97eefbbca1e3fe65a1ceb17c961b88f2121e13fcf4a22b07`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43676,9 +43752,11 @@ Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Review the remaining layer sanity checks, including
-projection before duplicate island and whole-layer screening, plus
-notch and self-intersection failures at the graphic input boundary.
+release policy. Check notch and self-intersection failures at the
+graphic input boundary, including the shared contour screen in
+layer sanity and finite report crossings on generated curves.
+Review density window clipping, missing measurements and the
+relationship between regularized area and repeated artwork.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

@@ -23,11 +23,17 @@ pub use cutouts::{
     board_outline_cutout_clearance, board_outline_cutout_clearance_with_grid,
     board_outline_nesting_readiness, board_outline_nesting_readiness_with_grid,
 };
+#[cfg(test)]
 use duplicates::polygons_are_duplicate;
+mod sanity;
 /// Compare native outline profiles for accidental re-export.
 pub use duplicates::{
     board_outline_duplicate_readiness, board_outline_duplicate_readiness_with_grid,
 };
+/// Compare profiles within one layer or whole fills between layers.
+pub use duplicates::{duplicate_layer_geometry_readiness, duplicate_layer_island_readiness};
+/// Inspect finite artwork and classify individual features by native measurements.
+pub use sanity::{layer_sanity, skinny_layer_feature_readiness, tiny_layer_feature_readiness};
 mod coverage;
 /// Review paired layer coverage, signed copper margins and board insets.
 pub use coverage::{
@@ -41,6 +47,9 @@ pub use coverage::{
 #[cfg(test)]
 mod coverage_regressions;
 mod intersections;
+/// Regression cases for native feature gates, duplicate reviews and source failures.
+#[cfg(test)]
+mod sanity_regressions;
 /// Intersect paired process layers on their native material.
 pub use intersections::{
     exposed_copper, silkscreen_clearance, silkscreen_overlap, solder_mask_overlap_clearance,
@@ -68,8 +77,7 @@ use hyperlimit::{Point2, SegmentIntersection, Sign, compare_reals};
 
 use crate::PREDICATE_POLICY;
 
-use crate::checks::spatial::LayerPolygonSpatialIndex;
-use crate::checks::{difference_for_check, intersection_for_check, offset_for_check};
+use crate::checks::{difference_for_check, offset_for_check};
 use crate::geometry::{
     Coord, LineString, MultiPolygon, Polygon, RuleGeometryProvenance, SourceGridFacts,
     multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
@@ -77,8 +85,6 @@ use crate::geometry::{
 };
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
-
-const DUPLICATE_LAYER_OVERLAP_RATIO: &str = "0.999999";
 
 /// Output contract shared by the paired material checks.
 struct LayerPair<'a> {
@@ -517,228 +523,6 @@ pub fn acid_trap_candidates(
     })
 }
 
-/// Run the `layer_sanity` design-readiness check or report helper.
-pub fn layer_sanity(
-    layer_name: &str,
-    region: &PcbRegion,
-    max_layer_area: Option<&Scalar>,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("layer-sanity", &[layer_name], || {
-        let mut violations = Vec::new();
-        let multipolygon = region.try_to_multipolygon()?;
-        let area = region.try_area()?;
-
-        if let Some(detail) = region.exact_construction_error() {
-            violations.push(Violation::new(
-            "layer-sanity",
-            Severity::Error,
-            vec![layer_name.to_string()],
-            None,
-            Vec::new(),
-            Vec::new(),
-            Some(format!(
-                "layer exact geometry could not be constructed and must not be treated as empty: {detail}"
-            )),
-        ));
-        }
-
-        if region.had_non_finite_input() || multipolygon_has_non_finite_coordinates(&multipolygon) {
-            violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Error,
-                vec![layer_name.to_string()],
-                None,
-                Vec::new(),
-                Vec::new(),
-                Some(
-                    "layer contains non-finite coordinates that cannot be validated geometrically"
-                        .to_string(),
-                ),
-            ));
-        }
-
-        let intersections = collect_ring_self_intersections(&multipolygon);
-        if !intersections.is_empty() {
-            violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Error,
-                vec![layer_name.to_string()],
-                None,
-                Vec::new(),
-                intersections,
-                Some("layer contains self-intersecting contours".to_string()),
-            ));
-        }
-
-        if crate::scalar::try_compare(&area, &Scalar::zero())?.is_le() {
-            violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Warning,
-                vec![layer_name.to_string()],
-                None,
-                Vec::new(),
-                Vec::new(),
-                Some("layer parsed to empty polygon geometry".to_string()),
-            ));
-        }
-
-        if let Some(max_layer_area) = max_layer_area
-            && crate::scalar::try_compare(&area, max_layer_area)?.is_gt()
-        {
-            let shapes = multipolygon_to_shapes_scalar(&multipolygon, &Scalar::zero())?;
-            violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Warning,
-                vec![layer_name.to_string()],
-                None,
-                shapes,
-                Vec::new(),
-                Some(format!(
-                    "layer area {area:#.9} exceeds maximum expected area {max_layer_area:#.9}",
-                    area = area.diagnostic_decimal(-256),
-                    max_layer_area = max_layer_area.diagnostic_decimal(-256),
-                )),
-            ));
-        }
-
-        if region.try_to_multipolygon()?.bounding_rect().is_none() {
-            violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Warning,
-                vec![layer_name.to_string()],
-                None,
-                Vec::new(),
-                Vec::new(),
-                Some("layer has no finite bounding rectangle".to_string()),
-            ));
-        }
-        Ok(violations)
-    })
-}
-
-/// Warn when a parsed layer contains polygon islands at or below the configured
-/// reportable feature area.
-///
-/// This is a lightweight Gerber-sanity check for tiny aperture flashes,
-/// fractured slivers, and parser artifacts. It intentionally uses the existing
-/// `min_area` threshold so projects can decide when a small object is relevant
-/// to the process. HyperDRC uses tiny features as a review trigger rather than a
-/// claim that the specific island cannot be fabricated.
-pub fn tiny_layer_feature_readiness(
-    layer_name: &str,
-    region: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("layer-sanity", &[layer_name], || {
-        if crate::scalar::try_compare(min_area, &Scalar::zero())?.is_le() {
-            return Ok(Vec::new());
-        }
-
-        let multipolygon = region.try_to_multipolygon()?;
-        let mut tiny_polygons = Vec::new();
-        for polygon in &multipolygon.0 {
-            let area = polygon_area_scalar(polygon)?;
-            if crate::scalar::try_compare(&area, &Scalar::zero())?.is_gt()
-                && crate::scalar::try_compare(&area, min_area)?.is_le()
-            {
-                tiny_polygons.push(polygon.clone());
-            }
-        }
-        log::trace!(
-            "tiny-layer feature readiness: layer={layer_name} polygons={} tiny_polygons={} min_area={min_area:#.9}",
-            multipolygon.0.len(),
-            tiny_polygons.len(),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-
-        if tiny_polygons.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let tiny = MultiPolygon(tiny_polygons);
-        let locations = duplicate_layer_locations(&tiny)?;
-        let shapes = multipolygon_to_shapes_scalar(&tiny, &Scalar::zero())?;
-        Ok(vec![Violation::new(
-            "layer-sanity",
-            Severity::Warning,
-            vec![layer_name.to_string()],
-            None,
-            shapes,
-            locations,
-            Some(format!(
-                "layer contains polygon islands at or below reportable feature area {min_area:#.9}; review for tiny aperture flashes, fractured slivers, or stale artifacts",
-                min_area = min_area.diagnostic_decimal(-256),
-            )),
-        )])
-    })
-}
-
-/// Warn when a parsed layer contains long, skinny polygon islands.
-///
-/// This complements [`tiny_layer_feature_readiness`]: a route shard, overdrawn
-/// line, or fragmented CAM export can have enough area to pass an area filter
-/// while still being narrower than the process feature-width threshold. Tang et
-/// al. (2023) describe fine-line etch sensitivity in flexible PCB processing;
-/// HyperDRC uses a bounding-box width proxy here so the check remains cheap and
-/// docs.rs-friendly rather than pretending to be a fabricator-specific etch
-/// simulation.
-pub fn skinny_layer_feature_readiness(
-    layer_name: &str,
-    region: &PcbRegion,
-    min_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("layer-sanity", &[layer_name], || {
-        if crate::scalar::try_compare(min_width, &Scalar::zero())?.is_le() {
-            return Ok(Vec::new());
-        }
-
-        let multipolygon = region.try_to_multipolygon()?;
-        let mut skinny_polygons = Vec::new();
-        for polygon in &multipolygon.0 {
-            let area = polygon_area_scalar(polygon)?;
-            if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
-                continue;
-            }
-            let Some(dimension) = polygon_minimum_bounding_dimension_scalar(polygon)? else {
-                continue;
-            };
-            if crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
-                && crate::scalar::try_compare(&dimension, min_width)?.is_lt()
-            {
-                skinny_polygons.push(polygon.clone());
-            }
-        }
-        log::trace!(
-            "skinny-layer feature readiness: layer={layer_name} polygons={} skinny_polygons={} min_width={min_width:#.6} min_area={min_area:#.9}",
-            multipolygon.0.len(),
-            skinny_polygons.len(),
-            min_width = min_width.diagnostic_decimal(-256),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-
-        if skinny_polygons.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let skinny = MultiPolygon(skinny_polygons);
-        let locations = duplicate_layer_locations(&skinny)?;
-        let shapes = multipolygon_to_shapes_scalar(&skinny, min_area)?;
-        Ok(vec![Violation::new(
-            "layer-sanity",
-            Severity::Warning,
-            vec![layer_name.to_string()],
-            None,
-            shapes,
-            locations,
-            Some(format!(
-                "layer contains polygon islands whose minimum bounding dimension is below feature width {min_width:#.6}; review for hairline fragments, slivers, or overdrawn route artifacts",
-                min_width = min_width.diagnostic_decimal(-256),
-            )),
-        )])
-    })
-}
-
 /// Smaller exact axis extent, absent for empty bounds. Propagate failed bounds and ordering.
 fn polygon_minimum_bounding_dimension_scalar(
     polygon: &Polygon<f64>,
@@ -772,267 +556,6 @@ fn polygon_dimension_below_limit(
         crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
             && crate::scalar::try_compare(&dimension, limit)?.is_lt(),
     )
-}
-
-/// Warn when one parsed layer contains duplicate polygon islands.
-///
-/// Intra-layer duplicates can come from repeated Gerber flashes, stale aperture
-/// macro expansion, or CAM exports that wrote the same contour twice. The
-/// geometry is usually harmless after boolean union, but it is still a release
-/// readiness signal because duplicate primitives can confuse downstream CAM,
-/// quoting, or review tools. The pairwise filter uses the same conservative
-/// set-overlap idea as [`duplicate_layer_geometry_readiness`].
-pub fn duplicate_layer_island_readiness(
-    layer_name: &str,
-    region: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("layer-sanity", &[layer_name], || {
-        let multipolygon = region.try_to_multipolygon()?;
-        let mut comparable = Vec::new();
-        for polygon in &multipolygon.0 {
-            if crate::scalar::try_compare(&polygon_area_scalar(polygon)?, min_area)?.is_gt() {
-                comparable.push(polygon.clone());
-            }
-        }
-        let index = LayerPolygonSpatialIndex::new(&comparable, 0.0);
-        let mut locations = Vec::new();
-        let mut duplicate_found = false;
-        for left in 0..comparable.len() {
-            for right in index.later_candidates_near(left, 0.0) {
-                let duplicate = match polygons_are_duplicate(
-                    &comparable[left],
-                    &comparable[right],
-                    &crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE),
-                    "layer-sanity",
-                    vec![layer_name.to_string()],
-                ) {
-                    Ok(duplicate) => duplicate,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                if duplicate {
-                    duplicate_found = true;
-                    if let Some(location) = polygon_report_marker(&comparable[left])? {
-                        push_unique_location(&mut locations, location);
-                    }
-                    break;
-                }
-            }
-        }
-        log::trace!(
-            "duplicate-layer island readiness: layer={layer_name} comparable_polygons={} buckets={} locations={}",
-            comparable.len(),
-            index.bucket_count(),
-            locations.len()
-        );
-
-        if !duplicate_found {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-        "layer-sanity",
-        Severity::Warning,
-        vec![layer_name.to_string()],
-        None,
-        Vec::new(),
-        locations,
-        Some(
-            "layer contains duplicate polygon island geometry; review for repeated flashes, duplicated contours, or stale CAM artifacts"
-                .to_string(),
-        ),
-    )])
-    })
-}
-
-/// Warn when two parsed layers carry effectively identical polygon geometry.
-///
-/// Duplicate manufacturing layers are a package-readiness signal rather than a
-/// proof of electrical failure: panel rails, mirrored sides, or intentional
-/// copper symmetry can look similar. The check therefore lives under
-/// `layer-sanity` as a warning and should be reviewed against the fabrication
-/// file manifest. The overlap test remains intentionally conservative for CAM
-/// handoff use.
-///
-/// Prepare and pair layers in lexical source-name order, retaining caller order
-/// for equal names. This also stabilizes required failures and the named source
-/// supplying optional markers; authored geometry within each layer is retained.
-pub fn duplicate_layer_geometry_readiness<T>(
-    layers: &[(String, T)],
-    min_area: &Scalar,
-) -> Vec<Violation>
-where
-    T: std::borrow::Borrow<PcbRegion>,
-{
-    let mut ordered_layers = layers.iter().collect::<Vec<_>>();
-    ordered_layers.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let layer_names = ordered_layers
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect::<Vec<_>>();
-    crate::checks::run_geometry_check("layer-sanity", &layer_names, || {
-        let mut prepared = Vec::new();
-        for (name, region) in &ordered_layers {
-            let region = region.borrow();
-            let multipolygon = region.try_to_multipolygon()?;
-            let area = region.try_area()?;
-            let Some(bounds) = region.try_native_bounds()? else {
-                continue;
-            };
-            if crate::scalar::try_compare(&area, min_area)?.is_gt() {
-                prepared.push(DuplicateLayer {
-                    name,
-                    region,
-                    multipolygon,
-                    area,
-                    bounds,
-                });
-            }
-        }
-        log::trace!(
-            "duplicate-layer geometry readiness: input_layers={} comparable_layers={} min_area={min_area:#.9}",
-            layers.len(),
-            prepared.len(),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-
-        let mut violations = Vec::new();
-        for left_index in 0..prepared.len() {
-            for right_index in (left_index + 1)..prepared.len() {
-                let left = &prepared[left_index];
-                let right = &prepared[right_index];
-                let geometry_tolerance = crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE);
-                if !areas_approximately_equal_scalar(&left.area, &right.area, &geometry_tolerance)?
-                    || !bounds_approximately_equal_scalar(
-                        &left.bounds,
-                        &right.bounds,
-                        &geometry_tolerance,
-                    )?
-                {
-                    continue;
-                }
-
-                let overlap = match intersection_for_check(
-                    left.region,
-                    right.region,
-                    "layer-sanity",
-                    vec![left.name.to_string(), right.name.to_string()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let overlap_area = overlap.try_area()?;
-                let left_coverage = crate::scalar::try_divide(&overlap_area, &left.area)?;
-                let right_coverage = crate::scalar::try_divide(&overlap_area, &right.area)?;
-                let overlap_ratio = crate::scalar::scalar(DUPLICATE_LAYER_OVERLAP_RATIO);
-                if crate::scalar::try_compare(&left_coverage, &overlap_ratio)?.is_lt()
-                    || crate::scalar::try_compare(&right_coverage, &overlap_ratio)?.is_lt()
-                {
-                    continue;
-                }
-
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let locations = duplicate_layer_locations(&left.multipolygon)?;
-                violations.push(Violation::new(
-                "layer-sanity",
-                Severity::Warning,
-                vec![left.name.to_string(), right.name.to_string()],
-                None,
-                shapes,
-                locations,
-                Some(format!(
-                    "layers appear to contain duplicate geometry ({:.6}% overlap by area); review for duplicate or stale fabrication outputs",
-                    if crate::scalar::try_compare(&left_coverage, &right_coverage)?.is_le() {
-                        left_coverage
-                    } else {
-                        right_coverage
-                    }
-                        * crate::scalar::scalar("100")
-                )),
-            ));
-            }
-        }
-
-        Ok(violations)
-    })
-}
-
-struct DuplicateLayer<'a> {
-    name: &'a str,
-    region: &'a PcbRegion,
-    multipolygon: MultiPolygon<f64>,
-    area: Scalar,
-    bounds: [Scalar; 4],
-}
-
-fn duplicate_layer_locations(
-    multipolygon: &MultiPolygon<f64>,
-) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
-    let mut locations = Vec::new();
-    for polygon in &multipolygon.0 {
-        if let Some(center) = polygon_report_marker(polygon)? {
-            locations.push(center);
-        }
-        if locations.len() == 8 {
-            break;
-        }
-    }
-    Ok(locations)
-}
-
-/// Optional display marker. Its position never participates in a predicate;
-/// a proved finding remains reportable without certified native bounds.
-fn polygon_report_marker(
-    polygon: &Polygon<f64>,
-) -> Result<Option<[f64; 2]>, crate::PcbGeometryUncertainty> {
-    crate::operations::evaluate("polygon-report-marker", None, || {
-        polygon.try_exact_region()?;
-        Ok(polygon
-            .bounding_rect()
-            .map(|bounds| {
-                [
-                    bounds.min().x / 2.0 + bounds.max().x / 2.0,
-                    bounds.min().y / 2.0 + bounds.max().y / 2.0,
-                ]
-            })
-            .filter(|point| point.iter().all(|value| value.is_finite())))
-    })
-}
-
-fn bounds_approximately_equal_scalar(
-    left: &[Scalar; 4],
-    right: &[Scalar; 4],
-    tolerance: &Scalar,
-) -> Result<bool, crate::PcbGeometryUncertainty> {
-    for index in 0..4 {
-        if crate::scalar::try_compare(&(&left[index] - &right[index]).abs(), tolerance)?.is_gt() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn multipolygon_has_non_finite_coordinates(multipolygon: &MultiPolygon<f64>) -> bool {
-    for polygon in &multipolygon.0 {
-        if !ring_has_finite_coordinates(polygon.exterior()) {
-            return true;
-        }
-
-        for hole in polygon.interiors() {
-            if !ring_has_finite_coordinates(hole) {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-fn ring_has_finite_coordinates(ring: &LineString<f64>) -> bool {
-    ring.0
-        .iter()
-        .all(|coord| coord.x.is_finite() && coord.y.is_finite())
 }
 
 /// Run the `copper_balance` design-readiness check or report helper.
@@ -1689,24 +1212,6 @@ fn collect_board_outline_notches_with_grid(
 
         push_unique_location(locations, [current.x, current.y]);
     }
-}
-
-/// Compare absolute area differences inclusively, scaling tolerance by the
-/// larger magnitude or one square millimeter for small profiles.
-fn areas_approximately_equal_scalar(
-    left_area: &Scalar,
-    right_area: &Scalar,
-    tolerance: &Scalar,
-) -> Result<bool, crate::PcbGeometryUncertainty> {
-    let diff = (left_area - right_area).abs();
-    let mut scale = left_area.abs();
-    if crate::scalar::try_compare(&right_area.abs(), &scale)?.is_gt() {
-        scale = right_area.abs();
-    }
-    if crate::scalar::try_compare(&scale, &crate::scalar::scalar("1"))?.is_lt() {
-        scale = crate::scalar::scalar("1");
-    }
-    Ok(crate::scalar::try_compare(&diff, &(tolerance * scale))?.is_le())
 }
 
 fn board_outline_notch_interior_angle_with_grid(
@@ -4576,6 +4081,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Require independent empty material and missing rectangle diagnostics.
     #[test]
     fn layer_sanity_reports_empty_or_unbounded_layers() {
         let empty = empty_profile(Some(LayerMetadata {
@@ -4601,6 +4107,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Check the crossing in a bow-tie exterior even when fill is regularized.
     #[test]
     fn layer_sanity_reports_malformed_contours() {
         let bad_outline = region(
@@ -4627,6 +4134,7 @@ pub(crate) mod tests {
         }));
     }
 
+    /// Check each hole ring for crossings independently of the outer ring.
     #[test]
     fn layer_sanity_reports_self_intersection_inside_hole() {
         let bad_outline = region(
@@ -4660,6 +4168,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Keep source nonfiniteness visible even if the invalid hole is dropped.
     #[test]
     fn layer_sanity_reports_non_finite_coordinates_in_hole() {
         let invalid = region(
@@ -4695,6 +4204,7 @@ pub(crate) mod tests {
         }));
     }
 
+    /// Reject nonfinite source vertices even when no material survives.
     #[test]
     fn layer_sanity_reports_non_finite_coordinates() {
         let invalid = region(
@@ -4727,6 +4237,7 @@ pub(crate) mod tests {
         }));
     }
 
+    /// Warn on regularized layer area strictly above the maximum.
     #[test]
     fn layer_sanity_reports_area_excursions() {
         let flood = region("inner", vec![square(0.0, 0.0, 20.0, 20.0)]);
@@ -4744,6 +4255,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Accept equality with the native area maximum.
     #[test]
     fn layer_sanity_allows_area_equal_to_limit() {
         let flood = region("inner", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4759,6 +4271,7 @@ pub(crate) mod tests {
         }));
     }
 
+    /// Compare identical copper layers in lexical order and include a source marker.
     #[test]
     fn duplicate_layer_geometry_readiness_reports_identical_layers() {
         let top = region("F.Cu", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4781,6 +4294,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Reject empty and separated layers as duplicate candidates.
     #[test]
     fn duplicate_layer_geometry_readiness_allows_different_or_empty_layers() {
         let top = region("F.Cu", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4800,6 +4314,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep the small flash and its report anchor beside a larger fill.
     #[test]
     fn tiny_layer_feature_readiness_reports_islands_below_area_gate() {
         let layer = region(
@@ -4825,6 +4340,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Accept larger features and both nonpositive settings.
     #[test]
     fn tiny_layer_feature_readiness_allows_larger_or_unconfigured_features() {
         let layer = region("F.Cu", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4840,6 +4356,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Select a thin route fragment with sufficient native area.
     #[test]
     fn skinny_layer_feature_readiness_reports_long_slivers_above_area_gate() {
         let layer = region(
@@ -4869,6 +4386,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Skip broad and subthreshold profiles and disabled width checks.
     #[test]
     fn skinny_layer_feature_readiness_allows_wide_tiny_or_unconfigured_features() {
         let wide = region("F.Cu", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4896,6 +4414,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Detect a repeated flash even though it adds no area to the combined fill.
     #[test]
     fn duplicate_layer_island_readiness_reports_repeated_polygon_geometry() {
         let duplicate = square(0.0, 0.0, 10.0, 10.0);
@@ -4916,6 +4435,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Reject separated islands and repeated subthreshold flashes.
     #[test]
     fn duplicate_layer_island_readiness_allows_discrete_or_tiny_polygons() {
         let discrete = region(
@@ -4935,6 +4455,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Exercise the original CPArti rounded pads in both orders and retain a separate duplicate.
     #[test]
     fn duplicate_layer_islands_certify_cparti_rounded_pad_pair() {
         // CPArti J1 A5/A6 after the existing finite placement boundary. Their

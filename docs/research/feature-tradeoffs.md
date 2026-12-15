@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC layer sanity (15 December 2026)
+
+Keep native selection and source-specific refusals. A profile outside
+the display range can now be excluded by its measurements without
+blocking unrelated findings. Revisit the cost of whole-layer comparisons
+on fragmented artwork at the next release. The [audit](rustdoc-audit.md)
+covers corrected outcomes, including repeated input names.
+
+The matched workload against `66dbc0b2c` uses 64 groups of four
+rectangles. Each group contains a threshold-sized feature, a larger
+thin strip and two copies of a square. The joined fill covers 296 mm².
+The overlap report includes 280 mm² after the strict component cutoff.
+All runs serialized identical findings (29,958 bytes). Timers include
+finding construction and exclude fixture assembly and final JSON encoding.
+
+| Median elapsed ms | Seven pairs before | After | 21 pairs on CPU 17 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny and skinny features | 1.474 | 1.479 | 1.486 | 1.468 |
+| Repeated islands | 2.069 | 1.988 | 2.087 | 1.996 |
+| General sanity and matching layers | 4.328 | 4.468 | 4.333 | 4.387 |
+
+The first version remeasured selected area and copied retained rings.
+It took 1.582 ms for the two feature checks on CPU 17 against 1.489 ms
+in that comparison. Reusing the native selection removed most of that
+cost. Whole-layer review remained 1.2–3.2% slower in the final sample.
+Other work ran concurrently. These measurements cannot separate
+individual costs or predict performance for general curves.
+
+Median process peak RSS matched within each final series at 16,076
+and 16,404 KiB respectively. The shipped CLI grew from 46,759,472
+to 46,766,984 bytes (+7,512), including 5,700 extra text bytes. The
+development probe grew from 27,107,168 to 27,171,200 bytes (+64,032).
+Retain the increase for the additional capability and diagnostic scope.
+
 ### HyperDRC board contours (15 December 2026)
 
 Keep native containment and separate duplicate screening. The former

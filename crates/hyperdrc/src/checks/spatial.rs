@@ -12,7 +12,9 @@ pub(super) use drill::{DrillSpatialIndex, NativeCircleSpatialIndex};
 
 use std::collections::HashMap;
 
-use crate::geometry::{Polygon, Rect};
+#[cfg(test)]
+use crate::geometry::Polygon;
+use crate::geometry::Rect;
 use crate::kicad::CopperFeature;
 
 /// Minimum positive grid stride. This affects scheduling only and never merges geometry.
@@ -185,7 +187,24 @@ pub(super) struct LayerPolygonSpatialIndex {
 }
 
 impl LayerPolygonSpatialIndex {
-    /// Build one entry per input polygon. Missing bounds never shift indices.
+    /// Schedule source profiles for zero-distance overlap review. Reuse
+    /// the native enclosure builder without requiring projected polygons.
+    pub(super) fn from_profiles(
+        profiles: &[crate::projection::NativeProfile<'_>],
+        name: &str,
+    ) -> Self {
+        Self {
+            envelopes: NativeRegionSpatialIndex::from_profiles(
+                profiles,
+                name,
+                &crate::Scalar::zero(),
+            )
+            .envelopes,
+        }
+    }
+
+    /// Build one entry per test polygon. Missing bounds never shift indices.
+    #[cfg(test)]
     pub(super) fn new(polygons: &[Polygon<f64>], nominal_radius: f64) -> Self {
         Self {
             envelopes: envelope::EnvelopeSpatialIndex::new(
