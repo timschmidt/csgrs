@@ -140,12 +140,18 @@ impl LinePathSegment {
 
     /// Return exact Euclidean segment length as `sqrt(dx² + dy²)`.
     ///
-    /// Unlike [`Self::axis_length`], this metric operation accepts any retained
-    /// direction. It does not infer topology, incidence, or point ordering from
-    /// the square root; those operations deliberately remain restricted to
-    /// their separately certified structural predicates.
+    /// Accept any retained direction. If the squared length exhausts
+    /// sign refinement, [`Real::hypot2`] can recover a zero component or
+    /// rational displacements. Propagate failure if the norm remains
+    /// unavailable. Point order and incidence require separate predicates.
     pub fn euclidean_length(&self) -> Result<Real, Problem> {
-        self.length_squared().sqrt()
+        match self.length_squared().sqrt() {
+            Err(Problem::Exhausted) => {
+                let delta = self.direction_vector();
+                Real::hypot2(&delta.x, &delta.y)
+            }
+            result => result,
+        }
     }
 
     /// Return the exact tangent vector at the segment start.
@@ -330,6 +336,31 @@ pub(crate) fn real_sign_with_policy(value: &Real, policy: PredicatePolicy) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two displacements equal 2⁻¹⁵⁰⁰. Reversing the endpoints must
+    /// preserve the positive diagonal length even when direct squaring
+    /// leaves the radicand sign unresolved.
+    #[test]
+    fn diagonal_segment_recovers_hidden_rational_lengths() {
+        let angle = Real::new(hyperreal::Rational::fraction(1, 10_000).unwrap()).to_radians();
+        let (s, c) = (angle.clone().sin(), angle.cos());
+        let step = Real::from(2).powi_i64(-1500).unwrap();
+        let far = &s * &s + &c * &c + step.clone();
+        let mut ends = [
+            Point2::new(Real::one(), Real::one()),
+            Point2::new(far.clone(), far),
+        ];
+        let expected = step * Real::from(2).sqrt().unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for _ in 0..2 {
+                let segment =
+                    LinePathSegment::new(ends[0].clone(), ends[1].clone(), policy).unwrap();
+                assert_eq!(segment.euclidean_length().unwrap(), expected);
+                assert_eq!(segment.axis_length(policy), None);
+                ends.reverse();
+            }
+        }
+    }
 
     #[test]
     /// Checks the Euclidean hypotenuse of a 3–4–5 segment and refusal of the axis-only metric.

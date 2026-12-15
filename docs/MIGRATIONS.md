@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit route measurements and search counts (2026-12-14)
+
+Add a match arm for `RoutingQualityIssue::SegmentLength { route, segment, source }`.
+The index is zero-based within the named route. The scalar error makes the
+report `Unmeasurable` even if another net is missing. Discard any stored
+totals derived from partial measurements. A multi-terminal net whose route
+records all have empty segment lists now contributes `MissingRoute`.
+
+Recompute lengths that previously exhausted sign refinement. Hyperreal can
+recover some exact norms by proving both displacements rational before
+squaring. Hyperpath line lengths and Hypercircuit route and terminal-tree
+measurements use this recovery. A complete measurement still leaves
+connectivity, clearance and the availability of a stretch ratio to the caller.
+
+Refresh search work baselines for runs that reached an expansion limit.
+Single-net and differential-pair searches now count only admitted states,
+including the target check. A refused state used to add one to the reported
+count. Each pair continues to share one allowance per joint search.
+
 ## Hyperpath tangent branches and vertex crossings (2026-12-14)
 
 Regenerate stored curve cell graphs and derived nesting reports. At a

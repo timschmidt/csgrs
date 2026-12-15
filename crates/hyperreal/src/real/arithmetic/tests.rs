@@ -2973,6 +2973,42 @@ mod tests {
         );
     }
 
+    /// A rational turn hides the common scale of a 3–4–5 triangle.
+    /// Check a stopped attempt and retry with the same operands. Include a negative
+    /// first component, a vanishing component and an exact zero norm.
+    #[test]
+    fn hypot2_recovers_hidden_rational_legs() {
+        let angle = Real::new(Rational::fraction(1, 10_000).unwrap()).to_radians();
+        let (s, c) = (angle.clone().sin(), angle.cos());
+        let unit = &s * &s + &c * &c;
+        let step = Real::from(2).powi_i64(-1500).unwrap();
+        let leg = |k: i32| &unit + &(Real::from(k) * step.clone()) - Real::one();
+        let mut stopped = leg(-3);
+        let stop = Arc::new(AtomicBool::new(true));
+        stopped.abort(stop.clone());
+        let other = leg(4);
+        assert_eq!(Real::hypot2(&stopped, &other), Err(Problem::Exhausted));
+        stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "dispatch-trace")]
+        crate::dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let retry = crate::dispatch_trace::with_recording(|| Real::hypot2(&stopped, &other));
+        #[cfg(not(feature = "dispatch-trace"))]
+        let retry = Real::hypot2(&stopped, &other);
+        assert_eq!(retry.unwrap(), Real::from(5) * step.clone());
+        #[cfg(feature = "dispatch-trace")]
+        assert_eq!(
+            crate::dispatch_trace::take_trace().path_count("real", "hypot", "hypot2-rational-recovery"),
+            1
+        );
+        for (x, y, length) in [(-3, 4, 5), (0, -4, 4), (0, 0, 0)] {
+            assert_eq!(
+                Real::hypot2(&leg(x), &leg(y)).unwrap(),
+                Real::from(length) * step.clone()
+            );
+        }
+    }
+
     /// Check planar and spatial Pythagorean lengths, zero coordinates and both signs of the
     /// subtracted leg in hypot-minus.
     #[test]

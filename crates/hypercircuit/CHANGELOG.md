@@ -4,6 +4,15 @@
 
 ### Breaking
 
+- Handle `RoutingQualityIssue::SegmentLength` when a straight segment
+  cannot be measured. It retains the route, segment index and scalar error.
+  Empty route records alone now leave a multi-terminal net unrouted.
+  Route and terminal distances can recover small rational displacements
+  after the squared length exhausts sign refinement.
+
+- Search reports exclude the first state denied by the expansion limit
+  from the per-pass, peak and total counts for both single nets and pairs.
+
 - Dielectric evidence includes the measurement scope. Handle per-layer and
   board-wide condition mismatches and undecided board-wide comparisons in
   `DrcHandoffOmission`. A sign refusal now retains its strict predicate receipt.

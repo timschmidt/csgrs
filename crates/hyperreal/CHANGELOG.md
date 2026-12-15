@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Planar norms
+
+- When the squared norm exhausts sign refinement, `Real::hypot2` can
+  recover exact rational components and move their common denominator
+  outside the square root. An observed operand stop blocks this retry.
+
 ### Certified integer rounding
 
 - `round_certified` and `trunc_certified` can now return zero for a symbolic

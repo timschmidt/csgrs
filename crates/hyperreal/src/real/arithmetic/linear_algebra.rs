@@ -2955,11 +2955,14 @@ impl Real {
 
     /// Return the nonnegative Euclidean norm of 2 exact Real components.
     ///
-    /// Recognized zero lanes can reduce the expression to the remaining component's
-    /// absolute value. Otherwise compute the self dot product and call Real::sqrt,
-    /// propagating its domain/sign-decision failures. Mathematical nonnegativity of a
-    /// sum of squares does not guarantee the current representation can certify every
-    /// case. There is no geometric tolerance or total resource bound.
+    /// A known zero component reduces the norm to an absolute value.
+    /// Otherwise try the square root of the self dot product. If its sign
+    /// check exhausts refinement, try [`Self::exact_rational_normal_form`]
+    /// on each component before squaring. Two proved rationals permit an
+    /// exact retry with the common denominator outside the radical.
+    /// A refused projection or observed operand stop before the retry
+    /// preserves [`Problem::Exhausted`]. Other errors
+    /// propagate directly. No aggregate work or memory bound is imposed.
     pub fn hypot2(x: &Real, y: &Real) -> Result<Real, Problem> {
         if x.definitely_zero() {
             crate::trace_dispatch!("real", "hypot", "hypot2-zero-x");
@@ -2971,7 +2974,29 @@ impl Real {
         }
 
         crate::trace_dispatch!("real", "hypot", "hypot2-dot-sqrt");
-        Self::dot2_refs([x, y], [x, y]).sqrt()
+        match Self::dot2_refs([x, y], [x, y]).sqrt() {
+            Err(Problem::Exhausted) if !x.is_aborted() && !y.is_aborted() => {
+                let rx = x.exact_rational_normal_form().ok_or(Problem::Exhausted)?;
+                let ry = y.exact_rational_normal_form().ok_or(Problem::Exhausted)?;
+                if x.is_aborted() || y.is_aborted() {
+                    return Err(Problem::Exhausted);
+                }
+                crate::trace_dispatch!("real", "hypot", "hypot2-rational-recovery");
+                if rx.is_zero() {
+                    return Ok(Self::new(ry).abs());
+                }
+                if ry.is_zero() {
+                    return Ok(Self::new(rx).abs());
+                }
+                // The same positive denominator scales both components.
+                // Since rx is nonzero, rx/a is defined and positive.
+                let [a, b] = Rational::clear_common_denominator([&rx, &ry]);
+                let squared = Rational::dot_products([&a, &b], [&a, &b]);
+                let scale = &rx / &a;
+                Ok(Self::new(squared).sqrt()?.scaled_by_rational(&scale))
+            }
+            result => result,
+        }
     }
 
     /// Return the nonnegative Euclidean norm of 3 exact Real components.

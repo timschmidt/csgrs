@@ -39084,14 +39084,113 @@ All 14 scope and seven field checks and the repository budget passed.
 The inventory found 287 of 3,254 tracked Rust files without an exact
 ledger reference. A reference alone does not establish complete review.
 
+## Hypercircuit route lengths and expansion limits (2026-12-14)
+
+### Reproduction and retained corrections
+
+On `24b8940c9` the two existing quality cases passed. Three new cases
+failed. An exhausted segment root disappeared from the report even when
+a preceding segment had been measured. The report could say `Complete`
+without a length. A route record with no segments could also supply zero
+for an unrouted net. Direct norm and line tests reproduced the scalar
+failure independently. These are P6, P8, P9 and P35 witnesses.
+
+Let t = 2⁻¹⁵⁰⁰ and U = sin²(θ) + cos²(θ) for θ = 1/10000 degree.
+The exact displacement U + t − 1 is t. Squaring it before recovering
+that identity can exhaust the sign check even though strict endpoint
+ordering succeeds. In
+`crates/hyperreal/src/real/arithmetic/linear_algebra.rs`, retain the
+known-zero and dot-product paths. On exhaustion try proving both original
+components rational. Clear their common denominator and restore the
+positive scale outside the radical. An observed operand stop blocks the
+retry. This is a limited recovery with no aggregate resource guarantee.
+`crates/hyperreal/src/real/arithmetic/tests.rs` checks signed 3–4–5
+legs, zero components, stop and retry, and one recovery dispatch.
+
+In `crates/hyperpath/src/segment.rs` both directions of the diagonal
+give t√2 under both policies without axis promotion.
+`crates/hypercircuit/src/routing.rs` keeps the ordinary distance
+calculation for straight segments and terminal-tree edges. Both can
+retry an exhausted root through the scalar norm. A second leg of πt
+still defeats this recovery. Retain the route, zero-based segment and
+scalar cause, leave dependent totals absent and keep independent net
+and tree measurements. An unmeasurable net takes precedence over a
+missing one. The record count still includes empty routes. Connectivity,
+clearance and a positive divisor for stretch remain separate questions.
+
+Both search loops in `crates/hypercircuit/src/autoroute.rs` reported
+17 expansions at a limit of 16. The extra state was removed from the
+queue but refused before the target test. Charge only admitted states
+after rejecting stale costs. Check per-pass, total and peak counts on
+single and paired barriers, including two failed nets for one joint
+refusal. Replay each successful crossing at its measured allowance and
+with one fewer state. The last permitted target succeeds. The shorter
+run publishes no solution. This counts admitted states only. Queue
+storage, stale entries and geometric work are outside this count.
+
+### Review and verification
+
+Finished the review of `crates/hypercircuit/tests/autoroute.rs` across
+grid refinement, visibility, congestion replay, class and via inheritance,
+tuning and clearance, pad envelopes, pairs, materialization and semantic
+interchange. The ordinary visibility and diagonal cases now also check
+√45 and 6√2. With layout alone and then with drc, interchange and lceda,
+private test HTML and JSON and compiler expansion cover 10/10 named
+items and 45/45 and 48/48 test bodies respectively. Both library builds
+have 110/110 in routing and 181/471 in autoroute, excluding derived trait
+members. The latter review covers the changed searches and accounting
+only. All-feature private inventories show 165/165 in linear algebra
+and 46/46 in segment. These counts exclude the separate test expansions.
+
+Default and all-feature library runs passed 1,024 and 1,129 Hyperreal
+tests and 13 Hyperpath tests each. Three existing multi-billion-bit
+Hyperreal tests remained ignored in each run. Hypercircuit passed the
+layout autoroute, layout, layout module and corpus suites (45, 19, 2, 1)
+and the richer autoroute and curved routing suites (48, 2). Workspace
+formatting, private Cargo docs with warnings denied, the Hyperpath
+HTML/JSON regression and warnings-denied Clippy passed. Clippy covered
+the all-feature Hyperreal and Hyperpath libraries and tests and the
+Hypercircuit library, autoroute, curved routing and routing bench with
+drc, interchange and lceda. Verbose Cargo logs included third-party
+warnings. The owner's full CI waiver applies.
+
+The dev routing benchmark completed all three cases with exact quality
+measurements. The parallel bus, crossings and visibility fanout retained
+lengths 504, 40 and 3√197 with 516, 597 and 36 admitted states. For a
+local size check, compiled the base and edited library sources against
+the same dependencies with the layout test build's rustc 1.100.0
+x86_64 Linux arguments, incremental and debuginfo off. GNU size summed
+rlib object text in bytes as follows.
+
+| Library | Base | Edited |
+| --- | ---: | ---: |
+| Hyperreal | 3,213,357 | 3,217,290 |
+| Hyperpath | 2,714,555 | 2,714,902 |
+| Hypercircuit | 10,344,170 | 10,345,508 |
+
+Keep the corrections for exact recovery and accurate reports. The
+measurements describe local development artifacts only. No speedup or
+release size claim follows.
+
+Checked the changes in `crates/hyperreal/CHANGELOG.md`,
+`crates/hyperpath/CHANGELOG.md`, `crates/hypercircuit/CHANGELOG.md` and
+`docs/MIGRATIONS.md` against the fixtures. Updated the reviewed digests
+in `docs/research/rustdoc-integration-status.json` after confirming
+both previous hashes against the base. The complete all-feature Hyperpath
+test run passed 630 cases including seven doctests. All 14 scope and
+seven field checks and the repository budget passed. Of 3,254 tracked
+Rust sources, 287 still lack an exact ledger reference. Referenced files
+also require individual review before any coverage claim.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
 tests, including the line and Bézier schedules. Check repeated order
 comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
-operations. Review the remaining Hypercircuit autoroute tests and the
-status reported on a declined straight-segment length calculation.
+operations. Continue the Hypercircuit autoroute implementation review
+with grid construction, neighbor selection, obstacles and path emission.
+Trace line-length refusals through the TSCircuit projection boundary.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

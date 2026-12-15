@@ -182,6 +182,9 @@ fn tscircuit_boundary_failure_retains_the_empty_cutout_cause() {
     ) if context == "board cutout 0"));
 }
 
+/// Require an explicit width when the board omits it. Audit the four boxed pads and numeric
+/// projections, then import a front/back/front path as three traces and two plated vias and
+/// validate the appended candidate.
 #[test]
 fn tscircuit_simple_route_json_round_trips_external_wire_and_via_candidates() {
     let (circuit, layout) = fixture(true);
@@ -261,6 +264,145 @@ fn tscircuit_simple_route_json_round_trips_external_wire_and_via_candidates() {
     assert!(!imported.numeric_imports.is_empty());
     let routed = imported.solution.append_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
+}
+
+/// Supply one straight segment for each fixture net. Net A carries
+/// the metric under test and net B supplies an independent length of six.
+fn metric_candidate(line: LinePathSegment) -> RoutingSolution {
+    let control =
+        LinePathSegment::new(p(5, 2), p(5, 8), hyperlimit::PredicatePolicy::STRICT).unwrap();
+    RoutingSolution {
+        routes: [("A", line), ("B", control)]
+            .into_iter()
+            .map(|(id, segment)| PcbRoute {
+                id: RouteId::new(id).unwrap(),
+                net: NetId::new(id).unwrap(),
+                layer: TraceLayer(0),
+                width: Real::one(),
+                segments: vec![segment.into()],
+            })
+            .collect(),
+        vias: Vec::new(),
+        omissions: Vec::new(),
+    }
+}
+
+/// Hide the rational displacement 2⁻¹⁵⁰⁰ in a unit-circle relation.
+/// Each coordinate order is certified before squaring shrinks the signal.
+fn small_metric_line(irrational_y: bool) -> LinePathSegment {
+    let angle = Real::new(hyperreal::Rational::fraction(1, 10_000).unwrap()).to_radians();
+    let (s, c) = (angle.clone().sin(), angle.cos());
+    let unit = &s * &s + &c * &c;
+    let step = Real::from(2).powi_i64(-1500).unwrap();
+    let x = unit + step.clone();
+    let y = if irrational_y {
+        Real::one() + step * Real::pi()
+    } else {
+        x.clone()
+    };
+    LinePathSegment::new(
+        p(1, 1),
+        Point2::new(x, y),
+        hyperlimit::PredicatePolicy::STRICT,
+    )
+    .unwrap()
+}
+
+/// Recover both rational legs before reporting the exact diagonal
+/// length. A complete status must include the sum and each net’s length.
+#[test]
+fn route_quality_recovers_a_small_rational_diagonal() {
+    let (circuit, layout) = fixture(false);
+    let problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    let solution = metric_candidate(small_metric_line(false));
+    let report = solution.quality_report(&problem);
+    let step = Real::from(2).powi_i64(-1500).unwrap();
+    let length = step * Real::from(2).sqrt().unwrap();
+    assert_eq!(report.status, RoutingQualityStatus::Complete);
+    assert_eq!(report.nets[0].routed_length, Some(length.clone()));
+    assert_eq!(report.routed_length, Some(length + Real::from(6)));
+    assert!(report.issues.is_empty());
+
+    let mut short_tree = problem.clone();
+    let line = &solution.routes[0].segments[0];
+    let mut ends = [line.start().clone(), line.end().clone()].into_iter();
+    for terminal in &mut short_tree.terminals {
+        if terminal.net == solution.routes[0].net {
+            terminal.center = ends.next().unwrap();
+        }
+    }
+    assert!(ends.next().is_none());
+    let measured = solution.quality_report(&short_tree);
+    assert_eq!(measured.status, RoutingQualityStatus::Complete);
+    assert_eq!(
+        measured.nets[0].euclidean_mst_lower_bound,
+        report.nets[0].routed_length
+    );
+}
+
+/// A second leg involving π prevents the rational recovery. Preserve
+/// the unaffected net and terminal tree but withhold all dependent totals.
+#[test]
+fn route_quality_cannot_publish_a_missing_length_as_complete() {
+    let (circuit, layout) = fixture(false);
+    let problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    let mut solution = metric_candidate(small_metric_line(true));
+    solution.routes[0].segments.insert(
+        0,
+        LinePathSegment::new(p(0, 1), p(1, 1), hyperlimit::PredicatePolicy::STRICT)
+            .unwrap()
+            .into(),
+    );
+    let report = solution.quality_report(&problem);
+    assert_eq!(report.status, RoutingQualityStatus::Unmeasurable);
+    assert!(report.nets[0].routed_length.is_none());
+    assert_eq!(report.nets[1].routed_length, Some(Real::from(6)));
+    assert_eq!(report.euclidean_mst_lower_bound, Some(Real::from(12)));
+    assert!(report.routed_length.is_none());
+    assert!(report.excess_length.is_none());
+    assert!(report.stretch.is_none());
+    assert_eq!(
+        report.issues,
+        vec![RoutingQualityIssue::SegmentLength {
+            route: RouteId::new("A").unwrap(),
+            segment: 1,
+            source: hyperreal::Problem::Exhausted
+        }]
+    );
+    solution.routes.pop();
+    let partial = solution.quality_report(&problem);
+    assert_eq!(partial.status, RoutingQualityStatus::Unmeasurable);
+    assert_eq!(partial.issues[0], report.issues[0]);
+    assert_eq!(
+        partial.issues[1],
+        RoutingQualityIssue::MissingRoute(NetId::new("B").unwrap())
+    );
+}
+
+/// A public candidate can contain a route record with no segments.
+/// Its net lacks routed geometry even though it has an identifier.
+#[test]
+fn route_quality_requires_geometry_for_each_multi_terminal_net() {
+    let (circuit, layout) = fixture(false);
+    let problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    let mut solution = metric_candidate(
+        LinePathSegment::new(p(2, 5), p(8, 5), hyperlimit::PredicatePolicy::STRICT).unwrap(),
+    );
+    solution.routes[0].segments.clear();
+    let report = solution.quality_report(&problem);
+    assert_eq!(report.status, RoutingQualityStatus::Incomplete);
+    assert_eq!(report.nets[0].routes, 1);
+    assert_eq!(
+        report.issues,
+        vec![RoutingQualityIssue::MissingRoute(NetId::new("A").unwrap())]
+    );
+    assert!(report.routed_length.is_none());
 }
 
 /// Four same-net terminals form a square with side √18. Three such sides
@@ -398,6 +540,9 @@ fn exact_route_quality_report_measures_stretch_and_typed_incompleteness() {
     assert!(diagonal.issues.is_empty());
 }
 
+/// Let the first pass overbook a crossing, then use congestion history to resolve it. Check
+/// the work totals, deterministic replay, SVG and HTML diagnostics, and the applied traces
+/// and tented vias.
 #[test]
 fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
     let (circuit, layout) = fixture(true);
@@ -588,6 +733,8 @@ fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
     );
 }
 
+/// Place A at half-grid abscissas 3/2 and 17/2. The uniform grid refuses a terminal.
+/// Inserting feature coordinates and a one-step halo must recover a seven-unit connection.
 #[test]
 fn feature_aligned_grid_routes_exact_off_lattice_terminals_and_audits_injection() {
     let (circuit, mut layout) = fixture(true);
@@ -658,6 +805,8 @@ fn feature_aligned_grid_routes_exact_off_lattice_terminals_and_audits_injection(
     ));
 }
 
+/// Route A on a board with a semicircular cap. Require completion and emitted geometry for
+/// the curved boundary fixture.
 #[test]
 fn negotiated_router_uses_exact_arc_board_clearance() {
     let (circuit, mut layout) = fixture(false);
@@ -700,6 +849,8 @@ fn negotiated_router_uses_exact_arc_board_clearance() {
     );
 }
 
+/// Refine only the channel between the two rows. Both traces must fit on 59 active nodes.
+/// Compare with the 169-node uniform mesh and reject empty or misplaced refinement regions.
 #[test]
 fn locally_refined_grid_adds_dense_channel_capacity_without_a_global_fine_mesh() {
     let (circuit, mut layout) = fixture(false);
@@ -803,6 +954,8 @@ fn locally_refined_grid_adds_dense_channel_capacity_without_a_global_fine_mesh()
     );
 }
 
+/// Derive a local strip from a failed coarse pass and replay its 71-node solution. A zero
+/// refinement allowance retains the proposal, and zero padding is invalid.
 #[test]
 fn adaptive_router_synthesizes_exact_capacity_after_a_coarse_channel_failure() {
     let (circuit, mut layout) = fixture(false);
@@ -917,6 +1070,8 @@ fn adaptive_router_synthesizes_exact_capacity_after_a_coarse_channel_failure() {
     );
 }
 
+/// Force opposite diagonals across the same sparse cell. Even with distinct endpoints they
+/// must contend for one crossing resource.
 #[test]
 fn sparse_octilinear_crossings_share_one_generalized_diagonal_cell() {
     let (circuit, mut layout) = fixture(false);
@@ -990,6 +1145,8 @@ fn sparse_octilinear_crossings_share_one_generalized_diagonal_cell() {
     }));
 }
 
+/// Bound the visibility neighborhood, expose the crossing conflict and then route A alone.
+/// The displacement (6, 3) has length √45. Reject a zero neighbor limit.
 #[test]
 fn bounded_any_angle_visibility_routes_and_accounts_for_exact_crossing_clearance() {
     let (circuit, mut layout) = fixture(false);
@@ -1079,10 +1236,9 @@ fn bounded_any_angle_visibility_routes_and_accounts_for_exact_crossing_clearance
         .problem
         .terminals
         .retain(|terminal| terminal.net.as_str() == "A");
-    assert_eq!(
-        solution.quality_report(&problem.problem).status,
-        RoutingQualityStatus::Complete
-    );
+    let quality = solution.quality_report(&problem.problem);
+    assert_eq!(quality.status, RoutingQualityStatus::Complete);
+    assert_eq!(quality.routed_length, Some(Real::from(45).sqrt().unwrap()));
     let routed = complete.apply_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
     #[cfg(feature = "geometry")]
@@ -1108,6 +1264,8 @@ fn bounded_any_angle_visibility_routes_and_accounts_for_exact_crossing_clearance
     );
 }
 
+/// Reject insufficient pitch and retain the diagonal conflict in the SVG. Routing only A
+/// should take three rising steps with total length 6√2.
 #[test]
 fn octilinear_router_accounts_for_crossing_diagonal_cells_and_reports_exact_quality() {
     let (circuit, mut layout) = fixture(true);
@@ -1213,6 +1371,10 @@ fn octilinear_router_accounts_for_crossing_diagonal_cells_and_reports_exact_qual
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
     assert!(quality.issues.is_empty());
     assert!(quality.euclidean_mst_lower_bound.is_some());
+    assert_eq!(
+        quality.routed_length,
+        Some(Real::from(6) * Real::from(2).sqrt().unwrap())
+    );
     assert!(
         quality.routed_length.as_ref().unwrap()
             >= quality.euclidean_mst_lower_bound.as_ref().unwrap()
@@ -1229,6 +1391,8 @@ fn octilinear_router_accounts_for_crossing_diagonal_cells_and_reports_exact_qual
         .unwrap();
 }
 
+/// Exhaust two passes at a single-layer crossing. The conflict must remain visible and no
+/// partial solution may be applied.
 #[test]
 fn insufficient_single_layer_capacity_remains_an_audited_iteration_limit() {
     let (circuit, layout) = fixture(false);
@@ -1253,6 +1417,8 @@ fn insufficient_single_layer_capacity_remains_an_audited_iteration_limit() {
     assert!(report.solution.is_none());
 }
 
+/// Stop A at sixteen admitted states behind a front-layer barrier. Preserve the single
+/// failure in the work report and both renderers without inventing a conflict.
 #[test]
 fn per_connection_expansion_budget_is_retained_and_audited() {
     let (circuit, mut layout) = fixture(true);
@@ -1280,6 +1446,9 @@ fn per_connection_expansion_budget_is_retained_and_audited() {
         [NegotiatedRouteFailure::ExpansionLimit { net, .. }] if net.as_str() == "A"
     ));
     assert_eq!(report.work.expansion_budget_per_connection, 16);
+    assert_eq!(report.iterations[0].expanded_states, 16);
+    assert_eq!(report.work.expanded_states_total, 16);
+    assert_eq!(report.work.peak_expanded_states_per_iteration, 16);
     assert_eq!(report.work.expansion_limit_failures, 1);
     assert!(report.work.iteration_budget_exhausted);
     let svg = report
@@ -1297,6 +1466,8 @@ fn per_connection_expansion_budget_is_retained_and_audited() {
     assert!(html.html.contains("data-failures=\"1\""));
 }
 
+/// Replay the direct and feature-aligned connections. Require identical work and iteration
+/// snapshots within their respective 128- and 256-state bounds.
 #[test]
 fn negotiated_router_fixture_corpus_has_reproducible_work_bounds() {
     let (direct_circuit, direct_layout) = fixture(false);
@@ -1343,6 +1514,40 @@ fn negotiated_router_fixture_corpus_has_reproducible_work_bounds() {
     }
 }
 
+/// Replay a successful single connection with exactly its observed
+/// state count. One fewer state must prevent publication of the path.
+fn check_last_expansion(
+    circuit: &Circuit,
+    layout: &PcbLayout,
+    report: &hypercircuit::NegotiatedRouteReport,
+) {
+    assert_eq!(report.iterations.len(), 1);
+    let used = report.work.expanded_states_total;
+    let run = |limit| {
+        layout
+            .negotiated_autoroute(
+                circuit,
+                NegotiatedRoutePolicy {
+                    maximum_iterations: 1,
+                    maximum_expansions_per_connection: limit,
+                    ..report.policy.clone()
+                },
+            )
+            .unwrap()
+    };
+    let exact = run(used);
+    assert_eq!(exact.status, NegotiatedRouteStatus::Complete);
+    assert_eq!(exact.work.expanded_states_total, used);
+    assert_eq!(exact.solution, report.solution);
+    let short = run(used - 1);
+    assert_eq!(short.status, NegotiatedRouteStatus::IterationLimit);
+    assert_eq!(short.work.expansion_limit_failures, 1);
+    assert_eq!(short.work.expanded_states_total, used - 1);
+    assert!(short.solution.is_none());
+}
+
+/// Block the front layer across the board. A must use a via and retain a back-layer trace
+/// after application.
 #[test]
 fn layer_scoped_copper_keepout_forces_a_back_layer_escape() {
     let (circuit, mut layout) = fixture(true);
@@ -1363,6 +1568,7 @@ fn layer_scoped_copper_keepout_forces_a_back_layer_escape() {
         )
         .unwrap();
     assert_eq!(report.status, NegotiatedRouteStatus::Complete);
+    check_last_expansion(&circuit, &layout, &report);
     let routed = report.apply_to(&layout).unwrap();
     assert!(routed.vias.iter().any(|via| via.net.as_str() == "A"));
     assert!(
@@ -1373,6 +1579,8 @@ fn layer_scoped_copper_keepout_forces_a_back_layer_escape() {
     );
 }
 
+/// Raise the width and clearance inside a region. Check the recorded use of the overrides
+/// and the transition between unit and double-width traces.
 #[test]
 fn regional_width_and_clearance_change_search_envelopes_and_split_output() {
     let (circuit, mut layout) = fixture(true);
@@ -1438,6 +1646,8 @@ fn regional_width_and_clearance_change_search_envelopes_and_split_output() {
     assert!(routed.validate(&circuit).is_valid());
 }
 
+/// Combine an invalid region with an unknown net. Validation must retain both causes and
+/// the router must refuse the problem before search.
 #[test]
 fn invalid_regional_route_rules_fail_before_routing() {
     let (circuit, mut layout) = fixture(true);
@@ -1465,6 +1675,9 @@ fn invalid_regional_route_rules_fail_before_routing() {
     ));
 }
 
+/// Inherit a plated via style through a net class. Its drill, land and mask must override
+/// policy defaults at the barrier and agree with the applied layout. Check the enabled
+/// fabrication and rule handoffs.
 #[test]
 fn named_via_style_drives_search_emission_and_use_evidence() {
     let (circuit, mut layout) = fixture(true);
@@ -1613,6 +1826,8 @@ fn named_via_style_drives_search_emission_and_use_evidence() {
     }
 }
 
+/// Report an invalid same-layer via span and an absent class style separately, preserving
+/// the two requested identities.
 #[test]
 fn invalid_or_unknown_via_styles_fail_structural_validation() {
     let (circuit, mut layout) = fixture(true);
@@ -1655,6 +1870,8 @@ fn invalid_or_unknown_via_styles_fail_structural_validation() {
     )));
 }
 
+/// Isolate three ambiguous or invalid class assignments. Check the diagnostics for an
+/// absent parent, a two-class cycle and two direct owners of net A.
 #[test]
 fn net_class_inheritance_rejects_missing_parents_cycles_and_ambiguous_nets() {
     let make_class = |id: &str, parent: Option<&str>, nets: Vec<NetId>| NetClass {
@@ -1717,6 +1934,8 @@ fn net_class_inheritance_rejects_missing_parents_cycles_and_ambiguous_nets() {
     }));
 }
 
+/// Combine horizontal front-layer escape with a horizontal back-layer channel. Count
+/// constrained edges and verify that A changes layers before entering the channel.
 #[test]
 fn route_regions_and_escape_policies_are_enforced_with_use_evidence() {
     let (circuit, mut layout) = fixture(true);
@@ -1780,6 +1999,8 @@ fn route_regions_and_escape_policies_are_enforced_with_use_evidence() {
     );
 }
 
+/// Extend a six-unit trace to ten with two left-hand cycles. Check the nine emitted
+/// segments and require replay to recognize the satisfied target.
 #[test]
 fn exact_length_tuning_inserts_a_bounded_serpentine_and_replays_idempotently() {
     let (circuit, mut layout) = fixture(true);
@@ -1961,6 +2182,8 @@ fn differential_phase_group_tunes_both_routes_atomically_and_replays() {
     assert_eq!(replay.realized_skew, Some(Real::zero()));
 }
 
+/// Synthesize two ten-unit patterns and replay the certified zero-skew realization. Check
+/// the satisfied case and refuse duplicate intent identities.
 #[test]
 fn phase_tuning_synthesis_generates_and_certifies_exact_pair_intent() {
     let (circuit, mut layout) = differential_fixture();
@@ -2023,6 +2246,8 @@ fn phase_tuning_synthesis_generates_and_certifies_exact_pair_intent() {
     );
 }
 
+/// Obstruct the first candidate and cap certification at one assembly. Retain the limit and
+/// candidate counts without publishing patterns, intent or a tuned layout.
 #[test]
 fn phase_tuning_synthesis_retains_its_candidate_certification_bound() {
     let (mut circuit, mut layout) = differential_fixture();
@@ -2072,6 +2297,8 @@ fn phase_tuning_synthesis_retains_its_candidate_certification_bound() {
     assert!(report.apply_tuned_to(&layout).is_none());
 }
 
+/// Put foreign copper in the tuning path. Identify the conflicting route and withhold the
+/// entire pair even when one member could be tuned.
 #[test]
 fn phase_group_collision_rejects_every_member_without_partial_application() {
     let (mut circuit, mut layout) = differential_fixture();
@@ -2115,6 +2342,8 @@ fn phase_group_collision_rejects_every_member_without_partial_application() {
     );
 }
 
+/// Place a foreign pad at (3, 5). Preserve its instance and pad identity in the group
+/// refusal and leave no applicable layout.
 #[test]
 fn phase_group_rejects_a_foreign_placed_pad_envelope_atomically() {
     let (mut circuit, mut layout) = differential_fixture();
@@ -2165,6 +2394,8 @@ fn phase_group_rejects_a_foreign_placed_pad_envelope_atomically() {
     );
 }
 
+/// Rotate a long rectangular pad through a quarter turn. The horizontal pad permits tuning
+/// and the upright pad must be named in the clearance failure.
 #[test]
 fn phase_tuning_uses_exact_rotated_non_circular_pad_envelopes() {
     let (mut circuit, mut layout) = differential_fixture();
@@ -2223,6 +2454,8 @@ fn phase_tuning_uses_exact_rotated_non_circular_pad_envelopes() {
     )));
 }
 
+/// Reject a foreign zone by its boundary. With realized fill enabled, check both clearances
+/// after repouring and retain collision evidence for the stricter case.
 #[test]
 fn phase_group_rejects_a_foreign_copper_zone_atomically() {
     let (mut circuit, mut layout) = differential_fixture();
@@ -2324,6 +2557,8 @@ fn phase_group_rejects_a_foreign_copper_zone_atomically() {
     }
 }
 
+/// Place a front-layer copper keepout across one tuning path. Identify the keepout and
+/// refuse the group as a whole.
 #[test]
 fn phase_group_rejects_a_copper_keepout_atomically() {
     let (circuit, mut layout) = differential_fixture();
@@ -2347,6 +2582,8 @@ fn phase_group_rejects_a_copper_keepout_atomically() {
     );
 }
 
+/// Accumulate invalid references and malformed bounds across route regions, escape
+/// policies, length patterns and phase groups in a single validation pass.
 #[test]
 fn advanced_routing_intent_rejects_unknown_targets_and_invalid_bounds() {
     let (circuit, mut layout) = fixture(true);
@@ -2437,6 +2674,8 @@ fn advanced_routing_intent_rejects_unknown_targets_and_invalid_bounds() {
 }
 
 #[cfg(feature = "interchange")]
+/// Round-trip a constrained region, a 3/2 escape distance and a right-hand tuning pattern
+/// with 1/3 tolerance through semantic JSON.
 #[test]
 fn advanced_routing_intent_round_trips_exactly() {
     let (circuit, mut layout) = fixture(true);
@@ -2485,6 +2724,8 @@ fn advanced_routing_intent_round_trips_exactly() {
 }
 
 #[cfg(feature = "interchange")]
+/// Round-trip both authored paths, tuning patterns and their differential group through one
+/// semantic document and compare the decoded model.
 #[test]
 fn phase_tuning_group_round_trips_exactly() {
     let (circuit, mut layout) = differential_fixture();
@@ -2498,6 +2739,8 @@ fn phase_tuning_group_round_trips_exactly() {
     assert_eq!(decoded, document);
 }
 
+/// Route only A across a fixed B trace. Applying the solution must retain B’s identity and
+/// give A a via and a back-layer escape.
 #[test]
 fn nonselected_copper_is_preserved_and_treated_as_a_fixed_obstacle() {
     let (circuit, mut layout) = fixture(true);
@@ -2539,6 +2782,8 @@ fn nonselected_copper_is_preserved_and_treated_as_a_fixed_obstacle() {
     );
 }
 
+/// Test four six-by-one pad outlines. Each permits a straight six-unit route until a
+/// quarter turn blocks the single-layer channel.
 #[test]
 fn exact_non_circular_pad_envelopes_open_real_channels_and_honor_pad_rotation() {
     let (circuit, mut layout) = fixture(false);
@@ -2610,6 +2855,8 @@ fn exact_non_circular_pad_envelopes_open_real_channels_and_honor_pad_rotation() 
     }
 }
 
+/// Add an unmapped pad beside a terminal. The terminal tree remains six units long while
+/// the physical detour must make the routed trace longer.
 #[test]
 fn electrically_unmapped_placed_pads_remain_physical_routing_obstacles() {
     let (circuit, mut layout) = fixture(false);
@@ -2649,6 +2896,8 @@ fn electrically_unmapped_placed_pads_remain_physical_routing_obstacles() {
     );
 }
 
+/// Give B a unit clearance requirement. Reject the default grid pitch when it cannot
+/// accommodate the pairwise separation.
 #[test]
 fn grid_pitch_must_cover_the_stricter_pairwise_net_clearance() {
     let (circuit, mut layout) = fixture(true);
@@ -2704,14 +2953,57 @@ fn differential_fixture() -> (Circuit, PcbLayout) {
     (circuit, layout)
 }
 
-#[test]
-fn differential_pair_routes_atomically_with_translated_traces_and_vias() {
+/// Block the front layer for both rows so the joint search must
+/// consider a change of layer before it can reach the far terminals.
+fn blocked_pair_fixture() -> (Circuit, PcbLayout) {
     let (circuit, mut layout) = differential_fixture();
     layout.keepouts.push(PcbKeepout {
         id: KeepoutId::new("front-pair-barrier").unwrap(),
         boundary: vec![p(4, 0), p(6, 0), p(6, 10), p(4, 10)],
         scope: KeepoutScope::Copper(vec![TraceLayer(0)]),
     });
+    (circuit, layout)
+}
+
+/// A joint search has one expansion allowance for both translated traces.
+/// A front-layer barrier consumes it before the pair can cross. Count only
+/// admitted states and leave both members unapplied.
+#[test]
+fn differential_pair_expansion_budget_counts_only_admitted_states() {
+    let (circuit, layout) = blocked_pair_fixture();
+    let report = layout
+        .negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                maximum_iterations: 1,
+                maximum_expansions_per_connection: 16,
+                via_land_diameter: Real::one(),
+                via_drill_diameter: Real::one(),
+                ..NegotiatedRoutePolicy::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(report.status, NegotiatedRouteStatus::IterationLimit);
+    assert!(report.solution.is_none());
+    assert_eq!(
+        report.failures,
+        [NegotiatedRouteFailure::DifferentialPairExpansionLimit(
+            DifferentialPairId::new("usb-data").unwrap(),
+        )]
+    );
+    assert_eq!(report.iterations[0].failed_nets, 2);
+    assert_eq!(report.work.expansion_limit_failures, 1);
+    assert_eq!(report.iterations[0].expanded_states, 16);
+    assert_eq!(report.work.expanded_states_total, 16);
+    assert_eq!(report.work.peak_expanded_states_per_iteration, 16);
+}
+
+/// Cross a front-layer barrier as one differential pair. Match each trace endpoint and via
+/// span under the two-unit translation and follow the pair into enabled materialization and
+/// rule checks.
+#[test]
+fn differential_pair_routes_atomically_with_translated_traces_and_vias() {
+    let (circuit, layout) = blocked_pair_fixture();
     let report = layout
         .negotiated_autoroute(
             &circuit,
@@ -2732,6 +3024,7 @@ fn differential_pair_routes_atomically_with_translated_traces_and_vias() {
     assert_eq!(evidence.center_spacing, Real::from(2));
     assert_eq!(evidence.skew, Real::zero());
     assert!(evidence.paired_vias > 0);
+    check_last_expansion(&circuit, &layout, &report);
     let routed = report.apply_to(&layout).unwrap();
     let positive_routes = routed
         .routes
@@ -2828,6 +3121,8 @@ fn differential_pair_routes_atomically_with_translated_traces_and_vias() {
     }
 }
 
+/// Fit half-width escapes past a tight obstacle, widening the center spacing to four
+/// without skew. Reject incompatible widths and insufficient transition length.
 #[test]
 fn differential_pair_neckdown_fans_out_tight_terminals_before_joint_routing() {
     let (circuit, mut layout) = differential_fixture();
@@ -2978,6 +3273,8 @@ fn differential_pair_neckdown_fans_out_tight_terminals_before_joint_routing() {
     }
 }
 
+/// Inject half-grid terminal coordinates into both rows. Check zero skew and the two-unit
+/// translation at both ends of every paired segment.
 #[test]
 fn feature_aligned_grid_preserves_exact_differential_pair_translation() {
     let (circuit, mut layout) = differential_fixture();
@@ -3037,6 +3334,8 @@ fn feature_aligned_grid_preserves_exact_differential_pair_translation() {
     }
 }
 
+/// Displace just the final negative terminal. Refuse the named pair when one translation
+/// can no longer describe both ends.
 #[test]
 fn incompatible_differential_pair_terminal_translation_is_refused() {
     let (circuit, mut layout) = differential_fixture();
@@ -3058,6 +3357,8 @@ fn incompatible_differential_pair_terminal_translation_is_refused() {
 }
 
 #[cfg(feature = "geometry")]
+/// Follow generated trace and via identities through strict materialization and, when
+/// enabled, the copper metadata supplied to design-rule checks.
 #[test]
 fn accepted_autoroute_materializes_with_source_identity() {
     let (circuit, layout) = fixture(true);

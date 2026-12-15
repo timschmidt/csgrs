@@ -93,7 +93,9 @@ pub struct NegotiatedRoutePolicy {
     pub nets: Vec<NetId>,
     /// Maximum complete rip-up/reroute passes.
     pub maximum_iterations: usize,
-    /// Maximum expanded search states for one terminal connection.
+    /// Maximum states admitted to the target or neighbor checks for one
+    /// connection. A differential pair shares one allowance. Stale queue
+    /// entries and the first state refused at the limit do not consume it.
     pub maximum_expansions_per_connection: usize,
     /// Added cost for changing planar direction.
     pub bend_penalty: u64,
@@ -248,7 +250,8 @@ pub enum NegotiatedRouteFailure {
 pub struct NegotiatedRouteIteration {
     /// Zero-based pass index.
     pub iteration: usize,
-    /// Search states removed from the priority queues during this pass.
+    /// States admitted across all searches in this pass, including target
+    /// checks. Exclude stale entries and states denied by the expansion limit.
     pub expanded_states: usize,
     /// Grid resources occupied by more than one net after the pass.
     pub conflicted_resources: usize,
@@ -353,7 +356,7 @@ pub struct NegotiatedRouteWorkEvidence {
     pub iterations_executed: usize,
     /// Configured expansion bound for one terminal connection.
     pub expansion_budget_per_connection: usize,
-    /// Search states removed from every priority queue over the complete run.
+    /// Saturating sum of admitted states across all passes, including failed searches.
     pub expanded_states_total: usize,
     /// Largest per-pass expansion count.
     pub peak_expanded_states_per_iteration: usize,
@@ -1142,6 +1145,8 @@ fn pin_access_probe_status(
     }
 }
 
+/// Sum admitted states across passes and count limit failures in the
+/// final pass. One joint refusal accounts for two failed nets.
 fn route_work_evidence(
     policy: &NegotiatedRoutePolicy,
     grid: &Grid,
@@ -3196,6 +3201,9 @@ fn span_units(span: &Real, pitch: &Real, cap: usize) -> Option<u64> {
     Some(units)
 }
 
+/// Resolve the selected net’s terminal access nodes and extend its tree
+/// one connection at a time. Each extension gets a fresh state allowance.
+/// Preserve the pass count even when the tree cannot be completed.
 fn route_net(
     router: &RouterContext<'_>,
     net: &NetId,
@@ -3274,6 +3282,9 @@ fn route_net(
     Ok(route)
 }
 
+/// Search translated node pairs together, checking both escapes and
+/// obstacles before accepting a shared path. Charge one expansion per
+/// admitted pair and return neither route on failure.
 fn route_differential_pair(
     router: &RouterContext<'_>,
     problem: &PreparedDifferentialPair,
@@ -3341,13 +3352,13 @@ fn route_differential_pair(
         if distance.get(&state).copied() != Some(cost) {
             continue;
         }
-        expanded += 1;
-        *expanded_total = expanded_total.saturating_add(1);
-        if expanded > router.policy.maximum_expansions_per_connection {
+        if expanded >= router.policy.maximum_expansions_per_connection {
             return Err(NegotiatedRouteFailure::DifferentialPairExpansionLimit(
                 problem.pair.id.clone(),
             ));
         }
+        expanded += 1;
+        *expanded_total = expanded_total.saturating_add(1);
         if target_set.contains(&state.nodes) {
             let target_escape = problem
                 .target_escapes
@@ -3955,6 +3966,9 @@ fn transition_congestion(
 }
 
 impl SearchContext<'_> {
+    /// Grow a path from any tree node to a terminal access node. Discard
+    /// superseded costs before charging the connection. The last admitted
+    /// state can still reach the target and return the reconstructed path.
     fn search_connection(
         &self,
         sources: &BTreeSet<Node>,
@@ -3983,14 +3997,14 @@ impl SearchContext<'_> {
             if distance.get(&state).copied() != Some(cost) {
                 continue;
             }
-            expanded += 1;
-            *expanded_total = expanded_total.saturating_add(1);
-            if expanded > self.router.policy.maximum_expansions_per_connection {
+            if expanded >= self.router.policy.maximum_expansions_per_connection {
                 return Err(NegotiatedRouteFailure::ExpansionLimit {
                     net: self.net.clone(),
                     terminal: self.terminal_index,
                 });
             }
+            expanded += 1;
+            *expanded_total = expanded_total.saturating_add(1);
             if target_set.contains(&state.node) {
                 let mut path = vec![state.node];
                 let mut cursor = state;

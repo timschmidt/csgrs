@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+After an exhausted square-root sign check, `LinePathSegment::euclidean_length`
+retries the two-component norm. This can recover tiny rational displacements
+in either traversal direction. Axis classification is unchanged.
+
 Curve cell walks now order tangent branches by their local geometry.
 Externally tangent circles retain both disks, and a tangent line stays
 outside the disk. Horizontal rays through mixed vertices now count

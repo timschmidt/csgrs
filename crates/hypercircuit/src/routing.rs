@@ -132,7 +132,7 @@ pub struct RoutingSolution {
 /// Terminal status of exact route-quality evaluation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoutingQualityStatus {
-    /// No missing route, unsupported curve or undecided tree was reported.
+    /// Every multi-terminal net supplied both a routed length and a terminal tree.
     /// This also covers a problem with no multi-terminal nets.
     Complete,
     /// At least one multi-terminal problem net has no routed geometry.
@@ -144,9 +144,9 @@ pub enum RoutingQualityStatus {
 /// Source-addressable reason exact route-quality evidence is incomplete.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingQualityIssue {
-    /// A problem net with at least two terminals has no candidate route.
+    /// No candidate segment was supplied for a net with at least two terminals.
     MissingRoute(
-        /// Multi-terminal net without a candidate route.
+        /// Net with no route records or only empty segment lists.
         NetId,
     ),
     /// The straight-segment metric stopped at a circular arc or cubic Bézier.
@@ -154,6 +154,15 @@ pub enum RoutingQualityIssue {
         /// First route on this net with an unsupported segment.
         RouteId,
     ),
+    /// The straight-segment metric could not construct an exact length.
+    SegmentLength {
+        /// Candidate route containing the first failed measurement on this net.
+        route: RouteId,
+        /// Zero-based index in the route’s segment list.
+        segment: usize,
+        /// Scalar error retained after any exact norm recovery.
+        source: hyperreal::Problem,
+    },
     /// The terminal spanning tree could not be computed exactly.
     IndeterminateMetric(
         /// Net whose tree length is absent.
@@ -453,8 +462,9 @@ impl RoutingSolution {
     /// shorten a connected route below this baseline. The measurement does
     /// not check connectivity, clearance or design rules.
     ///
-    /// A missing route leaves its length absent. Unsupported curves and
-    /// undecided trees take precedence over missing routes in the status.
+    /// A net with no segments has no routed length. Unsupported curves,
+    /// failed segment lengths and undecided trees take precedence over
+    /// missing routes in the status. A failed sum never returns a prefix.
     /// Absent operands propagate to totals. Stretch also requires a
     /// certified positive divisor and successful division.
     pub fn quality_report(&self, problem: &RoutingProblem) -> RoutingQualityReport {
@@ -480,11 +490,13 @@ impl RoutingSolution {
             if lower_bound.is_none() {
                 issues.push(RoutingQualityIssue::IndeterminateMetric(net.clone()));
             }
-            let routed_length = if routes.is_empty() {
+            let routed_length = if routes.iter().all(|route| route.segments.is_empty()) {
                 issues.push(RoutingQualityIssue::MissingRoute(net.clone()));
                 None
             } else {
-                straight_routes_length(&routes, &mut issues)
+                straight_routes_length(&routes)
+                    .map_err(|issue| issues.push(issue))
+                    .ok()
             };
             let excess_length = routed_length
                 .as_ref()
@@ -517,6 +529,7 @@ impl RoutingSolution {
             matches!(
                 issue,
                 RoutingQualityIssue::UnsupportedCurvedRoute(_)
+                    | RoutingQualityIssue::SegmentLength { .. }
                     | RoutingQualityIssue::IndeterminateMetric(_)
             )
         }) {
@@ -719,28 +732,28 @@ impl RoutingSolution {
     }
 }
 
-/// Sum every segment independently. Record the first curved route and stop.
-/// A failed distance root also leaves the sum unavailable.
-fn straight_routes_length(
-    routes: &[&PcbRoute],
-    issues: &mut Vec<RoutingQualityIssue>,
-) -> Option<Real> {
+/// Sum every segment independently. Stop at the first unsupported curve
+/// or failed scalar operation and identify its source without publishing
+/// the length accumulated so far.
+fn straight_routes_length(routes: &[&PcbRoute]) -> Result<Real, RoutingQualityIssue> {
     let mut total = Real::zero();
     for route in routes {
-        for segment in &route.segments {
-            let PcbRouteSegment::Line(line) = segment else {
-                issues.push(RoutingQualityIssue::UnsupportedCurvedRoute(
+        for (segment, item) in route.segments.iter().enumerate() {
+            let PcbRouteSegment::Line(line) = item else {
+                return Err(RoutingQualityIssue::UnsupportedCurvedRoute(
                     route.id.clone(),
                 ));
-                return None;
             };
-            let dx = line.end().x.clone() - line.start().x.clone();
-            let dy = line.end().y.clone() - line.start().y.clone();
-            let length = (dx.clone() * dx + dy.clone() * dy).sqrt().ok()?;
-            total += length;
+            total += euclidean_distance(line.end(), line.start()).map_err(|source| {
+                RoutingQualityIssue::SegmentLength {
+                    route: route.id.clone(),
+                    segment,
+                    source,
+                }
+            })?;
         }
     }
-    Some(total)
+    Ok(total)
 }
 
 /// Run Prim’s algorithm on the complete Euclidean graph of terminal centers.
@@ -781,7 +794,7 @@ fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
             if visited[index] {
                 continue;
             }
-            let distance = euclidean_distance(points[selected_index], points[index])?;
+            let distance = euclidean_distance(points[selected_index], points[index]).ok()?;
             let replace = match &best[index] {
                 Some(current) => distance.predicate_cmp(current)? == Ordering::Less,
                 None => true,
@@ -794,11 +807,16 @@ fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
     Some(total)
 }
 
-/// Take the square root of the squared planar displacement, propagating failure.
-fn euclidean_distance(first: &Point2, second: &Point2) -> Option<Real> {
+/// Preserve the ordinary displacement calculation for both candidate and
+/// terminal distances. On exhausted sign refinement retry the two-component
+/// norm, which can recover the unsquared rational values.
+fn euclidean_distance(first: &Point2, second: &Point2) -> Result<Real, hyperreal::Problem> {
     let dx = first.x.clone() - second.x.clone();
     let dy = first.y.clone() - second.y.clone();
-    (dx.clone() * dx + dy.clone() * dy).sqrt().ok()
+    match (&dx * &dx + &dy * &dy).sqrt() {
+        Err(hyperreal::Problem::Exhausted) => Real::hypot2(&dx, &dy),
+        result => result,
+    }
 }
 
 /// Sum available lengths from zero and stop on the first missing contribution.
