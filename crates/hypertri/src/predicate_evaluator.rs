@@ -160,18 +160,24 @@ impl PredicateEvaluator {
     #[cfg(any(feature = "earcut", feature = "cdt"))]
     /// Decide the ordered triangle turn, consulting admissible collinearity facts before the determinant.
     pub(crate) fn orient2(&self, a: &Point2, b: &Point2, c: &Point2) -> Result<Sign> {
-        // Triangulation topology consumes `hyperlimit`'s certified predicate
-        // pipeline rather than rebuilding a private determinant expression.
-        // Keeping the determinant owner in the predicate crate separates
-        // application topology from arithmetic policy. The predicate
-        // implementation keeps robust-orientation logic and exact
-        // rational/common-scale schedules near their use.
+        self.decide(self.orientation_outcome(a, b, c), "orient2")
+            .map(map_hyperlimit_sign)
+    }
+
+    #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Look up a policy-admissible collinearity fact or evaluate the ordered
+    /// determinant. The caller commits its receipt when consuming the result.
+    fn orientation_outcome(
+        &self,
+        a: &Point2,
+        b: &Point2,
+        c: &Point2,
+    ) -> PredicateOutcome<hyperlimit::Sign> {
         #[cfg(feature = "cdt")]
         if let Some(zero) = self.known_zero(a, b, c) {
-            return self.decide(zero, "orient2").map(map_hyperlimit_sign);
+            return zero;
         }
-        self.decide(hyperlimit::orient2(a, b, c, self.policy), "orient2")
-            .map(map_hyperlimit_sign)
+        hyperlimit::orient2(a, b, c, self.policy)
     }
 
     #[cfg(feature = "cdt")]
@@ -215,36 +221,43 @@ impl PredicateEvaluator {
         point: &Point2,
         orientation: Sign,
     ) -> Result<TriangleLocation> {
-        classify_point_triangle_with_orientation(self, a, b, c, point, orientation)
-    }
-}
-
-#[cfg(any(feature = "earcut", feature = "cdt"))]
-/// With a known triangle turn, classify a query by its three edge signs. A zero turn gives a degenerate triangle.
-fn classify_point_triangle_with_orientation(
-    evaluator: &PredicateEvaluator,
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
-    point: &Point2,
-    orientation: Sign,
-) -> Result<TriangleLocation> {
-    if orientation == Sign::Zero {
-        return Ok(TriangleLocation::Degenerate);
-    }
-
-    let ab = evaluator.orient2(a, b, point)?;
-    let bc = evaluator.orient2(b, c, point)?;
-    let ca = evaluator.orient2(c, a, point)?;
-    let signs = [ab, bc, ca];
-
-    if signs.contains(&orientation.reversed()) {
-        return Ok(TriangleLocation::Outside);
-    }
-    match signs.iter().filter(|&&sign| sign == Sign::Zero).count() {
-        0 => Ok(TriangleLocation::Inside),
-        1 => Ok(TriangleLocation::OnEdge),
-        _ => Ok(TriangleLocation::OnVertex),
+        if orientation == Sign::Zero {
+            return Ok(TriangleLocation::Degenerate);
+        }
+        let edges = [(a, b), (b, c), (c, a)]
+            .map(|(start, end)| self.orientation_outcome(start, end, point));
+        // The fixed orientation is already in the operation receipt. A single
+        // opposing sign excludes the point independently of all other edges.
+        let exterior = edges
+            .into_iter()
+            .filter(|edge| {
+                edge.value()
+                    .is_some_and(|sign| map_hyperlimit_sign(sign) == orientation.reversed())
+            })
+            .min_by_key(|edge| {
+                matches!(
+                    edge,
+                    PredicateOutcome::Decided {
+                        certainty: Certainty::Approximate,
+                        ..
+                    }
+                )
+            });
+        if let Some(edge) = exterior {
+            self.decide(edge, "orient2")?;
+            return Ok(TriangleLocation::Outside);
+        }
+        let mut zero_count = 0;
+        for edge in edges {
+            if self.decide(edge, "orient2")? == hyperlimit::Sign::Zero {
+                zero_count += 1;
+            }
+        }
+        match zero_count {
+            0 => Ok(TriangleLocation::Inside),
+            1 => Ok(TriangleLocation::OnEdge),
+            _ => Ok(TriangleLocation::OnVertex),
+        }
     }
 }
 
@@ -265,6 +278,95 @@ mod tests {
     /// Build an exact planar integer site.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// An approximate incidence on AB qualifies a boundary decision. BC alone
+    /// excludes an exterior point on the same line without consuming that fact.
+    #[cfg(feature = "cdt")]
+    #[test]
+    fn triangle_consumes_collinearity_only_for_required_edges() {
+        let points = [p(0, 0), p(4, 0), p(0, 4), p(5, 0), p(1, 0)];
+        let [a, b, c, exterior, boundary] = &points;
+        let mut facts = crate::collinear::CollinearPointFacts::new(
+            TriangulationCertainty::Approximate512Consumed,
+        );
+        facts.push_line(&[0, 1, 3, 4]).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let context = TriangulationContext::new(policy);
+            let evaluator =
+                PredicateEvaluator::with_collinear_facts(&context, &points, &facts).unwrap();
+            let admitted = policy == PredicatePolicy::APPROXIMATE_512;
+            for point in [exterior, boundary] {
+                assert_eq!(evaluator.known_zero(a, b, point).is_some(), admitted);
+            }
+            assert_eq!(
+                evaluator.classify_point_triangle(a, b, c, exterior),
+                Ok(TriangleLocation::Outside)
+            );
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                TriangulationCertainty::Certified
+            );
+            assert_eq!(
+                evaluator.classify_point_triangle(a, b, c, boundary),
+                Ok(TriangleLocation::OnEdge)
+            );
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                if admitted {
+                    TriangulationCertainty::Approximate512Consumed
+                } else {
+                    TriangulationCertainty::Certified
+                }
+            );
+        }
+    }
+
+    /// A certified exclusion on BC stands even when AB needs refinement.
+    /// Moving the same query between A and B makes the unresolved edge essential.
+    #[test]
+    fn triangle_exterior_does_not_consume_unrelated_edge_uncertainty() {
+        let [a, b, c] = [p(0, 0), p(4, 0), p(0, 4)];
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let exterior = Point2::new(Real::from(5), zero.clone());
+        let boundary = Point2::new(Real::one(), zero);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let evaluator = PredicateEvaluator::new(&TriangulationContext::new(policy));
+            assert_eq!(
+                evaluator.classify_point_triangle(&a, &b, &c, &exterior),
+                Ok(TriangleLocation::Outside)
+            );
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                TriangulationCertainty::Certified
+            );
+            let result = evaluator.classify_point_triangle(&a, &b, &c, &boundary);
+            if policy == PredicatePolicy::STRICT {
+                assert_eq!(
+                    result,
+                    Err(Error::PredicateUndecided {
+                        predicate: "orient2"
+                    })
+                );
+            } else {
+                assert_eq!(result, Ok(TriangleLocation::OnEdge));
+                assert_eq!(
+                    evaluator.finish(()).certainty,
+                    TriangulationCertainty::Approximate512Consumed
+                );
+                assert_eq!(
+                    evaluator.classify_point_triangle(&a, &b, &c, &exterior),
+                    Ok(TriangleLocation::Outside)
+                );
+                assert_eq!(
+                    evaluator.finish(()).certainty,
+                    TriangulationCertainty::Approximate512Consumed
+                );
+            }
+        }
     }
 
     #[test]
@@ -468,35 +570,39 @@ mod tests {
     /// Require exactly three edge orientations when the triangle turn is already known, versus four without reuse.
     fn retained_triangle_orientation_omits_the_fixed_determinant() {
         let context = TriangulationContext::new(PredicatePolicy::STRICT);
-        let [a, b, c, query] = [p(0, 0), p(4, 0), p(0, 4), p(1, 1)];
+        let [a, b, c] = [p(0, 0), p(4, 0), p(0, 4)];
+        for (query, expected) in [
+            (p(1, 1), TriangleLocation::Inside),
+            (p(3, 3), TriangleLocation::Outside),
+        ] {
+            hyperreal::dispatch_trace::reset();
+            let immediate = hyperreal::dispatch_trace::with_recording(|| {
+                PredicateEvaluator::new(&context).classify_point_triangle(&a, &b, &c, &query)
+            });
+            assert_eq!(immediate, Ok(expected));
+            let immediate_trace = hyperreal::dispatch_trace::take_trace();
 
-        hyperreal::dispatch_trace::reset();
-        let immediate = hyperreal::dispatch_trace::with_recording(|| {
-            PredicateEvaluator::new(&context).classify_point_triangle(&a, &b, &c, &query)
-        });
-        assert_eq!(immediate, Ok(TriangleLocation::Inside));
-        let immediate_trace = hyperreal::dispatch_trace::take_trace();
+            hyperreal::dispatch_trace::reset();
+            let retained = hyperreal::dispatch_trace::with_recording(|| {
+                PredicateEvaluator::new(&context).classify_point_triangle_with_orientation(
+                    &a,
+                    &b,
+                    &c,
+                    &query,
+                    Sign::Positive,
+                )
+            });
+            assert_eq!(retained, Ok(expected));
+            let retained_trace = hyperreal::dispatch_trace::take_trace();
 
-        hyperreal::dispatch_trace::reset();
-        let retained = hyperreal::dispatch_trace::with_recording(|| {
-            PredicateEvaluator::new(&context).classify_point_triangle_with_orientation(
-                &a,
-                &b,
-                &c,
-                &query,
-                Sign::Positive,
-            )
-        });
-        assert_eq!(retained, Ok(TriangleLocation::Inside));
-        let retained_trace = hyperreal::dispatch_trace::take_trace();
-
-        assert_eq!(immediate_trace.operation_count("hyperlimit", "orient2d"), 4);
-        assert_eq!(retained_trace.operation_count("hyperlimit", "orient2d"), 3);
+            assert_eq!(immediate_trace.operation_count("hyperlimit", "orient2d"), 4);
+            assert_eq!(retained_trace.operation_count("hyperlimit", "orient2d"), 3);
+        }
     }
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
-/// Translate the three Hyperlimit signs after the evaluator has recorded their certainty.
+/// Translate sign conventions without modifying the operation receipt.
 pub(crate) fn map_hyperlimit_sign(sign: hyperlimit::Sign) -> crate::types::Sign {
     match sign {
         hyperlimit::Sign::Negative => crate::types::Sign::Negative,

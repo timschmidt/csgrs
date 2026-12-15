@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Planar triangle and tetrahedron classifiers can decide exterior from the
+  base orientation and one opposing side even if another sign is unresolved.
+  Retained planar turns that failed under strict policy are retried when
+  the requested policy permits terminal approximation.
+
 - Spatial point/triangle classification can certify nondegeneracy from one
   normal component and exterior from one negative edge. Retained orientation
   queries retry incomplete normal evidence under the requested policy.

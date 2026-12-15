@@ -279,9 +279,9 @@ impl RayTriangleIntersectionReport {
 /// Classify a planar point relative to a closed triangle of either winding.
 ///
 /// Zero triangle orientation yields Degenerate before any query-edge test. For a
-/// nondegenerate triangle, resolves AB, BC, CA orientations in that order, propagates
-/// the first Unknown, then distinguishes outside, interior, edge, and vertex.
-/// Combines consumed receipts; approximate policy does not guarantee exact decisions.
+/// nondegenerate triangle, tests AB, BC, CA in order. One edge with opposite
+/// orientation proves exterior. Otherwise every sign is required to distinguish
+/// interior, edge and vertex. The receipt includes the base and the signs used.
 pub fn classify_point_triangle_with_policy(
     a: &Point2,
     b: &Point2,
@@ -934,18 +934,7 @@ fn classify_point_triangle3_impl(
 
     let edges = [(a, b), (b, c), (c, a)]
         .map(|(start, end)| edge_halfspace3_sign(normal, start, end, point, policy));
-    let exterior = edges
-        .iter()
-        .filter_map(|edge| match *edge {
-            PredicateOutcome::Decided {
-                value: Sign::Negative,
-                certainty,
-                stage,
-            } => Some((certainty, stage)),
-            _ => None,
-        })
-        .min_by_key(|(certainty, _)| certainty_rank(*certainty));
-    if let Some((edge_certainty, edge_stage)) = exterior {
+    if let Some((edge_certainty, edge_stage)) = exterior_witness(&edges, Sign::Negative) {
         return PredicateOutcome::decided(
             Triangle3Location::Outside,
             max_certainty(certainty, edge_certainty),
@@ -968,13 +957,33 @@ fn classify_point_triangle3_impl(
     PredicateOutcome::decided(location, certainty, stage)
 }
 
+/// Pick the strongest receipt for one opposing side, retaining source order
+/// on ties. A side alone excludes the point only after the caller proves the
+/// simplex orientation and, for a spatial triangle, coplanarity.
+fn exterior_witness(
+    sides: &[PredicateOutcome<Sign>],
+    opposite: Sign,
+) -> Option<(Certainty, Escalation)> {
+    sides
+        .iter()
+        .filter_map(|side| match *side {
+            PredicateOutcome::Decided {
+                value,
+                certainty,
+                stage,
+            } if value == opposite => Some((certainty, stage)),
+            _ => None,
+        })
+        .min_by_key(|(certainty, _)| certainty_rank(*certainty))
+}
+
 /// Classify a point in a closed tetrahedron using oriented-volume signs.
 ///
-/// Zero base orientation yields Degenerate. Otherwise evaluates all four vertex
-/// replacement determinants before reducing them in order. A sign opposite the
-/// base means Outside; with no opposite sign, zero counts 0, 1, 2, and >= 3 mean
-/// Inside, OnFace, OnEdge, and OnVertex. An encountered Unknown propagates and
-/// successful decisions combine the consumed receipts, for either winding.
+/// A zero base orientation gives Degenerate. Otherwise replace D, C, B and A
+/// in that order. A sign opposite the base proves Outside in either winding.
+/// Without one, the first unresolved sign propagates. Zero counts of zero,
+/// one, two and three locate the interior, a face, an edge and a vertex.
+/// The result retains the base receipt and those of the required faces.
 pub fn classify_point_tetrahedron_with_policy(
     a: &Point3,
     b: &Point3,
@@ -997,45 +1006,27 @@ pub fn classify_point_tetrahedron_with_policy(
         return PredicateOutcome::decided(TetrahedronLocation::Degenerate, certainty, stage);
     }
 
-    let signs = [
-        tetrahedron_sign(
-            orient3d_with_policy(a, b, c, point, policy),
-            &mut certainty,
-            &mut stage,
-        ),
-        tetrahedron_sign(
-            orient3d_with_policy(a, b, point, d, policy),
-            &mut certainty,
-            &mut stage,
-        ),
-        tetrahedron_sign(
-            orient3d_with_policy(a, point, c, d, policy),
-            &mut certainty,
-            &mut stage,
-        ),
-        tetrahedron_sign(
-            orient3d_with_policy(point, b, c, d, policy),
-            &mut certainty,
-            &mut stage,
-        ),
+    let faces = [
+        orient3d_with_policy(a, b, c, point, policy),
+        orient3d_with_policy(a, b, point, d, policy),
+        orient3d_with_policy(a, point, c, d, policy),
+        orient3d_with_policy(point, b, c, d, policy),
     ];
-    let face_signs = match signs {
-        [Ok(s0), Ok(s1), Ok(s2), Ok(s3)] => [s0, s1, s2, s3],
-        [Err(unknown), _, _, _]
-        | [_, Err(unknown), _, _]
-        | [_, _, Err(unknown), _]
-        | [_, _, _, Err(unknown)] => return unknown,
-    };
-
-    let opposite = tetra_sign.reversed();
-    if face_signs.contains(&opposite) {
-        return PredicateOutcome::decided(TetrahedronLocation::Outside, certainty, stage);
+    if let Some((face_certainty, face_stage)) = exterior_witness(&faces, tetra_sign.reversed()) {
+        return PredicateOutcome::decided(
+            TetrahedronLocation::Outside,
+            max_certainty(certainty, face_certainty),
+            max_stage(stage, face_stage),
+        );
     }
-
-    let zero_count = face_signs
-        .iter()
-        .filter(|&&sign| sign == Sign::Zero)
-        .count();
+    let mut zero_count = 0;
+    for face in faces {
+        match tetrahedron_sign(face, &mut certainty, &mut stage) {
+            Ok(Sign::Zero) => zero_count += 1,
+            Ok(_) => {}
+            Err(unknown) => return unknown,
+        }
+    }
     let location = match zero_count {
         0 => TetrahedronLocation::Inside,
         1 => TetrahedronLocation::OnFace,
@@ -1048,9 +1039,10 @@ pub fn classify_point_tetrahedron_with_policy(
 /// Classify a planar point using an orientation outcome for the same ordered triangle.
 ///
 /// Source identity and the claimed sign/stage are trusted. Decided certainty must
-/// be accepted by policy or orientation is recomputed. Unknown is reused unchanged,
-/// so it prevents classification without a fresh orientation attempt. Subsequent
-/// edge checks combine their receipts with the retained or recomputed orientation.
+/// be accepted by policy or orientation is recomputed. A strict caller receives
+/// a supplied refusal unchanged. A caller permitting the terminal retries a
+/// refused orientation on the supplied vertices. Exterior requires the base
+/// orientation and one opposing edge, even if another edge remains unresolved.
 pub fn classify_point_triangle_with_orientation(
     a: &Point2,
     b: &Point2,
@@ -1059,7 +1051,12 @@ pub fn classify_point_triangle_with_orientation(
     orientation: PredicateOutcome<Sign>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<TriangleLocation> {
-    let orientation = reusable_outcome(orientation, policy);
+    let orientation = match orientation {
+        PredicateOutcome::Unknown { .. } if policy.final_approximation_precision().is_some() => {
+            None
+        }
+        _ => reusable_outcome(orientation, policy),
+    };
     classify_point_triangle_impl(a, b, c, point, policy, None, orientation)
 }
 
@@ -1084,9 +1081,8 @@ pub fn classify_point_triangle_with_policy_and_facts(
 /// Select cached, fact-assisted, or direct orientation, then resolve three edge signs.
 ///
 /// Cached orientation takes precedence over facts and is trusted as already policy
-/// screened. Zero returns Degenerate; otherwise AB, BC, CA run sequentially until
-/// Unknown, without early Outside short-circuiting. Four successful receipts are
-/// combined before opposite-sign and zero-count classification.
+/// screened. A zero turn ends the query. Otherwise evaluate AB, BC, CA even
+/// after a refusal, since an opposing sign suffices to certify exterior.
 fn classify_point_triangle_impl(
     a: &Point2,
     b: &Point2,
@@ -1122,68 +1118,39 @@ fn classify_point_triangle_impl(
         );
     }
 
-    let ab = match orient2d_with_policy(a, b, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => DecidedSign {
-            sign: value,
-            certainty,
-            stage,
-        },
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::Unknown { needed, stage };
-        }
-    };
-    let bc = match orient2d_with_policy(b, c, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => DecidedSign {
-            sign: value,
-            certainty,
-            stage,
-        },
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::Unknown { needed, stage };
-        }
-    };
-    let ca = match orient2d_with_policy(c, a, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => DecidedSign {
-            sign: value,
-            certainty,
-            stage,
-        },
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::Unknown { needed, stage };
-        }
-    };
-
-    let certainty =
-        combine_certainties([triangle.certainty, ab.certainty, bc.certainty, ca.certainty]);
-    let stage = combine_stages([triangle.stage, ab.stage, bc.stage, ca.stage]);
-    let edge_signs = [ab.sign, bc.sign, ca.sign];
-
-    let opposite = if triangle.sign == Sign::Positive {
-        Sign::Negative
-    } else {
-        Sign::Positive
-    };
-
-    if edge_signs.contains(&opposite) {
-        return PredicateOutcome::decided(TriangleLocation::Outside, certainty, stage);
+    let edges = [
+        orient2d_with_policy(a, b, point, policy),
+        orient2d_with_policy(b, c, point, policy),
+        orient2d_with_policy(c, a, point, policy),
+    ];
+    if let Some((edge_certainty, edge_stage)) = exterior_witness(&edges, triangle.sign.reversed()) {
+        return PredicateOutcome::decided(
+            TriangleLocation::Outside,
+            max_certainty(triangle.certainty, edge_certainty),
+            max_stage(triangle.stage, edge_stage),
+        );
     }
-
-    let zero_count = edge_signs
-        .iter()
-        .filter(|&&sign| sign == Sign::Zero)
-        .count();
+    let mut zero_count = 0;
+    let mut certainties = [triangle.certainty; 4];
+    let mut stages = [triangle.stage; 4];
+    for (index, edge) in edges.into_iter().enumerate() {
+        match edge {
+            PredicateOutcome::Decided {
+                value,
+                certainty,
+                stage,
+            } => {
+                zero_count += usize::from(value == Sign::Zero);
+                certainties[index + 1] = certainty;
+                stages[index + 1] = stage;
+            }
+            PredicateOutcome::Unknown { needed, stage } => {
+                return PredicateOutcome::unknown(needed, stage);
+            }
+        }
+    }
+    let certainty = combine_certainties(certainties);
+    let stage = combine_stages(stages);
     let location = match zero_count {
         0 => TriangleLocation::Inside,
         1 => TriangleLocation::OnEdge,
@@ -3072,6 +3039,136 @@ mod tests {
             relation_from_segment_plane_event(&disjoint_plane_event, None),
             Ok(SegmentTriangleIntersection::Disjoint)
         );
+    }
+
+    /// A point at (2, 0) or (0, 2) violates x + y ≤ 1 even if the
+    /// other coordinate lies on an edge whose zero sign cannot be certified.
+    #[test]
+    fn planar_exterior_uses_only_the_opposing_edge_and_base() {
+        let a = p2(0.0, 0.0);
+        let b = p2(1.0, 0.0);
+        let c = p2(0.0, 1.0);
+        for (b, c) in [(&b, &c), (&c, &b)] {
+            let facts = crate::geometry::triangle2_facts(&a, b, c);
+            for point in [
+                Point2::new(real(2.0), terminal_zero()),
+                Point2::new(terminal_zero(), real(2.0)),
+            ] {
+                for policy in [PredicatePolicy::STRICT, APPROX] {
+                    let turn = crate::orient2(&a, b, c, policy);
+                    for result in [
+                        crate::classify_point_triangle(&a, b, c, &point, policy),
+                        crate::classify_point_triangle_with_facts(&a, b, c, &point, facts, policy),
+                        crate::classify_point_triangle_with_orientation(
+                            &a, b, c, &point, turn, policy,
+                        ),
+                    ] {
+                        assert!(
+                            matches!(
+                                result,
+                                PredicateOutcome::Decided {
+                                    value: TriangleLocation::Outside,
+                                    certainty: Certainty::Exact | Certainty::Filtered,
+                                    ..
+                                }
+                            ),
+                            "{result:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Even an exact exterior edge needs a nonzero base. A supplied terminal
+    /// turn qualifies that decision unless strict policy recomputes the turn.
+    #[test]
+    fn planar_exterior_retains_the_admitted_base_receipt() {
+        let a = p2(0.0, 0.0);
+        let b = p2(1.0, 0.0);
+        let c = p2(0.0, 1.0);
+        let point = p2(2.0, 2.0);
+        let turn =
+            PredicateOutcome::decided(Sign::Positive, Certainty::Approximate, Escalation::Refined);
+        let replay = |policy| {
+            crate::classify_point_triangle_with_orientation(&a, &b, &c, &point, turn, policy)
+        };
+        assert_eq!(
+            replay(APPROX),
+            PredicateOutcome::decided(
+                TriangleLocation::Outside,
+                Certainty::Approximate,
+                Escalation::Refined
+            )
+        );
+        assert!(matches!(
+            replay(PredicatePolicy::STRICT),
+            PredicateOutcome::Decided {
+                value: TriangleLocation::Outside,
+                certainty: Certainty::Exact | Certainty::Filtered,
+                ..
+            }
+        ));
+    }
+
+    /// In the unit tetrahedron a negative coordinate or sum greater than one
+    /// proves exterior. Change the winding and the position of the unresolved sign.
+    #[test]
+    fn tetrahedron_exterior_uses_only_the_opposing_face_and_base() {
+        let a = p3(0.0, 0.0, 0.0);
+        let b = p3(1.0, 0.0, 0.0);
+        let c = p3(0.0, 1.0, 0.0);
+        let d = p3(0.0, 0.0, 1.0);
+        for (b, c) in [(&b, &c), (&c, &b)] {
+            for point in [
+                Point3::new(real(2.0), Real::zero(), terminal_zero()),
+                Point3::new(terminal_zero(), Real::zero(), real(-1.0)),
+            ] {
+                for policy in [PredicatePolicy::STRICT, APPROX] {
+                    let result = crate::classify_point_tetrahedron(&a, b, c, &d, &point, policy);
+                    assert!(
+                        matches!(
+                            result,
+                            PredicateOutcome::Decided {
+                                value: TetrahedronLocation::Outside,
+                                certainty: Certainty::Exact | Certainty::Filtered,
+                                ..
+                            }
+                        ),
+                        "{result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Retry a refused planar turn under the terminal policy, retaining the
+    /// qualification for a zero base. A subsequent strict query still declines.
+    #[test]
+    fn retained_planar_refusal_retries_under_terminal_policy() {
+        let a = p2(0.0, 0.0);
+        let b = p2(1.0, 0.0);
+        let c = Point2::new(Real::zero(), terminal_zero());
+        let strict = PredicatePolicy::STRICT;
+        let refused = crate::orient2(&a, &b, &c, strict);
+        assert!(matches!(refused, PredicateOutcome::Unknown { .. }));
+        let replay = |turn, policy| {
+            crate::classify_point_triangle_with_orientation(&a, &b, &c, &a, turn, policy)
+        };
+        let direct = crate::classify_point_triangle(&a, &b, &c, &a, APPROX);
+        assert!(matches!(
+            direct,
+            PredicateOutcome::Decided {
+                value: TriangleLocation::Degenerate,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+        assert_eq!(replay(refused, APPROX), direct);
+        assert!(matches!(
+            replay(crate::orient2(&a, &b, &c, APPROX), strict),
+            PredicateOutcome::Unknown { .. }
+        ));
     }
 
     /// Check STRICT propagates retained, triangle, and each planar edge uncertainty; check fact-assisted success.

@@ -26,7 +26,8 @@ pub(crate) fn orient2(
 }
 
 /// Include the interior, edges and vertices of a nondegenerate triangle in either winding.
-/// A zero triangle turn gives false. Unresolved turns propagate as predicate errors.
+/// A zero triangle turn or an opposing edge gives false. An unresolved turn
+/// needed for the classification propagates as a predicate error.
 pub(crate) fn point_in_or_on_triangle(
     evaluator: &PredicateEvaluator,
     a: &Point2,

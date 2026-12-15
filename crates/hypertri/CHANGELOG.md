@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Triangle containment can exclude a point using one opposing edge when
+  the winding is known. An unrelated undecided edge or approximate
+  collinearity fact no longer blocks or qualifies that exclusion.
+
 - With Earcut enabled, constrained Delaunay triangulation of closed polygon
   rings now inserts free sites inside the material and legalizes shared edges.
   Results can contain additional triangles or a different diagonal. Caller
