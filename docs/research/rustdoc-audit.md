@@ -40406,6 +40406,80 @@ Verified 33 files (290,222 bytes) on local evidence branch
 The digest recorded in `docs/evidence-archive.tsv` is
 `ccc2dc64b834cfe1b758fa49716b759a41a1dba462652f5cb779ab4f50f155f6`.
 
+## Hypercircuit reversible edits and revision evidence (2026-12-15)
+
+Read `crates/hypercircuit/src/edit.rs` throughout, including the
+identity, address, application and inverse arms, and all of
+`crates/hypercircuit/src/edit/replay.rs`. Rechecked
+`crates/hypercircuit/examples/semantic_edit.rs` and the changed cases in
+`crates/hypercircuit/tests/edit.rs`. Traced the shared validation and
+relative driver paths in `crates/hypercircuit/src/layout.rs` and the
+legacy drawing round trip in `crates/hypercircuit/tests/interchange.rs`.
+Extended `scripts/test-hypercircuit-rustdoc.py` to enforce coverage of
+the editor files and named public paths under interchange.
+
+### Reproductions and retained behavior
+
+Nine regressions failed against `5b28b8e22`. A relabeled centerline
+write allowed an earlier route width to overwrite the committed one.
+Both readers now check contiguous nonempty writes, the retained original
+commit at its revision, inverse address order and direction, and the
+latest operation against the corresponding stack tips. Version-one
+migration initializes the retained base before validation. A control
+exercises duplicate batch names and repeated writes through compaction,
+branching, reload and further stale edits (P6, P19, P30, P35).
+
+Checking these relationships cannot authenticate historical values or
+recover edited objects from an abandoned redo branch. An explicit index
+selects a gap in the candidate at replay time. Address conflicts alone
+do not establish commutativity of arbitrary ordered list operations.
+
+A whole PCB attachment previously bypassed fixed placement agreement.
+Changing a relative anchor could leave direct or transitive dependents
+at inconsistent authored positions. Check all placements on attachment
+and append affected descendants to the original comparison order for
+placement edits. The batch must supply the actual moves. Regressions
+check rejection without mutation, successful joint motion, independent
+rebasing and subsequent undo and redo (P8, P11, P19).
+
+### Verification and remaining work
+
+Focused interchange and all-feature runs passed 201 and 270 tests
+respectively, including all 49 editor tests. Both builds passed Clippy,
+private Cargo Rustdoc with warnings denied and one doctest each.
+Workspace formatting passed. The owner waived the full workflow matrix.
+Six development probes retained the same completed outcomes. Checking
+board attachment and direct history decoding increased work in two
+fixtures. See [tradeoffs](feature-tradeoffs.md) and
+[migrations](../MIGRATIONS.md).
+
+Private JSON and HTML checked 653 and 773 root re-exports respectively.
+Both builds documented 627/627 editor and 16/16 replay items, 14/14
+emitted editor test items, 49/49 expanded tests and 2/2 example items.
+Reviewed generated field order and decoding of the stored history and
+the validation call in direct deserialization. A remote derive generated
+an undocumented method. The explicit reader replaces it. Removing
+`paired` documentation in a copy failed the guard. All-feature coverage
+is 9,007/10,199 across 60 library files excluding derived trait members.
+The remaining 1,192 gaps span 13 files. These counts measure emitted
+items separately from source review.
+
+The example applied width 3/2, undid it, persisted and redid it at
+revision three. Reimport and repeat preserved the width, endpoints and
+directed corner cycle. KiCad edge emission rotated the starting corner.
+A missing route, zero denominator and zero width each refused output.
+Following the route parser and contour stitcher in
+`crates/hypercircuit/src/kicad_import.rs` exposed a separate open issue.
+Adding one disconnected line to the rectangle from
+`crates/hypercircuit/tests/curved_outline.rs` produced four extra numeric
+fields but unchanged layout and omissions. Retain `outline.rs` for the
+importer audit. Reject or explicitly account for discarded contour chains.
+
+Verified 38 files (247,849 bytes) on local evidence branch
+`rustdoc-editor-20261215` at `bf4ff5b049b435427ffe597a6742c56806194df9`.
+The digest recorded in `docs/evidence-archive.tsv` is
+`2817595d45a7fee81fd3858da6d1f02149df12308950561ef155e28f2223cd21`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

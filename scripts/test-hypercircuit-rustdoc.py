@@ -25,8 +25,13 @@ def check(inventory, root):
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
     if "interchange" in modules:
-        files.update(str(source.parent / name) for name in ("interchange.rs", "interchange/json.rs"))
-        required.update({"SemanticDocument", "SemanticInterchangeError", "DesignHistory"})
+        files.update(str(source.parent / name) for name in (
+            "interchange.rs", "interchange/json.rs", "edit.rs", "edit/replay.rs",
+        ))
+        required.update({
+            "SemanticDocument", "SemanticInterchangeError", "DesignHistory",
+            "EditAddress", "EditTarget", "DesignEdit", "EditReplayReport",
+        })
     coverage = item_coverage(report, files)
     errors = [f"absent source {name}" for name in coverage["absent_sources"]]
     for row in coverage["missing"]:

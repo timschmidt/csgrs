@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- History loading checks reversible write sets and revision order. Board
+  attachment and anchor moves check all affected component origins.
+  See the [migration notes](../../docs/MIGRATIONS.md).
 - Native replay preserves validation findings and refuses ambiguous JSON
   and uncertified board arcs. Legacy undo and redo retain distinct symbol
   drawings. Handle undecided placement and transient checks using the

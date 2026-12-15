@@ -5,12 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit history and placement checks (2026-12-15)
+
+The editor keeps history schema v15. Direct `DesignHistory` deserialization
+now validates the current document and replay evidence. Use `from_json`
+or `from_json_migrating` for schema upgrades, duplicate-key rejection and
+typed failures. Handle `DesignHistoryError::InvalidReplayLog` for empty
+write sets, inconsistent revision order, mismatched inverse pairs and
+reports that disagree with a retained original commit or the latest
+operation. Restore a trusted snapshot if the history is inconsistent.
+Starting a new `DesignHistory` from that snapshot discards undo, redo and
+earlier rebase evidence.
+
+Revisions locate original commits even if batch names repeat. Reports
+for abandoned redo branches may have no surviving edits to compare.
+The checks cannot authenticate past values. Keep the original history
+when provenance matters.
+
+A newly attached board must satisfy its placement rules by the end of
+the batch. When moving an anchor, include matching origin changes for
+all components driven by relative offsets, including indirect dependents.
+The editor rejects a mismatch with `PlacementConstraintConflict` and
+retains the original document. Check `UndecidedPlacement` for comparisons
+that still require evidence.
+
 ## Hypercircuit native replay and editor diagnostics (2026-12-15)
 
 Use `SemanticDocument` and `DesignHistory` with `from_json` or
 `from_json_migrating` and `to_json_pretty` for checked interchange.
-Direct Serde calls bypass document validation. The schema versions stay
-the same. Remove duplicate object keys, including equivalent escaped
+Direct Serde calls on `SemanticDocument` bypass validation. The schema
+versions stay the same. Remove duplicate object keys, including equivalent escaped
 spellings, and extra fields on exact points and segments. Scalar and
 primitive construction failures during decoding still return `Json`
 with the decoder message.

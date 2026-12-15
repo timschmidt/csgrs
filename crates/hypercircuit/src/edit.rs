@@ -1,8 +1,20 @@
 //! Revision-checked, atomic editor deltas over retained semantic intent.
 //!
-//! Edit events span circuit and PCB identities, never materialized csgrs
-//! profiles. A batch is applied to a clone, structurally validated, checked
-//! against retained placement constraints, and committed only as one revision.
+//! A transaction writes circuit, schematic or PCB intent. Apply operations
+//! in order to a clone, capture inverses from each intermediate state and
+//! validate the final graph. Check strict placement agreement for a newly
+//! attached board, edited constraints, placements and their dependents.
+//! A refusal leaves the original revision and document intact.
+//!
+//! Insertion helpers append. Explicit indices refer to gaps in the candidate
+//! at the time of application. Removal retains the gap for undo. References
+//! to other objects may be temporarily unresolved within a batch.
+//!
+//! Snapshots, inverses and write reports allocate with the size of the
+//! document and history. There is no total work or storage budget.
+//! Compacting reports limits rebasing and leaves both stacks intact.
+
+mod replay;
 
 use crate::predicate::{UndecidedOrder, required_order};
 
@@ -75,21 +87,45 @@ impl DesignRevision {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum EditTarget {
     /// One logical circuit net.
-    Net(NetId),
+    Net(
+        /// Root-circuit net ID, independent of its ground designation.
+        NetId,
+    ),
     /// One ordered logical circuit bus.
-    Bus(BusId),
+    Bus(
+        /// Bus ID retained when the member sequence changes.
+        BusId,
+    ),
     /// One named view into an ordered circuit bus.
-    BusSlice(BusSliceId),
+    BusSlice(
+        /// Named slice ID, independent of source bus and index range.
+        BusSliceId,
+    ),
     /// One circuit boundary port.
-    CircuitPort(PortId),
+    CircuitPort(
+        /// Boundary port ID retained across net and direction changes.
+        PortId,
+    ),
     /// One rail-intent record keyed by its retained net.
-    Rail(NetId),
+    Rail(
+        /// Net carrying the rail intent, distinct from the net record itself.
+        NetId,
+    ),
     /// One declared reusable-circuit interface parameter.
-    ModuleParameter(String),
+    ModuleParameter(
+        /// Verbatim name in the root circuit’s parameter declarations.
+        String,
+    ),
     /// One component-addressed independent-source stimulus.
-    SourceStimulus(ComponentId),
+    SourceStimulus(
+        /// Component selecting the waveform in the source list.
+        ComponentId,
+    ),
     /// One reusable child-circuit instance.
-    Subcircuit(SubcircuitInstanceId),
+    Subcircuit(
+        /// Child occurrence ID within the parent circuit.
+        SubcircuitInstanceId,
+    ),
     /// The complete ordered manual linear-stamp vector.
     LinearStamps,
     /// Circuit transient and adapter policy.
@@ -97,43 +133,100 @@ pub enum EditTarget {
     /// The optional retained schematic layout.
     Schematic,
     /// One placed schematic symbol unit.
-    SchematicSymbol(SchematicSymbolId),
+    SchematicSymbol(
+        /// Placed unit ID, independent of the selected drawing.
+        SchematicSymbolId,
+    ),
     /// One reusable multipart schematic symbol definition.
-    SchematicSymbolLibrary(SchematicSymbolDefinitionId),
+    SchematicSymbolLibrary(
+        /// Reusable drawing ID shared by its placed units.
+        SchematicSymbolDefinitionId,
+    ),
     /// One placed circuit-boundary port in the schematic.
-    SchematicPortPlacement(PortId),
+    SchematicPortPlacement(
+        /// Circuit port whose schematic location is recorded.
+        PortId,
+    ),
     /// One retained schematic wire.
-    SchematicWire(SchematicWireId),
+    SchematicWire(
+        /// Wire ID shared across endpoint and waypoint changes.
+        SchematicWireId,
+    ),
     /// One retained schematic net label.
-    SchematicLabel(SchematicLabelId),
+    SchematicLabel(
+        /// Label ID retained when its text, position or net changes.
+        SchematicLabelId,
+    ),
     /// One retained schematic sheet.
-    SchematicSheet(SchematicSheetId),
+    SchematicSheet(
+        /// Sheet ID selecting its metadata and ordered members.
+        SchematicSheetId,
+    ),
     /// One retained schematic sheet-boundary port.
-    SchematicSheetPort(SchematicSheetPortId),
+    SchematicSheetPort(
+        /// Sheet port ID, distinct from a circuit boundary port.
+        SchematicSheetPortId,
+    ),
     /// One retained parent/child schematic sheet link.
-    SchematicSheetLink(SchematicSheetLinkId),
+    SchematicSheetLink(
+        /// Link ID independent of either sheet endpoint.
+        SchematicSheetLinkId,
+    ),
     /// One reusable electrical device model.
-    DeviceModel(DeviceModelId),
+    DeviceModel(
+        /// Reusable model ID shared by circuit instances.
+        DeviceModelId,
+    ),
     /// One logical circuit instance.
-    CircuitInstance(CircuitInstanceId),
+    CircuitInstance(
+        /// Logical instance ID, independent of the component and its PCB placement.
+        CircuitInstanceId,
+    ),
     /// The optional retained PCB container.
-    Pcb(BoardId),
+    Pcb(
+        /// Board occupying the document’s single optional PCB slot.
+        BoardId,
+    ),
     /// The retained PCB itself, keyed by stable board identity.
-    Board(BoardId),
+    Board(
+        /// Board whose ID must match the attached layout.
+        BoardId,
+    ),
     /// One retained land pattern in the board-local footprint library.
-    LandPattern(LandPatternId),
+    LandPattern(
+        /// Footprint ID scoped to the attached board library.
+        LandPatternId,
+    ),
     /// One retained physical-layout keepout.
-    Keepout(KeepoutId),
+    Keepout(
+        /// Board-local exclusion ID retained across scope changes.
+        KeepoutId,
+    ),
     /// One component placement, keyed by logical circuit instance.
-    Placement(CircuitInstanceId),
+    Placement(
+        /// Logical instance selecting one physical placement.
+        CircuitInstanceId,
+    ),
     /// One retained placement constraint.
-    PlacementConstraint(PlacementConstraintId),
+    PlacementConstraint(
+        /// Rule ID retained when its predicate or subject changes.
+        PlacementConstraintId,
+    ),
     /// One retained copper route.
-    Route(RouteId),
+    Route(
+        /// Route ID retained across net and geometry changes.
+        RouteId,
+    ),
     /// One retained via.
-    Via(ViaId),
+    Via(
+        /// Via ID retained across changes in location and connectivity.
+        ViaId,
+    ),
     /// One retained copper zone.
-    Zone(ZoneId),
+    Zone(
+        /// Zone ID retained across changes in boundary and connectivity.
+        ZoneId,
+    ),
 }
 
 /// Independently mergeable semantic property addressed by an editor delta.
@@ -144,37 +237,85 @@ pub enum EditTarget {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum EditAddress {
     /// Presence and complete authored value of one logical circuit net.
-    NetPresence(NetId),
+    NetPresence(
+        /// Root-circuit net ID, independent of its ground designation.
+        NetId,
+    ),
     /// Reference-ground designation of one logical circuit net.
-    NetGround(NetId),
+    NetGround(
+        /// Root-circuit net ID, independent of its ground designation.
+        NetId,
+    ),
     /// Presence and complete authored value of one ordered bus.
-    BusPresence(BusId),
+    BusPresence(
+        /// Bus ID retained when the member sequence changes.
+        BusId,
+    ),
     /// Ordered member nets of one retained bus.
-    BusNets(BusId),
+    BusNets(
+        /// Bus ID retained when the member sequence changes.
+        BusId,
+    ),
     /// Presence and complete authored value of one named bus slice.
-    BusSlicePresence(BusSliceId),
+    BusSlicePresence(
+        /// Named slice ID, independent of source bus and index range.
+        BusSliceId,
+    ),
     /// Source bus, range, and ordering of one retained bus slice.
-    BusSliceDefinition(BusSliceId),
+    BusSliceDefinition(
+        /// Named slice ID, independent of source bus and index range.
+        BusSliceId,
+    ),
     /// Presence and complete authored value of one circuit boundary port.
-    CircuitPortPresence(PortId),
+    CircuitPortPresence(
+        /// Boundary port ID retained across net and direction changes.
+        PortId,
+    ),
     /// Net, direction, and optionality of one circuit boundary port.
-    CircuitPortDefinition(PortId),
+    CircuitPortDefinition(
+        /// Boundary port ID retained across net and direction changes.
+        PortId,
+    ),
     /// Presence and complete authored value of one rail-intent record.
-    RailPresence(NetId),
+    RailPresence(
+        /// Net carrying the rail intent, distinct from the net record itself.
+        NetId,
+    ),
     /// Voltage, current, and role of one retained rail-intent record.
-    RailDefinition(NetId),
+    RailDefinition(
+        /// Net carrying the rail intent, distinct from the net record itself.
+        NetId,
+    ),
     /// Presence and complete authored value of one module parameter.
-    ModuleParameterPresence(String),
+    ModuleParameterPresence(
+        /// Verbatim name in the root circuit’s parameter declarations.
+        String,
+    ),
     /// Default, unit, provenance, and targets of one module parameter.
-    ModuleParameterDefinition(String),
+    ModuleParameterDefinition(
+        /// Verbatim name in the root circuit’s parameter declarations.
+        String,
+    ),
     /// Presence and complete authored value of one source stimulus.
-    SourceStimulusPresence(ComponentId),
+    SourceStimulusPresence(
+        /// Component selecting the waveform in the source list.
+        ComponentId,
+    ),
     /// Exact waveform of one retained source stimulus.
-    SourceStimulusWaveform(ComponentId),
+    SourceStimulusWaveform(
+        /// Component selecting the waveform in the source list.
+        ComponentId,
+    ),
     /// Presence and complete authored value of one child-circuit instance.
-    SubcircuitPresence(SubcircuitInstanceId),
+    SubcircuitPresence(
+        /// Child occurrence ID within the parent circuit.
+        SubcircuitInstanceId,
+    ),
     /// Child definition, bindings, and overrides of one subcircuit instance.
-    SubcircuitDefinition(SubcircuitInstanceId),
+    SubcircuitDefinition(
+        /// Child occurrence ID within the parent circuit.
+        SubcircuitInstanceId,
+    ),
     /// Complete ordered manual linear-stamp vector.
     LinearStamps,
     /// Circuit transient and adapter policy.
@@ -182,101 +323,245 @@ pub enum EditAddress {
     /// Presence and complete authored value of the optional schematic layout.
     SchematicPresence,
     /// Presence and complete authored value of one schematic symbol unit.
-    SchematicSymbolPresence(SchematicSymbolId),
+    SchematicSymbolPresence(
+        /// Placed unit ID, independent of the selected drawing.
+        SchematicSymbolId,
+    ),
     /// Complete authored definition of one retained schematic symbol unit.
-    SchematicSymbolDefinition(SchematicSymbolId),
+    SchematicSymbolDefinition(
+        /// Placed unit ID, independent of the selected drawing.
+        SchematicSymbolId,
+    ),
     /// Presence and complete authored value of one reusable schematic symbol definition.
-    SchematicSymbolLibraryPresence(SchematicSymbolDefinitionId),
+    SchematicSymbolLibraryPresence(
+        /// Reusable drawing ID shared by its placed units.
+        SchematicSymbolDefinitionId,
+    ),
     /// Complete authored value of one reusable schematic symbol definition.
-    SchematicSymbolLibraryDefinition(SchematicSymbolDefinitionId),
+    SchematicSymbolLibraryDefinition(
+        /// Reusable drawing ID shared by its placed units.
+        SchematicSymbolDefinitionId,
+    ),
     /// Presence and complete authored value of one schematic circuit-port placement.
-    SchematicPortPlacementPresence(PortId),
+    SchematicPortPlacementPresence(
+        /// Circuit port whose schematic location is recorded.
+        PortId,
+    ),
     /// Exact point of one retained schematic circuit-port placement.
-    SchematicPortPlacementDefinition(PortId),
+    SchematicPortPlacementDefinition(
+        /// Circuit port whose schematic location is recorded.
+        PortId,
+    ),
     /// Presence and complete authored value of one schematic wire.
-    SchematicWirePresence(SchematicWireId),
+    SchematicWirePresence(
+        /// Wire ID shared across endpoint and waypoint changes.
+        SchematicWireId,
+    ),
     /// Net, endpoints, and exact waypoints of one retained schematic wire.
-    SchematicWireDefinition(SchematicWireId),
+    SchematicWireDefinition(
+        /// Wire ID shared across endpoint and waypoint changes.
+        SchematicWireId,
+    ),
     /// Presence and complete authored value of one schematic net label.
-    SchematicLabelPresence(SchematicLabelId),
+    SchematicLabelPresence(
+        /// Label ID retained when its text, position or net changes.
+        SchematicLabelId,
+    ),
     /// Net, text, and exact position of one retained schematic label.
-    SchematicLabelDefinition(SchematicLabelId),
+    SchematicLabelDefinition(
+        /// Label ID retained when its text, position or net changes.
+        SchematicLabelId,
+    ),
     /// Presence and complete authored value of one schematic sheet.
-    SchematicSheetPresence(SchematicSheetId),
+    SchematicSheetPresence(
+        /// Sheet ID selecting its metadata and ordered members.
+        SchematicSheetId,
+    ),
     /// Metadata and ordered content membership of one retained schematic sheet.
-    SchematicSheetDefinition(SchematicSheetId),
+    SchematicSheetDefinition(
+        /// Sheet ID selecting its metadata and ordered members.
+        SchematicSheetId,
+    ),
     /// Presence and complete authored value of one schematic sheet-boundary port.
-    SchematicSheetPortPresence(SchematicSheetPortId),
+    SchematicSheetPortPresence(
+        /// Sheet port ID, distinct from a circuit boundary port.
+        SchematicSheetPortId,
+    ),
     /// Sheet, net, name, and exact position of one retained sheet-boundary port.
-    SchematicSheetPortDefinition(SchematicSheetPortId),
+    SchematicSheetPortDefinition(
+        /// Sheet port ID, distinct from a circuit boundary port.
+        SchematicSheetPortId,
+    ),
     /// Presence and complete authored value of one schematic sheet link.
-    SchematicSheetLinkPresence(SchematicSheetLinkId),
+    SchematicSheetLinkPresence(
+        /// Link ID independent of either sheet endpoint.
+        SchematicSheetLinkId,
+    ),
     /// Parent and child ports of one retained schematic sheet link.
-    SchematicSheetLinkDefinition(SchematicSheetLinkId),
+    SchematicSheetLinkDefinition(
+        /// Link ID independent of either sheet endpoint.
+        SchematicSheetLinkId,
+    ),
     /// Presence and complete authored value of one reusable device model.
-    DeviceModelPresence(DeviceModelId),
+    DeviceModelPresence(
+        /// Reusable model ID shared by circuit instances.
+        DeviceModelId,
+    ),
     /// Complete authored definition of one reusable device model.
-    DeviceModelDefinition(DeviceModelId),
+    DeviceModelDefinition(
+        /// Reusable model ID shared by circuit instances.
+        DeviceModelId,
+    ),
     /// Presence and complete authored value of one logical circuit instance.
-    CircuitInstancePresence(CircuitInstanceId),
+    CircuitInstancePresence(
+        /// Instance whose insertion or removal covers its model, pins and complete definition.
+        CircuitInstanceId,
+    ),
     /// Complete authored definition of one logical circuit instance.
-    CircuitInstanceDefinition(CircuitInstanceId),
+    CircuitInstanceDefinition(
+        /// Instance whose replacement also writes its model and pin map.
+        CircuitInstanceId,
+    ),
     /// Device model assigned to one logical circuit instance.
-    CircuitInstanceModel(CircuitInstanceId),
+    CircuitInstanceModel(
+        /// Logical instance ID, independent of the component and its PCB placement.
+        CircuitInstanceId,
+    ),
     /// Complete ordered pin-to-net bindings of one logical circuit instance.
-    CircuitInstancePins(CircuitInstanceId),
+    CircuitInstancePins(
+        /// Logical instance ID, independent of the component and its PCB placement.
+        CircuitInstanceId,
+    ),
     /// Presence and complete authored value of the optional PCB container.
-    PcbPresence(BoardId),
+    PcbPresence(
+        /// Board named by the edit. Any board replacement overlaps the entire PCB slot.
+        BoardId,
+    ),
     /// Exact substrate boundary and cutouts of one retained PCB.
-    BoardOutline(BoardId),
+    BoardOutline(
+        /// Board whose ID must match the attached layout.
+        BoardId,
+    ),
     /// Ordered physical stackup of one retained PCB.
-    BoardStackup(BoardId),
+    BoardStackup(
+        /// Board whose ID must match the attached layout.
+        BoardId,
+    ),
     /// Complete authored routing and verification policy of one retained PCB.
-    BoardRules(BoardId),
+    BoardRules(
+        /// Board whose ID must match the attached layout.
+        BoardId,
+    ),
     /// Presence and complete authored value of one retained land pattern.
-    LandPatternPresence(LandPatternId),
+    LandPatternPresence(
+        /// Footprint ID scoped to the attached board library.
+        LandPatternId,
+    ),
     /// Complete authored definition of one retained land pattern.
-    LandPatternDefinition(LandPatternId),
+    LandPatternDefinition(
+        /// Footprint ID scoped to the attached board library.
+        LandPatternId,
+    ),
     /// Presence and complete authored value of one retained keepout.
-    KeepoutPresence(KeepoutId),
+    KeepoutPresence(
+        /// Board-local exclusion ID retained across scope changes.
+        KeepoutId,
+    ),
     /// Boundary and feature scope of one retained keepout.
-    KeepoutDefinition(KeepoutId),
+    KeepoutDefinition(
+        /// Board-local exclusion ID retained across scope changes.
+        KeepoutId,
+    ),
     /// Complete authored transform of one placement.
-    PlacementTransform(CircuitInstanceId),
+    PlacementTransform(
+        /// Logical instance selecting one physical placement.
+        CircuitInstanceId,
+    ),
     /// Land pattern assigned to one placement.
-    PlacementLandPattern(CircuitInstanceId),
+    PlacementLandPattern(
+        /// Logical instance selecting one physical placement.
+        CircuitInstanceId,
+    ),
     /// Presence and complete authored value of one placement.
-    PlacementPresence(CircuitInstanceId),
+    PlacementPresence(
+        /// Instance whose insertion or removal also covers its transform and footprint.
+        CircuitInstanceId,
+    ),
     /// Presence and complete authored value of one placement constraint.
-    PlacementConstraintPresence(PlacementConstraintId),
+    PlacementConstraintPresence(
+        /// Rule ID retained when its predicate or subject changes.
+        PlacementConstraintId,
+    ),
     /// Complete authored predicate of one retained placement constraint.
-    PlacementConstraintDefinition(PlacementConstraintId),
+    PlacementConstraintDefinition(
+        /// Rule ID retained when its predicate or subject changes.
+        PlacementConstraintId,
+    ),
     /// Finished width of one retained route.
-    RouteWidth(RouteId),
+    RouteWidth(
+        /// Route ID retained across net and geometry changes.
+        RouteId,
+    ),
     /// Ordered centerline of one retained route.
-    RouteSegments(RouteId),
+    RouteSegments(
+        /// Route ID retained across net and geometry changes.
+        RouteId,
+    ),
     /// Logical net assigned to one retained route.
-    RouteNet(RouteId),
+    RouteNet(
+        /// Route ID retained across net and geometry changes.
+        RouteId,
+    ),
     /// Presence and complete authored value of one retained route.
-    RoutePresence(RouteId),
+    RoutePresence(
+        /// Route whose insertion or removal also covers net, width and centerline.
+        RouteId,
+    ),
     /// Complete authored definition of one retained route.
-    RouteDefinition(RouteId),
+    RouteDefinition(
+        /// Route whose replacement also writes its width, centerline and net.
+        RouteId,
+    ),
     /// Board-space center of one via.
-    ViaCenter(ViaId),
+    ViaCenter(
+        /// Via ID retained across changes in location and connectivity.
+        ViaId,
+    ),
     /// Logical net assigned to one retained via.
-    ViaNet(ViaId),
+    ViaNet(
+        /// Via ID retained across changes in location and connectivity.
+        ViaId,
+    ),
     /// Presence and complete authored value of one retained via.
-    ViaPresence(ViaId),
+    ViaPresence(
+        /// Via whose insertion or removal also covers net and center.
+        ViaId,
+    ),
     /// Complete authored definition of one retained via.
-    ViaDefinition(ViaId),
+    ViaDefinition(
+        /// Via whose replacement also writes its net and center.
+        ViaId,
+    ),
     /// Closed boundary of one copper zone.
-    ZoneBoundary(ZoneId),
+    ZoneBoundary(
+        /// Zone ID retained across changes in boundary and connectivity.
+        ZoneId,
+    ),
     /// Logical net assigned to one retained copper zone.
-    ZoneNet(ZoneId),
+    ZoneNet(
+        /// Zone ID retained across changes in boundary and connectivity.
+        ZoneId,
+    ),
     /// Presence and complete authored value of one retained copper zone.
-    ZonePresence(ZoneId),
+    ZonePresence(
+        /// Zone whose insertion or removal also covers net and boundary.
+        ZoneId,
+    ),
     /// Complete authored definition of one retained copper zone.
-    ZoneDefinition(ZoneId),
+    ZoneDefinition(
+        /// Zone whose replacement also writes its net and boundary.
+        ZoneId,
+    ),
 }
 
 impl EditAddress {
@@ -371,6 +656,10 @@ impl EditAddress {
         }
     }
 
+    /// Compare the write footprints of two addresses. Presence covers every
+    /// field of that identity, including nested writes for whole containers.
+    /// A complete replacement covers narrower fields of the same object.
+    /// References between distinct objects are checked on the candidate.
     fn conflicts_with(&self, other: &Self) -> bool {
         if self == other {
             return true;
@@ -925,7 +1214,9 @@ pub enum DesignEdit {
         /// Complete new pin-binding set.
         pins: Vec<PinBinding>,
     },
-    /// Attaches one complete PCB layout to a document that has none.
+    /// Attach one complete PCB layout to a document that has none.
+    /// All retained placements must agree with the resolved constraints
+    /// by the end of the transaction.
     InsertPcb {
         /// New source-owned retained board.
         pcb: Box<PcbLayout>,
@@ -992,7 +1283,9 @@ pub enum DesignEdit {
         /// Complete replacement carrying the existing stable identity.
         keepout: PcbKeepout,
     },
-    /// Replaces the complete authored transform of one placed instance.
+    /// Replace the complete authored transform of one placed instance.
+    /// Include matching updates to relatively driven placements in this batch
+    /// when the new origin changes their resolved positions.
     SetPlacementTransform {
         /// Stable logical instance target.
         instance: CircuitInstanceId,
@@ -1925,8 +2218,13 @@ pub struct ReversibleDesignEdit {
     pub inverse: DesignEditBatch,
 }
 
-/// Serializable validated document plus monotonic undo/redo stacks.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+/// Serializable semantic snapshot with reversible transactions and a monotonic log.
+///
+/// Loading checks the current document, the revision chain, paired write addresses
+/// and their correspondence with retained commit reports. Replaying an operation
+/// checks its operands against the then-current document. The log cannot establish
+/// the authenticity of old values or reconstruct discarded branches.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignHistory {
     /// Stable history schema family.
@@ -1965,7 +2263,7 @@ pub enum DesignEditError {
     MissingSchematic,
     /// The document has no retained PCB to edit.
     MissingPcb,
-    /// A stable target is absent from the retained PCB.
+    /// A required identity is absent from its circuit, schematic or board.
     MissingTarget(
         /// Absent object required by this operation.
         EditTarget,
@@ -2045,7 +2343,7 @@ pub enum DesignHistoryError {
         /// Conflicting properties in incoming edit order, without duplicates.
         addresses: Vec<EditAddress>,
     },
-    /// Serialized replay evidence is not contiguous with the current document.
+    /// Revision steps, write sets or reversible transaction pairs disagree.
     InvalidReplayLog,
     /// Serialized history JSON is malformed.
     Json(
@@ -2146,7 +2444,7 @@ impl Display for DesignHistoryError {
                 actual.value()
             ),
             Self::InvalidReplayLog => {
-                formatter.write_str("design history replay log is not contiguous")
+                formatter.write_str("inconsistent design history revisions or write evidence")
             }
             Self::Json(error) => write!(formatter, "design history JSON error: {error}"),
             Self::UnsupportedSchema { schema, version } => {
@@ -2171,7 +2469,10 @@ impl std::error::Error for DesignHistoryError {
 }
 
 impl SemanticDocument {
-    /// Replays and atomically commits one revision-checked semantic edit batch.
+    /// Apply an ordered batch at its expected revision and advance once.
+    /// Reject a blank editor, empty batch, stale revision or counter overflow
+    /// before cloning. Target, validation and strict placement failures discard
+    /// the entire candidate and return the first failing stage.
     pub fn apply_edit_batch(
         &mut self,
         batch: &DesignEditBatch,
@@ -2218,6 +2519,10 @@ impl SemanticDocument {
                 touched_placements.clear();
                 touched_constraints = false;
             }
+            if matches!(edit, DesignEdit::InsertPcb { .. }) {
+                // Every placement and rule on the attached board is newly authored.
+                touched_constraints = true;
+            }
             if let EditTarget::Placement(instance) = &target {
                 touched_placements.push(instance.clone());
             }
@@ -2245,6 +2550,7 @@ impl SemanticDocument {
                     .map(|placement| placement.instance.clone())
                     .collect::<Vec<_>>()
             } else {
+                include_relative_dependents(pcb, &mut touched_placements);
                 touched_placements
             };
             for instance in placements_to_compare {
@@ -2285,6 +2591,37 @@ impl SemanticDocument {
         *self = candidate;
         inverse.reverse();
         Ok((report, inverse))
+    }
+}
+
+/// Extend the original edit order with placements driven by changed anchors.
+/// Follow the reverse edges iteratively in constraint order. The resolver
+/// has already rejected cycles. Independent placements keep their own scope.
+fn include_relative_dependents(pcb: &PcbLayout, touched: &mut Vec<CircuitInstanceId>) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut children = BTreeMap::<_, Vec<_>>::new();
+    for rule in &pcb.placement_constraints {
+        if let crate::PlacementConstraintKind::Relative {
+            instance, anchor, ..
+        } = &rule.kind
+        {
+            children.entry(anchor).or_default().push(instance);
+        }
+    }
+    if children.is_empty() {
+        return;
+    }
+    let mut seen: BTreeSet<_> = touched.iter().cloned().collect();
+    let mut index = 0;
+    while index < touched.len() {
+        if let Some(dependents) = children.remove(&touched[index]) {
+            for instance in dependents {
+                if seen.insert(instance.clone()) {
+                    touched.push(instance.clone());
+                }
+            }
+        }
+        index += 1;
     }
 }
 
@@ -2431,7 +2768,9 @@ impl DesignHistory {
         })
     }
 
-    /// Commits a possibly stale batch when every intervening write commutes.
+    /// Check a possibly stale batch for overlapping property writes, then
+    /// apply it to the current document. Disjoint list edits run in commit
+    /// order. An explicit insertion index is interpreted in the current list.
     ///
     /// Conflicts are detected at [`EditAddress`] granularity. For example, a
     /// route-width edit can be rebased over a route-centerline edit, while two
@@ -2552,7 +2891,7 @@ impl DesignHistory {
             migrate_history_reusable_schematic_symbols(&mut value)?;
         }
         value["version"] = serde_json::Value::from(DESIGN_HISTORY_VERSION);
-        let mut history = serde_json::from_value::<Self>(value)
+        let mut history = replay::read_history(value)
             .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
         if version == 1 {
             history.replay_base_revision = history.document.design_revision;
@@ -2580,25 +2919,7 @@ impl DesignHistory {
         self.document
             .validate()
             .map_err(DesignHistoryError::InvalidDocument)?;
-        let mut cursor = self.replay_base_revision;
-        for replay in &self.replay_log {
-            if replay.from_revision != cursor
-                || Some(replay.to_revision.value()) != replay.from_revision.value().checked_add(1)
-                || replay.applied_addresses.len() != replay.applied_targets.len()
-                || replay
-                    .applied_addresses
-                    .iter()
-                    .zip(&replay.applied_targets)
-                    .any(|(address, target)| address.target() != *target)
-            {
-                return Err(DesignHistoryError::InvalidReplayLog);
-            }
-            cursor = replay.to_revision;
-        }
-        if cursor != self.document.design_revision {
-            return Err(DesignHistoryError::InvalidReplayLog);
-        }
-        Ok(())
+        self.validate_replay()
     }
 }
 
@@ -2749,6 +3070,9 @@ fn migrate_history_symbol(
     Ok(())
 }
 
+/// Capture the pre-edit value on the current candidate, including the original
+/// index for removals. Reject missing or occupied identities before mutation.
+/// Schematic and board children use the same snapshot as circuit edits.
 fn inverse_edit(
     document: &SemanticDocument,
     edit: &DesignEdit,
@@ -3283,6 +3607,9 @@ fn inverse_edit(
     })
 }
 
+/// Retain a detached schematic in full. For collection edits use the placed
+/// or library identity in its own list, preserving order across reinsertion.
+/// Refuse edits of children when the parent schematic is absent.
 fn inverse_schematic_edit(
     document: &SemanticDocument,
     edit: &DesignEdit,
@@ -3641,6 +3968,9 @@ fn inverse_schematic_edit(
     })
 }
 
+/// Capture the prior board field, object or list position for a PCB child edit.
+/// Check board identity on board-wide writes and local identity on copper,
+/// placement and library writes. No geometry is materialized or resampled.
 fn inverse_layout_edit(
     layout: &PcbLayout,
     edit: &DesignEdit,
@@ -4101,6 +4431,9 @@ fn inverse_layout_edit(
     })
 }
 
+/// Apply one operation to the private candidate in batch order. Check identity
+/// and insertion bounds here. Defer cross-references and semantic validation
+/// until later edits have had a chance to restore dependencies.
 fn apply_edit(document: &mut SemanticDocument, edit: &DesignEdit) -> Result<(), DesignEditError> {
     match edit {
         DesignEdit::InsertNet { net, index } => {
@@ -4640,6 +4973,9 @@ fn apply_edit(document: &mut SemanticDocument, edit: &DesignEdit) -> Result<(), 
     Ok(())
 }
 
+/// Attach or detach the schematic, or mutate one ordered collection on it.
+/// Object edits require an existing layout. Removing an object leaves references
+/// for the rest of the batch to repair before document validation.
 fn apply_schematic_edit(
     document: &mut SemanticDocument,
     edit: &DesignEdit,
@@ -4931,6 +5267,8 @@ fn apply_schematic_edit(
     Ok(())
 }
 
+/// Default to appending. Allow an explicit position through the current
+/// length inclusive, reporting the supplied target if that gap is absent.
 fn checked_insertion_index(
     index: Option<usize>,
     len: usize,
@@ -4943,6 +5281,8 @@ fn checked_insertion_index(
     Ok(index)
 }
 
+/// Remove the first matching item without reordering the survivors.
+/// Report the supplied target and leave the list intact on a miss.
 fn remove_by_identity<T>(
     values: &mut Vec<T>,
     matches: impl FnMut(&T) -> bool,
@@ -4956,6 +5296,8 @@ fn remove_by_identity<T>(
     Ok(())
 }
 
+/// Overwrite the first matching slot in place. Callers derive the match
+/// from the replacement identity. Missing targets leave every slot intact.
 fn replace_by_identity<T>(
     values: &mut [T],
     matches: impl FnMut(&T) -> bool,
@@ -4970,6 +5312,9 @@ fn replace_by_identity<T>(
     Ok(())
 }
 
+/// Apply one board-local write after the container has been located.
+/// Check IDs and list positions before mutation. Retain the supplied exact
+/// data for validation and placement resolution on the final candidate.
 fn apply_layout_edit(layout: &mut PcbLayout, edit: &DesignEdit) -> Result<(), DesignEditError> {
     match edit {
         DesignEdit::SetBoardOutline { board, outline } => {

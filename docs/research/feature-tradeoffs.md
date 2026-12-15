@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit editor replay and placement checks (15 December 2026)
+
+Keep history validation at both deserialization boundaries and check
+the positions driven by changed anchors. Direct deserialization now
+checks the semantic document. Board attachment now resolves placement
+constraints. These two paths consume additional exact comparisons.
+
+Two fresh processes per revision ran all six completed fixtures with
+`interchange` on x86_64 Linux, rustc 1.100.0. Counts include setup,
+assertions, allocation and reallocation requests and requested bytes.
+The last column gives all-feature dispatch totals before and after.
+
+| Fixture | `5b28b8e22` requests / bytes | Retained requests / bytes | Dispatch events |
+| --- | ---: | ---: | ---: |
+| Route undo, save and redo | 2,433 / 399,325 | 2,449 / 399,437 | 554 / 554 |
+| Structural copper | 920 / 150,588 | 920 / 150,588 | 337 / 337 |
+| Structural placement | 1,649 / 222,232 | 1,649 / 222,232 | 706 / 706 |
+| Board attachment and replay | 1,273 / 215,841 | 1,378 / 232,515 | 350 / 383 |
+| Concurrent field edits | 515 / 70,981 | 515 / 70,981 | 280 / 280 |
+| Branch, compact and reload through both readers | 19,316 / 3,554,208 | 20,380 / 3,609,796 | 2,642 / 2,730 |
+
+The four unchanged totals have identical dispatch rows. The two increases
+cover borrowed dyadic comparisons and structural sign and fact queries.
+The development rlib grew from 127,765,220 to 128,061,354 bytes and
+summed object text from 21,365,477 to 21,418,824 bytes. Probe text grew
+from 44,603,873 to 44,672,145 bytes. The inline sizes of `DesignHistory`,
+`EditAddress` and `EditReplayReport` stayed at 2,496, 32 and 88 bytes.
+These samples do not measure timing, peak memory or shipped artifact size.
+Revisit identity cloning on long histories and lookups along large relative
+placement chains. See [the editor audit](rustdoc-audit.md) for raw evidence.
+
 ### Hypercircuit native validation evidence (15 December 2026)
 
 Keep the first failing validator's findings, event positions and scheduling

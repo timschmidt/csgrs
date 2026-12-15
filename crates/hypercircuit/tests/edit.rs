@@ -2791,3 +2791,334 @@ fn guard_placement_resolution_retains_its_refusal() {
     assert!(matches!(issues.as_slice(),
         [hypercircuit::PlacementResolutionIssue::Undecided {constraint: id, ..}] if *id == constraint));
 }
+
+/// Start with a width change whose target also admits independent net and shape edits.
+fn width_history() -> DesignHistory {
+    let mut history = DesignHistory::new(fixture()).unwrap();
+    history
+        .commit(batch(vec![DesignEdit::SetRouteWidth {
+            route: RouteId::new("route-1").unwrap(),
+            width: Real::from(2),
+        }]))
+        .unwrap();
+    history
+}
+
+/// An empty write set cannot justify advancing a revision, even after a branch is discarded.
+#[test]
+fn evidence_missing_writes_cannot_authorize_a_stale_edit() {
+    let mut history = width_history();
+    history.undo().unwrap();
+    let mut replacement = batch(vec![DesignEdit::MoveVia {
+        via: ViaId::new("via-1").unwrap(),
+        center: point(5, 1),
+    }]);
+    replacement.expected_revision = DesignRevision::new(2);
+    history.commit(replacement).unwrap();
+    assert_eq!(history.redo_depth(), 0);
+    let mut wire = serde_json::to_value(history).unwrap();
+    wire["replay_log"][0]["applied_targets"] = serde_json::json!([]);
+    wire["replay_log"][0]["applied_addresses"] = serde_json::json!([]);
+    assert!(matches!(
+        DesignHistory::from_json(&wire.to_string()),
+        Err(DesignHistoryError::InvalidReplayLog)
+    ));
+}
+
+/// An unchanged object identity does not prove that the log names the written field.
+#[test]
+fn evidence_relabeling_a_width_cannot_allow_a_stale_overwrite() {
+    let mut wire = serde_json::to_value(width_history()).unwrap();
+    wire["replay_log"][0]["applied_addresses"][0] = serde_json::json!({"RouteSegments":"route-1"});
+    if let Ok(mut history) = DesignHistory::from_json(&wire.to_string()) {
+        let stale = batch(vec![DesignEdit::SetRouteWidth {
+            route: RouteId::new("route-1").unwrap(),
+            width: Real::from(3),
+        }]);
+        assert!(
+            history.commit_concurrent(stale).is_err(),
+            "stale width overwrote the committed width"
+        );
+    }
+    assert!(matches!(
+        DesignHistory::from_json(&wire.to_string()),
+        Err(DesignHistoryError::InvalidReplayLog)
+    ));
+}
+
+/// A reversed entry must restore the original property, even without its old log.
+#[test]
+fn evidence_compaction_cannot_hide_a_redirected_inverse() {
+    let mut history = width_history();
+    history.compact_replay_log();
+    let mut wire = serde_json::to_value(history).unwrap();
+    wire["undo"][0]["inverse"]["edits"][0] = serde_json::json!({"MoveVia":{
+        "via":"via-1", "center":{"x":Real::from(8),"y":Real::from(1)}
+    }});
+    assert!(matches!(
+        DesignHistory::from_json(&wire.to_string()),
+        Err(DesignHistoryError::InvalidReplayLog)
+    ));
+}
+
+/// The last report must describe the operation that moved the top entry between stacks.
+#[test]
+fn evidence_undo_and_redo_must_report_the_actual_write() {
+    let mut history = width_history();
+    history.compact_replay_log();
+    history.undo().unwrap();
+    for redo in [false, true] {
+        if redo {
+            history.redo().unwrap();
+        }
+        let mut wire = serde_json::to_value(&history).unwrap();
+        let last = wire["replay_log"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        last["applied_addresses"][0] = serde_json::json!({"RouteNet":"route-1"});
+        assert!(matches!(
+            DesignHistory::from_json(&wire.to_string()),
+            Err(DesignHistoryError::InvalidReplayLog)
+        ));
+    }
+}
+
+/// Direct deserialization must not manufacture a usable stale-write proof.
+#[test]
+fn evidence_direct_deserialization_checks_the_revision_chain() {
+    let mut wire = serde_json::to_value(width_history()).unwrap();
+    wire["replay_log"][0]["from_revision"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<DesignHistory>(wire).is_err());
+}
+
+/// A complete board insertion must enforce the same placement rules as individual edits.
+#[test]
+fn evidence_board_attachment_checks_its_driving_constraints() {
+    let mut doc = fixture();
+    let mut pcb = doc.pcb.take().unwrap();
+    let instance = pcb.placements[0].instance.clone();
+    pcb.placement_constraints.push(PlacementConstraint {
+        id: PlacementConstraintId::new("fixed").unwrap(),
+        kind: PlacementConstraintKind::Fixed {
+            instance: instance.clone(),
+            position: point(3, 3),
+        },
+    });
+    let original = doc.clone();
+    assert_eq!(
+        doc.apply_edit_batch(&batch(vec![DesignEdit::insert_pcb(pcb)])),
+        Err(DesignEditError::PlacementConstraintConflict(instance))
+    );
+    assert_eq!(doc, original);
+}
+
+/// A relative driver moves its dependent even when only the anchor was edited.
+#[test]
+fn evidence_anchor_move_cannot_leave_a_dependent_behind() {
+    let mut doc = fixture();
+    let other = circuit_instance("U2", doc.circuit.instances[0].model.clone());
+    let dependent = other.id.clone();
+    doc.circuit.instances.push(other);
+    let pcb = doc.pcb.as_mut().unwrap();
+    let anchor = pcb.placements[0].instance.clone();
+    pcb.placements.push(PcbPlacement {
+        instance: dependent.clone(),
+        position: point(2, 1),
+        ..pcb.placements[0].clone()
+    });
+    pcb.placement_constraints.push(PlacementConstraint {
+        id: PlacementConstraintId::new("relative").unwrap(),
+        kind: PlacementConstraintKind::Relative {
+            instance: dependent.clone(),
+            anchor: anchor.clone(),
+            offset: point(1, 0),
+        },
+    });
+    let mut history = DesignHistory::new(doc.clone()).unwrap();
+    let shift = |instance, x| DesignEdit::SetPlacementTransform {
+        instance,
+        position: point(x, 1),
+        rotation_degrees: Real::zero(),
+        side: BoardSide::Front,
+    };
+    let moved = shift(anchor, 3);
+    assert_eq!(
+        history.commit(batch(vec![moved.clone()])),
+        Err(DesignHistoryError::Edit(
+            DesignEditError::PlacementConstraintConflict(dependent.clone())
+        ))
+    );
+    assert_eq!(history.document(), &doc);
+    history
+        .commit(batch(vec![moved, shift(dependent, 4)]))
+        .unwrap();
+    let mut history = DesignHistory::from_json(&history.to_json_pretty().unwrap()).unwrap();
+    history.undo().unwrap();
+    assert_eq!(history.document().pcb, doc.pcb);
+    history.redo().unwrap();
+    assert_eq!(
+        history.document().pcb.as_ref().unwrap().placements[1].position,
+        point(4, 1)
+    );
+}
+
+/// Persist across repeated undo and redo, compaction and a fork. Batch IDs
+/// may repeat, including an authored ID that looks like a generated inverse.
+#[test]
+fn history_indexes_original_writes_by_revision_across_branches() {
+    let mut history = width_history();
+    for revision in 1..4 {
+        let mut transaction = batch(vec![
+            DesignEdit::MoveVia {
+                via: ViaId::new("via-1").unwrap(),
+                center: point(4, revision + 1),
+            },
+            DesignEdit::SetRouteWidth {
+                route: RouteId::new("route-1").unwrap(),
+                width: Real::from(revision + 2),
+            },
+            DesignEdit::MoveVia {
+                via: ViaId::new("via-1").unwrap(),
+                center: point(4, revision + 2),
+            },
+        ]);
+        transaction.expected_revision = DesignRevision::new(revision as u64);
+        history.commit(transaction).unwrap();
+    }
+    let reload = |state: &DesignHistory| {
+        let json = state.to_json_pretty().unwrap();
+        let loaded = DesignHistory::from_json(&json).unwrap();
+        assert_eq!(loaded, *state);
+        assert_eq!(
+            serde_json::from_str::<DesignHistory>(&json).unwrap(),
+            loaded
+        );
+        loaded
+    };
+    for _ in 0..3 {
+        history.undo().unwrap();
+        history = reload(&history);
+    }
+    history.compact_replay_log();
+    history = reload(&history);
+    history.redo().unwrap();
+    history = reload(&history);
+    assert_eq!(
+        history.document().pcb.as_ref().unwrap().routes[0].width,
+        Real::from(3)
+    );
+    let mut fork = batch(vec![DesignEdit::MoveVia {
+        via: ViaId::new("via-1").unwrap(),
+        center: point(6, 3),
+    }]);
+    fork.expected_revision = history.document().design_revision;
+    fork.id = DesignEditId::new("undo/editor-batch-1").unwrap();
+    history.commit(fork).unwrap();
+    history = reload(&history);
+    assert_eq!((history.undo_depth(), history.redo_depth()), (3, 0));
+    history.undo().unwrap();
+    history = reload(&history);
+    assert_eq!(
+        history.document().pcb.as_ref().unwrap().vias[0].center,
+        point(4, 3)
+    );
+    history.redo().unwrap();
+    let mut restored = reload(&history);
+    let mut stale = batch(vec![DesignEdit::SetRouteWidth {
+        route: RouteId::new("route-1").unwrap(),
+        width: Real::from(4),
+    }]);
+    stale.expected_revision = restored.replay_base_revision();
+    assert!(
+        matches!(restored.commit_concurrent(stale),Err(DesignHistoryError::MergeConflict { addresses,.. })
+        if addresses == [EditAddress::RouteWidth(RouteId::new("route-1").unwrap())])
+    );
+    assert_eq!(restored, history);
+}
+
+/// An insertion cannot invert itself. Reversing a batch also reverses
+/// its write order, even if several operations share the same target.
+#[test]
+fn evidence_inverse_checks_direction_order_and_revision() {
+    let mut history = DesignHistory::new(fixture()).unwrap();
+    history
+        .commit(batch(vec![
+            DesignEdit::insert_via(via("extra", point(7, 5))),
+            DesignEdit::MoveVia {
+                via: ViaId::new("extra").unwrap(),
+                center: point(8, 6),
+            },
+        ]))
+        .unwrap();
+    let wire = serde_json::to_value(history).unwrap();
+    for change in 0..4 {
+        let mut invalid = wire.clone();
+        let pair = &mut invalid["undo"][0];
+        match change {
+            0 => pair["inverse"]["edits"][1] = pair["forward"]["edits"][0].clone(),
+            1 => pair["inverse"]["edits"].as_array_mut().unwrap().reverse(),
+            2 => pair["inverse"]["expected_revision"] = serde_json::json!(0),
+            _ => pair["inverse"]["id"] = serde_json::json!("undo/other"),
+        }
+        assert!(matches!(
+            DesignHistory::from_json(&invalid.to_string()),
+            Err(DesignHistoryError::InvalidReplayLog)
+        ));
+    }
+}
+
+/// Follow dependents through multiple offsets in reverse declaration order.
+/// An unrelated attribute edit still has its own independent write address.
+#[test]
+fn evidence_transitive_origin_change_is_checked_before_publication() {
+    let mut doc = fixture();
+    let pcb = doc.pcb.as_mut().unwrap();
+    for (name, anchor, x) in [("U3", "U2", 3), ("U2", "U1", 2)] {
+        let child = circuit_instance(name, doc.circuit.instances[0].model.clone());
+        let instance = child.id.clone();
+        doc.circuit.instances.push(child);
+        pcb.placements.push(PcbPlacement {
+            instance: instance.clone(),
+            position: point(x, 1),
+            ..pcb.placements[0].clone()
+        });
+        pcb.placement_constraints.push(PlacementConstraint {
+            id: PlacementConstraintId::new(name).unwrap(),
+            kind: PlacementConstraintKind::Relative {
+                instance,
+                anchor: CircuitInstanceId::new(anchor).unwrap(),
+                offset: point(1, 0),
+            },
+        });
+    }
+    let mut history = DesignHistory::new(doc).unwrap();
+    let original = history.clone();
+    let shift = |name, x| DesignEdit::SetPlacementTransform {
+        instance: CircuitInstanceId::new(name).unwrap(),
+        position: point(x, 1),
+        rotation_degrees: Real::zero(),
+        side: BoardSide::Front,
+    };
+    assert_eq!(
+        history.commit(batch(vec![shift("U1", 4), shift("U2", 5)])),
+        Err(DesignHistoryError::Edit(
+            DesignEditError::PlacementConstraintConflict(CircuitInstanceId::new("U3").unwrap())
+        ))
+    );
+    assert_eq!(history, original);
+    history
+        .commit(batch(vec![shift("U1", 4), shift("U3", 6), shift("U2", 5)]))
+        .unwrap();
+    history
+        .commit_concurrent(batch(vec![DesignEdit::MoveVia {
+            via: ViaId::new("via-1").unwrap(),
+            center: point(4, 3),
+        }]))
+        .unwrap();
+    let mut restored = DesignHistory::from_json(&history.to_json_pretty().unwrap()).unwrap();
+    restored.undo().unwrap();
+    restored.undo().unwrap();
+    assert_eq!(restored.document().pcb, original.document().pcb);
+}
