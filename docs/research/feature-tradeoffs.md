@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC board contours (15 December 2026)
+
+Keep native containment and separate duplicate screening. The former
+distinguishes holes, material islands and narrow exterior slivers. The
+latter can now report a proved duplicate outside display range. Review
+the quadratic storage for deeply nested profiles at the next release.
+See the [audit](rustdoc-audit.md) for failures and coverage.
+
+Against `48bb0389b`, matched release processes serialized the same
+7,798 bytes of findings. The probe checked one rectangular board with
+16 windows for nesting, 16 single-window boards against the same copper
+strip for intrusion, and 16 repeated pairs for duplicates. Every window
+intersection had unit area. Each group includes finding construction.
+Input assembly and the final serialization are outside the group timers.
+
+| Median elapsed ms | Seven pairs before | After | 21 pairs on CPU 17 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Nesting | 2.240 | 0.133 | 2.237 | 0.124 |
+| Cutout clearance | 6.762 | 4.886 | 6.765 | 4.876 |
+| Duplicates | 0.586 | 0.416 | 0.584 | 0.417 |
+
+Median process peak RSS was unchanged within each series at 16,076
+and 16,244 KiB respectively. Other work ran concurrently. This sample
+does not measure general curve performance or peak allocation by rule.
+The shipped CLI grew from 46,725,408 to 46,759,504 bytes (+34,096)
+with 18,108 additional text bytes. The development probe grew from
+27,294,944 to 27,367,768 bytes (+72,824). Retain that cost for the
+additional cases and independent findings.
+
 ### HyperDRC electrical test records (15 December 2026)
 
 Keep the field parser, file-specific registration and independent

@@ -32,6 +32,9 @@ signoff. They should be deterministic, explainable, and conservative:
   [Opening checks](layer/openings.rs) measure profile dimensions, full
   opening ratios, registration relief and slivers. [Spacing checks](layer/spacing.rs)
   distinguish directed paste findings from unordered mask pairs.
+  [Board contours](layer/cutouts.rs) alternate cutouts and material
+  islands by exact containment. [Duplicate warnings](layer/duplicates.rs)
+  use a separate area tolerance to flag likely repeated exports.
 - [`drill.rs`](drill.rs) contains hole, slot, castellation, drill-spacing,
   drill-to-copper, annular-ring, aspect-ratio, and drill-table checks across
   KiCad, Excellon, and IPC-D-356 sources.

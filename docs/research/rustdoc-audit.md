@@ -43581,6 +43581,85 @@ Verified 83 files (1,068,073 bytes) on local evidence branch
 The record digest is
 `b226a3372b20feb3d448ddda9c0549d3f16044a23eac5dbca4de52d0f98d89e5`.
 
+## HyperDRC board contours and cutout clearance (15 December 2026)
+
+Reviewed all declarations and tests in these files for P1, P4–P6,
+P8–P11, P13, P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/layer/cutouts.rs`
+- `crates/hyperdrc/src/checks/layer/duplicates.rs`
+- `crates/hyperdrc/src/checks/layer/cutout_regressions.rs`
+- `crates/hyperdrc/tests/board_cutouts.rs`
+
+In `crates/hyperdrc/src/checks/layer.rs` reviewed the replaced contour
+and overlap code, common area and box gates, material reporting, retained
+island caller, fixture helpers and 18 related tests. Checked the Gerber
+and KiCad call sites in `crates/hyperdrc/src/app.rs` through selection,
+native profiles, boundary paths, report shapes and finding identity.
+Both large files remain partial. All 24 directly declared public layer
+functions retain their signatures and paths. The grid parameter is now
+explicitly unused on native reviews. Of 134 original test bodies, one
+shared-edge test now checks nesting through the public rule and retains
+its duplicate assertion. The two-sided area threshold test is unchanged.
+
+At `48bb0389b` ten added unit cases and both CLI tests failed.
+Projecting before containment lost authored and generated holes.
+An overlap ratio admitted a protrusion. Equal box centers merged
+distinct cuts. A failed subject could disappear behind an empty outline.
+The replacement keeps source profiles distinct, fills each normalized
+boundary independently and tests inclusion in both directions. Certified
+rectangles use opposite corners. Other cases require an empty native
+difference. Equal sets contribute once. Each window excludes its
+immediate islands before any round offset. An ambiguous parent is
+a blocking geometry finding. This is an outline interpretation for
+manufacturing review. It does not alter the source region's fill rule.
+
+Subsequent tests caught two more failures. A duplicate pair beyond
+display range lost its warning. Two positive clearance bands clipping
+the same copper polygon shared a waiver identifier. Duplicate review
+now projects optional markers after the native comparison. Multiple
+windows and polygon-free findings use the source contour index. See
+the [migration](../MIGRATIONS.md#hyperdrc-board-contours-2026-12-15)
+for report and waiver changes. Required markers and shapes still
+need finite output. Boundary-only contact uses the line and arc
+distance contract. Neither review recovers precision already lost
+during graphics import.
+
+The concentric KiCad case changed from a single 64 mm² intrusion to
+48 and 4 mm², with one island hole in the first polygon and three
+nested markers. All 2,713 bytes of the ordinary CLI output matched.
+Additional debug and release probes each checked 96 permutations
+and repetitions of two boards through depth five. Independent integer
+side lengths gave areas 563, 20, 4 and 9 mm², with two, one, zero and
+zero holes. Checks also cover a slot between tested corners, native
+round cutouts, sub-display clearance gaps, signed thresholds,
+projection warming, ambiguous parents, shared denial and retry.
+See the [matched performance and size results](feature-tradeoffs.md#hyperdrc-board-contours-15-december-2026).
+
+After the last identity change,
+`HYPERDRC_REQUIRE_COMPLEX_FIXTURES=1 cargo test --locked -p hyperdrc --release --all-features -vv -- --test-threads=6`
+passed 2,031 cases. Also passed 405 selected
+debug cases, 17 integration cases, three doctests and 32 downstream
+Hypercircuit cases. Workspace formatting, HyperDRC all-target Clippy
+and public and private Rustdoc passed, with warnings denied on Clippy
+and Rustdoc. Verbose test logs include dependency warnings.
+The archived `runs` file records exact commands. The owner waived
+the full workspace checks.
+
+Including hidden declarations and excluding derived trait members,
+the HyperDRC library inventory reached 3,098/4,335 and the unit
+configuration 3,448/4,836. The four reviewed files account for
+25/25 library, 30/30 unit and 2/2 integration declarations across
+those configurations. Checked 40 expanded tests separately. Removing
+one emitted comment at a time exposed 57 expected gaps in those files
+and eight more in the selected functions and constant across the two
+larger files. Verified five private and six public rendered passages.
+
+Verified 75 files (899,795 bytes) on local evidence branch
+`rustdoc-hyperdrc-cutouts-20261215` at `02166aa3f92adc89206b89d15729574f0069528b`.
+The record digest is
+`15c9504d4bc5f582f009b6f0aeb6c113b084c0d66d4f4dadcd31210a484ea586`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43597,8 +43676,9 @@ Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Check nested board cutout clearance
-and the ownership of holes before projecting results.
+release policy. Review the remaining layer sanity checks, including
+projection before duplicate island and whole-layer screening, plus
+notch and self-intersection failures at the graphic input boundary.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

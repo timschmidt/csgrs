@@ -3647,8 +3647,9 @@ fn run_board_edge_clearance(
     }
 }
 
-/// Review nested contours using combined Gerber grids or the KiCad millimeter input
-/// boundary. Exclude the outline itself from the fallback selection.
+/// Check selected copper against nested windows in each matching outline.
+/// Pass through combined Gerber or KiCad source facts without rescaling
+/// either native region. Skip the outline itself in the Gerber selection.
 fn run_board_outline_cutout_clearance(
     results: &mut FileCheck<'_>,
     rules: &EffectiveRules,

@@ -118,9 +118,13 @@ using KiCad 9.0.2.
   the board with a round offset, zero uses the board and negative values
   expand it. Holes in the permitted region remain outside. Report each
   residual component above the native area cutoff in the grouped finding.
-- `board-outline-cutout-clearance`: detect nested board outlines that represent
-  cutouts and report subject geometry that enters those regions within the
-  configured clearance.
+- `board-outline-cutout-clearance` reviews each window separately.
+  Board exteriors start at depth zero. Odd levels are cutouts. Remove
+  the next level of material islands before expanding a window with
+  round joins for positive clearance. Conflicting parents prevent
+  assignment. Report intersections strictly above the area limit.
+  If none qualify, nonnegative clearance also warns on an inclusive
+  boundary gap. Negative clearance checks unexpanded intrusion only.
 - `board-outline-sanity`: warn when an explicit board outline layer or KiCad
   `Edge.Cuts` data has no closed polygon area.
 - `board-outline-fragments`: warn when an explicit board outline layer or KiCad
@@ -129,11 +133,14 @@ using KiCad 9.0.2.
   and parsed KiCad `Edge.Cuts` contours that self-intersect.
 - `board-outline-notch-readiness`: report sharp inside-corners in outline
   contours that are likely below router capability.
-- `board-outline-duplicate-readiness`: flag duplicate board-outline contours that
-  typically indicate accidental overlap or double-exported profile geometry.
-- `board-outline-nesting-readiness`: flag nested board-outline contours where
-  one contour is fully contained by another, which can indicate malformed profile
-  structure.
+- `board-outline-duplicate-readiness` screens native profiles for
+  repeated exports by comparing each positive area with the common
+  material area. A missing optional marker leaves the warning intact.
+- `board-outline-nesting-readiness` reports each distinct contour
+  properly contained by another, including authored and generated
+  holes. A shared edge is allowed when the enclosed set is smaller.
+  Even a small protrusion disqualifies the pair. The duplicate warning
+  tolerance has no role in this decision.
 - `paste-overhang` warns where paste extends beyond the paired copper
   after applying the signed tolerance. The finding name is
   `paste-aperture-overhang`. Positive margins expand copper with round

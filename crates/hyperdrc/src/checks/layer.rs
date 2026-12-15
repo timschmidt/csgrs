@@ -11,8 +11,23 @@
 //! of each rule, especially for fragmented or near-threshold geometry.
 
 mod copper;
+/// Containment, ownership, projection and failure regressions.
+#[cfg(test)]
+mod cutout_regressions;
+mod cutouts;
+mod duplicates;
 /// Report overlapping copper with optional IPC-D-356 evidence.
 pub use copper::{copper_overlap, copper_overlap_with_ipc356};
+/// Inspect native contour containment and clearance around nested windows.
+pub use cutouts::{
+    board_outline_cutout_clearance, board_outline_cutout_clearance_with_grid,
+    board_outline_nesting_readiness, board_outline_nesting_readiness_with_grid,
+};
+use duplicates::polygons_are_duplicate;
+/// Compare native outline profiles for accidental re-export.
+pub use duplicates::{
+    board_outline_duplicate_readiness, board_outline_duplicate_readiness_with_grid,
+};
 mod coverage;
 /// Review paired layer coverage, signed copper margins and board insets.
 pub use coverage::{
@@ -140,21 +155,6 @@ fn material_shapes(
     shapes
 }
 
-/// Use native polygon bounds when available. Keep unknown pairs eligible.
-fn polygons_within_clearance(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-    clearance: &Scalar,
-) -> bool {
-    let Some(left) = left.try_bounds().ok().flatten() else {
-        return true;
-    };
-    let Some(right) = right.try_bounds().ok().flatten() else {
-        return true;
-    };
-    bounds_within_clearance(&left, &right, clearance)
-}
-
 /// Reject only a proved gap along an axis. Treat negative clearance
 /// as zero for scheduling, since erosion stays inside the source.
 fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &Scalar) -> bool {
@@ -172,178 +172,6 @@ fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &
             || crate::scalar::try_compare(&(&right[axis + 2] + &clearance), &left[axis])
                 .is_ok_and(|order| order.is_lt())
     })
-}
-
-/// Warn when geometry enters board-cutout regions created by nested outline
-/// contours. KiCad can emit outline contours for slots, windows, and other
-/// removed areas; this readiness check flags copper, masks, or other layers that
-/// enters a nested contour region. For each nested contour, any feature
-/// touching or intruding into the clearance band is reported.
-pub fn board_outline_cutout_clearance(
-    subject_name: &str,
-    subject: &PcbRegion,
-    outline_name: &str,
-    outline: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    board_outline_cutout_clearance_with_grid(
-        subject_name,
-        subject,
-        outline_name,
-        outline,
-        clearance,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run cutout clearance with retained source-grid facts for exact boundary predicates.
-pub fn board_outline_cutout_clearance_with_grid(
-    subject_name: &str,
-    subject: &PcbRegion,
-    outline_name: &str,
-    outline: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-    _grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "board-outline-cutout-clearance",
-        &[subject_name, outline_name],
-        || {
-            let mut violations = Vec::new();
-            let outline_polygons = outline.try_to_multipolygon()?;
-            let cutouts = match board_outline_cutouts(
-                &outline_polygons,
-                "board-outline-cutout-clearance",
-                vec![subject_name.to_string(), outline_name.to_string()],
-            ) {
-                Ok(cutouts) => cutouts,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            for cutout in cutouts {
-                let cutout = polygon_to_profile(cutout, Some(metadata("board cutout")));
-                let clearance_band = if crate::scalar::gt(clearance, &Scalar::zero()) {
-                    match offset_for_check(
-                        &cutout,
-                        clearance.clone(),
-                        "board-outline-cutout-clearance",
-                        vec![subject_name.to_string(), outline_name.to_string()],
-                    ) {
-                        Ok(clearance_band) => clearance_band,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    }
-                } else {
-                    cutout.clone()
-                };
-
-                let intrusion = match intersection_for_check(
-                    subject,
-                    &clearance_band,
-                    "board-outline-cutout-clearance",
-                    vec![subject_name.to_string(), outline_name.to_string()],
-                ) {
-                    Ok(intrusion) => intrusion,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-                let touches_cutout = shapes.is_empty()
-                    && (crate::checks::boundaries_within_for_check(
-                        subject,
-                        &cutout,
-                        clearance,
-                        "board-outline-cutout-clearance",
-                        &[subject_name, outline_name],
-                        &mut violations,
-                    ) == Some(true));
-                if shapes.is_empty() && !touches_cutout {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-            "board-outline-cutout-clearance",
-            Severity::Warning,
-            vec![subject_name.to_string(), outline_name.to_string()],
-            None,
-            shapes,
-            Vec::new(),
-            Some(format!(
-                "subject geometry touches or intrudes into a nested board contour (cutout) with clearance {clearance}"
-            )),
-        ));
-            }
-
-            Ok(violations)
-        },
-    )
-}
-
-fn board_outline_cutouts(
-    outline: &MultiPolygon<f64>,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<Vec<Polygon<f64>>, Box<Violation>> {
-    let polygons = &outline.0;
-    if polygons.len() < 2 {
-        return Ok(Vec::new());
-    }
-
-    let mut cutouts = Vec::new();
-    for inner_index in 0..polygons.len() {
-        let inner = &polygons[inner_index];
-        let area = crate::checks::required_geometry_for_check(
-            polygon_area_scalar(inner),
-            requested_check,
-            layers.clone(),
-        )?;
-        if crate::checks::required_geometry_for_check(
-            crate::scalar::try_compare(&area, &Scalar::zero()),
-            requested_check,
-            layers.clone(),
-        )?
-        .is_le()
-        {
-            continue;
-        }
-
-        let mut is_nested = false;
-        for (outer_index, outer) in polygons.iter().enumerate() {
-            if outer_index == inner_index {
-                continue;
-            }
-            if polygon_contains_other_outer(
-                outer,
-                inner,
-                &crate::scalar::scalar(BOARD_OUTLINE_NESTED_OVERLAP_RATIO),
-                &crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE),
-                requested_check,
-                layers.clone(),
-            )? {
-                is_nested = true;
-                break;
-            }
-        }
-        if !is_nested {
-            continue;
-        }
-
-        let Some(point) = representative_point(inner) else {
-            continue;
-        };
-        if cutouts
-            .iter()
-            .filter_map(representative_point)
-            .any(|candidate| locations_are_equal(&candidate, &point))
-        {
-            continue;
-        }
-
-        cutouts.push(inner.clone());
-    }
-
-    Ok(cutouts)
 }
 
 /// Warn about legend material removed by opening each supplied polygon
@@ -1751,114 +1579,9 @@ pub fn board_outline_notch_readiness_with_grid(
     })
 }
 
-/// Warn when the outline contains duplicated contour polygons that would indicate
-/// accidental repeated or merged contour definitions.
-pub fn board_outline_duplicate_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_duplicate_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Warn about duplicated outline contours using retained source-grid facts.
-///
-/// Exact lifted bounding-box predicates reject impossible contour pairs before
-/// the existing CSG overlap-area report path, preserving report semantics.
-pub fn board_outline_duplicate_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("board-outline-duplicate-readiness", &[layer_name], || {
-        let mut locations = Vec::new();
-
-        if let Err(uncertainty) = collect_board_outline_overlapping_exteriors(
-            &outline.try_to_multipolygon()?,
-            &crate::scalar::scalar(BOARD_OUTLINE_DUPLICATE_OVERLAP_RATIO),
-            &crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE),
-            false,
-            grid,
-            &mut locations,
-            "board-outline-duplicate-readiness",
-            vec![layer_name.to_string()],
-        ) {
-            return Ok(vec![*uncertainty]);
-        }
-
-        if locations.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "board-outline-duplicate-readiness",
-            Severity::Warning,
-            vec![layer_name.to_string()],
-            None,
-            Vec::new(),
-            locations,
-            Some("board outline contains duplicate contour geometry".to_string()),
-        )])
-    })
-}
-
-/// Warn when one contour is fully contained by another, which can indicate
-/// malformed nested board cutouts or accidental profile duplication.
-pub fn board_outline_nesting_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_nesting_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Warn about nested outline contours using retained source-grid facts.
-///
-/// The pair broad phase uses exact lifted bounding-box predicates before
-/// falling through to compatibility CSG overlap, preserving source-grid
-/// provenance at the decision boundary.
-pub fn board_outline_nesting_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("board-outline-nesting-readiness", &[layer_name], || {
-        let mut locations = Vec::new();
-
-        if let Err(uncertainty) = collect_board_outline_overlapping_exteriors(
-            &outline.try_to_multipolygon()?,
-            &crate::scalar::scalar(BOARD_OUTLINE_NESTED_OVERLAP_RATIO),
-            &crate::scalar::scalar(BOARD_OUTLINE_GEOMETRY_TOLERANCE),
-            true,
-            grid,
-            &mut locations,
-            "board-outline-nesting-readiness",
-            vec![layer_name.to_string()],
-        ) {
-            return Ok(vec![*uncertainty]);
-        }
-
-        if locations.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "board-outline-nesting-readiness",
-            Severity::Warning,
-            vec![layer_name.to_string()],
-            None,
-            Vec::new(),
-            locations,
-            Some("board outline contains nested contour geometry".to_string()),
-        )])
-    })
-}
-
 const BOARD_OUTLINE_NOTCH_ANGLE_DEGREES: &str = "300";
+/// Relative area and bounds screening scale used only by duplicate reviews.
 const BOARD_OUTLINE_GEOMETRY_TOLERANCE: &str = "0.000001";
-const BOARD_OUTLINE_DUPLICATE_OVERLAP_RATIO: &str = "0.999999";
-const BOARD_OUTLINE_NESTED_OVERLAP_RATIO: &str = "0.99999";
-
 fn collect_ring_self_intersections(multipolygon: &MultiPolygon<f64>) -> Vec<[f64; 2]> {
     collect_ring_self_intersections_with_grid(multipolygon, SourceGridFacts::PRIMITIVE_FLOAT_EDGE)
 }
@@ -1968,292 +1691,8 @@ fn collect_board_outline_notches_with_grid(
     }
 }
 
-#[allow(clippy::too_many_arguments)] // Keep exact-predicate context explicit at this audit boundary.
-fn collect_board_outline_overlapping_exteriors(
-    multipolygon: &MultiPolygon<f64>,
-    containment_ratio: &Scalar,
-    geometry_tolerance: &Scalar,
-    detect_nesting: bool,
-    grid: SourceGridFacts,
-    locations: &mut Vec<[f64; 2]>,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<(), Box<Violation>> {
-    let polygons = &multipolygon.0;
-    if polygons.len() < 2 {
-        return Ok(());
-    }
-
-    for outer_index in 0..polygons.len() {
-        for inner_index in (outer_index + 1)..polygons.len() {
-            let outer = &polygons[outer_index];
-            let inner = &polygons[inner_index];
-            if !polygon_bounding_rects_overlap_with_grid(outer, inner, grid) {
-                continue;
-            }
-
-            if detect_nesting {
-                if polygons_are_duplicate_with_grid(
-                    outer,
-                    inner,
-                    geometry_tolerance,
-                    grid,
-                    requested_check,
-                    layers.clone(),
-                )? {
-                    continue;
-                }
-                if polygon_contains_other_outer_with_grid(
-                    outer,
-                    inner,
-                    containment_ratio,
-                    geometry_tolerance,
-                    grid,
-                    requested_check,
-                    layers.clone(),
-                )? && let Some(point) = representative_point(inner)
-                {
-                    push_unique_location(locations, point);
-                }
-
-                if polygon_contains_other_outer_with_grid(
-                    inner,
-                    outer,
-                    containment_ratio,
-                    geometry_tolerance,
-                    grid,
-                    requested_check,
-                    layers.clone(),
-                )? && let Some(point) = representative_point(outer)
-                {
-                    push_unique_location(locations, point);
-                }
-            } else if polygons_are_duplicate_with_grid(
-                outer,
-                inner,
-                geometry_tolerance,
-                grid,
-                requested_check,
-                layers.clone(),
-            )? && let Some(point) = representative_point(outer)
-            {
-                push_unique_location(locations, point);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn polygons_are_duplicate(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-    tolerance: &Scalar,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<bool, Box<Violation>> {
-    polygons_are_duplicate_with_grid(
-        left,
-        right,
-        tolerance,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-        requested_check,
-        layers,
-    )
-}
-
-fn polygons_are_duplicate_with_grid(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-    tolerance: &Scalar,
-    grid: SourceGridFacts,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<bool, Box<Violation>> {
-    if !polygon_bounding_rects_overlap_with_grid(left, right, grid) {
-        return Ok(false);
-    }
-    let measured = (|| {
-        let left_area = polygon_area_scalar(left)?;
-        let right_area = polygon_area_scalar(right)?;
-        if crate::scalar::try_compare(&left_area, &Scalar::zero())?.is_le()
-            || crate::scalar::try_compare(&right_area, &Scalar::zero())?.is_le()
-            || !areas_approximately_equal_scalar(&left_area, &right_area, tolerance)?
-        {
-            return Ok(None);
-        }
-        // Every intersection is contained in the intersection of the native
-        // bounds. If even that upper bound misses the existing area tolerance,
-        // these polygons cannot be duplicates. Unavailable bounds or orders
-        // leave the pair for the required intersection; they must not turn
-        // this optional proof into a new prerequisite for a decided result.
-        if let Ok(upper_bound) = polygon_overlap_area_upper_bound(left, right)
-            && (crate::scalar::try_compare(
-                &(&left_area - &upper_bound),
-                &tolerance_area_scalar(&left_area)?,
-            )
-            .is_ok_and(|order| order.is_gt())
-                || crate::scalar::try_compare(
-                    &(&right_area - &upper_bound),
-                    &tolerance_area_scalar(&right_area)?,
-                )
-                .is_ok_and(|order| order.is_gt()))
-        {
-            return Ok(None);
-        }
-        Ok(Some((left_area, right_area)))
-    })();
-    let Some((left_area, right_area)) =
-        crate::checks::required_geometry_for_check(measured, requested_check, layers.clone())?
-    else {
-        return Ok(false);
-    };
-    let overlap = polygon_intersection_area_scalar(left, right, requested_check, layers.clone())?;
-    crate::checks::required_geometry_for_check(
-        (|| {
-            let left_delta = (&left_area - &overlap).abs();
-            let right_delta = (&right_area - &overlap).abs();
-            Ok(
-                crate::scalar::try_compare(&left_delta, &tolerance_area_scalar(&left_area)?)?
-                    .is_le()
-                    && crate::scalar::try_compare(
-                        &right_delta,
-                        &tolerance_area_scalar(&right_area)?,
-                    )?
-                    .is_le(),
-            )
-        })(),
-        requested_check,
-        layers,
-    )
-}
-
-fn polygon_overlap_area_upper_bound(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-) -> Result<Scalar, crate::PcbGeometryUncertainty> {
-    let (Some(left), Some(right)) = (polygon_bounds_scalar(left)?, polygon_bounds_scalar(right)?)
-    else {
-        return Ok(Scalar::zero());
-    };
-    let mut area = Scalar::one();
-    for axis in 0..2 {
-        let lower = if crate::scalar::try_compare(&left[axis], &right[axis])?.is_ge() {
-            &left[axis]
-        } else {
-            &right[axis]
-        };
-        let upper = if crate::scalar::try_compare(&left[axis + 2], &right[axis + 2])?.is_le() {
-            &left[axis + 2]
-        } else {
-            &right[axis + 2]
-        };
-        if crate::scalar::try_compare(upper, lower)?.is_le() {
-            return Ok(Scalar::zero());
-        }
-        area *= upper - lower;
-    }
-    Ok(area)
-}
-
-fn polygon_contains_other_outer(
-    outer: &Polygon<f64>,
-    inner: &Polygon<f64>,
-    ratio: &Scalar,
-    tolerance: &Scalar,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<bool, Box<Violation>> {
-    polygon_contains_other_outer_with_grid(
-        outer,
-        inner,
-        ratio,
-        tolerance,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-        requested_check,
-        layers,
-    )
-}
-
-fn polygon_contains_other_outer_with_grid(
-    outer: &Polygon<f64>,
-    inner: &Polygon<f64>,
-    ratio: &Scalar,
-    tolerance: &Scalar,
-    grid: SourceGridFacts,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<bool, Box<Violation>> {
-    if !polygon_bounding_rects_overlap_with_grid(outer, inner, grid) {
-        return Ok(false);
-    }
-    let measured = (|| {
-        let outer_area = polygon_area_scalar(outer)?;
-        let inner_area = polygon_area_scalar(inner)?;
-        if crate::scalar::try_compare(&outer_area, &Scalar::zero())?.is_le()
-            || crate::scalar::try_compare(&inner_area, &Scalar::zero())?.is_le()
-            || crate::scalar::try_compare(&outer_area, &inner_area)?.is_le()
-        {
-            return Ok(None);
-        }
-        Ok(Some((outer_area, inner_area)))
-    })();
-    let Some((outer_area, inner_area)) =
-        crate::checks::required_geometry_for_check(measured, requested_check, layers.clone())?
-    else {
-        return Ok(false);
-    };
-    let overlap = polygon_intersection_area_scalar(outer, inner, requested_check, layers.clone())?;
-    crate::checks::required_geometry_for_check(
-        (|| {
-            if crate::scalar::try_compare(&overlap, &(&inner_area * crate::scalar::scalar("0.25")))?
-                .is_le()
-            {
-                return Ok(false);
-            }
-            let coverage = crate::scalar::try_divide(&overlap, &inner_area)?;
-            let area_gap = &outer_area - &inner_area;
-            Ok(crate::scalar::try_compare(&coverage, ratio)?.is_ge()
-                && crate::scalar::try_compare(&area_gap, &tolerance_area_scalar(&outer_area)?)?
-                    .is_gt()
-                && !areas_approximately_equal_scalar(&outer_area, &inner_area, tolerance)?)
-        })(),
-        requested_check,
-        layers,
-    )
-}
-
-fn polygon_intersection_area_scalar(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-    requested_check: &str,
-    layers: Vec<String>,
-) -> Result<Scalar, Box<Violation>> {
-    let left_region = polygon_to_profile(left.clone(), None);
-    let right_region = polygon_to_profile(right.clone(), None);
-    let overlap =
-        intersection_for_check(&left_region, &right_region, requested_check, layers.clone())?;
-    crate::checks::required_geometry_for_check(overlap.try_area(), requested_check, layers)
-}
-
-fn representative_point(polygon: &Polygon<f64>) -> Option<[f64; 2]> {
-    polygon.bounding_rect().map(|bounds| {
-        [
-            (bounds.min().x + bounds.max().x) / 2.0,
-            (bounds.min().y + bounds.max().y) / 2.0,
-        ]
-    })
-}
-
-fn tolerance_area_scalar(area: &Scalar) -> Result<Scalar, crate::PcbGeometryUncertainty> {
-    let scaled = area.abs() * crate::scalar::scalar("0.000000001");
-    let floor = crate::scalar::scalar("0.000000000001");
-    if crate::scalar::try_compare(&scaled, &floor)?.is_ge() {
-        Ok(scaled)
-    } else {
-        Ok(floor)
-    }
-}
-
+/// Compare absolute area differences inclusively, scaling tolerance by the
+/// larger magnitude or one square millimeter for small profiles.
 fn areas_approximately_equal_scalar(
     left_area: &Scalar,
     right_area: &Scalar,
@@ -2327,16 +1766,6 @@ fn orient_coords_with_grid(
     let current = lift_coord_with_provenance(current, provenance)?;
     let next = lift_coord_with_provenance(next, provenance)?;
     hyperlimit::orient2(&previous, &current, &next, PREDICATE_POLICY).value()
-}
-
-fn polygon_bounding_rects_overlap_with_grid(
-    left: &Polygon<f64>,
-    right: &Polygon<f64>,
-    _grid: SourceGridFacts,
-) -> bool {
-    // Native coordinates already retain their source. Unknown bounds or orders
-    // retain this pair for its required exact predicate.
-    polygons_within_clearance(left, right, &Scalar::zero())
 }
 
 fn ring_is_ccw(ring: &LineString<f64>) -> Option<bool> {
@@ -4114,6 +3543,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Repeated squares must produce one grouped duplicate warning.
     #[test]
     fn board_outline_duplicate_readiness_reports_identical_contours() {
         let outline = region(
@@ -4128,6 +3558,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Retaining the Gerber source grid preserves the duplicate decision.
     #[test]
     fn board_outline_duplicate_readiness_accepts_retained_gerber_grid() {
         let outline = region(
@@ -4143,6 +3574,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
     }
 
+    /// Equal area alone cannot make separated exteriors duplicates.
     #[test]
     fn board_outline_duplicate_readiness_allows_discrete_outer_regions() {
         let outline = region(
@@ -4153,6 +3585,7 @@ pub(crate) mod tests {
         assert!(board_outline_duplicate_readiness("edge", &outline).is_empty());
     }
 
+    /// A smaller enclosed contour needs review even before copper is supplied.
     #[test]
     fn board_outline_nesting_readiness_reports_nested_contour() {
         let outline = region(
@@ -4167,6 +3600,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Keep Gerber grid provenance compatible with the native nesting decision.
     #[test]
     fn board_outline_nesting_readiness_accepts_retained_gerber_grid() {
         let outline = region(
@@ -4182,6 +3616,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-nesting-readiness");
     }
 
+    /// Separate board exteriors do not indicate nesting.
     #[test]
     fn board_outline_nesting_readiness_allows_non_nested_discrete_regions() {
         let outline = region(
@@ -4192,6 +3627,7 @@ pub(crate) mod tests {
         assert!(board_outline_nesting_readiness("edge", &outline).is_empty());
     }
 
+    /// An exterior neighbor can share an edge without being enclosed.
     #[test]
     fn board_outline_nesting_readiness_allows_touching_contours() {
         let outline = region(
@@ -4202,6 +3638,7 @@ pub(crate) mod tests {
         assert!(board_outline_nesting_readiness("edge", &outline).is_empty());
     }
 
+    /// Reversing a repeated ring preserves its filled set.
     #[test]
     fn board_outline_duplicate_readiness_reports_reversed_duplicate_contour() {
         let mut outer = square(0.0, 0.0, 10.0, 10.0).exterior().0.clone();
@@ -4218,6 +3655,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-duplicate-readiness");
     }
 
+    /// Copper inside the inner square occupies the cutout.
     #[test]
     fn board_outline_cutout_clearance_reports_nested_inner_region_intrusion() {
         let outline = region(
@@ -4239,6 +3677,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-cutout-clearance");
     }
 
+    /// A positive band reaches copper beyond the original opening.
     #[test]
     fn board_outline_cutout_clearance_reports_nearby_geometry_with_clearance() {
         let outline = region(
@@ -4260,6 +3699,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-cutout-clearance");
     }
 
+    /// A larger gap survives expansion of the window.
     #[test]
     fn board_outline_cutout_clearance_allows_geometry_outside_clearance_band() {
         let outline = region(
@@ -4280,6 +3720,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// At zero clearance copper outside the window remains clear.
     #[test]
     fn board_outline_cutout_clearance_allows_geometry_outside_cutout_region() {
         let outline = region(
@@ -4300,6 +3741,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Two independent board exteriors create no cutout.
     #[test]
     fn board_outline_cutout_clearance_allows_non_nested_outline_regions() {
         let outline = region(
@@ -4321,6 +3763,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Two separated windows each have their own copper intrusion.
     #[test]
     fn board_outline_cutout_clearance_reports_multiple_nested_regions() {
         let outline = region(
@@ -4348,6 +3791,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 2);
     }
 
+    /// An edge contact has zero intersection area but still needs review.
     #[test]
     fn board_outline_cutout_clearance_flags_zero_clearance_touching_geometry() {
         let outline = region(
@@ -4368,6 +3812,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Reversing the inner path preserves its positive clearance band.
     #[test]
     fn board_outline_cutout_clearance_is_orientation_tolerant_for_cutouts() {
         let mut inner = square(3.0, 3.0, 7.0, 7.0).exterior().0.clone();
@@ -5523,6 +4968,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].locations, vec![[141.995, 100.45]]);
     }
 
+    /// Check both orders on each side of the area tolerance and at contact.
     #[test]
     fn duplicate_polygon_overlap_bound_preserves_tolerance_and_touching() {
         let left = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -5582,6 +5028,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Distinguish an exterior neighbor from an exactly repeated outer square.
     #[test]
     fn board_outline_duplicate_and_nesting_helpers_operate_on_shared_edge_case() {
         let outer = square(0.0, 0.0, 10.0, 10.0);
@@ -5596,17 +5043,8 @@ pub(crate) mod tests {
             vec![],
         );
 
-        assert!(
-            !super::polygon_contains_other_outer(
-                &outer,
-                &touching,
-                &crate::scalar::scalar(super::BOARD_OUTLINE_NESTED_OVERLAP_RATIO),
-                &crate::scalar::scalar(super::BOARD_OUTLINE_GEOMETRY_TOLERANCE),
-                "test",
-                vec!["edge".to_string()],
-            )
-            .expect("test geometry should certify")
-        );
+        let outline = region("edge", vec![outer.clone(), touching]);
+        assert!(board_outline_nesting_readiness("edge", &outline).is_empty());
         assert!(
             super::polygons_are_duplicate(
                 &outer,
@@ -5671,7 +5109,7 @@ pub(crate) mod tests {
     }
 
     /// Promote test polygons to one native fill while preserving the layer label.
-    fn region(name: &str, polygons: Vec<Polygon<f64>>) -> crate::PcbRegion {
+    pub(super) fn region(name: &str, polygons: Vec<Polygon<f64>>) -> crate::PcbRegion {
         polygons_to_profile(
             polygons,
             Some(LayerMetadata {
@@ -5698,7 +5136,7 @@ pub(crate) mod tests {
     }
 
     /// Close an axis-aligned rectangular ring and promote it with no holes.
-    fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
+    pub(super) fn square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
         Polygon::new(
             LineString(vec![
                 Coord { x: min_x, y: min_y },

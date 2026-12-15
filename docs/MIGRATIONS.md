@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC board contours (2026-12-15)
+
+Regenerate board nesting, cutout and duplicate reports, then review
+baselines and waivers. Readiness implementation version 22 spans
+both behaviors. The six public check signatures are unchanged.
+
+- A protruding contour no longer qualifies by nearly complete overlap.
+  Exact repetitions count once for nesting. A strictly smaller enclosed
+  contour can still meet the separate duplicate warning tolerance.
+- Authored and generated hole boundaries participate. Each level of
+  containment alternates between board and cutout. A window excludes
+  its immediate material islands before clearance expansion. Conflicting
+  parents block the cutout decision.
+- Distinct nested contours can share a display center. When there are
+  multiple windows or no report polygons, each cutout warning now
+  carries the zero-based boundary index in
+  `island_index`. Its identifiers depend on boundary order. Reordering
+  outlines can require a fresh waiver.
+- Unavailable display coordinates no longer hide certified duplicates.
+  A required nesting marker or cutout polygon that cannot be displayed
+  yields geometry uncertainty alongside independently reportable findings.
+
 ## HyperDRC IPC-D-356 test records (2026-12-15)
 
 Recompute reports, baselines and waivers that use IPC-D-356 inputs.
