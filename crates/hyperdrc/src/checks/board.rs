@@ -312,8 +312,19 @@ pub fn teardrop_readiness(
             continue;
         };
         for anchor in matching {
+            let overlap = match intersection_for_check(
+                &segment.region,
+                &anchor.region,
+                CHECK,
+                vec![segment.layer.clone()],
+            ) {
+                Ok(overlap) => overlap,
+                Err(uncertainty) => {
+                    violations.push(*uncertainty);
+                    continue;
+                }
+            };
             let result = (|| {
-                let overlap = segment.region.try_intersection(&anchor.region)?;
                 let shapes =
                     multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
                 if shapes.is_empty() {
@@ -4140,6 +4151,14 @@ mod tests {
             assert_eq!(findings[0].locations, [[1.5, 0.5], [0.5, 0.5]]);
             assert_eq!(findings[1].check, "geometry-uncertainty");
             assert_eq!(findings[1].layers, ["F.Cu"]);
+            let message = findings[1].message.as_deref().unwrap();
+            assert!(message.contains("teardrop-readiness"));
+            if invalid_region {
+                assert!(message.contains("profile-intersection"));
+                assert!(message.contains("bad anchor"));
+            } else {
+                assert!(message.contains("copper-feature-location"));
+            }
             assert_eq!(findings[2].locations, [[1.5, 0.5], [2.5, 0.5]]);
         }
     }

@@ -11,6 +11,12 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Strict emptiness and aggregation reject inherited approximate topology.
+  Native handoff preserves that qualification. Aggregation reuses a single
+  nonempty owner or a certified covering rectangle while retaining authored
+  report occurrences. Aligned rows of overlapping rectangles can merge
+  before arrangement. Board checks verify native rectangular outlines before
+  skipping interior features.
 - Copper and legend width checks use native geometry for convex width
   proofs. Long edges can no longer hide a narrow island removed by opening.
   Copper opening counts native boundary fragments independently of report

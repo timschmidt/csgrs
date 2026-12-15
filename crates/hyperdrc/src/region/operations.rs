@@ -60,7 +60,9 @@ impl PcbRegion {
         )
     }
 
-    /// Determine whether the native region is empty, retaining source failures.
+    /// Determine whether the filled region is empty under STRICT. Reject
+    /// retained construction failures and inherited approximate topology,
+    /// including a qualified collapse to a boundary with no loops.
     pub fn try_is_empty(&self) -> Result<bool, PcbGeometryUncertainty> {
         self.evaluate_native("region-emptiness", |region| Ok(region.is_empty()))
     }
@@ -80,9 +82,14 @@ impl PcbRegion {
 
     /// Export native geometry after checking the source and shared work budget.
     /// PCB metadata and report views are discarded. Subsequent native queries
-    /// use the caller's predicate policy and work budget.
+    /// use the caller's predicate policy and work budget. This transfer
+    /// preserves inherited qualification without certifying the filled set.
     pub fn try_into_native(self) -> Result<hypercurve::CurveRegion2, PcbGeometryUncertainty> {
-        self.evaluate_native("native-handoff", |_| Ok(()))?;
+        evaluate(
+            "native-handoff",
+            self.metadata.as_ref().map(|m| m.name.as_str()),
+            || self.ensure_constructed("native-handoff"),
+        )?;
         Ok(std::sync::Arc::unwrap_or_clone(self.region))
     }
 

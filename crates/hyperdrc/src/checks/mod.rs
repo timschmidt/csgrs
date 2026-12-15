@@ -273,6 +273,8 @@ pub(crate) fn offset_for_check(
     })
 }
 
+/// Compute a strict intersection, attributing failure to the requested
+/// check and layers so independent pairs can still be reviewed.
 pub(crate) fn intersection_for_check(
     left: &PcbRegion,
     right: &PcbRegion,
@@ -385,6 +387,9 @@ mod exact_math_audit_tests {
         );
     }
 
+    /// Scan top-level check sources and authoring intent for direct Boolean
+    /// calls outside the reporting gateways. This lexical guard does not
+    /// inspect nested modules or prove that a caller forwards the finding.
     #[test]
     fn production_geometry_uses_fallible_boolean_gateways() {
         let checks_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/checks");

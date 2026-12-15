@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC native union and rectangular outlines (15 December 2026)
+
+Keep the strict topology checks, native rectangle proof and reduction
+of overlapping rows. On `2e507c327` a diamond could hide a drill outside
+the board. A rectangle now needs a hole-free four-line native boundary.
+A covering rectangle also lets aggregation retain its source directly.
+The panel fixture sends two contours to arrangement from 1,001 inputs
+and retains each authored occurrence for reporting.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| CPArti CLI wall time (s) | 77.594 | 27.267 |
+| CPArti peak RSS (KiB) | 868,052 | 277,304 |
+| HVP109A CLI wall time (s) | 46.707 | 47.457 |
+| HVP109A peak RSS (KiB) | 251,956 | 255,356 |
+| Shipped release CLI (bytes) | 46,733,056 | 46,716,040 |
+| Linked text (bytes) | 36,094,889 | 36,091,865 |
+
+Each observation used one fresh Linux process on a shared host. The
+all-feature CLI ran the same four checks and emitted byte-identical
+JSON per board, including all three HVP109A width uncertainties.
+CPArti has covering rectangles on three layers. HVP109A exercises
+the fallback. The separate CPArti layer construction probe took
+47.467 s before and 0.501 s after. Revisit the extra rectangle tests
+and temporary storage for unmergeable inputs at the next release.
+
 ### HyperDRC converter output and provenance (15 December 2026)
 
 Keep the bounded diagnostic capture and pre-conversion source inventory.

@@ -134,7 +134,10 @@ impl BoardModel {
     /// includes every layer present in the feature list. Unmatched names contribute no results.
     /// Finite report projection is a separate, fallible operation.
     /// Layer names are returned in lexical order. Authored feature order within
-    /// each layer is retained; selection order does not reorder the result.
+    /// each layer is retained. Selection order does not reorder the result.
+    /// The native union can reuse a covering feature or a repeated owner.
+    /// Every selected input must have admissible topology, including empty
+    /// material. Reports retain repeated occurrences even when covered.
     pub fn copper_layers(
         &self,
         selected_layers: &[String],
@@ -168,7 +171,10 @@ impl BoardModel {
     }
 
     /// Union all copper in board XY under STRICT, across layers and nets.
-    /// No copper yields an empty region. Source and aggregation failures propagate.
+    /// No copper yields an empty region. Validate all sources before
+    /// applying identity or containment proofs. Inherited approximate
+    /// topology and failed native queries needed for the union propagate
+    /// as uncertainty. Report projection remains a separate operation.
     pub fn all_copper(&self) -> Result<PcbRegion, PcbGeometryUncertainty> {
         crate::operations::evaluate("all-copper", Some(&self.source), || {
             let regions = self

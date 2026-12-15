@@ -29,7 +29,7 @@ pub use primitives::{
     transform_polygon,
 };
 pub use rectangle::rect_polygon;
-pub(crate) use rectangle::rectangle_region;
+pub(crate) use rectangle::{axis_aligned_rectangle, rectangle_region};
 pub(crate) use region::regions_to_profile;
 pub use region::{empty_profile, polygon_to_profile, polygons_to_profile};
 pub use source_units::{

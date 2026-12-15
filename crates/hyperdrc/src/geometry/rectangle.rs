@@ -2,7 +2,59 @@
 
 use super::{Coord, LineString, Polygon, exact_real};
 use crate::Scalar;
-use hypercurve::{Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
+use hypercurve::{Aabb2, Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
+
+/// Prove that the native fill equals its closed axis-aligned box.
+/// A single hole-free loop of four nonzero lines alternating between
+/// horizontal and vertical has opposite corners two vertices apart.
+/// Return no proof for other representations, extra loops, uncertainty
+/// or missing native views. The caller owns the strict work scope.
+pub(crate) fn axis_aligned_rectangle(region: &CurveRegion2) -> Option<Aabb2> {
+    let [boundary] = region.boundary_loops() else {
+        return None;
+    };
+    if boundary.len() != 4 {
+        return None;
+    }
+    let view = region.native_contours_fast_path().ok()??;
+    let [contour] = view.material_contours() else {
+        return None;
+    };
+    if !view.hole_contours().is_empty() {
+        return None;
+    }
+    let [a, b, c, d] = contour.segments() else {
+        return None;
+    };
+    let horizontal = |edge: &Segment2| {
+        let Segment2::Line(line) = edge else {
+            return None;
+        };
+        let same_x = crate::scalar::compare(line.start().x(), line.end().x())?.is_eq();
+        let same_y = crate::scalar::compare(line.start().y(), line.end().y())?.is_eq();
+        (same_x != same_y).then_some(same_y)
+    };
+    let first = horizontal(a)?;
+    if horizontal(b)? == first || horizontal(c)? != first || horizontal(d)? == first {
+        return None;
+    }
+    match Aabb2::from_points([a.start(), c.start()]) {
+        hypercurve::Classification::Decided(bounds) => Some(bounds),
+        hypercurve::Classification::Uncertain(_) => None,
+    }
+}
+
+/// Close four ordered native corners, propagating line and contour
+/// construction failures. Callers supply a counterclockwise rectangle.
+pub(super) fn rectangle_contour(points: [Point2; 4]) -> hypercurve::CurveResult<Contour2> {
+    let edges = points
+        .iter()
+        .cloned()
+        .zip(points.iter().cloned().cycle().skip(1))
+        .map(|(a, b)| LineSeg2::try_new(a, b).map(Segment2::Line))
+        .collect::<Result<_, _>>()?;
+    Contour2::try_new(edges)
+}
 
 /// Construct a native rectangle from finite center, size and degree inputs.
 ///
@@ -61,13 +113,7 @@ pub(crate) fn rectangle_region(
             Point2::new(-x, y),
         ];
         let failure = |error| crate::operations::failure("rectangle-construction", None, error);
-        let edges = points
-            .iter()
-            .cloned()
-            .zip(points.iter().cloned().cycle().skip(1))
-            .map(|(a, b)| LineSeg2::try_new(a, b).map(Segment2::Line).map_err(failure))
-            .collect::<Result<_, _>>()?;
-        let contour = Contour2::try_new(edges).map_err(failure)?;
+        let contour = rectangle_contour(points).map_err(failure)?;
         let local = CurveRegion2::try_from_native_material_contours(vec![contour])
             .map_err(|error| crate::operations::failure("rectangle-construction", None, error))?;
         let angle = (angle_degrees * Scalar::pi() / Scalar::from(180_u16))

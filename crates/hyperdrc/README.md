@@ -371,7 +371,8 @@ evidence can name the exact policy it used.
   uncertainty; `try_bounding_box` returns checked bounds, `None` for an empty
   region, or a typed failure. Both respect STRICT and the shared work budget;
 - `PcbRegion::try_area` and `try_is_empty` retain source, measurement and budget
-  failures. An unavailable area integral cannot become zero;
+  failures. Both require admissible topology under STRICT, even when an
+  approximate construction left no boundary loops;
 - `Polygon::try_area` also returns a checked native area and caches only
   successful measurements. `geometry::multipolygon_to_shapes_scalar` returns
   `Result`: unavailable areas, unknown thresholds, exhausted budgets and
@@ -381,8 +382,9 @@ evidence can name the exact policy it used.
   failures. `Polygon::bounding_rect` is a diagnostic report view and may use
   report-ring bounds; it cannot replace a required native measurement;
 - `PcbRegion::try_into_native` and `Polygon::try_exact_region` explicitly hand
-  off the native carrier after checking source and budget failures. Subsequent
-  native operations use the caller's policy. Implicit `Deref`/`DerefMut` access
+  off the native carrier after checking source and budget failures. Handoff
+  preserves any inherited qualification. Subsequent native operations use
+  the caller's policy. Implicit `Deref`/`DerefMut` access
   is removed; `replace_native` clears old source facts and caches while retaining
   layer metadata;
 - `PcbRegionExt::try_to_multipolygon` returns an exact-backed report view or a
@@ -520,11 +522,17 @@ does not measure heat-spreading area. These four checks retain required failures
 and exhausted budgets as uncertainty. See the
 [fixture-access evidence](PERFORMANCE.md#native-fixture-access-consumers-2026-10-09).
 
-Profile aggregation shares a single source's native carrier. Multiple line/arc
-sources retain the bulk constructor; other supported curve families use native
-regularized union. Failed construction stays attached to the returned owner and
-blocks checked queries. A caller can retry construction from the original source
-polygons in a fresh budget. Authored report rings and sample counts remain views.
+Profile aggregation validates every selected source before applying union
+identities. Empty operands and repeated references to one native owner can
+reuse its boundary. A hole-free axis-aligned rectangle can also supply the
+union when certified bounds enclose every other input, including curved
+interiors. When every input is rectangular, consecutive boxes can merge
+if they share a complete span on one axis and touch or overlap on the
+other. Remaining line and arc inputs enter one arrangement and mixed
+families use native regularized union. Report polygons retain authored order,
+sample counts and repeated occurrences. Failed polygon construction stays
+attached to the returned owner and blocks checked queries. Retry from the
+original source polygons in a fresh budget.
 
 Whole-layer area and paste/mask coverage measure regularized native unions, so
 overlapping or repeated profiles do not multiply material. Windowpane checks

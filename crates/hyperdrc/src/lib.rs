@@ -336,7 +336,7 @@ impl PcbRegion {
 
     /// Reject failed construction with the requested operation and layer name.
     /// A successful check here says nothing about the current work budget.
-    fn ensure_exact_geometry(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
+    fn ensure_constructed(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
         match self.exact_construction_error() {
             Some(detail) => Err(PcbGeometryUncertainty {
                 operation: operation.to_string(),
@@ -345,6 +345,18 @@ impl PcbRegion {
             }),
             None => Ok(()),
         }
+    }
+
+    /// Check inherited normalization before a PCB decision, including an
+    /// identity or a cached view. A structurally empty boundary can result
+    /// from a qualified collapse. Regularized inputs replay their receipt
+    /// without repeating arrangement work.
+    fn ensure_exact_geometry(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
+        self.ensure_constructed(operation)?;
+        self.region
+            .regularized_region()
+            .map(|_| ())
+            .map_err(|error| self.geometry_uncertainty(operation, error))
     }
 
     /// Validate both owners in operand order before applying any empty-set identities.

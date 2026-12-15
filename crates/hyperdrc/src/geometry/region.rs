@@ -3,17 +3,23 @@
 //! Checks retain exact Hypercurve topology while parsers use local finite
 //! coordinate views only until promotion at this boundary.
 
-use hypercurve::CurveRegion2;
+use hypercurve::{Aabb2, Contour2, CurveRegion2, Point2};
+use std::sync::Arc;
 
 use super::{MultiPolygon, Polygon};
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion};
 
-/// Convert one exact-backed polygon into a native filled region with metadata.
+/// Retain the polygon's native fill, optional label and finite authored view.
+/// Checked queries propagate the same failures as [`polygons_to_profile`].
 pub fn polygon_to_profile(polygon: Polygon<f64>, metadata: Option<LayerMetadata>) -> PcbRegion {
     polygons_to_profile(vec![polygon], metadata)
 }
 
-/// Combine exact-backed polygons into a native filled region with metadata.
+/// Form the regularized union of the native polygon fills under STRICT.
+/// An empty collection gives empty material. Repeated or covered inputs
+/// can share the original native boundary. Contiguous rectangles with a
+/// common span can merge before arrangement. Finite authored report
+/// polygons retain their input order and multiplicity.
 /// Source or budget failures are retained by the returned owner; its checked
 /// queries report that failure. Retry failed construction with the source
 /// polygons in a fresh budget. Finite rings remain report-only views.
@@ -49,7 +55,7 @@ pub fn polygons_to_profile(
             finite_projection,
         ),
         Err(error) => PcbRegion::new_with_exact_bounds_and_projection(
-            std::sync::Arc::new(CurveRegion2::empty()),
+            Arc::new(CurveRegion2::empty()),
             metadata,
             None,
             had_non_finite_input,
@@ -80,14 +86,16 @@ pub(crate) fn regions_to_profile(
     Ok(PcbRegion::new_aggregate(native, metadata, regions))
 }
 
-fn aggregate_exact_regions(
-    polygons: &[Polygon<f64>],
-) -> Result<std::sync::Arc<CurveRegion2>, String> {
+/// Validate every polygon before using empty or identity laws. A native
+/// handoff alone leaves the topology policy to its caller.
+fn aggregate_exact_regions(polygons: &[Polygon<f64>]) -> Result<Arc<CurveRegion2>, String> {
     let regions = polygons
         .iter()
         .map(|polygon| {
             polygon
                 .try_exact_region()
+                .map_err(|error| error.to_string())?
+                .regularized_region()
                 .map_err(|error| error.to_string())?;
             Ok(polygon.shared_exact_region())
         })
@@ -95,13 +103,110 @@ fn aggregate_exact_regions(
     aggregate_native_regions(&regions)
 }
 
-fn aggregate_native_regions(
-    regions: &[std::sync::Arc<CurveRegion2>],
-) -> Result<std::sync::Arc<CurveRegion2>, String> {
-    match regions {
-        [] => return Ok(std::sync::Arc::new(CurveRegion2::empty())),
-        [region] => return Ok(region.clone()),
-        _ => {}
+/// Test both extrema of a certified outer envelope against a closed box.
+/// An unavailable comparison cannot establish containment.
+fn encloses(outer: &Aabb2, inner: &Aabb2) -> bool {
+    outer.contains_point(inner.min()) == Ok(true) && outer.contains_point(inner.max()) == Ok(true)
+}
+
+/// Look for a single rectangular input covering the entire union. Any
+/// such input contains every other rectangle, so one pass can select a
+/// candidate. Then require certified enclosures of all other nonempty
+/// inputs, including arc interiors and any retained algebraic extrema.
+/// Decline on missing evidence and keep the ordinary union available.
+fn covering_rectangle(regions: &[Arc<CurveRegion2>]) -> Option<Arc<CurveRegion2>> {
+    let mut candidate = None;
+    for region in regions {
+        if let Some(bounds) = super::axis_aligned_rectangle(region)
+            && candidate
+                .as_ref()
+                .is_none_or(|(_, previous)| encloses(&bounds, previous))
+        {
+            candidate = Some((region, bounds));
+        }
+    }
+    let (owner, bounds) = candidate?;
+    for region in regions {
+        if !Arc::ptr_eq(region, owner)
+            && !region.is_empty()
+            && !encloses(&bounds, &region.bounds().ok()??)
+        {
+            return None;
+        }
+    }
+    Some(owner.clone())
+}
+
+/// Reduce consecutive rectangular fills before arranging their contours.
+/// Equal spans on one axis and closed overlap on the other prove that
+/// the union is their box. Structural equality is sufficient here, since
+/// missing a merge only retains an extra contour. Each successful merge
+/// pops one entry, allowing complete rows to combine in the same pass.
+/// Keep untouched contours and decline the shortcut for mixed inputs or
+/// failed construction. The caller checks the shared work budget.
+fn compact_rectangles(regions: &[Arc<CurveRegion2>]) -> Option<Vec<Contour2>> {
+    let mut runs: Vec<(Aabb2, Option<&CurveRegion2>)> = Vec::new();
+    let mut merged = false;
+    for region in regions.iter().filter(|region| !region.is_empty()) {
+        let mut current = super::axis_aligned_rectangle(region)?;
+        let mut original = Some(region.as_ref());
+        while let Some((last, _)) = runs.last() {
+            let same_x = last.min_x() == current.min_x() && last.max_x() == current.max_x();
+            let same_y = last.min_y() == current.min_y() && last.max_y() == current.max_y();
+            if !(same_x || same_y) || last.overlaps(&current) != Ok(true) {
+                break;
+            }
+            let hypercurve::Classification::Decided(bounds) = last.union(&current) else {
+                break;
+            };
+            runs.pop();
+            current = bounds;
+            original = None;
+            merged = true;
+        }
+        runs.push((current, original));
+    }
+    if !merged {
+        return None;
+    }
+    runs.into_iter()
+        .map(|(bounds, original)| {
+            if let Some(region) = original {
+                let native = region.native_contours_fast_path().ok()??;
+                return native.material_contours().first().cloned();
+            }
+            super::rectangle::rectangle_contour([
+                bounds.min().clone(),
+                Point2::new(bounds.max_x().clone(), bounds.min_y().clone()),
+                bounds.max().clone(),
+                Point2::new(bounds.min_x().clone(), bounds.max_y().clone()),
+            ])
+            .ok()
+        })
+        .collect()
+}
+
+/// Union already validated owners under STRICT. Reuse a unique nonempty
+/// source or a proved covering rectangle without rebuilding its boundary.
+/// Combine aligned rectangular runs when possible. Regularize the
+/// remaining native line/arc contours in one arrangement,
+/// or reduce the original owners when any carrier lacks that specialization.
+/// Authored occurrences are retained separately by the report wrapper.
+fn aggregate_native_regions(regions: &[Arc<CurveRegion2>]) -> Result<Arc<CurveRegion2>, String> {
+    let mut nonempty = regions.iter().filter(|region| !region.is_empty());
+    let Some(first) = nonempty.next() else {
+        return Ok(Arc::new(CurveRegion2::empty()));
+    };
+    if nonempty.all(|other| Arc::ptr_eq(first, other)) {
+        return Ok(first.clone());
+    }
+    if let Some(cover) = covering_rectangle(regions) {
+        return Ok(cover);
+    }
+    if let Some(material) = compact_rectangles(regions) {
+        return CurveRegion2::try_from_native_material_contours(material)
+            .map(Arc::new)
+            .map_err(|error| error.to_string());
     }
     let mut material = Vec::new();
     let mut holes = Vec::new();
@@ -118,16 +223,18 @@ fn aggregate_native_regions(
         holes.extend(native.hole_contours().iter().cloned());
     }
     if material.is_empty() && holes.is_empty() {
-        return Ok(std::sync::Arc::new(CurveRegion2::empty()));
+        return Ok(Arc::new(CurveRegion2::empty()));
     }
     CurveRegion2::try_from_native_contours(material, holes)
-        .map(std::sync::Arc::new)
+        .map(Arc::new)
         .map_err(|error| error.to_string())
 }
 
+/// Recursively union a nonempty slice in source order with logarithmic
+/// recursion depth. Propagate the first failed subtree or Boolean.
 fn union_native_regions(
-    regions: &[std::sync::Arc<CurveRegion2>],
-) -> hypercurve::ExactCurveResult<std::sync::Arc<CurveRegion2>> {
+    regions: &[Arc<CurveRegion2>],
+) -> hypercurve::ExactCurveResult<Arc<CurveRegion2>> {
     if let [region] = regions {
         return Ok(region.clone());
     }
@@ -135,9 +242,12 @@ fn union_native_regions(
     let left = union_native_regions(left)?;
     let right = union_native_regions(right)?;
     left.boolean_region(&right, hypercurve::BooleanOp::Union)
-        .map(std::sync::Arc::new)
+        .map(Arc::new)
 }
 
+/// Combine certified envelopes of nonempty inputs. Return no shortcut
+/// for empty material, uncertain extrema or work denial. The enclosing
+/// aggregation scope checks exhaustion before publishing a result.
 fn exact_input_polygon_bounds(polygons: &[Polygon<f64>]) -> Option<[hyperreal::Real; 4]> {
     let bounds = hypercurve::evaluate_under(crate::PREDICATE_POLICY, || {
         let mut bounds: Option<[hyperreal::Real; 4]> = None;
@@ -176,11 +286,36 @@ pub fn empty_profile(metadata: Option<LayerMetadata>) -> PcbRegion {
     PcbRegion::new(CurveRegion2::empty(), metadata)
 }
 
+/// Regressions for construction failures and regularization work.
 #[cfg(test)]
 mod tests {
     use super::polygon_to_profile;
     use crate::geometry::{LineString, Polygon};
 
+    /// The panel artwork fixture must reach the arrangement with two
+    /// contours. Its downstream check timer starts after construction.
+    #[test]
+    fn panel_artwork_collapses_rows_before_arrangement() {
+        let regions = (0..1000)
+            .map(|i| {
+                crate::geometry::rect_polygon(
+                    [
+                        0.10 + (i % 50) as f64 * 0.001,
+                        0.10 + (i / 50) as f64 * 0.001,
+                    ],
+                    [0.05, 0.05],
+                    0.0,
+                )
+            })
+            .chain([crate::geometry::rect_polygon([5.0, 5.0], [0.5, 0.5], 0.0)])
+            .map(|polygon| polygon.shared_exact_region())
+            .collect::<Vec<_>>();
+        let contours = super::compact_rectangles(&regions).unwrap();
+        assert_eq!(contours.len(), 2);
+        assert!(contours.iter().all(|contour| contour.segments().len() == 4));
+    }
+
+    /// Require the original short-ring error even when querying only emptiness.
     #[test]
     fn invalid_exact_polygon_is_not_silently_recast_as_empty() {
         let polygon = Polygon::new(LineString(Vec::new()), Vec::new());

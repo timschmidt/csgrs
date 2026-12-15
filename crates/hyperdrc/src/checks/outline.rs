@@ -7,46 +7,40 @@
 use hyperlimit::compare_reals;
 
 use crate::PREDICATE_POLICY;
+use crate::PcbRegion;
 use crate::geometry::{Rect, RuleGeometryProvenance, SourceGridFacts};
 use crate::kicad::CopperFeature;
 #[cfg(test)]
 use crate::kicad::DrillFeature;
-use crate::{PcbRegion, PcbRegionExt};
 
 /// Return the board rectangle when the outline is one simple axis-aligned box.
 pub(super) fn axis_aligned_outline_rect(outline: &PcbRegion) -> Option<Rect<f64>> {
     axis_aligned_outline_rect_with_grid(outline, SourceGridFacts::PRIMITIVE_FLOAT_EDGE)
 }
 
-/// Return the board rectangle using retained source-grid facts for edge tests.
+/// Require a native rectangle and losslessly representable extrema.
+/// A retained grid cannot certify rounded report coordinates. Fall back
+/// to the full geometry query if any check or conversion fails.
 pub(super) fn axis_aligned_outline_rect_with_grid(
     outline: &PcbRegion,
     grid: SourceGridFacts,
 ) -> Option<Rect<f64>> {
-    // This optional shortcut falls back to the native check when no view is available.
-    let outline_geometry = outline.try_to_multipolygon().ok()?;
-    let [polygon] = outline_geometry.0.as_slice() else {
-        return None;
+    let bounds = outline
+        .evaluate_native("outline-rectangle", |native| {
+            Ok(crate::geometry::axis_aligned_rectangle(native))
+        })
+        .ok()??;
+    let coordinate = |value: &crate::Scalar| {
+        let finite = value.to_f64_exact_dyadic()?;
+        (grid.lift_f64(finite)? == *value).then_some(finite)
     };
-    if !polygon.interiors().is_empty() {
-        return None;
-    }
-
-    let bounds = polygon.bounding_rect()?;
-    let exterior = &polygon.exterior().0;
-    if exterior.len() != 5 || exterior.first() != exterior.last() {
-        return None;
-    }
-
-    let min = bounds.min();
-    let max = bounds.max();
-    let on_rect_edges = exterior.iter().take(exterior.len() - 1).all(|coord| {
-        exact_eq_with_grid(coord.x, min.x, grid)
-            || exact_eq_with_grid(coord.x, max.x, grid)
-            || exact_eq_with_grid(coord.y, min.y, grid)
-            || exact_eq_with_grid(coord.y, max.y, grid)
-    });
-    on_rect_edges.then_some(bounds)
+    let point = |p: &hypercurve::Point2| {
+        Some(crate::geometry::Coord {
+            x: coordinate(p.x())?,
+            y: coordinate(p.y())?,
+        })
+    };
+    Some(Rect::new(point(bounds.min())?, point(bounds.max())?))
 }
 
 /// Return whether a drill keepout is inside a rectangle using retained grid facts.
@@ -136,6 +130,7 @@ pub(super) fn feature_bounds_inside_rect_margin_with_grid(
         && exact_lt_with_grid(feature_max.y, max.y - margin, grid)
 }
 
+/// Test-only finite keepout comparison after binary64 radius arithmetic.
 #[cfg(test)]
 fn circle_inside_rect_with_grid(
     center: [f64; 2],
@@ -154,31 +149,32 @@ fn circle_inside_rect_with_grid(
         && exact_le_with_grid(center[1] + radius, max.y, grid)
 }
 
-fn exact_eq_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
-    exact_cmp_with_grid(left, right, grid)
-        .is_some_and(|ordering| ordering == std::cmp::Ordering::Equal)
-}
-
+/// Require a certified non-strict lower bound on the supplied finite value.
 fn exact_ge_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
     exact_cmp_with_grid(left, right, grid)
         .is_some_and(|ordering| ordering != std::cmp::Ordering::Less)
 }
 
+/// Require a strict lower bound so equality stays in the review band.
 fn exact_gt_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
     exact_cmp_with_grid(left, right, grid)
         .is_some_and(|ordering| ordering == std::cmp::Ordering::Greater)
 }
 
+/// Require a certified non-strict upper bound on the supplied finite value.
 fn exact_le_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
     exact_cmp_with_grid(left, right, grid)
         .is_some_and(|ordering| ordering != std::cmp::Ordering::Greater)
 }
 
+/// Require a strict upper bound so equality stays in the review band.
 fn exact_lt_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> bool {
     exact_cmp_with_grid(left, right, grid)
         .is_some_and(|ordering| ordering == std::cmp::Ordering::Less)
 }
 
+/// Lift both binary64 values exactly and compare under STRICT. Grid metadata
+/// does not recover precision lost before the lift. Decline nonfinite inputs.
 fn exact_cmp_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> Option<std::cmp::Ordering> {
     // These outline helpers are broad/narrow phase gates: accepting a rectangle
     // or an interior feature may bypass a slower CSG check, so the comparison
@@ -191,6 +187,7 @@ fn exact_cmp_with_grid(left: f64, right: f64, grid: SourceGridFacts) -> Option<s
     compare_reals(&left, &right, PREDICATE_POLICY).value()
 }
 
+/// Native outline recognition and finite broad-phase boundary cases.
 #[cfg(test)]
 mod tests {
     use crate::LayerMetadata;
@@ -199,6 +196,7 @@ mod tests {
 
     use super::*;
 
+    /// Construct an unrotated rectangle with a diagnostic layer label.
     fn region_rect(center: [f64; 2], size: [f64; 2]) -> PcbRegion {
         polygons_to_profile(
             vec![rect_polygon(center, size, 0.0)],
@@ -208,6 +206,7 @@ mod tests {
         )
     }
 
+    /// Attach an exact center and a high-voltage net to the test feature.
     fn copper_rect(center: [f64; 2], size: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -221,6 +220,57 @@ mod tests {
         }
     }
 
+    /// All four vertices lie on box edges. The missing corner still
+    /// places this drill outside the diamond and must reach difference.
+    #[test]
+    fn diamond_outline_cannot_hide_a_drill_outside_the_board() {
+        let outline = crate::geometry::polygon_to_profile(
+            crate::geometry::polygon_from_points(vec![[0., 5.], [5., 0.], [10., 5.], [5., 10.]]),
+            None,
+        );
+        let drill = DrillFeature {
+            location: [1.into(), 1.into()],
+            diameter: 1.into(),
+            net: None,
+            plated: false,
+        };
+        let violations = crate::checks::board_outline_drill_clearance_with_grid(
+            "holes",
+            "diamond",
+            &outline,
+            &[drill],
+            &[],
+            &0.into(),
+            &0.into(),
+            SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
+        );
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].check, "board-outline-drill-clearance");
+        assert!(axis_aligned_outline_rect(&outline).is_none());
+    }
+
+    /// A square report cannot supply a rectangle certificate for a disk.
+    #[test]
+    fn rectangle_requires_a_native_line_loop() {
+        let disk = crate::geometry::circle_polygon([0., 0.], 1., 16);
+        let square = rect_polygon([0., 0.], [2., 2.], 0.);
+        let polygon = crate::geometry::Polygon::from_shared_exact_region(
+            disk.shared_exact_region(),
+            square.exterior().clone(),
+            vec![],
+        );
+        assert!(axis_aligned_outline_rect(&polygons_to_profile(vec![polygon], None)).is_none());
+    }
+
+    /// At 2^54 the two native X bounds are distinct but round to
+    /// the same report coordinate. The finite rectangle gate must decline.
+    #[test]
+    fn rectangle_rejects_rounded_extrema() {
+        let outline = region_rect([2_f64.powi(54), 0.], [1., 2.]);
+        assert!(axis_aligned_outline_rect(&outline).is_none());
+    }
+
+    /// Recover all four extrema of a square with representable corners.
     #[test]
     fn axis_aligned_outline_rect_accepts_simple_box() {
         let outline = region_rect([50.0, 50.0], [100.0, 100.0]);
@@ -234,6 +284,7 @@ mod tests {
         assert_eq!(rect.max().y, 100.0);
     }
 
+    /// Retain the simple-box shortcut with Gerber source metadata.
     #[test]
     fn axis_aligned_outline_rect_accepts_retained_gerber_grid() {
         let outline = region_rect([50.0, 50.0], [100.0, 100.0]);
@@ -245,6 +296,7 @@ mod tests {
         assert_eq!(rect.min().x, 0.0);
     }
 
+    /// A slanted fourth edge cannot be snapped to a vertical board side.
     #[test]
     fn axis_aligned_outline_rect_rejects_near_edge_epsilon_drift() {
         let polygon = crate::geometry::polygon_from_points(vec![
@@ -266,6 +318,7 @@ mod tests {
         );
     }
 
+    /// Cull the clear interior feature while retaining exact contact with the review band.
     #[test]
     fn feature_margin_predicate_is_strict_at_edge_band_boundary() {
         let outline = region_rect([50.0, 50.0], [100.0, 100.0]);
@@ -285,6 +338,7 @@ mod tests {
         );
     }
 
+    /// Check a central finite keepout under Excellon source metadata.
     #[test]
     fn drill_keepout_inside_rect_accepts_retained_excellon_grid() {
         let outline = region_rect([50.0, 50.0], [100.0, 100.0]);

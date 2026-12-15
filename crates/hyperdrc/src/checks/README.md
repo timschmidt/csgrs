@@ -299,7 +299,11 @@ keepout/copper CSG intersection so sparse drill fields do not devolve into
 all-copper scans, and its trace separates broad drill/copper candidates from
 exact keepout intersections.
 `board-outline-drill-clearance` skips exact difference geometry for circular
-keepouts analytically contained by rectangular board outlines. `drill-spacing`
+keepouts analytically contained by rectangular board outlines. The shared
+rectangle check requires one native loop of four alternating horizontal
+and vertical lines, no holes and losslessly representable box coordinates.
+A diamond with each vertex on a bounding edge still requires the full check.
+`drill-spacing`
 uses a drill-center grid before exact edge-gap review so large sparse drill
 tables do not require an all-pairs distance pass, with broad and exact pair
 counts in trace output. Castellation intent and undersized castellation-hole

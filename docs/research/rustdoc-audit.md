@@ -42534,6 +42534,100 @@ Verified 65 files (212,981 bytes) on local evidence branch
 The record digest is
 `bcf2ae355be6f29db3ef2eea3b2849488a006e8999e5f7f6a2aed3e6e802884f`.
 
+## HyperDRC native unions and rectangular outlines (15 December 2026)
+
+On `2e507c327` four aggregation regressions and three outline regressions
+failed. Union with empty material lost a split boundary definition.
+Aggregation rebuilt a covering rectangle. An approximate admission
+that collapsed a positive cap of height `2^-1024` could pass strict
+emptiness and board aggregation. The outline shortcut accepted a diamond,
+a disk with a square report and a rectangle with distinct X extrema
+rounding to the same binary64 value. The diamond hid a drill outside
+the board. The existing Boolean gateway guard also caught a direct
+teardrop intersection.
+
+### Reviewed scope and decisions
+
+Reviewed all of `crates/hyperdrc/src/checks/outline.rs`,
+`crates/hyperdrc/src/geometry/rectangle.rs`,
+`crates/hyperdrc/src/geometry/region.rs`,
+`crates/hyperdrc/src/kicad/model.rs`,
+`crates/hyperdrc/src/region/operations.rs`,
+`crates/hyperdrc/tests/native_aggregation.rs` and
+`crates/hyperdrc/tests/native_aggregation_memory.rs`.
+Reviewed the owner checks in `crates/hyperdrc/src/lib.rs`, geometry
+exports in `crates/hyperdrc/src/geometry.rs`, the intersection gateway
+and guard in `crates/hyperdrc/src/checks/mod.rs` and teardrop consumers
+in `crates/hyperdrc/src/checks/board.rs`. Followed panel and drill
+callers in `crates/hyperdrc/src/checks/mechanical.rs` and
+`crates/hyperdrc/src/checks/drill.rs`. Those reviews remain partial.
+
+For P4, P6, P9–P11, P13, P16, P19–P20, P30 and P35–P37, PCB decisions
+require strict admission even before empty and repeated-owner identities.
+Native export checks construction and work limits and carries inherited
+qualification into the caller's policy. The regressions cover empty and
+nonempty qualified results, selected and excluded layers, policy changes,
+denial, retry, holes, a protruding disk and a strip extending `2^-56`
+beyond a proposed cover. Report occurrences remain in source order.
+
+A single hole-free loop of four alternating nonzero horizontal and
+vertical lines proves a rectangle. Outline culling also requires lossless
+finite extrema. Aggregation can reuse a rectangle containing every
+certified envelope. When all nonempty inputs are rectangles, consecutive
+boxes spanning the same closed interval on one axis can merge if their
+other intervals meet. Each merge removes one pending box. Hypercurve
+regularizes the remaining contours. Gaps, missing corners and uncertain
+comparisons cannot justify merging. The teardrop regression now checks
+the failed operation and anchor label alongside both independent findings.
+
+### Evidence and limits
+
+The original panel fixture was still running after four minutes
+in release mode. Its timer covers only the check after construction.
+We stopped superseded runs while that case was outstanding. New
+controls require two arrangement inputs from 1,001 rectangles and check
+exact area, membership, detached material, report order and a gap of
+`2^-53`. The original panel check and two
+construction tests then took 1.31 s together in debug. The allocation
+test observed 13,092 and 32,636 retained requested bytes for 16 and 64
+inputs. An initial parallel dense pad timer failure passed in isolation,
+in the six-thread debug selection and in release.
+
+In the preceding record the required KiCad smoke worker took 132.906 s.
+The unchanged 120 s limit passed in release and in a separate run
+lasting 77.26 s including harness overhead. The two release CLI reports
+matched the base bytes with 12 and 201 findings. Three HVP109A width
+differences remain uncertain. CPArti aggregation dropped from 47.467 s
+to 0.501 s in separate sampled processes. Three layers had covering
+zones. In2.Cu had a protruding feature. Boundary counts matched on all
+five layers. The [tradeoff ledger](feature-tradeoffs.md) includes both
+complete CLI observations and the higher HVP109A time and RSS. These
+are shared-host observations for the named inputs.
+
+Passed 1,081 selected debug tests, 24 aggregation and memory tests,
+two README tests, three doctests, example and help runs. The all-feature
+HyperDRC release suite passed 1,655 library tests, 119 integration
+tests, five performance atlas example tests and three doctests. All
+three required fixture timers passed.
+Six Hypercircuit Easyduino snapshots and the check plan passed. Also
+passed all-target HyperDRC Clippy, public and private Rustdoc with
+warnings denied, formatting, package listing and diff checks. Full
+workspace workflows remain waived for this session.
+
+With hidden items included and derived trait members excluded, ordinary
+and unit inventories recorded 2,628/4,179 and 2,744/4,626 for HyperDRC.
+The five fully reviewed source files had no missing items. Both
+integration files recorded 10/10. Checked expanded comments on 23
+aggregation tests, the allocation test, two region tests, eight outline
+tests, 14 projection tests, the gateway and teardrop regressions and
+two README tests. Six rendered passages and 43 comment removal controls
+passed. Counts elsewhere include placeholders and partial reviews.
+
+Verified 69 files (435,545 bytes) on local evidence branch
+`rustdoc-hyperdrc-aggregate-20261215` at `ef7d5fbf7cf6f1bc6759bb6c27fd966ec4803e50`.
+The record digest is
+`92cb92b8b657c1b3050c76d850466b5acbcc55741993d45b4209bba2cce39537`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42547,8 +42641,9 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
-Trace repeated native contour promotion in board aggregation and the
-three HVP109A opening differences under the original KiCad smoke limit. Follow
+Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
+Check the drill broad-phase radius conversion for native values outside
+binary64 and the effect of rounded margins on finite outline culling. Follow
 the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board
