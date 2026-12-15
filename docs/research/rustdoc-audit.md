@@ -39549,6 +39549,91 @@ suites passed 14 and seven tests. The repository budget passed. The
 inventory finds 280 of 3,254 Rust sources without an exact ledger
 reference. Full CI remains waived for this session.
 
+## Hypercircuit layout, placement and class resolution (2026-12-15)
+
+Against `67656a57a`, read `crates/hypercircuit/src/layout.rs`,
+`crates/hypercircuit/src/placement.rs` and
+`crates/hypercircuit/tests/placement.rs`, including the constraint,
+score, board, envelope and policy helpers. Checked the relevant paths
+in `crates/hypercircuit/src/predicate.rs`,
+`crates/hypercircuit/src/authoring.rs`,
+`crates/hypercircuit/src/autoroute.rs`,
+`crates/hypercircuit/src/routing.rs` and
+`crates/hypercircuit/tests/autoroute.rs`. Traced release, mapped
+pad centers, named via precedence and class handoff. Recorded public
+diagnostic changes in `crates/hypercircuit/CHANGELOG.md` and
+`docs/MIGRATIONS.md`. Updated the migration digest in
+`docs/research/rustdoc-integration-status.json`.
+
+Retained corrections under P6, P8, P19, P30 and P35–P37, with 13 new
+tests across placement and autorouting.
+
+- On 256 KiB native thread stacks, the 256-class cycle and the
+  1,024-instance relative chain both aborted before the change.
+  Iterate parent paths and resolve from the root back to each leaf.
+  Check every class lineage after repairing the cycle and the exact
+  accumulated displacement in the placement chain. Reject synthetic
+  coordinates downstream of cyclic drivers. Keep the affected authored
+  positions and skip checks that would consume a nonexistent origin.
+- An unresolved equality gave a false alignment violation and the
+  direct pin audit reported an invalid policy. Keep the constraint or
+  field, refinement request and last decision stage. A later proved
+  mismatch suffices for a conjunction and one equal angle establishes
+  membership. The regression also checks inclusive region and distance
+  limits, structural refusals through search and unresolved satisfaction
+  through release. The search policy's own sign checks still name the
+  field without the refinement detail.
+- An empty polygon pad panicked. Unordered courtyard vertices allowed
+  a smaller body to replace the selected envelope. Reject malformed
+  fallback dimensions and stop bounding that component on an undecided
+  extremum. The regressions cover all three envelope sources. Disjoint
+  angle or side choices used to traverse a grid that could never spend a
+  candidate, even reporting an irrelevant grid comparison failure.
+  Stop after the original trial when there is no orientation to try.
+- Routing emitted a width of one under an inherited minimum of two.
+  Emit the larger width for complete rules while preserving declarations.
+  Validation admitted an inherited drill of two inside a land of one.
+  Check the resolved pair when no named style takes precedence. Keep
+  equality admissible here. A separate symbolic fixture checks both
+  undecided orders with positive dimensions.
+
+Private HTML and JSON with layout alone and with drc, interchange and
+lceda show 609/609 named items in layout, 157/157 in placement, 115/115
+in routing, 471/471 in autoroute and 17/17 in predicate, excluding
+derived members. Inspected rendered constraint, envelope, resolution
+and routing contracts. Expanded test bodies have documentation on
+27/27 and 83/83 library tests, 18/18 and 19/19 placement tests, and
+65/65 and 69/69 autoroute tests respectively. Two combined library
+proptests use generated doc attributes, verified in the expansion.
+These counts measure attachment separately from semantic review.
+
+On x86_64 Linux, Xeon E5-2680 v2, rustc 1.100.0, locked combined
+dev dependencies, no incremental compilation or debuginfo, summed
+object text grew from 23,458,303 to 23,490,611 bytes and rlib size
+from 140,586,224 to 140,757,544 bytes. For completed 256-class chains
+with every lineage and inherited plane flag checked, allocation requests
+fell from 100,518 to 33,967 and requested bytes from 4,350,018 to
+2,593,395. A single class went from 10 to 8 requests but from 998 to
+1,004 bytes. Returned lineage storage remains quadratic for a chain.
+No timing, peak memory or shipped binary improvement is claimed.
+
+Locked Hypercircuit tests passed for layout alone (144 across library,
+placement, autoroute, layout, layout module and authoring) and combined
+(269 with CLI, interchange, workflow, release workflow, materialization
+and stitching added). Clippy denied warnings for both selections and the
+default library. Private Cargo docs with combined features and direct
+private Rustdoc builds denied warnings. Verbose Cargo logs include
+third-party warnings. Workspace formatting, the 14 scope and seven
+field tests and the repository budget passed. Of 3,254 Rust paths, 279
+still lack an exact ledger reference. Full CI remains waived.
+
+The compact local evidence record on `rustdoc-layout-20261215` in
+csgrs-evidence is commit `ceca481c071b65602042041bd46c4dbb2d0d7509`.
+Verified its 16 files (46,718 bytes) separately with
+`scripts/evidence_archive.py`. Its digest in `docs/evidence-archive.tsv` is
+`483c6a0d3f25379ffac0e58d0313b8680e92d7e9596d3711f20769be071c52da`.
+The evidence repository was not published.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39562,10 +39647,13 @@ import. Trace process coverage when aggregation is disabled or blocked,
 inherited materialization certainty and capability profile digest failures.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
-Continue the layout audit with its remaining private and variant fields,
-placement helpers and class resolver. Check pair and via clearance between
-provisional paths, unresolved placement probe dimensions and ordering
-failures in routing sort callbacks. Follow ts-circuit intake through repeated
+Check structural admission of pad geometry and pad and keepout layers.
+Trace incomplete class rules, differential pair sizing, authoring diagnostics
+and candidate distance checks using authored peer orientations. Review
+unresolved feasibility versus board containment in search and the cost
+of enumerating orientations before the candidate limit. Check pair and via
+clearance between provisional paths and ordering failures in routing sort
+callbacks. Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 the interaction of back-side pad layer mapping with nonconsecutive conductor
 IDs across import, placement, routing and materialization.

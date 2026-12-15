@@ -2159,11 +2159,9 @@ fn invalid_or_unknown_via_styles_fail_structural_validation() {
     )));
 }
 
-/// Isolate three ambiguous or invalid class assignments. Check the diagnostics for an
-/// absent parent, a two-class cycle and two direct owners of net A.
-#[test]
-fn net_class_inheritance_rejects_missing_parents_cycles_and_ambiguous_nets() {
-    let make_class = |id: &str, parent: Option<&str>, nets: Vec<NetId>| NetClass {
+/// Build an empty policy to isolate one inheritance or routing condition.
+fn make_class(id: &str, parent: Option<&str>, nets: Vec<NetId>) -> NetClass {
+    NetClass {
         id: NetClassId::new(id).unwrap(),
         parent: parent.map(|parent| NetClassId::new(parent).unwrap()),
         nets,
@@ -2178,8 +2176,13 @@ fn net_class_inheritance_rejects_missing_parents_cycles_and_ambiguous_nets() {
         target_impedance_ohms: None,
         impedance_tolerance_ohms: None,
         requires_reference_plane: false,
-    };
+    }
+}
 
+/// Isolate three ambiguous or invalid class assignments. Check the diagnostics for an
+/// absent parent, a two-class cycle and two direct owners of net A.
+#[test]
+fn net_class_inheritance_rejects_missing_parents_cycles_and_ambiguous_nets() {
     let (circuit, mut missing) = fixture(true);
     missing
         .rules
@@ -4126,4 +4129,120 @@ fn handoff_keepout_covers_exactly_the_selected_features() {
             assert!(finding.layers.iter().any(|key| key == "keepout:A0-area"));
         }
     }
+}
+
+/// Resolve a cycle through many forward references without recursion.
+/// After cutting it, every lineage must run from the base to its own class.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn deep_net_class_resolution_uses_bounded_stack() {
+    let mut rules = PcbDesignRules::default();
+    let n = 256;
+    for i in 0..n {
+        rules.net_classes.push(make_class(
+            &i.to_string(),
+            Some(&((i + 1) % n).to_string()),
+            Vec::new(),
+        ));
+    }
+    rules.net_classes[n - 1].requires_reference_plane = true;
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            assert_eq!(
+                rules.resolve_net_classes().unwrap_err(),
+                hypercircuit::NetClassResolutionError::InheritanceCycle(
+                    NetClassId::new("0").unwrap()
+                )
+            );
+            rules.net_classes[n - 1].parent = None;
+            let resolved = rules.resolve_net_classes().unwrap();
+            assert_eq!(resolved.len(), n);
+            for (index, class) in resolved.iter().enumerate() {
+                assert_eq!(class.id, rules.net_classes[index].id);
+                assert!(class.requires_reference_plane);
+                assert!(
+                    class
+                        .lineage
+                        .iter()
+                        .eq(rules.net_classes[index..].iter().rev().map(|c| &c.id))
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A child preference cannot relax the minimum width inherited from a base.
+#[test]
+fn effective_net_class_respects_inherited_minimum() {
+    let (circuit, mut layout) = fixture(true);
+    let mut base = make_class("base", None, vec![]);
+    base.min_trace_width = Some(Real::from(2));
+    base.min_clearance = Some(Real::one());
+    let mut child = make_class("child", Some("base"), vec![NetId::new("A").unwrap()]);
+    child.preferred_trace_width = Some(Real::one());
+    layout.rules.net_classes = vec![child, base];
+    let handoff = RoutingProblemReport::from_layout(&circuit, &layout).unwrap();
+    assert_eq!(handoff.problem.rules.len(), 1);
+    assert_eq!(handoff.problem.rules[0].width, Real::from(2));
+    assert_eq!(
+        handoff.problem.net_classes[0].preferred_trace_width,
+        Some(Real::one())
+    );
+}
+
+/// A preference pair assembled across two classes must still make a valid via.
+#[test]
+fn effective_net_class_rejects_oversized_inherited_drill() {
+    let (circuit, mut layout) = fixture(true);
+    let mut base = make_class("base", None, vec![]);
+    base.preferred_via_drill_diameter = Some(Real::from(2));
+    let mut child = make_class("child", Some("base"), vec![NetId::new("A").unwrap()]);
+    child.preferred_via_land_diameter = Some(Real::one());
+    let id = child.id.clone();
+    layout.rules.net_classes = vec![child, base];
+    assert_eq!(
+        layout.validate(&circuit).issues,
+        [LayoutValidationIssue::InvalidNetClassConstraint(id)]
+    );
+    assert!(RoutingProblemReport::from_layout(&circuit, &layout).is_err());
+    layout.rules.net_classes[0].preferred_via_land_diameter = Some(Real::from(2));
+    assert!(layout.validate(&circuit).is_valid());
+}
+
+/// Positive dimensions may have an undecided order. Preserve the strict
+/// receipt when choosing a width or checking whether the drill fits.
+#[test]
+fn effective_net_class_requires_a_decided_order() {
+    let (circuit, mut layout) = fixture(true);
+    let mut class = make_class("uncertain", None, vec![NetId::new("A").unwrap()]);
+    let id = class.id.clone();
+    let width = Real::one() + symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        compare_reals(&width, &Real::one(), hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected unresolved dimensions")
+    };
+    class.min_trace_width = Some(Real::one());
+    class.preferred_trace_width = Some(width.clone());
+    class.min_clearance = Some(Real::one());
+    layout.rules.net_classes = vec![class];
+    assert!(layout.validate(&circuit).is_valid());
+    assert!(
+        matches!(RoutingProblemReport::from_layout(&circuit,&layout),Err(hypercircuit::RoutingAdapterError::UndecidedWidth {class,needed:n,stage:s}) if class == id && n==needed && s==stage)
+    );
+    let class = &mut layout.rules.net_classes[0];
+    class.preferred_trace_width = None;
+    class.preferred_via_land_diameter = Some(Real::one());
+    class.preferred_via_drill_diameter = Some(width);
+    assert_eq!(
+        layout.validate(&circuit).issues,
+        [LayoutValidationIssue::UndecidedViaDimensions {
+            class: id,
+            needed,
+            stage
+        }]
+    );
 }

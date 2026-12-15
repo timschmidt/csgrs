@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit placement and inherited routing rules (2026-12-15)
+
+Update exhaustive matches for the following diagnostics. Keep the
+`needed` and `stage` values when reporting a refused strict comparison.
+
+- `LayoutValidationIssue::UndecidedPlacementConstraint` identifies a
+  region ordering or maximum distance whose validity is unknown.
+  `PlacementResolutionIssue::Undecided` carries that refusal or one
+  encountered while checking alignment, bounds, distance or rotation.
+  Search can surface it inside `PlacementSolveIssue::ConstraintResolution`.
+- `PlacementPinAccessIssue::UndecidedPolicy` names the field that stopped
+  the direct audit. A proved sign violation still yields `InvalidPolicy`.
+- `LayoutValidationIssue::UndecidedViaDimensions` identifies an effective
+  drill and land whose order could not be established.
+  `RoutingAdapterError::UndecidedWidth` stops a complete per-net rule
+  when the preferred width and minimum cannot be ordered.
+
+Check `is_satisfied()` before consuming resolved positions. A relative
+cycle leaves affected origins at their authored positions, including
+those depending on the cycle. Search distinguishes
+`PlacementSolveIssue::IndeterminateEnvelope` from `InvalidPadEnvelope`.
+The first means the selected envelope could not be bounded. The second
+identifies a malformed pad selected for bounding. Repair the geometry or
+resolve the undecided comparison and rerun search. Check `is_solved()`
+before applying a report. The search can still return provisional moves.
+
+Rebuild routing problems after class resolution. The emitted rule uses
+the larger of the effective preferred and minimum widths when both are
+present. The original declarations remain available. If a named style
+does not supply via geometry, ensure that the effective preferred drill
+does not exceed the land, even when the two fields come from different
+classes. A proved oversize yields `InvalidNetClassConstraint`. Equality
+passes this comparison. Check physical annular clearance separately.
+
 ## Hypercircuit stitching and ts-circuit routing (2026-12-15)
 
 Assign a conductor to each index in a stitching span. A gap now yields

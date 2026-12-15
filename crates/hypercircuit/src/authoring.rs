@@ -3808,6 +3808,7 @@ impl Design {
                 LayoutValidationIssue::DuplicateNetClass(candidate)
                     | LayoutValidationIssue::NetClassInheritanceCycle(candidate)
                     | LayoutValidationIssue::InvalidNetClassConstraint(candidate)
+                    | LayoutValidationIssue::UndecidedViaDimensions { class: candidate, .. }
                     | LayoutValidationIssue::UnknownNetClassParent {
                         class: candidate,
                         ..
@@ -4173,6 +4174,7 @@ impl Design {
                 issue,
                 LayoutValidationIssue::DuplicatePlacementConstraint(candidate)
                     | LayoutValidationIssue::InvalidPlacementConstraint(candidate)
+                    | LayoutValidationIssue::UndecidedPlacementConstraint { constraint: candidate, .. }
                     | LayoutValidationIssue::UnknownPlacementConstraintInstance {
                         constraint: candidate,
                         ..
@@ -4874,6 +4876,7 @@ impl Design {
             }
             LayoutValidationIssue::DuplicatePlacementConstraint(constraint)
             | LayoutValidationIssue::InvalidPlacementConstraint(constraint)
+            | LayoutValidationIssue::UndecidedPlacementConstraint { constraint, .. }
             | LayoutValidationIssue::UnknownPlacementConstraintInstance { constraint, .. } => {
                 vec![AuthoringTarget::PlacementConstraint(constraint.clone())]
             }
@@ -4933,6 +4936,7 @@ impl Design {
             }
             LayoutValidationIssue::DuplicateNetClass(class)
             | LayoutValidationIssue::NetClassInheritanceCycle(class)
+            | LayoutValidationIssue::UndecidedViaDimensions { class, .. }
             | LayoutValidationIssue::InvalidNetClassConstraint(class) => {
                 vec![AuthoringTarget::NetClass(class.clone())]
             }

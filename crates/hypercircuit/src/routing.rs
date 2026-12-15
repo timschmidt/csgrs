@@ -76,7 +76,8 @@ pub struct RoutingProblem {
     pub existing: SpecctraRoute,
     /// Circuit-owned via semantics in authored order followed by the derived stitching sites.
     pub existing_vias: Vec<PcbVia>,
-    /// Exact net-class width/clearance policy that was fully specified.
+    /// Fully specified width and clearance rules. A preferred width is
+    /// raised to the effective minimum when the minimum is greater.
     pub rules: Vec<SpecctraRouteRuleRecord>,
     /// Complete circuit-owned net classes, including named via-style selection.
     pub net_classes: Vec<ResolvedNetClass>,
@@ -230,6 +231,15 @@ pub enum RoutingAdapterError {
         /// Logical net that could not be encoded.
         NetId,
     ),
+    /// The preferred and minimum widths could not be ordered for a routing rule.
+    UndecidedWidth {
+        /// Most-derived class supplying the effective width pair.
+        class: crate::NetClassId,
+        /// Refinement needed to choose an admissible width.
+        needed: hyperlimit::RefinementNeed,
+        /// Last strict comparison stage.
+        stage: hyperlimit::Escalation,
+    },
     /// Existing semantic route could not become exact swept geometry.
     InvalidExistingRoute(
         /// Source route whose conversion failed.
@@ -276,6 +286,15 @@ impl std::fmt::Display for RoutingAdapterError {
                     net.as_str()
                 )
             }
+            Self::UndecidedWidth {
+                class,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "cannot order widths for class {} at {stage:?}, needs {needed:?}",
+                class.as_str()
+            ),
             Self::InvalidExistingRoute(route) => {
                 write!(formatter, "existing route {} is invalid", route.as_str())
             }
@@ -312,6 +331,8 @@ impl RoutingProblemReport {
     /// Validate the circuit and board before lowering placed terminals,
     /// routes, authored vias and realized stitching vias. A missing alias,
     /// failed copper conversion or denied stitching request stops the handoff.
+    /// When a complete rule has both widths, use the larger for each member.
+    /// An undecided order stops emission with [`RoutingAdapterError::UndecidedWidth`].
     ///
     /// Check [`Self::omissions`] for incomplete class rules, via-only keepouts
     /// and boundaries without certified orthogonal edges. Component-only
@@ -390,6 +411,21 @@ impl RoutingProblemReport {
             let (Some(clearance), Some(width)) = (&class.min_clearance, width) else {
                 omissions.push(RoutingProblemOmission::IncompleteNetClass(class.id.clone()));
                 continue;
+            };
+            let width = if let (Some(preferred), Some(minimum)) =
+                (&class.preferred_trace_width, &class.min_trace_width)
+                && !class.nets.is_empty()
+                && crate::predicate::required_order(preferred, minimum)
+                    .map_err(|error| RoutingAdapterError::UndecidedWidth {
+                        class: class.id.clone(),
+                        needed: error.needed,
+                        stage: error.stage,
+                    })?
+                    .is_lt()
+            {
+                minimum
+            } else {
+                width
             };
             for logical in &class.nets {
                 let net = aliases

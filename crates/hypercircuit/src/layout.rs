@@ -3,12 +3,14 @@
 //! These objects retain electrical identity, package intent, placement, and
 //! manufacturable feature parameters before geometry is materialized. Routes
 //! and vias lower to `hyperpath` carriers for certification; the optional
-//! `geometry` lowers the same retained objects to native Hypercurve regions.
+//! `geometry` feature lowers the same retained objects to native Hypercurve regions.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, UndecidedOrder, required_order};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod board_boundary;
+/// Retained outline segments and the geometry used for board containment.
 pub use board_boundary::{
     BoardBoundaryGeometry, BoardBoundaryGeometryError, BoardContour, BoardContourSegment,
     BoardOutline,
@@ -36,6 +38,7 @@ use crate::{
 pub enum LayerRole {
     /// Copper routing or plane layer.
     Copper(
+        /// Routing index referenced by artwork on this copper layer.
         #[cfg_attr(
             feature = "interchange",
             serde(with = "crate::interchange::trace_layer")
@@ -61,7 +64,10 @@ pub enum LayerRole {
     /// Component courtyard geometry.
     Courtyard,
     /// Named source-specific layer.
-    Custom(String),
+    Custom(
+        /// Source layer name retained for interchange.
+        String,
+    ),
 }
 
 /// Retained footprint artwork primitive in land-pattern-local coordinates.
@@ -127,6 +133,7 @@ pub struct LandPatternGraphic {
 pub enum StackupLayerKind {
     /// Conductive layer with a stable routing index.
     Conductor(
+        /// Index used by traces, zones and contiguous via spans.
         #[cfg_attr(
             feature = "interchange",
             serde(with = "crate::interchange::trace_layer")
@@ -138,7 +145,10 @@ pub enum StackupLayerKind {
     /// Solder-mask or coverlay dielectric.
     SolderMask,
     /// Other retained material layer.
-    Custom(String),
+    Custom(
+        /// Material classification supplied by the source stackup.
+        String,
+    ),
 }
 
 /// One exact-thickness layer in an ordered board stackup.
@@ -208,7 +218,8 @@ impl PcbStackup {
     }
 }
 
-/// Strict coordinate equality for contour connectivity and pad drill endpoints.
+/// Compare contour or artwork endpoints under the strict policy.
+/// An undecided X comparison returns early, as does a proved X mismatch.
 fn points_equal(first: &Point2, second: &Point2) -> Option<bool> {
     Some(first.x.predicate_eq(&second.x)? && first.y.predicate_eq(&second.y)?)
 }
@@ -239,19 +250,36 @@ impl BoardSide {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadShape {
     /// Circular land with exact diameter.
-    Circle { diameter: Real },
+    Circle {
+        /// Full copper diameter about the pad center.
+        diameter: Real,
+    },
     /// Axis-aligned rectangular land before placement rotation.
-    Rectangle { width: Real, height: Real },
+    Rectangle {
+        /// Full extent along the unrotated pad X axis.
+        width: Real,
+        /// Full extent along the unrotated pad Y axis.
+        height: Real,
+    },
     /// Rounded rectangle with an exact corner radius.
     RoundedRectangle {
+        /// Full extent along the unrotated pad X axis.
         width: Real,
+        /// Full extent along the unrotated pad Y axis.
         height: Real,
+        /// Radius of each circular corner before rotation.
         corner_radius: Real,
     },
     /// Capsule/obround land.
-    Obround { width: Real, height: Real },
+    Obround {
+        /// Full extent along the unrotated pad X axis.
+        width: Real,
+        /// Full extent along the unrotated pad Y axis.
+        height: Real,
+    },
     /// Arbitrary retained polygon relative to the pad center.
     Polygon {
+        /// Ordered boundary points in the local pad frame.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::points"))]
         vertices: Vec<Point2>,
     },
@@ -278,7 +306,10 @@ pub enum ViaMaskDisposition {
     /// Solder mask covers the via land on this surface.
     Tented,
     /// Emit a circular opening around the copper land with this exact radial margin.
-    Open { margin: Real },
+    Open {
+        /// Added to the land radius. The resulting diameter must be positive.
+        margin: Real,
+    },
 }
 
 /// Independently retained front/back solder-mask intent for a via.
@@ -292,6 +323,7 @@ pub struct ViaMaskIntent {
 }
 
 impl Default for ViaMaskIntent {
+    /// Leave both surfaces unspecified so no opening or tent is inferred.
     fn default() -> Self {
         Self {
             front: ViaMaskDisposition::Unspecified,
@@ -325,13 +357,19 @@ impl ViaMaskIntent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrillShape {
     /// Round drill hit.
-    Round { diameter: Real },
+    Round {
+        /// Circular opening diameter at the pad center.
+        diameter: Real,
+    },
     /// Routed slot described by a local centerline and cutter width.
     Slot {
+        /// First cutter center relative to the pad center before rotation.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         start: Point2,
+        /// Last cutter center in the same pad frame.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         end: Point2,
+        /// Cutter diameter along the slot, including both round ends.
         width: Real,
     },
 }
@@ -391,6 +429,9 @@ pub enum Pcb3dModelFormat {
     Gltf,
 }
 
+/// Infer a container from the ASCII case-insensitive suffix of the entire handle.
+/// Recognizes OBJ, STEP/STP, WRL/VRML and glTF/GLB. Other endings, including
+/// trailing queries, can leave the format unspecified. No content is read.
 pub(crate) fn pcb_3d_model_format_from_uri(uri: &str) -> Pcb3dModelFormat {
     let lower = uri.to_ascii_lowercase();
     if lower.ends_with(".obj") {
@@ -431,6 +472,7 @@ pub struct Pcb3dModelTransform {
 }
 
 impl Default for Pcb3dModelTransform {
+    /// Apply unit scale and zero rotation and translation on every axis.
     fn default() -> Self {
         Self {
             offset_x: Real::zero(),
@@ -452,7 +494,7 @@ impl Default for Pcb3dModelTransform {
 pub struct Pcb3dModelReference {
     /// Stable URI or package-store handle; HyperCircuit does not assume a filesystem.
     pub uri: String,
-    /// Declared source container, never guessed from a filename.
+    /// Retained container, which an importer may infer from the URI suffix.
     pub format: Pcb3dModelFormat,
     /// Exact transform from model coordinates into footprint-local coordinates.
     pub transform: Pcb3dModelTransform,
@@ -548,25 +590,33 @@ impl PcbPlacement {
     }
 }
 
-/// Exact relational or regional component-placement intent.
+/// Physical reference point for a placement distance constraint.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlacementAnchor {
     /// The retained footprint origin of one placed instance.
-    Instance(CircuitInstanceId),
+    Instance(
+        /// Placed component whose footprint origin serves as the anchor.
+        CircuitInstanceId,
+    ),
     /// The centroid of every physical pad mapped to one logical pin.
     Pin {
+        /// Placed component carrying the logical pin.
         instance: CircuitInstanceId,
+        /// Bound pin whose mapped pad centers receive equal weight.
         pin: PinRef,
     },
     /// The transformed center of one named physical pad.
     Pad {
+        /// Placed component selecting the land pattern.
         instance: CircuitInstanceId,
+        /// Local pad identity within that pattern.
         pad: PadId,
     },
 }
 
 impl PlacementAnchor {
+    /// Borrow the placement key without looking up a pad or computing a centroid.
     pub(crate) fn instance(&self) -> &CircuitInstanceId {
         match self {
             Self::Instance(instance) | Self::Pin { instance, .. } | Self::Pad { instance, .. } => {
@@ -582,43 +632,64 @@ impl PlacementAnchor {
 pub enum PlacementConstraintKind {
     /// Pin one instance origin to an exact board coordinate.
     Fixed {
+        /// Component whose origin this equation drives.
         instance: CircuitInstanceId,
+        /// Absolute origin in board coordinates, independent of rotation.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         position: Point2,
     },
     /// Place one instance at an exact offset from another resolved instance.
     Relative {
+        /// Component whose origin this equation drives.
         instance: CircuitInstanceId,
+        /// Distinct component whose resolved origin supplies the reference.
         anchor: CircuitInstanceId,
+        /// Displacement in board axes, independent of anchor orientation.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         offset: Point2,
     },
     /// Require instance origins to share one X coordinate.
-    AlignX { instances: Vec<CircuitInstanceId> },
+    AlignX {
+        /// At least two entries whose resolved X coordinates must coincide.
+        instances: Vec<CircuitInstanceId>,
+    },
     /// Require instance origins to share one Y coordinate.
-    AlignY { instances: Vec<CircuitInstanceId> },
+    AlignY {
+        /// At least two entries whose resolved Y coordinates must coincide.
+        instances: Vec<CircuitInstanceId>,
+    },
     /// Require an instance origin inside an inclusive axis-aligned region.
     Within {
+        /// Component tested at its origin, regardless of body extent.
         instance: CircuitInstanceId,
+        /// Inclusive lower bounds on both board coordinates.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         min: Point2,
+        /// Inclusive upper bounds, each at least its corresponding minimum.
         #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
         max: Point2,
     },
     /// Require two physical placement anchors to be no farther apart than `maximum`.
     WithinDistance {
+        /// First transformed origin, pad center or pin centroid.
         subject: PlacementAnchor,
+        /// Second point in the same board frame.
         anchor: PlacementAnchor,
+        /// Positive inclusive distance limit, squared for comparison.
         maximum: Real,
     },
     /// Restrict one instance to an authored set of exact rotations.
     AllowedRotations {
+        /// Component whose placement angle is constrained.
         instance: CircuitInstanceId,
+        /// Nonempty list of literal angles compared without reduction modulo 360.
         rotations_degrees: Vec<Real>,
     },
     /// Restrict one instance to one or both physical board sides.
     AllowedSides {
+        /// Component whose mounting face is constrained.
         instance: CircuitInstanceId,
+        /// Nonempty list of accepted mounting faces.
         sides: Vec<BoardSide>,
     },
 }
@@ -638,28 +709,58 @@ pub struct PlacementConstraint {
 pub enum PlacementResolutionIssue {
     /// Source layout failed structural validation.
     InvalidLayout,
+    /// Strict comparison did not determine whether a constraint holds.
+    Undecided {
+        /// Constraint whose first unresolved comparison remains necessary.
+        constraint: PlacementConstraintId,
+        /// Additional capability requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last decision stage.
+        stage: hyperlimit::Escalation,
+    },
     /// Relative placement dependencies contain a cycle.
-    RelativeCycle(CircuitInstanceId),
+    RelativeCycle(
+        /// First repeated instance on the offending dependency path.
+        CircuitInstanceId,
+    ),
     /// Resolved origins do not share the required X coordinate.
-    MisalignedX(PlacementConstraintId),
+    MisalignedX(
+        /// Alignment rule with a proved X mismatch.
+        PlacementConstraintId,
+    ),
     /// Resolved origins do not share the required Y coordinate.
-    MisalignedY(PlacementConstraintId),
+    MisalignedY(
+        /// Alignment rule with a proved Y mismatch.
+        PlacementConstraintId,
+    ),
     /// Resolved origin is outside the required region.
-    OutsideRegion(PlacementConstraintId),
+    OutsideRegion(
+        /// Region rule with at least one violated coordinate bound.
+        PlacementConstraintId,
+    ),
     /// Resolved physical anchors are farther apart than the authored maximum.
-    OutsideDistance(PlacementConstraintId),
+    OutsideDistance(
+        /// Distance rule whose squared limit was exceeded.
+        PlacementConstraintId,
+    ),
     /// Resolved rotation is absent from the allowed set.
-    DisallowedRotation(PlacementConstraintId),
+    DisallowedRotation(
+        /// Rule for which every listed angle differs from the placement.
+        PlacementConstraintId,
+    ),
     /// Resolved physical side is absent from the allowed set.
-    DisallowedSide(PlacementConstraintId),
+    DisallowedSide(
+        /// Rule omitting the mounted face.
+        PlacementConstraintId,
+    ),
 }
 
 /// Deterministically resolved placements plus exact constraint evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementResolutionReport {
-    /// Placements in authored order with fixed/relative origins applied.
+    /// Placements in authored order. Unresolved origins keep their input values.
     pub placements: Vec<PcbPlacement>,
-    /// Unsatisfied or cyclic constraints.
+    /// Validation failures, dependency cycles, proved violations and undecided checks.
     pub issues: Vec<PlacementResolutionIssue>,
 }
 
@@ -698,26 +799,38 @@ pub struct PcbRoute {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PcbRouteSegment {
     /// Straight segment owned by hyperpath.
-    Line(LinePathSegment),
+    Line(
+        /// Directed endpoints of the straight centerline.
+        LinePathSegment,
+    ),
     /// Exact directed circular arc owned and certified by hyperpath.
-    CircularArc(ExplicitCircularArc),
+    CircularArc(
+        /// Retained circle, endpoints and traversal direction.
+        ExplicitCircularArc,
+    ),
     /// Exact polynomial cubic Bezier owned by hyperpath.
-    CubicBezier(CubicBezier),
+    CubicBezier(
+        /// Ordered control points defining the cubic centerline.
+        CubicBezier,
+    ),
 }
 
 impl From<LinePathSegment> for PcbRouteSegment {
+    /// Wrap the directed line without changing its endpoints.
     fn from(segment: LinePathSegment) -> Self {
         Self::Line(segment)
     }
 }
 
 impl From<ExplicitCircularArc> for PcbRouteSegment {
+    /// Retain the selected circular arc and its direction.
     fn from(arc: ExplicitCircularArc) -> Self {
         Self::CircularArc(arc)
     }
 }
 
 impl From<CubicBezier> for PcbRouteSegment {
+    /// Keep the cubic control polygon without tessellation.
     fn from(bezier: CubicBezier) -> Self {
         Self::CubicBezier(bezier)
     }
@@ -744,7 +857,10 @@ impl PcbRouteSegment {
 }
 
 impl PcbRoute {
-    /// Lowers ordered semantic segments to hyperpath's exact route carriers.
+    /// Assign the supplied net alias and collect lines, arcs and cubics separately.
+    /// Order survives within each family. Keep the source for mixed traversal
+    /// and route identity. A rejected line sweep returns its construction error.
+    /// Curve widths and segment junctions need separate layout validation.
     pub fn to_hyperpath(&self, net: RoutingNetId) -> Result<SpecctraRoute, &'static str> {
         let mut traces = Vec::new();
         let mut arcs = Vec::new();
@@ -832,7 +948,9 @@ pub struct PcbVia {
 }
 
 impl PcbVia {
-    /// Lowers this via to the exact `hyperpath` via carrier.
+    /// Build a via stack using the supplied alias, span, geometry and plating.
+    /// Forward construction failures. Retain the source for the via identity,
+    /// mask treatments and validation against the actual board stackup.
     pub fn to_hyperpath(&self, net: RoutingNetId) -> Result<PcbViaStack, &'static str> {
         let intent = match self.plating {
             Plating::Plated => ViaDrillIntent::Plated,
@@ -923,6 +1041,7 @@ impl CopperZoneIslandPolicy {
 }
 
 impl Default for CopperZoneIslandPolicy {
+    /// Keep disconnected islands without imposing a minimum area.
     fn default() -> Self {
         Self::retain_all()
     }
@@ -1148,7 +1267,10 @@ pub struct ResolvedNetClass {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NetClassResolutionError {
     /// Two source classes share one stable identity.
-    DuplicateClass(NetClassId),
+    DuplicateClass(
+        /// Repeated identity that prevents an unambiguous parent lookup.
+        NetClassId,
+    ),
     /// A class references an absent base class.
     UnknownParent {
         /// Derived class.
@@ -1157,7 +1279,10 @@ pub enum NetClassResolutionError {
         parent: NetClassId,
     },
     /// A base-class cycle includes this class.
-    InheritanceCycle(NetClassId),
+    InheritanceCycle(
+        /// First repeated class while following parent references.
+        NetClassId,
+    ),
 }
 
 /// One layer span on which a named via construction may be used.
@@ -1402,7 +1527,13 @@ pub struct PcbDesignRules {
 }
 
 impl PcbDesignRules {
-    /// Resolves every net class in source order with base-to-derived provenance.
+    /// Resolve classes in source order, retaining the base-to-derived lineage.
+    ///
+    /// Nearest explicit values win. Net membership stays local and a required
+    /// reference plane remains required in descendants. Duplicate identities
+    /// fail before traversal. Missing parents and cycles abort the result.
+    /// Iterative traversal uses linear scratch space. The sum of returned
+    /// lineage lengths can be quadratic for a chain.
     pub fn resolve_net_classes(&self) -> Result<Vec<ResolvedNetClass>, NetClassResolutionError> {
         let mut indices = BTreeMap::new();
         for (index, class) in self.net_classes.iter().enumerate() {
@@ -1410,16 +1541,37 @@ impl PcbDesignRules {
                 return Err(NetClassResolutionError::DuplicateClass(class.id.clone()));
             }
         }
-        let mut states = vec![0_u8; self.net_classes.len()];
+        let mut visiting = vec![false; self.net_classes.len()];
         let mut resolved = vec![None; self.net_classes.len()];
-        for index in 0..self.net_classes.len() {
-            resolve_net_class(
-                index,
-                &self.net_classes,
-                &indices,
-                &mut states,
-                &mut resolved,
-            )?;
+        let mut path = Vec::new();
+        for start in 0..self.net_classes.len() {
+            let mut current = start;
+            while resolved[current].is_none() {
+                let class = &self.net_classes[current];
+                if visiting[current] {
+                    return Err(NetClassResolutionError::InheritanceCycle(class.id.clone()));
+                }
+                visiting[current] = true;
+                path.push(current);
+                let Some(parent) = &class.parent else { break };
+                current =
+                    *indices
+                        .get(parent)
+                        .ok_or_else(|| NetClassResolutionError::UnknownParent {
+                            class: class.id.clone(),
+                            parent: parent.clone(),
+                        })?;
+            }
+            while let Some(index) = path.pop() {
+                let class = &self.net_classes[index];
+                let parent = class.parent.as_ref().map(|id| {
+                    resolved[indices[id]]
+                        .as_ref()
+                        .expect("parent resolves before its child")
+                });
+                resolved[index] = Some(resolve_net_class(class, parent));
+                visiting[index] = false;
+            }
         }
         Ok(resolved
             .into_iter()
@@ -1428,111 +1580,69 @@ impl PcbDesignRules {
     }
 }
 
-fn resolve_net_class(
-    index: usize,
-    classes: &[NetClass],
-    indices: &BTreeMap<NetClassId, usize>,
-    states: &mut [u8],
-    cache: &mut [Option<ResolvedNetClass>],
-) -> Result<ResolvedNetClass, NetClassResolutionError> {
-    if let Some(resolved) = &cache[index] {
-        return Ok(resolved.clone());
-    }
-    if states[index] == 1 {
-        return Err(NetClassResolutionError::InheritanceCycle(
-            classes[index].id.clone(),
-        ));
-    }
-    states[index] = 1;
-    let class = &classes[index];
-    let parent = class
-        .parent
-        .as_ref()
-        .map(|parent| {
-            let parent_index = indices.get(parent).copied().ok_or_else(|| {
-                NetClassResolutionError::UnknownParent {
-                    class: class.id.clone(),
-                    parent: parent.clone(),
-                }
-            })?;
-            resolve_net_class(parent_index, classes, indices, states, cache)
-        })
-        .transpose()?;
+/// Merge one class with its already resolved parent. Clone only the fields
+/// retained by this output, including the complete path to its base.
+fn resolve_net_class(class: &NetClass, parent: Option<&ResolvedNetClass>) -> ResolvedNetClass {
     let inherit = |child: &Option<Real>, parent: Option<&Option<Real>>| {
         child.clone().or_else(|| parent.and_then(Clone::clone))
     };
-    let mut lineage = parent
-        .as_ref()
-        .map_or_else(Vec::new, |parent| parent.lineage.clone());
+    let mut lineage = parent.map_or_else(Vec::new, |parent| parent.lineage.clone());
     lineage.push(class.id.clone());
-    let resolved = ResolvedNetClass {
+    ResolvedNetClass {
         id: class.id.clone(),
         lineage,
         nets: class.nets.clone(),
         min_trace_width: inherit(
             &class.min_trace_width,
-            parent.as_ref().map(|parent| &parent.min_trace_width),
+            parent.map(|parent| &parent.min_trace_width),
         ),
         preferred_trace_width: inherit(
             &class.preferred_trace_width,
-            parent.as_ref().map(|parent| &parent.preferred_trace_width),
+            parent.map(|parent| &parent.preferred_trace_width),
         ),
         min_clearance: inherit(
             &class.min_clearance,
-            parent.as_ref().map(|parent| &parent.min_clearance),
+            parent.map(|parent| &parent.min_clearance),
         ),
         preferred_via_land_diameter: inherit(
             &class.preferred_via_land_diameter,
-            parent
-                .as_ref()
-                .map(|parent| &parent.preferred_via_land_diameter),
+            parent.map(|parent| &parent.preferred_via_land_diameter),
         ),
         preferred_via_drill_diameter: inherit(
             &class.preferred_via_drill_diameter,
-            parent
-                .as_ref()
-                .map(|parent| &parent.preferred_via_drill_diameter),
+            parent.map(|parent| &parent.preferred_via_drill_diameter),
         ),
-        preferred_via_style: class.preferred_via_style.clone().or_else(|| {
-            parent
-                .as_ref()
-                .and_then(|parent| parent.preferred_via_style.clone())
-        }),
-        max_length: inherit(
-            &class.max_length,
-            parent.as_ref().map(|parent| &parent.max_length),
-        ),
+        preferred_via_style: class
+            .preferred_via_style
+            .clone()
+            .or_else(|| parent.and_then(|parent| parent.preferred_via_style.clone())),
+        max_length: inherit(&class.max_length, parent.map(|parent| &parent.max_length)),
         max_via_count: class
             .max_via_count
-            .or_else(|| parent.as_ref().and_then(|parent| parent.max_via_count)),
+            .or_else(|| parent.and_then(|parent| parent.max_via_count)),
         target_impedance_ohms: inherit(
             &class.target_impedance_ohms,
-            parent.as_ref().map(|parent| &parent.target_impedance_ohms),
+            parent.map(|parent| &parent.target_impedance_ohms),
         ),
         impedance_tolerance_ohms: inherit(
             &class.impedance_tolerance_ohms,
-            parent
-                .as_ref()
-                .map(|parent| &parent.impedance_tolerance_ohms),
+            parent.map(|parent| &parent.impedance_tolerance_ohms),
         ),
         requires_reference_plane: class.requires_reference_plane
-            || parent
-                .as_ref()
-                .is_some_and(|parent| parent.requires_reference_plane),
-    };
-    states[index] = 2;
-    cache[index] = Some(resolved.clone());
-    Ok(resolved)
+            || parent.is_some_and(|parent| parent.requires_reference_plane),
+    }
 }
 
 /// Stable mapping between circuit net identities and `hyperpath` numeric ids.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RoutingNetAliases {
+    /// Logical keys ordered by identity, each mapped to its declaration index.
     aliases: BTreeMap<NetId, RoutingNetId>,
 }
 
 impl RoutingNetAliases {
-    /// Builds deterministic aliases in circuit net declaration order.
+    /// Assign zero-based aliases in circuit net declaration order.
+    /// Reject duplicate net identities or an index that exceeds `u32`.
     pub fn from_circuit(circuit: &Circuit) -> Result<Self, &'static str> {
         let mut aliases = BTreeMap::new();
         for (index, net) in circuit.nets.iter().enumerate() {
@@ -1599,38 +1709,59 @@ pub struct PcbLayout {
 /// Structural issue discovered before geometry or DRC lowering.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LayoutValidationIssue {
-    /// Exterior or cutout polygon has fewer than three vertices.
+    /// An exterior or cutout failed `BoardContour::is_valid`, including
+    /// undecided edge distinctness or cyclic adjacency.
     InvalidBoardContour,
     /// Stackup is empty or has no conductor.
     MissingCopperStackup,
-    /// Stackup layer thickness is not strictly positive.
-    NonPositiveLayerThickness(String),
+    /// Stackup layer thickness could not be proved positive.
+    NonPositiveLayerThickness(
+        /// Stackup name of the layer whose thickness failed admission.
+        String,
+    ),
     /// Two conductor layers use one routing index.
-    DuplicateRoutingLayer(TraceLayer),
+    DuplicateRoutingLayer(
+        /// Conductor index claimed by multiple stackup entries.
+        TraceLayer,
+    ),
     /// Two land patterns share one id.
-    DuplicateLandPattern(LandPatternId),
+    DuplicateLandPattern(
+        /// Repeated footprint key, which makes placement lookup ambiguous.
+        LandPatternId,
+    ),
     /// Two pads in one land pattern share one id.
     DuplicatePad {
+        /// Footprint that scopes the local identity.
         land_pattern: LandPatternId,
+        /// Local pad named by the offending entry.
         pad: PadId,
     },
     /// Pin map references a pad absent from its land pattern.
     UnknownMappedPad {
+        /// Footprint that scopes the local identity.
         land_pattern: LandPatternId,
+        /// Local pad named by the offending entry.
         pad: PadId,
     },
     /// Two artwork primitives share one identity in a land pattern.
     DuplicateLandPatternGraphic {
+        /// Footprint that scopes the local identity.
         land_pattern: LandPatternId,
+        /// Local artwork key within that pattern.
         graphic: LandPatternGraphicId,
     },
     /// Artwork dimensions or required vertex counts are invalid.
     InvalidLandPatternGraphic {
+        /// Footprint that scopes the local identity.
         land_pattern: LandPatternId,
+        /// Local artwork key within that pattern.
         graphic: LandPatternGraphicId,
     },
     /// Package body outline or dimensions are invalid.
-    InvalidLandPatternBody(LandPatternId),
+    InvalidLandPatternBody(
+        /// Pattern with too few body vertices or unverified height or standoff.
+        LandPatternId,
+    ),
     /// One independently retained package-model reference is invalid.
     InvalidPcb3dModelReference {
         /// Land pattern owning the reference.
@@ -1640,151 +1771,362 @@ pub enum LayoutValidationIssue {
     },
     /// One logical pin/pad pair is repeated in a land pattern.
     DuplicatePinPadMapping {
+        /// Footprint that scopes the local identity.
         land_pattern: LandPatternId,
+        /// Logical pin referenced by the binding or pad mapping.
         pin: PinRef,
+        /// Local pad named by the offending entry.
         pad: PadId,
     },
     /// Placement references a logical instance absent from the circuit.
-    UnknownPlacedInstance(CircuitInstanceId),
+    UnknownPlacedInstance(
+        /// Placement key missing from the circuit.
+        CircuitInstanceId,
+    ),
     /// Placement references an absent land pattern.
-    UnknownPlacementLandPattern(LandPatternId),
+    UnknownPlacementLandPattern(
+        /// Footprint requested by a placement but absent from the board.
+        LandPatternId,
+    ),
     /// One logical instance is placed more than once.
-    DuplicatePlacement(CircuitInstanceId),
+    DuplicatePlacement(
+        /// Circuit component with multiple board positions.
+        CircuitInstanceId,
+    ),
     /// Two placement constraints share one stable id.
-    DuplicatePlacementConstraint(PlacementConstraintId),
+    DuplicatePlacementConstraint(
+        /// Repeated key that prevents unique constraint attribution.
+        PlacementConstraintId,
+    ),
     /// A placement constraint references an unplaced logical instance.
     UnknownPlacementConstraintInstance {
+        /// Placement rule requiring the missing origin.
         constraint: PlacementConstraintId,
+        /// Circuit component whose placement or pin mapping is required.
         instance: CircuitInstanceId,
     },
-    /// Constraint has invalid arity, self-reference, or region ordering.
-    InvalidPlacementConstraint(PlacementConstraintId),
+    /// A region bound or positive distance requirement could not be verified.
+    UndecidedPlacementConstraint {
+        /// Constraint that could not be admitted.
+        constraint: PlacementConstraintId,
+        /// Requested arithmetic refinement.
+        needed: hyperlimit::RefinementNeed,
+        /// Last strict decision stage.
+        stage: hyperlimit::Escalation,
+    },
+    /// Constraint has invalid arity, references, region ordering or admissible choices.
+    InvalidPlacementConstraint(
+        /// Rule to inspect for malformed parameters or unavailable anchors.
+        PlacementConstraintId,
+    ),
     /// More than one fixed/relative equation drives one instance origin.
-    MultiplePlacementDrivers(CircuitInstanceId),
+    MultiplePlacementDrivers(
+        /// Origin with competing equations, even if the positions coincide.
+        CircuitInstanceId,
+    ),
     /// A connected pin on a placed instance has no physical pad mapping.
     MissingPlacedPinPad {
+        /// Circuit component whose placement or pin mapping is required.
         instance: CircuitInstanceId,
+        /// Logical pin referenced by the binding or pad mapping.
         pin: PinRef,
     },
     /// A placed land pattern maps a pin absent from the instance device model.
     UnknownPlacedPatternPin {
+        /// Circuit component whose placement or pin mapping is required.
         instance: CircuitInstanceId,
+        /// Logical pin referenced by the binding or pad mapping.
         pin: PinRef,
     },
     /// Route references an absent logical net.
-    UnknownRouteNet { route: RouteId, net: NetId },
+    UnknownRouteNet {
+        /// Route carrying the unresolved reference.
+        route: RouteId,
+        /// Logical net absent from the circuit.
+        net: NetId,
+    },
     /// Route references a conductor layer absent from the stackup.
-    UnknownRouteLayer { route: RouteId, layer: TraceLayer },
+    UnknownRouteLayer {
+        /// Route carrying the unresolved reference.
+        route: RouteId,
+        /// Routing index missing from the conductor stack.
+        layer: TraceLayer,
+    },
     /// Route has no centerline segments.
-    EmptyRoute(RouteId),
-    /// Route width is not strictly positive.
-    NonPositiveRouteWidth(RouteId),
-    /// Consecutive route segments are not connected exactly.
-    DisconnectedRoute(RouteId),
-    /// A circular route segment is as wide as or wider than its retained diameter.
-    InvalidRouteArcWidth(RouteId),
+    EmptyRoute(
+        /// Route requiring at least one centerline segment.
+        RouteId,
+    ),
+    /// Route width could not be proved positive.
+    NonPositiveRouteWidth(
+        /// Route whose finished width failed the strict sign check.
+        RouteId,
+    ),
+    /// Exact adjacency could not be proved for consecutive segments.
+    DisconnectedRoute(
+        /// Route containing a junction with unproved endpoint equality.
+        RouteId,
+    ),
+    /// A circular segment lacks proof that its width is below its diameter.
+    InvalidRouteArcWidth(
+        /// Route lacking a strictly positive inner radius for every bend.
+        RouteId,
+    ),
     /// Two routes share one id.
-    DuplicateRoute(RouteId),
+    DuplicateRoute(
+        /// Repeated key in the retained route list.
+        RouteId,
+    ),
     /// Via references an absent logical net.
-    UnknownViaNet { via: ViaId, net: NetId },
-    /// Via layer span, land, drill, or plating geometry is invalid.
-    InvalidVia(ViaId),
+    UnknownViaNet {
+        /// Via requesting the missing connection.
+        via: ViaId,
+        /// Logical net absent from the circuit.
+        net: NetId,
+    },
+    /// Via span, diameters, drill fit or mask opening failed validation.
+    InvalidVia(
+        /// Via whose span, drill fit, diameters or mask openings failed admission.
+        ViaId,
+    ),
     /// Two vias share one id.
-    DuplicateVia(ViaId),
+    DuplicateVia(
+        /// Repeated key in the retained via list.
+        ViaId,
+    ),
     /// Zone references an absent logical net.
-    UnknownZoneNet { zone: ZoneId, net: NetId },
+    UnknownZoneNet {
+        /// Copper fill carrying the unresolved reference.
+        zone: ZoneId,
+        /// Logical net absent from the circuit.
+        net: NetId,
+    },
     /// Zone references a conductor layer absent from the stackup.
-    UnknownZoneLayer { zone: ZoneId, layer: TraceLayer },
+    UnknownZoneLayer {
+        /// Copper fill carrying the unresolved reference.
+        zone: ZoneId,
+        /// Routing index missing from the conductor stack.
+        layer: TraceLayer,
+    },
     /// Zone boundary has fewer than three vertices.
-    InvalidZoneBoundary(ZoneId),
-    /// Zone clearance, hatch, or connection policy is invalid.
-    InvalidZonePolicy(ZoneId),
+    InvalidZoneBoundary(
+        /// Zone whose outline has fewer than three points.
+        ZoneId,
+    ),
+    /// A zone fabrication or connectivity policy failed validation.
+    InvalidZonePolicy(
+        /// Zone with a rejected fill, clearance, connection, island or stitching rule.
+        ZoneId,
+    ),
     /// Two zones share one id.
-    DuplicateZone(ZoneId),
+    DuplicateZone(
+        /// Repeated key among copper fills.
+        ZoneId,
+    ),
     /// Keepout boundary has fewer than three vertices.
-    InvalidKeepoutBoundary(KeepoutId),
+    InvalidKeepoutBoundary(
+        /// Exclusion with fewer than three polygon vertices.
+        KeepoutId,
+    ),
     /// Two keepouts share one id.
-    DuplicateKeepout(KeepoutId),
+    DuplicateKeepout(
+        /// Repeated key among board exclusions.
+        KeepoutId,
+    ),
     /// Two net classes share one identity.
-    DuplicateNetClass(NetClassId),
+    DuplicateNetClass(
+        /// Repeated key that prevents class inheritance resolution.
+        NetClassId,
+    ),
     /// A net class references an absent base class.
     UnknownNetClassParent {
+        /// Class declaring the unresolved reference.
         class: NetClassId,
+        /// Base class missing from the rule set.
         parent: NetClassId,
     },
     /// Net-class inheritance contains a cycle.
-    NetClassInheritanceCycle(NetClassId),
-    /// One net is assigned directly to more than one class.
-    NetInMultipleClasses(NetId),
+    NetClassInheritanceCycle(
+        /// Class revisited while tracing base classes.
+        NetClassId,
+    ),
+    /// A net occurs more than once in the direct class assignments.
+    NetInMultipleClasses(
+        /// Net repeated within or across direct membership lists.
+        NetId,
+    ),
     /// Two named via constructions share one identity.
-    DuplicateViaStyle(ViaStyleId),
+    DuplicateViaStyle(
+        /// Repeated key that makes named via selection ambiguous.
+        ViaStyleId,
+    ),
     /// A named via construction has invalid geometry, mask, or layer spans.
-    InvalidViaStyle(ViaStyleId),
+    InvalidViaStyle(
+        /// Construction whose geometry, mask or permitted span failed admission.
+        ViaStyleId,
+    ),
     /// A net class references an absent net.
-    UnknownNetClassNet { class: NetClassId, net: NetId },
+    UnknownNetClassNet {
+        /// Class declaring the unresolved reference.
+        class: NetClassId,
+        /// Logical net absent from the circuit.
+        net: NetId,
+    },
     /// A net class selects an absent named via construction.
     UnknownNetClassViaStyle {
+        /// Class declaring the unresolved reference.
         class: NetClassId,
+        /// Preferred construction missing from the named via styles.
         style: ViaStyleId,
     },
-    /// A rule scalar that must be positive is zero, negative, or indeterminate.
-    InvalidNetClassConstraint(NetClassId),
+    /// The preferred drill and land selected through inheritance could not be ordered.
+    UndecidedViaDimensions {
+        /// Derived class using the two dimensions.
+        class: NetClassId,
+        /// Refinement requested by the strict drill-to-land comparison.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage.
+        stage: hyperlimit::Escalation,
+    },
+    /// A positive rule dimension was unproved or an effective drill exceeded its land.
+    InvalidNetClassConstraint(
+        /// Class with an inadmissible dimension or an oversized effective drill.
+        NetClassId,
+    ),
     /// Two differential pairs share one identity.
-    DuplicateDifferentialPair(DifferentialPairId),
+    DuplicateDifferentialPair(
+        /// Repeated key for a paired routing request.
+        DifferentialPairId,
+    ),
     /// A differential pair references an absent net, repeats a net, or has invalid dimensions.
-    InvalidDifferentialPair(DifferentialPairId),
+    InvalidDifferentialPair(
+        /// Pair whose nets, dimensions or impedance specification failed validation.
+        DifferentialPairId,
+    ),
     /// Two route-constraint regions share one identity.
-    DuplicateRouteConstraintRegion(RouteConstraintRegionId),
+    DuplicateRouteConstraintRegion(
+        /// Repeated key among local layer and direction constraints.
+        RouteConstraintRegionId,
+    ),
     /// A route-constraint region references an absent logical net.
     UnknownRouteConstraintRegionNet {
+        /// Local routing region selecting the missing net.
         region: RouteConstraintRegionId,
+        /// Logical net absent from the circuit.
         net: NetId,
     },
     /// Region boundary, layer set, or direction set is invalid.
-    InvalidRouteConstraintRegion(RouteConstraintRegionId),
+    InvalidRouteConstraintRegion(
+        /// Region with a rejected boundary, layer or direction selection.
+        RouteConstraintRegionId,
+    ),
     /// Two regional width/clearance rules share one identity.
-    DuplicateRouteRuleRegion(RouteRuleRegionId),
+    DuplicateRouteRuleRegion(
+        /// Repeated key among local sizing overrides.
+        RouteRuleRegionId,
+    ),
     /// A regional rule references an absent logical net.
     UnknownRouteRuleRegionNet {
+        /// Local routing region selecting the missing net.
         region: RouteRuleRegionId,
+        /// Logical net absent from the circuit.
         net: NetId,
     },
     /// Regional boundary or width/clearance override is invalid.
-    InvalidRouteRuleRegion(RouteRuleRegionId),
+    InvalidRouteRuleRegion(
+        /// Region whose boundary or override failed admission.
+        RouteRuleRegionId,
+    ),
     /// Two escape policies share one identity.
-    DuplicateEscapePolicy(EscapePolicyId),
+    DuplicateEscapePolicy(
+        /// Repeated key among terminal escape rules.
+        EscapePolicyId,
+    ),
     /// An escape policy references an unplaced instance.
     UnknownEscapePolicyInstance {
+        /// Escape rule selecting the missing target.
         policy: EscapePolicyId,
+        /// Circuit component whose placement or pin mapping is required.
         instance: CircuitInstanceId,
     },
     /// An escape policy references an absent logical net.
-    UnknownEscapePolicyNet { policy: EscapePolicyId, net: NetId },
+    UnknownEscapePolicyNet {
+        /// Escape rule selecting the missing target.
+        policy: EscapePolicyId,
+        /// Logical net absent from the circuit.
+        net: NetId,
+    },
     /// Escape distance, layer set, direction set, or instance set is invalid.
-    InvalidEscapePolicy(EscapePolicyId),
+    InvalidEscapePolicy(
+        /// Policy with an inadmissible selection or escape distance.
+        EscapePolicyId,
+    ),
     /// Two tuning requests share one identity.
-    DuplicateLengthTuningPattern(LengthTuningPatternId),
+    DuplicateLengthTuningPattern(
+        /// Repeated key among length correction requests.
+        LengthTuningPatternId,
+    ),
     /// A tuning request references an absent net or a route on another net.
-    InvalidLengthTuningTarget(LengthTuningPatternId),
+    InvalidLengthTuningTarget(
+        /// Request that cannot identify a matching logical net and route.
+        LengthTuningPatternId,
+    ),
     /// Tuning geometry, tolerance, or generation bound is invalid.
-    InvalidLengthTuningPattern(LengthTuningPatternId),
+    InvalidLengthTuningPattern(
+        /// Request whose tuning parameters failed admission.
+        LengthTuningPatternId,
+    ),
     /// Two phase-tuning groups share one identity.
-    DuplicatePhaseTuningGroup(PhaseTuningGroupId),
+    DuplicatePhaseTuningGroup(
+        /// Repeated key among phase matching requests.
+        PhaseTuningGroupId,
+    ),
     /// A phase group references absent/repeated patterns or the wrong pair members.
-    InvalidPhaseTuningTarget(PhaseTuningGroupId),
+    InvalidPhaseTuningTarget(
+        /// Group with missing, repeated or mismatched tuning targets.
+        PhaseTuningGroupId,
+    ),
     /// A phase group has too few members or invalid skew/clearance dimensions.
-    InvalidPhaseTuningGroup(PhaseTuningGroupId),
+    InvalidPhaseTuningGroup(
+        /// Group whose size or numeric limits failed admission.
+        PhaseTuningGroupId,
+    ),
 }
 
 /// Deterministic structural validation result for a PCB layout.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LayoutValidationReport {
-    /// Every discovered issue in source order.
+    /// Issues in validation order. Class traversal stops at its first graph error.
     pub issues: Vec<LayoutValidationIssue>,
 }
 
 impl LayoutValidationReport {
-    /// True when layout identity and authored topology are structurally valid.
+    /// Keep each placement refusal and collapse unrelated structural
+    /// failures to one invalid-layout marker for resolution and search.
+    pub(crate) fn into_placement_issues(self) -> Vec<PlacementResolutionIssue> {
+        let mut issues = Vec::new();
+        let mut invalid = false;
+        for issue in self.issues {
+            if let LayoutValidationIssue::UndecidedPlacementConstraint {
+                constraint,
+                needed,
+                stage,
+            } = issue
+            {
+                issues.push(PlacementResolutionIssue::Undecided {
+                    constraint,
+                    needed,
+                    stage,
+                });
+            } else if !invalid {
+                invalid = true;
+                issues.push(PlacementResolutionIssue::InvalidLayout);
+            }
+        }
+        issues
+    }
+
+    /// True when `PcbLayout::validate` recorded no structural issues.
     pub fn is_valid(&self) -> bool {
         self.issues.is_empty()
     }
@@ -1810,8 +2152,12 @@ impl PcbLayout {
 
     /// Validates retained layout identity and references against its circuit.
     ///
-    /// This is structural validation, not DRC. Clearance, manufacturability,
-    /// stackup policy, and release readiness remain `hyperdrc` responsibilities.
+    /// Checks include bound pin coverage, route junctions, via spans and
+    /// selected rule dimensions. A failed numeric check can mean the strict
+    /// policy lacked a proof. Only some issues carry the arithmetic receipt.
+    /// Validate the circuit separately. Pad geometry, pad and keepout layer
+    /// coverage, filled topology, placement satisfaction and physical clearance
+    /// require additional checks before release.
     pub fn validate(&self, circuit: &Circuit) -> LayoutValidationReport {
         let mut issues = Vec::new();
         if !self.outline.exterior.is_valid()
@@ -2050,23 +2396,38 @@ impl PcbLayout {
                 PlacementConstraintKind::AlignX { instances }
                 | PlacementConstraintKind::AlignY { instances } => instances.len() < 2,
                 PlacementConstraintKind::Within { min, max, .. } => {
-                    !matches!(
-                        min.x.predicate_cmp(&max.x),
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    ) || !matches!(
-                        min.y.predicate_cmp(&max.y),
-                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                    )
+                    match orders_hold([(&min.x, &max.x), (&min.y, &max.y)], |order| !order.is_gt())
+                    {
+                        Ok(valid) => !valid,
+                        Err(UndecidedOrder { needed, stage }) => {
+                            issues.push(LayoutValidationIssue::UndecidedPlacementConstraint {
+                                constraint: constraint.id.clone(),
+                                needed,
+                                stage,
+                            });
+                            false
+                        }
+                    }
                 }
                 PlacementConstraintKind::WithinDistance {
                     subject,
                     anchor,
                     maximum,
-                } => {
-                    !is_strictly_positive(maximum)
-                        || !placement_anchor_exists(self, circuit, subject)
-                        || !placement_anchor_exists(self, circuit, anchor)
-                }
+                } => match hyperlimit::classify_real_sign(maximum, crate::PREDICATE_POLICY) {
+                    hyperlimit::PredicateOutcome::Decided { value, .. } => {
+                        value != hyperlimit::Sign::Positive
+                            || !placement_anchor_exists(self, circuit, subject)
+                            || !placement_anchor_exists(self, circuit, anchor)
+                    }
+                    hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+                        issues.push(LayoutValidationIssue::UndecidedPlacementConstraint {
+                            constraint: constraint.id.clone(),
+                            needed,
+                            stage,
+                        });
+                        false
+                    }
+                },
                 PlacementConstraintKind::AllowedRotations {
                     rotations_degrees, ..
                 } => rotations_degrees.is_empty(),
@@ -2313,18 +2674,42 @@ impl PcbLayout {
                 ));
             }
         }
-        if class_ids.len() == self.rules.net_classes.len()
-            && let Err(error) = self.rules.resolve_net_classes()
-        {
-            match error {
-                NetClassResolutionError::DuplicateClass(class) => {
+        if class_ids.len() == self.rules.net_classes.len() {
+            match self.rules.resolve_net_classes() {
+                Err(NetClassResolutionError::DuplicateClass(class)) => {
                     issues.push(LayoutValidationIssue::DuplicateNetClass(class));
                 }
-                NetClassResolutionError::UnknownParent { class, parent } => {
+                Err(NetClassResolutionError::UnknownParent { class, parent }) => {
                     issues.push(LayoutValidationIssue::UnknownNetClassParent { class, parent });
                 }
-                NetClassResolutionError::InheritanceCycle(class) => {
+                Err(NetClassResolutionError::InheritanceCycle(class)) => {
                     issues.push(LayoutValidationIssue::NetClassInheritanceCycle(class));
+                }
+                Ok(classes) => {
+                    for class in classes {
+                        // A named style supplies its own independently validated dimensions.
+                        if class.preferred_via_style.is_some() {
+                            continue;
+                        }
+                        if let (Some(drill), Some(land)) = (
+                            &class.preferred_via_drill_diameter,
+                            &class.preferred_via_land_diameter,
+                        ) {
+                            match required_order(drill, land) {
+                                Ok(Ordering::Greater) => issues.push(
+                                    LayoutValidationIssue::InvalidNetClassConstraint(class.id),
+                                ),
+                                Ok(_) => {}
+                                Err(UndecidedOrder { needed, stage }) => {
+                                    issues.push(LayoutValidationIssue::UndecidedViaDimensions {
+                                        class: class.id,
+                                        needed,
+                                        stage,
+                                    })
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2570,12 +2955,20 @@ impl PcbLayout {
         LayoutValidationReport { issues }
     }
 
-    /// Resolves fixed/relative origin equations, then certifies alignment and regions.
+    /// Apply fixed and relative equations and check the remaining constraints
+    /// with strict predicates. Origins retain authored order. A dependency cycle
+    /// leaves its members and dependents at their authored positions and skips
+    /// checks requiring their origins. Independent placements still resolve.
+    ///
+    /// Inspect [`PlacementResolutionReport::is_satisfied`] before using the
+    /// coordinates. Structural failures leave every origin unchanged.
     pub fn resolve_placement_constraints(&self, circuit: &Circuit) -> PlacementResolutionReport {
-        if !self.validate(circuit).is_valid() {
+        let validation = self.validate(circuit);
+        if !validation.is_valid() {
+            let issues = validation.into_placement_issues();
             return PlacementResolutionReport {
                 placements: self.placements.clone(),
-                issues: vec![PlacementResolutionIssue::InvalidLayout],
+                issues,
             };
         }
         let authored = self
@@ -2594,19 +2987,8 @@ impl PcbLayout {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
-        let mut resolved = BTreeMap::new();
-        let mut visiting = BTreeSet::new();
         let mut issues = Vec::new();
-        for instance in authored.keys() {
-            resolve_position(
-                instance,
-                &authored,
-                &drivers,
-                &mut resolved,
-                &mut visiting,
-                &mut issues,
-            );
-        }
+        let resolved = resolve_positions(&authored, &drivers, &mut issues);
         let mut placements = self.placements.clone();
         for placement in &mut placements {
             if let Some(position) = resolved.get(&placement.instance) {
@@ -2614,95 +2996,123 @@ impl PcbLayout {
             }
         }
         for constraint in &self.placement_constraints {
-            match &constraint.kind {
-                PlacementConstraintKind::AlignX { instances } => {
-                    if !aligned(instances, &resolved, |point| &point.x) {
-                        issues.push(PlacementResolutionIssue::MisalignedX(constraint.id.clone()));
+            let (decision, violation) = match &constraint.kind {
+                PlacementConstraintKind::AlignX { instances }
+                | PlacementConstraintKind::AlignY { instances } => {
+                    if instances.iter().any(|id| !resolved.contains_key(id)) {
+                        continue;
                     }
-                }
-                PlacementConstraintKind::AlignY { instances } => {
-                    if !aligned(instances, &resolved, |point| &point.y) {
-                        issues.push(PlacementResolutionIssue::MisalignedY(constraint.id.clone()));
-                    }
+                    let (coordinate, issue): (fn(&Point2) -> &Real, _) =
+                        if matches!(constraint.kind, PlacementConstraintKind::AlignX { .. }) {
+                            (
+                                |point| &point.x,
+                                PlacementResolutionIssue::MisalignedX(constraint.id.clone()),
+                            )
+                        } else {
+                            (
+                                |point| &point.y,
+                                PlacementResolutionIssue::MisalignedY(constraint.id.clone()),
+                            )
+                        };
+                    let first = coordinate(&resolved[&instances[0]]);
+                    (
+                        orders_hold(
+                            instances[1..]
+                                .iter()
+                                .map(|id| (coordinate(&resolved[id]), first)),
+                            Ordering::is_eq,
+                        ),
+                        issue,
+                    )
                 }
                 PlacementConstraintKind::Within { instance, min, max } => {
-                    let inside = resolved.get(instance).is_some_and(|point| {
-                        matches!(
-                            min.x.predicate_cmp(&point.x),
-                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                        ) && matches!(
-                            point.x.predicate_cmp(&max.x),
-                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                        ) && matches!(
-                            min.y.predicate_cmp(&point.y),
-                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                        ) && matches!(
-                            point.y.predicate_cmp(&max.y),
-                            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                        )
-                    });
-                    if !inside {
-                        issues.push(PlacementResolutionIssue::OutsideRegion(
-                            constraint.id.clone(),
-                        ));
-                    }
+                    let Some(point) = resolved.get(instance) else {
+                        continue;
+                    };
+                    (
+                        orders_hold(
+                            [
+                                (&min.x, &point.x),
+                                (&point.x, &max.x),
+                                (&min.y, &point.y),
+                                (&point.y, &max.y),
+                            ],
+                            |order| !order.is_gt(),
+                        ),
+                        PlacementResolutionIssue::OutsideRegion(constraint.id.clone()),
+                    )
                 }
                 PlacementConstraintKind::WithinDistance {
                     subject,
                     anchor,
                     maximum,
                 } => {
-                    let within = placement_anchor_point(self, &placements, subject)
-                        .zip(placement_anchor_point(self, &placements, anchor))
-                        .is_some_and(|(subject, anchor)| {
-                            let dx = subject.x - anchor.x;
-                            let dy = subject.y - anchor.y;
-                            matches!(
-                                (dx.clone() * dx + dy.clone() * dy)
-                                    .predicate_cmp(&(maximum.clone() * maximum.clone())),
-                                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                            )
-                        });
-                    if !within {
-                        issues.push(PlacementResolutionIssue::OutsideDistance(
-                            constraint.id.clone(),
-                        ));
+                    if !resolved.contains_key(subject.instance())
+                        || !resolved.contains_key(anchor.instance())
+                    {
+                        continue;
                     }
+                    let Some((subject, anchor)) =
+                        placement_anchor_point(self, &placements, subject)
+                            .zip(placement_anchor_point(self, &placements, anchor))
+                    else {
+                        issues.push(PlacementResolutionIssue::InvalidLayout);
+                        continue;
+                    };
+                    let dx = subject.x - anchor.x;
+                    let dy = subject.y - anchor.y;
+                    (
+                        required_order(&(&dx * &dx + &dy * &dy), &(maximum * maximum))
+                            .map(|order| !order.is_gt()),
+                        PlacementResolutionIssue::OutsideDistance(constraint.id.clone()),
+                    )
                 }
                 PlacementConstraintKind::AllowedRotations {
                     instance,
                     rotations_degrees,
                 } => {
-                    let allowed = placements.iter().any(|placement| {
-                        placement.instance == *instance
-                            && rotations_degrees.iter().any(|rotation| {
-                                rotation.predicate_eq(&placement.rotation_degrees) == Some(true)
-                            })
-                    });
-                    if !allowed {
-                        issues.push(PlacementResolutionIssue::DisallowedRotation(
-                            constraint.id.clone(),
-                        ));
-                    }
+                    let placement = placements
+                        .iter()
+                        .find(|p| &p.instance == instance)
+                        .expect("validated rotation constraint has a placement");
+                    (
+                        crate::placement::real_slice_contains(
+                            rotations_degrees,
+                            &placement.rotation_degrees,
+                        ),
+                        PlacementResolutionIssue::DisallowedRotation(constraint.id.clone()),
+                    )
                 }
                 PlacementConstraintKind::AllowedSides { instance, sides } => {
                     let allowed = placements.iter().any(|placement| {
                         placement.instance == *instance && sides.contains(&placement.side)
                     });
-                    if !allowed {
-                        issues.push(PlacementResolutionIssue::DisallowedSide(
-                            constraint.id.clone(),
-                        ));
-                    }
+                    (
+                        Ok(allowed),
+                        PlacementResolutionIssue::DisallowedSide(constraint.id.clone()),
+                    )
                 }
                 PlacementConstraintKind::Fixed { .. }
-                | PlacementConstraintKind::Relative { .. } => {}
+                | PlacementConstraintKind::Relative { .. } => continue,
+            };
+            match decision {
+                Ok(true) => {}
+                Ok(false) => issues.push(violation),
+                Err(UndecidedOrder { needed, stage }) => {
+                    issues.push(PlacementResolutionIssue::Undecided {
+                        constraint: constraint.id.clone(),
+                        needed,
+                        stage,
+                    })
+                }
             }
         }
         PlacementResolutionReport { placements, issues }
     }
 }
 
+/// Require a placement and footprint. Pin anchors also require a binding and
+/// at least one pad mapping. Pad anchors require the named pad itself.
 fn placement_anchor_exists(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -2738,6 +3148,10 @@ fn placement_anchor_exists(
     }
 }
 
+/// Resolve an anchor against the supplied placement snapshot. Pin anchors
+/// average transformed pad centers with equal weight. Validate the layout
+/// first, since missing pads drop out of that mean. Return `None` for a
+/// missing placement, unavailable pad or empty set of centers.
 pub(crate) fn placement_anchor_point(
     layout: &PcbLayout,
     placements: &[PcbPlacement],
@@ -2790,57 +3204,82 @@ pub(crate) fn placement_anchor_point(
     }
 }
 
-fn resolve_position(
-    instance: &CircuitInstanceId,
+/// Follow each single-driver path iteratively. Once a cycle is reached,
+/// exclude its entire dependent path from the map of usable coordinates.
+/// The first repeated instance identifies that cycle exactly once.
+fn resolve_positions(
     authored: &BTreeMap<CircuitInstanceId, Point2>,
     drivers: &BTreeMap<CircuitInstanceId, &PlacementConstraintKind>,
-    resolved: &mut BTreeMap<CircuitInstanceId, Point2>,
-    visiting: &mut BTreeSet<CircuitInstanceId>,
     issues: &mut Vec<PlacementResolutionIssue>,
-) -> Point2 {
-    if let Some(position) = resolved.get(instance) {
-        return position.clone();
-    }
-    if !visiting.insert(instance.clone()) {
-        issues.push(PlacementResolutionIssue::RelativeCycle(instance.clone()));
-        return authored[instance].clone();
-    }
-    let position = match drivers.get(instance) {
-        Some(PlacementConstraintKind::Fixed { position, .. }) => position.clone(),
-        Some(PlacementConstraintKind::Relative { anchor, offset, .. }) => {
-            let anchor = resolve_position(anchor, authored, drivers, resolved, visiting, issues);
-            Point2::new(anchor.x + offset.x.clone(), anchor.y + offset.y.clone())
+) -> BTreeMap<CircuitInstanceId, Point2> {
+    let mut resolved = BTreeMap::new();
+    let mut blocked = BTreeSet::new();
+    let mut visiting = BTreeSet::new();
+    let mut path = Vec::new();
+    for start in authored.keys() {
+        let mut current = start;
+        while !resolved.contains_key(current) && !blocked.contains(current) {
+            if !visiting.insert(current) {
+                issues.push(PlacementResolutionIssue::RelativeCycle(current.clone()));
+                blocked.insert(current);
+                break;
+            }
+            match drivers.get(current) {
+                Some(PlacementConstraintKind::Relative { anchor, offset, .. }) => {
+                    path.push((current, offset));
+                    current = anchor;
+                }
+                Some(PlacementConstraintKind::Fixed { position, .. }) => {
+                    resolved.insert(current.clone(), position.clone());
+                }
+                _ => {
+                    resolved.insert(current.clone(), authored[current].clone());
+                }
+            }
         }
-        _ => authored[instance].clone(),
-    };
-    visiting.remove(instance);
-    resolved.insert(instance.clone(), position.clone());
-    position
+        if blocked.contains(current) {
+            blocked.extend(std::mem::take(&mut visiting));
+            path.clear();
+            continue;
+        }
+        visiting.clear();
+        while let Some((instance, offset)) = path.pop() {
+            let anchor = &resolved[current];
+            let position = Point2::new(&anchor.x + &offset.x, &anchor.y + &offset.y);
+            resolved.insert(instance.clone(), position);
+            current = instance;
+        }
+    }
+    resolved
 }
 
-fn aligned<'a>(
-    instances: &[CircuitInstanceId],
-    positions: &'a BTreeMap<CircuitInstanceId, Point2>,
-    coordinate: impl Fn(&'a Point2) -> &'a Real,
-) -> bool {
-    let Some(first) = instances
-        .first()
-        .and_then(|instance| positions.get(instance))
-    else {
-        return false;
-    };
-    let first = coordinate(first);
-    instances.iter().skip(1).all(|instance| {
-        positions
-            .get(instance)
-            .is_some_and(|point| coordinate(point) == first)
-    })
+/// Test a conjunction in source order. A later counterexample suffices
+/// after an unresolved comparison. Otherwise preserve the first refusal.
+/// Stop immediately if the shared solver scope has denied further work.
+pub(crate) fn orders_hold<'a>(
+    pairs: impl IntoIterator<Item = (&'a Real, &'a Real)>,
+    accepts: impl Fn(Ordering) -> bool,
+) -> Result<bool, UndecidedOrder> {
+    let mut unresolved = None;
+    for (left, right) in pairs {
+        match required_order(left, right) {
+            Ok(order) if !accepts(order) => return Ok(false),
+            Ok(_) => {}
+            Err(error) if hypersolve::work_budget::exhaustion().is_some() => return Err(error),
+            Err(error) => {
+                unresolved.get_or_insert(error);
+            }
+        }
+    }
+    unresolved.map_or(Ok(true), Err)
 }
 
+/// Admit only a certified positive sign under the circuit predicate policy.
 fn is_strictly_positive(value: &Real) -> bool {
     value.predicate_sign() == Some(RealSign::Positive)
 }
 
+/// Require proof of zero or positivity. An unresolved sign fails admission.
 fn is_non_negative(value: &Real) -> bool {
     matches!(
         value.predicate_sign(),

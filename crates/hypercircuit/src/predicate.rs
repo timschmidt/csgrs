@@ -11,6 +11,25 @@ pub(crate) fn check_solver_work() -> crate::CircuitResult<()> {
         .map_err(crate::CircuitError::WorkDenied)
 }
 
+/// The refinement and stage attached to an undecided strict scalar comparison.
+#[cfg(feature = "layout")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UndecidedOrder {
+    /// Capability or refinement requested by Hyperlimit.
+    pub(crate) needed: hyperlimit::RefinementNeed,
+    /// Last stage reached by the comparison.
+    pub(crate) stage: hyperlimit::Escalation,
+}
+
+/// Compare without discarding a refusal needed by an owning layout diagnostic.
+#[cfg(feature = "layout")]
+pub(crate) fn required_order(left: &Real, right: &Real) -> Result<Ordering, UndecidedOrder> {
+    match compare_reals(left, right, crate::PREDICATE_POLICY) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
+    }
+}
+
 /// Project strict scalar predicates to their decided sign or order for circuit domain checks.
 pub(crate) trait RealPredicateExt {
     /// Compare two values through Hyperlimit's centralized decision cascade.

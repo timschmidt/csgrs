@@ -1030,18 +1030,22 @@ pub(crate) fn placement_pin_access_report(
         terminals: Vec::new(),
         issues: Vec::new(),
     };
-    let positive = |value: &Real| value.predicate_cmp(&Real::zero()) == Some(Ordering::Greater);
-    let nonnegative = |value: &Real| {
-        matches!(
-            value.predicate_cmp(&Real::zero()),
-            Some(Ordering::Equal | Ordering::Greater)
-        )
-    };
-    if !positive(&policy.probe_distance)
-        || !positive(&policy.minimum_trace_width)
-        || !nonnegative(&policy.minimum_clearance)
-    {
-        report.issues.push(PlacementPinAccessIssue::InvalidPolicy);
+    for (field, value, allow_zero) in [
+        ("probe_distance", &policy.probe_distance, false),
+        ("minimum_trace_width", &policy.minimum_trace_width, false),
+        ("minimum_clearance", &policy.minimum_clearance, true),
+    ] {
+        let issue = match crate::predicate::required_order(value, &Real::zero()) {
+            Ok(Ordering::Greater) => continue,
+            Ok(Ordering::Equal) if allow_zero => continue,
+            Ok(_) => PlacementPinAccessIssue::InvalidPolicy,
+            Err(error) => PlacementPinAccessIssue::UndecidedPolicy {
+                field,
+                needed: error.needed,
+                stage: error.stage,
+            },
+        };
+        report.issues.push(issue);
         return report;
     }
     let handoff = match RoutingProblemReport::from_layout(circuit, layout) {

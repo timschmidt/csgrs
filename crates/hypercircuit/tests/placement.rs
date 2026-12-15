@@ -1,3 +1,6 @@
+//! Placement constraints, bounded search and downstream routing and release
+//! checks on exact board fixtures, including undecidable comparisons.
+
 #![cfg(feature = "layout")]
 
 use std::cmp::Ordering;
@@ -17,16 +20,19 @@ use hyperlattice::Point2;
 use hyperlimit::compare_reals;
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment, TraceLayer};
 
+/// Require a strict decision before comparing the scores of two candidates.
 fn real_order(left: &Real, right: &Real) -> Ordering {
     compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
         .expect("test comparison must be decided by the centralized predicate policy")
 }
 
+/// Construct an exact board point from integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Place three single-pad packages with the first two initially coincident.
 fn fixture() -> (Circuit, PcbLayout) {
     let model = DeviceModelId::new("mechanical-package").unwrap();
     let first = CircuitInstanceId::new("U1").unwrap();
@@ -154,6 +160,7 @@ fn fixture() -> (Circuit, PcbLayout) {
     (circuit, layout)
 }
 
+/// Move U2 to the expected lower-cost position and apply the report to the board.
 #[test]
 fn deterministic_search_moves_only_the_colliding_unconstrained_package() {
     let (circuit, layout) = fixture();
@@ -176,6 +183,7 @@ fn deterministic_search_moves_only_the_colliding_unconstrained_package() {
     assert_eq!(applied.placements, report.placements);
 }
 
+/// Use a curved board boundary to test enclosure during placement search.
 #[test]
 fn placement_search_uses_exact_arc_board_envelopes() {
     let (circuit, mut layout) = fixture();
@@ -205,6 +213,7 @@ fn placement_search_uses_exact_arc_board_envelopes() {
     assert_eq!(report.moves.len(), 1);
 }
 
+/// Keep both fixed origins and diagnose their collision.
 #[test]
 fn fixed_collisions_are_reported_without_breaking_constraints() {
     let (circuit, mut layout) = fixture();
@@ -232,6 +241,7 @@ fn fixed_collisions_are_reported_without_breaking_constraints() {
     assert_eq!(report.placements[1].position, p(5, 5));
 }
 
+/// Fit the whole package envelope within the permitted material near a cutout.
 #[test]
 fn regional_search_keeps_the_package_envelope_out_of_board_cutouts() {
     let (circuit, mut layout) = fixture();
@@ -280,6 +290,7 @@ fn regional_search_keeps_the_package_envelope_out_of_board_cutouts() {
     );
 }
 
+/// Keep a legal position by default and move it closer to its net on request.
 #[test]
 fn optional_optimization_improves_a_legal_authored_connectivity_cost() {
     let (circuit, mut layout) = fixture();
@@ -309,6 +320,7 @@ fn optional_optimization_improves_a_legal_authored_connectivity_cost() {
     );
 }
 
+/// Reduce congestion and local density, then route the accepted placement.
 #[test]
 fn routability_aware_optimization_reduces_exact_net_box_congestion() {
     let (mut circuit, mut layout) = fixture();
@@ -384,6 +396,7 @@ fn routability_aware_optimization_reduces_exact_net_box_congestion() {
     ));
 }
 
+/// Use probe scores to escape a board edge with blocked approaches.
 #[test]
 fn exact_pin_access_feedback_moves_a_terminal_out_of_a_board_edge_trap() {
     let (circuit, mut layout) = fixture();
@@ -453,6 +466,7 @@ fn exact_pin_access_feedback_moves_a_terminal_out_of_a_board_edge_trap() {
     ));
 }
 
+/// Count blocked probes and refuse a fixed curve the obstacle model cannot represent.
 #[test]
 fn pin_access_audit_observes_escape_policy_keepouts_and_foreign_pads() {
     let (circuit, mut layout) = fixture();
@@ -545,6 +559,7 @@ fn pin_access_audit_observes_escape_policy_keepouts_and_foreign_pads() {
     )));
 }
 
+/// Change face and orientation at a fixed origin and retain both choices in the audit.
 #[test]
 fn retained_rotation_and_side_choices_are_searched_and_audited() {
     let (circuit, mut layout) = fixture();
@@ -602,6 +617,7 @@ fn retained_rotation_and_side_choices_are_searched_and_audited() {
     }
 }
 
+/// Materialize the solved board and check the component overlap rule in HyperDRC.
 #[cfg(feature = "drc")]
 #[test]
 fn solved_placement_is_clean_under_hyperdrc_component_readiness() {
@@ -628,4 +644,427 @@ fn solved_placement_is_clean_under_hyperdrc_component_readiness() {
         "{:?}",
         readiness.violations
     );
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Carry the first strict refusal through the public placement and release
+/// reports. Each of these predicates is on its equality boundary.
+#[test]
+fn placement_refusal_is_not_a_proved_violation() {
+    use hypercircuit::{PlacementAnchor, PlacementResolutionIssue as Issue};
+    let (circuit, mut layout) = fixture();
+    let zero = symbolic::symbolic_zero();
+    let first = layout.placements[0].instance.clone();
+    let second = layout.placements[1].instance.clone();
+    layout.placements[0].position = Point2::new(zero.clone(), zero.clone());
+    layout.placements[1].position = p(0, 0);
+    layout.placements[2].position = p(1, 0);
+    let id = PlacementConstraintId::new("boundary").unwrap();
+    for kind in [
+        PlacementConstraintKind::AlignX {
+            instances: vec![first.clone(), second.clone()],
+        },
+        PlacementConstraintKind::AlignY {
+            instances: vec![first.clone(), second.clone()],
+        },
+        PlacementConstraintKind::Within {
+            instance: first.clone(),
+            min: p(0, 0),
+            max: p(2, 2),
+        },
+        PlacementConstraintKind::WithinDistance {
+            subject: PlacementAnchor::Instance(first.clone()),
+            anchor: PlacementAnchor::Instance(layout.placements[2].instance.clone()),
+            maximum: Real::one(),
+        },
+        PlacementConstraintKind::AllowedRotations {
+            instance: first.clone(),
+            rotations_degrees: vec![zero.clone()],
+        },
+    ] {
+        layout.placement_constraints = vec![PlacementConstraint {
+            id: id.clone(),
+            kind,
+        }];
+        assert!(layout.validate(&circuit).is_valid());
+        let r = layout.resolve_placement_constraints(&circuit);
+        assert!(!r.is_satisfied());
+        assert!(
+            matches!(&r.issues[..], [Issue::Undecided{constraint,..}] if constraint == &id),
+            "{:?}",
+            r.issues
+        );
+        #[cfg(all(feature = "drc", feature = "interchange"))]
+        {
+            let document = hypercircuit::SemanticDocument::new(circuit.clone(), None)
+                .unwrap()
+                .with_pcb(layout.clone())
+                .unwrap();
+            assert!(
+                matches!(document.release_report(hypercircuit::ReleaseOptions::default()),Err(hypercircuit::ReleaseError::UnsatisfiedPlacement(report)) if report.issues == r.issues)
+            );
+        }
+    }
+}
+
+/// Structural validation and placement resolution must agree on the
+/// constraint and the precise refusal for an undecided bound.
+#[test]
+fn placement_refuses_unproved_constraint_domains() {
+    use hypercircuit::{LayoutValidationIssue, PlacementAnchor, PlacementResolutionIssue};
+    let (circuit, mut layout) = fixture();
+    let zero = symbolic::symbolic_zero();
+    let instance = layout.placements[0].instance.clone();
+    let constraint = PlacementConstraintId::new("domain").unwrap();
+    for kind in [
+        PlacementConstraintKind::Within {
+            instance: instance.clone(),
+            min: Point2::new(zero.clone(), Real::zero()),
+            max: p(0, 1),
+        },
+        PlacementConstraintKind::WithinDistance {
+            subject: PlacementAnchor::Instance(instance),
+            anchor: PlacementAnchor::Instance(layout.placements[1].instance.clone()),
+            maximum: zero,
+        },
+    ] {
+        layout.placement_constraints = vec![PlacementConstraint {
+            id: constraint.clone(),
+            kind,
+        }];
+        let validation = layout.validate(&circuit);
+        let [
+            LayoutValidationIssue::UndecidedPlacementConstraint {
+                constraint: id,
+                needed,
+                stage,
+            },
+        ] = validation.issues.as_slice()
+        else {
+            panic!("{:?}", validation.issues)
+        };
+        assert_eq!(id, &constraint);
+        let report = layout.resolve_placement_constraints(&circuit);
+        assert_eq!(report.placements, layout.placements);
+        assert_eq!(
+            report.issues,
+            [PlacementResolutionIssue::Undecided {
+                constraint: constraint.clone(),
+                needed: *needed,
+                stage: *stage
+            }]
+        );
+        let solve = layout.solve_placement(&circuit, &PlacementSolvePolicy::default());
+        assert_eq!(
+            solve.issues,
+            [PlacementSolveIssue::ConstraintResolution(
+                report.issues[0].clone()
+            )]
+        );
+    }
+}
+
+/// Unknown comparisons cannot hide a subsequent decisive mismatch or a
+/// certified angle. A violated region bound suffices even if X is undecided.
+#[test]
+fn placement_mixed_proofs_follow_the_constraint_quantifier() {
+    use hypercircuit::PlacementResolutionIssue as Issue;
+    let (circuit, mut layout) = fixture();
+    let zero = symbolic::symbolic_zero();
+    layout.placements[1].position = Point2::new(Real::from(5) + &zero, Real::from(10));
+    let first = layout.placements[0].instance.clone();
+    let ids = layout
+        .placements
+        .iter()
+        .map(|p| p.instance.clone())
+        .collect();
+    let make = |id, kind| PlacementConstraint {
+        id: PlacementConstraintId::new(id).unwrap(),
+        kind,
+    };
+    layout.placement_constraints = vec![
+        make("x", PlacementConstraintKind::AlignX { instances: ids }),
+        make(
+            "region",
+            PlacementConstraintKind::Within {
+                instance: layout.placements[1].instance.clone(),
+                min: p(5, 0),
+                max: p(10, 9),
+            },
+        ),
+        make(
+            "angle",
+            PlacementConstraintKind::AllowedRotations {
+                instance: first,
+                rotations_degrees: vec![zero, Real::zero()],
+            },
+        ),
+    ];
+    let report = layout.resolve_placement_constraints(&circuit);
+    assert_eq!(
+        report.issues,
+        [
+            Issue::MisalignedX(layout.placement_constraints[0].id.clone()),
+            Issue::OutsideRegion(layout.placement_constraints[1].id.clone())
+        ]
+    );
+}
+
+/// A driver cycle supplies no anchor to its dependent. Keep authored positions
+/// for all three, report the cycle once and avoid invented geometric violations.
+#[test]
+fn placement_cycle_cannot_supply_synthetic_anchors() {
+    use hypercircuit::PlacementResolutionIssue as Issue;
+    let (circuit, mut layout) = fixture();
+    let ids = layout
+        .placements
+        .iter()
+        .map(|p| p.instance.clone())
+        .collect::<Vec<_>>();
+    for (child, parent) in [(0, 1), (1, 0), (2, 0)] {
+        layout.placement_constraints.push(PlacementConstraint {
+            id: PlacementConstraintId::new(format!("d{child}")).unwrap(),
+            kind: PlacementConstraintKind::Relative {
+                instance: ids[child].clone(),
+                anchor: ids[parent].clone(),
+                offset: p(20, 1),
+            },
+        });
+    }
+    layout.placement_constraints.push(PlacementConstraint {
+        id: PlacementConstraintId::new("region").unwrap(),
+        kind: PlacementConstraintKind::Within {
+            instance: ids[2].clone(),
+            min: p(0, 0),
+            max: p(1, 1),
+        },
+    });
+    let report = layout.resolve_placement_constraints(&circuit);
+    assert_eq!(report.issues, [Issue::RelativeCycle(ids[0].clone())]);
+    assert_eq!(report.placements, layout.placements);
+    layout.placement_constraints[0].kind = PlacementConstraintKind::Fixed {
+        instance: ids[0].clone(),
+        position: p(-20, 0),
+    };
+    let retry = layout.resolve_placement_constraints(&circuit);
+    assert!(retry.is_satisfied());
+    assert_eq!(retry.placements[2].position, p(0, 1));
+}
+
+/// The direct terminal audit must distinguish an unresolved dimension
+/// from a provably invalid probe policy.
+#[test]
+fn placement_refuses_undecided_probe_dimensions() {
+    let (circuit, layout) = fixture();
+    let z = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        compare_reals(&z, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected unresolved zero")
+    };
+    for (field, distance, width, clearance) in [
+        ("probe_distance", z.clone(), Real::one(), Real::zero()),
+        ("minimum_trace_width", Real::one(), z.clone(), Real::zero()),
+        ("minimum_clearance", Real::one(), Real::one(), z),
+    ] {
+        let policy = PlacementPinAccessPolicy {
+            probe_distance: distance,
+            minimum_trace_width: width,
+            minimum_clearance: clearance,
+        };
+        let report = layout.placement_pin_access(&circuit, &policy);
+        assert!(!report.score().evaluation_complete);
+        assert!(report.terminals.is_empty());
+        assert_eq!(
+            report.issues,
+            [PlacementPinAccessIssue::UndecidedPolicy {
+                field,
+                needed,
+                stage
+            }]
+        );
+    }
+}
+
+/// Follow a long dependency chain on a bounded stack. Lexical instance
+/// order puts the unfixed leaf first and the fixed root last.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn placement_deep_driver_chain_uses_bounded_stack() {
+    let (mut circuit, mut layout) = fixture();
+    let n = 1024;
+    let id = |i| CircuitInstanceId::new(format!("I{i:04}")).unwrap();
+    let mut instance = circuit.instances[0].clone();
+    let mut placement = layout.placements[0].clone();
+    circuit.instances.clear();
+    layout.placements.clear();
+    for i in 0..n {
+        instance.id = id(i);
+        instance.component = ComponentId::new(format!("C{i}")).unwrap();
+        placement.instance = id(i);
+        circuit.instances.push(instance.clone());
+        layout.placements.push(placement.clone());
+        let kind = if i + 1 == n {
+            PlacementConstraintKind::Fixed {
+                instance: id(i),
+                position: p(0, 0),
+            }
+        } else {
+            PlacementConstraintKind::Relative {
+                instance: id(i),
+                anchor: id(i + 1),
+                offset: p(1, -1),
+            }
+        };
+        layout.placement_constraints.push(PlacementConstraint {
+            id: PlacementConstraintId::new(format!("D{i}")).unwrap(),
+            kind,
+        });
+    }
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let report = layout.resolve_placement_constraints(&circuit);
+            assert!(report.is_satisfied(), "{:?}", report.issues);
+            for (i, placement) in report.placements.iter().enumerate() {
+                let offset = (n - 1) as i64 - i as i64;
+                assert_eq!(placement.position, p(offset, -offset));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Empty pad polygons and nonpositive extents cannot support placement
+/// bounds. Reject the affected instances without panicking or moving them.
+#[test]
+fn placement_rejects_malformed_pad_envelopes() {
+    let (circuit, mut layout) = fixture();
+    layout.land_patterns[0].body = None;
+    for shape in [
+        PadShape::Polygon { vertices: vec![] },
+        PadShape::Polygon {
+            vertices: vec![p(0, 0), p(1, 0)],
+        },
+        PadShape::Circle {
+            diameter: Real::from(-1),
+        },
+        PadShape::Rectangle {
+            width: Real::one(),
+            height: Real::zero(),
+        },
+        PadShape::RoundedRectangle {
+            width: Real::one(),
+            height: Real::one(),
+            corner_radius: Real::one(),
+        },
+    ] {
+        layout.land_patterns[0].pads[0].shape = shape;
+        let report = layout.solve_placement(&circuit, &PlacementSolvePolicy::default());
+        assert_eq!(
+            report.issues,
+            layout
+                .placements
+                .iter()
+                .map(|p| PlacementSolveIssue::InvalidPadEnvelope {
+                    instance: p.instance.clone(),
+                    pad: layout.land_patterns[0].pads[0].id.clone()
+                })
+                .collect::<Vec<_>>()
+        );
+        assert!(report.moves.is_empty());
+    }
+}
+
+/// Unordered extrema prevent conservative bounds. Keep the preferred
+/// envelope authoritative even when smaller fallback geometry is available.
+#[test]
+fn placement_refuses_unordered_envelopes() {
+    use hypercircuit::{
+        LandPatternGraphic, LandPatternGraphicId, LandPatternGraphicPrimitive, LayerRole,
+    };
+    let (circuit, mut layout) = fixture();
+    let mut vertices = vec![p(0, 0), p(0, 2), p(3, 1)];
+    vertices[1].x = symbolic::symbolic_zero();
+    layout.land_patterns[0].graphics.push(LandPatternGraphic {
+        id: LandPatternGraphicId::new("court").unwrap(),
+        layer: LayerRole::Courtyard,
+        stroke_width: None,
+        primitive: LandPatternGraphicPrimitive::Polygon {
+            vertices: vertices.clone(),
+            filled: false,
+        },
+    });
+    for source in 0..3 {
+        if source == 1 {
+            layout.land_patterns[0].graphics.clear();
+            layout.land_patterns[0].body.as_mut().unwrap().outline = vertices.clone();
+        } else if source == 2 {
+            layout.land_patterns[0].body = None;
+            layout.land_patterns[0].pads[0].shape = PadShape::Polygon {
+                vertices: vertices.clone(),
+            };
+        }
+        let report = layout.solve_placement(&circuit, &PlacementSolvePolicy::default());
+        assert_eq!(
+            report.issues,
+            layout
+                .placements
+                .iter()
+                .map(|p| PlacementSolveIssue::IndeterminateEnvelope(p.instance.clone()))
+                .collect::<Vec<_>>(),
+            "source {source}"
+        );
+        assert!(report.moves.is_empty());
+    }
+}
+
+/// With no common mounting side or angle, the grid cannot add a candidate.
+/// Its symbolic pitch must never introduce a spurious board comparison error.
+#[test]
+fn placement_empty_orientation_intersection_skips_grid() {
+    let (circuit, mut layout) = fixture();
+    layout.placements[1].position = p(10, 5);
+    let instance = layout.placements[0].instance.clone();
+    let policy = PlacementSolvePolicy {
+        grid_pitch: Real::from(20) + symbolic::symbolic_zero(),
+        max_candidates_per_component: 2,
+        ..Default::default()
+    };
+    for by_side in [true, false] {
+        layout.placement_constraints = [BoardSide::Front, BoardSide::Back]
+            .into_iter()
+            .enumerate()
+            .map(|(i, side)| PlacementConstraint {
+                id: PlacementConstraintId::new(format!("choice{i}")).unwrap(),
+                kind: if by_side {
+                    PlacementConstraintKind::AllowedSides {
+                        instance: instance.clone(),
+                        sides: vec![side],
+                    }
+                } else {
+                    PlacementConstraintKind::AllowedRotations {
+                        instance: instance.clone(),
+                        rotations_degrees: vec![Real::from(i as i64)],
+                    }
+                },
+            })
+            .collect();
+        let report = layout.solve_placement(&circuit, &policy);
+        assert!(!report.is_solved());
+        assert!(report.issues.contains(&PlacementSolveIssue::NoCandidate {
+            instance: instance.clone(),
+            candidates_tested: 1
+        }));
+        assert!(
+            !report
+                .issues
+                .contains(&PlacementSolveIssue::IndeterminateBoardContainment(
+                    instance.clone()
+                ))
+        );
+    }
 }

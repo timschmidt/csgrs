@@ -4,6 +4,14 @@
 
 ### Breaking
 
+- Placement and routing now report undecided comparisons separately for
+  constraint bounds and satisfaction, direct probe dimensions, preferred
+  via fit and effective trace width. Update exhaustive matches as described
+  in the [migration notes](../../docs/MIGRATIONS.md).
+- Placement leaves cyclic origins and their dependents unchanged. Search
+  reports unusable pad geometry and undecided envelopes. Routing respects
+  inherited minimum widths and rejects preferred drills larger than the
+  effective land when no named style overrides the pair.
 - Stitching and returned ts-circuit vias require every conductor in
   the inclusive span. Stitching checks copper keepouts on each land.
 - Handle `TscircuitRoutingError::Scalar`, `Undecided` and

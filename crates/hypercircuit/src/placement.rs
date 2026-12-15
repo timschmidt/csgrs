@@ -1,7 +1,7 @@
 //! Deterministic placement proposals from retained PCB constraints.
 //!
 //! The solver uses conservative axis-aligned bounds around transformed
-//! courtyard, body, or pad envelopes. It is intentionally a proposal layer:
+//! courtyard, body, or pad envelopes. It produces provisional placements.
 //! `HyperDrcHandoff` remains the release authority for exact component
 //! overlap and board-readiness certification when the `drc` feature is enabled.
 
@@ -105,6 +105,15 @@ pub enum PlacementPinAccessIssue {
     ),
     /// Probe distance, width, or clearance was structurally invalid.
     InvalidPolicy,
+    /// A required strict dimension comparison failed before probing terminals.
+    UndecidedPolicy {
+        /// Policy field whose sign is unresolved.
+        field: &'static str,
+        /// Refinement requested by Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage.
+        stage: hyperlimit::Escalation,
+    },
     /// Circuit or layout routing handoff was invalid.
     InvalidProblem,
     /// The exact board-boundary carrier could not be built.
@@ -113,13 +122,16 @@ pub enum PlacementPinAccessIssue {
         crate::BoardBoundaryGeometryError,
     ),
     /// Existing curved copper cannot enter the current fixed-obstacle model.
-    UnsupportedFixedRoute(RouteId),
+    UnsupportedFixedRoute(
+        /// Route whose curve prevents a complete obstacle audit.
+        RouteId,
+    ),
 }
 
 /// Aggregate exact pin-access cost used by placement ranking.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlacementPinAccessScore {
-    /// Terminals with no decided accessible layer/direction.
+    /// Terminals with neither accessible nor indeterminate probes, including empty lists.
     pub fully_blocked_terminals: usize,
     /// Decided blocked layer/direction probes.
     pub blocked_probes: usize,
@@ -127,7 +139,7 @@ pub struct PlacementPinAccessScore {
     pub accessible_probes: usize,
     /// Probes whose exact predicates were indeterminate.
     pub indeterminate_probes: usize,
-    /// False when structural setup prevented a complete audit.
+    /// Whether setup succeeded. Individual probes can still be indeterminate.
     pub evaluation_complete: bool,
 }
 
@@ -143,7 +155,8 @@ pub struct PlacementPinAccessReport {
 }
 
 impl PlacementPinAccessReport {
-    /// Reduces detailed evidence to the lexicographic placement cost.
+    /// Count probe outcomes and terminals without a possible exit. Check both
+    /// setup completion and the indeterminate count before ranking candidates.
     pub fn score(&self) -> PlacementPinAccessScore {
         let mut score = PlacementPinAccessScore {
             evaluation_complete: self.issues.is_empty(),
@@ -180,7 +193,8 @@ pub struct PlacementSolvePolicy {
     pub grid_pitch: Real,
     /// Exact conservative clearance between same-side placement envelopes.
     pub clearance: Real,
-    /// Hard bound on candidates examined for each movable component.
+    /// Limit on placements tested per component, counting the original.
+    /// Orientation generation, arithmetic and storage are outside this count.
     pub max_candidates_per_component: usize,
     /// Reconsider legal authored origins instead of only repairing collisions.
     ///
@@ -189,8 +203,7 @@ pub struct PlacementSolvePolicy {
     pub optimize_legal_authored_positions: bool,
     /// Prefer candidates whose logical-net routing boxes overlap less.
     ///
-    /// This is an exact placement-stage routability proxy, not a claim that
-    /// detailed routing will succeed. Hyperpath routing remains authoritative.
+    /// The score estimates congestion. Detailed routing must establish feasibility.
     pub minimize_routing_congestion: bool,
     /// Optional exact Manhattan radius inside which same-side origins
     /// accumulate local density pressure.
@@ -198,11 +211,13 @@ pub struct PlacementSolvePolicy {
     /// `None` disables density scoring. The radius uses the layout's authored
     /// length unit and must be strictly positive when present.
     pub density_radius: Option<Real>,
-    /// Optional exact cardinal pad-access feedback evaluated for every candidate.
+    /// Optional cardinal pad-access feedback for the original and scored alternatives.
     pub pin_access: Option<PlacementPinAccessPolicy>,
 }
 
 impl Default for PlacementSolvePolicy {
+    /// Use a unit grid, zero extra clearance and up to 100,000 candidates
+    /// per component. Preserve legal placements and disable optional scores.
     fn default() -> Self {
         Self {
             grid_pitch: Real::one(),
@@ -240,7 +255,7 @@ pub struct PlacementMove {
     pub instance: CircuitInstanceId,
     /// Authored/resolved origin before collision search.
     pub from: Point2,
-    /// Accepted collision-free origin.
+    /// Accepted origin after the checks against the current blockers.
     pub to: Point2,
     /// Authored/resolved exact rotation.
     pub from_rotation_degrees: Real,
@@ -252,7 +267,7 @@ pub struct PlacementMove {
     pub to_side: BoardSide,
     /// Envelope source used during search.
     pub envelope_source: PlacementEnvelopeSource,
-    /// Number of candidates examined, including the accepted candidate.
+    /// Total candidates tested for this component, including any after the winner.
     pub candidates_tested: usize,
     /// Cost at the authored/resolved origin, even when it was geometrically illegal.
     pub authored_score: PlacementCandidateScore,
@@ -263,7 +278,7 @@ pub struct PlacementMove {
 /// Explicit limitation or failure produced during placement search.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlacementSolveIssue {
-    /// The source circuit/layout failed structural validation.
+    /// Structural validation of the board against the circuit failed.
     InvalidLayout,
     /// The exact board-boundary query carrier could not be constructed.
     InvalidBoardBoundary(
@@ -285,9 +300,15 @@ pub enum PlacementSolveIssue {
     /// An enabled pin-access clearance must be structurally non-negative.
     NegativePinAccessClearance,
     /// A required exact policy sign could not be decided.
-    IndeterminatePolicy(String),
+    IndeterminatePolicy(
+        /// Field path relative to the solve policy, including any pin access prefix.
+        String,
+    ),
     /// Structural pin-access audit setup failed.
-    PinAccess(PlacementPinAccessIssue),
+    PinAccess(
+        /// Original issue from the final board-wide audit.
+        PlacementPinAccessIssue,
+    ),
     /// One final terminal retained exact-predicate uncertainty.
     IndeterminatePinAccess {
         /// Logical instance owning the terminal.
@@ -300,33 +321,65 @@ pub enum PlacementSolveIssue {
         probes: usize,
     },
     /// Existing exact placement constraints could not be resolved.
-    ConstraintResolution(PlacementResolutionIssue),
+    ConstraintResolution(
+        /// Unresolved equation, violated restriction or refused comparison.
+        PlacementResolutionIssue,
+    ),
+    /// Strict comparisons could not establish the selected local envelope.
+    IndeterminateEnvelope(
+        /// Component whose bounds are unavailable for collision checks.
+        CircuitInstanceId,
+    ),
+    /// The selected pad has too few polygon vertices or inadmissible dimensions.
+    InvalidPadEnvelope {
+        /// Component using the pad fallback.
+        instance: CircuitInstanceId,
+        /// Pad whose dimensions preclude a conservative bound.
+        pad: PadId,
+    },
     /// No courtyard, body, or pad envelope was available.
-    MissingEnvelope(CircuitInstanceId),
+    MissingEnvelope(
+        /// Component with no usable geometry in its footprint.
+        CircuitInstanceId,
+    ),
     /// A fixed/relative placement envelope extends outside the board bounds.
-    LockedOutsideBoard(CircuitInstanceId),
+    LockedOutsideBoard(
+        /// Locked component whose authored orientation failed containment.
+        CircuitInstanceId,
+    ),
     /// Two fixed/relative same-side envelopes collide.
     LockedCollision {
+        /// Earlier locked component occupying the disputed space.
         first: CircuitInstanceId,
+        /// Component colliding at its authored orientation.
         second: CircuitInstanceId,
     },
     /// No legal candidate was found within the bounded deterministic search.
     NoCandidate {
+        /// Component without an accepted proposal.
         instance: CircuitInstanceId,
+        /// Tried placements including the original, up to the policy limit.
         candidates_tested: usize,
     },
-    /// Exact board-containment predicates could not be decided.
-    IndeterminateBoardContainment(CircuitInstanceId),
-    /// Exact candidate costs could not be ordered.
-    IndeterminateCandidateScore(CircuitInstanceId),
+    /// A bound, grid limit, collision, containment or constraint check was undecided.
+    IndeterminateBoardContainment(
+        /// Component affected by an unresolved bound or feasibility test.
+        CircuitInstanceId,
+    ),
+    /// A candidate orientation or exact score could not be established or ranked.
+    IndeterminateCandidateScore(
+        /// Component whose orientation, cost or relative ranking was undecided.
+        CircuitInstanceId,
+    ),
 }
 
-/// Deterministic provisional placement plus an audit of every limitation.
+/// Provisional placement with accepted changes and search diagnostics.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementSolveReport {
     /// Placements in authored order after exact constraints and collision search.
     pub placements: Vec<PcbPlacement>,
-    /// Accepted origin changes in authored placement order.
+    /// Accepted moves, including changes of orientation alone. Locked origins
+    /// are processed first, then movable ones, each in authored order.
     pub moves: Vec<PlacementMove>,
     /// Policy, constraint, envelope, or search failures.
     pub issues: Vec<PlacementSolveIssue>,
@@ -340,7 +393,9 @@ impl PlacementSolveReport {
         self.issues.is_empty()
     }
 
-    /// Returns a layout clone containing the proposed placements.
+    /// Copy the proposals onto a clone of the input board. This replaces all
+    /// placements even if issues remain. Check [`Self::is_solved`] and use
+    /// the same source layout before relying on the result.
     pub fn apply_to(&self, source: &PcbLayout) -> PcbLayout {
         let mut solved = source.clone();
         solved.placements.clone_from(&self.placements);
@@ -348,15 +403,21 @@ impl PlacementSolveReport {
     }
 }
 
+/// Axis-aligned closed coordinate ranges in one footprint or board frame.
 #[derive(Clone, Debug)]
 struct Bounds {
+    /// Leftmost included coordinate.
     min_x: Real,
+    /// Lowest included coordinate.
     min_y: Real,
+    /// Rightmost included coordinate.
     max_x: Real,
+    /// Highest included coordinate.
     max_y: Real,
 }
 
 impl Bounds {
+    /// Enclose all points. Empty input or an undecided extremum returns `None`.
     fn from_points(points: impl IntoIterator<Item = Point2>) -> Option<Self> {
         let mut points = points.into_iter();
         let first = points.next()?;
@@ -391,6 +452,8 @@ impl Bounds {
         Some(bounds)
     }
 
+    /// Extend each limit to include the other box. Discard the result on
+    /// `None` because an undecided comparison can leave a partial update.
     fn include(&mut self, other: &Self) -> Option<()> {
         match other.min_x.predicate_cmp(&self.min_x) {
             Some(Ordering::Less) => self.min_x.clone_from(&other.min_x),
@@ -415,6 +478,7 @@ impl Bounds {
         Some(())
     }
 
+    /// Move all four sides outward by the same supplied half-stroke width.
     fn expanded(&self, amount: &Real) -> Self {
         Self {
             min_x: self.min_x.clone() - amount.clone(),
@@ -424,6 +488,8 @@ impl Bounds {
         }
     }
 
+    /// Test separation on both axes. Equality at the clearance threshold
+    /// is legal. An undecided comparison returns `None`.
     fn collides(&self, other: &Self, clearance: &Real) -> Option<bool> {
         let x_before = (self.max_x.clone() + clearance.clone()).predicate_le(&other.min_x)?;
         let x_after = (other.max_x.clone() + clearance.clone()).predicate_le(&self.min_x)?;
@@ -434,14 +500,17 @@ impl Bounds {
 }
 
 impl PcbLayout {
-    /// Resolves exact constraints, then places unconstrained components on a
-    /// deterministic row-major grid without conservative same-side collisions.
+    /// Resolve origin equations and search for same-side clearance using
+    /// rectangular envelopes. Fixed and relative participants keep their
+    /// origins but can change orientation. Process them first, then try each
+    /// remaining original placement before a row-major grid. The exterior
+    /// bounds delimit the grid. The full boundary including cutouts tests
+    /// each candidate box. Optional scoring can move a legal placement.
     ///
-    /// Fixed and relative constraint participants are treated as locked so
-    /// their equations cannot be invalidated. The authored origin is tried
-    /// before grid candidates. Board containment uses the outline bounding box;
-    /// exact courtyard/body overlap and detailed board-profile readiness should
-    /// be certified through HyperDRC after applying a successful report.
+    /// The search is greedy and keeps the earlier candidate on tied costs.
+    /// A missing candidate within the limit does not prove infeasibility.
+    /// Check [`PlacementSolveReport::issues`] even if some moves succeeded.
+    /// Recheck physical geometry and clearance through HyperDRC before release.
     pub fn solve_placement(
         &self,
         circuit: &Circuit,
@@ -453,8 +522,21 @@ impl PcbLayout {
             issues: Vec::new(),
             pin_access: None,
         };
-        if !self.validate(circuit).is_valid() {
-            report.issues.push(PlacementSolveIssue::InvalidLayout);
+        let validation = self.validate(circuit);
+        if !validation.is_valid() {
+            report
+                .issues
+                .extend(
+                    validation
+                        .into_placement_issues()
+                        .into_iter()
+                        .map(|issue| match issue {
+                            PlacementResolutionIssue::InvalidLayout => {
+                                PlacementSolveIssue::InvalidLayout
+                            }
+                            issue => PlacementSolveIssue::ConstraintResolution(issue),
+                        }),
+                );
             return report;
         }
         match policy.grid_pitch.predicate_sign() {
@@ -577,13 +659,11 @@ impl PcbLayout {
             let Some(pattern) = patterns.get(&placement.land_pattern) else {
                 continue;
             };
-            match local_envelope(pattern) {
-                Some(envelope) => {
+            match local_envelope(pattern, &placement.instance) {
+                Ok(envelope) => {
                     local_envelopes.insert(placement.instance.clone(), envelope);
                 }
-                None => report.issues.push(PlacementSolveIssue::MissingEnvelope(
-                    placement.instance.clone(),
-                )),
+                Err(issue) => report.issues.push(issue),
             }
         }
 
@@ -872,6 +952,10 @@ impl PcbLayout {
             let sides = allowed_sides(self, &instance, authored.side);
             let mut y = board_bounds.min_y.clone();
             'rows: loop {
+                // A disjoint orientation domain can never consume a grid candidate.
+                if rotations.is_empty() || sides.is_empty() {
+                    break;
+                }
                 match y.predicate_le(&board_bounds.max_y) {
                     Some(true) if tested < policy.max_candidates_per_component => {}
                     Some(_) => break,
@@ -1035,7 +1119,9 @@ impl PcbLayout {
         report
     }
 
-    /// Audits exact cardinal fanout access for every mapped placed terminal.
+    /// Probe mapped terminals in cardinal directions. Distance and width must
+    /// be positive and clearance nonnegative. Inspect setup issues before
+    /// reading probe evidence. A successful probe covers just its local span.
     pub fn placement_pin_access(
         &self,
         circuit: &Circuit,
@@ -1045,6 +1131,10 @@ impl PcbLayout {
     }
 }
 
+/// Check occupied boxes on this face, then the board and relevant placement
+/// restrictions. Use the first other origin for alignment. Distance checks
+/// substitute current origins but retain authored peer orientations. The
+/// final constraint pass checks the full proposal. Return `None` on refusal.
 #[allow(clippy::too_many_arguments)]
 fn candidate_allowed(
     layout: &PcbLayout,
@@ -1131,24 +1221,7 @@ fn candidate_allowed(
                 instance: constrained,
                 rotations_degrees,
             } if constrained == instance => {
-                let mut unknown = false;
-                let matched = rotations_degrees.iter().any(|rotation| {
-                    match rotation.predicate_cmp(&candidate.rotation_degrees) {
-                        Some(Ordering::Equal) => true,
-                        Some(_) => false,
-                        None => {
-                            unknown = true;
-                            false
-                        }
-                    }
-                });
-                if matched {
-                    Some(true)
-                } else if unknown {
-                    None
-                } else {
-                    Some(false)
-                }
+                real_slice_contains(rotations_degrees, &candidate.rotation_degrees).ok()
             }
             PlacementConstraintKind::AllowedSides {
                 instance: constrained,
@@ -1164,6 +1237,8 @@ fn candidate_allowed(
     Some(true)
 }
 
+/// Compare identities and face before coordinates and literal angle.
+/// Stop at the first difference or unresolved scalar comparison.
 fn placements_equal(first: &PcbPlacement, second: &PcbPlacement) -> Option<bool> {
     if first.instance != second.instance
         || first.land_pattern != second.land_pattern
@@ -1180,6 +1255,9 @@ fn placements_equal(first: &PcbPlacement, second: &PcbPlacement) -> Option<bool>
     )
 }
 
+/// Score against all other placements. Sum Manhattan distances over each
+/// shared-net pad pair involving the candidate. Missing geometric comparisons
+/// return `None`. Pin-access uncertainty stays in its own score.
 fn candidate_score(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -1230,6 +1308,8 @@ fn candidate_score(
     })
 }
 
+/// Substitute the candidate in a copy and rescore all terminals. Disabled
+/// feedback yields a complete zero score without running the audit.
 fn candidate_pin_access_score(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -1257,6 +1337,8 @@ fn candidate_pin_access_score(
         .score()
 }
 
+/// Sum the positive parts of radius minus Manhattan origin distance for
+/// same-side neighbors. Return `None` if a radius comparison is undecided.
 fn density_pressure(
     candidate: &PcbPlacement,
     placements: &[PcbPlacement],
@@ -1276,6 +1358,9 @@ fn density_pressure(
         })
 }
 
+/// Bound each net with at least two endpoints after substitution. For each
+/// intersecting pair of closed boxes add one plus the X and Y overlap lengths.
+/// An undecided extremum or overlap prevents scoring.
 fn routing_congestion(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -1317,6 +1402,8 @@ fn routing_congestion(
     Some(pressure)
 }
 
+/// Return the length of the closed intersection, including zero for contact.
+/// `Some(None)` means disjoint and outer `None` means an undecided order.
 fn interval_overlap(
     first_min: &Real,
     first_max: &Real,
@@ -1334,6 +1421,9 @@ fn interval_overlap(
     Some(low.predicate_le(high)?.then(|| high.clone() - low.clone()))
 }
 
+/// Collect one transformed pad center per bound mapping at the supplied
+/// origin. Unavailable instances or patterns yield no points. Skip individual
+/// mappings without a binding or physical pad.
 fn electrical_endpoints(
     layout: &PcbLayout,
     circuit: &Circuit,
@@ -1373,6 +1463,9 @@ fn electrical_endpoints(
         .collect()
 }
 
+/// Prefer fewer blocked terminals, then blocked probes, congestion, density,
+/// connectivity length, squared displacement and orientation changes in order.
+/// Incomplete access, undecided probes or a required unresolved order stop ranking.
 fn compare_candidate_scores(
     candidate: &PlacementCandidateScore,
     current: &PlacementCandidateScore,
@@ -1434,6 +1527,8 @@ fn compare_candidate_scores(
     }
 }
 
+/// Classify the whole envelope against the strict board profile. Project
+/// boundary errors and uncertain containment to an undecided result.
 fn envelope_inside_board(bounds: &Bounds, boundary: &BoardBoundaryGeometry) -> Option<bool> {
     match boundary
         .contains_axis_aligned_box(
@@ -1448,6 +1543,8 @@ fn envelope_inside_board(bounds: &Bounds, boundary: &BoardBoundaryGeometry) -> O
     }
 }
 
+/// Read the requested coordinate from the first different member. A missing
+/// member or position leaves the candidate without a local target.
 fn alignment_target<'a>(
     instances: &[CircuitInstanceId],
     candidate: &CircuitInstanceId,
@@ -1461,6 +1558,9 @@ fn alignment_target<'a>(
         .map(coordinate)
 }
 
+/// Intersect literal angle choices. Prefer the original if admitted, then
+/// unique entries in first-list order. With no restrictions keep just the
+/// original. An unresolved membership or equality check returns `None`.
 fn allowed_rotations(
     layout: &PcbLayout,
     instance: &CircuitInstanceId,
@@ -1483,7 +1583,7 @@ fn allowed_rotations(
     let mut rotations = Vec::new();
     if constraints
         .iter()
-        .map(|constraint| real_slice_contains(constraint, authored))
+        .map(|constraint| real_slice_contains(constraint, authored).ok())
         .collect::<Option<Vec<_>>>()?
         .into_iter()
         .all(|contains| contains)
@@ -1491,10 +1591,10 @@ fn allowed_rotations(
         rotations.push(authored.clone());
     }
     for rotation in *first {
-        let already_retained = real_slice_contains(&rotations, rotation)?;
+        let already_retained = real_slice_contains(&rotations, rotation).ok()?;
         let allowed_everywhere = constraints
             .iter()
-            .map(|constraint| real_slice_contains(constraint, rotation))
+            .map(|constraint| real_slice_contains(constraint, rotation).ok())
             .collect::<Option<Vec<_>>>()?
             .into_iter()
             .all(|contains| contains);
@@ -1505,18 +1605,18 @@ fn allowed_rotations(
     Some(rotations)
 }
 
-fn real_slice_contains(values: &[Real], target: &Real) -> Option<bool> {
-    let mut indeterminate = false;
-    for value in values {
-        match value.predicate_eq(target) {
-            Some(true) => return Some(true),
-            Some(false) => {}
-            None => indeterminate = true,
-        }
-    }
-    if indeterminate { None } else { Some(false) }
+/// Find a certified equal angle. An unresolved comparison prevents a
+/// negative answer unless another value establishes membership.
+pub(crate) fn real_slice_contains(
+    values: &[Real],
+    target: &Real,
+) -> Result<bool, crate::predicate::UndecidedOrder> {
+    crate::layout::orders_hold(values.iter().map(|value| (value, target)), Ordering::is_ne)
+        .map(|absent| !absent)
 }
 
+/// Intersect face restrictions, original first when allowed, then distinct
+/// faces in first-list order. With no restrictions keep just the original.
 fn allowed_sides(
     layout: &PcbLayout,
     instance: &CircuitInstanceId,
@@ -1556,6 +1656,8 @@ fn allowed_sides(
     sides
 }
 
+/// Transform the four local corners and enclose them in board axes.
+/// An undecided extremum prevents construction.
 fn transformed_bounds(local: &Bounds, placement: &PcbPlacement) -> Option<Bounds> {
     Bounds::from_points(
         [
@@ -1569,7 +1671,14 @@ fn transformed_bounds(local: &Bounds, placement: &PcbPlacement) -> Option<Bounds
     )
 }
 
-fn local_envelope(pattern: &LandPattern) -> Option<(Bounds, PlacementEnvelopeSource)> {
+/// Bound non-text courtyard geometry expanded by the greatest half-stroke.
+/// Only absent geometry permits fallback to the body, then to all pad boxes.
+/// Reject undecided extrema so no smaller substitute can hide a collision.
+fn local_envelope(
+    pattern: &LandPattern,
+    instance: &CircuitInstanceId,
+) -> Result<(Bounds, PlacementEnvelopeSource), PlacementSolveIssue> {
+    let undecided = || PlacementSolveIssue::IndeterminateEnvelope(instance.clone());
     let mut courtyard: Option<Bounds> = None;
     let mut stroke_expansion = Real::zero();
     for graphic in &pattern.graphics {
@@ -1578,7 +1687,7 @@ fn local_envelope(pattern: &LandPattern) -> Option<(Bounds, PlacementEnvelopeSou
         }
         let bounds = match &graphic.primitive {
             LandPatternGraphicPrimitive::Line { start, end } => {
-                Bounds::from_points([start.clone(), end.clone()])
+                Some(Bounds::from_points([start.clone(), end.clone()]).ok_or_else(undecided)?)
             }
             LandPatternGraphicPrimitive::Circle { center, radius } => Some(Bounds {
                 min_x: center.x.clone() - radius.clone(),
@@ -1587,13 +1696,13 @@ fn local_envelope(pattern: &LandPattern) -> Option<(Bounds, PlacementEnvelopeSou
                 max_y: center.y.clone() + radius.clone(),
             }),
             LandPatternGraphicPrimitive::Polygon { vertices, .. } => {
-                Bounds::from_points(vertices.iter().cloned())
+                Some(Bounds::from_points(vertices.iter().cloned()).ok_or_else(undecided)?)
             }
             LandPatternGraphicPrimitive::Text { .. } => None,
         };
         if let Some(bounds) = bounds {
             match &mut courtyard {
-                Some(combined) => combined.include(&bounds)?,
+                Some(combined) => combined.include(&bounds).ok_or_else(undecided)?,
                 None => courtyard = Some(bounds),
             }
         }
@@ -1602,48 +1711,82 @@ fn local_envelope(pattern: &LandPattern) -> Option<(Bounds, PlacementEnvelopeSou
             match half.predicate_cmp(&stroke_expansion) {
                 Some(Ordering::Greater) => stroke_expansion = half,
                 Some(Ordering::Equal | Ordering::Less) => {}
-                None => return None,
+                None => return Err(undecided()),
             }
         }
     }
     if let Some(courtyard) = courtyard {
-        return Some((
+        return Ok((
             courtyard.expanded(&stroke_expansion),
             PlacementEnvelopeSource::Courtyard,
         ));
     }
-    if let Some(body) = &pattern.body
-        && let Some(bounds) = Bounds::from_points(body.outline.iter().cloned())
-    {
-        return Some((bounds, PlacementEnvelopeSource::Body));
+    if let Some(body) = &pattern.body {
+        let bounds = Bounds::from_points(body.outline.iter().cloned()).ok_or_else(undecided)?;
+        return Ok((bounds, PlacementEnvelopeSource::Body));
     }
 
     let mut pads: Option<Bounds> = None;
     for pad in &pattern.pads {
-        let bounds = pad_bounds(pad);
+        let bounds = pad_bounds(pad, instance)?;
         match &mut pads {
-            Some(combined) => combined.include(&bounds)?,
+            Some(combined) => combined.include(&bounds).ok_or_else(undecided)?,
             None => pads = Some(bounds),
         }
     }
     pads.map(|bounds| (bounds, PlacementEnvelopeSource::Pads))
+        .ok_or_else(|| PlacementSolveIssue::MissingEnvelope(instance.clone()))
 }
 
-fn pad_bounds(pad: &crate::LandPatternPad) -> Bounds {
-    if let PadShape::Circle { diameter } = &pad.shape {
-        let half = (diameter.clone() / Real::from(2)).expect("two is nonzero");
-        return Bounds {
-            min_x: pad.center.x.clone() - half.clone(),
-            min_y: pad.center.y.clone() - half.clone(),
-            max_x: pad.center.x.clone() + half.clone(),
-            max_y: pad.center.y.clone() + half,
-        };
-    }
+/// Bound circular pads directly. Rotate polygon vertices or the four corners
+/// of a rectangular enclosure about the pad center. Reject malformed extents,
+/// corner diameters exceeding either side and polygons with fewer than three
+/// points. Ordering failures are separate. Polygon topology needs later checks.
+fn pad_bounds(
+    pad: &crate::LandPatternPad,
+    instance: &CircuitInstanceId,
+) -> Result<Bounds, PlacementSolveIssue> {
+    let invalid = || PlacementSolveIssue::InvalidPadEnvelope {
+        instance: instance.clone(),
+        pad: pad.id.clone(),
+    };
+    let undecided = || PlacementSolveIssue::IndeterminateEnvelope(instance.clone());
+    let positive = |value: &Real| match value.predicate_sign() {
+        Some(hyperreal::RealSign::Positive) => Ok(()),
+        Some(_) => Err(invalid()),
+        None => Err(undecided()),
+    };
     let points = match &pad.shape {
-        PadShape::Circle { .. } => unreachable!("circle returned above"),
+        PadShape::Circle { diameter } => {
+            positive(diameter)?;
+            let half = (diameter.clone() / Real::from(2)).expect("two is nonzero");
+            return Ok(Bounds {
+                min_x: pad.center.x.clone() - half.clone(),
+                min_y: pad.center.y.clone() - half.clone(),
+                max_x: pad.center.x.clone() + half.clone(),
+                max_y: pad.center.y.clone() + half,
+            });
+        }
         PadShape::Rectangle { width, height }
         | PadShape::RoundedRectangle { width, height, .. }
         | PadShape::Obround { width, height } => {
+            positive(width)?;
+            positive(height)?;
+            if let PadShape::RoundedRectangle { corner_radius, .. } = &pad.shape {
+                let diameter = corner_radius + corner_radius;
+                if !crate::layout::orders_hold(
+                    [
+                        (&Real::zero(), corner_radius),
+                        (&diameter, width),
+                        (&diameter, height),
+                    ],
+                    |order| !order.is_gt(),
+                )
+                .map_err(|_| undecided())?
+                {
+                    return Err(invalid());
+                }
+            }
             let half_width = (width.clone() / Real::from(2)).expect("two is nonzero");
             let half_height = (height.clone() / Real::from(2)).expect("two is nonzero");
             vec![
@@ -1653,6 +1796,7 @@ fn pad_bounds(pad: &crate::LandPatternPad) -> Bounds {
                 Point2::new(-half_width, half_height),
             ]
         }
+        PadShape::Polygon { vertices } if vertices.len() < 3 => return Err(invalid()),
         PadShape::Polygon { vertices } => vertices.clone(),
     };
     let radians = pad.rotation_degrees.clone().to_radians();
@@ -1664,5 +1808,5 @@ fn pad_bounds(pad: &crate::LandPatternPad) -> Bounds {
             point.x * sin.clone() + point.y * cos.clone() + pad.center.y.clone(),
         )
     }))
-    .expect("validated non-circular pad has bounds")
+    .ok_or_else(undecided)
 }
