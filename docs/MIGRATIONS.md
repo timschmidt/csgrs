@@ -5,6 +5,42 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit transient sessions (2026-12-15)
+
+Match `TransientRunStatus::InProgress` for a running session. Only a
+reached sample cap produces `AcceptedStepLimit`. Batch runs still return
+terminal statuses. A breakpoint or an explicit target can shorten a step
+below the configured minimum. A fixed run resumes its authored proposal.
+Adaptive proposals resume at or above the minimum before the next clip.
+Recheck saved sample grids and any diagnostic fingerprints that depend
+on the old stepping or progress behavior.
+
+Use `agenda_mut()` to schedule, cancel or replace events. Leave delivery
+and clock advancement to the session. Handle the new
+`TransientSessionError::AgendaOutOfSync` if the clock or delivery count
+changes independently. A target that cannot be ordered now produces
+`IndeterminateTargetTime`. A proved range violation gives `InvalidTargetTime`.
+
+Both callback adapters count every delivery against the per-action cap.
+After `DeltaCycleLimit`, the next due event remains pending. Resume with
+the same runtime and a positive cap. A stop-time event added after
+completion reopens delivery. An event beyond the stop stays pending.
+
+Handle `TransientSessionError::WorkDenied` at session admission and
+publication checks. An error from inside a solve still travels through
+`Run` and its source chain. Completed samples, deliveries and callback
+mutations remain committed on interruption. Resume in a fresh scope.
+If only the final publication was interrupted, another action confirms
+completion without repeating the solve or callback.
+
+For `TransientSessionAuditReport` literals, include
+`first_behavior_failure`. It holds the first failed dispatch ID and its
+typed error, boxed together, or `None`. A handler error consumes the
+delivery and blocks certification even if later steps reach the stop.
+The diagnostic fingerprint includes this failure when present. Rebuild
+the session and runtime from the original inputs to replay a failed
+handler from scratch.
+
 ## Hypercircuit event replay and scalar diagnostics (2026-12-15)
 
 Regenerate stored diagnostic fingerprints from the retained inputs.

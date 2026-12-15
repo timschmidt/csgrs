@@ -1,4 +1,9 @@
-//! Lowering retained primitive device models into executable linear MNA stamps.
+//! Device stamps, exact transient companion equations and mixed-signal sessions.
+//!
+//! Linear solves replay the discrete equations. Their exact arithmetic does
+//! not eliminate integration error. Adaptive runs compare full and half
+//! steps. Diode runs check the true law at the proposed point within explicit
+//! tolerances. Callers must inspect run status before using a final sample.
 
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
@@ -11,13 +16,13 @@ use hyperreal::{Real, RealSign};
 use crate::AsyncBehaviorRuntime;
 use crate::{
     BehaviorError, BehaviorRuntime, BranchId, Circuit, CircuitCertificationReport, CircuitEvent,
-    CircuitEventAgenda, CircuitEventAgendaError, CircuitEventCounters, CircuitEventKind,
-    CircuitEventLifecycleRecord, CircuitEventReplayReport, CircuitEventTarget, CircuitInstance,
-    CircuitSimulationFingerprint, ComponentId, DeviceModel, DeviceModelKind, DiodeNewtonPolicy,
-    DiodeNewtonSolveError, DiodeNewtonSolveReport, DiodeNewtonStatus, ExactBreakpointError,
-    ExactBreakpointProvider, ExactBreakpointSchedule, LinearMnaSystem, LinearSolveReport,
-    LinearStamp, LogicValue, MnaUnknown, NetId, SourceWaveform, SwitchState, TransientPolicy,
-    earliest_exact_breakpoint_after, solve_shockley_diode_newton,
+    CircuitEventAgenda, CircuitEventAgendaError, CircuitEventCounters, CircuitEventId,
+    CircuitEventKind, CircuitEventLifecycleRecord, CircuitEventReplayReport, CircuitEventTarget,
+    CircuitInstance, CircuitSimulationFingerprint, ComponentId, DeviceModel, DeviceModelKind,
+    DiodeNewtonPolicy, DiodeNewtonSolveError, DiodeNewtonSolveReport, DiodeNewtonStatus,
+    ExactBreakpointError, ExactBreakpointProvider, ExactBreakpointSchedule, LinearMnaSystem,
+    LinearSolveReport, LinearStamp, LogicValue, MnaUnknown, NetId, SourceWaveform, SwitchState,
+    TransientPolicy, earliest_exact_breakpoint_after, solve_shockley_diode_newton,
 };
 
 /// Device instance that could not be lowered into the requested linear model.
@@ -27,20 +32,33 @@ pub enum DeviceLoweringIssue {
     InvalidCircuit,
     /// A primitive requires more connected pins than the instance supplies.
     MissingPins {
+        /// Instance component whose ordered bindings were incomplete.
         component: ComponentId,
+        /// Two terminals for passive and independent devices, four for a VCCS.
         required: usize,
     },
     /// A required exact parameter was absent.
     MissingParameter {
+        /// Instance component without a matching value.
         component: ComponentId,
+        /// Required parameter name or accepted alternatives.
         parameter: String,
     },
     /// Resistance was nonpositive or could not be certified positive.
-    InvalidResistance(ComponentId),
+    InvalidResistance(
+        /// Component whose resistance could not be inverted as a positive value.
+        ComponentId,
+    ),
     /// The model family is not linearized by this path.
-    UnsupportedModel(ComponentId),
+    UnsupportedModel(
+        /// Component omitted from the generated stamp list.
+        ComponentId,
+    ),
     /// An independent-source waveform could not be evaluated exactly.
-    SourceEvaluation(ComponentId),
+    SourceEvaluation(
+        /// Independent source with no admitted waveform value at this time.
+        ComponentId,
+    ),
 }
 
 /// Replayable lowering result before matrix assembly.
@@ -67,12 +85,19 @@ impl LinearDeviceLoweringReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceLoweringError {
     /// One or more instances could not be represented.
-    Incomplete(Vec<DeviceLoweringIssue>),
+    Incomplete(
+        /// Lowering issues collected before assembly stopped.
+        Vec<DeviceLoweringIssue>,
+    ),
     /// Generated stamps could not be assembled.
-    Assembly(crate::CircuitError),
+    Assembly(
+        /// Original stamp or unknown validation failure.
+        crate::CircuitError,
+    ),
 }
 
 impl Display for DeviceLoweringError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Incomplete(issues) => write!(
@@ -85,7 +110,15 @@ impl Display for DeviceLoweringError {
     }
 }
 
-impl std::error::Error for DeviceLoweringError {}
+impl std::error::Error for DeviceLoweringError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Assembly(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Failure to evaluate a retained exact source waveform.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +140,7 @@ pub enum SourceWaveformEvaluationError {
 }
 
 impl Display for SourceWaveformEvaluationError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Empty => formatter.write_str("piecewise-linear source waveform is empty"),
@@ -132,7 +166,11 @@ impl Display for SourceWaveformEvaluationError {
 impl std::error::Error for SourceWaveformEvaluationError {}
 
 impl SourceWaveform {
-    /// Evaluates this retained waveform at one exact simulation time.
+    /// Evaluate with strict time comparisons. Steps take their new value at
+    /// the edge. Piecewise-linear endpoints hold outside the knot range.
+    /// Pulse phases use a certified floor. Before the sine delay the phase
+    /// stays at its authored angle and damping has yet to start. Reject bad
+    /// timing, unresolved ordering and failed arithmetic.
     pub fn value_at(&self, time: &Real) -> Result<Real, SourceWaveformEvaluationError> {
         match self {
             Self::Constant(value) => Ok(value.clone()),
@@ -285,7 +323,8 @@ impl SourceWaveform {
 
     /// Returns the first retained waveform breakpoint strictly after `time`.
     ///
-    /// Breakpoints include steps, PWL knots, and every pulse phase boundary.
+    /// Include steps, PWL knots, every pulse phase boundary, the sine
+    /// delay and both exponential onsets. Constants have no breakpoint.
     /// Transient runners use this to avoid stepping across authored source
     /// events even when the caller proposes a larger timestep.
     pub fn next_breakpoint_after(
@@ -380,6 +419,7 @@ impl SourceWaveform {
     }
 }
 
+/// Reject a tied or reversed adjacent pair separately from unresolved ordering.
 fn validate_pwl_times(
     points: &[crate::SourceWaveformPoint],
 ) -> Result<(), SourceWaveformEvaluationError> {
@@ -395,6 +435,8 @@ fn validate_pwl_times(
     Ok(())
 }
 
+/// Require nonnegative delay and phase widths with a proved positive period
+/// covering their sum. Unproved bounds also fail timing admission.
 fn validate_pulse_timing(
     delay: &Real,
     rise_time: &Real,
@@ -424,6 +466,8 @@ fn validate_pulse_timing(
     Ok(())
 }
 
+/// Before the delay return no phase. Otherwise use a certified cycle index
+/// to recover the start and nonnegative phase without enumerating periods.
 fn pulse_cycle_position(
     time: &Real,
     delay: &Real,
@@ -444,6 +488,7 @@ fn pulse_cycle_position(
     Ok(Some((cycle_start, phase)))
 }
 
+/// Require certified nonnegative frequency, delay and damping, including zero.
 fn validate_sine_timing(
     frequency: &Real,
     delay: &Real,
@@ -461,6 +506,7 @@ fn validate_sine_timing(
     Ok(())
 }
 
+/// Check ordered, nonnegative onsets and strictly positive time constants.
 fn validate_exponential_timing(
     rise_delay: &Real,
     rise_time_constant: &Real,
@@ -482,6 +528,8 @@ fn validate_exponential_timing(
     Ok(())
 }
 
+/// Evaluate one normalized rise as `1 - exp(-elapsed / time_constant)`
+/// after timing admission. Relay division and exponential failures.
 fn exponential_transition(
     elapsed: &Real,
     time_constant: &Real,
@@ -504,6 +552,7 @@ pub struct ReactiveState {
 }
 
 impl Default for ReactiveState {
+    /// Initialize both voltage and current to exact zero.
     fn default() -> Self {
         Self {
             voltage: Real::zero(),
@@ -522,9 +571,9 @@ pub struct TransientHistory {
 /// One solved and exactly replayed transient companion step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransientStepReport {
-    /// Exact simulation time at this solved endpoint.
+    /// Exact time at which independent sources were evaluated.
     pub time: Real,
-    /// Exact authored timestep.
+    /// Positive width used for this companion solve.
     pub timestep: Real,
     /// Complete generated stamp set for this step.
     pub stamps: Vec<LinearStamp>,
@@ -541,9 +590,9 @@ pub struct TransientStepReport {
 /// One converged mixed linear/reactive/diode transient endpoint.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiodeTransientStepReport {
-    /// Exact simulation time at this solved endpoint.
+    /// Exact time at which independent sources were evaluated.
     pub time: Real,
-    /// Exact authored timestep.
+    /// Positive width used for this companion solve.
     pub timestep: Real,
     /// Linear and reactive companion stamps supplied to Newton.
     pub linear_stamps: Vec<LinearStamp>,
@@ -563,18 +612,34 @@ pub enum DiodeTransientStepError {
     /// A strictly positive timestep is required.
     InvalidTimestep,
     /// The circuit selected a non-executable transient policy.
-    UnsupportedPolicy(TransientPolicy),
+    UnsupportedPolicy(
+        /// Authored policy outside trapezoidal and first-order backward Euler.
+        TransientPolicy,
+    ),
     /// Primitive linear model lowering was incomplete.
-    Incomplete(Vec<DeviceLoweringIssue>),
+    Incomplete(
+        /// Lowering issues collected before assembly stopped.
+        Vec<DeviceLoweringIssue>,
+    ),
     /// Reactive companion construction failed.
-    Reactive(TransientStepError),
+    Reactive(
+        /// Original companion construction failure.
+        TransientStepError,
+    ),
     /// Diode extraction, proposal construction, or exact replay failed.
-    Nonlinear(DiodeNewtonSolveError),
+    Nonlinear(
+        /// Underlying device or Newton failure.
+        DiodeNewtonSolveError,
+    ),
     /// Newton reached its explicit iteration bound without convergence.
-    IterationLimit(Box<DiodeNewtonSolveReport>),
+    IterationLimit(
+        /// Partial iteration and replay history, without an accepted endpoint.
+        Box<DiodeNewtonSolveReport>,
+    ),
 }
 
 impl Display for DiodeTransientStepError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("invalid mixed diode transient circuit"),
@@ -600,7 +665,16 @@ impl Display for DiodeTransientStepError {
     }
 }
 
-impl std::error::Error for DiodeTransientStepError {}
+impl std::error::Error for DiodeTransientStepError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Reactive(error) => Some(error),
+            Self::Nonlinear(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Failure to form or certify a transient companion step.
 #[derive(Clone, Debug, PartialEq)]
@@ -610,21 +684,33 @@ pub enum TransientStepError {
     /// A strictly positive timestep is required.
     InvalidTimestep,
     /// The circuit selected a non-executable transient policy.
-    UnsupportedPolicy(TransientPolicy),
+    UnsupportedPolicy(
+        /// Authored policy outside trapezoidal and first-order backward Euler.
+        TransientPolicy,
+    ),
     /// Primitive model lowering was incomplete.
-    Incomplete(Vec<DeviceLoweringIssue>),
+    Incomplete(
+        /// Lowering issues collected before assembly stopped.
+        Vec<DeviceLoweringIssue>,
+    ),
     /// A reactive value was absent or not certified positive.
     InvalidReactiveParameter {
+        /// Capacitor or inductor that could not supply a positive coefficient.
         component: ComponentId,
+        /// Capacitance or inductance key used for lookup.
         parameter: String,
     },
     /// Exact companion arithmetic could not be completed.
     Arithmetic,
     /// Generated MNA assembly or solve failed.
-    Solve(crate::CircuitError),
+    Solve(
+        /// Original construction, solve or work denial diagnostic.
+        crate::CircuitError,
+    ),
 }
 
 impl Display for TransientStepError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("cannot step an invalid circuit"),
@@ -654,13 +740,22 @@ impl Display for TransientStepError {
     }
 }
 
-impl std::error::Error for TransientStepError {}
+impl std::error::Error for TransientStepError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Solve(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Run-level timestep strategy over the exact companion-step kernel.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransientAdaptation {
-    /// Advance with the authored timestep, truncating only the final step.
+    /// Reuse the authored timestep after each accepted step, including
+    /// steps clipped by a breakpoint, session target or final time.
     Fixed,
     /// Compare one full step against two half steps and retain the refined state.
     StepDoubling {
@@ -685,7 +780,8 @@ pub struct TransientRunPolicy {
     pub stop_time: Real,
     /// First proposed timestep.
     pub initial_timestep: Real,
-    /// Smallest adaptive timestep, except an exact final or source-event step.
+    /// Floor on adaptive proposals. A breakpoint, session target or final
+    /// time can clip a step below this floor. Rejection cannot refine below it.
     pub minimum_timestep: Real,
     /// Largest proposed timestep.
     pub maximum_timestep: Real,
@@ -698,6 +794,9 @@ pub struct TransientRunPolicy {
 }
 
 impl Default for TransientRunPolicy {
+    /// Double or halve steps over [0, 1], starting at 1/100. Limit output
+    /// to 100,000 samples and refinement to 10,000 rejections. Absolute
+    /// and relative tolerances are 1/1,000,000 and 1/100 respectively.
     fn default() -> Self {
         let hundred = Real::from(100);
         let million = Real::from(1_000_000);
@@ -726,7 +825,9 @@ impl Default for TransientRunPolicy {
 }
 
 impl TransientRunPolicy {
-    /// Validates exact time bounds, step bounds, and adaptation controls.
+    /// Require strictly increasing times, positive ordered step sizes and
+    /// nonzero count limits. Also check tolerances and factors for adaptive
+    /// runs. Validation requires strict proofs of the selected inequalities.
     pub fn validate(&self) -> Result<(), TransientRunError> {
         validate_run_policy(self)
     }
@@ -771,9 +872,12 @@ pub struct TransientSample {
     pub source_values: BTreeMap<ComponentId, Real>,
 }
 
-/// Terminal condition for a bounded transient run.
+/// Progress of an incremental session or terminal condition of a bounded run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransientRunStatus {
+    /// The session can still advance or has undelivered events at the stop time.
+    /// Batch runs never return this status.
+    InProgress,
     /// The requested stop time was reached exactly.
     Complete,
     /// The accepted-step bound stopped the run.
@@ -800,7 +904,8 @@ pub struct TransientRunReport {
 }
 
 impl TransientRunReport {
-    /// Extracts a complete `(time, value)` series for one MNA unknown.
+    /// Return the ordered series over all accepted samples, or `None` if
+    /// any lacks this unknown. An empty report gives an empty series.
     pub fn unknown_waveform(&self, unknown: &MnaUnknown) -> Option<Vec<(Real, Real)>> {
         self.samples
             .iter()
@@ -824,7 +929,8 @@ impl TransientRunReport {
         self.reactive_waveform(component, |state| state.current.clone())
     }
 
-    /// Extracts an evaluated independent-source waveform at accepted endpoints.
+    /// Return a series only when every sample contains the retained stimulus.
+    /// A scalar parameter alone supplies no waveform entries.
     pub fn source_waveform(&self, component: &ComponentId) -> Option<Vec<(Real, Real)>> {
         self.samples
             .iter()
@@ -838,6 +944,7 @@ impl TransientRunReport {
             .collect()
     }
 
+    /// Project one component at every sample. Missing history fails the entire series.
     fn reactive_waveform(
         &self,
         component: &ComponentId,
@@ -860,31 +967,47 @@ impl TransientRunReport {
 pub enum TransientSessionStatus {
     /// More analog time or pending events remain.
     Running,
-    /// Exact requested stop time was reached.
+    /// The exact stop time was reached and no event remains due there.
+    /// Check the audit separately for failed callbacks and unsupported effects.
     Complete,
     /// A bounded transient policy stopped further progress.
-    Bounded(TransientRunStatus),
+    Bounded(
+        /// Count limit or minimum timestep that stopped analog progress.
+        TransientRunStatus,
+    ),
 }
 
 /// Effect of delivering one typed circuit event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CircuitEventApplication {
     /// An independent-source waveform was replaced by an exact constant value.
-    SourceOverride { component: ComponentId, value: Real },
+    SourceOverride {
+        /// Independent source whose retained waveform changed.
+        component: ComponentId,
+        /// New constant used by later solves.
+        value: Real,
+    },
     /// A switch state was retained for a behavioral or future topology adapter.
     SwitchState {
+        /// Addressed component, recorded without checking its model.
         component: ComponentId,
+        /// Last position reported by the event.
         state: SwitchState,
     },
     /// A digital value was retained at its stable target.
     LogicState {
+        /// Destination used as the state table key.
         target: CircuitEventTarget,
+        /// Most recent logic level at this destination.
         value: LogicValue,
     },
     /// Event was delivered and retained but has no built-in electrical effect.
     Observed,
     /// Payload and target combination could not be applied.
-    Unsupported { detail: String },
+    Unsupported {
+        /// Explanation of the missing component stimulus.
+        detail: String,
+    },
 }
 
 /// Result of one incremental session action.
@@ -909,19 +1032,36 @@ pub enum TransientSessionError {
     InvalidTargetTime,
     /// A required exact session-time comparison remained indeterminate.
     IndeterminateTargetTime,
+    /// An adapter advanced or delivered through the agenda outside session stepping.
+    AgendaOutOfSync,
     /// Exact transient execution failed.
-    Run(TransientRunError),
+    Run(
+        /// Original analog run rejection.
+        TransientRunError,
+    ),
     /// Pending event time cannot be compared with session time.
     IndeterminateEventTime,
     /// Exact agenda clock advancement failed.
-    Agenda(CircuitEventAgendaError),
+    Agenda(
+        /// Agenda rule that prevented advancement.
+        CircuitEventAgendaError,
+    ),
     /// A runtime-only behavioral callback failed.
-    Behavior(BehaviorError),
+    Behavior(
+        /// Callback or scheduling error from the selected runtime.
+        BehaviorError,
+    ),
+    /// The active solver scope denied a session action or delivery.
+    WorkDenied(
+        /// First resource denial or cooperative cancellation observed by the scope.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
     /// Same-time callback activity exceeded the explicit delta-cycle bound.
     DeltaCycleLimit,
 }
 
 impl Display for TransientSessionError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPolicy => formatter.write_str("invalid transient session policy"),
@@ -929,45 +1069,63 @@ impl Display for TransientSessionError {
             Self::IndeterminateTargetTime => {
                 formatter.write_str("transient session time ordering is indeterminate")
             }
+            Self::AgendaOutOfSync => formatter
+                .write_str("agenda clock or delivery count changed outside transient session"),
             Self::Run(error) => Display::fmt(error, formatter),
             Self::IndeterminateEventTime => {
                 formatter.write_str("session event time is indeterminate")
             }
             Self::Agenda(error) => Display::fmt(error, formatter),
             Self::Behavior(error) => Display::fmt(error, formatter),
+            Self::WorkDenied(error) => Display::fmt(error, formatter),
             Self::DeltaCycleLimit => formatter.write_str("session same-time delta-cycle limit"),
         }
     }
 }
 
-impl std::error::Error for TransientSessionError {}
+impl std::error::Error for TransientSessionError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::WorkDenied(error) => Some(error),
+            Self::Agenda(error) => Some(error),
+            Self::Behavior(error) => Some(error),
+            Self::Run(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<BehaviorError> for TransientSessionError {
+    /// Preserve a failed callback as the session error source.
     fn from(value: BehaviorError) -> Self {
         Self::Behavior(value)
     }
 }
 
 impl From<CircuitEventAgendaError> for TransientSessionError {
+    /// Preserve an agenda refusal while committing an endpoint.
     fn from(value: CircuitEventAgendaError) -> Self {
         Self::Agenda(value)
     }
 }
 
-/// Complete deterministic evidence accumulated by a transient session.
+/// Snapshot of analog steps, agenda replay and effects applied by this session.
+/// Handler state, callback internals and externally supplied provenance are
+/// outside replay. A public report can be edited and is unauthenticated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransientSessionAuditReport {
     /// Ordinary analog transient evidence.
     pub transient: TransientRunReport,
     /// Full event lifecycle, including cancellation and rescheduling.
     pub event_lifecycle: Vec<CircuitEventLifecycleRecord>,
-    /// Aggregate agenda counters.
+    /// Aggregate agenda counters, including any earlier agenda history.
     pub event_counters: CircuitEventCounters,
     /// Independent replay of event lifecycle evidence.
     pub event_replay: CircuitEventReplayReport,
     /// Additional retained exact breakpoint schedules used by the session.
     pub breakpoint_schedules: Vec<ExactBreakpointSchedule>,
-    /// Events delivered in deterministic execution order.
+    /// Deliveries during this session, excluding any earlier agenda history.
     pub delivered_events: Vec<CircuitEvent>,
     /// Built-in application result for each delivered event.
     pub applications: Vec<CircuitEventApplication>,
@@ -975,13 +1133,18 @@ pub struct TransientSessionAuditReport {
     pub logic_states: BTreeMap<CircuitEventTarget, LogicValue>,
     /// Last retained switch state by component.
     pub switch_states: BTreeMap<ComponentId, SwitchState>,
+    /// First rejected callback and the dispatch that triggered it. Later
+    /// failures still return to their callers. A selected mailbox event may
+    /// predate the delivery that triggered cooperative dispatch.
+    pub first_behavior_failure: Option<Box<(CircuitEventId, BehaviorError)>>,
     /// Fingerprint covering analog decisions and retained event evidence.
     pub fingerprint: CircuitSimulationFingerprint,
 }
 
 impl TransientSessionAuditReport {
-    /// Projects deterministic mixed-signal run evidence into the crate's
-    /// circuit-level certification carrier.
+    /// Check completion, application support, callback success and the recorded
+    /// replay result. This summary trusts the report fields. It cannot prove
+    /// callback logic, analog model fidelity or local truncation error.
     pub fn certification(&self) -> CircuitCertificationReport {
         let unsupported = self
             .applications
@@ -991,6 +1154,7 @@ impl TransientSessionAuditReport {
             })
             .count();
         let complete = self.transient.status == TransientRunStatus::Complete
+            && self.first_behavior_failure.is_none()
             && unsupported == 0
             && self.event_replay.is_valid();
         CircuitCertificationReport {
@@ -1005,33 +1169,60 @@ impl TransientSessionAuditReport {
                 format!("delivered-circuit-events:{}", self.event_counters.delivered),
                 format!("event-replay-issues:{}", self.event_replay.issues.len()),
                 format!("unsupported-event-applications:{unsupported}"),
+                format!("callback-failed:{}", self.first_behavior_failure.is_some()),
             ],
         }
     }
 }
 
-/// Stateful façade over the pure exact transient kernels.
+/// Incremental linear transient simulation with exact event boundaries.
+/// A solve evaluates existing waveforms at the endpoint before delivering
+/// any phase there. Updated source values affect subsequent solves. The
+/// session retains history without an independent byte or wall-clock limit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransientSession {
+    /// Private circuit copy reflecting delivered stimulus changes.
     circuit: Circuit,
+    /// Validated bounds shared by all actions.
     policy: TransientRunPolicy,
+    /// Authored initial conditions for report construction.
     initial_history: TransientHistory,
+    /// Companion states at the last committed endpoint.
     history: TransientHistory,
+    /// Time shared by the accepted history and live agenda.
     time: Real,
+    /// Proposal before clipping to a target or breakpoint.
     next_timestep: Real,
+    /// Pending deliveries and lifecycle evidence, including any pre-session history.
     agenda: CircuitEventAgenda,
+    /// Deliveries made before construction are outside this session's applications.
+    prior_deliveries: u64,
+    /// Additional external time boundaries, queried on each attempted step.
     breakpoint_schedules: Vec<ExactBreakpointSchedule>,
+    /// Accepted endpoints in order, excluding event-only actions.
     samples: Vec<TransientSample>,
+    /// All committed attempts with session-wide indices.
     decisions: Vec<TransientStepDecision>,
+    /// Session deliveries in execution order, including rejected callbacks.
     delivered_events: Vec<CircuitEvent>,
+    /// One built-in effect for each delivery.
     applications: Vec<CircuitEventApplication>,
+    /// Earliest failed dispatch prevents a later completion from masking it.
+    first_behavior_failure: Option<Box<(CircuitEventId, BehaviorError)>>,
+    /// Last digital transition per addressed target.
     logic_states: BTreeMap<CircuitEventTarget, LogicValue>,
+    /// Recorded switch positions without topology changes.
     switch_states: BTreeMap<ComponentId, SwitchState>,
+    /// A canceled final publication needs a fresh poll before completion.
+    confirmation_pending: bool,
+    /// Analog progress. Pending stop-time deliveries can defer public completion.
     status: TransientSessionStatus,
 }
 
 impl TransientSession {
-    /// Creates a session without changing the retained source circuit.
+    /// Clone the circuit and validate the policy and start clock. Circuit
+    /// validation occurs at the first solve. Already delivered agenda events
+    /// count toward lifecycle replay but are not applied again.
     pub fn new(
         circuit: &Circuit,
         policy: TransientRunPolicy,
@@ -1053,7 +1244,10 @@ impl TransientSession {
             policy,
             initial_history: initial_history.clone(),
             history: initial_history,
+            prior_deliveries: agenda.counters().delivered,
             agenda,
+            first_behavior_failure: None,
+            confirmation_pending: false,
             breakpoint_schedules: Vec::new(),
             samples: Vec::new(),
             decisions: Vec::new(),
@@ -1070,7 +1264,9 @@ impl TransientSession {
         &self.time
     }
 
-    /// Returns the mutable event agenda for scoped authoring adapters.
+    /// Schedule, cancel or replace pending events. Leave delivery and clock
+    /// advancement to the session. A change in clock or delivery count outside
+    /// stepping prevents further progress and invalidates completion.
     pub fn agenda_mut(&mut self) -> &mut CircuitEventAgenda {
         &mut self.agenda
     }
@@ -1081,12 +1277,68 @@ impl TransientSession {
         self.breakpoint_schedules.push(schedule);
     }
 
-    /// Returns the current session status.
+    /// Report completion only after draining events at the stop time. Authoring
+    /// another such event reopens delivery. Events beyond the stop are retained.
     pub fn status(&self) -> TransientSessionStatus {
+        if self.status == TransientSessionStatus::Complete
+            && (self.confirmation_pending
+                || self.check_agenda().is_err()
+                || self.event_due() != Ok(false))
+        {
+            return TransientSessionStatus::Running;
+        }
         self.status
     }
 
-    /// Advances by one event-only delta action or one accepted analog endpoint.
+    /// Observe enclosing solver denial without charging a speculative work
+    /// unit. An exhausted scope cannot start or publish an action.
+    fn check_work() -> Result<(), TransientSessionError> {
+        match hypersolve::work_budget::exhaustion() {
+            Some(receipt) => Err(TransientSessionError::WorkDenied(receipt)),
+            None => Ok(()),
+        }
+    }
+
+    /// Guard against adapters moving the agenda independently, including a
+    /// delivery that left its clock unchanged. Scheduling and cancellation are safe.
+    fn check_agenda(&self) -> Result<(), TransientSessionError> {
+        if self
+            .agenda
+            .counters()
+            .delivered
+            .checked_sub(self.prior_deliveries)
+            .and_then(|count| usize::try_from(count).ok())
+            != Some(self.delivered_events.len())
+        {
+            return Err(TransientSessionError::AgendaOutOfSync);
+        }
+        match self.agenda.time().predicate_cmp(&self.time) {
+            Some(Ordering::Equal) => Ok(()),
+            Some(_) => Err(TransientSessionError::AgendaOutOfSync),
+            None => Err(TransientSessionError::IndeterminateEventTime),
+        }
+    }
+
+    /// Decide whether the next event belongs to the current delta cycle.
+    fn event_due(&self) -> Result<bool, TransientSessionError> {
+        let Some(next) = self.agenda.peek() else {
+            return Ok(false);
+        };
+        match next.time.predicate_cmp(&self.time) {
+            Some(Ordering::Equal) => Ok(true),
+            Some(Ordering::Greater) => Ok(false),
+            Some(Ordering::Less) => Err(TransientSessionError::AgendaOutOfSync),
+            None => Err(TransientSessionError::IndeterminateEventTime),
+        }
+    }
+
+    /// Advance by one event-only action or one analog endpoint and its events.
+    /// Return an empty step at a policy bound or after completion. Poll the
+    /// enclosing solver scope before starting, committing an endpoint, delivering
+    /// each event and returning. An interrupted action retains its committed
+    /// prefix. No check can roll back user callback effects. If the final poll
+    /// fails after all events at the stop, a fresh action confirms completion
+    /// without repeating any callback or solve.
     pub fn step(&mut self) -> Result<TransientSessionStep, TransientSessionError> {
         self.step_to_limit(self.policy.stop_time.clone())
     }
@@ -1094,65 +1346,36 @@ impl TransientSession {
     /// Advances one action and dispatches every resulting event to registered
     /// component-scoped callbacks. Causally emitted same-time events are
     /// drained in phase/sequence order within the same bounded delta cycle.
+    /// A zero limit refuses the action. At a positive limit the next due
+    /// event remains pending for retry. Accepted samples, deliveries, built-in
+    /// effects and handler mutations survive errors. A failed callback is
+    /// never dispatched again automatically and blocks audit certification.
     pub fn step_with_runtime(
         &mut self,
         runtime: &mut BehaviorRuntime,
         maximum_delta_events: usize,
     ) -> Result<TransientSessionStep, TransientSessionError> {
-        if maximum_delta_events == 0 {
-            return Err(TransientSessionError::DeltaCycleLimit);
-        }
-        let mut result = self.step_to_limit_with_delivery(self.policy.stop_time.clone(), 1)?;
-        let mut dispatch_index = 0;
-        loop {
-            while dispatch_index < result.events.len() {
-                if dispatch_index >= maximum_delta_events {
-                    return Err(TransientSessionError::DeltaCycleLimit);
-                }
-                runtime.dispatch_if_registered(&result.events[dispatch_index], &mut self.agenda)?;
-                dispatch_index += 1;
-            }
-            let (events, applications) = self.deliver_current_events_limit(1)?;
-            if events.is_empty() {
-                break;
-            }
-            result.events.extend(events);
-            result.applications.extend(applications);
-        }
-        result.status = self.status;
-        Ok(result)
+        self.step_to_limit_with_delivery(
+            self.policy.stop_time.clone(),
+            maximum_delta_events,
+            |event, agenda| runtime.dispatch_if_registered(event, agenda).map(|_| ()),
+        )
     }
 
     /// Advances one action through the optional cooperative asynchronous
-    /// behavior adapter, draining causally emitted same-time events.
+    /// behavior adapter. The limit counts deliveries even if no task resumes.
+    /// Retry and failure semantics match [`Self::step_with_runtime`].
     #[cfg(feature = "behavior-async")]
     pub fn step_with_async_runtime(
         &mut self,
         runtime: &mut AsyncBehaviorRuntime,
         maximum_delta_events: usize,
     ) -> Result<TransientSessionStep, TransientSessionError> {
-        if maximum_delta_events == 0 {
-            return Err(TransientSessionError::DeltaCycleLimit);
-        }
-        let mut result = self.step_to_limit_with_delivery(self.policy.stop_time.clone(), 1)?;
-        let mut dispatch_index = 0;
-        loop {
-            while dispatch_index < result.events.len() {
-                if dispatch_index >= maximum_delta_events {
-                    return Err(TransientSessionError::DeltaCycleLimit);
-                }
-                runtime.dispatch(&result.events[dispatch_index], &mut self.agenda)?;
-                dispatch_index += 1;
-            }
-            let (events, applications) = self.deliver_current_events_limit(1)?;
-            if events.is_empty() {
-                break;
-            }
-            result.events.extend(events);
-            result.applications.extend(applications);
-        }
-        result.status = self.status;
-        Ok(result)
+        self.step_to_limit_with_delivery(
+            self.policy.stop_time.clone(),
+            maximum_delta_events,
+            |event, agenda| runtime.dispatch(event, agenda).map(|_| ()),
+        )
     }
 
     /// Performs at most `count` incremental actions.
@@ -1162,7 +1385,7 @@ impl TransientSession {
     ) -> Result<Vec<TransientSessionStep>, TransientSessionError> {
         let mut output = Vec::new();
         for _ in 0..count {
-            if self.status != TransientSessionStatus::Running {
+            if self.status() != TransientSessionStatus::Running {
                 break;
             }
             output.push(self.step()?);
@@ -1170,39 +1393,30 @@ impl TransientSession {
         Ok(output)
     }
 
-    /// Advances through all events and analog endpoints up to an exact time.
+    /// Advance through due events and analog endpoints up to an inclusive
+    /// target within the remaining interval or an earlier policy bound. An
+    /// undecided time comparison is distinct from an out-of-range request.
     pub fn step_until(
         &mut self,
         target: Real,
     ) -> Result<Vec<TransientSessionStep>, TransientSessionError> {
-        if !matches!(
-            self.time.predicate_cmp(&target),
-            Some(Ordering::Less | Ordering::Equal)
-        ) || !matches!(
-            target.predicate_cmp(&self.policy.stop_time),
-            Some(Ordering::Less | Ordering::Equal)
-        ) {
-            return Err(TransientSessionError::InvalidTargetTime);
+        self.check_agenda()?;
+        for (left, right) in [(&self.time, &target), (&target, &self.policy.stop_time)] {
+            match left.predicate_cmp(right) {
+                Some(Ordering::Greater) => return Err(TransientSessionError::InvalidTargetTime),
+                Some(_) => {}
+                None => return Err(TransientSessionError::IndeterminateTargetTime),
+            }
         }
         let mut output = Vec::new();
-        while self.status == TransientSessionStatus::Running {
+        while self.status() == TransientSessionStatus::Running {
             match self.time.predicate_cmp(&target) {
-                Some(Ordering::Less) => output.push(self.step_to_limit(target.clone())?),
-                Some(Ordering::Equal) => {
-                    let Some(next) = self.agenda.peek() else {
-                        break;
-                    };
-                    match next.time.predicate_cmp(&self.time) {
-                        Some(Ordering::Equal) => output.push(self.step_to_limit(target.clone())?),
-                        Some(Ordering::Greater) => break,
-                        Some(Ordering::Less) | None => {
-                            return Err(TransientSessionError::IndeterminateEventTime);
-                        }
-                    }
+                Some(Ordering::Equal) if !self.confirmation_pending && !self.event_due()? => break,
+                Some(Ordering::Less | Ordering::Equal) => {
+                    output.push(self.step_to_limit(target.clone())?)
                 }
-                Some(Ordering::Greater) | None => {
-                    return Err(TransientSessionError::InvalidTargetTime);
-                }
+                Some(Ordering::Greater) => return Err(TransientSessionError::InvalidTargetTime),
+                None => return Err(TransientSessionError::IndeterminateTargetTime),
             }
         }
         Ok(output)
@@ -1217,31 +1431,38 @@ impl TransientSession {
         self.step_until(target)
     }
 
-    /// Advances only until the pending event agenda becomes empty.
+    /// Step while running with queued events or an unconfirmed final poll. Stop
+    /// time and policy bounds can leave future events pending.
     pub fn run_until_quiescent(
         &mut self,
     ) -> Result<Vec<TransientSessionStep>, TransientSessionError> {
         let mut output = Vec::new();
-        while !self.agenda.pending().is_empty() && self.status == TransientSessionStatus::Running {
+        while (self.confirmation_pending || !self.agenda.pending().is_empty())
+            && self.status() == TransientSessionStatus::Running
+        {
             output.push(self.step()?);
         }
         Ok(output)
     }
 
-    /// Advances with callbacks until the pending event agenda becomes empty.
+    /// Like [`Self::run_until_quiescent`] with a separate delivery cap per
+    /// action. Callback work and storage have no aggregate bound here.
     pub fn run_until_quiescent_with_runtime(
         &mut self,
         runtime: &mut BehaviorRuntime,
         maximum_delta_events_per_step: usize,
     ) -> Result<Vec<TransientSessionStep>, TransientSessionError> {
         let mut output = Vec::new();
-        while !self.agenda.pending().is_empty() && self.status == TransientSessionStatus::Running {
+        while (self.confirmation_pending || !self.agenda.pending().is_empty())
+            && self.status() == TransientSessionStatus::Running
+        {
             output.push(self.step_with_runtime(runtime, maximum_delta_events_per_step)?);
         }
         Ok(output)
     }
 
-    /// Advances with the optional cooperative async adapter until quiescent.
+    /// Apply the same stopping rules as [`Self::run_until_quiescent`] with
+    /// a cooperative task registry and a fresh delivery cap per action.
     #[cfg(feature = "behavior-async")]
     pub fn run_until_quiescent_with_async_runtime(
         &mut self,
@@ -1249,19 +1470,22 @@ impl TransientSession {
         maximum_delta_events_per_step: usize,
     ) -> Result<Vec<TransientSessionStep>, TransientSessionError> {
         let mut output = Vec::new();
-        while !self.agenda.pending().is_empty() && self.status == TransientSessionStatus::Running {
+        while (self.confirmation_pending || !self.agenda.pending().is_empty())
+            && self.status() == TransientSessionStatus::Running
+        {
             output.push(self.step_with_async_runtime(runtime, maximum_delta_events_per_step)?);
         }
         Ok(output)
     }
 
-    /// Produces the accumulated ordinary transient report.
+    /// Copy accepted samples and decisions. A running session reports
+    /// [`TransientRunStatus::InProgress`], even with no sample yet.
     pub fn report(&self) -> TransientRunReport {
         TransientRunReport {
-            status: match self.status {
+            status: match self.status() {
                 TransientSessionStatus::Complete => TransientRunStatus::Complete,
                 TransientSessionStatus::Bounded(status) => status,
-                TransientSessionStatus::Running => TransientRunStatus::AcceptedStepLimit,
+                TransientSessionStatus::Running => TransientRunStatus::InProgress,
             },
             initial_history: self.initial_history.clone(),
             samples: self.samples.clone(),
@@ -1277,7 +1501,7 @@ impl TransientSession {
         let transient = self.report();
         let agenda_fingerprint = self.agenda.fingerprint();
         let event_replay = self.agenda.verify_lifecycle();
-        let canonical = format!(
+        let mut canonical = format!(
             "transient={transient:-?};agenda={};breakpoints={:-?};events={:-?};applications={:-?};logic={:-?};switches={:-?}",
             agenda_fingerprint.value,
             self.breakpoint_schedules,
@@ -1286,8 +1510,14 @@ impl TransientSession {
             self.logic_states,
             self.switch_states,
         );
+        if let Some(failure) = &self.first_behavior_failure {
+            use std::fmt::Write;
+            write!(canonical, ";first-behavior-failure={failure:-?}")
+                .expect("writing to a String is infallible");
+        }
         TransientSessionAuditReport {
             transient,
+            first_behavior_failure: self.first_behavior_failure.clone(),
             event_lifecycle: self.agenda.lifecycle().to_vec(),
             event_counters: self.agenda.counters().clone(),
             event_replay,
@@ -1313,66 +1543,81 @@ impl TransientSession {
         &self.applications
     }
 
+    /// Drain all current deliveries without an external callback.
     fn step_to_limit(
         &mut self,
         limit: Real,
     ) -> Result<TransientSessionStep, TransientSessionError> {
-        self.step_to_limit_with_delivery(limit, usize::MAX)
+        self.step_to_limit_with_delivery(limit, usize::MAX, |_, _| Ok(()))
     }
 
+    /// Commit at most one analog sample and drain the corresponding delta
+    /// cycle. Check the cap before each delivery so the next event can be
+    /// retried or canceled. A handler can change which event is next.
     fn step_to_limit_with_delivery(
         &mut self,
         limit: Real,
         event_limit: usize,
+        mut dispatch: impl FnMut(&CircuitEvent, &mut CircuitEventAgenda) -> Result<(), BehaviorError>,
     ) -> Result<TransientSessionStep, TransientSessionError> {
-        let (events, applications) = self.deliver_current_events_limit(event_limit)?;
-        if !events.is_empty() {
-            return Ok(TransientSessionStep {
-                sample: None,
-                events,
-                applications,
-                status: self.status,
-            });
+        if event_limit == 0 {
+            return Err(TransientSessionError::DeltaCycleLimit);
         }
-        match self.time.predicate_cmp(&limit) {
-            Some(Ordering::Equal) => {
-                match self.time.predicate_cmp(&self.policy.stop_time) {
-                    Some(Ordering::Equal) => self.status = TransientSessionStatus::Complete,
-                    Some(Ordering::Less | Ordering::Greater) => {}
-                    None => return Err(TransientSessionError::IndeterminateTargetTime),
-                }
-                return Ok(TransientSessionStep {
-                    sample: None,
-                    events: Vec::new(),
-                    applications: Vec::new(),
-                    status: self.status,
-                });
+        Self::check_work()?;
+        self.check_agenda()?;
+        let sample = if self.event_due()? || self.status != TransientSessionStatus::Running {
+            None
+        } else {
+            self.advance_sample(limit)?
+        };
+        let mut events = Vec::new();
+        let mut applications = Vec::new();
+        while self.event_due()? {
+            if events.len() == event_limit {
+                return Err(TransientSessionError::DeltaCycleLimit);
             }
-            Some(Ordering::Less | Ordering::Greater) => {}
-            None => return Err(TransientSessionError::IndeterminateTargetTime),
+            Self::check_work()?;
+            let event = self
+                .agenda
+                .deliver_next()
+                .expect("due event is still at the front");
+            let application = self.apply_event(&event);
+            self.delivered_events.push(event.clone());
+            self.applications.push(application.clone());
+            if let Err(error) = dispatch(&event, &mut self.agenda) {
+                self.first_behavior_failure
+                    .get_or_insert_with(|| Box::new((event.id, error.clone())));
+                return Err(error.into());
+            }
+            events.push(event);
+            applications.push(application);
         }
+        self.confirmation_pending = self.status == TransientSessionStatus::Complete;
+        Self::check_work()?;
+        self.confirmation_pending = false;
+        Ok(TransientSessionStep {
+            sample,
+            events,
+            applications,
+            status: self.status,
+        })
+    }
+
+    /// Run through one acceptance or a policy bound. Admit the endpoint
+    /// to both clocks before publishing decisions, sample and history.
+    fn advance_sample(
+        &mut self,
+        limit: Real,
+    ) -> Result<Option<TransientSample>, TransientSessionError> {
         if self.samples.len() >= self.policy.maximum_accepted_steps {
             self.status = TransientSessionStatus::Bounded(TransientRunStatus::AcceptedStepLimit);
-            return Ok(TransientSessionStep {
-                sample: None,
-                events: Vec::new(),
-                applications: Vec::new(),
-                status: self.status,
-            });
+            return Ok(None);
         }
-        let rejected = self
-            .decisions
-            .iter()
-            .filter(|decision| decision.kind == TransientStepDecisionKind::Rejected)
-            .count();
+        // Every committed acceptance has exactly one sample.
+        let rejected = self.decisions.len() - self.samples.len();
         if rejected >= self.policy.maximum_rejected_steps {
             self.status = TransientSessionStatus::Bounded(TransientRunStatus::RejectedStepLimit);
-            return Ok(TransientSessionStep {
-                sample: None,
-                events: Vec::new(),
-                applications: Vec::new(),
-                status: self.status,
-            });
+            return Ok(None);
         }
 
         let mut step_policy = self.policy.clone();
@@ -1389,10 +1634,29 @@ impl TransientSession {
                 .iter()
                 .map(|schedule| schedule as &dyn ExactBreakpointProvider),
         );
-        let report = self
+        let (report, next_timestep) = self
             .circuit
-            .transient_run_with_breakpoints(&step_policy, self.history.clone(), &providers)
+            .run_with_proposal(&step_policy, self.history.clone(), &providers)
             .map_err(TransientSessionError::Run)?;
+        let sample = report.samples.into_iter().next();
+        if let Some(sample) = &sample {
+            let status = match sample.time.predicate_cmp(&self.policy.stop_time) {
+                Some(Ordering::Equal) => TransientSessionStatus::Complete,
+                Some(Ordering::Less) => TransientSessionStatus::Running,
+                Some(Ordering::Greater) => return Err(TransientSessionError::InvalidTargetTime),
+                None => return Err(TransientSessionError::IndeterminateTargetTime),
+            };
+            Self::check_work()?;
+            self.agenda.advance_time(sample.time.clone())?;
+            self.time = sample.time.clone();
+            self.next_timestep = next_timestep;
+            self.history = report.final_history;
+            self.samples.push(sample.clone());
+            self.status = status;
+        } else {
+            Self::check_work()?;
+            self.status = TransientSessionStatus::Bounded(report.status);
+        }
         let decision_offset = self.decisions.len();
         self.decisions
             .extend(
@@ -1405,64 +1669,11 @@ impl TransientSession {
                         decision
                     }),
             );
-        let Some(sample) = report.samples.into_iter().next() else {
-            self.status = TransientSessionStatus::Bounded(report.status);
-            return Ok(TransientSessionStep {
-                sample: None,
-                events: Vec::new(),
-                applications: Vec::new(),
-                status: self.status,
-            });
-        };
-        self.agenda.advance_time(sample.time.clone())?;
-        self.time = sample.time.clone();
-        self.next_timestep =
-            next_session_timestep(&self.policy, &sample.timestep, self.decisions.last())?;
-        self.history = report.final_history;
-        self.samples.push(sample.clone());
-        match self.time.predicate_cmp(&self.policy.stop_time) {
-            Some(Ordering::Equal) => self.status = TransientSessionStatus::Complete,
-            Some(Ordering::Less | Ordering::Greater) => {}
-            None => return Err(TransientSessionError::IndeterminateTargetTime),
-        }
-        let (events, applications) = self.deliver_current_events_limit(event_limit)?;
-        Ok(TransientSessionStep {
-            sample: Some(sample),
-            events,
-            applications,
-            status: self.status,
-        })
+        Ok(sample)
     }
 
-    fn deliver_current_events_limit(
-        &mut self,
-        maximum: usize,
-    ) -> Result<(Vec<CircuitEvent>, Vec<CircuitEventApplication>), TransientSessionError> {
-        let mut events = Vec::new();
-        let mut applications = Vec::new();
-        while events.len() < maximum {
-            let Some(next) = self.agenda.peek() else {
-                break;
-            };
-            match next.time.predicate_cmp(&self.time) {
-                Some(Ordering::Equal) => {}
-                Some(Ordering::Greater) => break,
-                Some(Ordering::Less) | None => {
-                    return Err(TransientSessionError::IndeterminateEventTime);
-                }
-            }
-            let Some(event) = self.agenda.deliver_next() else {
-                break;
-            };
-            let application = self.apply_event(&event);
-            self.delivered_events.push(event.clone());
-            self.applications.push(application.clone());
-            events.push(event);
-            applications.push(application);
-        }
-        Ok((events, applications))
-    }
-
+    /// Record digital and switch values and update retained stimuli for later
+    /// steps. A missing stimulus is unsupported. Other pairs are observation only.
     fn apply_event(&mut self, event: &CircuitEvent) -> CircuitEventApplication {
         match (&event.target, &event.kind) {
             (
@@ -1566,7 +1777,8 @@ pub struct DiodeTransientRunReport {
 }
 
 impl DiodeTransientRunReport {
-    /// Extracts a complete `(time, value)` series for one MNA unknown.
+    /// Return the ordered series over all accepted samples, or `None` if
+    /// any lacks this unknown. An empty report gives an empty series.
     pub fn unknown_waveform(&self, unknown: &MnaUnknown) -> Option<Vec<(Real, Real)>> {
         self.samples
             .iter()
@@ -1589,7 +1801,10 @@ pub enum DiodeTransientRunError {
     /// Step doubling is not yet supported for nonlinear endpoints.
     UnsupportedAdaptation,
     /// One endpoint failed or did not converge.
-    Step(Box<DiodeTransientStepError>),
+    Step(
+        /// Failed nonlinear endpoint with its convergence evidence when available.
+        Box<DiodeTransientStepError>,
+    ),
     /// Exact time ordering could not be decided.
     IndeterminateTime,
     /// A retained source could not expose its next exact breakpoint.
@@ -1600,10 +1815,14 @@ pub enum DiodeTransientRunError {
         error: SourceWaveformEvaluationError,
     },
     /// An external exact-breakpoint provider failed its ordering contract.
-    Breakpoint(ExactBreakpointError),
+    Breakpoint(
+        /// Provider label and explanation of the rejected boundary.
+        ExactBreakpointError,
+    ),
 }
 
 impl Display for DiodeTransientRunError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPolicy => formatter.write_str("invalid mixed diode transient run policy"),
@@ -1624,7 +1843,17 @@ impl Display for DiodeTransientRunError {
     }
 }
 
-impl std::error::Error for DiodeTransientRunError {}
+impl std::error::Error for DiodeTransientRunError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Step(error) => Some(error.as_ref()),
+            Self::Breakpoint(error) => Some(error),
+            Self::SourceBreakpoint { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Structural or executable failure before a bounded report can be returned.
 #[derive(Clone, Debug, PartialEq)]
@@ -1632,7 +1861,10 @@ pub enum TransientRunError {
     /// Time bounds, step bounds, adaptation factors, or tolerances were invalid.
     InvalidPolicy,
     /// The exact companion-step kernel failed.
-    Step(TransientStepError),
+    Step(
+        /// Rejected companion step, including the solver cause when present.
+        TransientStepError,
+    ),
     /// Step-doubling candidates did not expose the same stable state identities.
     IncompatibleStepState,
     /// Exact error ordering or ratio arithmetic was indeterminate.
@@ -1645,10 +1877,14 @@ pub enum TransientRunError {
         error: SourceWaveformEvaluationError,
     },
     /// An external exact-breakpoint provider failed its ordering contract.
-    Breakpoint(ExactBreakpointError),
+    Breakpoint(
+        /// Provider label and explanation of the rejected boundary.
+        ExactBreakpointError,
+    ),
 }
 
 impl Display for TransientRunError {
+    /// Describe the rejected operation and include any wrapped diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPolicy => formatter.write_str("invalid transient run policy"),
@@ -1669,14 +1905,31 @@ impl Display for TransientRunError {
     }
 }
 
-impl std::error::Error for TransientRunError {}
+impl std::error::Error for TransientRunError {
+    /// Expose the original typed cause when a lower layer returned an error.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Step(error) => Some(error),
+            Self::Breakpoint(error) => Some(error),
+            Self::SourceBreakpoint { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
+/// Linear relation `current = conductance * voltage + history_current`
+/// for one reactive device over the proposed timestep.
 #[derive(Clone)]
 struct ReactiveCompanion {
+    /// Stable key for retrieving and replacing this device's state.
     component: ComponentId,
+    /// First terminal, absent for ground.
     pos: Option<NetId>,
+    /// Second terminal, absent for ground.
     neg: Option<NetId>,
+    /// Equivalent conductance for the selected discretization.
     conductance: Real,
+    /// Oriented current contribution from the previous state.
     history_current: Real,
 }
 
@@ -1748,7 +2001,8 @@ impl Circuit {
         self.transient_step_at(timestep.clone(), timestep, history)
     }
 
-    /// Executes one exact transient step ending at `time`.
+    /// Execute one exact transient step ending at `time`. The caller supplies
+    /// history for `time - timestep`. No time stamp is stored in that history.
     ///
     /// The explicit endpoint is required for time-varying source evaluation.
     /// [`Circuit::transient_step`] remains the time-zero convenience path.
@@ -1944,7 +2198,9 @@ impl Circuit {
         })
     }
 
-    /// Runs a bounded fixed-step mixed linear/reactive/diode time series.
+    /// Run fixed steps, seeding each Newton solve with the previous accepted
+    /// net voltages. A step error returns no partial series. The accepted-step
+    /// limit instead returns a bounded report with its samples.
     pub fn diode_transient_run(
         &self,
         policy: &TransientRunPolicy,
@@ -2068,14 +2324,29 @@ impl Circuit {
         self.transient_run_with_breakpoints(policy, initial_history, &[])
     }
 
-    /// Runs a bounded exact transient time series while honoring additional
-    /// exact breakpoint providers such as a scheduled circuit-event agenda.
+    /// Clip proposals to the earliest strictly future source or external
+    /// boundary. Providers supply times only. Use [`TransientSession`] for
+    /// delivery and source updates. Rejections retain the previous history.
+    /// Inspect the report status for count and minimum-step stops.
     pub fn transient_run_with_breakpoints(
         &self,
         policy: &TransientRunPolicy,
         initial_history: TransientHistory,
         breakpoint_providers: &[&dyn ExactBreakpointProvider],
     ) -> Result<TransientRunReport, TransientRunError> {
+        self.run_with_proposal(policy, initial_history, breakpoint_providers)
+            .map(|(report, _)| report)
+    }
+
+    /// Return the solver's next proposal alongside its evidence so sessions
+    /// resume with the same controller as uninterrupted runs. Fixed steps keep
+    /// the authored interval. Only boundary clipping may go below the minimum.
+    fn run_with_proposal(
+        &self,
+        policy: &TransientRunPolicy,
+        initial_history: TransientHistory,
+        breakpoint_providers: &[&dyn ExactBreakpointProvider],
+    ) -> Result<(TransientRunReport, Real), TransientRunError> {
         validate_run_policy(policy)?;
         let mut time = policy.start_time.clone();
         let mut timestep = policy.initial_timestep.clone();
@@ -2176,6 +2447,8 @@ impl Circuit {
                                 return Err(TransientRunError::IndeterminateErrorEstimate);
                             }
                         }
+                        timestep = exact_max(&timestep, &policy.minimum_timestep)
+                            .ok_or(TransientRunError::IndeterminateErrorEstimate)?;
                     } else {
                         rejected_steps += 1;
                         if rejected_steps >= policy.maximum_rejected_steps {
@@ -2195,15 +2468,20 @@ impl Circuit {
                 }
             }
         };
-        Ok(TransientRunReport {
-            status,
-            initial_history,
-            samples,
-            decisions,
-            final_history: history,
-        })
+        Ok((
+            TransientRunReport {
+                status,
+                initial_history,
+                samples,
+                decisions,
+                final_history: history,
+            },
+            timestep,
+        ))
     }
 
+    /// Bind the first two connected model pins and form a Norton equivalent.
+    /// Missing history starts at zero. Reject missing or unproved positive values.
     fn reactive_companion(
         &self,
         instance: &CircuitInstance,
@@ -2287,6 +2565,7 @@ impl Circuit {
         })
     }
 
+    /// Clip to the earliest source boundary and keep its component on failure.
     fn source_event_limited_timestep(
         &self,
         time: &Real,
@@ -2315,6 +2594,8 @@ impl Circuit {
         Ok(endpoint - time.clone())
     }
 
+    /// Combine source and external limits. An unresolved comparison cannot
+    /// authorize a step across a potential discontinuity.
     fn event_limited_timestep(
         &self,
         time: &Real,
@@ -2346,6 +2627,7 @@ impl Circuit {
     }
 }
 
+/// Ground has zero potential. Every other assembled terminal indexes a solved voltage.
 fn terminal_voltage(
     system: &LinearMnaSystem,
     solution: &LinearSolveReport,
@@ -2364,6 +2646,8 @@ fn terminal_voltage(
         .expect("assembled non-ground terminal must have a voltage unknown")
 }
 
+/// Read a converged node voltage. Ground and absent keys yield zero. The
+/// solver must include every non-ground node in its candidate.
 fn nonlinear_terminal_voltage(
     values: &BTreeMap<MnaUnknown, Real>,
     terminal: &Option<NetId>,
@@ -2375,6 +2659,8 @@ fn nonlinear_terminal_voltage(
         .unwrap_or_else(Real::zero)
 }
 
+/// Prove an increasing interval, valid initial proposal, positive attempt caps
+/// and any adaptive controls. Unproved inequalities also fail admission.
 fn validate_run_policy(policy: &TransientRunPolicy) -> Result<(), TransientRunError> {
     let positive = |value: &Real| value.predicate_sign() == Some(RealSign::Positive);
     let nonnegative = |value: &Real| {
@@ -2423,6 +2709,8 @@ fn validate_run_policy(policy: &TransientRunPolicy) -> Result<(), TransientRunEr
     Ok(())
 }
 
+/// Pair ordered unknowns and candidates only at equal length. Retain the
+/// accepted history and source values alongside the endpoint.
 fn transient_sample(
     time: Real,
     timestep: Real,
@@ -2445,6 +2733,9 @@ fn transient_sample(
     })
 }
 
+/// Require matching unknowns, reactive keys and endpoint source values.
+/// Take the largest normalized discrepancy over the candidate and both
+/// reactive quantities. This is a local estimator without a global bound.
 fn step_error_ratio(
     coarse: &TransientStepReport,
     refined: &TransientStepReport,
@@ -2506,6 +2797,8 @@ fn step_error_ratio(
     Ok(maximum)
 }
 
+/// Accumulate `|refined - coarse| / (absolute + relative * max(|coarse|, |refined|))`.
+/// An undecided maximum or failed division aborts the estimate.
 fn update_error_ratio(
     maximum: &mut Real,
     coarse: &Real,
@@ -2526,6 +2819,8 @@ fn update_error_ratio(
     Ok(())
 }
 
+/// Choose the smaller value with left preference on a proved tie. Return
+/// `None` when strict comparison cannot order the pair.
 fn exact_min(first: &Real, second: &Real) -> Option<Real> {
     match first.predicate_cmp(second)? {
         Ordering::Less | Ordering::Equal => Some(first.clone()),
@@ -2533,33 +2828,8 @@ fn exact_min(first: &Real, second: &Real) -> Option<Real> {
     }
 }
 
-fn next_session_timestep(
-    policy: &TransientRunPolicy,
-    accepted: &Real,
-    decision: Option<&TransientStepDecision>,
-) -> Result<Real, TransientSessionError> {
-    let TransientAdaptation::StepDoubling { growth_factor, .. } = &policy.adaptation else {
-        return Ok(accepted.clone());
-    };
-    let Some(ratio) = decision.and_then(|decision| decision.maximum_error_ratio.as_ref()) else {
-        return Ok(accepted.clone());
-    };
-    let quarter = (Real::one() / Real::from(4))
-        .map_err(|_| TransientSessionError::Run(TransientRunError::InvalidPolicy))?;
-    match ratio.predicate_cmp(&quarter) {
-        Some(Ordering::Less | Ordering::Equal) => {
-            let grown = accepted.clone() * growth_factor.clone();
-            exact_min(&grown, &policy.maximum_timestep).ok_or(TransientSessionError::Run(
-                TransientRunError::IndeterminateErrorEstimate,
-            ))
-        }
-        Some(Ordering::Greater) => Ok(accepted.clone()),
-        None => Err(TransientSessionError::Run(
-            TransientRunError::IndeterminateErrorEstimate,
-        )),
-    }
-}
-
+/// Choose the larger value with left preference on a proved tie. Return
+/// `None` when strict comparison cannot order the pair.
 fn exact_max(first: &Real, second: &Real) -> Option<Real> {
     match first.predicate_cmp(second)? {
         Ordering::Less => Some(second.clone()),
@@ -2567,10 +2837,13 @@ fn exact_max(first: &Real, second: &Real) -> Option<Real> {
     }
 }
 
+/// Keep the absolute value as an exact scalar in the local error estimator.
 fn real_abs(value: &Real) -> Real {
     value.abs()
 }
 
+/// Prefer a retained independent-source waveform to any scalar parameter.
+/// Record its value or the affected component on evaluation failure.
 fn lower_instance_at(
     circuit: &Circuit,
     instance: &CircuitInstance,
@@ -2610,6 +2883,9 @@ fn lower_instance_at(
     lower_instance(circuit, instance, model, source_value.as_ref(), report);
 }
 
+/// Use connected pins in model order. Stamp supported linear primitives,
+/// open capacitors and short inductors at DC. Direct conductance takes
+/// precedence over resistance. Append issues for incomplete devices.
 fn lower_instance(
     circuit: &Circuit,
     instance: &CircuitInstance,
@@ -2741,6 +3017,7 @@ fn lower_instance(
     }
 }
 
+/// Look up the first instance override, then the first model default by exact name.
 fn parameter<'a>(
     instance: &'a CircuitInstance,
     model: &'a DeviceModel,
@@ -2759,6 +3036,8 @@ fn parameter<'a>(
         .map(|parameter| &parameter.value)
 }
 
+/// Represent ground by absence. Unknown nets also yield absence here, so
+/// callers must validate all bindings before lowering.
 fn net_terminal(circuit: &Circuit, net: &NetId) -> Option<NetId> {
     circuit
         .nets
@@ -2768,6 +3047,7 @@ fn net_terminal(circuit: &Circuit, net: &NetId) -> Option<NetId> {
         .map(|candidate| candidate.id.clone())
 }
 
+/// Record the affected component and required key without inventing a value.
 fn missing_parameter(
     report: &mut LinearDeviceLoweringReport,
     instance: &CircuitInstance,
@@ -2779,6 +3059,7 @@ fn missing_parameter(
     });
 }
 
+/// Derive a nonempty branch identifier from the validated instance and stamp role.
 fn branch(instance: &CircuitInstance, suffix: &str) -> BranchId {
     BranchId::new(format!("{}:{suffix}", instance.id.as_str()))
         .expect("branch generated from nonempty instance id is nonempty")

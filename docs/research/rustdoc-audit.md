@@ -39840,6 +39840,101 @@ in `docs/evidence-archive.tsv` is
 `d1f25aec14b3e193e1e6db64ded1d28034a57bd458451c68353cfbd58e2de9d2`.
 The evidence repository remains local.
 
+## Hypercircuit transient sessions and step admission (2026-12-15)
+
+Read all of `crates/hypercircuit/src/simulation.rs` and
+`crates/hypercircuit/examples/mixed_signal_session.rs` on `2922ea8c8`
+and reviewed the changes against the agenda, runtime, model validation
+and solver consumers. Rechecked `crates/hypercircuit/src/behavior.rs`,
+`crates/hypercircuit/tests/behavior.rs`,
+`crates/hypercircuit/examples/diode_transient.rs` and the affected
+fixtures and assertions in `crates/hypercircuit/tests/simulation.rs`.
+Checked the private helper and tuple field docs, including the count or
+minimum-step bound inside `TransientSessionStatus::Bounded`. The
+changelog and migration guide describe the caller-visible changes.
+
+### Admission and replay
+
+Retained corrections under P4–P6, P8, P11, P19, P30 and P35–P37.
+
+- Both runtime loops consumed and applied one event beyond the callback
+  cap. One loop now checks the cap before each delivery and dispatches
+  before selecting the next event. The pending event survives for retry
+  or cancellation, even at the stop. Check the exact source, causal link,
+  pending and delivered counts, logic state and analog sample count.
+  An older mailbox selection keeps its own cause and time. A delayed
+  emission still has to pass the live clock.
+- A failed final handler left the run certified. Keep the first failed
+  dispatch ID and error in the audit and diagnostic fingerprint, and
+  block certification even after further progress. Test the original
+  agenda error and wrapped solver causes through `Error::source`. The
+  summary still trusts its public input. It cannot authenticate effects
+  outside the session or prove that a callback met its specification.
+- A canceled scope consumed an event without a solve. Cancellation in
+  the last callback allowed an immediately certified report. Check the
+  active solver scope at entry, endpoint commitment, delivery and return.
+  A fresh scope can complete the remaining work or confirm a finished
+  delta cycle. Committed effects remain in the history. There is no
+  rollback or aggregate bound on callback work, queue growth or memory.
+- Clock drift left an accepted decision without a sample. Check clock
+  and delivery count, and publish endpoint evidence together. Distinguish
+  a running session from an accepted-step stop and unresolved targets
+  from proved range violations. Test external delivery at an unchanged
+  clock and a new delivery after completion. The mutable agenda remains
+  a trusted scheduling interface. Matching counts and clock cannot
+  establish that an entire replacement agenda has the same history.
+- A one-quarter pause made the next unit proposal invalid. Use the
+  solver's own proposal across session steps. Restore fixed spacing and
+  floor adaptive proposals at the configured minimum before clipping.
+  Check both paths at a one-eighth breakpoint against the exact voltage
+  of a unit-current unit capacitor. Compare the complete batch and
+  incremental reports. Integration error remains separate from discrete
+  residual replay and from nonlinear tolerance acceptance.
+
+### Checks and cost
+
+The locked test runs passed 94 default, 97 behavior-async and 184
+interchange, behavior-async and dispatch-trace executions. These include
+linear and nonlinear solves, event delivery and AC. The combined build
+also exercised authoring, event interchange, dispatch and interchange.
+Clippy denied warnings on these targets and the mixed-signal and diode
+examples, plus the combined performance atlas. A concurrent intermediate
+Clippy build saw the test change while still using the old field type.
+Reran the three configurations on the final sources. Verbose Cargo logs
+included dependency warnings and unused manifest dependencies in an
+intermediate library build. Workspace formatting, private Cargo docs,
+14 scope tests, seven field tests and the repository budget passed.
+Full workflow verification remains waived.
+
+Private HTML and JSON inventories, excluding derived trait members,
+gave 318/318 simulation items by default and 320/320 in both extended
+builds. Checked the rendered session, callback, cancellation, progress,
+audit and example pages. The example had 7/7 items. The ordinary test
+target inventories gave 13/13 simulation and 2/2 behavior items. Checked
+expanded test bodies separately, 30 and two by default, 31 and four
+with asynchronous behavior. The diode example replayed four samples
+and only the first had exact-zero residuals. The mixed-signal example
+checked one and three volts, event times, cause, phase and logic level.
+
+Two fresh processes per revision ran the same checked mixed-signal
+example through audit construction. The fingerprint stayed
+`28104ea32a9194761ce0e2fb62b4829f`. Allocation requests went from 404
+to 402 and requested bytes from 58,872 to 57,080. Inline failure storage
+grew the session from 1,280 to 1,368 bytes and the audit report from
+440 to 520. Retained boxed storage instead, giving 1,296 and 448 bytes
+with allocation on failure. On x86_64 Linux, Xeon E5-2680 v2, rustc
+1.100.0, behavior-async dev builds without incremental compilation or
+debuginfo, summed object text went from 4,892,829 to 4,919,174 bytes,
+rlib size from 26,754,752 to 26,933,444 and probe text from 4,758,643
+to 4,773,075. These measurements do not establish timing, peak memory
+or shipped binary size.
+
+Verified 19 files (61,018 bytes) with `scripts/evidence_archive.py` on
+local evidence branch `rustdoc-transient-20261215` at commit
+`6068ba484f957c095f72bf466644117b5adb8cad`. The digest recorded in
+`docs/evidence-archive.tsv` is
+`52493c3a93aa499a570365e544cd520a33d00733d70a56d053520b4f3b01f310`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39862,10 +39957,12 @@ patterns, the loss of individual failures during synthesis, assembly
 count overflow and zone materialization certainty. Check source identity
 on report application and the distinction between undecided alignment
 and unsupported geometry during length measurement. Check pair and via
-clearance between provisional paths. Trace step admission and cancellation
-in transient sessions, stale callback times, the cost of rescheduling with
-long histories, and bounded traversal of shared scalar graphs in diagnostic
-formatting. Follow ts-circuit intake through repeated
+clearance between provisional paths. Check the cost of rescheduling
+with long histories and bounded traversal of shared scalar graphs in
+diagnostic formatting. Trace unresolved waveform timing through model
+validation and direct evaluation, undecided run-policy inequalities,
+omitted source evaluation causes in device lowering, missing nonlinear
+voltage keys and the scope of address validation in event application. Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
 the interaction of back-side pad layer mapping with nonconsecutive conductor
 IDs across import, placement, routing and materialization.

@@ -127,3 +127,70 @@ fn handler_failure_exposes_the_agenda_error() {
     );
     assert_eq!(agenda, before);
 }
+
+/// A cooperative task may consume a queued delivery when a later event
+/// arrives. Relative delays start at the selected event but admission still
+/// checks the live clock and links follow-ups to the selected cause.
+#[cfg(feature = "behavior-async")]
+#[test]
+fn queued_callback_keeps_its_time_but_cannot_schedule_in_the_past() {
+    use hypercircuit::{
+        AsyncBehaviorRuntime, AsyncBehaviorStatus, AsyncCircuitBehavior, BehaviorContext,
+        BehaviorError, CircuitEvent, CircuitEventAgendaError,
+    };
+
+    /// Defer selection until a replacement task starts accepting events.
+    struct Select(
+        /// Whether to resume on the earliest available delivery.
+        bool,
+    );
+    impl AsyncCircuitBehavior for Select {
+        /// A waiting task leaves every event in the mailbox.
+        fn accepts(&self, _: &CircuitEvent) -> bool {
+            self.0
+        }
+
+        /// Try a missed deadline and then a valid one from the original delivery.
+        fn resume(
+            &mut self,
+            event: &CircuitEvent,
+            context: &mut BehaviorContext<'_>,
+        ) -> Result<AsyncBehaviorStatus, BehaviorError> {
+            assert_eq!(context.time(), &Real::one());
+            assert_eq!(event.time, Real::one());
+            for delay in [1, 3] {
+                let result = context.emit_after(
+                    Real::from(delay),
+                    CircuitEventPhase::Observation,
+                    event.target.clone(),
+                    CircuitEventKind::Timer {
+                        key: "follow-up".into(),
+                    },
+                );
+                if delay == 1 {
+                    assert_eq!(
+                        result,
+                        Err(BehaviorError::Agenda(CircuitEventAgendaError::EventInPast))
+                    );
+                } else {
+                    result?;
+                }
+            }
+            Ok(AsyncBehaviorStatus::Complete)
+        }
+    }
+    let mut agenda = CircuitEventAgenda::new(Real::zero());
+    let mut runtime = AsyncBehaviorRuntime::new();
+    let first = event(&mut agenda, 1, "queued");
+    runtime.register(first.target.clone(), Select(false));
+    assert!(runtime.dispatch(&first, &mut agenda).unwrap());
+    let later = event(&mut agenda, 3, "trigger");
+    runtime.register(later.target.clone(), Select(true));
+    assert!(runtime.dispatch(&later, &mut agenda).unwrap());
+    assert_eq!(agenda.pending().len(), 1);
+    let timer = agenda.deliver_next().unwrap();
+    assert_eq!(timer.time, Real::from(4));
+    assert_eq!(timer.cause, CircuitEventCause::Event(first.id));
+    assert_eq!(agenda.counters().scheduled, 3);
+    assert!(agenda.verify_lifecycle().is_valid());
+}

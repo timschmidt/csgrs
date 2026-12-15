@@ -1,12 +1,18 @@
+//! Drive a one-ohm load with a one-ampere source. At time one the
+//! session first samples one volt, then applies a three-ampere override
+//! and dispatches a same-time observation. The next sample is three volts.
+
 use hypercircuit::{
     AdapterKind, BehaviorContext, BehaviorError, BehaviorRuntime, Circuit, CircuitEvent,
     CircuitEventAgenda, CircuitEventCause, CircuitEventHandler, CircuitEventKind,
     CircuitEventPhase, CircuitEventRequest, CircuitEventTarget, CircuitId, CircuitInstance,
     CircuitInstanceId, CircuitParameter, ComponentId, DeviceModel, DeviceModelId, DeviceModelKind,
-    DevicePin, LogicValue, Net, NetId, PinBinding, PinElectricalKind, PinRef, Real, SourceStimulus,
-    SourceWaveform, TransientAdaptation, TransientPolicy, TransientRunPolicy, TransientSession,
+    DevicePin, LogicValue, MnaUnknown, Net, NetId, PinBinding, PinElectricalKind, PinRef, Real,
+    SourceStimulus, SourceWaveform, TransientAdaptation, TransientPolicy, TransientRunPolicy,
+    TransientSession,
 };
 
+/// Require both ordered terminals for each primitive model.
 fn pins() -> Vec<DevicePin> {
     ["+", "-"]
         .into_iter()
@@ -18,6 +24,7 @@ fn pins() -> Vec<DevicePin> {
         .collect()
 }
 
+/// Bind the two model terminals in their authored orientation.
 fn instance(id: &str, model: DeviceModelId, pos: NetId, neg: NetId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -38,11 +45,14 @@ fn instance(id: &str, model: DeviceModelId, pos: NetId, neg: NetId) -> CircuitIn
     }
 }
 
+/// Reflect each event addressed to the current source onto a digital net.
 struct SourceObserver {
+    /// Destination of the observation, separate from the analog potential.
     output: NetId,
 }
 
 impl CircuitEventHandler for SourceObserver {
+    /// Emit a high level in the observation phase, preserving the source event as cause.
     fn on_event(
         &mut self,
         event: &CircuitEvent,
@@ -60,6 +70,8 @@ impl CircuitEventHandler for SourceObserver {
     }
 }
 
+/// Run two fixed steps and check the electrical response, callback order
+/// and lifecycle before printing the version-specific diagnostic fingerprint.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ground = NetId::new("GND").unwrap();
     let output = NetId::new("OUT").unwrap();
@@ -144,6 +156,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let audit = session.audit_report();
+    assert_eq!(audit.certification().status, "certified");
+    assert_eq!(
+        audit
+            .transient
+            .unknown_waveform(&MnaUnknown::NetVoltage(output.clone())),
+        Some(vec![
+            (Real::one(), Real::one()),
+            (Real::from(2), Real::from(3))
+        ])
+    );
+    assert_eq!(audit.delivered_events.len(), 2);
+    let stimulus = &audit.delivered_events[0];
+    let observation = &audit.delivered_events[1];
+    assert_eq!(stimulus.time, Real::one());
+    assert_eq!(observation.time, stimulus.time);
+    assert_eq!(observation.cause, CircuitEventCause::Event(stimulus.id));
+    assert_eq!(observation.phase, CircuitEventPhase::Observation);
+    assert_eq!(
+        audit.logic_states[&CircuitEventTarget::Net(output)],
+        LogicValue::High
+    );
     println!(
         "status={:?}, samples={}, events={}, fingerprint={}",
         audit.transient.status,

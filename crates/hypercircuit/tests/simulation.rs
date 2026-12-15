@@ -1119,3 +1119,412 @@ fn mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint() {
     );
     assert_eq!(real_order(&waveform[3].1, &Real::one()), Ordering::Less);
 }
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Exercise one unit of analog time, optionally with deliveries at its right endpoint.
+fn unit_session(agenda: CircuitEventAgenda) -> TransientSession {
+    TransientSession::new(
+        &driven_capacitor(),
+        TransientRunPolicy {
+            stop_time: Real::one(),
+            initial_timestep: Real::one(),
+            minimum_timestep: Real::one(),
+            maximum_timestep: Real::one(),
+            adaptation: TransientAdaptation::Fixed,
+            ..TransientRunPolicy::default()
+        },
+        Default::default(),
+        agenda,
+    )
+    .unwrap()
+}
+
+/// Deliver a source override at the stop time to trigger a callback.
+fn stop_agenda() -> CircuitEventAgenda {
+    let mut agenda = CircuitEventAgenda::new(Real::zero());
+    agenda
+        .schedule(CircuitEventRequest {
+            time: Real::one(),
+            phase: CircuitEventPhase::Stimulus,
+            source: None,
+            target: CircuitEventTarget::Component(ComponentId::new("S1").unwrap()),
+            kind: CircuitEventKind::SourceOverride {
+                value: Real::from(4),
+            },
+            cause: CircuitEventCause::Authored {
+                provenance: "stop-test".into(),
+            },
+        })
+        .unwrap();
+    agenda
+}
+
+/// The budget covers delivery and application, including a callback's last-instant output.
+#[test]
+fn session_delta_limit_preserves_the_next_delivery_for_retry() {
+    let mut agenda = stop_agenda();
+    let target = agenda.peek().unwrap().target.clone();
+    let mut runtime = BehaviorRuntime::new();
+    runtime.register(target, EchoBehavior);
+    let mut session = unit_session(agenda.clone());
+    let before = session.clone();
+    assert_eq!(
+        session.step_with_runtime(&mut runtime, 0),
+        Err(hypercircuit::TransientSessionError::DeltaCycleLimit)
+    );
+    assert_eq!(session, before);
+    assert_eq!(
+        session.step_with_runtime(&mut runtime, 1),
+        Err(hypercircuit::TransientSessionError::DeltaCycleLimit)
+    );
+    let audit = session.audit_report();
+    assert_eq!(audit.event_counters.delivered, 1);
+    assert_eq!(audit.transient.status, TransientRunStatus::InProgress);
+    assert_eq!(audit.applications.len(), 1);
+    assert!(audit.logic_states.is_empty());
+    assert_eq!(audit.certification().status, "blocked");
+    assert_eq!(session.status(), TransientSessionStatus::Running);
+    let pending = session.agenda_mut().peek().unwrap().clone();
+    assert_eq!(
+        pending.cause,
+        CircuitEventCause::Event(agenda.deliver_next().unwrap().id)
+    );
+    let retry = session
+        .run_until_quiescent_with_runtime(&mut runtime, 1)
+        .unwrap();
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].sample, None);
+    assert_eq!(retry[0].events, [pending]);
+    assert_eq!(retry[0].status, TransientSessionStatus::Complete);
+    let audit = session.audit_report();
+    assert_eq!(audit.transient.samples.len(), 1);
+    assert_eq!(audit.event_counters.delivered, 2);
+    assert_eq!(
+        audit.logic_states[&CircuitEventTarget::Net(NetId::new("OUT").unwrap())],
+        LogicValue::High
+    );
+    assert_eq!(audit.certification().status, "certified");
+}
+
+/// Cooperative delivery must leave the second event cancelable at the cap.
+#[cfg(feature = "behavior-async")]
+#[test]
+fn session_async_delta_limit_leaves_unprocessed_events_cancelable() {
+    let mut agenda = stop_agenda();
+    let first = agenda.peek().unwrap().clone();
+    let second = agenda
+        .schedule(CircuitEventRequest {
+            time: first.time,
+            phase: first.phase,
+            target: first.target,
+            source: None,
+            kind: CircuitEventKind::Timer {
+                key: "second".into(),
+            },
+            cause: first.cause,
+        })
+        .unwrap();
+    let mut session = unit_session(agenda);
+    let mut runtime = hypercircuit::AsyncBehaviorRuntime::new();
+    assert_eq!(
+        session.step_with_async_runtime(&mut runtime, 1),
+        Err(hypercircuit::TransientSessionError::DeltaCycleLimit)
+    );
+    assert_eq!(session.agenda_mut().cancel(second).unwrap().id, second);
+    assert_eq!(
+        session
+            .step_with_async_runtime(&mut runtime, 1)
+            .unwrap()
+            .status,
+        TransientSessionStatus::Complete
+    );
+    assert_eq!(session.audit_report().event_counters.canceled, 1);
+    assert_eq!(session.delivered_events().len(), 1);
+}
+
+/// A delivered event is retained on callback failure. No later analog success
+/// can certify a mixed-signal history with a missing callback effect.
+#[test]
+fn session_failed_stop_callback_blocks_certification() {
+    /// Attempt to schedule in the past after accepting a stop-time event.
+    struct Late;
+    impl CircuitEventHandler for Late {
+        /// Propagate the exact agenda failure through the behavior boundary.
+        fn on_event(
+            &mut self,
+            _: &CircuitEvent,
+            context: &mut BehaviorContext<'_>,
+        ) -> Result<(), BehaviorError> {
+            context.sleep_until(Real::zero(), "missed")?;
+            Ok(())
+        }
+    }
+    let agenda = stop_agenda();
+    let target = agenda.peek().unwrap().target.clone();
+    let mut runtime = BehaviorRuntime::new();
+    runtime.register(target, Late);
+    let mut session = unit_session(agenda);
+    let mut success = session.clone();
+    success.step().unwrap();
+    let failure = session.step_with_runtime(&mut runtime, 1).unwrap_err();
+    let audit = session.audit_report();
+    assert_eq!(
+        audit.first_behavior_failure.as_deref(),
+        Some(&(
+            audit.delivered_events[0].id,
+            BehaviorError::Agenda(hypercircuit::CircuitEventAgendaError::EventInPast)
+        ))
+    );
+    assert_ne!(audit.fingerprint, success.audit_report().fingerprint);
+    assert_eq!(session.audit_report().certification().status, "blocked");
+    session.step().unwrap();
+    assert_eq!(session.audit_report().certification().status, "blocked");
+    assert_eq!(session.delivered_events().len(), 1);
+    use std::error::Error;
+    assert_eq!(
+        failure
+            .source()
+            .and_then(Error::source)
+            .and_then(|e| e.downcast_ref::<hypercircuit::CircuitEventAgendaError>()),
+        Some(&hypercircuit::CircuitEventAgendaError::EventInPast)
+    );
+}
+
+/// An exact subminimum pause must leave the authored fixed proposal available.
+#[test]
+fn session_short_target_does_not_shrink_the_next_fixed_proposal() {
+    let mut session = unit_session(CircuitEventAgenda::new(Real::zero()));
+    let quarter = (Real::one() / Real::from(4)).unwrap();
+    session.step_for(quarter.clone()).unwrap();
+    let result = session.step().unwrap();
+    assert_eq!(result.sample.unwrap().timestep, Real::one() - quarter);
+    assert_eq!(result.status, TransientSessionStatus::Complete);
+}
+
+/// A clock changed outside stepping must not publish a decision without a sample.
+#[test]
+fn session_rejected_clock_keeps_the_report_intact() {
+    let mut session = unit_session(CircuitEventAgenda::new(Real::zero()));
+    session.agenda_mut().advance_time(Real::from(2)).unwrap();
+    let before = session.clone();
+    assert_eq!(
+        session.step(),
+        Err(hypercircuit::TransientSessionError::AgendaOutOfSync)
+    );
+    assert_eq!(session.report(), before.report());
+    assert_eq!(session, before);
+}
+
+/// Strict uncertainty at either boundary differs from a proved out-of-range target.
+#[test]
+fn session_distinguishes_unresolved_target_from_invalid_target() {
+    let mut session = unit_session(CircuitEventAgenda::new(Real::zero()));
+    let before = session.clone();
+    for target in [
+        symbolic::symbolic_zero(),
+        Real::one() + symbolic::symbolic_zero(),
+    ] {
+        assert_eq!(
+            session.step_until(target),
+            Err(hypercircuit::TransientSessionError::IndeterminateTargetTime)
+        );
+    }
+    for target in [Real::from(-1), Real::from(2)] {
+        assert_eq!(
+            session.step_until(target),
+            Err(hypercircuit::TransientSessionError::InvalidTargetTime)
+        );
+    }
+    assert_eq!(session, before);
+}
+
+/// A canceled scope cannot consume even an event-only action. The same
+/// pending event can be delivered once in a fresh scope.
+#[test]
+fn session_event_delivery_polls_cancellation_and_retries() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let mut agenda = CircuitEventAgenda::new(Real::zero());
+    agenda
+        .schedule(CircuitEventRequest {
+            time: Real::zero(),
+            phase: CircuitEventPhase::Observation,
+            source: None,
+            target: CircuitEventTarget::External("observer".into()),
+            kind: CircuitEventKind::Timer {
+                key: "start".into(),
+            },
+            cause: CircuitEventCause::Authored {
+                provenance: "cancel".into(),
+            },
+        })
+        .unwrap();
+    let mut session = unit_session(agenda);
+    let before = session.clone();
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut failure = None;
+    let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        failure = session.step().err();
+    });
+    let receipt = outcome.result.unwrap_err();
+    assert_eq!(receipt.kind(), WorkKind::Cancellation);
+    assert_eq!(session, before);
+    let error = failure.unwrap();
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().downcast_ref(),
+        Some(&receipt)
+    );
+    assert_eq!(session.step().unwrap().events.len(), 1);
+    assert!(session.audit_report().event_replay.is_valid());
+}
+
+/// After a one-eighth boundary both controllers must be able to propose
+/// a unit step again. Compare the exact unit-current capacitor solution.
+#[test]
+fn session_and_batch_resume_after_subminimum_breakpoint() {
+    let circuit = reactive_fixture(
+        DeviceModelKind::Capacitor,
+        TransientPolicy::GearBdf { order: 1 },
+    );
+    let eighth = (Real::one() / Real::from(8)).unwrap();
+    let schedule = ExactBreakpointSchedule::new("pulse", vec![eighth.clone()]).unwrap();
+    for adaptation in [
+        TransientAdaptation::Fixed,
+        TransientRunPolicy::default().adaptation,
+    ] {
+        let policy = TransientRunPolicy {
+            initial_timestep: Real::one(),
+            minimum_timestep: Real::one(),
+            maximum_timestep: Real::one(),
+            maximum_accepted_steps: 3,
+            stop_time: Real::from(2),
+            adaptation,
+            ..TransientRunPolicy::default()
+        };
+        let batch = circuit
+            .transient_run_with_breakpoints(&policy, Default::default(), &[&schedule])
+            .unwrap();
+        let mut session = TransientSession::new(
+            &circuit,
+            policy,
+            Default::default(),
+            CircuitEventAgenda::new(Real::zero()),
+        )
+        .unwrap();
+        session.add_breakpoint_schedule(schedule.clone());
+        session.steps(3).unwrap();
+        assert_eq!(batch.status, TransientRunStatus::Complete);
+        assert_eq!(session.report(), batch);
+        let expected = [eighth.clone(), Real::one() + eighth.clone(), Real::from(2)];
+        assert_eq!(batch.samples.len(), expected.len());
+        for (sample, t) in batch.samples.iter().zip(expected) {
+            assert_eq!(sample.time, t);
+            assert_eq!(sample.reactive[&ComponentId::new("X1").unwrap()].voltage, t);
+        }
+    }
+}
+
+/// Mixed and linear failures must expose the original solver diagnostic.
+#[test]
+fn transient_errors_retain_solver_causes() {
+    use hypercircuit::{
+        CircuitError, DiodeTransientRunError, DiodeTransientStepError, TransientStepError,
+    };
+    use std::error::Error;
+    let step = TransientStepError::Solve(CircuitError::SingularLinearSystem);
+    let linear = TransientRunError::Step(step.clone());
+    let nonlinear = DiodeTransientRunError::Step(Box::new(DiodeTransientStepError::Reactive(step)));
+    for source in [linear.source(), nonlinear.source().and_then(Error::source)] {
+        assert_eq!(
+            source
+                .and_then(Error::source)
+                .and_then(|e| e.downcast_ref::<CircuitError>()),
+            Some(&CircuitError::SingularLinearSystem)
+        );
+    }
+}
+
+/// If the final callback cancels, confirmation in a fresh scope must not
+/// reapply its already committed effects or add an analog sample.
+#[test]
+fn session_interrupted_stop_requires_fresh_confirmation() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    /// Cancel from inside the last dispatch, after its built-in effect.
+    struct Interrupt(
+        /// Token shared with the calling solver scope.
+        CancellationToken,
+    );
+    impl CircuitEventHandler for Interrupt {
+        /// Request cancellation during the handler's last action.
+        fn on_event(
+            &mut self,
+            _: &CircuitEvent,
+            _: &mut BehaviorContext<'_>,
+        ) -> Result<(), BehaviorError> {
+            self.0.cancel();
+            Ok(())
+        }
+    }
+    let agenda = stop_agenda();
+    let mut runtime = BehaviorRuntime::new();
+    let token = CancellationToken::new();
+    runtime.register(
+        agenda.peek().unwrap().target.clone(),
+        Interrupt(token.clone()),
+    );
+    let mut session = unit_session(agenda);
+    let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(session.step_with_runtime(&mut runtime, 1).is_err());
+    });
+    assert!(result.result.is_err());
+    assert_eq!(session.audit_report().certification().status, "blocked");
+    assert_eq!(session.report().status, TransientRunStatus::InProgress);
+    session.step_until(Real::one()).unwrap();
+    assert_eq!(session.audit_report().certification().status, "certified");
+    assert_eq!(session.delivered_events().len(), 1);
+    assert_eq!(session.report().samples.len(), 1);
+}
+
+/// A new event at the stop time reopens only delivery, even if later events remain.
+#[test]
+fn session_admits_new_stop_time_events_and_detects_external_delivery() {
+    let mut session = unit_session(CircuitEventAgenda::new(Real::zero()));
+    assert_eq!(session.report().status, TransientRunStatus::InProgress);
+    session.step().unwrap();
+    assert_eq!(session.status(), TransientSessionStatus::Complete);
+    for time in [2, 1] {
+        session
+            .agenda_mut()
+            .schedule(CircuitEventRequest {
+                time: Real::from(time),
+                phase: CircuitEventPhase::Observation,
+                source: None,
+                target: CircuitEventTarget::External("observer".into()),
+                kind: CircuitEventKind::Timer {
+                    key: "again".into(),
+                },
+                cause: CircuitEventCause::Authored {
+                    provenance: "reopen".into(),
+                },
+            })
+            .unwrap();
+    }
+    assert_eq!(session.status(), TransientSessionStatus::Running);
+    let mut other = session.clone();
+    other.agenda_mut().deliver_next().unwrap();
+    assert_eq!(
+        other.step(),
+        Err(hypercircuit::TransientSessionError::AgendaOutOfSync)
+    );
+    assert_eq!(other.audit_report().certification().status, "blocked");
+    let retry = session.step_until(Real::one()).unwrap();
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].events.len(), 1);
+    assert_eq!(retry[0].status, TransientSessionStatus::Complete);
+    assert_eq!(session.agenda_mut().peek().unwrap().time, Real::from(2));
+    assert_eq!(session.report().samples.len(), 1);
+}

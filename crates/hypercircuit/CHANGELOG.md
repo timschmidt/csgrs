@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Incremental sessions retain pending events at a delivery limit and report
+  unfinished work as `TransientRunStatus::InProgress`. Handle session work
+  denial and agenda drift, and inspect `first_behavior_failure` on audit
+  reports. Resume fixed and adaptive proposals after short boundaries.
+  See the [migration notes](../../docs/MIGRATIONS.md).
 - Agenda decoding checks the pending queue, clock, phase, identity sequence,
   replacements and bulk admissions. Bulk snapshots need lifecycle ranges.
   Update `CircuitEventReplayIssue` matches and regenerate v2 agenda and
