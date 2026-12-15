@@ -22,6 +22,22 @@ boundaries regardless of report sampling. Native clamping preserves subnormal
 dimensions and limiting capsules, circles and chamfer diamonds. Trapezoid
 deltas follow KiCad's half-delta convention; excessive deltas remain failures.
 
+## Straight strokes and KiCad coordinates
+
+`line_polygon` constructs a native strip between two finite points.
+The side offsets use the exact half-width and unit normal, including
+irrational components. The strip ends at the perpendicular through
+each point. Distinct endpoints and positive width can still look
+coincident in the drawing. Check `try_exact_region` for construction
+failure and `try_area` for the native area.
+
+Footprint and custom-pad lines retain decimal endpoints and widths.
+Filled circles use the source center and the distance to the specified
+point. The footprint transform acts on local geometry and its anchor
+in the same direction as pad placement. Some local shapes, including
+text boxes, still start with finite coordinates. The separate KiCad
+track loader retains its finite rectangular body for distinct endpoints.
+
 ## Sampling and measurements
 
 A circle or rounded pad keeps its native curves when the requested
@@ -31,8 +47,11 @@ or nonfinite drawing prevents publication. Native review still sees
 each source profile, even if several cover the same material.
 
 `arc_line_polygons` and `bezier_line_polygons` generate rectangular
-strokes from projected chords. Size overflow, a refused reservation
-or a nonfinite sample returns one failed polygon. Assemble the result
+strokes from projected chords. The normal and corners use binary64.
+If the computed norm vanishes, a corner becomes nonfinite or adjacent
+corners coincide, distinct samples use a native straight strip.
+Size overflow, a refused reservation or a nonfinite sample returns
+one failed polygon. Assemble the result
 with `polygons_to_profile` and check `try_into_native` before using it.
 An empty vector remains possible for invalid inputs or collapsed chords.
 These adapters provide no certified bound on the difference between
@@ -92,8 +111,8 @@ This split keeps geometry helpers small and predictable:
 
 - [`../geometry.rs`](../geometry.rs) is the public module facade. It exposes the
   helpers from this folder and keeps the external API compact.
-- [`primitives.rs`](primitives.rs) builds circles, finite trace/stroke adapters,
-  transforms and polygons from point lists.
+- [`primitives.rs`](primitives.rs) builds circles, native straight strips,
+  chord approximations, transforms and polygons from point lists.
 - [`pad.rs`](pad.rs) constructs native rounded/chamfered rectangles and
   trapezoids under the shared guard. [`pad/report.rs`](pad/report.rs) holds their
   separate finite drawing calculations.

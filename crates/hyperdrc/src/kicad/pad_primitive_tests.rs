@@ -4,7 +4,7 @@ use super::*;
 fn pad(shape: &str, detail: &str) -> CopperFeature {
     let root = sexp::parse(&format!("(kicad_pcb (footprint fixture (pad 1 smd {shape} (at 100000000000000000000 0) (size 16384 16384) (layers F.Cu) {detail})))")).unwrap();
     let mut copper = Vec::new();
-    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut vec![]);
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut vec![]).unwrap();
     assert_eq!(copper.len(), 1);
     copper.remove(0)
 }

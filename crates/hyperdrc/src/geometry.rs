@@ -4,6 +4,9 @@
 //! report projections. Primitive construction and report conversion stay
 //! separate from topology decisions.
 
+#[cfg(test)]
+mod stroke_regressions;
+
 mod circle;
 mod pad;
 mod primitives;
@@ -27,10 +30,14 @@ mod sampling_regressions;
 pub(crate) use circle::circle_region;
 pub use pad::{chamfered_rect_polygon, rounded_rect_polygon, trapezoid_polygon};
 pub(crate) use pad::{rounded_chamfered_rect_region, trapezoid_region};
+/// Share the finite corner calculation between track and sampling adapters.
+pub(crate) use primitives::projected_stroke_corners;
 pub use primitives::{
     arc_line_polygons, bezier_line_polygons, circle_polygon, line_polygon, polygon_from_points,
     transform_polygon,
 };
+/// Build strokes and disks directly from retained graphic coordinates.
+pub(crate) use primitives::{place_polygon, source_circle, stroke_polygon};
 pub use rectangle::rect_polygon;
 pub(crate) use rectangle::{axis_aligned_rectangle, rectangle_region};
 pub(crate) use region::regions_to_profile;

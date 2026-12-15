@@ -8,6 +8,9 @@
 //! copper, drill, or panel results should be verified against KiCad's own DRC
 //! and plotted manufacturing outputs.
 
+#[cfg(test)]
+mod graphic_regressions;
+
 mod arcs;
 mod custom_pad;
 mod footprint_graphics;
@@ -45,13 +48,15 @@ use crate::geometry::{
     Polygon, SourceGridFacts, SourceScalar, SourceUnit, polygon_from_points, polygons_to_profile,
 };
 use crate::sexp::{self, Sexp};
-use crate::{LayerMetadata, Scalar};
+use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 
 /// Read a UTF-8 board into layer-specific copper, drill hits and optional
 /// outline and panel profiles. Native pads and vias retain source expressions
 /// where supported. Via centers and local drill offsets accept source
 /// decimals beyond the finite display range. Required report markers
-/// can still fail. Graphics, zone boundaries and some track bodies pass
+/// can still fail. Footprint and custom-pad straight lines and filled
+/// circles retain decimal coordinates, as do board circles. Other
+/// graphics, zone boundaries and some track bodies pass
 /// through finite geometry. Loading alone cannot certify source fidelity.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
@@ -60,7 +65,9 @@ use crate::{LayerMetadata, Scalar};
 ///
 /// # Errors
 ///
-/// File and S-expression errors carry the source path.
+/// File and S-expression errors carry the source path. A malformed
+/// footprint placement needed by selected copper graphics returns a
+/// [`PcbGeometryUncertainty`] with path context.
 /// Straight tracks require one `start` and `end` pair and one nonnegative
 /// `width`. Malformed fields, unresolved signs, exhausted shared work budgets,
 /// and failed positive-width construction return a [`TrackLoadError`] through
@@ -96,7 +103,8 @@ pub(crate) fn load_for_checks(path: &Path) -> Result<(BoardModel, Option<[Scalar
         &declared_copper_layers,
         &mut copper,
         &mut drills,
-    );
+    )
+    .with_context(|| format!("failed to place footprint graphics from {}", path.display()))?;
     parse_tracks_and_vias(
         &root,
         &nets,
@@ -182,7 +190,8 @@ fn parse_declared_copper_layers(root: &Sexp) -> Vec<String> {
 
 /// Place each retained pad region on every selected layer and append footprint
 /// graphics separately. Keep regions whose emptiness check fails so downstream
-/// checks can report construction errors. An invalid placement uses a zero
+/// checks can report construction errors. Reject a malformed footprint
+/// placement if needed by copper artwork. An invalid pad placement uses a zero
 /// diagnostic anchor and suppresses the drill. A missing layer list skips the
 /// whole pad. An empty selection can still contribute a drill.
 fn parse_footprints(
@@ -191,16 +200,8 @@ fn parse_footprints(
     declared_copper_layers: &[String],
     copper: &mut Vec<CopperFeature>,
     drills: &mut Vec<DrillFeature>,
-) {
+) -> Result<(), PcbGeometryUncertainty> {
     for footprint in root.named_children("footprint") {
-        let at_source = xy_from_child_source(footprint, "at");
-        let at = at_source
-            .as_ref()
-            .map_or([0.0, 0.0], |point| point.approximate);
-        let footprint_angle = footprint
-            .named_child("at")
-            .and_then(|at| at.f64_at(3))
-            .unwrap_or(0.0);
         let footprint_placement = pads::Placement::parse(footprint, "footprint at");
 
         for pad in footprint.named_children("pad") {
@@ -251,12 +252,12 @@ fn parse_footprints(
 
         parse_footprint_graphics(
             footprint,
-            at,
-            footprint_angle,
+            &footprint_placement,
             declared_copper_layers,
             copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// Flag named corners clockwise from top left. Missing or unknown names
@@ -607,18 +608,6 @@ pub(super) fn expand_copper_layers(
     out
 }
 
-/// Rotate a finite graphics point by mathematical degrees and translate it.
-/// Positive 90 degrees maps `(x, y)` to `(-y, x)` before translation.
-pub(super) fn rotate_translate(point: [f64; 2], origin: [f64; 2], angle_degrees: f64) -> [f64; 2] {
-    let theta = angle_degrees.to_radians();
-    let cos = theta.cos();
-    let sin = theta.sin();
-    [
-        origin[0] + point[0] * cos - point[1] * sin,
-        origin[1] + point[0] * sin + point[1] * cos,
-    ]
-}
-
 /// Apply KiCad pad rotation in the source frame before adding the origin.
 /// Positive 90 degrees maps `(x, y)` to `(y, -x)` using real expressions.
 fn rotate_translate_scalar(
@@ -639,12 +628,6 @@ fn rotate_translate_scalar(
 /// Supply two exact zeros for omitted offsets and fallback diagnostic anchors.
 fn exact_origin() -> [Scalar; 2] {
     [Scalar::zero(), Scalar::zero()]
-}
-
-/// Average finite graphics coordinates componentwise. The intermediate
-/// sums can overflow even when the mathematical midpoint is finite.
-pub(super) fn midpoint(start: [f64; 2], end: [f64; 2]) -> [f64; 2] {
-    [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]
 }
 
 /// Average the exact coordinates before any diagnostic projection.
@@ -1318,7 +1301,8 @@ mod tests {
             &super::parse_declared_copper_layers(&root),
             &mut copper,
             &mut drills,
-        );
+        )
+        .unwrap();
         assert_eq!(drills.len(), 1);
         assert_eq!(
             copper
@@ -1891,7 +1875,7 @@ mod tests {
         let root = sexp::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut copper = Vec::new();
         let mut drills = Vec::new();
-        parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
+        parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills).unwrap();
         for via in root.named_children("via") {
             let via_source = Sexp::List(vec![Sexp::Atom("kicad_pcb".into()), via.clone()]);
             parse_tracks_and_vias(&via_source, &HashMap::new(), &[], &mut copper, &mut drills)

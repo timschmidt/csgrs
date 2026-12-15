@@ -8,7 +8,9 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 use hypersolve::work_budget::{self, BudgetExceeded};
 
 use super::{CopperFeature, CopperKind, midpoint_scalar, net_name};
-use crate::geometry::{SourceScalar, SourceUnit, line_polygon, polygons_to_profile};
+use crate::geometry::{
+    SourceScalar, SourceUnit, polygon_from_points, polygons_to_profile, projected_stroke_corners,
+};
 use crate::sexp::Sexp;
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, Scalar};
 
@@ -58,17 +60,24 @@ pub enum TrackLoadFailure {
     /// The exact width's sign could not be established under STRICT.
     UndecidedWidth,
     /// A shared work budget denied an operation.
-    BudgetExceeded(BudgetExceeded),
+    BudgetExceeded(
+        /// Denial reported by the active shared budget.
+        BudgetExceeded,
+    ),
     /// Valid source values cannot form nonempty geometry in the finite adapter.
     UnsupportedGeometry {
         /// Failed adapter requirement; this is not a source syntax error.
         detail: &'static str,
     },
     /// Native construction did not produce usable geometry.
-    Geometry(PcbGeometryUncertainty),
+    Geometry(
+        /// Failed native construction or emptiness check.
+        PcbGeometryUncertainty,
+    ),
 }
 
 impl fmt::Display for TrackLoadError {
+    /// Display one-based segment and field positions for board authors.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "KiCad segment {}: ", self.segment_index + 1)?;
         match &self.failure {
@@ -96,6 +105,7 @@ impl fmt::Display for TrackLoadError {
 }
 
 impl std::error::Error for TrackLoadError {
+    /// Expose underlying budget and native errors for callers inspecting the chain.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.failure {
             TrackLoadFailure::BudgetExceeded(error) => Some(error),
@@ -105,6 +115,7 @@ impl std::error::Error for TrackLoadError {
     }
 }
 
+/// Surface any shared budget denial before accepting a value or diagnosing projection.
 fn check_budget() -> Result<(), TrackLoadFailure> {
     match work_budget::exhaustion() {
         Some(error) => Err(TrackLoadFailure::BudgetExceeded(error)),
@@ -112,6 +123,8 @@ fn check_budget() -> Result<(), TrackLoadFailure> {
     }
 }
 
+/// Require exactly one named list with the expected number of values.
+/// Report duplicates before arity errors.
 fn field<'a>(
     segment: &'a Sexp,
     name: &'static str,
@@ -135,6 +148,8 @@ fn field<'a>(
     Ok(value)
 }
 
+/// Parse an exact millimetre value by zero-based position after the field name.
+/// A nested list or invalid atom reports that same position.
 fn number(
     field: &Sexp,
     name: &'static str,
@@ -149,6 +164,8 @@ fn number(
         })
 }
 
+/// Project both coordinates for a noncoincident track. Give a pending
+/// budget denial precedence over an unsupported endpoint.
 fn finite_point(source: &[SourceScalar; 2]) -> Result<[f64; 2], TrackLoadFailure> {
     let point = [
         source[0].to_f64_compatibility(),
@@ -163,6 +180,10 @@ fn finite_point(source: &[SourceScalar; 2]) -> Result<[f64; 2], TrackLoadFailure
     }
 }
 
+/// Validate both points and the width before omitting a zero-width track.
+/// Use a native disk for exact coincidence and a finite butt rectangle
+/// otherwise. Require nonempty material and preserve the exact midpoint.
+/// A missing layer becomes `unknown` and an absent net stays unassigned.
 fn parse_segment(
     segment: &Sexp,
     nets: &HashMap<i32, String>,
@@ -205,7 +226,8 @@ fn parse_segment(
             .ok_or(TrackLoadFailure::UnsupportedGeometry {
                 detail: "positive width is outside the finite adapter range",
             })?;
-        let polygon = line_polygon(start_finite, end_finite, width);
+        let polygon = projected_stroke_corners(start_finite, end_finite, width)
+            .map(|corners| polygon_from_points(corners.to_vec()));
         check_budget()?;
         let polygon = polygon.ok_or(TrackLoadFailure::UnsupportedGeometry {
             detail: "positive-width track collapsed in the finite adapter",
@@ -237,6 +259,9 @@ fn parse_segment(
     }))
 }
 
+/// Append tracks in file order. The first failure carries its index among
+/// all segments, including zero-width ones. The loader discards prior
+/// output on failure.
 pub(super) fn parse_segments(
     root: &Sexp,
     nets: &HashMap<i32, String>,

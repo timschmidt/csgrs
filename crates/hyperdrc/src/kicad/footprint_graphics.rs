@@ -5,131 +5,84 @@
 //! are not expressible as ordinary pads. These graphics are parsed as unnetted
 //! copper so existing clearance and manufacturability checks can see them.
 
-use crate::LayerMetadata;
 use crate::geometry::{
-    Polygon, arc_line_polygons, bezier_line_polygons, line_polygon, polygons_to_profile,
-    transform_polygon,
+    Polygon, arc_line_polygons, bezier_line_polygons, place_polygon, polygons_to_profile,
 };
 use crate::sexp::Sexp;
+use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 
 use super::graphic_primitives::{
     circle_polygons as circle_graphic_polygons, fill_enabled,
     polygon_polygons as polygon_graphic_polygons, rect_polygons as rect_graphic_polygons,
 };
 use super::{
-    CopperFeature, CopperKind, arcs::arc_center_start_angle_source, expand_copper_layers, midpoint,
-    points_from_pts, rotate_translate, stroke_width, text::text_bbox_polygon, xy_from_child,
-    xy_from_child_source,
+    CopperFeature, CopperKind, arcs::arc_center_start_angle_source, expand_copper_layers,
+    midpoint_scalar, points_from_pts, rotate_translate_scalar, stroke_width,
+    text::text_bbox_polygon, xy_from_child, xy_from_child_source,
 };
 
+/// Either all selected graphics can be placed or the board load fails.
+type GraphicResult<T> = Result<T, PcbGeometryUncertainty>;
+
+/// One placement and layer table shared by the seven graphics passes.
+struct Graphics<'a> {
+    /// Retain a parse error until a copper graphic actually needs the transform.
+    placement: &'a GraphicResult<super::pads::Placement>,
+    /// Wildcard expansion follows the board stack in declared order.
+    layers: &'a [String],
+    /// Board features appended in family, source, layer and polygon order.
+    copper: &'a mut Vec<CopperFeature>,
+}
+
+/// Collect unnetted footprint artwork in board space. Parse geometry
+/// locally before applying the same KiCad placement as pad centers.
+/// An unusable required placement fails the board load. A polygon
+/// failure remains attached to its feature for downstream checks.
 pub(super) fn parse_footprint_graphics(
     footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
+    placement: &GraphicResult<super::pads::Placement>,
     declared_copper_layers: &[String],
     copper: &mut Vec<CopperFeature>,
-) {
+) -> GraphicResult<()> {
     let before = copper.len();
-    parse_line_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
+    let mut graphics = Graphics {
+        placement,
+        layers: declared_copper_layers,
         copper,
-    );
-    parse_rect_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
-    parse_circle_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
-    parse_arc_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
-    parse_poly_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
-    parse_curve_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
-    parse_text_graphics(
-        footprint,
-        footprint_at,
-        footprint_angle,
-        declared_copper_layers,
-        copper,
-    );
+    };
+    parse_line_graphics(footprint, &mut graphics)?;
+    parse_rect_graphics(footprint, &mut graphics)?;
+    parse_circle_graphics(footprint, &mut graphics)?;
+    parse_arc_graphics(footprint, &mut graphics)?;
+    parse_poly_graphics(footprint, &mut graphics)?;
+    parse_curve_graphics(footprint, &mut graphics)?;
+    parse_text_graphics(footprint, &mut graphics)?;
     let added = copper.len() - before;
     if added > 0 {
-        log::trace!(
-            "parsed KiCad footprint copper graphics: added={} footprint_at=({:.3},{:.3}) angle={:.3}",
-            added,
-            footprint_at[0],
-            footprint_at[1],
-            footprint_angle
-        );
+        log::trace!("parsed KiCad footprint copper graphics: added={added}");
     }
+    Ok(())
 }
 
-fn parse_line_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Use the exact midpoint of each decimal butt stroke as its anchor.
+fn parse_line_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for line in footprint.named_children("fp_line") {
-        let Some(start) = xy_from_child(line, "start") else {
-            continue;
-        };
-        let Some(end) = xy_from_child(line, "end") else {
-            continue;
-        };
-        let width = stroke_width(line, 0.01);
-        let start = rotate_translate(start, footprint_at, footprint_angle);
-        let end = rotate_translate(end, footprint_at, footprint_angle);
-        let Some(polygon) = line_polygon(start, end, width) else {
-            continue;
-        };
-        push_graphic_features(
-            line,
-            vec![polygon],
-            CopperKind::Segment,
-            midpoint(start, end),
-            "KiCad footprint line",
-            declared_copper_layers,
-            copper,
-        );
+        if let Some((polygon, location)) = super::graphic_primitives::source_line(line) {
+            graphics.push(
+                line,
+                vec![polygon],
+                CopperKind::Segment,
+                location,
+                "KiCad footprint line",
+            )?;
+        }
     }
+    Ok(())
 }
 
-fn parse_rect_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Build filled rectangles or separate finite side strokes. Average the
+/// two projected corners as dyadics before placing the anchor.
+fn parse_rect_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for rect in footprint.named_children("fp_rect") {
         let Some(start) = xy_from_child(rect, "start") else {
             continue;
@@ -139,17 +92,14 @@ fn parse_rect_graphics(
         };
         let filled = fill_enabled(rect, true);
         let width = stroke_width(rect, 0.01);
-        let polygons = rect_graphic_polygons(start, end, width, filled)
-            .into_iter()
-            .map(|polygon| transform_polygon(&polygon, footprint_at, footprint_angle))
-            .collect::<Vec<_>>();
+        let polygons = rect_graphic_polygons(start, end, width, filled);
         if !filled {
             log::trace!(
                 "parsed KiCad footprint unfilled rectangle graphic: segments={}",
                 polygons.len()
             );
         }
-        push_graphic_features(
+        graphics.push(
             rect,
             polygons,
             if filled {
@@ -157,41 +107,36 @@ fn parse_rect_graphics(
             } else {
                 CopperKind::Segment
             },
-            rotate_translate(midpoint(start, end), footprint_at, footprint_angle),
+            midpoint_scalar(
+                &start.map(crate::geometry::exact_real),
+                &end.map(crate::geometry::exact_real),
+            ),
             "KiCad footprint rectangle",
-            declared_copper_layers,
-            copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn parse_circle_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Retain the decimal center as anchor. Filled disks use native radii,
+/// while the hollow screen requests 48 chord strokes.
+fn parse_circle_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for circle in footprint.named_children("fp_circle") {
-        let Some(center) = xy_from_child(circle, "center") else {
+        let Some(center) = super::exact_xy_from_child(circle, "center") else {
             continue;
         };
-        let Some(end) = xy_from_child(circle, "end") else {
+        let Some(end) = super::exact_xy_from_child(circle, "end") else {
             continue;
         };
         let filled = fill_enabled(circle, true);
         let width = stroke_width(circle, 0.01);
-        let polygons = circle_graphic_polygons(center, end, width, filled, 48)
-            .into_iter()
-            .map(|polygon| transform_polygon(&polygon, footprint_at, footprint_angle))
-            .collect::<Vec<_>>();
+        let polygons = circle_graphic_polygons(&center, &end, width, filled, 48);
         if !filled {
             log::trace!(
                 "parsed KiCad footprint unfilled circle graphic: segments={}",
                 polygons.len()
             );
         }
-        push_graphic_features(
+        graphics.push(
             circle,
             polygons,
             if filled {
@@ -199,21 +144,17 @@ fn parse_circle_graphics(
             } else {
                 CopperKind::Segment
             },
-            rotate_translate(center, footprint_at, footprint_angle),
+            center,
             "KiCad footprint circle",
-            declared_copper_layers,
-            copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn parse_arc_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Keep source orientation for the circumcircle test and stroke 16
+/// projected chords. Skip triples that fail arc reconstruction. The
+/// anchor bisects the chord between the original endpoints.
+fn parse_arc_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for arc in footprint.named_children("fp_arc") {
         let Some(start) = xy_from_child_source(arc, "start") else {
             continue;
@@ -234,41 +175,26 @@ fn parse_arc_graphics(
         else {
             continue;
         };
-        let polygons = arc_line_polygons(arc_center, arc_start, angle, width, 16)
-            .into_iter()
-            .map(|polygon| transform_polygon(&polygon, footprint_at, footprint_angle))
-            .collect::<Vec<_>>();
-        push_graphic_features(
+        let polygons = arc_line_polygons(arc_center, arc_start, angle, width, 16);
+        graphics.push(
             arc,
             polygons,
             CopperKind::Segment,
-            rotate_translate(
-                midpoint(start.approximate, end.approximate),
-                footprint_at,
-                footprint_angle,
-            ),
+            midpoint_scalar(&start.exact, &end.exact),
             "KiCad footprint arc",
-            declared_copper_layers,
-            copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn parse_poly_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Use the footprint origin as anchor for filled and stroked polygons.
+/// Projected vertices come from all readable pairs in the point lists.
+fn parse_poly_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for poly in footprint.named_children("fp_poly") {
         let points = points_from_pts(poly);
         let filled = fill_enabled(poly, true);
         let width = stroke_width(poly, 0.01);
-        let polygons = polygon_graphic_polygons(&points, width, filled)
-            .into_iter()
-            .map(|polygon| transform_polygon(&polygon, footprint_at, footprint_angle))
-            .collect::<Vec<_>>();
+        let polygons = polygon_graphic_polygons(&points, width, filled);
         if !filled {
             log::trace!(
                 "parsed KiCad footprint unfilled polygon graphic: points={} segments={}",
@@ -276,7 +202,7 @@ fn parse_poly_graphics(
                 polygons.len()
             );
         }
-        push_graphic_features(
+        graphics.push(
             poly,
             polygons,
             if filled {
@@ -284,29 +210,21 @@ fn parse_poly_graphics(
             } else {
                 CopperKind::Segment
             },
-            footprint_at,
+            super::exact_origin(),
             "KiCad footprint polygon",
-            declared_copper_layers,
-            copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn parse_curve_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Stroke 16 projected chords per complete cubic span. Group aliases
+/// in fixed order and anchor each curve at its first readable control.
+fn parse_curve_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for curve_name in ["fp_curve", "bezier", "gr_curve"] {
         for curve in footprint.named_children(curve_name) {
             let points = points_from_pts(curve);
             let width = stroke_width(curve, 0.01);
-            let polygons = bezier_line_polygons(&points, width, 16)
-                .into_iter()
-                .map(|polygon| transform_polygon(&polygon, footprint_at, footprint_angle))
-                .collect::<Vec<_>>();
+            let polygons = bezier_line_polygons(&points, width, 16);
             if !polygons.is_empty() {
                 log::trace!(
                     "parsed KiCad footprint Bezier graphic: primitive={curve_name} control_points={} segments={}",
@@ -314,96 +232,88 @@ fn parse_curve_graphics(
                     polygons.len()
                 );
             }
-            push_graphic_features(
+            graphics.push(
                 curve,
                 polygons,
                 CopperKind::Segment,
                 points
                     .first()
-                    .map(|point| rotate_translate(*point, footprint_at, footprint_angle))
-                    .unwrap_or(footprint_at),
+                    .map(|point| point.map(crate::geometry::exact_real))
+                    .unwrap_or_else(super::exact_origin),
                 "KiCad footprint Bezier",
-                declared_copper_layers,
-                copper,
-            );
+            )?;
         }
     }
+    Ok(())
 }
 
-fn parse_text_graphics(
-    footprint: &Sexp,
-    footprint_at: [f64; 2],
-    footprint_angle: f64,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
+/// Place the estimated text rectangle with its insertion point as anchor.
+/// Missing text or unusable box dimensions produce no feature.
+fn parse_text_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for text in footprint.named_children("fp_text") {
-        let Some(polygon) = text_bbox_polygon(text, footprint_at, footprint_angle) else {
+        let Some(polygon) = text_bbox_polygon(text, [0., 0.], 0.) else {
             continue;
         };
-        let location = xy_from_child(text, "at")
-            .map(|at| rotate_translate(at, footprint_at, footprint_angle))
-            .unwrap_or(footprint_at);
-        push_graphic_features(
+        let location = super::exact_xy_from_child(text, "at").unwrap_or_else(super::exact_origin);
+        graphics.push(
             text,
             vec![polygon],
             CopperKind::Zone,
             location,
             "KiCad footprint text",
-            declared_copper_layers,
-            copper,
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn push_graphic_features(
-    item: &Sexp,
-    polygons: Vec<Polygon<f64>>,
-    kind: CopperKind,
-    location: [f64; 2],
-    metadata_name: &str,
-    declared_copper_layers: &[String],
-    copper: &mut Vec<CopperFeature>,
-) {
-    let Some(layer_list) = item.named_child("layer") else {
-        return;
-    };
-    let layers = layer_list
-        .children()
-        .iter()
-        .skip(1)
-        .filter_map(|item| item.as_atom().map(str::to_string))
-        .collect::<Vec<_>>();
-    let copper_layers = expand_copper_layers(&layers, declared_copper_layers);
-    if copper_layers.is_empty() {
-        return;
-    }
-
-    let valid_polygons = polygons
-        .into_iter()
-        .filter(|polygon| polygon.exterior().0.len() >= 4)
-        .collect::<Vec<_>>();
-    if valid_polygons.is_empty() {
-        return;
-    }
-
-    for layer in copper_layers {
-        for polygon in &valid_polygons {
-            copper.push(CopperFeature {
-                layer: layer.clone(),
-                net: None,
-                kind,
-                region: polygons_to_profile(
-                    vec![polygon.clone()],
-                    Some(LayerMetadata {
-                        name: metadata_name.to_string(),
-                    }),
-                ),
-                location: [
-                    crate::geometry::exact_real(location[0]),
-                    crate::geometry::exact_real(location[1]),
-                ],
-            });
+impl Graphics<'_> {
+    /// Select copper layers before requiring placement. Share each
+    /// transformed region across those layers. A missing or short
+    /// drawing cannot justify dropping either native copper or errors.
+    fn push(
+        &mut self,
+        item: &Sexp,
+        polygons: Vec<Polygon>,
+        kind: CopperKind,
+        location: [Scalar; 2],
+        metadata_name: &str,
+    ) -> GraphicResult<()> {
+        if polygons.is_empty() {
+            return Ok(());
         }
+        let Some(layers) = super::atom_values(item.named_child("layer")) else {
+            return Ok(());
+        };
+        let layers = expand_copper_layers(&layers, self.layers);
+        if layers.is_empty() {
+            return Ok(());
+        }
+        let placement = self.placement.as_ref().map_err(Clone::clone)?;
+        let location = rotate_translate_scalar(&location, &placement.center, &placement.angle);
+        let angle = -&placement.angle;
+        let regions = polygons
+            .iter()
+            .map(|p| {
+                let placed = place_polygon(p, &placement.center, &angle);
+                polygons_to_profile(
+                    vec![placed],
+                    Some(LayerMetadata {
+                        name: metadata_name.to_owned(),
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        for layer in layers {
+            for region in &regions {
+                self.copper.push(CopperFeature {
+                    layer: layer.clone(),
+                    net: None,
+                    kind,
+                    region: region.clone(),
+                    location: location.clone(),
+                });
+            }
+        }
+        Ok(())
     }
 }

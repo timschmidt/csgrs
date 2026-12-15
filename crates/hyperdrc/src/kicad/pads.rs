@@ -8,15 +8,22 @@ use crate::geometry::{
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, Scalar};
 use hypercurve::CurveRegion2;
 
+/// Pass undecided predicates and invalid fields to the pad construction guard.
 type SourceResult<T> = Result<T, PcbGeometryUncertainty>;
 
+/// A KiCad origin and orientation read before any drawing conversion.
 #[derive(Clone)]
 pub(super) struct Placement {
+    /// Millimetres relative to the parent, or board coordinates after placement.
     pub center: [Scalar; 2],
+    /// KiCad degrees toward negative Y. A pad already gives its board angle.
     pub angle: Scalar,
 }
 
 impl Placement {
+    /// Use the first `at` list. An absent list gives the origin with zero
+    /// rotation. A present list needs two source coordinates and at most
+    /// one angle. Report malformed fields with their caller-supplied name.
     pub fn parse(parent: &Sexp, field: &str) -> SourceResult<Self> {
         let Some(at) = parent.named_child("at") else {
             return Ok(Self {
@@ -39,6 +46,7 @@ impl Placement {
         })
     }
 
+    /// Move the local pad center into board space, preserving the absolute pad angle.
     pub fn in_footprint(&self, footprint: &Self) -> Self {
         // KiCad stores local pad coordinates but an absolute board-frame angle.
         Self {
@@ -48,6 +56,11 @@ impl Placement {
     }
 }
 
+/// Construct the pad components under STRICT using absolute dimensions.
+/// Custom primitives replace the size rectangle when present. Circles
+/// use the larger diameter and rounded pads scale both ratios by the
+/// shorter side. Return one failed region for any rejected placement,
+/// field, shape or component so a partial pad cannot pass inspection.
 pub(super) fn regions(
     pad: &Sexp,
     shape: &str,
@@ -129,6 +142,8 @@ pub(super) fn regions(
     }
 }
 
+/// Read an exact token by child index, including the field name at index zero.
+/// Keep the supplied diagnostic label on a missing or invalid value.
 fn number(node: &Sexp, index: usize, field: &str) -> SourceResult<Scalar> {
     node.atom_at(index)
         .and_then(|token| SourceScalar::parse(SourceUnit::Unknown, token))
@@ -140,6 +155,7 @@ fn number(node: &Sexp, index: usize, field: &str) -> SourceResult<Scalar> {
         })
 }
 
+/// Read exactly two scalars. Only a missing field can take the supplied default.
 fn pair(parent: &Sexp, field: &str, default: Option<[Scalar; 2]>) -> SourceResult<[Scalar; 2]> {
     let Some(node) = parent.named_child(field) else {
         return default.ok_or_else(|| failure(format!("KiCad pad {field} is missing")));
@@ -155,6 +171,7 @@ fn pair(parent: &Sexp, field: &str, default: Option<[Scalar; 2]>) -> SourceResul
     ])
 }
 
+/// Clamp a single source value to [0, ½]. Use the default only for omission.
 fn ratio(parent: &Sexp, field: &str, default: Scalar) -> SourceResult<Scalar> {
     let Some(node) = parent.named_child(field) else {
         return Ok(default);
@@ -171,6 +188,7 @@ fn ratio(parent: &Sexp, field: &str, default: Scalar) -> SourceResult<Scalar> {
     )
 }
 
+/// Take the smaller scalar, preferring the left on ties. Propagate indecision.
 fn minimum(left: &Scalar, right: &Scalar) -> SourceResult<Scalar> {
     Ok(if crate::scalar::try_compare(left, right)?.is_le() {
         left.clone()
@@ -179,6 +197,7 @@ fn minimum(left: &Scalar, right: &Scalar) -> SourceResult<Scalar> {
     })
 }
 
+/// Take the larger scalar, preferring the left on ties. Propagate indecision.
 fn maximum(left: &Scalar, right: &Scalar) -> SourceResult<Scalar> {
     Ok(if crate::scalar::try_compare(left, right)?.is_ge() {
         left.clone()
@@ -187,6 +206,10 @@ fn maximum(left: &Scalar, right: &Scalar) -> SourceResult<Scalar> {
     })
 }
 
+/// For nonnegative sizes return empty material on a zero axis, a disk
+/// for equal axes or an overlapping rectangle and two end disks in
+/// board space. Preserve the Cartesian angle for the body and convert
+/// its sign for KiCad endpoint placement. Fail on any denied component.
 fn oval(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -227,6 +250,8 @@ fn oval(
     ])
 }
 
+/// Rotate a local primitive by Cartesian degrees then translate it.
+/// A failed affine map invalidates the entire pad.
 fn place_custom(
     region: CurveRegion2,
     center: &[Scalar; 2],
@@ -248,6 +273,7 @@ fn place_custom(
         .map_err(failure)
 }
 
+/// Associate invalid fields or failed native maps with the pad source operation.
 fn failure(detail: impl std::fmt::Display) -> PcbGeometryUncertainty {
     crate::operations::failure("kicad-pad-source", None, detail)
 }

@@ -43960,6 +43960,92 @@ Verified 71 files (816,658 bytes) on local evidence branch
 The record digest is
 `02af7be9d530459bde7c9af5e633966ce5c7eced02328751dce848cd69fbc8de`.
 
+## HyperDRC straight strokes and KiCad graphics (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/geometry/primitives.rs`,
+`crates/hyperdrc/src/geometry/stroke_regressions.rs`,
+`crates/hyperdrc/src/kicad/graphic_regressions.rs`,
+`crates/hyperdrc/src/kicad/graphic_primitives.rs`,
+`crates/hyperdrc/src/kicad/custom_pad.rs`,
+`crates/hyperdrc/src/kicad/footprint_graphics.rs`,
+`crates/hyperdrc/src/kicad/graphics.rs`, `crates/hyperdrc/src/kicad/pads.rs`
+and `crates/hyperdrc/src/kicad/tracks.rs` line by line. Followed the
+affected paths in `crates/hyperdrc/src/kicad.rs`,
+`crates/hyperdrc/src/kicad/native_circle_tests.rs`,
+`crates/hyperdrc/src/kicad/pad_primitive_tests.rs`,
+`crates/hyperdrc/src/kicad/rectangle_tests.rs`,
+`crates/hyperdrc/src/geometry.rs` and
+`crates/hyperdrc/src/checks/differential.rs`. The owning contracts are
+P1/P3/P6/P8, P12/P15/P17/P19, P24–P26, P29 and P35–P37.
+
+On `c12a8c8ef` all eleven initial tests failed. Squaring a binary64
+displacement lost small chords or overflowed. A half-width could
+disappear, a diagonal moved off its exact side and a denied construction
+could escape the guard. Projected source circles lost radius or
+incidence. Footprint placement could lose a valid line, overflow the
+midpoint or discard a failed curve through the exterior-length filter.
+
+For distinct finite points and positive width use Hypercurve's native
+butt stroke. Perpendicular offsets of half the width give area equal
+to length times width. Probe the extreme bounds, a diagonal side in
+both directions, a subsequent transform, drawing order and retry.
+Project corners separately. Keep the finite sampling contract for
+arc and cubic chords with native recovery for a vanished norm, a
+nonfinite corner or a collapsed side. Four tiny adjacent cubic chords
+now survive. Ordinary samples matched across all 600 checked profiles.
+See the [cost record](feature-tradeoffs.md) for the rejected all-native
+sampling trial and the retained cost of irrational straight normals.
+
+Use decimal line inputs for custom pads and footprint copper. Derive
+circle radii from the source squared distance. Filled disks remain
+measurable outside the drawing range. Hollow circles use finite chord
+screens and keep an error on an unprojectable positive radius.
+Apply the same KiCad angle sign as pad centers to local footprint
+geometry and anchors. Checked quarter turns on both outer layers,
+custom-pad placement, malformed placement on copper and silkscreen,
+and mixed valid and failed profiles through aggregation. A separate
+release consumer reproduced the lost line and missing chords and
+checked the new midpoint, area and count.
+
+The first release run passed 1,974 unit tests and exposed one old
+expectation. The original binary64 widths differ by
+`3602879701896397/72057594037927936`, strictly greater than decimal
+`0.05`. Require both warnings on the original fixture and just the
+shortfall at exact equality. The other 107 checked test bodies
+matched after accounting for eight new placement result unwraps.
+The nine compared public function signatures match with the default
+polygon parameter expanded.
+
+Final all-feature release tests passed 2,122 cases including the
+required complex fixtures and doctests. Passed 667 selected debug,
+115 integration, 46 focused and three warnings-denied doctests.
+Counts overlap. Public and private docs, all-target HyperDRC Clippy
+with warnings denied, workspace formatting, seven downstream Easyduino
+and 25 fabrication cases passed. The owner waived full workspace
+checks. Verbose dependency warnings are recorded separately.
+
+The private and hidden inventories excluding derived trait members
+reached 3,306/4,407 library and 3,689/4,927 unit declarations. The
+selected files reached 163/163 and 179/179. Individual comment removal
+detected all 342 omissions. Checked 94 expanded tests, eleven private
+passages and three public passages. The inventory includes the
+differential module and excludes the geometry parent. It does not
+establish whole-crate coverage.
+
+A separate round-cap track trial failed the 120 s board gate at
+228.891 worker seconds. Retain the checked finite body for distinct
+track endpoints. Board line stitching still relies on projected
+vertices for final construction, and an undecided endpoint comparison
+can select the independent stroke fallback. Some skipped primitives
+can still trigger a size rectangle. Local polygons, text and sampled
+curves retain finite limitations. No general source-fidelity guarantee
+or total work bound follows.
+
+Verified 72 files (1,050,063 bytes) on local evidence branch
+`rustdoc-hyperdrc-strokes-20261215` at `d662a448a89014e244ba930c0bed5426f0214384`.
+The record digest is
+`b2bec47de27e44fb236c56910317aa8ec6b2f810a06a2bc46e20cda98739707e`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43977,10 +44063,11 @@ Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Trace outline traversal loss when graphics become
-strokes before profile construction. Review squared norm overflow and
-underflow in projected lines and circle radii, custom primitives
-lost before native handoff, default rectangles after skipped
-geometry and placement of justified text at nonzero angles.
+strokes before profile construction. Check board endpoint decisions,
+decimal ring construction and open-edge fallback. Review custom
+primitives lost before native handoff, default rectangles after
+skipped geometry and placement of justified text at nonzero angles.
+Revisit the round-cap track cost on the same board fixtures.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

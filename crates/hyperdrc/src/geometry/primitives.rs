@@ -51,6 +51,31 @@ pub fn circle_polygon(center: [f64; 2], radius: f64, segments: usize) -> Polygon
     Polygon::from_sampled_region(native, circle_report(center, radius, segments.max(16)))
 }
 
+/// Keep the source center and radius for native measurement. A missing
+/// projection only prevents the requested drawing.
+pub(crate) fn source_circle(
+    center: &[crate::Scalar; 2],
+    radius: &crate::Scalar,
+    segments: usize,
+) -> Polygon {
+    let native = super::circle_region(center, radius);
+    let report = match (
+        center[0].to_f64_lossy(),
+        center[1].to_f64_lossy(),
+        radius.to_f64_lossy(),
+    ) {
+        (Some(x), Some(y), Some(r)) if all_finite([x, y]) && r.is_finite() => {
+            circle_report([x, y], r, segments.max(16))
+        }
+        _ => Err(crate::operations::failure(
+            "report-projection",
+            None,
+            "unavailable circle parameters",
+        )),
+    };
+    Polygon::from_sampled_region(native, report)
+}
+
 /// Sample the requested phase and repeat the first vertex for closure.
 fn circle_report(
     center: [f64; 2],
@@ -69,32 +94,119 @@ fn circle_report(
     Ok(LineString(coords))
 }
 
-/// Approximate a butt-ended stroke with a rectangular line ring.
-/// Return `None` for nonfinite arguments, nonpositive width or a
-/// computed length of zero. Norm and normal calculations use binary64.
-/// Rounding or overflow can create collapsed or invalid vertices.
-/// Inspect [`Polygon::try_exact_region`] for construction failures.
-/// Exactness of the resulting lines is relative to those vertices.
-pub fn line_polygon(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon<f64>> {
-    if !all_finite(start) || !all_finite(end) || !width.is_finite() {
+/// Construct a rectangular stroke with perpendicular ends at the two
+/// input points. Import finite binary64 coordinates and width exactly
+/// before computing the normal. The butt caps add no longitudinal length.
+///
+/// Return `None` for coincident endpoints, nonpositive width or nonfinite
+/// input. A native construction failure stays on the returned polygon.
+/// Check [`Polygon::try_exact_region`] before use. Report vertices can
+/// coincide or be unavailable even when the native area is positive.
+pub fn line_polygon(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon> {
+    if !all_finite(start) || !all_finite(end) || !width.is_finite() || width <= 0. || start == end {
         return None;
     }
+    Some(stroke_polygon(
+        &start.map(super::exact_real),
+        &end.map(super::exact_real),
+        &super::exact_real(width),
+    ))
+}
 
+/// Stroke distinct source points with a positive width under STRICT.
+/// Exact input values survive even when the report frame cannot resolve
+/// the displacement or the half-width.
+pub(crate) fn stroke_polygon(
+    start: &[crate::Scalar; 2],
+    end: &[crate::Scalar; 2],
+    width: &crate::Scalar,
+) -> Polygon {
+    use hypercurve::{CurvePath2, CurveRegion2, LineSeg2, OffsetCap, OffsetCornerStyle2, Point2};
+    let op = "line-stroke";
+    let native = crate::operations::evaluate(op, None, || {
+        let point = |p: &[crate::Scalar; 2]| Point2::new(p[0].clone(), p[1].clone());
+        let line = LineSeg2::try_new(point(start), point(end))
+            .map_err(|e| crate::operations::failure(op, None, e))?;
+        let path = CurvePath2::try_new(vec![line.into()])
+            .map_err(|e| crate::operations::failure(op, None, e))?;
+        CurveRegion2::stroke_path(
+            &path,
+            crate::scalar::half(width),
+            &OffsetCornerStyle2::Round,
+            OffsetCap::Butt,
+        )
+        .map_err(|e| crate::operations::failure(op, None, e))
+    });
+    let report = native.as_ref().ok().and_then(stroke_report).ok_or_else(|| {
+        crate::operations::failure("report-projection", None, "unavailable line stroke corners")
+    });
+    Polygon::from_sampled_region(native, report)
+}
+
+/// Walk the native butt stroke from the left start in the historical
+/// drawing order. Hypercurve emits the right side first, followed by
+/// the end cap, reversed left side and start cap.
+fn stroke_report(native: &hypercurve::CurveRegion2) -> Option<LineString> {
+    let view = native.native_contours_fast_path().ok()??;
+    let [ring] = view.material_contours() else {
+        return None;
+    };
+    let [right, _, left, _] = ring.segments() else {
+        return None;
+    };
+    let mut points = Vec::with_capacity(5);
+    for p in [left.end(), left.start(), right.end(), right.start()] {
+        let x = p.x().to_f64_lossy().filter(|v| v.is_finite())?;
+        let y = p.y().to_f64_lossy().filter(|v| v.is_finite())?;
+        points.push(Coord { x, y });
+    }
+    points.push(points[0]);
+    Some(LineString(points))
+}
+
+/// Preserve the binary64 corner convention for the two finite adapters:
+/// sampled curve drawings and noncoincident KiCad tracks. Inputs have
+/// already passed finite and positive-width checks. A zero computed
+/// norm returns `None`. Overflow can yield coincident or invalid corners.
+/// Each adapter decides how to handle a failed projection.
+pub(crate) fn projected_stroke_corners(
+    start: [f64; 2],
+    end: [f64; 2],
+    width: f64,
+) -> Option<[[f64; 2]; 4]> {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
     let length = (dx * dx + dy * dy).sqrt();
-    if length == 0.0 || width <= 0.0 {
+    if length == 0.0 {
         return None;
     }
 
     let nx = -dy / length * width / 2.0;
     let ny = dx / length * width / 2.0;
-    Some(polygon_from_points(vec![
+    Some([
         [start[0] + nx, start[1] + ny],
         [end[0] + nx, end[1] + ny],
         [end[0] - nx, end[1] - ny],
         [start[0] - nx, start[1] - ny],
-    ]))
+    ])
+}
+
+/// Retain the original finite corners of the sampled curve screen.
+/// If the normal is unavailable, a corner overflows or an edge
+/// disappears, construct the strip on the two samples natively.
+/// Neither route recovers the unsampled source.
+fn sampled_chord(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon> {
+    if start == end {
+        return None;
+    }
+    if let Some(corners) = projected_stroke_corners(start, end, width)
+        && corners.iter().copied().all(all_finite)
+        && corners.windows(2).all(|pair| pair[0] != pair[1])
+        && corners[0] != corners[3]
+    {
+        return Some(polygon_from_points(corners.to_vec()));
+    }
+    line_polygon(start, end, width)
 }
 
 /// Build a polygon from finite dyadic coordinates in traversal order.
@@ -147,12 +259,25 @@ pub fn transform_polygon(
             .with_exact_construction_error("affine transform contains a non-finite parameter");
     }
 
-    let angle = hyperreal::Real::try_from(angle_degrees).expect("finite angle promotes exactly")
-        * hyperreal::Real::pi()
-        / hyperreal::Real::from(180_u16);
-    let angle = angle.expect("180 is nonzero");
+    place_polygon(
+        polygon,
+        &origin.map(super::exact_real),
+        &super::exact_real(angle_degrees),
+    )
+}
+
+/// Rotate and translate in native coordinates. Project parameters
+/// only for the drawing. Missing finite parameters leave the exterior
+/// unavailable while preserving a successful native placement.
+pub(crate) fn place_polygon(
+    polygon: &Polygon,
+    origin: &[crate::Scalar; 2],
+    degrees: &crate::Scalar,
+) -> Polygon {
+    let angle =
+        (degrees * crate::Scalar::pi() / crate::Scalar::from(180_u16)).expect("180 is nonzero");
     let rotation = [angle.clone().cos(), angle.sin()];
-    let translation = origin.map(super::exact_real);
+    let translation = origin.clone();
     let exact = transform_exact_region(
         polygon,
         rotation[0].clone(),
@@ -160,38 +285,29 @@ pub fn transform_polygon(
         translation[0].clone(),
         translation[1].clone(),
     );
-    let exterior = LineString(
-        polygon
-            .exterior()
-            .0
-            .iter()
-            .map(|coord| {
-                let point = rotate_translate([coord.x, coord.y], origin, angle_degrees);
-                Coord {
-                    x: point[0],
-                    y: point[1],
-                }
-            })
-            .collect(),
-    );
-    let interiors = polygon
-        .interiors()
-        .iter()
-        .map(|ring| {
-            LineString(
-                ring.0
-                    .iter()
-                    .map(|coord| {
-                        let point = rotate_translate([coord.x, coord.y], origin, angle_degrees);
-                        Coord {
-                            x: point[0],
-                            y: point[1],
-                        }
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
+    let report = match (
+        origin[0].to_f64_lossy(),
+        origin[1].to_f64_lossy(),
+        degrees.to_f64_lossy(),
+    ) {
+        (Some(x), Some(y), Some(degrees)) => Some(([x, y], degrees)),
+        _ => None,
+    };
+    let project = |ring: &LineString| {
+        let Some((offset, angle)) = report else {
+            return LineString::default();
+        };
+        LineString(
+            ring.coords()
+                .map(|coord| {
+                    let [x, y] = rotate_translate([coord.x, coord.y], offset, angle);
+                    Coord { x, y }
+                })
+                .collect(),
+        )
+    };
+    let exterior = project(polygon.exterior());
+    let interiors = polygon.interiors().iter().map(project).collect();
     match exact {
         Ok(exact) => Polygon::from_exact_region(exact, exterior, interiors).with_outline_placement(
             polygon,
@@ -206,7 +322,10 @@ pub fn transform_polygon(
 }
 
 /// Sample the signed circular sweep in degrees at uniform angular
-/// intervals and stroke consecutive chords with [`line_polygon`].
+/// intervals. Stroke each chord with binary64 corners. When the norm
+/// vanishes, a corner overflows or a side collapses, use [`line_polygon`]
+/// on the sampled endpoints. Exactness is relative to the finite ring
+/// or, for the fallback, to the chord and width.
 /// Use at least four steps. Nonfinite arguments yield no polygons.
 /// Zero or negative widths and collapsed chords contribute no strokes.
 /// The separate rectangles can overlap or leave gaps. Neither a radial
@@ -250,15 +369,16 @@ pub fn arc_line_polygons(
 ///
 /// KiCad stores board and footprint curve graphics as four-point cubic Bezier
 /// curves. This helper samples each complete cubic span, then turns each
-/// adjacent sample pair into the same rectangular stroke polygons used for
-/// traces and graphical lines. When callers pass a longer point list, connected
+/// adjacent sample pair into a rectangular stroke using the finite
+/// corners and fallback of [`arc_line_polygons`].
+/// When callers pass a longer point list, connected
 /// spans are read as `p0,p1,p2,p3`, then `p3,p4,p5,p6`, matching the common
 /// contiguous cubic-path convention while still accepting KiCad's documented
 /// four-point form.
 ///
 /// Use at least four intervals per span. Ignore an incomplete final
 /// span. Nonfinite inputs and nonpositive widths return no polygons.
-/// Skip collapsed chords as described by [`line_polygon`]. Reserve one
+/// Skip coincident sample pairs. Reserve one
 /// possible polygon per step per complete span. Count overflow or a
 /// refused reservation returns one failed polygon as for [`arc_line_polygons`].
 /// A nonfinite sample invalidates the entire path, including earlier spans.
@@ -313,7 +433,7 @@ fn sample_strokes(
                     format!("non-finite sampling result on span {span}, chord {step}"),
                 ));
             }
-            if let Some(stroke) = line_polygon(start, end, width) {
+            if let Some(stroke) = sampled_chord(start, end, width) {
                 polygons.push(stroke);
             }
             start = end;

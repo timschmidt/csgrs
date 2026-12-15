@@ -8,8 +8,7 @@ use hyperlimit::{Point2, point2_equal};
 
 use crate::PREDICATE_POLICY;
 use crate::geometry::{
-    Polygon, arc_line_polygons, bezier_line_polygons, circle_polygon, line_polygon,
-    polygon_from_points,
+    Polygon, arc_line_polygons, bezier_line_polygons, line_polygon, polygon_from_points,
 };
 use crate::sexp::Sexp;
 
@@ -18,6 +17,12 @@ use super::{
     stroke_width, xy_from_child, xy_from_child_source,
 };
 
+/// Append board outlines and panel features in family order. Stitch one
+/// edge-line loop or use separate 0.05 mm strokes. Panel lines use at
+/// least 0.01 mm. Circles use native disks. Rectangles, polygons and
+/// line endpoints still use projected coordinates for construction.
+/// Arcs and cubic spans request 24 chords. Missing data, unrecognized
+/// layers and failed arc reconstruction can omit graphics.
 pub(super) fn parse_graphics(
     root: &Sexp,
     edge_polygons: &mut Vec<Polygon<f64>>,
@@ -69,18 +74,17 @@ pub(super) fn parse_graphics(
     }
 
     for circle in root.named_children("gr_circle") {
-        let Some(center) = xy_from_child(circle, "center") else {
+        let Some(center) = super::exact_xy_from_child(circle, "center") else {
             continue;
         };
-        let Some(end) = xy_from_child(circle, "end") else {
+        let Some(end) = super::exact_xy_from_child(circle, "end") else {
             continue;
         };
-        let radius = distance(center, end);
-        let polygon = circle_polygon(center, radius, 64);
+        let polygons = super::graphic_primitives::circle_polygons(&center, &end, 0., true, 64);
         if is_edge_cuts(circle) {
-            edge_polygons.push(polygon);
+            edge_polygons.extend(polygons);
         } else if is_panel_layer(circle) {
-            panel_polygons.push(polygon);
+            panel_polygons.extend(polygons);
         }
     }
 
@@ -156,12 +160,20 @@ pub(super) fn parse_graphics(
     }
 }
 
+/// An unoriented candidate for a single Edge.Cuts chain.
 #[derive(Clone, Debug)]
 struct EdgeLine {
+    /// First authored endpoint with its projection for final construction.
     start: ParsedPoint2,
+    /// Second endpoint, also eligible to start a reversed link.
     end: ParsedPoint2,
 }
 
+/// Follow the first remaining match in either direction. Require at least
+/// three links and a return to the first point after using every edge.
+/// A break or second loop selects the independent stroke fallback. The
+/// quadratic search does not validate simplicity or preserve decimal
+/// coordinates beyond the stitching decisions.
 fn closed_polygon_from_lines(lines: &[EdgeLine]) -> Option<Polygon<f64>> {
     let first = lines.first()?;
     let mut remaining = lines[1..].to_vec();
@@ -194,6 +206,9 @@ fn closed_polygon_from_lines(lines: &[EdgeLine]) -> Option<Polygon<f64>> {
     }
 }
 
+/// Check source equality under STRICT. An undecided result prevents a
+/// match and can force the stroke fallback. Only rational KiCad points
+/// reach this comparison.
 fn same_point(left: &ParsedPoint2, right: &ParsedPoint2) -> bool {
     // Outline stitching changes imported topology before board-level checks
     // run, so endpoint equality must be exact after lifting finite parser
@@ -207,16 +222,20 @@ fn same_point(left: &ParsedPoint2, right: &ParsedPoint2) -> bool {
         .unwrap_or(false)
 }
 
+/// Extract the two source scalars without their finite projections.
 fn exact_point(point: &ParsedPoint2) -> Point2 {
     Point2::new(point.exact[0].clone(), point.exact[1].clone())
 }
 
+/// Match the first layer atom against the case-sensitive board edge name.
 fn is_edge_cuts(item: &Sexp) -> bool {
     item.named_child("layer")
         .and_then(|layer| layer.atom_at(1))
         .is_some_and(|layer| layer == "Edge.Cuts")
 }
 
+/// Recognize case-sensitive substrings for panels, scoring, tab routing,
+/// castellation and edge plating. No layer-stack lookup is performed.
 fn is_panel_layer(item: &Sexp) -> bool {
     item.named_child("layer")
         .and_then(|layer| layer.atom_at(1))
@@ -231,10 +250,4 @@ fn is_panel_layer(item: &Sexp) -> bool {
                 || layer.contains("EdgePlating")
                 || layer.contains("Edge.Plating")
         })
-}
-
-fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    (dx * dx + dy * dy).sqrt()
 }

@@ -1049,7 +1049,7 @@ mod tests {
         );
     }
 
-    /// Report only the shortfall when the opposite side is within the balance limit.
+    /// Separate a narrow trace from the extra imbalance just above a decimal limit.
     #[test]
     fn differential_pair_width_reports_narrow_pair_segment() {
         let board = board_with_copper(vec![
@@ -1064,6 +1064,32 @@ mod tests {
             &crate::scalar::scalar("0.05"),
         );
 
+        // Binary64 0.10 minus binary64 0.05 is 3602879701896397 / 2^56,
+        // strictly above the decimal 1/20. The coarser display hides it.
+        assert_eq!(violations.len(), 2);
+        assert_eq!(violations[1].check, "differential-pair-width-readiness");
+        assert!(
+            violations[1]
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("side-width delta"))
+        );
+        assert_eq!(violations[0].check, "differential-pair-width-readiness");
+        assert!(
+            violations[0]
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("below review threshold"))
+        );
+
+        // Equality at the actual side difference leaves only the shortfall.
+        let width_difference = crate::scalar::scalar("3602879701896397/72057594037927936");
+        let violations = differential_pair_width_readiness(
+            &board,
+            &[],
+            &crate::scalar::scalar("0.08"),
+            &width_difference,
+        );
         assert_eq!(violations.len(), 1);
         assert_eq!(violations[0].check, "differential-pair-width-readiness");
         assert!(

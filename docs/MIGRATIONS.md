@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC straight strokes and KiCad artwork (2026-12-15)
+
+- `geometry::line_polygon` imports finite coordinates and width exactly.
+  It still uses perpendicular ends. Distinct endpoints with positive
+  width now yield a polygon even when a binary64 norm would vanish.
+  Check `try_exact_region` for construction failure. An unavailable
+  or collapsed display ring cannot establish emptiness.
+- Recompute area, bounds, clearance and width baselines. For example,
+  the difference between `0.10_f64` and `0.05_f64` exceeds the exact
+  decimal `0.05`. A strict balance check can now report a second
+  finding alongside a narrow trace. Use decimal inputs where decimal
+  equality matters.
+- Footprint copper now follows the pad placement convention. Positive
+  90 degrees maps local `(1, 0)` to `(0, -1)` before translation.
+  A malformed footprint placement required by copper artwork fails
+  the load with a path and `PcbGeometryUncertainty`. A failed polygon
+  remains visible to checked consumers, even without a usable exterior.
+- Straight footprint and custom-pad lines and filled circles keep
+  source coordinates. Board circles use the same native disk.
+  Noncoincident tracks, sampled curves and estimated text boxes retain
+  finite approximations. Recheck generated reports and persisted board
+  results before reusing them.
+
 ## HyperDRC sampled drawings and signed area (2026-12-15)
 
 Check [geometry](../crates/hyperdrc/src/geometry/README.md) consumers

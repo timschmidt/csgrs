@@ -4,9 +4,7 @@
 //! approximations have no certified error or containment guarantee.
 //! The pad loader applies native board placement after collection.
 
-use crate::geometry::{
-    Polygon, arc_line_polygons, bezier_line_polygons, line_polygon, transform_polygon,
-};
+use crate::geometry::{Polygon, arc_line_polygons, bezier_line_polygons, transform_polygon};
 use crate::sexp::Sexp;
 
 use super::graphic_primitives::{
@@ -14,16 +12,16 @@ use super::graphic_primitives::{
     polygon_polygons as polygon_graphic_polygons, rect_polygons as rect_graphic_polygons,
 };
 use super::{
-    arcs::arc_center_start_angle_source, points_from_pts, rotate_translate, stroke_width,
-    text::text_bbox_polygon, xy_from_child, xy_from_child_source,
+    arcs::arc_center_start_angle_source, points_from_pts, stroke_width, text::text_bbox_polygon,
+    xy_from_child, xy_from_child_source,
 };
 
 /// Read the first primitives list using a default stroke width of
 /// 0.01 mm. Closed figures default to filled. Unfilled circles request
 /// 48 chords, arcs and complete cubic spans request 16, and text uses
-/// an estimated box. Only the arc orientation test retains the original
-/// decimal triples before sampling. A line uses projected endpoints
-/// placed before stroking.
+/// an estimated box. Straight lines and filled disks use decimal source
+/// coordinates before placement. Arc orientation uses the decimal triple
+/// before sampling the projected arc.
 ///
 /// Missing fields, unrecognized primitives, unusable arcs and skipped
 /// points can omit or alter geometry. The caller uses the pad size as
@@ -66,15 +64,15 @@ pub(super) fn custom_pad_polygons(
                 );
             }
             Some("gr_circle") => {
-                let Some(center) = xy_from_child(primitive, "center") else {
+                let Some(center) = super::exact_xy_from_child(primitive, "center") else {
                     continue;
                 };
-                let Some(end) = xy_from_child(primitive, "end") else {
+                let Some(end) = super::exact_xy_from_child(primitive, "end") else {
                     continue;
                 };
                 let filled = fill_enabled(primitive, true);
                 let width = stroke_width(primitive, 0.01);
-                let circle_polygons = circle_graphic_polygons(center, end, width, filled, 48);
+                let circle_polygons = circle_graphic_polygons(&center, &end, width, filled, 48);
                 if !filled {
                     log::trace!(
                         "parsed KiCad custom-pad unfilled circle primitive: location=({:.3},{:.3}) segments={}",
@@ -90,17 +88,8 @@ pub(super) fn custom_pad_polygons(
                 );
             }
             Some("gr_line") => {
-                let Some(start) = xy_from_child(primitive, "start") else {
-                    continue;
-                };
-                let Some(end) = xy_from_child(primitive, "end") else {
-                    continue;
-                };
-                let width = stroke_width(primitive, 0.01);
-                let start = rotate_translate(start, location, angle_degrees);
-                let end = rotate_translate(end, location, angle_degrees);
-                if let Some(polygon) = line_polygon(start, end, width) {
-                    polygons.push(polygon);
+                if let Some((polygon, _)) = super::graphic_primitives::source_line(primitive) {
+                    polygons.push(transform_polygon(&polygon, location, angle_degrees));
                 }
             }
             Some("gr_arc") => {

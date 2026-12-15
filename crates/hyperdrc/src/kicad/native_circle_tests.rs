@@ -101,7 +101,7 @@ fn invalid_pad_geometry_is_retained_for_diagnostics_instead_of_area_filtered() {
     let root=sexp::parse("(kicad_pcb (footprint fixture (at 0 0) (pad 1 smd rect (at 0 0) (size inf 1) (layers F.Cu))))").unwrap();
     let mut copper = vec![];
     let mut drills = vec![];
-    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills).unwrap();
     assert_eq!(copper.len(), 1);
     assert!(copper[0].region.try_area().is_err());
     assert!(copper[0].region.try_is_empty().is_err());
@@ -113,7 +113,7 @@ fn certified_empty_pad_geometry_is_still_excluded() {
     let root=sexp::parse("(kicad_pcb (footprint fixture (at 0 0) (pad 1 smd circle (at 0 0) (size 0 0) (layers F.Cu))))").unwrap();
     let mut copper = vec![];
     let mut drills = vec![];
-    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills).unwrap();
     assert!(copper.is_empty());
 }
 
@@ -153,7 +153,7 @@ fn drill_offset_beyond_display_range_survives_placement() {
     .unwrap();
     let mut copper = Vec::new();
     let mut drills = Vec::new();
-    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills);
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut drills).unwrap();
     assert_eq!(drills.len(), 1);
     assert_eq!(
         drills[0].location,

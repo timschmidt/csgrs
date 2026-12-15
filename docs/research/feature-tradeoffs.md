@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC straight strokes and KiCad artwork (15 December 2026)
+
+Keep native perpendicular strokes and decimal placement for the
+[regressions in the audit](rustdoc-audit.md). The source now determines
+positive area and threshold crossings even when the drawing collapses.
+Revisit irrational line offsets and large-board track completion at
+the next release. A trial with native round caps used 228.891 worker
+seconds against the 120 s board gate. The admitted noncoincident
+track path retains the finite butt rectangle.
+
+Compared with `c12a8c8ef` on Linux x86-64 using nine alternating
+release pairs on CPU 17 alongside builds and tests. Median times in
+milliseconds include construction, individual profile assembly,
+native area and checked projection. Each row retains all profiles
+in that group until timing ends. Straight outputs intentionally
+change. All 160,210 bytes of area text, projected bounds and drawing
+coordinates matched for the four sampled groups combined.
+
+| Work per group | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| 72 horizontal strips | 8.488 | 8.230 |
+| 72 strips along (3, 4) | 14.641 | 14.981 |
+| 72 strips along (1, 1) | 14.560 | 158.189 |
+| 72 strips along (1.2345, 0.91827) | 14.848 | 229.292 |
+| 12 disks with 64 vertices | 6.282 | 6.217 |
+| 12 rounded pads with 16 steps per corner | 32.169 | 31.851 |
+| 12 arcs with 24 chords | 57.593 | 57.374 |
+| 12 two-span cubics with 12 chords per span | 57.895 | 57.949 |
+
+Median process peak RSS rose from 17,108 to 17,428 KiB for the
+straight groups and from 23,452 to 23,804 KiB for the sampled groups.
+`Polygon` remained 104 bytes. The shipped CLI grew from 46,764,544
+to 46,807,728 bytes and the sampling probe from 26,755,280 to
+27,007,536 bytes. These observations do not bound allocation or stack
+use. In a separate trial, computing native normals on every sampled
+chord took 1,472 ms for arcs and 1,468 ms for cubics against 96 ms
+each. Retain the finite sampling contract with native recovery for
+vanishing norms, nonfinite corners and collapsed edges. Neither path
+certifies fidelity to an unsampled curve.
+
 ### HyperDRC sampling and report failures (15 December 2026)
 
 Keep checked reservation and explicit report failures. A rounded pad

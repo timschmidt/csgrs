@@ -4,10 +4,45 @@
 //! footprint copper. This module keeps fill/stroke interpretation in one place
 //! so those parser paths do not drift apart.
 
+use super::exact_xy_from_child;
 use crate::geometry::{
-    Polygon, arc_line_polygons, circle_polygon, line_polygon, polygon_from_points,
+    Polygon, arc_line_polygons, line_polygon, place_polygon, polygon_from_points, source_circle,
+    stroke_polygon,
 };
 use crate::sexp::Sexp;
+use crate::{PcbGeometryUncertainty, Scalar};
+
+/// Read decimal endpoints and stroke a source line before placement.
+/// Skip missing endpoint pairs, coincident points and nonpositive widths.
+/// An unreadable width falls through to the nested width or the default.
+pub(super) fn source_line(item: &Sexp) -> Option<(Polygon, [Scalar; 2])> {
+    let a = exact_xy_from_child(item, "start")?;
+    let b = exact_xy_from_child(item, "end")?;
+    if a == b {
+        return None;
+    }
+    let read =
+        |node: &Sexp| crate::scalar::parse_source_scalar(node.named_child("width")?.atom_at(1)?);
+    let width = read(item)
+        .or_else(|| item.named_child("stroke").and_then(read))
+        .unwrap_or_else(|| crate::scalar::scalar("0.01"));
+    let anchor = super::midpoint_scalar(&a, &b);
+    match crate::scalar::try_compare(&width, &Scalar::zero()) {
+        Ok(order) if order.is_gt() => Some((stroke_polygon(&a, &b, &width), anchor)),
+        Ok(_) => None,
+        Err(error) => Some((failed(error), anchor)),
+    }
+}
+
+/// Carry an unavailable graphic through aggregation without a fabricated drawing.
+fn failed(error: PcbGeometryUncertainty) -> Polygon {
+    Polygon::from_exact_region(
+        hypercurve::CurveRegion2::empty(),
+        Default::default(),
+        vec![],
+    )
+    .with_exact_construction_error(error.to_string())
+}
 
 /// Accept the literal fill atoms `yes`, `solid` and `true`. Every other
 /// readable atom disables fill. Use the caller's default only when the
@@ -35,33 +70,47 @@ pub(super) fn rect_polygons(
     closed_stroke_polygons(&corners, width)
 }
 
-/// Estimate the radius from projected points. A filled circle uses this
-/// binary value as its native radius. An unfilled positive-radius circle
-/// starts on the positive X axis and requests at least sixteen chords.
-/// Rounded norms and start coordinates can collapse or overflow. Chords
-/// carry no containment guarantee. Check each emitted polygon for failure.
+/// Compute the radius from the squared source displacement. A filled
+/// disk needs no projected radius. Unfilled circles retain the historical
+/// chord approximation with at least sixteen steps. Sample around the
+/// local origin before translating to avoid swallowing a small radius.
+/// Failure to project a positive radius cannot certify an empty graphic.
 pub(super) fn circle_polygons(
-    center: [f64; 2],
-    end: [f64; 2],
+    center: &[Scalar; 2],
+    end: &[Scalar; 2],
     width: f64,
     filled: bool,
     segments: usize,
-) -> Vec<Polygon<f64>> {
-    let radius = distance(center, end);
+) -> Vec<Polygon> {
+    let op = "graphic-circle-radius";
+    let radius = crate::operations::evaluate(op, None, || {
+        let point = |p: &[Scalar; 2]| hypercurve::Point2::new(p[0].clone(), p[1].clone());
+        point(center)
+            .distance_squared(&point(end))
+            .sqrt()
+            .map_err(|error| crate::operations::failure(op, None, error))
+    });
+    let radius = match radius {
+        Ok(v) => v,
+        Err(error) => return vec![failed(error)],
+    };
     if filled {
-        return vec![circle_polygon(center, radius, segments.max(16))];
+        return vec![source_circle(center, &radius, segments)];
     }
-    if radius <= 0.0 {
+    if radius == Scalar::zero() {
         return Vec::new();
     }
-
-    arc_line_polygons(
-        center,
-        [center[0] + radius, center[1]],
-        360.0,
-        width,
-        segments.max(16),
-    )
+    let Some(r) = radius.to_f64_lossy().filter(|v| v.is_finite() && *v > 0.) else {
+        return vec![failed(crate::operations::failure(
+            op,
+            None,
+            "unrepresentable chord radius",
+        ))];
+    };
+    arc_line_polygons([0., 0.], [r, 0.], 360., width, segments.max(16))
+        .into_iter()
+        .map(|p| place_polygon(&p, center, &Scalar::zero()))
+        .collect()
 }
 
 /// Require three positions for a filled polygon. Otherwise stroke
@@ -99,12 +148,4 @@ fn closed_stroke_polygons(points: &[[f64; 2]], width: f64) -> Vec<Polygon<f64>> 
     }
 
     polygons
-}
-
-/// Binary64 norm of the projected displacement. The sum of squares
-/// can overflow or underflow even when the distance is representable.
-fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    (dx * dx + dy * dy).sqrt()
 }

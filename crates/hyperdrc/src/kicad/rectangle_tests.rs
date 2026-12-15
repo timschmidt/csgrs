@@ -7,7 +7,7 @@ fn pads(shape: &str, parameters: &str) -> Vec<CopperFeature> {
     ))
     .unwrap();
     let mut copper = vec![];
-    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut vec![]);
+    parse_footprints(&root, &HashMap::new(), &[], &mut copper, &mut vec![]).unwrap();
     copper
 }
 
@@ -132,7 +132,7 @@ fn front_and_back_copper_alias_expands_only_to_the_outer_layers() {
     ] {
         let mut copper = Vec::new();
         let mut drills = Vec::new();
-        parse_footprints(&root, &HashMap::new(), &layers, &mut copper, &mut drills);
+        parse_footprints(&root, &HashMap::new(), &layers, &mut copper, &mut drills).unwrap();
         assert_eq!(
             copper
                 .iter()
