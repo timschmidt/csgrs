@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit LCEDA mapping 6 and legacy review entries (2026-12-15)
+
+Regenerate LCEDA review archives from the native design. After exact unit
+conversion, the writer rounds once to the requested decimal places with
+ties to even. At two places, `2.675` now emits `2.68`. The unquoted
+number in each projected field matches `LcedaNumericProjection::emitted`.
+Keep the native model for further exact work. Rounding can still collapse
+distinct features, and an editor may impose its own numeric limits.
+
+Handle `LcedaExportError::DecimalProjection` and inspect its field and
+Hyperreal cause before retrying. Rebuild external links to generated
+PCB, component and pad identifiers for names containing punctuation
+or non-ASCII characters. The writer uses an underscore followed by the
+hexadecimal UTF-8 bytes after the prefix for these names. Nested net
+identifiers now escape their JSON string components. Use the retained
+Hypercircuit identities for baseline-relative import.
+
+For retired csgrs electronics captures, use the checked `from_json` and
+`to_json` methods. Both check the version 1 header and report
+`LegacyCsgrsElectronicsImportError::MissingOmission` for the first
+uncovered claim. Restore the corresponding land pattern, device model
+or terminal mapping review entry from the source capture. One entry
+covers duplicate claims with the same key. The terminal key includes
+both handle and role. Clearing warnings while claims remain no longer
+clears `requires_review()`. Save authored replacements in the native
+semantic document and keep the original capture for review.
+
 ## Hypercircuit LCEDA mapping 5 and schematic turns (2026-12-15)
 
 Regenerate review archives from the native circuit and drawing. The LCEDA

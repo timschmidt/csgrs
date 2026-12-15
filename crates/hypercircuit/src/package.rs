@@ -919,21 +919,10 @@ impl CircuitPackageStore {
         }
         Ok(self
             .root
-            .join(hex_component(package.as_str()))
+            .join(crate::identity::hex_component(package.as_str()))
             .join(version.to_string())
             .join(format!("{}.json", digest.value.to_ascii_lowercase())))
     }
-}
-
-#[cfg(feature = "interchange")]
-/// Encode each UTF-8 byte as two lowercase hex digits for a single path component.
-fn hex_component(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len() * 2);
-    for byte in value.as_bytes() {
-        use std::fmt::Write as _;
-        write!(&mut encoded, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    encoded
 }
 
 /// Exact package coordinate recorded in a lockfile.

@@ -1,3 +1,7 @@
+//! Exercise one native design through circuit, PCB and release consumers.
+//! The shared board has exact dimensions. Each adapter must retain its
+//! own source evidence and report the facts it cannot carry forward.
+
 #![cfg(all(feature = "drc", feature = "interchange"))]
 
 use hypercircuit::{
@@ -22,15 +26,19 @@ use hypercircuit::{
 };
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, SpecctraRoute, TraceLayer};
+use sha2::{Digest, Sha256};
 
+/// Build an exact PCB point in the board fixture’s millimetres.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Build an exact drawing point independent of the board placement.
 fn sp(x: i64, y: i64) -> SchematicPoint {
     SchematicPoint::new(Real::from(x), Real::from(y))
 }
 
+/// Record the model value and unit with a common fixture provenance.
 fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -40,6 +48,7 @@ fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Require both polarity pins while leaving them electrically passive for ERC.
 fn two_pins() -> Vec<DevicePin> {
     vec![
         DevicePin {
@@ -55,6 +64,7 @@ fn two_pins() -> Vec<DevicePin> {
     ]
 }
 
+/// Connect a two-terminal device across the output and ground with a distinct part reference.
 fn instance(id: &str, model: &str, output: &NetId, ground: &NetId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -75,6 +85,9 @@ fn instance(id: &str, model: &str, output: &NetId, ground: &NetId) -> CircuitIns
     }
 }
 
+/// Place a 5 V source and 10 ohm load on one two-conductor board.
+/// The shared front pattern has explicit pad mappings, a courtyard, a body
+/// and a STEP reference. The back plane and tented via exercise process output.
 fn release_fixture() -> (Circuit, SchematicLayout, PcbLayout) {
     let ground = NetId::new("GND").unwrap();
     let output = NetId::new("OUT").unwrap();
@@ -443,6 +456,9 @@ fn release_fixture() -> (Circuit, SchematicLayout, PcbLayout) {
     (circuit, schematic, layout)
 }
 
+/// Check DC replay, placement, routing, materialization, readiness, CAM and assembly.
+/// Compare native replay and v20 migration separately from the KiCad projection,
+/// which must disclose constraint and via-mask loss.
 #[test]
 fn representative_board_spans_authoring_review_verification_and_release_outputs() {
     let (circuit, schematic, layout) = release_fixture();
@@ -704,6 +720,8 @@ fn representative_board_spans_authoring_review_verification_and_release_outputs(
     );
 }
 
+/// Resolve three in-memory sources at each placement. Bind every digest to
+/// the original bytes and check scene identities and discarded VRML primitives.
 #[test]
 fn external_obj_vrml_and_gltf_package_models_resolve_with_digest_and_scene_identity() {
     let (circuit, _, mut layout) = release_fixture();
@@ -766,6 +784,28 @@ Group { children [
     assert_eq!(calls, 6);
     assert_eq!(assembly.component_models.len(), 6);
     assert_eq!(assembly.model_resolutions.len(), 6);
+    let digests = [obj.as_slice(), gltf.as_slice(), vrml.as_slice()]
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+    for placement in &layout.placements {
+        for (index, digest) in digests.iter().enumerate() {
+            let evidence = assembly
+                .model_resolutions
+                .iter()
+                .find(|record| record.instance == placement.instance && record.model_index == index)
+                .unwrap();
+            assert_eq!(evidence.land_pattern, placement.land_pattern);
+            assert_eq!(&evidence.source_sha256, digest);
+            let model = assembly
+                .component_models
+                .iter()
+                .map(|model| &model.metadata)
+                .find(|record| record.instance == placement.instance && record.model_index == index)
+                .unwrap();
+            assert_eq!(model.land_pattern, placement.land_pattern);
+            assert_eq!(&model.source_sha256, digest);
+            assert_eq!(model.reference, layout.land_patterns[0].models[index]);
+        }
+    }
     assert!(assembly.model_resolutions.iter().all(|evidence| {
         evidence.model_index < 3
             && evidence.source_sha256.len() == 64
@@ -841,6 +881,8 @@ Group { children [
     )));
 }
 
+/// Reject both singular model placements, then resolve both from the same
+/// materialization after restoring a unit scale.
 #[test]
 fn failed_package_model_transform_is_an_explicit_omission_with_recovery() {
     let (circuit, _, mut layout) = release_fixture();
@@ -882,6 +924,7 @@ fn failed_package_model_transform_is_an_explicit_omission_with_recovery() {
     assert_eq!(restored.model_resolutions.len(), 2);
 }
 
+/// Require a front-mask expansion warning for the one-millimetre margin.
 #[test]
 fn oversized_authored_mask_expansion_is_reported_by_native_hyperdrc() {
     let (circuit, _, layout) = release_fixture();
@@ -909,6 +952,7 @@ fn oversized_authored_mask_expansion_is_reported_by_native_hyperdrc() {
     );
 }
 
+/// Distinguish valid placement references from a cycle in their relative constraints.
 #[test]
 fn cyclic_relative_placement_constraints_are_reported() {
     let (circuit, _, mut layout) = release_fixture();
@@ -942,6 +986,7 @@ fn cyclic_relative_placement_constraints_are_reported() {
     );
 }
 
+/// Co-locate the two placements and require an error naming both courtyards’ owners.
 #[test]
 fn overlapping_component_courtyards_are_release_blocking() {
     let (circuit, _, mut layout) = release_fixture();
@@ -966,6 +1011,7 @@ fn overlapping_component_courtyards_are_release_blocking() {
     }));
 }
 
+/// Move the component reserve across V1 and require both conflicting identities.
 #[test]
 fn component_keepouts_are_checked_against_placed_envelopes() {
     let (circuit, _, mut layout) = release_fixture();
@@ -991,6 +1037,7 @@ fn component_keepouts_are_checked_against_placed_envelopes() {
     }));
 }
 
+/// Use the body after removing the courtyard. Removing both must block readiness.
 #[test]
 fn package_body_is_an_explicit_fallback_when_no_courtyard_exists() {
     let (circuit, _, mut layout) = release_fixture();
@@ -1029,6 +1076,8 @@ fn package_body_is_an_explicit_fallback_when_no_courtyard_exists() {
     );
 }
 
+/// Bind the termination to the source span and to R1’s positive pad.
+/// The OUT binding on this instance must exclude V1 and the routed via.
 #[test]
 fn authored_role_handoff_preserves_physical_endpoints_and_source_subjects() {
     let (circuit, _, layout) = release_fixture();
@@ -1099,6 +1148,22 @@ fn authored_role_handoff_preserves_physical_endpoints_and_source_subjects() {
             .map(|span| span.uri.as_str()),
         Some("fixtures/termination.copper")
     );
+    let role = &handoff.authored_roles[0];
+    assert_eq!(
+        role.role,
+        hyperdrc::authoring_intent::AuthoredFunctionalRoleKind::TerminationResistor
+    );
+    assert_eq!(role.maximum_distance, Some(Real::one()));
+    assert_eq!(role.endpoints.len(), 2);
+    for name in ["component", "target"] {
+        let endpoint = role
+            .endpoints
+            .iter()
+            .find(|endpoint| endpoint.name == name)
+            .unwrap();
+        assert_eq!(endpoint.net.as_deref(), Some("OUT"));
+        assert_eq!(endpoint.locations, [[Real::from(25), Real::from(3)]]);
+    }
     assert!(
         handoff.authored_roles[0]
             .endpoints

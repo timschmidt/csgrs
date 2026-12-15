@@ -1,5 +1,9 @@
+//! Draw two units of a single dual-buffer definition as a KiCad
+//! schematic and an SVG review image. The instance and four pin
+//! bindings remain in the circuit. The page contains no authored wires.
+
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use hypercircuit::{
     AdapterKind, Circuit, CircuitId, CircuitInstance, CircuitInstanceId, ComponentId, DeviceModel,
@@ -10,16 +14,35 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Make an exact drawing point without a floating-point conversion.
 fn point(x: i64, y: i64) -> SchematicPoint {
     SchematicPoint::new(Real::from(x), Real::from(y))
 }
 
+/// Derive a companion name without reusing the schematic's extension,
+/// even on filesystems that fold ASCII case.
+fn svg_path(output: &Path) -> PathBuf {
+    if output
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        output.with_added_extension("svg")
+    } else {
+        output.with_extension("svg")
+    }
+}
+
+/// Write the two review projections after both renders succeed. The
+/// first argument names the schematic, defaulting to `multipart.kicad_sch`.
+/// The SVG replaces its extension, or appends `.svg` for a schematic
+/// already named with that suffix. Use distinct regular files. Existing
+/// files are overwritten and a second write failure can leave the first.
 fn main() -> Result<(), Box<dyn Error>> {
     let output = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("multipart.kicad_sch"));
-    let svg_output = output.with_extension("svg");
+    let svg_output = svg_path(&output);
     let model = DeviceModelId::new("dual-buffer")?;
     let instance = CircuitInstanceId::new("U1")?;
     let pin_names = ["A_IN", "A_OUT", "B_IN", "B_OUT"];
@@ -152,8 +175,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..SchematicLayout::default()
     };
     let kicad = layout.export_kicad_schematic(&circuit, KiCadSchematicExportOptions::default())?;
-    std::fs::write(&output, kicad.schematic)?;
     let svg = layout.to_svg(&circuit, SchematicSvgOptions::default())?;
+    std::fs::write(&output, kicad.schematic)?;
     std::fs::write(&svg_output, svg.svg)?;
     println!(
         "wrote {} and {} from one shared two-unit definition",
@@ -161,4 +184,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         svg_output.display()
     );
     Ok(())
+}
+
+/// A user-provided SVG suffix used to overwrite the newly written
+/// schematic. Keep both paths distinct and retain the usual default.
+#[test]
+fn companion_preserves_both_output_names() {
+    for (name, svg) in [
+        ("multipart.kicad_sch", "multipart.svg"),
+        ("pair.svg", "pair.svg.svg"),
+        ("pair.SVG", "pair.SVG.svg"),
+        ("pair", "pair.svg"),
+    ] {
+        assert_eq!(svg_path(Path::new(name)), Path::new(svg));
+    }
 }

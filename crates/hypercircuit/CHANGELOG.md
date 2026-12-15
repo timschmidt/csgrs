@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- LCEDA mapping 6 rounds once to decimal and preserves distinct editor
+  identifiers. Legacy csgrs reports require explicit review entries for
+  every captured claim. See the [migration notes](../../docs/MIGRATIONS.md)
+  for the new errors and guidance on regenerating archives.
 - LCEDA mapping 5 validates the complete stored archive, preserves
   editable decimal inputs and projects local copper by stack position.
   Regenerate rotated schematic drawings and handle the new layer,

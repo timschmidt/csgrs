@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit LCEDA mapping 6 (15 December 2026)
+
+Retain exact unit conversion and single decimal rounding through JSON
+serialization. The slotted pad and rotated pin fixture uses the new
+editor identifiers. Each build reads its own archive, which grew from
+13,035 to 13,040 bytes. Both fresh development processes per build
+gave the same counts, including reallocations and assertions after setup.
+
+| Completed operation | `069a437fe` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Repeat export and compare bytes | 3,762 / 320,035 | 3,235 / 291,653 |
+| Apply PCB records | 3,204 / 235,042 | 3,211 / 235,097 |
+| Apply schematic records | 1,610 / 134,468 | 1,617 / 134,523 |
+| Import both views, export and replay | 13,414 / 1,060,103 | 12,915 / 1,031,941 |
+
+The x86_64 Linux development rlib grew from 197,452,672 to 200,257,462
+bytes, summed object text from 22,141,023 to 22,474,065 and linked
+probe text from 32,182,257 to 32,565,205. Revisit raw field encoding
+and generic writer instantiations with deployed size and large-board
+peak memory measurements. The [audit](rustdoc-audit.md) records the
+dispatch comparison. This fixture excludes geometry-only migration
+and gives no runtime estimate.
+
 ### Hypercircuit LCEDA mapping 5 (15 December 2026)
 
 Keep complete stored ZIP checks, exact input tokens, conductor identity

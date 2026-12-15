@@ -22,10 +22,25 @@ pub(crate) fn parse_with_tokens(
     path: &[&str],
     fields: &[&str],
 ) -> serde_json::Result<Value> {
-    let mut input = serde_json::Deserializer::from_str(text);
-    let value = ReadNode { path, fields }.deserialize(&mut input)?;
-    input.end()?;
-    Ok(value)
+    ReadNode {
+        path,
+        fields,
+        recursive: false,
+    }
+    .parse(text)
+}
+
+/// Preserve selected field tokens at any object depth in an editor record.
+/// Keep checking the surrounding objects for duplicate decoded keys, even
+/// when their dimensions are too large for a JSON floating-point value.
+#[cfg(feature = "lceda")]
+pub(crate) fn parse_with_nested_tokens(text: &str, fields: &[&str]) -> serde_json::Result<Value> {
+    ReadNode {
+        path: &[],
+        fields,
+        recursive: true,
+    }
+    .parse(text)
 }
 
 /// Carry the remaining key path through one traversal of the source tree.
@@ -35,6 +50,18 @@ struct ReadNode<'a> {
     path: &'a [&'a str],
     /// Names reserved for raw tokens, empty outside the selected subtree.
     fields: &'a [&'a str],
+    /// Keep matching field names inside unselected child objects.
+    recursive: bool,
+}
+
+impl ReadNode<'_> {
+    /// Parse exactly one complete JSON tree with this selection policy.
+    fn parse(self, text: &str) -> serde_json::Result<Value> {
+        let mut input = serde_json::Deserializer::from_str(text);
+        let value = self.deserialize(&mut input)?;
+        input.end()?;
+        Ok(value)
+    }
 }
 
 impl<'de> DeserializeSeed<'de> for ReadNode<'_> {
@@ -119,6 +146,7 @@ impl<'de> Visitor<'de> for ReadNode<'_> {
                         [next, path @ ..] if key == *next => {
                             input.next_value_seed(ReadNode { path, ..self })?
                         }
+                        _ if self.recursive => input.next_value_seed(self)?,
                         _ => input.next_value_seed(ReadNode::default())?,
                     };
                     entry.insert(value);

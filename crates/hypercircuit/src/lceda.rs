@@ -26,7 +26,10 @@ use hyperlattice::Point2;
 use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
 use hyperpath::TraceLayer;
 use hyperreal::Real;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 
 use crate::{
     BoardContour, BoardContourSegment, BoardSide, Circuit, CopperZoneConnection, CopperZoneFill,
@@ -38,7 +41,7 @@ use crate::{
 /// Schema identifying the auditable hypercircuit export report.
 pub const LCEDA_PRO_EXPORT_SCHEMA: &str = "hypercircuit/lceda-pro-export";
 /// Version of the report and mapping policy.
-pub const LCEDA_PRO_EXPORT_VERSION: u32 = 5;
+pub const LCEDA_PRO_EXPORT_VERSION: u32 = 6;
 
 /// Physical unit used by authored PCB coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,7 +95,8 @@ pub struct LcedaNumericProjection {
     pub source: String,
     /// Unit of the emitted token.
     pub emitted_unit: &'static str,
-    /// Trimmed projection before JSON number encoding.
+    /// Unquoted decimal spelling in the record stream, with fractional
+    /// padding removed and rounded negative zero normalized to zero.
     pub emitted: String,
 }
 
@@ -247,11 +251,18 @@ pub enum LcedaExportError {
         /// Last decision stage reached.
         stage: hyperlimit::Escalation,
     },
-    /// The scalar has no finite binary64 projection.
+    /// Legacy binary64 failure. Checked export uses [`Self::DecimalProjection`].
     NonFiniteScalar(
         /// Field whose projection or extrema comparison failed.
         String,
     ),
+    /// The exact scalar could not be rounded within the conversion limits.
+    DecimalProjection {
+        /// Semantic projection path, including the coordinate or dimension.
+        field: String,
+        /// Original Hyperreal failure, including unknown zero or exhaustion.
+        source: hyperreal::Problem,
+    },
     /// JSON serialization failed.
     Json,
     /// ZIP size or I/O limits were exceeded.
@@ -282,6 +293,10 @@ impl Display for LcedaExportError {
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "LCEDA scalar projection is non-finite: {field}")
             }
+            Self::DecimalProjection { field, source } => write!(
+                formatter,
+                "LCEDA decimal projection failed at {field} ({source})"
+            ),
             Self::Json => formatter.write_str("LCEDA JSON serialization failed"),
             Self::Archive(message) => write!(formatter, "LCEDA archive failed: {message}"),
         }
@@ -289,10 +304,11 @@ impl Display for LcedaExportError {
 }
 
 impl std::error::Error for LcedaExportError {
-    /// Expose the stitching failure that prevented publication.
+    /// Expose the stitching or rounding failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Stitching(error) => Some(error),
+            Self::DecimalProjection { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -441,6 +457,11 @@ impl LcedaProExportReport {
     /// copper IDs and the component carries the mounting side. Inspect
     /// `PadCopperSelection` omissions for generic layer projections.
     ///
+    /// [`Real::try_fixed_decimal`] rounds once to nearest, with ties
+    /// to even and a per-conversion refinement floor of `-4096`. This
+    /// certifies the rounded number, not the geometry after rounding.
+    /// Distinct features can coincide and the editor can have additional
+    /// numeric limits. Work and memory also depend on integer digit count.
     /// Projection, stitching and archive failures return no partial report.
     /// Lengths use mils, areas use square mils and drawing coordinates keep
     /// their schematic scale. Inspect `omissions` even on success.
@@ -481,7 +502,7 @@ impl LcedaProExportReport {
         }))
         .map_err(|_| LcedaExportError::Json)?
             + "\n";
-        let record_stream = emitter.writer.finish();
+        let record_stream = emitter.writer.finish()?;
         let epru_name = format!("{}.epru", safe_filename(title));
         let files = vec![
             "IMAGE/".to_owned(),
@@ -1079,9 +1100,10 @@ fn parse_record_stream(stream: &str) -> Result<Vec<ImportedRecord>, LcedaImportE
             .strip_prefix("||")
             .and_then(|value| value.strip_suffix('|'))
             .ok_or_else(invalid)?;
-        let body = crate::json::parse_with_tokens(
+        // Include projected fields in noneditable records and nested
+        // extension objects. Their magnitudes must not block baseline replay.
+        let body = crate::json::parse_with_nested_tokens(
             body,
-            &[],
             &[
                 "x",
                 "y",
@@ -1097,6 +1119,19 @@ fn parse_record_stream(stream: &str) -> Result<Vec<ImportedRecord>, LcedaImportE
                 "holeDiameter",
                 "clearance",
                 "points",
+                "fontSize",
+                "height",
+                "radius",
+                "relativeAngle",
+                "lineWidth",
+                "gap",
+                "airGap",
+                "spokeWidth",
+                "minimumArea",
+                "pitch",
+                "edgeClearance",
+                "landDiameter",
+                "drillDiameter",
             ],
         )
         .map_err(|_| invalid())?;
@@ -1448,6 +1483,21 @@ fn outline_contour_mut<'a>(
         .ok_or_else(|| LcedaImportError::UnknownTarget(contour.into()))
 }
 
+/// Sorted fields for a body containing projected decimals. Keep nested
+/// values encoded so the JSON value tree cannot round their numbers again.
+type RecordFields = BTreeMap<&'static str, Box<RawValue>>;
+
+/// Editor-space coordinates in x, y order, each retained as a JSON decimal token.
+type ProjectedPoint = (Box<RawValue>, Box<RawValue>);
+
+/// Serialize each expression once, preserving embedded raw number tokens.
+/// Ordinary strings, booleans, IDs and counts use their usual JSON types.
+macro_rules! fields {
+    ({ $($key:literal : $value:expr),* $(,)? }) => {
+        RecordFields::from([$(($key, to_raw_value(&$value).map_err(|_| LcedaExportError::Json)?)),*])
+    };
+}
+
 /// Build one project in memory while collecting numeric and loss evidence.
 struct Emitter {
     /// Ordered documents and record tickets.
@@ -1482,22 +1532,22 @@ impl Emitter {
                 self.render_footprint(pattern, &layers)?;
             }
         }
-        self.render_symbols_and_devices(circuit);
+        self.render_symbols_and_devices(circuit)?;
         if let Some(drawing) = schematic {
             self.render_schematic(circuit, drawing)?;
         }
         if let Some(board) = layout {
             self.render_pcb(circuit, board, &layers)?;
         }
-        self.writer.dochead("CONFIG", "CONFIG");
+        self.writer.dochead("CONFIG", "CONFIG")?;
         self.writer
-            .record("META", "META", json!({"defaultSheet": ""}));
-        self.writer.dochead("FONT", "FONT");
+            .record("META", "META", json!({"defaultSheet": ""}))?;
+        self.writer.dochead("FONT", "FONT")?;
         self.writer.record(
             "FONT",
             "default2",
             json!({"fontFamily":"default2","source":"system"}),
-        );
+        )?;
         Ok(())
     }
 
@@ -1512,12 +1562,12 @@ impl Emitter {
         self.writer.dochead(
             "FOOTPRINT",
             &stable_uuid(&format!("footprint:{pattern_name}")),
-        );
-        self.canvas("mil");
-        self.standard_layers();
+        )?;
+        self.canvas("mil")?;
+        self.standard_layers()?;
         for &(layer, id, name) in layers {
             if id > 2 {
-                self.signal_layer(layer, id, name);
+                self.signal_layer(layer, id, name)?;
             }
         }
         for (index, pad) in pattern.pads.iter().enumerate() {
@@ -1535,7 +1585,7 @@ impl Emitter {
             let prefix = format!("footprint.{pattern_name}.graphic.{}", graphic.id.as_str());
             let width = match &graphic.stroke_width {
                 Some(value) => self.projector.physical(&format!("{prefix}.width"), value)?,
-                None => "5".to_owned(),
+                None => to_raw_value(&5).map_err(|_| LcedaExportError::Json)?,
             };
             match &graphic.primitive {
                 LandPatternGraphicPrimitive::Line { start, end } => {
@@ -1545,11 +1595,15 @@ impl Emitter {
                     let (ex, ey) = self
                         .projector
                         .physical_point(&format!("{prefix}.end"), end)?;
-                    self.writer.record("LINE", &stable_uuid(&prefix), json!({
-                        "groupId":0,"netName":"","layerId":layer_id,
-                        "startX":number(&sx),"startY":number(&sy),"endX":number(&ex),
-                        "endY":number(&ey),"width":number(&width),"locked":false,"zIndex":300+index
-                    }));
+                    self.writer.record(
+                        "LINE",
+                        &stable_uuid(&prefix),
+                        fields!({
+                            "groupId":0,"netName":"","layerId":layer_id,
+                            "startX":sx,"startY":sy,"endX":ex,
+                            "endY":ey,"width":width,"locked":false,"zIndex":300+index
+                        }),
+                    )?;
                 }
                 LandPatternGraphicPrimitive::Circle { center, radius } => {
                     let (x, y) = self
@@ -1558,10 +1612,14 @@ impl Emitter {
                     let radius = self
                         .projector
                         .physical(&format!("{prefix}.radius"), radius)?;
-                    self.writer.record("CIRCLE", &stable_uuid(&prefix), json!({
-                        "layerId":layer_id,"centerX":number(&x),"centerY":number(&y),
-                        "radius":number(&radius),"width":number(&width),"fillColor":"none","zIndex":300+index
-                    }));
+                    self.writer.record(
+                        "CIRCLE",
+                        &stable_uuid(&prefix),
+                        fields!({
+                            "layerId":layer_id,"centerX":x,"centerY":y,
+                            "radius":radius,"width":width,"fillColor":"none","zIndex":300+index
+                        }),
+                    )?;
                 }
                 LandPatternGraphicPrimitive::Polygon { vertices, filled } => {
                     let points = self
@@ -1570,11 +1628,11 @@ impl Emitter {
                     self.writer.record(
                         "POLYGON",
                         &stable_uuid(&prefix),
-                        json!({
-                            "layerId":layer_id,"points":points,"width":number(&width),
+                        fields!({
+                            "layerId":layer_id,"points":points,"width":width,
                             "fill":filled,"netName":"","zIndex":300+index
                         }),
-                    );
+                    )?;
                 }
                 LandPatternGraphicPrimitive::Text {
                     text,
@@ -1593,18 +1651,22 @@ impl Emitter {
                         rotation_degrees,
                         "degree",
                     )?;
-                    self.writer.record("STRING", &stable_uuid(&prefix), json!({
-                        "layerId":layer_id,"x":number(&x),"y":number(&y),"text":text,
-                        "fontFamily":"default","fontSize":number(&height),"angle":number(&angle),
-                        "origin":"CENTER_MIDDLE","zIndex":300+index
-                    }));
+                    self.writer.record(
+                        "STRING",
+                        &stable_uuid(&prefix),
+                        fields!({
+                            "layerId":layer_id,"x":x,"y":y,"text":text,
+                            "fontFamily":"default","fontSize":height,"angle":angle,
+                            "origin":"CENTER_MIDDLE","zIndex":300+index
+                        }),
+                    )?;
                 }
             }
         }
         self.writer.record("META", "META", json!({
             "title":pattern_name,"description":"Generated from retained hypercircuit land-pattern intent",
             "tags":["hypercircuit"]
-        }));
+        }))?;
         Ok(())
     }
 
@@ -1625,12 +1687,12 @@ impl Emitter {
             .physical_point(&format!("{prefix}.center"), &pad.center)?;
         let shape = self.pad_shape(pattern_name, pad_name, &prefix, &pad.shape)?;
         let hole = match &pad.drill {
-            None => Value::Null,
+            None => None,
             Some(DrillShape::Round { diameter }) => {
                 let diameter = self
                     .projector
                     .physical(&format!("{prefix}.drill"), diameter)?;
-                json!({"holeType":"ROUND","width":number(&diameter),"height":number(&diameter)})
+                Some(fields!({"holeType":"ROUND","width":diameter,"height":diameter}))
             }
             Some(DrillShape::Slot { start, end, width }) => {
                 self.omissions
@@ -1648,7 +1710,7 @@ impl Emitter {
                 let height = self
                     .projector
                     .physical(&format!("{prefix}.slot_height"), &span_y)?;
-                json!({"holeType":"SLOT","width":number(&width),"height":number(&height)})
+                Some(fields!({"holeType":"SLOT","width":width,"height":height}))
             }
         };
         if pad.solder_mask_margin.is_some() || pad.paste_margin.is_some() {
@@ -1689,16 +1751,16 @@ impl Emitter {
         )?;
         self.writer.record(
             "PAD",
-            &format!("pad_{}", sanitize(pad_name)),
-            json!({
+            &editor_id("pad_",pad_name),
+            fields!({
                 "groupId":0,"netName":"","layerId":layer_id,"num":pad_name,
                 "hypercircuitLayers":pad.copper_layers.iter().map(|layer|layer.0).collect::<Vec<_>>(),
-                "centerX":number(&x),"centerY":number(&y),"padAngle":0,"hole":hole,
-                "defaultPad":shape,"specialPad":[],"padOffsetX":0,"padOffsetY":0,
-                "relativeAngle":number(&rotation),"plated":matches!(pad.plating, Plating::Plated),
+                "centerX":x,"centerY":y,"padAngle":0,"hole":hole,
+                "defaultPad":shape,"specialPad":Vec::<Value>::new(),"padOffsetX":0,"padOffsetY":0,
+                "relativeAngle":rotation,"plated":matches!(pad.plating, Plating::Plated),
                 "padType":"NORMAL","locked":false,"zIndex":100+index,"padLen":0
             }),
-        );
+        )?;
         Ok(())
     }
 
@@ -1710,13 +1772,13 @@ impl Emitter {
         pad: &str,
         prefix: &str,
         shape: &PadShape,
-    ) -> Result<Value, LcedaExportError> {
+    ) -> Result<RecordFields, LcedaExportError> {
         let dimensions = match shape {
             PadShape::Circle { diameter } => {
                 let d = self
                     .projector
                     .physical(&format!("{prefix}.diameter"), diameter)?;
-                return Ok(json!({"padType":"ELLIPSE","width":number(&d),"height":number(&d)}));
+                return Ok(fields!({"padType":"ELLIPSE","width":d,"height":d}));
             }
             PadShape::Rectangle { width, height } => (width.clone(), height.clone(), None, "RECT"),
             PadShape::RoundedRectangle {
@@ -1746,36 +1808,35 @@ impl Emitter {
         let height = self
             .projector
             .physical(&format!("{prefix}.height"), &dimensions.1)?;
-        let radius = dimensions
-            .2
-            .as_ref()
-            .map(|value| self.projector.physical(&format!("{prefix}.radius"), value))
-            .transpose()?;
-        Ok(
-            json!({"padType":dimensions.3,"width":number(&width),"height":number(&height),
-            "radius":radius.map_or(Value::from(0), |value| number(&value))}),
-        )
+        let radius = match dimensions.2 {
+            Some(value) => self
+                .projector
+                .physical(&format!("{prefix}.radius"), &value)?,
+            None => to_raw_value(&0).map_err(|_| LcedaExportError::Json)?,
+        };
+        Ok(fields!({"padType":dimensions.3,"width":width,"height":height, "radius":radius}))
     }
 
     /// Associate one symbol metadata record and device with each instance. Prefer an
     /// assigned part name to the model ID.
-    fn render_symbols_and_devices(&mut self, circuit: &Circuit) {
+    fn render_symbols_and_devices(&mut self, circuit: &Circuit) -> Result<(), LcedaExportError> {
         for instance in &circuit.instances {
             let name = instance.id.as_str();
             let symbol_uuid = stable_uuid(&format!("symbol:{name}"));
-            self.writer.dochead("SYMBOL", &symbol_uuid);
+            self.writer.dochead("SYMBOL", &symbol_uuid)?;
             self.writer
-                .record("META", "META", json!({"title":name,"prefix":name}));
+                .record("META", "META", json!({"title":name,"prefix":name}))?;
             self.writer
-                .dochead("DEVICE", &stable_uuid(&format!("device:{name}")));
+                .dochead("DEVICE", &stable_uuid(&format!("device:{name}")))?;
             self.writer.record("META", "META", json!({
                 "title":name,"attributes":{
                     "Symbol":symbol_uuid,
                     "Name":instance.part.as_ref().map_or(instance.model.as_str(), |part| part.as_str()),
                     "Designator":name,"Add into BOM":"yes","Convert to PCB":"yes"
                 }
-            }));
+            }))?;
         }
+        Ok(())
     }
 
     /// Create the implicit page or one page per sheet. Place symbols, wire points and
@@ -1786,9 +1847,9 @@ impl Emitter {
         drawing: &SchematicLayout,
     ) -> Result<(), LcedaExportError> {
         self.writer
-            .dochead("SCH", &stable_uuid(&format!("sch:{}", circuit.id.as_str())));
+            .dochead("SCH", &stable_uuid(&format!("sch:{}", circuit.id.as_str())))?;
         self.writer
-            .record("META", "META", json!({"title":circuit.id.as_str()}));
+            .record("META", "META", json!({"title":circuit.id.as_str()}))?;
         if !drawing.sheets.is_empty() {
             self.omissions
                 .push(LcedaExportOmission::SchematicHierarchyMetadata);
@@ -1830,15 +1891,15 @@ impl Emitter {
         };
         for (page_id, title, parent) in pages {
             self.writer
-                .dochead("SCH_PAGE", &stable_uuid(&format!("sch-page:{page_id}")));
-            self.canvas("schematic");
+                .dochead("SCH_PAGE", &stable_uuid(&format!("sch-page:{page_id}")))?;
+            self.canvas("schematic")?;
             self.writer.record(
                 "META",
                 "META",
                 json!({
                     "title":title,"sheetId":page_id,"parentSheetId":parent
                 }),
-            );
+            )?;
             let selected = |kind: &str, id: &str| -> bool {
                 if drawing.sheets.is_empty() {
                     return true;
@@ -1864,12 +1925,12 @@ impl Emitter {
                     &format!("schematic.{}.symbol.{}", page_id, symbol.id.as_str()),
                     &symbol.position,
                 )?;
-                self.writer.record("COMPONENT", &format!("c_{}", sanitize(symbol.id.as_str())), json!({
-                    "x":number(&x),"y":number(&y),"rotation":i32::from(symbol.quarter_turns)*90,
+                self.writer.record("COMPONENT", &editor_id("c_",symbol.id.as_str()), fields!({
+                    "x":x,"y":y,"rotation":i32::from(symbol.quarter_turns)*90,
                     "partId":format!("{}.{}", symbol.instance.as_str(), symbol.unit),
                     "hypercircuitSymbol":symbol.id.as_str(),
                     "device":stable_uuid(&format!("device:{}", symbol.instance.as_str())),"zIndex":100
-                }));
+                }))?;
             }
             for wire in drawing
                 .wires
@@ -1898,7 +1959,7 @@ impl Emitter {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 self.writer
-                    .wire(wire.id.as_str(), wire.net.as_str(), &points);
+                    .wire(wire.id.as_str(), wire.net.as_str(), &points)?;
             }
             for label in drawing
                 .labels
@@ -1912,11 +1973,11 @@ impl Emitter {
                 self.writer.record(
                     "NETLABEL",
                     label.id.as_str(),
-                    json!({
-                        "x":number(&x),"y":number(&y),"net":label.net.as_str(),"text":label.text,
+                    fields!({
+                        "x":x,"y":y,"net":label.net.as_str(),"text":label.text,
                         "hypercircuitLabel":label.id.as_str()
                     }),
-                );
+                )?;
             }
         }
         Ok(())
@@ -1931,20 +1992,21 @@ impl Emitter {
         layer_ids: &ConductorLayers<'_>,
     ) -> Result<(), LcedaExportError> {
         self.writer
-            .dochead("PCB", &stable_uuid(&format!("pcb:{}", board.id.as_str())));
-        self.canvas("mil");
-        self.standard_layers();
+            .dochead("PCB", &stable_uuid(&format!("pcb:{}", board.id.as_str())))?;
+        self.canvas("mil")?;
+        self.standard_layers()?;
         for &(layer, id, name) in layer_ids {
-            self.signal_layer(layer, id, name);
+            self.signal_layer(layer, id, name)?;
         }
         for net in &circuit.nets {
             self.writer.record(
                 "NET",
-                &format!("[\"NET\",\"{}\"]", net.id.as_str()),
+                &serde_json::to_string(&["NET", net.id.as_str()])
+                    .map_err(|_| LcedaExportError::Json)?,
                 json!({
                     "netType":null,"retLine":true,"differentialName":null,"isPositiveNet":false
                 }),
-            );
+            )?;
         }
         if board.stackup.layers.len() > 2 {
             self.omissions.push(LcedaExportOmission::DetailedStackup);
@@ -1969,15 +2031,15 @@ impl Emitter {
                 &placement.rotation_degrees,
                 "degree",
             )?;
-            let component_id = format!("pcb_{}", sanitize(placement.instance.as_str()));
-            self.writer.record("COMPONENT", &component_id, json!({
+            let component_id = editor_id("pcb_", placement.instance.as_str());
+            self.writer.record("COMPONENT", &component_id, fields!({
                 "layerId":if placement.side == BoardSide::Front {1} else {2},
-                "x":number(&x),"y":number(&y),"angle":number(&angle),
+                "x":x,"y":y,"angle":angle,
                 "footprint":stable_uuid(&format!("footprint:{}", placement.land_pattern.as_str())),
                 "hypercircuitInstance":placement.instance.as_str(),
                 "hypercircuitLandPattern":placement.land_pattern.as_str(),
                 "locked":false,"zIndex":index+1
-            }));
+            }))?;
             if let (Some(instance), Some(pattern)) = (
                 circuit
                     .instances
@@ -1994,13 +2056,15 @@ impl Emitter {
                     {
                         self.writer.record(
                             "PAD_NET",
-                            &format!(
-                                "[\"PAD_NET\",\"{component_id}\",\"{}\",\"pad_{}\"]",
+                            &serde_json::to_string(&[
+                                "PAD_NET",
+                                &component_id,
                                 mapping.pad.as_str(),
-                                sanitize(mapping.pad.as_str())
-                            ),
+                                &editor_id("pad_", mapping.pad.as_str()),
+                            ])
+                            .map_err(|_| LcedaExportError::Json)?,
                             json!({"padNet":binding.net.as_str(),"padLen":0}),
-                        );
+                        )?;
                     }
                 }
             }
@@ -2040,14 +2104,14 @@ impl Emitter {
                 self.writer.record(
                     "TRACK",
                     &format!("{}_{}", route.id.as_str(), index),
-                    json!({
-                        "netName":route.net.as_str(),"layerId":layer_id,"startX":number(&sx),
-                        "startY":number(&sy),"endX":number(&ex),"endY":number(&ey),
+                    fields!({
+                        "netName":route.net.as_str(),"layerId":layer_id,"startX":sx,
+                        "startY":sy,"endX":ex,"endY":ey,
                         "hypercircuitRoute":route.id.as_str(),"hypercircuitSegment":index,
                         "hypercircuitLayer":route.layer.0,
-                        "width":number(&width),"locked":false,"zIndex":1000+index
+                        "width":width,"locked":false,"zIndex":1000+index
                     }),
-                );
+                )?;
             }
         }
         let stitching = board
@@ -2080,9 +2144,9 @@ impl Emitter {
             self.writer.record(
                 "VIA",
                 via.id.as_str(),
-                json!({
-                    "netName":via.net.as_str(),"centerX":number(&x),"centerY":number(&y),
-                    "diameter":number(&diameter),"holeDiameter":number(&drill),
+                fields!({
+                    "netName":via.net.as_str(),"centerX":x,"centerY":y,
+                    "diameter":diameter,"holeDiameter":drill,
                     "startLayer":lookup_layer(layer_ids, via.start_layer)?,
                     "endLayer":lookup_layer(layer_ids, via.end_layer)?,
                     "hypercircuitStartLayer":via.start_layer.0,
@@ -2091,7 +2155,7 @@ impl Emitter {
                     "hypercircuitAuthored":authored,
                     "plated":matches!(via.plating, Plating::Plated),"locked":false
                 }),
-            );
+            )?;
         }
         for zone in &board.zones {
             let prefix = format!("pcb.zone.{}", zone.id.as_str());
@@ -2102,7 +2166,7 @@ impl Emitter {
                 .projector
                 .physical(&format!("{prefix}.clearance"), &zone.clearance)?;
             let fill = match &zone.fill {
-                CopperZoneFill::Solid => json!({"style":"SOLID"}),
+                CopperZoneFill::Solid => fields!({"style":"SOLID"}),
                 CopperZoneFill::Hatched {
                     line_width,
                     gap,
@@ -2119,15 +2183,15 @@ impl Emitter {
                         angle_degrees,
                         "degree",
                     )?;
-                    json!({
-                        "style":"HATCH","lineWidth":number(&width),"gap":number(&gap),
-                        "angle":number(&angle)
+                    fields!({
+                        "style":"HATCH","lineWidth":width,"gap":gap,
+                        "angle":angle
                     })
                 }
             };
             let connection = match &zone.connection {
-                CopperZoneConnection::Solid => json!({"style":"SOLID"}),
-                CopperZoneConnection::Isolated => json!({"style":"ISOLATED"}),
+                CopperZoneConnection::Solid => fields!({"style":"SOLID"}),
+                CopperZoneConnection::Isolated => fields!({"style":"ISOLATED"}),
                 CopperZoneConnection::ThermalRelief {
                     air_gap,
                     spoke_width,
@@ -2139,9 +2203,9 @@ impl Emitter {
                     let width = self
                         .projector
                         .physical(&format!("{prefix}.thermal.spoke_width"), spoke_width)?;
-                    json!({
-                        "style":"THERMAL","airGap":number(&gap),
-                        "spokeWidth":number(&width),"spokeCount":spoke_count
+                    fields!({
+                        "style":"THERMAL","airGap":gap,
+                        "spokeWidth":width,"spokeCount":spoke_count
                     })
                 }
             };
@@ -2152,9 +2216,9 @@ impl Emitter {
                 ),
                 None => None,
             };
-            let islands = json!({
+            let islands = fields!({
                 "removeUnconnected":zone.islands.remove_unconnected,
-                "minimumArea":minimum_island_area.as_ref().map(|area| number(area))
+                "minimumArea":minimum_island_area
             });
             let stitching = match &zone.stitching {
                 Some(policy) => {
@@ -2173,32 +2237,35 @@ impl Emitter {
                         &format!("{prefix}.stitching.drill_diameter"),
                         &policy.drill_diameter,
                     )?;
-                    let mut record = json!({
-                        "pitch":number(&pitch),"edgeClearance":number(&clearance),
+                    let mut record = fields!({
+                        "pitch":pitch,"edgeClearance":clearance,
                         "startLayer":policy.start_layer.0,"endLayer":policy.end_layer.0,
-                        "landDiameter":number(&land),"drillDiameter":number(&drill),
+                        "landDiameter":land,"drillDiameter":drill,
                         "maximumVias":policy.maximum_vias
                     });
                     if let Some(limit) = policy.maximum_candidates {
-                        record["maximumCandidates"] = json!(limit);
+                        record.insert(
+                            "maximumCandidates",
+                            to_raw_value(&limit).map_err(|_| LcedaExportError::Json)?,
+                        );
                     }
-                    record
+                    Some(record)
                 }
-                None => Value::Null,
+                None => None,
             };
             self.writer.record(
                 "COPPERAREA",
                 zone.id.as_str(),
-                json!({
+                fields!({
                     "netName":zone.net.as_str(),"layerId":lookup_layer(layer_ids, zone.layer)?,
                     "points":points,"fillStyle":fill["style"],"locked":false,
                     "hypercircuitLayer":zone.layer.0,
                     "hypercircuitZone":zone.id.as_str(),
                     "hypercircuitFill":fill,"hypercircuitConnection":connection,
                     "hypercircuitIslands":islands,"hypercircuitStitching":stitching,
-                    "clearance":number(&clearance),"priority":zone.priority
+                    "clearance":clearance,"priority":zone.priority
                 }),
-            );
+            )?;
             self.omissions
                 .push(LcedaExportOmission::ZonePolicyExtension {
                     zone: zone.id.as_str().into(),
@@ -2210,7 +2277,7 @@ impl Emitter {
         }
         self.writer.record("META", "META", json!({
             "title":board.id.as_str(),"board":stable_uuid(&format!("board:{}", board.id.as_str()))
-        }));
+        }))?;
         Ok(())
     }
 
@@ -2241,19 +2308,19 @@ impl Emitter {
             self.writer.record(
                 "LINE",
                 &format!("{}_{}", sanitize(id), index),
-                json!({
-                    "layerId":11,"startX":number(&sx),"startY":number(&sy),
-                    "endX":number(&ex),"endY":number(&ey),"width":1,
+                fields!({
+                    "layerId":11,"startX":sx,"startY":sy,
+                    "endX":ex,"endY":ey,"width":1,
                     "hypercircuitContour":id,"hypercircuitSegment":index,
                     "boardCutout":cutout,"locked":false
                 }),
-            );
+            )?;
         }
         Ok(())
     }
 
     /// Declare a zero origin and fixed grid for the supplied document unit.
-    fn canvas(&mut self, unit: &str) {
+    fn canvas(&mut self, unit: &str) -> Result<(), LcedaExportError> {
         self.writer.record(
             "CANVAS",
             "CANVAS",
@@ -2261,18 +2328,25 @@ impl Emitter {
                 "originX":0,"originY":0,"unit":unit,"gridXSize":10,"gridYSize":10,
                 "snapXSize":1,"snapYSize":1,"gridType":"GRID"
             }),
-        );
+        )?;
+        Ok(())
     }
 
     /// Declare one stack conductor in the current editor document.
-    fn signal_layer(&mut self, layer: TraceLayer, id: usize, name: &str) {
+    fn signal_layer(
+        &mut self,
+        layer: TraceLayer,
+        id: usize,
+        name: &str,
+    ) -> Result<(), LcedaExportError> {
         self.writer.record("LAYER", &format!("layer_{}", layer.0), json!({
                 "layerId":id,"layerType":"SIGNAL","layerName":name,"use":true,"show":true,"locked":false
-            }));
+            }))?;
+        Ok(())
     }
 
     /// Declare the two faces and fixed process, outline, multilayer and document slots.
-    fn standard_layers(&mut self) {
+    fn standard_layers(&mut self) -> Result<(), LcedaExportError> {
         for (id, kind, name) in [
             (1, "TOP", "Top Layer"),
             (2, "BOTTOM", "Bottom Layer"),
@@ -2288,8 +2362,9 @@ impl Emitter {
         ] {
             self.writer.record("LAYER", &format!("[\"LAYER\",{id}]"), json!({
                 "layerId":id,"layerType":kind,"layerName":name,"use":true,"show":true,"locked":false
-            }));
+            }))?;
         }
+        Ok(())
     }
 }
 
@@ -2311,38 +2386,45 @@ impl Projector {
     }
 
     /// Scale a length by the exact mil factor before scalar projection.
-    fn physical(&mut self, field: &str, value: &Real) -> Result<String, LcedaExportError> {
+    fn physical(&mut self, field: &str, value: &Real) -> Result<Box<RawValue>, LcedaExportError> {
         let mil = value.clone() * self.options.source_length_unit.mil_factor();
         self.scalar(field, &mil, "mil")
     }
 
     /// Scale an area by the square of the same length factor.
-    fn physical_area(&mut self, field: &str, value: &Real) -> Result<String, LcedaExportError> {
+    fn physical_area(
+        &mut self,
+        field: &str,
+        value: &Real,
+    ) -> Result<Box<RawValue>, LcedaExportError> {
         let factor = self.options.source_length_unit.mil_factor();
         let square_mil = value.clone() * factor.clone() * factor;
         self.scalar(field, &square_mil, "mil^2")
     }
 
-    /// Project through finite binary64, format fixed fractional digits and trim zeros. A
-    /// failed projection returns the field path. This does not certify decimal rounding.
+    /// Round the converted scalar once, keep the spelling as an unquoted
+    /// JSON number and publish its receipt only after validation.
     fn scalar(
         &mut self,
         field: &str,
         value: &Real,
         unit: &'static str,
-    ) -> Result<String, LcedaExportError> {
-        let Some(finite) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
-            return Err(LcedaExportError::NonFiniteScalar(field.to_owned()));
-        };
-        let mut emitted = format!("{:.*}", self.options.decimal_places, finite);
+    ) -> Result<Box<RawValue>, LcedaExportError> {
+        let mut emitted = value
+            .try_fixed_decimal(self.options.decimal_places, -4096)
+            .map_err(|source| LcedaExportError::DecimalProjection {
+                field: field.into(),
+                source,
+            })?;
         trim_number(&mut emitted);
+        let token = RawValue::from_string(emitted.clone()).map_err(|_| LcedaExportError::Json)?;
         self.projections.push(LcedaNumericProjection {
             field: field.to_owned(),
             source: value.to_string(),
             emitted_unit: unit,
-            emitted: emitted.clone(),
+            emitted,
         });
-        Ok(emitted)
+        Ok(token)
     }
 
     /// Project a local or board point to mils in X then Y order.
@@ -2350,7 +2432,7 @@ impl Projector {
         &mut self,
         field: &str,
         point: &Point2,
-    ) -> Result<(String, String), LcedaExportError> {
+    ) -> Result<ProjectedPoint, LcedaExportError> {
         Ok((
             self.physical(&format!("{field}.x"), &point.x)?,
             self.physical(&format!("{field}.y"), &point.y)?,
@@ -2362,7 +2444,7 @@ impl Projector {
         &mut self,
         field: &str,
         point: &SchematicPoint,
-    ) -> Result<(String, String), LcedaExportError> {
+    ) -> Result<ProjectedPoint, LcedaExportError> {
         Ok((
             self.scalar(&format!("{field}.x"), &point.x, "schematic")?,
             self.scalar(&format!("{field}.y"), &point.y, "schematic")?,
@@ -2374,13 +2456,13 @@ impl Projector {
         &mut self,
         field: &str,
         points: &[Point2],
-    ) -> Result<Vec<Value>, LcedaExportError> {
+    ) -> Result<Vec<[Box<RawValue>; 2]>, LcedaExportError> {
         points
             .iter()
             .enumerate()
             .map(|(index, point)| {
                 let (x, y) = self.physical_point(&format!("{field}[{index}]"), point)?;
-                Ok(json!([number(&x), number(&y)]))
+                Ok([x, y])
             })
             .collect()
     }
@@ -2389,7 +2471,7 @@ impl Projector {
 /// Serialize document groups in order, with independent counters.
 struct RecordWriter {
     /// Newline-terminated header and body pairs.
-    output: String,
+    output: Vec<u8>,
     /// One-based ticket for the next DOCHEAD.
     document_ticket: usize,
     /// Next row ticket, reset to one at each DOCHEAD.
@@ -2400,14 +2482,14 @@ impl RecordWriter {
     /// Start an empty stream with both tickets at one.
     fn new() -> Self {
         Self {
-            output: String::new(),
+            output: Vec::new(),
             document_ticket: 1,
             ticket: 1,
         }
     }
 
     /// Open a document with stable client metadata and reset its row ticket.
-    fn dochead(&mut self, doc_type: &str, uuid: &str) {
+    fn dochead(&mut self, doc_type: &str, uuid: &str) -> Result<(), LcedaExportError> {
         let header = json!({"type":"DOCHEAD","ticket":self.document_ticket});
         let body = json!({
             "docType":doc_type,"client":"hypercircuit","uuid":uuid,"updateTime":0,
@@ -2416,55 +2498,69 @@ impl RecordWriter {
                 "username":"hypercircuit","avatar":""
             }
         });
-        self.push(header, body);
+        self.push(header, body)?;
         self.document_ticket += 1;
         self.ticket = 1;
+        Ok(())
     }
 
     /// Attach a type, ID and increasing ticket to a body in the current document.
-    fn record(&mut self, kind: &str, id: &str, body: Value) {
+    fn record(
+        &mut self,
+        kind: &str,
+        id: &str,
+        body: impl serde::Serialize,
+    ) -> Result<(), LcedaExportError> {
         let header = json!({"type":kind,"ticket":self.ticket,"id":id});
-        self.push(header, body);
+        self.push(header, body)?;
         self.ticket += 1;
+        Ok(())
     }
 
     /// Emit the net header, one indexed line per consecutive point pair and the editor
     /// net attribute.
-    fn wire(&mut self, id: &str, net: &str, points: &[(String, String)]) {
+    fn wire(
+        &mut self,
+        id: &str,
+        net: &str,
+        points: &[ProjectedPoint],
+    ) -> Result<(), LcedaExportError> {
         self.record(
             "WIRE",
             id,
             json!({"locked":false,"net":net,"hypercircuitWire":id}),
-        );
+        )?;
         for (index, segment) in points.windows(2).enumerate() {
             self.record(
                 "LINE",
                 &format!("{id}_line_{index}"),
-                json!({
-                    "lineGroup":id,"startX":number(&segment[0].0),"startY":number(&segment[0].1),
-                    "endX":number(&segment[1].0),"endY":number(&segment[1].1),
+                fields!({
+                    "lineGroup":id,"startX":segment[0].0,"startY":segment[0].1,
+                    "endX":segment[1].0,"endY":segment[1].1,
                     "hypercircuitWire":id,"hypercircuitSegment":index,"fillColor":"none"
                 }),
-            );
+            )?;
         }
         self.record(
             "ATTR",
             &format!("{id}_net"),
             json!({"parentId":id,"key":"NET","value":net}),
-        );
+        )?;
+        Ok(())
     }
 
     /// Append a compact JSON header, double separator, body, terminal bar and newline.
-    fn push(&mut self, header: Value, body: Value) {
-        self.output.push_str(&header.to_string());
-        self.output.push_str("||");
-        self.output.push_str(&body.to_string());
-        self.output.push_str("|\n");
+    fn push(&mut self, header: Value, body: impl serde::Serialize) -> Result<(), LcedaExportError> {
+        serde_json::to_writer(&mut self.output, &header).map_err(|_| LcedaExportError::Json)?;
+        self.output.extend_from_slice(b"||");
+        serde_json::to_writer(&mut self.output, &body).map_err(|_| LcedaExportError::Json)?;
+        self.output.extend_from_slice(b"|\n");
+        Ok(())
     }
 
-    /// Consume the writer and return the accumulated record stream.
-    fn finish(self) -> String {
-        self.output
+    /// Validate the accumulated UTF-8 record stream without copying it.
+    fn finish(self) -> Result<String, LcedaExportError> {
+        String::from_utf8(self.output).map_err(|_| LcedaExportError::Json)
     }
 }
 
@@ -2583,12 +2679,6 @@ fn update_extrema(
     Ok(())
 }
 
-/// Build a JSON number where representable by the JSON codec. Keep the decimal text as a
-/// string on parse failure.
-fn number(token: &str) -> Value {
-    serde_json::from_str(token).unwrap_or_else(|_| Value::String(token.to_owned()))
-}
-
 /// Remove fractional padding and a trailing point and canonicalize negative zero.
 fn trim_number(value: &mut String) {
     if value.contains('.') {
@@ -2601,6 +2691,17 @@ fn trim_number(value: &mut String) {
     }
     if value == "-0" {
         *value = "0".to_owned();
+    }
+}
+
+/// Preserve alphanumeric source IDs. Reserve a leading underscore after
+/// the type prefix for the complete hexadecimal UTF-8 encoding of all
+/// other names. Use the same spelling for definitions and references.
+fn editor_id(prefix: &str, name: &str) -> String {
+    if name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        format!("{prefix}{name}")
+    } else {
+        format!("{prefix}_{}", crate::identity::hex_component(name))
     }
 }
 

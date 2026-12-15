@@ -20,7 +20,9 @@ def check(inventory, root):
     if crate["name"] != "hypercircuit":
         raise ValueError("expected a Hypercircuit inventory")
     source = Path(crate["span"]["filename"])
-    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs", "sexp.rs", "schematic_auto.rs")}
+    files = {str(source.with_name(name)) for name in (
+        "lib.rs", "erc.rs", "identity.rs", "intent.rs", "package.rs", "sexp.rs", "schematic_auto.rs",
+    )}
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
@@ -59,6 +61,14 @@ def check(inventory, root):
             "LcedaImportOmission", "LcedaNumericImport", "LcedaNumericProjection",
             "LcedaProExportOptions", "LcedaProExportReport", "LcedaProImportReport",
             "LcedaSchematicImportReport", "LcedaSourceLengthUnit",
+        })
+    if "legacy_csgrs" in modules:
+        files.add(str(source.with_name("legacy_csgrs.rs")))
+        required.update({
+            "LEGACY_CSGRS_ELECTRONICS_REMOVAL_VERSION", "LEGACY_CSGRS_ELECTRONICS_SCHEMA",
+            "LEGACY_CSGRS_ELECTRONICS_VERSION", "LegacyCsgrsElectronicsImport",
+            "LegacyCsgrsElectronicsImportError", "LegacyCsgrsElectronicsOmission",
+            "LegacyCsgrsTerminalClaim",
         })
     coverage = item_coverage(report, files)
     errors = [f"absent source {name}" for name in coverage["absent_sources"]]

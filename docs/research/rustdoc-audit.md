@@ -41178,6 +41178,109 @@ Verified 42 files (213,260 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `94e0cf01f27649e76fae9290acd943695987a64b007eb5dff5917a606caeb3c5`.
 
+## Hypercircuit decimal output and migration evidence (2026-12-15)
+
+Read `crates/hypercircuit/src/legacy_csgrs.rs`,
+`crates/hypercircuit/tests/legacy_csgrs.rs`,
+`crates/hypercircuit/examples/multipart_symbol.rs` and
+`crates/hypercircuit/tests/release_workflow.rs` in full. Rechecked
+the changed paths in `crates/hypercircuit/src/lceda.rs`,
+`crates/hypercircuit/src/json.rs`, `crates/hypercircuit/src/identity.rs`,
+`crates/hypercircuit/src/package.rs` and
+`crates/hypercircuit/tests/lceda.rs`. Followed model resolution evidence
+and instance-local pin and net anchors in the materialization and DRC
+owners. This review adds no whole-file credit for those two owners.
+
+### Acceptance and counterexamples
+
+For P6, P19, P29–P30 and P35–P37, preserve scalar evidence, reference
+identity and explicit migration gaps through these adapters. At
+`069a437fe` all 12 existing LCEDA cases passed. Four additional tests
+reproduced a two-place `2.675` becoming `2.67`, a lost nested pad
+radius spelling, refusal of `1e400` and a pad key collision between
+different names. After correcting the writer, replay of a nested pad
+dimension still failed at record 14. Extending token selection to
+nested objects fixed that failure. Duplicate keys in the surrounding
+objects remain invalid.
+
+Mapping 6 uses Hyperreal's nearest-even fixed decimal conversion after
+exact unit scaling. The per-value refinement floor of `-4096` gives no
+aggregate memory or work bound. Unresolved sign and half-step cases
+carry their original scalar causes. Tests cover retry, signed ties,
+negative zero, an integer above 2^53, 15 fractional places, area units,
+literal unquoted archive numbers and exact reimport of the emitted digits.
+ASCII alphanumeric editor keys keep their spelling. Other component and
+pad names use the package encoder's full hexadecimal UTF-8 spelling with
+a reserved prefix. Net and pad-net keys serialize their nested string
+arrays. These checks cover the supported projection and baseline replay.
+They cannot guarantee editor acceptance or preservation of topology
+after decimal rounding.
+
+The legacy reader and writer accepted incomplete review evidence, and
+the writer accepted unsupported headers. Two tests failed on the original
+revision. Both checked methods now require a matching omission for each
+distinct package aspect, electrical aspect and terminal handle/role pair.
+Clearing warnings cannot clear outstanding claims. Additional entries
+and duplicate claims survive replay. Direct Serde only decodes the shape.
+The check cannot recover claims lost before capture. See
+`docs/MIGRATIONS.md` and `crates/hypercircuit/CHANGELOG.md`.
+
+The multipart example previously wrote both outputs over `both.svg`.
+The SVG now gains another suffix when necessary. Both renders finish
+before writing, but filesystem writes remain separate and assume distinct
+regular files. The release tests now check per-instance source digests,
+retained model references, termination role, distance and both physical
+endpoints at (25, 3). In disposable test
+copies, substituting 64 zeros for a digest and V1’s (5, 3) for both R1
+anchors passed both original assertions and failed both revised tests
+against the same all-feature library.
+
+### Checks and limits
+
+Focused Hypercircuit tests and doctests passed as follows. Counts overlap
+between configurations. Each row also passed targeted Clippy and private
+library Rustdoc with warnings denied.
+
+| Features | Focused tests | Doctests | Root re-exports |
+| --- | ---: | ---: | ---: |
+| No default features | 8 | 1 | 314 |
+| Geometry | 110 | 1 | 646 |
+| Interchange | 201 | 1 | 653 |
+| LCEDA | 245 | 1 | 666 |
+| All | 325 | 1 | 773 |
+
+The all-feature total includes a separate run of the nine release
+workflow tests. Repeated the 18 LCEDA tests and their Clippy checks in
+both enabled configurations after pinning the mapping version and key
+spellings. Workspace formatting, scope, field, archive and repository
+budget checks passed. KiCad plotted the multipart schematic. Default,
+`.svg` and `.SVG` paths produced byte-identical schematics and matching
+companion drawings. Both LCEDA demonstration archives passed `unzip -t`.
+
+`scripts/test-hypercircuit-rustdoc.py` now covers identity, package
+and the geometry-gated legacy module. Private inventories showed
+40/40 legacy, 227/227 LCEDA, 21/21 JSON, 194/194 identity and 166/166
+package items with all features. Checked rendered HTML, test helpers
+and prose on all 18 LCEDA, 5 legacy, 9 release and 1 example tests in
+expanded sources. Removing six declarations’ docs one at a time failed
+the check each time. The all-feature library inventory counted 9,553
+documented items out of 10,300 excluding derived trait members. Remaining
+gaps are authoring (249), KiCad schematic (150), schematic (133),
+materialization (117), fabrication (51) and layout module (47).
+A file reference in this ledger alone does not establish coverage.
+
+The four paired development traces agreed entry by entry. Repeat
+export recorded 882 events, PCB import 1,303, drawing import 56 and
+combined replay 3,613. See `docs/research/feature-tradeoffs.md` for the
+matched allocation and size observations. No speed or peak-memory
+claim follows. The separate release HyperDRC worker-time failure
+remains open. No full CI rerun or remote push was attempted.
+
+Verified 56 files (348,074 bytes) on local evidence branch
+`rustdoc-decimal-20261215` at `32fc4f50e3baadc411b82a2ab5d84f72fcfbdb59`.
+The digest in `docs/evidence-archive.tsv` is
+`5c717c7920d429e370b99d8e75a6efb559fcd25c7812171eefcc5d296d21513f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41208,9 +41311,8 @@ diagnostics through hierarchy, editing, interface and schematic
 consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check
-LCEDA output decimal rounding and JSON token identity, escaped or
-colliding record identifiers, treatment of sheet ports, mixed curved
-route edits and retained zone policies. Check schematic library axes,
+LCEDA document and record namespaces, rounded feature collapse,
+sheet ports, mixed curved route edits and retained zone policies. Check schematic library axes,
 symbol turns and pin placement in an independent KiCad consumer.
 Review high-fanout automatic layout storage, overlapping paths and
 aligned repeated bends. Review sparse via spans, preview overflow and

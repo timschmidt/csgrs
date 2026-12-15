@@ -24,6 +24,17 @@ pub(crate) fn identity_segment(name: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+#[cfg(feature = "interchange")]
+/// Encode each UTF-8 byte as two lowercase hex digits for paths and editor keys.
+pub(crate) fn hex_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value.as_bytes() {
+        use std::fmt::Write as _;
+        write!(&mut encoded, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    encoded
+}
+
 /// Read the string field of an identity newtype and apply its constructor's admission rule.
 #[cfg(feature = "interchange")]
 fn deserialize_identity_text<'de, D: serde::Deserializer<'de>>(

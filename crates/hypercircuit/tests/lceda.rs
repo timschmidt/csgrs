@@ -262,6 +262,12 @@ fn exports_deterministic_parseable_pro_archive_with_authored_pcb_records() {
 
     assert_eq!(first.archive, second.archive);
     assert_eq!(first.version, LCEDA_PRO_EXPORT_VERSION);
+    assert_eq!(first.version, 6);
+    // Component R1 and pad 1 keep their original keys. The colon in
+    // schematic symbol R1:A selects the escaped UTF-8 representation.
+    for key in ["pcb_R1", "pad_1", "c__52313a41"] {
+        assert!(first.record_stream.contains(&format!(r#""id":"{key}""#)));
+    }
     assert!(first.archive.starts_with(b"PK\x03\x04"));
     let files = stored_zip_files(&first.archive);
     assert_eq!(files["project2.json"], first.project_json.as_bytes());
@@ -1050,5 +1056,284 @@ fn polygon_extrema_retain_the_refused_comparison() {
             needed,
             stage,
         })
+    );
+}
+
+/// Compare the literal JSON number in the ZIP with the independent
+/// nearest-even result, the receipt and the scalar restored from it.
+#[test]
+fn schematic_coordinates_round_once_and_replay_the_reported_digits() {
+    let (circuit, mut drawing, _) = fixture();
+    for (input, places, expected) in [
+        ("2.675", 2, "2.68"),
+        ("-2.665", 2, "-2.66"),
+        ("-0.005", 2, "0"),
+        ("0.000000000000001", 15, "0.000000000000001"),
+        ("9007199254740993", 6, "9007199254740993"),
+        (
+            "1234567890123456.000000000000001",
+            15,
+            "1234567890123456.000000000000001",
+        ),
+    ] {
+        drawing.labels[0].position.x = input.parse().unwrap();
+        let export = LcedaProExportReport::from_design(
+            &circuit,
+            Some(&drawing),
+            None,
+            LcedaProExportOptions {
+                decimal_places: places,
+                ..LcedaProExportOptions::millimeters()
+            },
+        )
+        .unwrap();
+        let receipt = export
+            .numeric_projections
+            .iter()
+            .find(|p| p.field == "schematic.page-1.label.signal-label.x")
+            .unwrap();
+        assert_eq!(receipt.emitted, expected, "{input}");
+        let files = stored_zip_files(&export.archive);
+        let stream = std::str::from_utf8(&files["LCEDA_demo.epru"]).unwrap();
+        let line = stream
+            .lines()
+            .find(|line| line.contains(r#""type":"NETLABEL""#))
+            .unwrap();
+        assert!(line.contains(&format!(r#""x":{expected},"#)), "{line}");
+        let restored =
+            LcedaSchematicImportReport::from_archive(&circuit, &drawing, &export.archive).unwrap();
+        assert_eq!(
+            restored.schematic.labels[0].position.x,
+            expected.parse::<Real>().unwrap()
+        );
+        assert!(
+            restored
+                .numeric_imports
+                .iter()
+                .any(|n| n.field == "label.signal-label.position.x" && n.source == expected)
+        );
+    }
+}
+
+/// Preserve nested JSON numbers in pad dimensions, physical points
+/// and policy extensions. Square inches require two factors of 1000.
+#[test]
+fn nested_physical_projections_remain_unquoted_and_exactly_scaled() {
+    let (circuit, _, mut board) = fixture();
+    let small: Real = "0.000000000000000001".parse().unwrap();
+    board.land_patterns[0].pads[0].shape = PadShape::RoundedRectangle {
+        width: Real::from(2),
+        height: Real::from(3),
+        corner_radius: small.clone(),
+    };
+    let zone = &mut board.zones[0];
+    zone.boundary[0].x = "0.014000000000000001".parse().unwrap();
+    zone.fill = hypercircuit::CopperZoneFill::Hatched {
+        line_width: small.clone(),
+        gap: Real::one(),
+        angle_degrees: Real::from(30),
+    };
+    zone.connection = hypercircuit::CopperZoneConnection::ThermalRelief {
+        air_gap: small,
+        spoke_width: Real::one(),
+        spoke_count: 4,
+    };
+    zone.islands = hypercircuit::CopperZoneIslandPolicy::remove_unconnected()
+        .with_minimum_area("0.000000000000000000001".parse().unwrap());
+    let export = LcedaProExportReport::from_design(
+        &circuit,
+        None,
+        Some(&board),
+        LcedaProExportOptions {
+            source_length_unit: LcedaSourceLengthUnit::Inch,
+            decimal_places: 15,
+        },
+    )
+    .unwrap();
+    for name in ["radius", "lineWidth", "airGap", "minimumArea"] {
+        assert!(
+            export
+                .record_stream
+                .contains(&format!(r#""{name}":0.000000000000001"#)),
+            "{name}"
+        );
+    }
+    assert!(
+        export
+            .record_stream
+            .contains(r#""points":[[14.000000000000001,7000]"#)
+    );
+    let area = export
+        .numeric_projections
+        .iter()
+        .find(|p| p.emitted_unit == "mil^2")
+        .unwrap();
+    assert_eq!(area.emitted, "0.000000000000001");
+    let replay = LcedaProImportReport::from_archive(
+        &circuit,
+        &board,
+        &export.archive,
+        LcedaSourceLengthUnit::Inch,
+    )
+    .unwrap();
+    assert_eq!(replay.layout.zones[0].boundary, board.zones[0].boundary);
+}
+
+/// Keep the full exact integer even when its binary64 projection would overflow.
+#[test]
+fn integer_beyond_binary64_is_an_editor_number() {
+    let (circuit, mut drawing, _) = fixture();
+    drawing.labels[0].position.y = "1e400".parse().unwrap();
+    let export = LcedaProExportReport::from_design(
+        &circuit,
+        Some(&drawing),
+        None,
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let digits = format!("1{}", "0".repeat(400));
+    assert!(export.record_stream.contains(&format!("\"y\":{digits}}}|")));
+    let replay =
+        LcedaSchematicImportReport::from_archive(&circuit, &drawing, &export.archive).unwrap();
+    assert_eq!(replay.schematic, drawing);
+}
+
+/// Check each level of quoting in embedded net and pad IDs. Component
+/// and pad references must still select distinct records after escaping.
+#[test]
+fn editor_keys_preserve_punctuation_and_distinct_pad_names() {
+    let (mut circuit, _, mut board) = fixture();
+    let net = NetId::new("a\"\\b||x").unwrap();
+    circuit.nets.push(Net {
+        id: net.clone(),
+        is_ground: false,
+    });
+    let pattern = &mut board.land_patterns[0];
+    let pad = PadId::new("a\"\\b").unwrap();
+    pattern.pads[0].id = pad.clone();
+    pattern.pin_map[0].pad = pad.clone();
+    let mut second = pattern.pads[0].clone();
+    second.id = PadId::new("a__b").unwrap();
+    second.center = point(2, 3);
+    pattern.pads.push(second);
+    let export = LcedaProExportReport::from_design(
+        &circuit,
+        None,
+        Some(&board),
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let headers = export
+        .record_stream
+        .lines()
+        .map(|line| {
+            serde_json::Deserializer::from_str(line)
+                .into_iter::<serde_json::Value>()
+                .next()
+                .unwrap()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let ids = |kind: &str| {
+        headers
+            .iter()
+            .filter(|h| h["type"] == kind)
+            .map(|h| h["id"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let pads = ids("PAD");
+    assert_eq!(pads.len(), 2);
+    assert_ne!(pads[0], pads[1]);
+    assert_eq!(pads, ["pad__61225c62", "pad__615f5f62"]);
+    let binding: Vec<String> = serde_json::from_str(ids("PAD_NET")[0]).unwrap();
+    assert_eq!(
+        binding,
+        ["PAD_NET", ids("COMPONENT")[0], pad.as_str(), pads[0]]
+    );
+    let nets = ids("NET")
+        .into_iter()
+        .map(|s| serde_json::from_str::<Vec<String>>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert!(nets.contains(&vec!["NET".to_owned(), net.as_str().to_owned()]));
+}
+
+/// A noneditable nested dimension must not prevent replay of supported
+/// edits merely because an ordinary JSON float cannot hold it.
+#[test]
+fn large_nested_decimal_preserves_the_baseline_and_detects_duplicate_fields() {
+    let (circuit, _, mut board) = fixture();
+    board.land_patterns[0].pads[0].shape = PadShape::Circle {
+        diameter: "1e400".parse().unwrap(),
+    };
+    let export = LcedaProExportReport::from_design(
+        &circuit,
+        None,
+        Some(&board),
+        LcedaProExportOptions::millimeters(),
+    )
+    .unwrap();
+    let read = |bytes: &[u8]| {
+        LcedaProImportReport::from_archive(
+            &circuit,
+            &board,
+            bytes,
+            LcedaSourceLengthUnit::Millimeter,
+        )
+    };
+    assert_eq!(
+        read(&export.archive).unwrap().layout.land_patterns,
+        board.land_patterns
+    );
+    let duplicate = export
+        .record_stream
+        .replace(r#""defaultPad":{"#, r#""defaultPad":{"height":1,"#);
+    assert!(matches!(
+        read(&packed_stream(&duplicate)),
+        Err(LcedaImportError::InvalidRecord(_))
+    ));
+}
+
+/// Refuse an undecided sign or half-unit boundary without publishing
+/// an archive and preserve the original Hyperreal reason on both paths.
+#[test]
+fn uncertain_rounding_returns_its_source_and_allows_retry() {
+    let (circuit, mut drawing, _) = fixture();
+    let render = |drawing: &SchematicLayout| {
+        LcedaProExportReport::from_design(
+            &circuit,
+            Some(drawing),
+            None,
+            LcedaProExportOptions::millimeters(),
+        )
+    };
+    for (value, reason) in [
+        (symbolic::symbolic_zero(), hyperreal::Problem::UnknownZero),
+        (
+            symbolic::symbolic_zero() + Real::from_str("1.2345665").unwrap(),
+            hyperreal::Problem::Exhausted,
+        ),
+    ] {
+        drawing.labels[0].position.y = value;
+        let error = render(&drawing).unwrap_err();
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<hyperreal::Problem>(),
+            Some(&reason)
+        );
+        assert_eq!(
+            error,
+            LcedaExportError::DecimalProjection {
+                field: "schematic.page-1.label.signal-label.y".into(),
+                source: reason
+            }
+        );
+    }
+    drawing.labels[0].position.y = Real::from_str("1.2345665").unwrap();
+    assert!(
+        render(&drawing)
+            .unwrap()
+            .record_stream
+            .contains(r#""y":1.234566}"#)
     );
 }
