@@ -167,6 +167,7 @@ impl NativeProfile<'_> {
     pub(crate) fn report(self, layer: &str) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
         match self {
             Self::Retained(polygon) => evaluate("report-projection", Some(layer), || {
+                polygon.require_report(Some(layer))?;
                 Ok(MultiPolygon(vec![polygon.clone()]))
             }),
             Self::Component(component) => {
@@ -328,12 +329,15 @@ impl PcbRegionExt for PcbRegion {
                 };
                 let _ = self.views.finite_projection.set(projected);
             }
-            Ok(self
+            let report = self
                 .views
                 .finite_projection
                 .get()
-                .expect("successful projection initialized the cell")
-                .clone())
+                .expect("successful projection initialized the cell");
+            for polygon in &report.0 {
+                polygon.require_report(source)?;
+            }
+            Ok(report.clone())
         })
     }
 }

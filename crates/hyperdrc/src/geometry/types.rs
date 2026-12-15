@@ -48,6 +48,23 @@ impl LineString<f64> {
         self.0.iter()
     }
 
+    /// Sum signed shoelace products of the stored vertices as exact
+    /// dyadics under STRICT, closing the traversal implicitly. A finite
+    /// point or segment gives zero. Empty input, nonfinite coordinates
+    /// and shared work denial are errors.
+    ///
+    /// Repeated windings count repeatedly and opposite traversals cancel.
+    /// A display ring measures only its chords. Use [`Polygon::try_area`]
+    /// for the filled native area including holes.
+    pub fn signed_area(&self) -> Result<Real, crate::PcbGeometryUncertainty> {
+        let operation = "signed-ring-area";
+        crate::operations::evaluate(operation, None, || {
+            exact_ring_signed_area(self).ok_or_else(|| {
+                crate::operations::failure(operation, None, "missing or non-finite report vertices")
+            })
+        })
+    }
+
     /// Signed binary64 shoelace area with implicit closure. Fewer than
     /// three vertices give zero. Cancellation and overflow are possible.
     fn signed_ring_area(&self) -> f64 {
@@ -75,6 +92,11 @@ enum OutlineSource {
     /// The profile was built around an existing native region. Its rings
     /// are display geometry and cannot establish contour incidence.
     Native,
+    /// Native curves are available but the requested drawing could not be stored.
+    Unsampled(
+        /// Preserve the failed reservation across clones and rigid placement.
+        Arc<crate::PcbGeometryUncertainty>,
+    ),
     /// The stored rings are the original dyadic line input.
     Input,
     /// Original line input with a composed rotation and translation.
@@ -162,6 +184,66 @@ impl Polygon<f64> {
         }
     }
 
+    /// Keep construction and drawing failures independent. A failed
+    /// drawing has no exterior samples, even for positive native area.
+    pub(super) fn from_sampled_region(
+        native: Result<CurveRegion2, crate::PcbGeometryUncertainty>,
+        report: Result<LineString<f64>, crate::PcbGeometryUncertainty>,
+    ) -> Self {
+        let (view, failure) = match report {
+            Ok(ring) => (ring, None),
+            Err(error) => (LineString::default(), Some(error)),
+        };
+        let mut polygon = match native {
+            Ok(region) => Self::from_exact_region(region, view, vec![]),
+            Err(error) => Self::from_exact_region(CurveRegion2::empty(), view, vec![])
+                .with_exact_construction_error(error.to_string()),
+        };
+        if let Some(error) = failure {
+            polygon.outline = OutlineSource::Unsampled(Arc::new(error));
+        }
+        polygon
+    }
+
+    /// Test both coordinates of every displayed vertex, including holes.
+    pub(crate) fn has_non_finite_coordinates(&self) -> bool {
+        self.exterior
+            .0
+            .iter()
+            .chain(self.interiors.iter().flat_map(|ring| &ring.0))
+            .any(|p| !p.x.is_finite() || !p.y.is_finite())
+    }
+
+    /// Reject absent or nonfinite drawings before publishing a retained report. A
+    /// native measurement can still succeed without exterior vertices.
+    pub(crate) fn require_report(
+        &self,
+        source: Option<&str>,
+    ) -> Result<(), crate::PcbGeometryUncertainty> {
+        if let OutlineSource::Unsampled(error) = &self.outline {
+            return Err(crate::operations::failure(
+                &error.operation,
+                source,
+                &error.detail,
+            ));
+        }
+        if self.exterior.0.is_empty() {
+            return Err(crate::operations::failure(
+                "report-projection",
+                source,
+                "missing exterior report vertices",
+            ));
+        }
+        if self.has_non_finite_coordinates() {
+            return Err(crate::operations::failure(
+                "report-projection",
+                source,
+                "non-finite report coordinates",
+            ));
+        }
+        Ok(())
+    }
+
     /// Attach report rings to an existing native component without
     /// attributing its sampled edges to the original source.
     pub(crate) fn from_shared_exact_region(
@@ -184,7 +266,7 @@ impl Polygon<f64> {
     /// Their contacts and angles survive all rigid placements.
     pub(crate) fn outline_rings(&self) -> Option<(&LineString<f64>, &[LineString<f64>])> {
         match &self.outline {
-            OutlineSource::Native => None,
+            OutlineSource::Native | OutlineSource::Unsampled(_) => None,
             OutlineSource::Input => Some((&self.exterior, &self.interiors)),
             OutlineSource::Placed(source) => source.rings.split_first(),
         }
@@ -211,6 +293,10 @@ impl Polygon<f64> {
     ) -> Self {
         let placed = match &source.outline {
             OutlineSource::Native => return self,
+            OutlineSource::Unsampled(_) => {
+                self.outline = source.outline.clone();
+                return self;
+            }
             OutlineSource::Input => PlacedOutline {
                 rings: std::iter::once(&source.exterior)
                     .chain(&source.interiors)
@@ -234,7 +320,9 @@ impl Polygon<f64> {
         self
     }
 
-    /// Returns the finite material boundary used by report code.
+    /// Borrow the exterior display vertices. An unavailable drawing can
+    /// leave this empty even for a positive native area. Use [`crate::PcbRegionExt::try_to_multipolygon`]
+    /// on the assembled profile to require a complete report.
     pub const fn exterior(&self) -> &LineString<f64> {
         &self.exterior
     }
@@ -392,14 +480,17 @@ impl Polygon<f64> {
                 .sum::<f64>()
     }
 
-    /// Signed area of the exterior report ring alone. Sum its exact
-    /// dyadic products and round for display. Empty input, failed
-    /// lifting or unavailable conversion gives zero. This convenience
-    /// value cannot establish winding, emptiness or material area.
+    /// Round the signed exterior drawing area for display. Return NaN
+    /// when the ring or a finite conversion is unavailable. Rounding can
+    /// underflow. Use `polygon.exterior().signed_area()` for the exact
+    /// signed area of the stored vertices and [`Self::try_area`] for material.
     pub fn signed_area(&self) -> f64 {
-        exact_ring_signed_area(&self.exterior)
+        self.exterior
+            .signed_area()
+            .ok()
             .and_then(|area| area.to_f64_lossy())
-            .unwrap_or(0.0)
+            .filter(|area| area.is_finite())
+            .unwrap_or(f64::NAN)
     }
 
     /// Return a finite report rectangle, using diagnostic ring bounds when a

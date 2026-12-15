@@ -1,6 +1,9 @@
+//! Exercise exact profile measurements, shared caches and unavailable integrals.
+
 use super::*;
 use crate::geometry::polygon_area_scalar;
 
+/// Build a closed unit square with initially cold area and bounds caches.
 fn square() -> Polygon<f64> {
     Polygon::new(
         LineString::from(vec![
@@ -15,6 +18,7 @@ fn square() -> Polygon<f64> {
 }
 
 #[test]
+/// A retained failure wins over shared measurements without poisoning a valid clone.
 fn failed_source_construction_does_not_publish_placeholder_area_or_bounds() {
     let invalid = Polygon::new(LineString(Vec::new()), Vec::new());
     assert!(invalid.exact_construction_error().is_some());
@@ -35,6 +39,7 @@ fn failed_source_construction_does_not_publish_placeholder_area_or_bounds() {
 }
 
 #[test]
+/// Deny both cold and warm area queries and retry each after leaving the scope.
 fn denied_area_query_remains_retryable_and_cannot_use_report_area() {
     for warm in [false, true] {
         let polygon = square();
@@ -60,6 +65,7 @@ fn denied_area_query_remains_retryable_and_cannot_use_report_area() {
 }
 
 #[test]
+/// Reject cold and cached extrema during exhaustion and recover all four on retry.
 fn denied_bounds_query_remains_retryable() {
     for warm in [false, true] {
         let polygon = square();
@@ -85,6 +91,8 @@ fn denied_bounds_query_remains_retryable() {
 }
 
 #[test]
+/// Query the same disk from denied and preview workers. Only native area and
+/// bounds may enter the shared cache, even with an inscribed diamond report.
 fn shared_measurement_caches_keep_thread_budgets_and_preview_scopes_separate() {
     let polygon = Polygon::from_exact_region(
         crate::geometry::circle_region(&[Real::zero(), Real::zero()], &(Real::one())).unwrap(),
@@ -147,6 +155,8 @@ fn shared_measurement_caches_keep_thread_budgets_and_preview_scopes_separate() {
 }
 
 #[test]
+/// Require the degree-five cap to keep its unavailable integral across both
+/// PCB owners even though the report triangle has positive area.
 fn unavailable_native_area_cannot_be_replaced_with_report_chords() {
     use hypercurve::{
         Curve2, CurvePath2, CurveRegionLoopRole, FillRule, LineSeg2, Point2, RationalBezier2,

@@ -1,9 +1,8 @@
 //! KiCad custom-pad primitive parsing.
 //!
-//! Custom pads can carry independent graphical primitives rather than one of
-//! KiCad's simple built-in pad shapes. This module converts the additive
-//! primitive geometry into conservative polygons for readiness checks; it does
-//! not attempt lossless copper boolean reconstruction.
+//! Collect individual graphics in source order. The local polygon
+//! approximations have no certified error or containment guarantee.
+//! The pad loader applies native board placement after collection.
 
 use crate::geometry::{
     Polygon, arc_line_polygons, bezier_line_polygons, line_polygon, transform_polygon,
@@ -19,6 +18,17 @@ use super::{
     text::text_bbox_polygon, xy_from_child, xy_from_child_source,
 };
 
+/// Read the first primitives list using a default stroke width of
+/// 0.01 mm. Closed figures default to filled. Unfilled circles request
+/// 48 chords, arcs and complete cubic spans request 16, and text uses
+/// an estimated box. Only the arc orientation test retains the original
+/// decimal triples before sampling. A line uses projected endpoints
+/// placed before stroking.
+///
+/// Missing fields, unrecognized primitives, unusable arcs and skipped
+/// points can omit or alter geometry. The caller uses the pad size as
+/// a rectangular fallback for an empty list. A failed polygon in a
+/// nonempty list reaches checked aggregation and can block the pad.
 pub(super) fn custom_pad_polygons(
     pad: &Sexp,
     location: [f64; 2],

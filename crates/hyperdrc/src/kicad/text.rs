@@ -1,14 +1,21 @@
-//! Conservative KiCad text geometry helpers.
-//!
-//! KiCad text can be stroke-font or TrueType-backed depending on version and
-//! project settings. Until glyph rendering is modeled, readiness checks use a
-//! deterministic bounding box so copper/text presence is not silently dropped.
+//! Estimate occupied KiCad text space for readiness checks.
+//! The rectangle neither reproduces glyphs nor guarantees containment.
 
 use crate::geometry::{Polygon, rect_polygon, transform_polygon};
 use crate::sexp::Sexp;
 
 use super::xy_from_child;
 
+/// Estimate width from 0.65 times the font width per Unicode scalar
+/// on the longest line and height from the line count. Count at least
+/// one row and column. Add one stroke thickness to both dimensions.
+/// Missing metrics default to height 1 mm, width equal to height and
+/// thickness 15% of height. Missing position and angles default to zero.
+///
+/// Shift the local center for justification, rotate the rectangle about
+/// that center, then apply the enclosing placement. Return `None` for
+/// missing or empty text or nonpositive or nonfinite dimensions. Check
+/// the polygon separately for rectangle or placement failure.
 pub(super) fn text_bbox_polygon(
     primitive: &Sexp,
     origin: [f64; 2],
@@ -74,6 +81,9 @@ pub(super) fn text_bbox_polygon(
     Some(transformed)
 }
 
+/// Prefer the payload after the footprint text kind. If absent, fall
+/// back to the first argument, which can be the kind itself. Other
+/// records use the first argument directly.
 fn text_value(primitive: &Sexp) -> Option<&str> {
     if primitive.list_name() == Some("fp_text") {
         primitive.atom_at(2).or_else(|| primitive.atom_at(1))
@@ -82,6 +92,9 @@ fn text_value(primitive: &Sexp) -> Option<&str> {
     }
 }
 
+/// Shift by half a box along each justified axis before rotation.
+/// Left and top win conflicting flags. An unspecified axis stays centered.
+/// Mirror flags and the text angle do not enter this displacement.
 fn justified_text_center(primitive: &Sexp, at: [f64; 2], size: [f64; 2]) -> [f64; 2] {
     let justify = primitive
         .named_child("effects")

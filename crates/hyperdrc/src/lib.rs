@@ -177,7 +177,8 @@ pub struct PcbRegion {
 /// construction failures belong to the requesting wrapper.
 #[derive(Debug, Default)]
 struct RegionViews {
-    /// Authored report polygons or a complete finite projection. Failed attempts leave this unset.
+    /// Original profiles, including unavailable drawings, or a successful
+    /// generated projection. Check retained report failures before publication.
     finite_projection: OnceLock<MultiPolygon<f64>>,
     /// Native components can be available even when finite projection fails.
     exact_component_regions: OnceLock<Vec<Arc<CurveRegion2>>>,
@@ -270,7 +271,7 @@ impl PcbRegion {
         result
     }
 
-    /// Retain optional exact source bounds and finite report rings independently.
+    /// Retain optional exact bounds and source profiles independently of drawing validity.
     /// The conversion caller must attach any failure before returning a placeholder.
     pub(crate) fn new_with_exact_bounds_and_projection(
         region: Arc<CurveRegion2>,

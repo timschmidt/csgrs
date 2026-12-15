@@ -74,30 +74,25 @@ impl crate::projection::NativeProfile<'_> {
 }
 
 /// Copy rings after the caller has certified the native area gate.
-/// Reject non-finite coordinates or overflow in the display area.
+/// Reject a missing exterior, non-finite coordinates or overflow in the display area.
 pub(crate) fn finite_shape(
     polygon: &Polygon<f64>,
 ) -> Result<ViolationPolygon, crate::PcbGeometryUncertainty> {
+    polygon.require_report(None)?;
     let area = polygon.unsigned_area();
+    if !area.is_finite() {
+        return Err(crate::operations::failure(
+            "report-area-filter",
+            None,
+            "report area is not finite",
+        ));
+    }
     let exterior = ring_to_coordinates(polygon.exterior());
     let holes = polygon
         .interiors()
         .iter()
         .map(ring_to_coordinates)
         .collect::<Vec<_>>();
-    if !area.is_finite()
-        || exterior
-            .iter()
-            .chain(holes.iter().flatten())
-            .flatten()
-            .any(|value| !value.is_finite())
-    {
-        return Err(crate::operations::failure(
-            "report-area-filter",
-            None,
-            "report area or coordinates are not finite",
-        ));
-    }
     Ok(ViolationPolygon {
         area,
         exterior,

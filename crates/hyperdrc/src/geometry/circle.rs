@@ -48,6 +48,7 @@ pub(crate) fn circle_region(
         .ok_or_else(|| failure("circle construction lacks a STRICT receipt".to_owned()))?
 }
 
+/// Exercise native circle bounds, arc distances, scalar inputs and scope failures.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +56,8 @@ mod tests {
     use crate::scalar::scalar;
 
     #[test]
+    /// Vary drawing resolution while checking native area, extrema, arc
+    /// count and the minimum squared distance to a fixed outside point.
     fn report_resolution_does_not_change_circle_geometry() {
         let center = [Scalar::from(2), Scalar::from(-3)];
         let mut native_count = None;
@@ -106,6 +109,7 @@ mod tests {
     }
 
     #[test]
+    /// Use deliberately shortened chords. A point past them still lies in the disk.
     fn profile_bounds_come_from_native_circle_not_its_report_diamond() {
         let region = circle_region(&[Scalar::zero(), Scalar::zero()], &Scalar::one()).unwrap();
         let polygon = Polygon::from_exact_region(
@@ -131,6 +135,7 @@ mod tests {
     }
 
     #[test]
+    /// Check both extrema per axis when decimal details would be lost on conversion.
     fn native_circle_preserves_decimal_center_and_radius_beyond_binary64_resolution() {
         let center = [
             scalar("9007199254740992.1"),
@@ -146,6 +151,8 @@ mod tests {
     }
 
     #[test]
+    /// Separate negative, zero and unresolved radii, including under preview.
+    /// Retry a valid radius after leaving an exhausted scope.
     fn circle_construction_reports_unknown_or_denied_radius_and_allows_retry() {
         let center = [Scalar::zero(), Scalar::zero()];
         assert!(circle_region(&center, &Scalar::from(-1)).is_err());

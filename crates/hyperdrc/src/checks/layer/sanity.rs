@@ -8,7 +8,7 @@
 use super::contours::display_contacts;
 use super::short_span;
 use crate::checks::{geometry_result_for_check, review_layers};
-use crate::geometry::{LineString, MultiPolygon, Polygon, multipolygon_to_shapes_scalar};
+use crate::geometry::{Polygon, multipolygon_to_shapes_scalar};
 use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation};
 use crate::scalar::try_compare;
@@ -50,7 +50,8 @@ pub fn layer_sanity(
                 Some(message.to_owned()),
             )
         };
-        if region.had_non_finite_input() || multipolygon_has_non_finite_coordinates(&report) {
+        if region.had_non_finite_input() || report.0.iter().any(Polygon::has_non_finite_coordinates)
+        {
             findings.push(diagnostic(
                 Severity::Error,
                 "layer contains non-finite coordinates that cannot be validated geometrically",
@@ -321,28 +322,4 @@ pub(super) fn profile_marker(profile: NativeProfile<'_>, name: &str) -> Option<[
             .iter()
             .find_map(polygon_report_marker),
     }
-}
-
-/// Inspect every displayed exterior and hole for invalid coordinates.
-fn multipolygon_has_non_finite_coordinates(multipolygon: &MultiPolygon<f64>) -> bool {
-    for polygon in &multipolygon.0 {
-        if !ring_has_finite_coordinates(polygon.exterior()) {
-            return true;
-        }
-
-        for hole in polygon.interiors() {
-            if !ring_has_finite_coordinates(hole) {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-/// Require finite values on both axes at every supplied vertex.
-fn ring_has_finite_coordinates(ring: &LineString<f64>) -> bool {
-    ring.0
-        .iter()
-        .all(|coord| coord.x.is_finite() && coord.y.is_finite())
 }

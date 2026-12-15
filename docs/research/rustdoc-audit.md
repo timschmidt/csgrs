@@ -43880,6 +43880,86 @@ Verified 87 files (830,945 bytes) on local evidence branch
 The record digest is
 `269d890630e7f58d188d374e5972960e5de52acd7fa4dab77c927660cedbb71f`.
 
+## HyperDRC sampling and signed area (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/geometry/pad.rs`,
+`crates/hyperdrc/src/geometry/pad/report.rs`,
+`crates/hyperdrc/src/geometry/pad_regressions.rs`,
+`crates/hyperdrc/src/geometry/circle.rs`,
+`crates/hyperdrc/src/geometry/affine_regressions.rs`,
+`crates/hyperdrc/src/geometry/types/tests.rs`,
+`crates/hyperdrc/src/geometry/sampling_regressions.rs`,
+`crates/hyperdrc/src/kicad/graphic_primitives.rs`,
+`crates/hyperdrc/src/kicad/custom_pad.rs` and
+`crates/hyperdrc/src/kicad/text.rs` line by line. Reviewed allocation,
+ring evidence, handoff and publication in
+`crates/hyperdrc/src/geometry/primitives.rs`,
+`crates/hyperdrc/src/geometry/types.rs`,
+`crates/hyperdrc/src/geometry/region.rs`,
+`crates/hyperdrc/src/geometry/violations.rs`,
+`crates/hyperdrc/src/region/projection.rs` and
+`crates/hyperdrc/src/checks/layer/sanity.rs`. Traced the corresponding
+paths in `crates/hyperdrc/src/geometry.rs`, `crates/hyperdrc/src/lib.rs`,
+`crates/hyperdrc/src/kicad.rs` and `crates/hyperdrc/src/kicad/pads.rs`.
+These parent and loader reviews remain partial. P1, P4–P6, P8–P11,
+P13, P16–P20, P29–P30 and P35–P37 apply.
+
+On `ae7149909` the 42 existing focused cases passed. The first eight
+added tests failed. Five exposed count or vector layout panics on
+extreme segment requests. Invalid and unavailable drawings returned
+zero signed area or a successful shape without vertices. A further
+mixed case showed that one nonfinite drawing could erase all source
+identities and an earlier sampling failure by reprojecting their
+union. An external Rust consumer linked to the workspace release
+artifacts reproduced an empty sweep and four apparently valid strokes
+from a two-span path whose second span overflowed.
+
+Check inclusive counts, corner and span products and vector reservation
+before sampling. A failed circle or rounded pad drawing leaves the
+native region, bounds and subsequent Booleans available. Keep original
+profiles and any report failure across placement and assembly. Require
+drawings only after native selection. For sampled strokes, reserve
+possible outputs and evaluate adjacent vertices in source order.
+Rejected storage and nonfinite samples yield one failed polygon in
+the existing vector API. The checked consumer now rejects both paths.
+
+`LineString::signed_area` returns a checked STRICT sum over exact dyadic
+vertices with implicit closure. Signed traversal and regularized
+material area are separate measurements. The binary64 exterior
+convenience now gives NaN on failure. Rounding can still underflow.
+The 17 new tests include cancellation, reversal, subnormals, overflow,
+work denial and retry, uncertain readiness, mixed profiles and XOR
+against an ordinary disk. All 38 prior public function signatures
+checked across the touched files remain, and source comparisons from
+the first test onward preserve 113 existing test attributes and bodies.
+See [migration guidance](../MIGRATIONS.md) for caller effects and the
+[tradeoff ledger](feature-tradeoffs.md) for the nine paired runs,
+memory and sizes. Reservation checks cannot guard against system
+overcommit or bound later native allocations or evaluation time.
+
+The all-feature release run with complex fixtures required passed
+2,105 tests including doctests. Passed 621 debug and 115 integration
+tests. After four missing module comments, 125 focused cases passed.
+After the final KiCad doc changes, 126 debug, 76 integration and three
+doctests passed, with warnings denied for public and private docs
+and all-target HyperDRC Clippy. Workspace formatting, seven Easyduino
+cases and 25 fabrication tests passed. Verbose dependency warnings
+are archived. The owner waived full workspace checks.
+
+Private and hidden inventories excluding derived trait members reached
+3,253/4,398 library and 3,632/4,914 unit declarations. The selected
+sources reached 184/184 and 199/199. Removing each selected comment
+independently exposed all 383 expected gaps plus six for the three changed parent items
+in both builds. Checked 68 expanded tests,
+nine private passages and seven public passages. Custom graphics use
+finite chords and estimated text rectangles without a certified
+containment guarantee. Corrected that claim in the parser documentation.
+
+Verified 71 files (816,658 bytes) on local evidence branch
+`rustdoc-hyperdrc-sampling-20261215` at `939ae6b4f8bd81b67d27024fab2dc5ab88227ff1`.
+The record digest is
+`02af7be9d530459bde7c9af5e633966ce5c7eced02328751dce848cd69fbc8de`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43897,8 +43977,10 @@ Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Trace outline traversal loss when graphics become
-strokes before profile construction. Check size arithmetic in
-arc sampling and the report-only signed area fallback.
+strokes before profile construction. Review squared norm overflow and
+underflow in projected lines and circle radii, custom primitives
+lost before native handoff, default rectangles after skipped
+geometry and placement of justified text at nonzero angles.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

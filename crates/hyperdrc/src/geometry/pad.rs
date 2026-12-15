@@ -6,6 +6,7 @@ use super::{LineString, Polygon, exact_real};
 use crate::{PcbGeometryUncertainty, Scalar};
 use hypercurve::{CircularArc2, Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
 
+/// A complete regularized pad or the operation that prevented its construction.
 type NativeResult = Result<CurveRegion2, PcbGeometryUncertainty>;
 
 /// Construct a KiCad trapezoid from exact imports of finite source parameters.
@@ -39,6 +40,8 @@ pub fn trapezoid_polygon(
     )
 }
 
+/// Apply half-deltas to the opposite sides before placement. Check both
+/// limits even for empty pads. At equality consecutive vertices can coincide.
 pub(crate) fn trapezoid_region(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -74,8 +77,9 @@ pub(crate) fn trapezoid_region(
 /// translation stay native, including when finite report corners collapse.
 ///
 /// `segments_per_corner` controls only the report view, with at least four
-/// samples per quarter arc. Neither sampling nor a missing finite view decides
-/// geometry. Checked queries retain construction and shared-budget failures.
+/// intervals per quarter arc. If storage for the drawing is unavailable,
+/// the exterior is empty and a required projection fails. Native measurements
+/// remain independent and retain construction and shared-budget failures.
 pub fn rounded_rect_polygon(
     center: [f64; 2],
     size: [f64; 2],
@@ -86,7 +90,7 @@ pub fn rounded_rect_polygon(
     if !finite(center, size, angle_degrees) || !radius.is_finite() {
         return failed("rounded rectangle contains a non-finite parameter");
     }
-    finish(
+    Polygon::from_sampled_region(
         rounded_rect_region(
             &center.map(exact_real),
             &size.map(exact_real),
@@ -97,6 +101,7 @@ pub fn rounded_rect_polygon(
     )
 }
 
+/// Round all four corners by the same clamped radius in local coordinates.
 pub(crate) fn rounded_rect_region(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -113,6 +118,10 @@ pub(crate) fn rounded_rect_region(
     )
 }
 
+/// Cut selected corners with lines and round the rest with circular arcs.
+/// Use top-left, top-right, bottom-right, bottom-left mask order. Clamp the
+/// two distances independently. Skip collapsed connectors and preserve the
+/// native arcs even when the straight sides all disappear.
 pub(crate) fn rounded_chamfered_rect_region(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -220,6 +229,9 @@ pub fn chamfered_rect_polygon(
     )
 }
 
+/// Clip the selected local corners by equal horizontal and vertical
+/// setbacks. Place the resulting line contour only after the native
+/// distance comparison and vertex construction succeed.
 pub(crate) fn chamfered_rect_region(
     center: &[Scalar; 2],
     size: &[Scalar; 2],
@@ -270,6 +282,8 @@ pub(crate) fn chamfered_rect_region(
     })
 }
 
+/// Check center, dimensions and rotation before infallible scalar promotion.
+/// Each constructor checks its remaining shape parameters separately.
 fn finite(center: [f64; 2], size: [f64; 2], angle: f64) -> bool {
     center
         .into_iter()
@@ -278,10 +292,13 @@ fn finite(center: [f64; 2], size: [f64; 2], angle: f64) -> bool {
         .all(f64::is_finite)
 }
 
+/// Take absolute half-extents without rounding subnormal dimensions to zero.
 fn halves(size: &[Scalar; 2]) -> [Scalar; 2] {
     size.clone().map(|side| crate::scalar::half(&side.abs()))
 }
 
+/// Clamp a corner setback between zero and the smaller half-extent.
+/// Propagate any undecided comparison required to select the limit.
 fn clamped_distance(
     value: &Scalar,
     x: &Scalar,
@@ -302,6 +319,7 @@ fn clamped_distance(
     })
 }
 
+/// Join the four corners of a centered rectangle with positive half-extents.
 fn rectangle(x: Scalar, y: Scalar) -> NativeResult {
     lines(vec![
         Point2::new(-x.clone(), -y.clone()),
@@ -311,6 +329,8 @@ fn rectangle(x: Scalar, y: Scalar) -> NativeResult {
     ])
 }
 
+/// Drop consecutive identical local vertices and a repeated closing vertex.
+/// Close cyclically and propagate line or contour construction failures.
 fn lines(mut points: Vec<Point2>) -> NativeResult {
     points.dedup();
     if points.first() == points.last() {
@@ -325,11 +345,15 @@ fn lines(mut points: Vec<Point2>) -> NativeResult {
     contour(edges)
 }
 
+/// Validate a single closed material contour and regularize its fill.
 fn contour(segments: Vec<Segment2>) -> NativeResult {
     let contour = Contour2::try_new(segments).map_err(failure)?;
     CurveRegion2::try_from_native_material_contours(vec![contour]).map_err(failure)
 }
 
+/// Construct the local pad inside the STRICT and shared-budget guard.
+/// Empty material needs no transform. Otherwise rotate by degrees about
+/// the local origin and translate to the board center.
 fn placed(
     center: &[Scalar; 2],
     angle_degrees: &Scalar,
@@ -357,18 +381,18 @@ fn placed(
     })
 }
 
+/// Pair the native result with a fixed-size drawing. Preserve construction
+/// failure even when the finite outline looks usable.
 fn finish(native: NativeResult, view: LineString<f64>) -> Polygon<f64> {
-    match native {
-        Ok(region) => Polygon::from_exact_region(region, view, vec![]),
-        Err(error) => Polygon::from_exact_region(CurveRegion2::empty(), view, vec![])
-            .with_exact_construction_error(error.to_string()),
-    }
+    Polygon::from_sampled_region(native, Ok(view))
 }
 
+/// Identify pad construction errors before layer or source names are available.
 fn failure(detail: impl std::fmt::Display) -> PcbGeometryUncertainty {
     crate::operations::failure("pad-primitive-construction", None, detail)
 }
 
+/// Retain invalid parameter diagnostics on a polygon without drawing vertices.
 fn failed(detail: &str) -> Polygon<f64> {
     finish(Err(failure(detail)), LineString(vec![]))
 }

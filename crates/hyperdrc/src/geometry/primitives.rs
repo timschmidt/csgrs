@@ -8,6 +8,26 @@ use std::f64::consts::PI;
 use super::types::transform_exact_region;
 use super::{Coord, LineString, Polygon};
 
+/// Reserve the full sample or stroke count before the first step.
+/// Reject count overflow, invalid layouts and allocator refusal. This
+/// cannot predict system overcommit or bound the native work per stroke.
+pub(super) fn sample_buffer<T>(
+    count: Option<usize>,
+    operation: &'static str,
+) -> Result<Vec<T>, crate::PcbGeometryUncertainty> {
+    let count = count
+        .ok_or_else(|| crate::operations::failure(operation, None, "sampling count overflow"))?;
+    let mut values = Vec::new();
+    values.try_reserve_exact(count).map_err(|error| {
+        crate::operations::failure(
+            operation,
+            None,
+            format!("sampling reservation for {count} entries failed: {error}"),
+        )
+    })?;
+    Ok(values)
+}
+
 /// Construct an authoritative native circle and a finite report ring.
 ///
 /// The finite center and radius are imported exactly as dyadics. `segments`
@@ -16,14 +36,28 @@ use super::{Coord, LineString, Polygon};
 /// kernel may subdivide when regularizing its boundary. A
 /// negative radius retains the historical report phase and denotes the same
 /// region as its absolute value. A zero radius denotes the empty regularized
-/// region with a collapsed report ring.
+/// region with a collapsed report ring. Invalid inputs fail native handoff.
+/// An unrepresentable or refused drawing allocation leaves the native
+/// region intact. The exterior is then empty and a required report fails.
 pub fn circle_polygon(center: [f64; 2], radius: f64, segments: usize) -> Polygon<f64> {
     if !(center[0].is_finite() && center[1].is_finite() && radius.is_finite()) {
         return Polygon::new(LineString(vec![]), vec![]);
     }
 
-    let segments = segments.max(16);
-    let mut coords = Vec::with_capacity(segments + 1);
+    let native = super::circle_region(
+        &center.map(super::exact_real),
+        &super::exact_real(radius.abs()),
+    );
+    Polygon::from_sampled_region(native, circle_report(center, radius, segments.max(16)))
+}
+
+/// Sample the requested phase and repeat the first vertex for closure.
+fn circle_report(
+    center: [f64; 2],
+    radius: f64,
+    segments: usize,
+) -> Result<LineString, crate::PcbGeometryUncertainty> {
+    let mut coords = sample_buffer(segments.checked_add(1), "report-sampling")?;
     for index in 0..segments {
         let theta = 2.0 * PI * (index as f64) / (segments as f64);
         coords.push(Coord {
@@ -32,17 +66,7 @@ pub fn circle_polygon(center: [f64; 2], radius: f64, segments: usize) -> Polygon
         });
     }
     coords.push(coords[0]);
-    let exact_center = center.map(super::exact_real);
-    let exact_radius = super::exact_real(radius.abs());
-    match super::circle_region(&exact_center, &exact_radius) {
-        Ok(region) => Polygon::from_exact_region(region, LineString(coords), vec![]),
-        Err(error) => Polygon::from_exact_region(
-            hypercurve::CurveRegion2::empty(),
-            LineString(coords),
-            vec![],
-        )
-        .with_exact_construction_error(error.to_string()),
-    }
+    Ok(LineString(coords))
 }
 
 /// Approximate a butt-ended stroke with a rectangular line ring.
@@ -187,8 +211,10 @@ pub fn transform_polygon(
 /// Zero or negative widths and collapsed chords contribute no strokes.
 /// The separate rectangles can overlap or leave gaps. Neither a radial
 /// error bound nor preservation of circular topology is certified.
-/// Storage grows with the requested count, which must fit memory and
-/// leave room for one additional endpoint.
+/// Reserve one possible polygon per step. A failed reservation returns
+/// one failed polygon. Its checked queries and profile assembly report
+/// the failure. A nonfinite intermediate sample also fails the entire
+/// request, even when earlier steps produced valid strokes.
 pub fn arc_line_polygons(
     center: [f64; 2],
     start: [f64; 2],
@@ -200,28 +226,24 @@ pub fn arc_line_polygons(
         || !all_finite([start[0], start[1]])
         || !width.is_finite()
         || !angle_degrees.is_finite()
+        || width <= 0.0
+        || angle_degrees == 0.0
+        || center == start
     {
         return Vec::new();
     }
 
     let segments = segments.max(4);
-    let mut points = Vec::with_capacity(segments + 1);
     let start_vector = [start[0] - center[0], start[1] - center[1]];
-
-    for index in 0..=segments {
+    sample_strokes(1, segments, width, |_, index| {
         let theta = angle_degrees.to_radians() * (index as f64) / (segments as f64);
         let cos = theta.cos();
         let sin = theta.sin();
-        points.push([
+        [
             center[0] + start_vector[0] * cos - start_vector[1] * sin,
             center[1] + start_vector[0] * sin + start_vector[1] * cos,
-        ]);
-    }
-
-    points
-        .windows(2)
-        .filter_map(|window| line_polygon(window[0], window[1], width))
-        .collect()
+        ]
+    })
 }
 
 /// Approximate cubic Bezier curves as stroked line polygons.
@@ -236,9 +258,11 @@ pub fn arc_line_polygons(
 ///
 /// Use at least four intervals per span. Ignore an incomplete final
 /// span. Nonfinite inputs and nonpositive widths return no polygons.
-/// Skip failed stroke requests as described by [`line_polygon`]. Sample
-/// storage scales with the step count and the output can grow by that
-/// count per span. The strokes certify no error or topology bound.
+/// Skip collapsed chords as described by [`line_polygon`]. Reserve one
+/// possible polygon per step per complete span. Count overflow or a
+/// refused reservation returns one failed polygon as for [`arc_line_polygons`].
+/// A nonfinite sample invalidates the entire path, including earlier spans.
+/// The strokes certify no error or topology bound.
 ///
 /// The evaluation uses de Casteljau subdivision, the stable geometric
 /// construction presented in Farin, *Curves and Surfaces for CAGD: A Practical
@@ -253,30 +277,58 @@ pub fn bezier_line_polygons(points: &[[f64; 2]], width: f64, segments: usize) ->
     }
 
     let segments = segments.max(4);
-    let mut polygons = Vec::new();
-    let mut index = 0;
-    while index + 3 < points.len() {
+    sample_strokes((points.len() - 1) / 3, segments, width, |span, step| {
+        let index = 3 * span;
         let control = [
             points[index],
             points[index + 1],
             points[index + 2],
             points[index + 3],
         ];
-        let samples = (0..=segments)
-            .map(|step| {
-                let t = step as f64 / segments as f64;
-                cubic_bezier_point(control, t)
-            })
-            .collect::<Vec<_>>();
-        polygons.extend(
-            samples
-                .windows(2)
-                .filter_map(|window| line_polygon(window[0], window[1], width)),
-        );
-        index += 3;
-    }
+        cubic_bezier_point(control, step as f64 / segments as f64)
+    })
+}
 
+/// Stream chords in source order. Each span starts from its own
+/// evaluated endpoint, so rounding cannot bridge two different spans.
+/// A failed reservation must propagate through the polygon-based API.
+fn sample_strokes(
+    spans: usize,
+    segments: usize,
+    width: f64,
+    sample: impl Fn(usize, usize) -> [f64; 2],
+) -> Vec<Polygon> {
+    let mut polygons = match sample_buffer(spans.checked_mul(segments), "stroke-sampling") {
+        Ok(buffer) => buffer,
+        Err(error) => return failed_stroke(error),
+    };
+    for span in 0..spans {
+        let mut start = sample(span, 0);
+        for step in 1..=segments {
+            let end = sample(span, step);
+            if !all_finite(start) || !all_finite(end) {
+                return failed_stroke(crate::operations::failure(
+                    "stroke-sampling",
+                    None,
+                    format!("non-finite sampling result on span {span}, chord {step}"),
+                ));
+            }
+            if let Some(stroke) = line_polygon(start, end, width) {
+                polygons.push(stroke);
+            }
+            start = end;
+        }
+    }
     polygons
+}
+
+/// Represent a failed path as one failed source so even an otherwise
+/// empty profile cannot pass a checked native handoff.
+fn failed_stroke(error: crate::PcbGeometryUncertainty) -> Vec<Polygon> {
+    vec![Polygon::from_sampled_region(
+        Err(error),
+        Ok(LineString::default()),
+    )]
 }
 
 /// Evaluate the cubic by three rounds of binary64 interpolation on the unit interval.

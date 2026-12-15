@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC sampled drawings and signed area (2026-12-15)
+
+Check [geometry](../crates/hyperdrc/src/geometry/README.md) consumers
+that interpret zero as a missing measurement or assume every polygon
+has a drawable exterior.
+
+- `Polygon::signed_area()` now returns NaN for missing or nonfinite
+  vertices, unavailable conversion or denied work. A true zero remains
+  zero. Use `polygon.exterior().signed_area()` for a checked scalar
+  over the stored ring, or `polygon.try_area()` for native material.
+- A circle or rounded pad can retain valid native geometry after
+  drawing allocation fails. Required reports fail. An absent or
+  nonfinite view no longer permits an empty shape or replacement of
+  the original profiles with a drawing of their union.
+- Arc and cubic stroke constructors keep their vector signatures.
+  Check the returned polygons or their assembled profile. Impossible
+  stroke counts, refused reservations and nonfinite intermediate
+  samples yield a failed polygon, including when earlier spans succeeded.
+  Strokes remain approximations with no certified error bound.
+
 ## HyperDRC outline contacts and recesses (2026-12-15)
 
 Regenerate outline and layer sanity reports and review affected waivers.

@@ -9,11 +9,9 @@ use crate::geometry::{
 };
 use crate::sexp::Sexp;
 
-/// Return whether a KiCad graphic primitive should be treated as filled.
-///
-/// KiCad S-expressions encode explicit fill state as `(fill yes)`, `(fill no)`,
-/// or newer symbolic values such as `solid`. Parser callers pass their current
-/// conservative default for legacy or omitted fill fields.
+/// Accept the literal fill atoms `yes`, `solid` and `true`. Every other
+/// readable atom disables fill. Use the caller's default only when the
+/// first fill field has no readable value.
 pub(super) fn fill_enabled(item: &Sexp, default_filled: bool) -> bool {
     item.named_child("fill")
         .and_then(|fill| fill.atom_at(1))
@@ -21,10 +19,8 @@ pub(super) fn fill_enabled(item: &Sexp, default_filled: bool) -> bool {
         .unwrap_or(default_filled)
 }
 
-/// Build filled or stroked rectangle graphics.
-///
-/// Explicitly unfilled KiCad graphics are converted to four stroked edge
-/// polygons instead of a solid rectangle.
+/// Use opposite corners to form an axis-aligned ring. Filled figures
+/// ignore the stroke width. Otherwise stroke each usable side separately.
 pub(super) fn rect_polygons(
     start: [f64; 2],
     end: [f64; 2],
@@ -39,10 +35,11 @@ pub(super) fn rect_polygons(
     closed_stroke_polygons(&corners, width)
 }
 
-/// Build filled or stroked circle graphics.
-///
-/// Stroked circles are sampled as short chord polygons. This is intentionally a
-/// readiness approximation, not a lossless circular-arc data structure.
+/// Estimate the radius from projected points. A filled circle uses this
+/// binary value as its native radius. An unfilled positive-radius circle
+/// starts on the positive X axis and requests at least sixteen chords.
+/// Rounded norms and start coordinates can collapse or overflow. Chords
+/// carry no containment guarantee. Check each emitted polygon for failure.
 pub(super) fn circle_polygons(
     center: [f64; 2],
     end: [f64; 2],
@@ -67,7 +64,8 @@ pub(super) fn circle_polygons(
     )
 }
 
-/// Build filled or stroked polygon graphics from a KiCad `(pts ...)` list.
+/// Require three positions for a filled polygon. Otherwise stroke
+/// the supplied path, closing it only for three or more positions.
 pub(super) fn polygon_polygons(points: &[[f64; 2]], width: f64, filled: bool) -> Vec<Polygon<f64>> {
     if filled {
         if points.len() < 3 {
@@ -79,6 +77,9 @@ pub(super) fn polygon_polygons(points: &[[f64; 2]], width: f64, filled: bool) ->
     closed_stroke_polygons(points, width)
 }
 
+/// Stroke consecutive pairs with positive finite width. Skip unusable
+/// segments, keep a two-point line open and avoid a second closing edge.
+/// Rectangular strokes can leave gaps at turns.
 fn closed_stroke_polygons(points: &[[f64; 2]], width: f64) -> Vec<Polygon<f64>> {
     if points.len() < 2 || width <= 0.0 || !width.is_finite() {
         return Vec::new();
@@ -100,6 +101,8 @@ fn closed_stroke_polygons(points: &[[f64; 2]], width: f64) -> Vec<Polygon<f64>> 
     polygons
 }
 
+/// Binary64 norm of the projected displacement. The sum of squares
+/// can overflow or underflow even when the distance is representable.
 fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];

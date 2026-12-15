@@ -19,7 +19,9 @@ pub fn polygon_to_profile(polygon: Polygon<f64>, metadata: Option<LayerMetadata>
 /// An empty collection gives empty material. Repeated or covered inputs
 /// can share the original native boundary. Contiguous rectangles with a
 /// common span can merge before arrangement. Finite authored report
-/// polygons retain their input order and multiplicity.
+/// polygons retain their input order and multiplicity. An absent or
+/// nonfinite drawing blocks a requested report while the original native
+/// profiles remain available to geometry checks.
 /// Source or budget failures are retained by the returned owner; its checked
 /// queries report that failure. Retry failed construction with the source
 /// polygons in a fresh budget. Finite rings remain report-only views.
@@ -27,14 +29,7 @@ pub fn polygons_to_profile(
     polygons: Vec<Polygon<f64>>,
     metadata: Option<LayerMetadata>,
 ) -> PcbRegion {
-    let had_non_finite_input = polygons.iter().any(|polygon| {
-        polygon
-            .exterior()
-            .0
-            .iter()
-            .chain(polygon.interiors().iter().flat_map(|ring| ring.0.iter()))
-            .any(|coordinate| !coordinate.x.is_finite() || !coordinate.y.is_finite())
-    });
+    let had_non_finite_input = polygons.iter().any(Polygon::has_non_finite_coordinates);
     let source = metadata.as_ref().map(|m| m.name.as_str());
     let construction = crate::operations::evaluate("profile-aggregation", source, || {
         let region =
@@ -45,7 +40,9 @@ pub fn polygons_to_profile(
             })?;
         Ok((region, exact_input_polygon_bounds(&polygons)))
     });
-    let finite_projection = (!had_non_finite_input).then_some(MultiPolygon(polygons));
+    // Retain source occurrences even when a drawing failed. Reprojecting
+    // their union can erase both the failure and the profile identity.
+    let finite_projection = Some(MultiPolygon(polygons));
     match construction {
         Ok((region, exact_bounds)) => PcbRegion::new_with_exact_bounds_and_projection(
             region,

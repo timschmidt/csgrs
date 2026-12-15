@@ -21,6 +21,9 @@ mod rectangle_regressions;
 #[cfg(test)]
 mod pad_regressions;
 
+#[cfg(test)]
+mod sampling_regressions;
+
 pub(crate) use circle::circle_region;
 pub use pad::{chamfered_rect_polygon, rounded_rect_polygon, trapezoid_polygon};
 pub(crate) use pad::{rounded_chamfered_rect_region, trapezoid_region};
@@ -45,6 +48,8 @@ pub use violations::multipolygon_to_shapes;
 pub use violations::multipolygon_to_shapes_scalar;
 pub(crate) use violations::{polygon_area_scalar, polygon_bounds_scalar};
 
+/// Promote a prevalidated finite binary64 value to its exact dyadic.
+/// Callers must reject nonfinite inputs before reaching this invariant.
 pub(crate) fn exact_real(value: f64) -> hyperreal::Real {
     hyperreal::Real::try_from(value)
         .expect("DRC geometry distances must be finite before exact lifting")

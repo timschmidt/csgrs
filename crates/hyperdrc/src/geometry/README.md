@@ -22,6 +22,30 @@ boundaries regardless of report sampling. Native clamping preserves subnormal
 dimensions and limiting capsules, circles and chamfer diamonds. Trapezoid
 deltas follow KiCad's half-delta convention; excessive deltas remain failures.
 
+## Sampling and measurements
+
+A circle or rounded pad keeps its native curves when the requested
+drawing cannot be allocated. The exterior can then have no vertices.
+Use `PcbRegionExt::try_to_multipolygon` for a checked report. An absent
+or nonfinite drawing prevents publication. Native review still sees
+each source profile, even if several cover the same material.
+
+`arc_line_polygons` and `bezier_line_polygons` generate rectangular
+strokes from projected chords. Size overflow, a refused reservation
+or a nonfinite sample returns one failed polygon. Assemble the result
+with `polygons_to_profile` and check `try_into_native` before using it.
+An empty vector remains possible for invalid inputs or collapsed chords.
+These adapters provide no certified bound on the difference between
+the strokes and the original curve.
+
+For the signed area of stored vertices, call
+`polygon.exterior().signed_area()`. It sums exact dyadic products,
+closes the last edge implicitly and counts repeated windings. A ring
+can have zero signed area and still enclose material in separate lobes.
+`Polygon::signed_area` is a binary64 display value and can return NaN.
+
+## Native queries and reports
+
 `Polygon::try_area` and `try_bounds` measure the retained region under STRICT
 policy and preserve source, measurement and shared-budget failures. Only
 certified empty geometry has no bounds. Completed values may be cached, but

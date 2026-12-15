@@ -1,7 +1,11 @@
+//! Exercise rigid placement across native queries, caches and readiness review.
+
 use super::types::transform_exact_region;
 use super::{circle_polygon, polygons_to_profile, rect_polygon, transform_polygon};
 use crate::{PREDICATE_POLICY, Scalar};
 
+/// Force denial for both cold and warm rectangles. Check every escaped
+/// handoff and retry from the source in a fresh scope.
 fn denied_transform(origin: [f64; 2], angle: f64) {
     for warm in [false, true] {
         let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0);
@@ -39,16 +43,19 @@ fn denied_transform(origin: [f64; 2], angle: f64) {
 }
 
 #[test]
+/// Exercise the identity shortcut under an already denied budget.
 fn exhausted_identity_transform_cannot_escape_as_success() {
     denied_transform([0.0, 0.0], 0.0);
 }
 
 #[test]
+/// Rotate and translate under denial to exercise the general placement path.
 fn exhausted_rotated_transform_cannot_escape_as_success() {
     denied_transform([10.0, 20.0], 90.0);
 }
 
 #[test]
+/// A failed source must block the identity even if its report looks valid.
 fn native_affine_helper_rejects_retained_source_failure() {
     let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0)
         .with_exact_construction_error("retained affine input failure");
@@ -65,6 +72,8 @@ fn native_affine_helper_rejects_retained_source_failure() {
 }
 
 #[test]
+/// Compare strict and enclosing preview failures for a singular rotation
+/// factor with both provable and terminal zero representations.
 fn native_affine_policy_is_independent_of_enclosing_preview() {
     let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0);
     let sine = Scalar::e().sin();
@@ -98,6 +107,7 @@ fn native_affine_policy_is_independent_of_enclosing_preview() {
 }
 
 #[test]
+/// Preserve the original construction diagnostic through a quarter-turn.
 fn public_affine_wrapper_retains_source_error() {
     let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0)
         .with_exact_construction_error("retained affine input failure");
@@ -112,6 +122,7 @@ fn public_affine_wrapper_retains_source_error() {
 }
 
 #[test]
+/// Keep each drawing count and check transformed disk area and exact bounds.
 fn native_affine_circle_geometry_does_not_depend_on_report_samples() {
     for samples in [17, 128] {
         let polygon = circle_polygon([0.0, 0.0], 2.0, samples);
@@ -133,6 +144,7 @@ fn native_affine_circle_geometry_does_not_depend_on_report_samples() {
 }
 
 #[test]
+/// A fresh zero allowance still permits a rotation that consumes no metered work.
 fn fresh_zero_budget_allows_transforms_that_need_no_refinement() {
     let polygon = circle_polygon([0.0, 0.0], 2.0, 17);
     let transformed =
@@ -152,6 +164,8 @@ fn fresh_zero_budget_allows_transforms_that_need_no_refinement() {
 }
 
 #[test]
+/// Transform an empty disk twice, once with an attached failure. Only the
+/// valid source can supply zero area and certified absence of extrema.
 fn empty_transform_distinguishes_valid_empty_geometry_from_failed_source() {
     let empty = circle_polygon([0.0, 0.0], 0.0, 17);
     let transformed = transform_polygon(&empty, [3.0, -4.0], 90.0);
@@ -166,6 +180,7 @@ fn empty_transform_distinguishes_valid_empty_geometry_from_failed_source() {
 }
 
 #[test]
+/// Check the transformed hole using exact material, void and edge probes.
 fn affine_rotation_preserves_material_hole_and_boundary_membership() {
     let outer = rect_polygon([2.0, 2.0], [4.0, 4.0], 0.0);
     let hole = rect_polygon([1.5, 1.5], [1.0, 1.0], 0.0);
@@ -194,6 +209,8 @@ fn affine_rotation_preserves_material_hole_and_boundary_membership() {
 }
 
 #[test]
+/// Transport the full rational cap and its unavailable integral even though
+/// the transformed drawing can be measured.
 fn full_degree_five_native_transform_does_not_substitute_report_chords() {
     use hypercurve::{
         Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
@@ -238,6 +255,8 @@ fn full_degree_five_native_transform_does_not_substitute_report_chords() {
 }
 
 #[test]
+/// Transform one warm source concurrently under exhaustion and preview.
+/// Denied workers cannot reuse another worker’s completed transform.
 fn shared_affine_sources_keep_thread_budget_and_preview_scopes_separate() {
     let polygon = circle_polygon([0.0, 0.0], 2.0, 17);
     polygon.try_area().unwrap();
@@ -276,6 +295,8 @@ fn shared_affine_sources_keep_thread_budget_and_preview_scopes_separate() {
 }
 
 #[test]
+/// Carry a denied transform through aggregation and feature review to a
+/// blocking coverage row with the original layer label.
 fn denied_affine_geometry_reaches_a_blocking_readiness_receipt() {
     let polygon = rect_polygon([0.0, 0.0], [2.0, 4.0], 0.0);
     let mut escaped = None;

@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC sampling and report failures (15 December 2026)
+
+Keep checked reservation and explicit report failures. A rounded pad
+reserves space for the closing vertex as well as the four inclusive
+corner ranges. Stroke constructors retain the preceding point and
+reserve one possible polygon per interval over all spans. This avoids
+a separate sample array but can reserve unused capacity when chords
+collapse. Revisit sparse output and memory use on long paths at the
+next release. The [audit](rustdoc-audit.md) records failure controls.
+
+Compared with `ae7149909` in nine alternating release pairs on CPU
+17 during concurrent builds. Each row times twelve constructions
+including individual profile assembly, native area and checked
+projection. Outside the timers, the probe compared the area text,
+projected extrema and drawing vertex bytes for all 600 outputs per
+process. All 160,210 bytes matched.
+
+| Workload | Earlier median ms | Current median ms |
+| --- | ---: | ---: |
+| Disk with 64 samples | 6.077 | 6.182 |
+| Rotated rounded pad with 16 steps per corner | 32.250 | 32.050 |
+| Clockwise arc with 24 chords | 57.159 | 57.221 |
+| Two cubic spans with 12 chords each | 57.649 | 57.604 |
+
+Median process peak RSS went from 23,416 to 23,492 KiB. Polygon
+size stayed at 104 bytes on this host. The release CLI decreased
+from 46,788,336 to 46,764,424 bytes. The development probe decreased
+from 26,755,336 to 26,755,240 bytes. These measurements establish
+neither a speedup nor a total allocation limit.
+
 ### HyperDRC outline contacts and recesses (15 December 2026)
 
 Keep the original traversal for line rings and use native curves on
