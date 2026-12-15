@@ -60064,12 +60064,71 @@ handwritten trait members without prose, plus 19 derived members.
 The scope scan references 2,910 of 3,225 Rust files including partial
 reviews. Repository-wide and configuration coverage remain open.
 
+## Memory sweep worker and scaling reports (2026-12-14)
+
+### Source review and regressions
+
+Completed the line-by-line review of
+`crates/comparisons/src/bin/memory_sweep.rs` at `c6ccd8399` and after
+the changes. Followed the native hooks, packed records and ownership in
+`crates/comparisons/cpp/exactcore_memory.cpp` and its header through the
+worker and `crates/comparisons/scripts/analyze-memory.mjs`. The owning
+comparison layer applies P6, P8, P9 and P35–P37 to the three translated
+integer case families, their repetitions and the Linux measurements.
+
+Three new tests failed before correction. A left turn in the first
+on-line slot passed as a decision. Duplicate sizes 4 and 04 produced
+the same measurement key. A field marked bytes was multiplied by 1024.
+The report regression also reproduced a crash on a valid materialized-only
+selection. A six-case replay showed that the old Rust checksum was twelve
+for every family at two repetitions, irrespective of the geometry.
+
+Each case now checks its class and Rust receipt before contributing to the
+result. The streaming and retained-output loops use the same Rust checks.
+The native side tests its own orientation convention, closed containment
+and intersection dimension. Scaling TSV labels add `.checked` while
+the command selectors stay unchanged. The analyzer separates historical
+and current rows, checks work counts and duplicate keys, and skips output
+differences across unequal configurations. Checksums remain local
+observations. See the [measurement definitions](../../crates/comparisons/INTEGRATION.md#memory-scaling-checks).
+
+Packed extents and batch capacities are checked before use. The C++ run
+boundary catches allocation and execution exceptions and publishes the
+checksum only on success. A Rust owner releases the native handle on
+sampling and execution errors as well as normal teardown. Regressions
+exercise both modes, missing and overflowing process readings, malformed
+records, terminal and unknown receipts, a wrong native result and an
+overflowing reservation followed by successful reuse. A separate failed
+worker with two cases and u64::MAX repetitions left no report.
+
+### Checks and limits
+
+Serialized comparison tests passed 125 with 18 ignored across all features.
+All 11 worker tests also passed with the default test scheduler. The
+dev-profile grid completed 392 isolated workers for 196 pairs, including
+all 160 fixed operations, at two repetitions. The analyzer read the grid
+in summary, Markdown and JSON formats and reported all three families
+on a separate materialized-only quick grid. All three Node tests and
+19 audit-script tests passed. Comparison Clippy across all targets and
+features with warnings denied, both formatting checks and diff checks
+passed. Full CI was waived.
+
+Private Rustdoc with warnings denied and a separate JSON inventory first
+exposed three undocumented tuple fields, then confirmed prose on all
+154 emitted worker declarations and five handwritten trait members.
+Inspected the expanded 11 worker tests and rendered fixture fields,
+native ownership, allocator, snapshot and case validation entries.
+The 19 derived trait members have no individual prose. This finishes the
+worker source review only. The earlier repository scope totals remain
+unchanged. The phase counters assume traffic fits u64, and process samples
+are successive Linux readings. Batch reservation checks supply no global
+resource bound. No allocation, latency or geometric closure claim follows.
+
 ## Next work
 
-Review the comparison memory worker, including its allocation and result
-accounting. Check the remaining polynomial comparison rows for differentiation, pseudo-remainders,
-GCD and square-free part. Verify which projection each adapter checks
-and qualify the archived rows where work differs.
+Check the remaining polynomial comparison rows for differentiation,
+pseudo-remainders, GCD and square-free part. Verify which projection each
+adapter checks and qualify the archived rows where work differs.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

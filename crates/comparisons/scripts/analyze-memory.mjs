@@ -37,7 +37,15 @@ function key(row) {
 
 const pairs = new Map();
 for (const row of rows) {
+  if (![row.cases, row.repetitions, row.work_items].every(
+    (count) => Number.isSafeInteger(count) && count > 0,
+  ) || row.cases * row.repetitions !== row.work_items) {
+    throw new Error("inconsistent or unrepresentable work_items for " + row.workload);
+  }
   const entry = pairs.get(key(row)) ?? {};
+  if (entry.exact?.library === row.library || entry.hyper?.library === row.library) {
+    throw new Error("duplicate measurement for " + row.library + " " + row.workload);
+  }
   if (row.library === "exactCorelib") entry.exact = row;
   else if (row.library === "Hyper") entry.hyper = row;
   else throw new Error(`unknown library ${row.library}`);
@@ -45,6 +53,9 @@ for (const row of rows) {
 }
 for (const [pairKey, pair] of pairs) {
   if (!pair.exact || !pair.hyper) throw new Error(`incomplete pair ${pairKey}`);
+  if (pair.exact.repetitions !== pair.hyper.repetitions) {
+    throw new Error("inconsistent repetitions for " + pairKey);
+  }
 }
 
 function operationTraffic(row) {
@@ -114,7 +125,8 @@ function largestRows(workload, mode, library) {
     .sort((left, right) => left.cases - right.cases);
 }
 
-const scalingWorkloadNames = ["line-point", "triangle-point", "triangle-pair"];
+const scalingWorkloadNames = ["line-point", "triangle-point", "triangle-pair"]
+  .flatMap((name) => [name, name + ".checked"]);
 const workloads = scalingWorkloadNames.filter((workload) =>
   rows.some((row) => row.workload === workload),
 );
@@ -122,11 +134,19 @@ const modes = ["streaming", "materialized"].filter((mode) =>
   rows.some((row) => row.mode === mode),
 );
 
+const streamingWorkloads = workloads.filter((workload) =>
+  rows.some((row) => row.workload === workload && row.mode === "streaming"),
+);
+const materializedOnly = workloads.filter((name) => !streamingWorkloads.includes(name));
+
 const slopes = [];
 for (const workload of workloads) {
   for (const library of ["exactCorelib", "Hyper"]) {
     const selected = largestRows(workload, "streaming", library);
     if (selected.length === 0) continue;
+    if (selected.some((row) => row.repetitions !== selected[0].repetitions)) {
+      throw new Error("inconsistent repetitions across sizes for " + workload);
+    }
     slopes.push({
       workload,
       library,
@@ -172,7 +192,7 @@ const comparableOperations = [...pairs.values()]
   }));
 
 function summaryObject() {
-  const largestStreaming = workloads.map((workload) => {
+  const largestStreaming = streamingWorkloads.map((workload) => {
     const exact = largestRows(workload, "streaming", "exactCorelib").at(-1);
     const hyper = largestRows(workload, "streaming", "Hyper").at(-1);
     return {
@@ -212,7 +232,9 @@ function summaryObject() {
     const hyperStreaming = largestRows(workload, "streaming", "Hyper").at(-1);
     const exactMaterialized = largestRows(workload, "materialized", "exactCorelib").at(-1);
     const hyperMaterialized = largestRows(workload, "materialized", "Hyper").at(-1);
-    if (!exactStreaming || !hyperStreaming || !exactMaterialized || !hyperMaterialized) {
+    if (!exactStreaming || !hyperStreaming || !exactMaterialized || !hyperMaterialized ||
+        exactStreaming.cases !== exactMaterialized.cases ||
+        exactStreaming.repetitions !== exactMaterialized.repetitions) {
       return [];
     }
     return [
@@ -254,7 +276,10 @@ function markdown() {
   let output = "## Generated memory-sweep analysis\n\n";
   output += `Input: \`${input}\`  \n`;
   output += `${rows.length} worker measurements / ${pairs.size} paired configurations.\n\n`;
-  if (workloads.length > 0) {
+  if (materializedOnly.length > 0) {
+    output += `Materialized-only workloads in the complete table: ${materializedOnly.join(", ")}.\n\n`;
+  }
+  if (streamingWorkloads.length > 0) {
     output += "### Largest streaming fixtures\n\n";
     output +=
       "| Workload | Cases | Retained exact / Hyper | Execution allocation traffic per item, exact / Hyper | Post-operation growth exact / Hyper | Ephemeral peak exact / Hyper | Residual exact / Hyper |\n";
@@ -317,7 +342,15 @@ if (format === "json") {
   for (const item of comparableOperations) {
     if (item.semanticStatus) process.stdout.write(`  ${qualifiedName(item.operation)}\n`);
   }
-  if (workloads.length > 0) {
+  for (const workload of materializedOnly) {
+    const exact = largestRows(workload, "materialized", "exactCorelib").at(-1);
+    const hyper = largestRows(workload, "materialized", "Hyper").at(-1);
+    process.stdout.write(
+      `Materialized only, ${workload} n=${exact.cases}, ephemeral peak E/H ` +
+      `${bytes(exact.operation_ephemeral_peak_bytes)} / ${bytes(hyper.operation_ephemeral_peak_bytes)}\n`,
+    );
+  }
+  if (streamingWorkloads.length > 0) {
     process.stdout.write("Largest streaming fixture results:\n");
     for (const item of summaryObject().largestStreaming) {
       process.stdout.write(

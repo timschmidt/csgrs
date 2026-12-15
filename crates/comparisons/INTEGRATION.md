@@ -70,6 +70,41 @@ After staging, `python3 scripts/verify-import.py --staged` additionally checks
 every imported index blob and mode, including the canonical LFS pointers, so
 line-ending or filter transformations cannot silently alter the stored archive.
 
+## Memory scaling checks
+
+The [worker](src/bin/memory_sweep.rs) uses Linux `/proc/self/status` and
+`/proc/self/smaps_rollup`. Missing fields, unexpected units and byte
+overflow fail the sample. These readings include allocator metadata,
+process startup and the packed coordinates generated before the baseline.
+The allocator counters track requested payloads. Each phase resets traffic
+and carries the preceding live bytes into its starting peak. A resize
+contributes its entire destination size to traffic.
+
+Pass the original names to `--workloads`. The TSV adds `.checked` to each
+scaling workload so archived and checked rows stay separate. Both runners
+validate each case at every repetition. Rust requires certified decisions.
+
+| Selector | Repeating Rust classes | Native observations |
+| --- | --- | --- |
+| `line-point` | On, left, right | Directed side 0, −1, 1 |
+| `triangle-point` | Interior, edge, exterior | Closed containment true, true, false |
+| `triangle-pair` | Noncoplanar intersection, disjoint | Intersection dimension 1, −1 |
+
+The scaling checksum counts completed Rust queries. CORE sums containment
+flags or adds two to each side or dimension before summing. The archived
+Rust checksum gave one to every decision and two to every unknown, so
+it could miss a wrong or approximate answer. Fixed catalog rows store
+repetitions as their checksum. No checksum proves geometric equivalence.
+
+Streaming consumes each answer immediately. Materialization retains every
+Rust outcome or native integer through the last query. Both release the
+vector before sampling operation memory. The peak includes that storage.
+The [analyzer](scripts/analyze-memory.mjs) requires unique pairs with
+matching work counts. It reports a per-result peak difference only when
+the largest streaming and materialized samples use the same size and
+repetition count. A materialized-only run still supplies the full paired
+table. Peak differences also reflect temporary storage and cache behavior.
+
 ## Checked geometry workloads
 
 Use a fresh results directory. Append `.checked` to each archived `curve.*`,

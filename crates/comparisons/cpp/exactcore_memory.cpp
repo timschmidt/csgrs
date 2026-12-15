@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <vector>
 
 #define CORE_LEVEL 3
@@ -296,6 +297,7 @@ public:
            ++repetition) {
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const int result = cases_[index].line.orientation(cases_[index].query);
+          check(index, result);
           outputs.push_back(result);
           checksum += static_cast<std::uint64_t>(result + 2);
         }
@@ -306,6 +308,7 @@ public:
            ++repetition) {
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const int result = cases_[index].line.orientation(cases_[index].query);
+          check(index, result);
           observe(result);
           checksum += static_cast<std::uint64_t>(result + 2);
         }
@@ -316,6 +319,13 @@ public:
   }
 
 private:
+  // Expected LinePoint results follow the fixed record cycle in generate_coordinates.
+  static void check(std::size_t index, int result) {
+    const int expected = index % 3 == 0 ? 0 : (index % 3 == 1 ? -1 : 1);
+    if (result != expected)
+      throw std::runtime_error("unexpected LinePoint classification");
+  }
+
   std::vector<LinePointCase> cases_;
 };
 
@@ -347,6 +357,7 @@ public:
            ++repetition) {
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const int result = cases_[index].triangle.contains(cases_[index].query);
+          check(index, result);
           outputs.push_back(result);
           checksum += static_cast<std::uint64_t>(result);
         }
@@ -358,6 +369,7 @@ public:
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const bool result =
               cases_[index].triangle.contains(cases_[index].query);
+          check(index, result);
           observe(result);
           checksum += static_cast<std::uint64_t>(result);
         }
@@ -368,6 +380,13 @@ public:
   }
 
 private:
+  // Expected TrianglePoint results follow the fixed record cycle in generate_coordinates.
+  static void check(std::size_t index, int result) {
+    const int expected = index % 3 != 2;
+    if (result != expected)
+      throw std::runtime_error("unexpected TrianglePoint classification");
+  }
+
   std::vector<TrianglePointCase> cases_;
 };
 
@@ -401,6 +420,7 @@ public:
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const int result =
               cases_[index].left.intersects(cases_[index].right);
+          check(index, result);
           outputs.push_back(result);
           checksum += static_cast<std::uint64_t>(result + 2);
         }
@@ -412,6 +432,7 @@ public:
         for (std::size_t index = 0; index < cases_.size(); ++index) {
           const int result =
               cases_[index].left.intersects(cases_[index].right);
+          check(index, result);
           observe(result);
           checksum += static_cast<std::uint64_t>(result + 2);
         }
@@ -422,6 +443,13 @@ public:
   }
 
 private:
+  // Expected TrianglePair results follow the fixed record cycle in generate_coordinates.
+  static void check(std::size_t index, int result) {
+    const int expected = index % 2 == 0 ? 1 : -1;
+    if (result != expected)
+      throw std::runtime_error("unexpected TrianglePair classification");
+  }
+
   std::vector<TrianglePairCase> cases_;
 };
 
@@ -487,12 +515,20 @@ ec_memory_fixture_new(int workload, const std::int64_t *coordinates,
   }
 }
 
-extern "C" std::uint64_t
-ec_memory_fixture_run(ec_memory_fixture *fixture, std::uint64_t repetitions,
-                      int materialize_outputs) {
-  if (!fixture)
+extern "C" int ec_memory_fixture_run(ec_memory_fixture *fixture,
+                                     std::uint64_t repetitions,
+                                     int materialize_outputs,
+                                     std::uint64_t *checksum) {
+  if (!fixture || !checksum || repetitions == 0)
+    return -1;
+  try {
+    *checksum = fixture->run(repetitions, materialize_outputs != 0);
     return 0;
-  return fixture->run(repetitions, materialize_outputs != 0);
+  } catch (const std::bad_alloc &) {
+    return -2;
+  } catch (...) {
+    return -3;
+  }
 }
 
 extern "C" void ec_memory_fixture_free(ec_memory_fixture *fixture) {

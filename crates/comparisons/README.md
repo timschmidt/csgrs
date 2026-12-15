@@ -76,6 +76,9 @@ automatically enables the curve, mesh, and path fixtures needed for exhaustive
 coverage. Pass `--operations-only` or `--scaling-only` to select one campaign,
 `--operations` to select concrete IDs, or `--quick` for a 50-worker smoke run.
 `--list-operations` prints the catalog, and `--help` lists all controls.
+Scaling selectors keep their original names. Their TSV workload names
+now end in `.checked`. The [memory worker guide](INTEGRATION.md#memory-scaling-checks)
+explains the per-case checks, Linux counters and output lifetimes.
 
 Each paired case now registers three functions:
 

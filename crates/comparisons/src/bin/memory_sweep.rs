@@ -1,5 +1,14 @@
 //! Isolated allocator instrumentation for every comparable operation plus
-//! retained-geometry size sweeps.
+//! retained-geometry size sweeps on Linux. The parent starts a fresh process
+//! per library and configuration. Each child samples construction, repeated
+//! execution and teardown separately. Requested payload bytes omit allocator
+//! overhead. Process memory includes runtime and instrumentation costs.
+//!
+//! Scaling rows check every generated answer. Catalog rows measure the
+//! individual runner contracts, which vary in the evidence they check.
+//! The TSV checksum is local to its runner and cannot certify agreement.
+//! Counters assume traffic fits u64 and snapshots are taken at quiescent
+//! phase boundaries. There is no whole-process memory or time budget.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::env;
@@ -16,40 +25,64 @@ use exactcore_hyper_comparison::{
     COMPARABLE_OPERATION_IDS, HyperMemoryOperation, PreparedBenchmark,
 };
 use hyperlimit::{
-    Point2, Point3, PredicateOutcome, PredicatePolicy, classify_point_line,
-    classify_point_triangle3, classify_triangle_triangle3,
+    Certainty, LineSide, Point2, Point3, PredicateOutcome, PredicatePolicy, Triangle3Location,
+    TriangleTriangleIntersection, classify_point_line, classify_point_triangle3,
+    classify_triangle_triangle3,
 };
 use hyperreal::Real;
 
+/// Permit the −512 terminal during scaling queries. Only certified outcomes pass validation.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Tag each Rust allocation so teardown can detect an inconsistent header.
 const ALLOCATION_MAGIC: u64 = 0x4859_5045_524d_454d;
+/// Relative report destination when the parent receives no output override.
 const DEFAULT_OUTPUT: &str = "target/memory-sweep/results.tsv";
 
+/// Admit new Rust allocation events in the active phase. Previously counted blocks retain their
+/// live-byte contribution while tracking is paused.
 static TRACKING_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Successful fresh Rust payload allocations in this phase, including zero-filled blocks.
 static ALLOCATION_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Successful resize requests issued while tracking was enabled.
 static REALLOCATION_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Releases of counted blocks during this phase, including blocks from earlier phases.
 static DEALLOCATION_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Sum of requested fresh payload sizes, excluding headers and alignment gaps.
 static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Sum of new payload sizes on tracked resizes, including shrinking requests.
 static REALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Sum of the last requested sizes of counted blocks freed in this phase.
 static DEALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Bytes in all outstanding counted Rust payloads across phase boundaries.
 static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Largest observed live total since reset, initially the carried live total.
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// Metadata stored at the system allocation base, before the aligned Rust payload.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 struct AllocationHeader {
+    /// Last successful payload size, checked against the caller layout.
     requested_size: usize,
+    /// Allocator tag checked before freeing or resizing a block.
     magic: u64,
+    /// True once a tracked allocation or resize admitted this block to the live total.
     counted: bool,
 }
 
+/// Forward to System with a private header. Accounting uses atomics and performs no additional
+/// heap allocations inside allocator callbacks.
 struct TrackingAllocator;
 
+/// Combine header and payload, returning the padded system layout and aligned payload offset.
+/// Reject size or padding overflow.
 fn allocation_layout(layout: Layout) -> Option<(Layout, usize)> {
     let (combined, offset) = Layout::new::<AllocationHeader>().extend(layout).ok()?;
     Some((combined.pad_to_align(), offset))
 }
 
+/// Publish a larger live total using a relaxed compare-and-swap loop. A competing larger
+/// observation wins.
 fn update_peak(candidate: u64) {
     let mut peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
     while candidate > peak {
@@ -65,6 +98,7 @@ fn update_peak(candidate: u64) {
     }
 }
 
+/// Charge a newly counted payload to both phase traffic and live storage.
 fn record_allocation(size: usize) {
     ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
     ALLOCATED_BYTES.fetch_add(size as u64, Ordering::Relaxed);
@@ -72,6 +106,8 @@ fn record_allocation(size: usize) {
     update_peak(live);
 }
 
+/// Charge the whole new request to resize traffic. Adjust an existing contribution by the size
+/// change or admit the entire resized block.
 fn record_reallocation(old_size: usize, new_size: usize, was_counted: bool) {
     REALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
     REALLOCATED_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
@@ -83,6 +119,8 @@ fn record_reallocation(old_size: usize, new_size: usize, was_counted: bool) {
     }
 }
 
+/// Adjust live storage for a counted resize even when event tracking is off. Only growth can
+/// raise the peak.
 fn resize_live_bytes(old_size: usize, new_size: usize) {
     if new_size >= old_size {
         let added = (new_size - old_size) as u64;
@@ -93,6 +131,8 @@ fn resize_live_bytes(old_size: usize, new_size: usize) {
     }
 }
 
+/// Remove a counted block from live storage. Record release traffic only inside a measured
+/// phase.
 fn record_deallocation(size: usize, count_event: bool) {
     LIVE_BYTES.fetch_sub(size as u64, Ordering::Relaxed);
     if count_event {
@@ -105,6 +145,8 @@ fn record_deallocation(size: usize, count_event: bool) {
 // a private header. Deallocation and reallocation reconstruct exactly that
 // layout from the caller-supplied original layout.
 unsafe impl GlobalAlloc for TrackingAllocator {
+    /// Reserve header and payload, charge only enabled allocations and return the aligned payload.
+    /// A layout or system allocation failure returns null.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let Some((combined, offset)) = allocation_layout(layout) else {
             return std::ptr::null_mut();
@@ -129,6 +171,8 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         unsafe { base.add(offset) }
     }
 
+    /// Request zeroed system storage and initialize only the header before returning the aligned
+    /// zeroed payload. Failure returns null.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let Some((combined, offset)) = allocation_layout(layout) else {
             return std::ptr::null_mut();
@@ -153,6 +197,8 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         unsafe { base.add(offset) }
     }
 
+    /// Recover the base from the original layout, abort on inconsistent header metadata and retire
+    /// counted bytes before returning storage to System.
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         let Some((combined, offset)) = allocation_layout(layout) else {
             std::process::abort();
@@ -174,6 +220,8 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         unsafe { System.dealloc(base, combined) };
     }
 
+    /// Resize the combined block at unchanged alignment. Failure returns null and leaves the
+    /// original allocation valid. Success preserves tracking membership across phase changes.
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let Some((old_combined, old_offset)) = allocation_layout(layout) else {
             return std::ptr::null_mut();
@@ -222,23 +270,37 @@ unsafe impl GlobalAlloc for TrackingAllocator {
     }
 }
 
+/// Install the header-aware allocator for all Rust allocations in this binary, including the
+/// parent and unmeasured setup.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
+/// One C-compatible snapshot shared by both measurement paths. Values count requested bytes,
+/// excluding tracking metadata and allocator rounding.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 struct AllocationStats {
+    /// Number of fresh allocations recorded in this phase.
     allocation_count: u64,
+    /// Number of successful resize events recorded in this phase.
     reallocation_count: u64,
+    /// Number of recorded frees of counted blocks.
     deallocation_count: u64,
+    /// Total payload requested through new allocations in this phase.
     allocated_bytes: u64,
+    /// Total destination sizes of resizes, including bytes carried forward.
     reallocated_bytes: u64,
+    /// Total payload sizes released by recorded free events.
     deallocated_bytes: u64,
+    /// Outstanding counted payload across all phases at snapshot time.
     live_bytes: u64,
+    /// Maximum outstanding payload since reset including the starting baseline.
     peak_live_bytes: u64,
 }
 
 impl AllocationStats {
+    /// Read the Rust atomics after a phase. Concurrent updates could make the individual readings
+    /// inconsistent.
     fn rust_snapshot() -> Self {
         Self {
             allocation_count: ALLOCATION_COUNT.load(Ordering::Relaxed),
@@ -253,6 +315,8 @@ impl AllocationStats {
     }
 }
 
+/// Start a fresh traffic interval while carrying outstanding bytes into the new peak baseline.
+/// Requires a quiescent allocator.
 fn rust_tracking_reset() {
     ALLOCATION_COUNT.store(0, Ordering::Relaxed);
     REALLOCATION_COUNT.store(0, Ordering::Relaxed);
@@ -263,41 +327,63 @@ fn rust_tracking_reset() {
     PEAK_LIVE_BYTES.store(LIVE_BYTES.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
+/// Toggle Rust event collection around a worker phase. This leaves existing headers and totals
+/// intact.
 fn rust_tracking_enable(enabled: bool) {
     TRACKING_ENABLED.store(enabled, Ordering::SeqCst);
 }
 
+/// Opaque native base class. Only pointers returned by the C++ factory may be passed to
+/// execution and release.
 #[repr(C)]
 struct ExactMemoryFixture {
+    /// Mark the native object as opaque. Rust never reads this field.
     _private: [u8; 0],
 }
 
 unsafe extern "C" {
+    /// Install the process-wide GMP hooks before using native fixtures. Zero means the hooks are
+    /// installed.
     fn ec_memory_tracking_init() -> c_int;
+    /// Use a nonzero flag to count C++ and GMP allocation events. The hooks remain installed across
+    /// phases.
     fn ec_memory_tracking_enable(enabled: c_int);
+    /// Clear native traffic counters while preserving live storage as the new peak baseline.
     fn ec_memory_tracking_reset();
+    /// Copy eight counters into a writable C-layout record. A null pointer is ignored.
     fn ec_memory_tracking_snapshot(output: *mut AllocationStats);
+    /// Release the MPFR cache after native fixtures have been destroyed.
     fn ec_memory_release_caches();
+    /// Copy packed records with 6, 12 or 18 coordinates per case for selectors 0, 1 or 2. The
+    /// caller guarantees the readable extent. Null signals failure.
     fn ec_memory_fixture_new(
         workload: c_int,
         coordinates: *const i64,
         case_count: usize,
     ) -> *mut ExactMemoryFixture;
+    /// Check repeated queries on a live handle. Only status zero writes the checksum. Negative
+    /// status reports invalid arguments, allocation failure or a failed run.
     fn ec_memory_fixture_run(
         fixture: *mut ExactMemoryFixture,
         repetitions: u64,
         materialize_outputs: c_int,
-    ) -> u64;
+        checksum: *mut u64,
+    ) -> c_int;
+    /// Destroy a factory-owned C++ fixture. The handle must never be used again.
     fn ec_memory_fixture_free(fixture: *mut ExactMemoryFixture);
 }
 
+/// Select the allocator and geometry implementation for one isolated measurement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Library {
+    /// Native C++ operators and GMP hooks.
     ExactCore,
+    /// Rust allocation tracking around the Hyper implementation.
     Hyper,
 }
 
 impl Library {
+    /// Accept the report spellings and their lowercase command aliases. Reject unknown libraries.
     fn parse(value: &str) -> Result<Self, String> {
         match value {
             "exactCorelib" | "exact" => Ok(Self::ExactCore),
@@ -306,6 +392,7 @@ impl Library {
         }
     }
 
+    /// Canonical implementation label identifying one side of a TSV pair.
     const fn name(self) -> &'static str {
         match self {
             Self::ExactCore => "exactCorelib",
@@ -314,16 +401,22 @@ impl Library {
     }
 }
 
+/// Generated case families with matching packed layouts on both sides.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Workload {
+    /// Directed planar line and one side query.
     LinePoint,
+    /// Horizontal triangle and one coplanar point.
     TrianglePoint,
+    /// Horizontal and vertical triangles with alternating contact.
     TrianglePair,
 }
 
 impl Workload {
+    /// Default traversal order for the three scaling families.
     const ALL: [Self; 3] = [Self::LinePoint, Self::TrianglePoint, Self::TrianglePair];
 
+    /// Accept only the three public scaling selectors.
     fn parse(value: &str) -> Result<Self, String> {
         match value {
             "line-point" => Ok(Self::LinePoint),
@@ -333,6 +426,7 @@ impl Workload {
         }
     }
 
+    /// Return the CLI selector. Checked scaling reports append a version suffix.
     const fn name(self) -> &'static str {
         match self {
             Self::LinePoint => "line-point",
@@ -341,6 +435,7 @@ impl Workload {
         }
     }
 
+    /// Map the Rust family to its matching native constructor selector.
     const fn exact_id(self) -> c_int {
         match self {
             Self::LinePoint => 0,
@@ -349,6 +444,7 @@ impl Workload {
         }
     }
 
+    /// Number of signed scalars consumed by one native or Rust case.
     const fn coordinates_per_case(self) -> usize {
         match self {
             Self::LinePoint => 6,
@@ -357,6 +453,7 @@ impl Workload {
         }
     }
 
+    /// Six increasing case counts for this family, with smaller grids for larger fixtures.
     const fn default_sizes(self) -> &'static [usize] {
         match self {
             Self::LinePoint => &[8, 32, 128, 512, 2_048, 8_192],
@@ -366,15 +463,20 @@ impl Workload {
     }
 }
 
+/// Choose the lifetime of the repeated scaling outputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OutputMode {
+    /// Observe and release one result before processing the next.
     Streaming,
+    /// Retain all results through the last query, then release them before the operation snapshot.
     Materialized,
 }
 
 impl OutputMode {
+    /// Visit streaming before retained outputs unless explicitly overridden.
     const ALL: [Self; 2] = [Self::Streaming, Self::Materialized];
 
+    /// Accept the two output lifetime selectors or return a command error.
     fn parse(value: &str) -> Result<Self, String> {
         match value {
             "streaming" => Ok(Self::Streaming),
@@ -383,6 +485,7 @@ impl OutputMode {
         }
     }
 
+    /// Canonical lifetime spelling shared by worker arguments and TSV rows.
     const fn name(self) -> &'static str {
         match self {
             Self::Streaming => "streaming",
@@ -390,42 +493,68 @@ impl OutputMode {
         }
     }
 
+    /// Whether the worker needs space for every output across all repetitions.
     const fn materializes(self) -> bool {
         matches!(self, Self::Materialized)
     }
 }
 
+/// Linux byte readings for the entire child process including untracked setup and allocator
+/// overhead.
 #[derive(Clone, Copy, Debug, Default)]
 struct ProcessMemory {
+    /// Resident set reported by smaps_rollup.
     rss_bytes: u64,
+    /// Proportional resident share including apportioned shared pages.
     pss_bytes: u64,
+    /// Sum of private clean and dirty mappings.
     private_bytes: u64,
+    /// Process lifetime high-water resident set from status.
     vm_hwm_bytes: u64,
 }
 
+/// Read the first matching Linux field as an unsigned KiB count labeled kB. Reject absent
+/// fields, extra tokens, other units and byte overflow.
 fn parse_kib_field(text: &str, field: &str) -> Option<u64> {
-    text.lines().find_map(|line| {
-        let rest = line.strip_prefix(field)?;
-        let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
-        Some(kib * 1_024)
+    let mut words = text
+        .lines()
+        .find_map(|line| line.strip_prefix(field))?
+        .split_whitespace();
+    let kib = words.next()?.parse::<u64>().ok()?;
+    if words.next()? != "kB" || words.next().is_some() {
+        return None;
+    }
+    kib.checked_mul(1024)
+}
+
+/// Require all Linux readings. A missing value cannot establish zero memory use.
+fn memory_fields(status: &str, rollup: &str) -> Result<ProcessMemory, String> {
+    let read = |text: &str, field: &str| {
+        parse_kib_field(text, field)
+            .ok_or_else(|| format!("missing or invalid /proc field {field}"))
+    };
+    Ok(ProcessMemory {
+        rss_bytes: read(rollup, "Rss:")?,
+        pss_bytes: read(rollup, "Pss:")?,
+        private_bytes: read(rollup, "Private_Clean:")?
+            .checked_add(read(rollup, "Private_Dirty:")?)
+            .ok_or("private memory sum overflow")?,
+        vm_hwm_bytes: read(status, "VmHWM:")?,
     })
 }
 
+/// Read current Linux process counters outside allocator tracking. The
+/// two files are sampled successively and can reflect different instants.
 fn process_memory() -> Result<ProcessMemory, String> {
     let status = fs::read_to_string("/proc/self/status")
         .map_err(|error| format!("read /proc/self/status: {error}"))?;
     let rollup = fs::read_to_string("/proc/self/smaps_rollup")
         .map_err(|error| format!("read /proc/self/smaps_rollup: {error}"))?;
-    let private_clean = parse_kib_field(&rollup, "Private_Clean:").unwrap_or(0);
-    let private_dirty = parse_kib_field(&rollup, "Private_Dirty:").unwrap_or(0);
-    Ok(ProcessMemory {
-        rss_bytes: parse_kib_field(&rollup, "Rss:").unwrap_or(0),
-        pss_bytes: parse_kib_field(&rollup, "Pss:").unwrap_or(0),
-        private_bytes: private_clean + private_dirty,
-        vm_hwm_bytes: parse_kib_field(&status, "VmHWM:").unwrap_or(0),
-    })
+    memory_fields(&status, &rollup)
 }
 
+/// Deterministically translate the fixtures on a bounded xy grid and cycle through seventeen
+/// heights. Translations can repeat.
 fn coordinate_origin(index: usize) -> (i64, i64, i64) {
     let x = ((index % 256) * 37) as i64;
     let y = (((index / 256) % 256) * 41) as i64;
@@ -433,8 +562,28 @@ fn coordinate_origin(index: usize) -> (i64, i64, i64) {
     (x, y, z)
 }
 
-fn generate_coordinates(workload: Workload, count: usize) -> Vec<i64> {
-    let mut coordinates = Vec::with_capacity(count * workload.coordinates_per_case());
+/// Check packed record width before allocating or crossing the native boundary.
+fn coordinate_count(workload: Workload, count: usize) -> Result<usize, String> {
+    count
+        .checked_mul(workload.coordinates_per_case())
+        .ok_or_else(|| "coordinate count overflow".to_owned())
+}
+
+/// Reserve storage for a complete batch. Report capacity or allocator refusal
+/// before appending any results. Kernel workspace is allocated separately.
+fn batch<T>(count: usize) -> Result<Vec<T>, String> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|e| format!("cannot reserve {count} elements: {e}"))?;
+    Ok(values)
+}
+
+/// Generate translated integer records. Lines cycle through on, left and
+/// right. Coplanar points cycle through interior, edge and exterior. Triangle
+/// pairs alternate between a transverse segment and disjoint triangles.
+fn generate_coordinates(workload: Workload, count: usize) -> Result<Vec<i64>, String> {
+    let mut coordinates = batch(coordinate_count(workload, count)?)?;
     for index in 0..count {
         let (x, y, z) = coordinate_origin(index);
         match workload {
@@ -485,50 +634,114 @@ fn generate_coordinates(workload: Workload, count: usize) -> Vec<i64> {
         }
     }
     debug_assert_eq!(coordinates.len(), count * workload.coordinates_per_case());
-    coordinates
+    Ok(coordinates)
 }
 
+/// Embed a generated signed coordinate exactly in the Rust scalar layer.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Read the first two scalars of a checked packed slice. A shorter slice panics.
 fn point2(values: &[i64]) -> Point2 {
     Point2::new(real(values[0]), real(values[1]))
 }
 
+/// Read the first three scalars of a checked packed slice. A shorter slice panics.
 fn point3(values: &[i64]) -> Point3 {
     Point3::new(real(values[0]), real(values[1]), real(values[2]))
 }
 
+/// One exact supporting-line query.
 struct LinePointCase {
+    /// Origin of the directed support.
     from: Point2,
+    /// Distinct point choosing the positive direction.
     to: Point2,
+    /// Point tested for incidence or side.
     query: Point2,
 }
 
+/// One coplanar triangle membership query.
 struct TrianglePointCase {
+    /// Counterclockwise vertices in the translated xy plane.
     triangle: [Point3; 3],
+    /// Interior, edge or exterior point on the same plane.
     query: Point3,
 }
 
+/// Two bounded triangles in transverse planes.
 struct TrianglePairCase {
+    /// Horizontal base triangle.
     left: [Point3; 3],
+    /// Vertical triangle crossing the base or displaced beyond it.
     right: [Point3; 3],
 }
 
+/// Own all exact coordinates for a scaling worker across repeated passes.
 enum HyperFixture {
-    LinePoint(Vec<LinePointCase>),
-    TrianglePoint(Vec<TrianglePointCase>),
-    TrianglePair(Vec<TrianglePairCase>),
+    /// Retained planar line and point records.
+    LinePoint(
+        /// Queries in the on-line, left, right cycle.
+        Vec<LinePointCase>,
+    ),
+    /// Retained triangle and coplanar point records.
+    TrianglePoint(
+        /// Queries in the interior, edge, exterior cycle.
+        Vec<TrianglePointCase>,
+    ),
+    /// Retained noncoplanar pairs for contact classification.
+    TrianglePair(
+        /// Pairs alternating between transverse contact and separation.
+        Vec<TrianglePairCase>,
+    ),
 }
 
-fn outcome_code<T>(outcome: &PredicateOutcome<T>) -> u64 {
-    match outcome {
-        PredicateOutcome::Decided { .. } => 1,
-        PredicateOutcome::Unknown { .. } => 2,
+/// Validate the actual class and certainty at each generated index. Keep all
+/// native Rust receipts alive through the final observation in materialized
+/// mode. The returned count is only a traversal witness.
+fn run_cases<C, T: std::fmt::Debug>(
+    cases: &[C],
+    repetitions: u64,
+    mode: OutputMode,
+    classify: impl Fn(&C) -> PredicateOutcome<T>,
+    matches: impl Fn(usize, &T) -> bool,
+) -> Result<u64, String> {
+    let mut outputs = if mode.materializes() {
+        Some(batch(output_capacity(cases.len(), repetitions)?)?)
+    } else {
+        None
+    };
+    let mut completed = 0_u64;
+    for _ in 0..repetitions {
+        for (index, case) in cases.iter().enumerate() {
+            let outcome = classify(case);
+            match &outcome {
+                PredicateOutcome::Decided {
+                    value,
+                    certainty: Certainty::Exact | Certainty::Filtered,
+                    ..
+                } if matches(index, value) => {}
+                _ => {
+                    return Err(format!(
+                        "unexpected scaling result at case {index}: {outcome:?}"
+                    ));
+                }
+            }
+            if let Some(results) = &mut outputs {
+                results.push(outcome);
+            } else {
+                black_box(outcome);
+            }
+            completed += 1;
+        }
     }
+    black_box(&outputs);
+    Ok(black_box(completed))
 }
 
+/// Convert the repetition count to the host index width and check the number
+/// of results before reserving a materialized batch.
 fn output_capacity(cases: usize, repetitions: u64) -> Result<usize, String> {
     let repetitions = usize::try_from(repetitions)
         .map_err(|_| "repetition count does not fit usize".to_owned())?;
@@ -538,10 +751,15 @@ fn output_capacity(cases: usize, repetitions: u64) -> Result<usize, String> {
 }
 
 impl HyperFixture {
-    fn new(workload: Workload, coordinates: &[i64], count: usize) -> Self {
-        match workload {
+    /// Reject partial or surplus coordinate records before reserving the selected case vector. The
+    /// worker generates all records internally.
+    fn new(workload: Workload, coordinates: &[i64], count: usize) -> Result<Self, String> {
+        if coordinates.len() != coordinate_count(workload, count)? {
+            return Err("wrong coordinate count".into());
+        }
+        Ok(match workload {
             Workload::LinePoint => {
-                let mut cases = Vec::with_capacity(count);
+                let mut cases = batch(count)?;
                 for values in coordinates.as_chunks::<6>().0 {
                     cases.push(LinePointCase {
                         from: point2(values),
@@ -552,7 +770,7 @@ impl HyperFixture {
                 Self::LinePoint(cases)
             }
             Workload::TrianglePoint => {
-                let mut cases = Vec::with_capacity(count);
+                let mut cases = batch(count)?;
                 for values in coordinates.as_chunks::<12>().0 {
                     cases.push(TrianglePointCase {
                         triangle: [point3(values), point3(&values[3..]), point3(&values[6..])],
@@ -562,7 +780,7 @@ impl HyperFixture {
                 Self::TrianglePoint(cases)
             }
             Workload::TrianglePair => {
-                let mut cases = Vec::with_capacity(count);
+                let mut cases = batch(count)?;
                 for values in coordinates.as_chunks::<18>().0 {
                     cases.push(TrianglePairCase {
                         left: [point3(values), point3(&values[3..]), point3(&values[6..])],
@@ -575,135 +793,94 @@ impl HyperFixture {
                 }
                 Self::TrianglePair(cases)
             }
-        }
+        })
     }
 
+    /// Repeat the integer case cycle from index zero on every pass.
+    /// Even a decided classification must carry a certified receipt.
     fn run(&self, repetitions: u64, mode: OutputMode) -> Result<u64, String> {
         match self {
-            Self::LinePoint(cases) => {
-                let mut checksum = 0_u64;
-                if mode.materializes() {
-                    let mut outputs =
-                        Vec::with_capacity(output_capacity(cases.len(), repetitions)?);
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            outputs.push(classify_point_line(
-                                &case.from,
-                                &case.to,
-                                &case.query,
-                                POLICY,
-                            ));
+            Self::LinePoint(cases) => run_cases(
+                cases,
+                repetitions,
+                mode,
+                |case| classify_point_line(&case.from, &case.to, &case.query, POLICY),
+                |i, side| *side == [LineSide::On, LineSide::Left, LineSide::Right][i % 3],
+            ),
+            Self::TrianglePoint(cases) => run_cases(
+                cases,
+                repetitions,
+                mode,
+                |case| {
+                    let [a, b, c] = &case.triangle;
+                    classify_point_triangle3(a, b, c, &case.query, POLICY)
+                },
+                |i, location| {
+                    *location
+                        == [
+                            Triangle3Location::Inside,
+                            Triangle3Location::OnEdge,
+                            Triangle3Location::Outside,
+                        ][i % 3]
+                },
+            ),
+            Self::TrianglePair(cases) => run_cases(
+                cases,
+                repetitions,
+                mode,
+                |case| {
+                    let [a, b, c] = &case.left;
+                    let [d, e, f] = &case.right;
+                    classify_triangle_triangle3(a, b, c, d, e, f, POLICY)
+                },
+                |i, report| {
+                    report.relation
+                        == if i % 2 == 0 {
+                            TriangleTriangleIntersection::NonCoplanarIntersection
+                        } else {
+                            TriangleTriangleIntersection::Disjoint
                         }
-                    }
-                    checksum = outputs.iter().map(outcome_code).sum();
-                    black_box(&outputs);
-                } else {
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            let output =
-                                classify_point_line(&case.from, &case.to, &case.query, POLICY);
-                            checksum += outcome_code(&output);
-                            black_box(output);
-                        }
-                    }
-                }
-                Ok(black_box(checksum))
-            }
-            Self::TrianglePoint(cases) => {
-                let mut checksum = 0_u64;
-                if mode.materializes() {
-                    let mut outputs =
-                        Vec::with_capacity(output_capacity(cases.len(), repetitions)?);
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            outputs.push(classify_point_triangle3(
-                                &case.triangle[0],
-                                &case.triangle[1],
-                                &case.triangle[2],
-                                &case.query,
-                                POLICY,
-                            ));
-                        }
-                    }
-                    checksum = outputs.iter().map(outcome_code).sum();
-                    black_box(&outputs);
-                } else {
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            let output = classify_point_triangle3(
-                                &case.triangle[0],
-                                &case.triangle[1],
-                                &case.triangle[2],
-                                &case.query,
-                                POLICY,
-                            );
-                            checksum += outcome_code(&output);
-                            black_box(output);
-                        }
-                    }
-                }
-                Ok(black_box(checksum))
-            }
-            Self::TrianglePair(cases) => {
-                let mut checksum = 0_u64;
-                if mode.materializes() {
-                    let mut outputs =
-                        Vec::with_capacity(output_capacity(cases.len(), repetitions)?);
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            outputs.push(classify_triangle_triangle3(
-                                &case.left[0],
-                                &case.left[1],
-                                &case.left[2],
-                                &case.right[0],
-                                &case.right[1],
-                                &case.right[2],
-                                POLICY,
-                            ));
-                        }
-                    }
-                    checksum = outputs.iter().map(outcome_code).sum();
-                    black_box(&outputs);
-                } else {
-                    for _ in 0..repetitions {
-                        for case in cases {
-                            let output = classify_triangle_triangle3(
-                                &case.left[0],
-                                &case.left[1],
-                                &case.left[2],
-                                &case.right[0],
-                                &case.right[1],
-                                &case.right[2],
-                                POLICY,
-                            );
-                            checksum += outcome_code(&output);
-                            black_box(output);
-                        }
-                    }
-                }
-                Ok(black_box(checksum))
-            }
+                },
+            ),
         }
     }
 }
 
+/// One completed library measurement. The parent pairs rows by configuration and the analyzer
+/// checks repetition counts.
 #[derive(Clone, Debug)]
 struct MeasurementRow {
+    /// Implementation whose allocator supplied the phase snapshots.
     library: Library,
+    /// Checked scaling label or exact catalog operation ID.
     workload: String,
+    /// Lifetime of repeated query results.
     mode: OutputMode,
+    /// Retained input count, one for fixed operations.
     cases: usize,
+    /// Number of full traversals, validated before measurement.
     repetitions: u64,
+    /// Tracked traffic and live storage after retaining the inputs.
     fixture: AllocationStats,
+    /// Execution traffic and peak including any temporary output vector.
     operation: AllocationStats,
+    /// Teardown traffic and residual counted payload.
     drop_phase: AllocationStats,
+    /// Process snapshot before fixture construction, after any coordinate generation.
     baseline_memory: ProcessMemory,
+    /// Process snapshot after input retention.
     fixture_memory: ProcessMemory,
+    /// Process snapshot after the repeated calls and release of temporary outputs.
     operation_memory: ProcessMemory,
+    /// Process snapshot after teardown and any explicit cache cleanup.
     final_memory: ProcessMemory,
+    /// Fixed-operation repetition count, Rust scaling completion count or native sum of encoded
+    /// classifications. Values are implementation specific.
     checksum: u64,
 }
 
+/// Column order consumed by the memory analyzer. Each phase records the same eight allocator
+/// fields before derived deltas and process readings.
 const TSV_HEADER: &str = "library\tworkload\tmode\tcases\trepetitions\twork_items\t\
 fixture_allocation_count\tfixture_reallocation_count\tfixture_deallocation_count\tfixture_allocated_bytes\tfixture_reallocated_bytes\tfixture_deallocated_bytes\tfixture_live_bytes\tfixture_peak_live_bytes\t\
 operation_allocation_count\toperation_reallocation_count\toperation_deallocation_count\toperation_allocated_bytes\toperation_reallocated_bytes\toperation_deallocated_bytes\toperation_live_bytes\toperation_peak_live_bytes\toperation_peak_growth_bytes\toperation_ephemeral_peak_bytes\toperation_live_delta_bytes\t\
@@ -711,6 +888,8 @@ drop_allocation_count\tdrop_reallocation_count\tdrop_deallocation_count\tdrop_al
 baseline_rss_bytes\tfixture_rss_bytes\toperation_rss_bytes\tfinal_rss_bytes\tbaseline_pss_bytes\tfixture_pss_bytes\toperation_pss_bytes\tfinal_pss_bytes\tbaseline_private_bytes\tfixture_private_bytes\toperation_private_bytes\tfinal_private_bytes\tbaseline_vm_hwm_bytes\tfinal_vm_hwm_bytes\tchecksum";
 
 impl MeasurementRow {
+    /// Emit one tab-separated row. Peak growth uses the fixture baseline, ephemeral peak excludes
+    /// both endpoint live totals and the signed delta retains decreases.
     fn tsv(&self) -> String {
         let work_items = self.cases as u64 * self.repetitions;
         let peak_growth = self
@@ -778,6 +957,8 @@ impl MeasurementRow {
     }
 }
 
+/// Copy the native counters after disabling new events. The individual atomic loads do not form
+/// a concurrent transaction.
 fn exact_snapshot() -> AllocationStats {
     let mut stats = AllocationStats::default();
     // SAFETY: `stats` is a valid writable C-layout output record.
@@ -785,6 +966,60 @@ fn exact_snapshot() -> AllocationStats {
     stats
 }
 
+/// Own the native allocation until measured teardown or an early error.
+struct NativeFixture {
+    /// Non-null handle created by the matching C++ factory.
+    handle: NonNull<ExactMemoryFixture>,
+}
+
+impl NativeFixture {
+    /// Check slice length before passing the packed records to CORE. Construction
+    /// copies the coordinates, so the returned handle borrows no Rust memory.
+    fn new(workload: Workload, coordinates: &[i64], cases: usize) -> Result<Self, String> {
+        if coordinates.len() != coordinate_count(workload, cases)? {
+            return Err("wrong coordinate count".into());
+        }
+        // SAFETY: the constructor reads exactly the checked record extent.
+        let raw =
+            unsafe { ec_memory_fixture_new(workload.exact_id(), coordinates.as_ptr(), cases) };
+        let handle = NonNull::new(raw).ok_or("exactCore fixture construction failed")?;
+        Ok(Self { handle })
+    }
+
+    /// Run serially and publish the native checksum only after all checks pass.
+    fn run(&mut self, repetitions: u64, mode: OutputMode) -> Result<u64, String> {
+        let mut checksum = 0;
+        // SAFETY: the handle remains uniquely held. The output is writable
+        // throughout the call and no pointer to it is retained.
+        let status = unsafe {
+            ec_memory_fixture_run(
+                self.handle.as_ptr(),
+                repetitions,
+                c_int::from(mode.materializes()),
+                &mut checksum,
+            )
+        };
+        match status {
+            0 => Ok(checksum),
+            -1 => Err("invalid native sweep arguments".into()),
+            -2 => Err("native sweep allocation failed".into()),
+            _ => Err(format!(
+                "native sweep result check or execution failed ({status})"
+            )),
+        }
+    }
+}
+
+impl Drop for NativeFixture {
+    /// Release a constructed fixture exactly once, including on sampling errors.
+    fn drop(&mut self) {
+        // SAFETY: the native factory returned this live, exclusively owned handle.
+        unsafe { ec_memory_fixture_free(self.handle.as_ptr()) };
+    }
+}
+
+/// Measure native scaling construction, verified queries and teardown including MPFR cache
+/// release. A failed sample, construction or run returns no row.
 fn measure_exact(
     workload: Workload,
     mode: OutputMode,
@@ -805,12 +1040,10 @@ fn measure_exact(
         ec_memory_tracking_reset();
         ec_memory_tracking_enable(1);
     }
-    // SAFETY: the packed coordinate slice remains live for construction.
-    let native = unsafe { ec_memory_fixture_new(workload.exact_id(), coordinates.as_ptr(), cases) };
+    let native = NativeFixture::new(workload, coordinates, cases);
     // SAFETY: phase control is independent of fixture validity.
     unsafe { ec_memory_tracking_enable(0) };
-    let native =
-        NonNull::new(native).ok_or_else(|| "exactCore fixture construction failed".to_owned())?;
+    let mut native = native?;
     let fixture = exact_snapshot();
     let fixture_memory = process_memory()?;
 
@@ -819,16 +1052,10 @@ fn measure_exact(
         ec_memory_tracking_reset();
         ec_memory_tracking_enable(1);
     }
-    // SAFETY: the fixture remains alive and exactCore calls are serialized.
-    let checksum = unsafe {
-        ec_memory_fixture_run(
-            native.as_ptr(),
-            repetitions,
-            c_int::from(mode.materializes()),
-        )
-    };
+    let result = native.run(repetitions, mode);
     // SAFETY: phase control has no pointer arguments.
     unsafe { ec_memory_tracking_enable(0) };
+    let checksum = result?;
     let operation = exact_snapshot();
     let operation_memory = process_memory()?;
 
@@ -837,7 +1064,7 @@ fn measure_exact(
     unsafe {
         ec_memory_tracking_reset();
         ec_memory_tracking_enable(1);
-        ec_memory_fixture_free(native.as_ptr());
+        drop(native);
         ec_memory_release_caches();
         ec_memory_tracking_enable(0);
     }
@@ -846,7 +1073,7 @@ fn measure_exact(
 
     Ok(MeasurementRow {
         library: Library::ExactCore,
-        workload: workload.name().to_owned(),
+        workload: format!("{}.checked", workload.name()),
         mode,
         cases,
         repetitions,
@@ -861,6 +1088,8 @@ fn measure_exact(
     })
 }
 
+/// Measure retained Rust cases, verified queries and fixture drop. Materialized outcomes die
+/// before the operation snapshot and contribute to its peak.
 fn measure_hyper(
     workload: Workload,
     mode: OutputMode,
@@ -874,6 +1103,7 @@ fn measure_hyper(
     rust_tracking_enable(true);
     let fixture = HyperFixture::new(workload, coordinates, cases);
     rust_tracking_enable(false);
+    let fixture = fixture?;
     let fixture_stats = AllocationStats::rust_snapshot();
     let fixture_memory = process_memory()?;
 
@@ -894,7 +1124,7 @@ fn measure_hyper(
 
     Ok(MeasurementRow {
         library: Library::Hyper,
-        workload: workload.name().to_owned(),
+        workload: format!("{}.checked", workload.name()),
         mode,
         cases,
         repetitions,
@@ -909,6 +1139,8 @@ fn measure_hyper(
     })
 }
 
+/// Run one catalog fixture in the native process with GMP tracking. Return no row on an adapter
+/// error. Successful teardown includes MPFR cache release.
 fn measure_exact_operation(operation_id: &str, repetitions: u64) -> Result<MeasurementRow, String> {
     // SAFETY: initialization has no pointer arguments and precedes fixtures.
     if unsafe { ec_memory_tracking_init() } != 0 {
@@ -974,6 +1206,8 @@ fn measure_exact_operation(operation_id: &str, repetitions: u64) -> Result<Measu
     })
 }
 
+/// Measure the Rust catalog closure with retained inputs and per-call output consumption. A
+/// runner panic terminates the isolated worker.
 fn measure_hyper_operation(operation_id: &str, repetitions: u64) -> Result<MeasurementRow, String> {
     let baseline_memory = process_memory()?;
 
@@ -1016,6 +1250,8 @@ fn measure_hyper_operation(operation_id: &str, repetitions: u64) -> Result<Measu
     })
 }
 
+/// Validate the five scaling arguments and bound both the work count and the largest possible
+/// checksum before generating coordinates. Emit a row only on successful measurement.
 fn run_worker(arguments: &[String]) -> Result<(), String> {
     if arguments.len() != 5 {
         return Err(
@@ -1035,7 +1271,12 @@ fn run_worker(arguments: &[String]) -> Result<(), String> {
     if cases == 0 || repetitions == 0 {
         return Err("case and repetition counts must be positive".to_owned());
     }
-    let coordinates = generate_coordinates(workload, cases);
+    // The largest native checksum contribution is three per query.
+    (cases as u64)
+        .checked_mul(repetitions)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or("work or checksum overflow")?;
+    let coordinates = generate_coordinates(workload, cases)?;
     let row = match library {
         Library::ExactCore => measure_exact(workload, mode, cases, repetitions, &coordinates)?,
         Library::Hyper => measure_hyper(workload, mode, cases, repetitions, &coordinates)?,
@@ -1044,6 +1285,8 @@ fn run_worker(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Require a library, current catalog ID and positive traversal count. Fixed operations always
+/// use one streaming case.
 fn run_operation_worker(arguments: &[String]) -> Result<(), String> {
     if arguments.len() != 3 {
         return Err(
@@ -1070,16 +1313,26 @@ fn run_operation_worker(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Validated parent selections for a single output file.
 #[derive(Debug)]
 struct SweepOptions {
+    /// Scaling families in requested order.
     workloads: Vec<Workload>,
+    /// Current fixed operation IDs in requested order.
     operations: Vec<String>,
+    /// Output lifetimes applied to scaling fixtures.
     modes: Vec<OutputMode>,
+    /// Optional positive counts overriding all generated size grids.
     sizes: Option<Vec<usize>>,
+    /// Positive number of traversals in each child.
     repetitions: u64,
+    /// Report destination replaced after workers complete.
     output: PathBuf,
+    /// Use reduced defaults for unspecified sizes and operations.
     quick: bool,
+    /// Run the selected generated geometry grid.
     include_scaling: bool,
+    /// Run the selected fixed catalog cases.
     include_operations: bool,
 }
 
@@ -1100,13 +1353,25 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "path.circle_segment_intersection.checked",
 ];
 
-fn comma_values<T>(
+/// Trim and parse comma-separated values in order. Reject duplicates after parsing so
+/// equivalent numeric spellings cannot produce repeated rows.
+fn comma_values<T: PartialEq>(
     text: &str,
     mut parse: impl FnMut(&str) -> Result<T, String>,
 ) -> Result<Vec<T>, String> {
-    text.split(',').map(|value| parse(value.trim())).collect()
+    let mut values = Vec::new();
+    for token in text.split(',') {
+        let value = parse(token.trim())?;
+        if values.contains(&value) {
+            return Err(format!("duplicate selection {token}"));
+        }
+        values.push(value);
+    }
+    Ok(values)
 }
 
+/// Parse parent options and reject conflicting sweep selectors. Explicit IDs override quick
+/// selection. Help and catalog listing exit immediately.
 fn parse_options(arguments: &[String]) -> Result<SweepOptions, String> {
     let mut options = SweepOptions {
         workloads: Workload::ALL.to_vec(),
@@ -1217,6 +1482,7 @@ fn parse_options(arguments: &[String]) -> Result<SweepOptions, String> {
     Ok(options)
 }
 
+/// Print the public parent options, selection defaults and report path.
 fn print_help() {
     println!(
         "memory-sweep [OPTIONS]\n\n\
@@ -1234,6 +1500,7 @@ fn print_help() {
     );
 }
 
+/// Prefer explicit counts over the two quick sizes or the workload-specific full grid.
 fn sizes_for(workload: Workload, options: &SweepOptions) -> Vec<usize> {
     if let Some(sizes) = &options.sizes {
         return sizes.clone();
@@ -1248,6 +1515,8 @@ fn sizes_for(workload: Workload, options: &SweepOptions) -> Vec<usize> {
     workload.default_sizes().to_vec()
 }
 
+/// Start one scaling subprocess and require success with one UTF-8 row of the expected width.
+/// Propagate launch and worker errors.
 fn child_row(
     executable: &Path,
     library: Library,
@@ -1287,6 +1556,8 @@ fn child_row(
     Ok(row.to_owned())
 }
 
+/// Execute a fixed operation in a fresh process. Reject nonzero status, malformed UTF-8 or an
+/// unexpected number of rows or fields.
 fn child_operation_row(
     executable: &Path,
     library: Library,
@@ -1317,6 +1588,8 @@ fn child_operation_row(
     Ok(row.to_owned())
 }
 
+/// Accumulate native and Rust rows in selection order. Write the destination only after all
+/// workers succeed, then mirror it to stdout. A file write error may leave a partial file.
 fn run_parent(arguments: &[String]) -> Result<(), String> {
     let options = parse_options(arguments)?;
     let executable =
@@ -1362,6 +1635,8 @@ fn run_parent(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Link native instrumentation and dispatch the private worker protocols by first argument.
+/// Other requests enter the sweep parent.
 fn real_main() -> Result<(), String> {
     exactcore_hyper_comparison::memory_profile_link_anchor();
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -1377,6 +1652,7 @@ fn real_main() -> Result<(), String> {
     }
 }
 
+/// Report ordinary command or measurement failures on stderr and return a failing exit status.
 fn main() -> ExitCode {
     match real_main() {
         Ok(()) => ExitCode::SUCCESS,
@@ -1387,20 +1663,29 @@ fn main() -> ExitCode {
     }
 }
 
+/// Exercise allocator layout, case generation, measurement validation and native execution
+/// without enabling event collection.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Serialize shared native allocator hooks and cache cleanup inside this test process.
+    static NATIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Seven cases cover each generation cycle and a partial repeat. Check the packed length
+    /// against the FFI stride.
     #[test]
     fn generated_records_have_the_documented_width() {
         for workload in Workload::ALL {
             assert_eq!(
-                generate_coordinates(workload, 7).len(),
+                generate_coordinates(workload, 7).unwrap().len(),
                 7 * workload.coordinates_per_case()
             );
         }
     }
 
+    /// Check that the tracking prefix leaves both ordinary and page-aligned payloads correctly
+    /// aligned.
     #[test]
     fn allocation_layout_preserves_payload_alignment() {
         for alignment in [1, 8, 16, 64, 4_096] {
@@ -1411,6 +1696,7 @@ mod tests {
         }
     }
 
+    /// Distinguish the full and reduced catalogs and the operations-only selector.
     #[test]
     fn default_and_quick_options_select_the_documented_operation_sets() {
         let default = parse_options(&[]).unwrap();
@@ -1426,8 +1712,11 @@ mod tests {
         assert!(operations_only.include_operations);
     }
 
+    /// Construct and execute all fixed native fixtures serially, releasing caches between
+    /// operations.
     #[test]
     fn every_comparable_operation_has_an_executable_exactcore_fixture() {
+        let _guard = NATIVE.lock().unwrap();
         // SAFETY: initialization has no pointer arguments and tracking remains
         // disabled throughout this catalog contract test.
         assert_eq!(unsafe { ec_memory_tracking_init() }, 0);
@@ -1441,5 +1730,152 @@ mod tests {
             // SAFETY: the operation fixture has been destroyed.
             unsafe { ec_memory_release_caches() };
         }
+    }
+
+    /// Unknown units must never be reported as KiB or converted to a zero reading.
+    #[test]
+    fn malformed_memory_units_are_rejected() {
+        assert_eq!(parse_kib_field("Rss: 42 kB", "Rss:"), Some(43008));
+        assert_eq!(parse_kib_field("Rss: 42 bytes", "Rss:"), None);
+        assert_eq!(
+            parse_kib_field("Rss: 18446744073709551615 kB", "Rss:"),
+            None
+        );
+    }
+
+    /// A duplicate size generates duplicate keys and can bias the slope fit.
+    #[test]
+    fn duplicate_selections_are_rejected() {
+        for (flag, list) in [
+            ("--sizes", "4,04"),
+            ("--workloads", "line-point,line-point"),
+            ("--modes", "streaming,streaming"),
+            ("--operations", "real.sqrt,real.sqrt"),
+        ] {
+            assert!(
+                parse_options(&[flag.into(), list.into()]).is_err(),
+                "{flag}"
+            );
+        }
+    }
+
+    /// An on-line case changed to a left turn must fail even with a certified answer.
+    #[test]
+    fn wrong_line_side_stops_both_output_modes() {
+        let fixture = HyperFixture::new(Workload::LinePoint, &[0, 0, 13, 5, 3, 11], 1).unwrap();
+        for mode in OutputMode::ALL {
+            assert!(fixture.run(2, mode).is_err());
+        }
+    }
+    /// Accept a zero reading and reject missing or overflowing process counters.
+    #[test]
+    fn required_process_readings() {
+        let rollup = "Rss: 5 kB\nPss: 2 kB\nPrivate_Clean: 0 kB\nPrivate_Dirty: 1 kB";
+        assert_eq!(
+            memory_fields("VmHWM: 6 kB", rollup).unwrap().private_bytes,
+            1024
+        );
+        assert!(memory_fields("", rollup).is_err());
+        assert!(memory_fields("VmHWM: 6 kB", "").is_err());
+        assert!(
+            memory_fields(
+                "VmHWM: 6 kB",
+                &rollup.replace("0 kB", "18014398509481983 kB")
+            )
+            .is_err()
+        );
+    }
+
+    /// Fail on incomplete and surplus packed records before constructing native inputs.
+    #[test]
+    fn record_extents_and_work_must_fit() {
+        for workload in Workload::ALL {
+            assert!(generate_coordinates(workload, usize::MAX).is_err());
+            for len in [
+                workload.coordinates_per_case() - 1,
+                workload.coordinates_per_case() + 1,
+            ] {
+                let coordinates = vec![0; len];
+                assert!(HyperFixture::new(workload, &coordinates, 1).is_err());
+                assert!(NativeFixture::new(workload, &coordinates, 1).is_err());
+            }
+        }
+        assert!(output_capacity(usize::MAX, 2).is_err());
+        assert!(batch::<i64>(usize::MAX).is_err());
+        let input = [
+            "Hyper",
+            "line-point",
+            "streaming",
+            "2",
+            "18446744073709551615",
+        ]
+        .map(String::from);
+        assert_eq!(run_worker(&input).unwrap_err(), "work or checksum overflow");
+    }
+
+    /// Neither an unresolved query nor a correct label with a terminal
+    /// receipt counts as completion of the scaling grid.
+    #[test]
+    fn reject_uncertified_scaling_cases() {
+        use hyperlimit::{Escalation, RefinementNeed};
+        for mode in OutputMode::ALL {
+            let run =
+                |output: PredicateOutcome<bool>| run_cases(&[()], 1, mode, |_| output, |_, v| *v);
+            assert!(
+                run(PredicateOutcome::Decided {
+                    value: true,
+                    certainty: Certainty::Approximate,
+                    stage: Escalation::Refined
+                })
+                .is_err()
+            );
+            assert!(
+                run(PredicateOutcome::Unknown {
+                    needed: RefinementNeed::Unsupported,
+                    stage: Escalation::Undecided
+                })
+                .is_err()
+            );
+        }
+    }
+
+    /// Cover every phase of each geometry cycle, including the last partial
+    /// cycle. Both implementations check the classes before contributing to
+    /// their own observation counters.
+    #[test]
+    fn scaling_cycles_and_native_failures() {
+        let _guard = NATIVE.lock().unwrap();
+        // SAFETY: serialized initialization precedes all native fixtures here.
+        assert_eq!(unsafe { ec_memory_tracking_init() }, 0);
+        for (workload, expected) in [
+            (Workload::LinePoint, 28),
+            (Workload::TrianglePoint, 10),
+            (Workload::TrianglePair, 30),
+        ] {
+            let coordinates = generate_coordinates(workload, 7).unwrap();
+            let mut native = NativeFixture::new(workload, &coordinates, 7).unwrap();
+            let hyper = HyperFixture::new(workload, &coordinates, 7).unwrap();
+            for mode in OutputMode::ALL {
+                assert_eq!(native.run(2, mode).unwrap(), expected);
+                assert_eq!(hyper.run(2, mode).unwrap(), 14);
+            }
+        }
+        let mut wrong = NativeFixture::new(Workload::LinePoint, &[0, 0, 13, 5, 3, 11], 1).unwrap();
+        for mode in OutputMode::ALL {
+            assert!(wrong.run(2, mode).unwrap_err().contains("(-3)"));
+        }
+        assert!(wrong.run(0, OutputMode::Streaming).is_err());
+        // A rejected reservation must leave the native fixture usable.
+        let mut small = NativeFixture::new(
+            Workload::LinePoint,
+            &generate_coordinates(Workload::LinePoint, 2).unwrap(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(
+            small.run(u64::MAX, OutputMode::Materialized).unwrap_err(),
+            "native sweep allocation failed"
+        );
+        assert_eq!(small.run(1, OutputMode::Streaming).unwrap(), 3);
     }
 }

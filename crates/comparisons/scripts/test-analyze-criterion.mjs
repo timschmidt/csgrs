@@ -128,3 +128,43 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     check(id, expected);
   }
 });
+
+test("memory reports pair only identical work and accept materialized-only runs", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-memory-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, "rows.tsv");
+  const analyzer = fileURLToPath(new URL("./analyze-memory.mjs", import.meta.url));
+  const archive = new URL("../results/memory-sweep-2026-08-21.tsv", import.meta.url);
+  const [header, ...lines] = fs.readFileSync(archive, "utf8").trimEnd().split("\n");
+  const fixtures = lines.filter((line) => line.includes("\tline-point\tmaterialized\t8\t"));
+  assert.equal(fixtures.length, 2);
+  const run = (rows) => {
+    fs.writeFileSync(input, [header, ...rows].join("\n"));
+    return JSON.parse(execFileSync(process.execPath, [analyzer, input, "json"], {
+      encoding: "utf8", stdio: "pipe",
+    }));
+  };
+  for (const suffix of ["", ".checked"]) {
+    const rows = fixtures.map((line) => line.replace("line-point", "line-point" + suffix));
+    const report = run(rows);
+    assert.equal(report.comparableOperationCount, 0);
+    assert.equal(report.measurementRows, 2);
+    assert.deepEqual(report.largestStreaming, []);
+    assert.deepEqual(report.materializedOutputs, []);
+    for (const format of ["markdown", "summary"]) {
+      const text = execFileSync(process.execPath, [analyzer, input, format], { encoding: "utf8" });
+      assert.ok(text.includes("line-point" + suffix));
+      assert.doesNotMatch(text, /Largest streaming/);
+    }
+    assert.throws(() => run([...rows, rows[0]]), /duplicate/);
+    const changed = rows[1].split("\t");
+    changed[4] = "3";
+    changed[5] = "24";
+    assert.throws(() => run([rows[0], changed.join("\t")]), /repetitions/);
+    changed[5] = "16";
+    assert.throws(() => run([rows[0], changed.join("\t")]), /work_items/);
+  }
+  const streaming = lines.filter((line) => line.includes("\tline-point\tstreaming\t32\t"));
+  assert.equal(streaming.length, 2);
+  assert.deepEqual(run([...streaming, ...fixtures]).materializedOutputs, []);
+});

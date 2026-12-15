@@ -43,10 +43,11 @@ ec_memory_fixture *ec_memory_fixture_new(int workload,
                                         const int64_t *coordinates,
                                         size_t case_count);
 
-/* Run every retained case `repetitions` times and return an observed checksum. */
-uint64_t ec_memory_fixture_run(ec_memory_fixture *fixture,
-                               uint64_t repetitions,
-                               int materialize_outputs);
+/* Verify each generated case. Only success (0) writes the checksum.
+ * Reject invalid arguments (-1), allocation failure (-2) or any other
+ * exception including a wrong classification (-3) at the C boundary. */
+int ec_memory_fixture_run(ec_memory_fixture *fixture, uint64_t repetitions,
+                          int materialize_outputs, uint64_t *checksum);
 
 void ec_memory_fixture_free(ec_memory_fixture *fixture);
 
