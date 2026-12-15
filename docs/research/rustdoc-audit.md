@@ -43402,6 +43402,95 @@ Verified 80 files (1,141,033 bytes) on local evidence branch
 The record digest is
 `e8c257c4ac06e6cf0a19618aecc0300cdeba37f6988d51cd94dbae4b6cf30036`.
 
+## HyperDRC paired material and IPC-D-356 evidence (15 December 2026)
+
+Reviewed all items in the two intersection modules, the shared coverage
+and board inset code, the regression suite and CLI test file. The
+contract covers native filled layers under P4–P6, P8–P11, P13, P16–P20,
+P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/layer/copper.rs`
+- `crates/hyperdrc/src/checks/layer/intersections.rs`
+- `crates/hyperdrc/src/checks/layer/coverage.rs`
+- `crates/hyperdrc/src/checks/layer/pair_regressions.rs`
+- `crates/hyperdrc/tests/copper_review.rs`
+
+Reviewed the previous Boolean paths, re-exports, report grouping and
+22 original inline tests in `crates/hyperdrc/src/checks/layer.rs`.
+Checked fixture sharing in `crates/hyperdrc/src/checks/layer/coverage_regressions.rs`,
+the Boolean gateways in `crates/hyperdrc/src/checks/mod.rs` and native
+enclosures, closed contacts and fallback handling in
+`crates/hyperdrc/src/checks/spatial.rs`,
+`crates/hyperdrc/src/checks/spatial/envelope.rs` and
+`crates/hyperdrc/src/checks/bounds_regressions.rs`. Traced regularized
+component extraction, native ownership, signed offsets and finite reports
+through `crates/hypercurve/src/bezier_region.rs`,
+`crates/hyperdrc/src/region/projection.rs`,
+`crates/hyperdrc/src/region/operations.rs`,
+`crates/hyperdrc/src/geometry/region.rs` and
+`crates/hyperdrc/src/geometry/violations.rs`. Followed point labels and
+positions from `crates/hyperdrc/src/ipc356.rs` into
+`crates/hyperdrc/src/app.rs`, the finding fields in
+`crates/hyperdrc/src/report.rs` and the process checks in
+`crates/hypercircuit/src/drc.rs`. These targeted reads leave other
+checks and the full parser and report reviews open. Updated
+`crates/hyperdrc/docs/design-readiness-plan.md` and
+`crates/hyperdrc/src/checks/README.md`.
+
+On `a1ac0c73f`, 31 existing tests passed and all nine new controls
+failed. A negative clearance pruned a blocker across an internal seam
+even though every radius-half disk centered on the legend needed both
+strips. The resulting overlap has area 1/16. The index now reaches the
+absolute offset distance for either sign. Join relevant profiles before
+offsetting. Remove every original opening from the mask band. Nonpositive
+band width is empty after input validation.
+
+Authored repetition had doubled a unit of vulnerable copper. Touching
+area-four strips missed a cutoff of seven. Intersect regularized subject
+components independently since removing material cannot connect them.
+Apply the strict gate to each resulting component. Use the existing
+coverage subtraction for signed board insets. Preserve holes, omit
+unneeded projections at `1e400` and retain independent findings if a
+required report fails. Shared denial rejects even a warm review. Retry
+restores the original serialized findings.
+
+IPC-D-356 evidence previously crossed disconnected overlaps, even from
+a component excluded at the area threshold. Classify strictly interior
+points against each qualifying native component and group only identical
+sets of trimmed nonempty net names. An unresolved classification blocks
+its own component. Two unit flashes with one interior GND point originally
+produced one area-two warning. The CLI regression now requires a warning
+at the origin and an error two units away, with distinct evidence IDs.
+One name cannot prove electrical connectivity. Check implementation
+version 22 remains unchanged. Recompute affected reports and review old
+waivers against the new grouping.
+
+Both ordinary CLI comparisons matched the base byte for byte (12,439
+and 1,988 bytes). All 134 original inline test bodies and 16 signatures
+in the reviewed modules matched the base. The
+[paired release measurements](feature-tradeoffs.md) compare only
+workloads with identical materialized findings.
+
+Passed 1,986 HyperDRC all-feature release cases with required complex
+fixtures and 1,151 selected debug tests before documenting the two
+remaining private tuple fields. Final checks passed 218 focused tests
+in each profile, nine CLI integration cases, three doctests, seven
+downstream Hypercircuit cases, all-target Clippy, public and private
+Rustdoc with warnings denied and workspace formatting. The owner waived
+full workspace validation.
+
+Including hidden items and excluding derived trait members, library
+coverage was 3,010/4,304 and unit coverage 3,341/4,798. Selected paths
+had 86/86 library, 100/100 unit and 2/2 integration declarations covered.
+Checked nine additional declarations in both library inventories, 206
+individual comment removals in total, 51 expanded tests and nine public
+and 11 private passages in rendered Rustdoc.
+
+Verified 75 files (675,641 bytes) on local evidence branch
+`rustdoc-hyperdrc-intersections-20261215` at `af015ed6fa0ea1c86b846f39164c9f91f0c8e7f1`.
+The record digest is
+`4a1c6d84fd5160acc711fd41e71e8be25e9d0edfa48576057dfe6572251b249f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43416,8 +43505,11 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Review mask clearance, exposed copper, silkscreen intersections and
-board-edge clearance before projecting results. Check source-grid provenance for exponents and large decimal
+Trace IPC-D-356 coordinates, optional diameters, fixed and loose record
+selection, encoded labels and repeated signs through parsing, summaries,
+native comparisons and net attribution. Check nested board cutout clearance
+and the ownership of holes before projecting results.
+Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.

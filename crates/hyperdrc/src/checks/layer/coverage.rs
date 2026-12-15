@@ -1,4 +1,4 @@
-//! Material coverage of flattened paste, mask openings and copper.
+//! Material coverage of paste, mask openings, copper and board outlines.
 //!
 //! Subtract the cover from each regularized subject component. Distinct
 //! components cannot become connected by removing material, so their
@@ -6,6 +6,7 @@
 //! Native holes stay with their exterior. Coordinates enter the finite
 //! report only after the strict native area test.
 
+use super::LayerPair;
 use crate::checks::{
     difference_for_check, is_empty_for_check, offset_for_check, record_result, review_layers,
     spatial::NativeRegionSpatialIndex,
@@ -13,18 +14,6 @@ use crate::checks::{
 use crate::geometry::regions_to_profile;
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
-
-/// Output contract shared by the two-layer material differences.
-struct Coverage<'a> {
-    /// Stable identifier for the rule and its geometry failures.
-    check: &'static str,
-    /// Public report order, which can differ from subtraction order.
-    layers: [&'a str; 2],
-    /// Severity of a proved defect. Uncertainty always blocks review.
-    severity: Severity,
-    /// Rule description, including any requested margin.
-    message: String,
-}
 
 /// A cover component and its optional successful round offset for this run.
 struct Cover {
@@ -59,12 +48,7 @@ fn covers_by_size(sources: &[&PcbRegion]) -> Result<Vec<Cover>, PcbGeometryUncer
     Ok(covers)
 }
 
-impl Coverage<'_> {
-    /// Copy the two stable labels into an owned diagnostic.
-    fn names(&self) -> Vec<String> {
-        self.layers.map(str::to_owned).into()
-    }
-
+impl LayerPair<'_> {
     /// Stop at the first proof of complete coverage. An unresolved offset
     /// or difference blocks this subject, leaving other components eligible.
     fn subtract(
@@ -101,7 +85,7 @@ impl Coverage<'_> {
     /// For erosion, join adjacent or overlapping lands first, then shrink
     /// each material component. Its original box still encloses the result.
     /// Shared work denial invalidates the batch even on a warm cache.
-    fn run(
+    fn uncovered(
         self,
         (subject_name, subject): (&str, &PcbRegion),
         sources: &[&PcbRegion],
@@ -150,17 +134,7 @@ impl Coverage<'_> {
                     findings,
                 ));
             }
-            if !shapes.is_empty() {
-                findings.push(Violation::new(
-                    self.check,
-                    self.severity,
-                    self.names(),
-                    None,
-                    shapes,
-                    Vec::new(),
-                    Some(self.message),
-                ));
-            }
+            self.report(shapes, findings);
             Ok(())
         })
     }
@@ -206,13 +180,13 @@ pub fn paste_overhang_from_features(
     tolerance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    Coverage {
+    LayerPair {
         check: "paste-aperture-overhang",
         layers: [paste_name, copper_name],
         severity: Severity::Warning,
         message: format!("paste extends outside copper expanded by tolerance {tolerance}"),
     }
-    .run((paste_name, paste), copper_features, tolerance, min_area)
+    .uncovered((paste_name, paste), copper_features, tolerance, min_area)
 }
 
 /// Warn where mask openings exceed the round offset of copper.
@@ -255,13 +229,13 @@ pub fn solder_mask_expansion_from_features(
     max_expansion: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    Coverage {
+    LayerPair {
         check: "solder-mask-expansion",
         layers: [copper_name, mask_name],
         severity: Severity::Warning,
         message: format!("solder mask opening exceeds copper expansion {max_expansion}"),
     }
-    .run(
+    .uncovered(
         (mask_name, mask_openings),
         copper_features,
         max_expansion,
@@ -281,13 +255,13 @@ pub fn paste_aperture_coverage(
     copper: &PcbRegion,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    Coverage {
+    LayerPair {
         check: "paste-aperture-coverage",
         layers: [paste_name, copper_name],
         severity: Severity::Warning,
         message: "copper is not covered by a paste aperture".into(),
     }
-    .run((copper_name, copper), &[paste], &Scalar::zero(), min_area)
+    .uncovered((copper_name, copper), &[paste], &Scalar::zero(), min_area)
 }
 
 /// Warn where paste extends beyond the paired solder-mask openings.
@@ -302,13 +276,13 @@ pub fn paste_mask_alignment(
     mask: &PcbRegion,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    Coverage {
+    LayerPair {
         check: "paste-mask-alignment",
         layers: [paste_name, mask_name],
         severity: Severity::Warning,
         message: "paste aperture extends outside the paired solder mask opening".into(),
     }
-    .run((paste_name, paste), &[mask], &Scalar::zero(), min_area)
+    .uncovered((paste_name, paste), &[mask], &Scalar::zero(), min_area)
 }
 
 /// Report an error where the mask openings leave copper covered by mask.
@@ -323,16 +297,100 @@ pub fn solder_mask_opening_coverage(
     mask_openings: &PcbRegion,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    Coverage {
+    LayerPair {
         check: "solder-mask-opening-coverage",
         layers: [copper_name, mask_name],
         severity: Severity::Error,
         message: "copper is not covered by a solder mask opening".into(),
     }
-    .run(
+    .uncovered(
         (copper_name, copper),
         &[mask_openings],
         &Scalar::zero(),
         min_area,
     )
+}
+
+/// Report an error for copper outside the permitted board material.
+///
+/// Positive `clearance` erodes the filled board with a round offset.
+/// Zero uses the board itself and negative values expand it. Holes in
+/// the resulting board count as outside. Group residual components
+/// with native area strictly above `min_area`.
+/// Failed measurements or required projections remain explicit alongside
+/// independent findings. Shared work denial blocks the review.
+pub fn board_edge_clearance(
+    copper_name: &str,
+    copper: &PcbRegion,
+    board_name: &str,
+    board: &PcbRegion,
+    clearance: &Scalar,
+    min_area: &Scalar,
+) -> Vec<Violation> {
+    LayerPair {
+        check: "copper-to-board-edge-clearance",
+        layers: [copper_name, board_name],
+        severity: Severity::Error,
+        message: format!("copper falls outside the board outline eroded by clearance {clearance}"),
+    }
+    .uncovered(
+        (copper_name, copper),
+        &[board],
+        &-clearance.clone(),
+        min_area,
+    )
+}
+
+/// Warn about silkscreen outside the permitted board material.
+///
+/// Positive `clearance` erodes the filled board with a round offset.
+/// Zero uses the board itself and negative values expand it. Holes in
+/// the resulting board count as outside. Group residual components
+/// with native area strictly above `min_area`.
+/// Failed measurements or required projections remain explicit alongside
+/// independent findings. Shared work denial blocks the review.
+pub fn silkscreen_board_edge_clearance(
+    silk_name: &str,
+    silk: &PcbRegion,
+    board_name: &str,
+    board: &PcbRegion,
+    clearance: &Scalar,
+    min_area: &Scalar,
+) -> Vec<Violation> {
+    LayerPair {
+        check: "silkscreen-to-board-edge-clearance",
+        layers: [silk_name, board_name],
+        severity: Severity::Warning,
+        message: format!(
+            "silkscreen falls outside the board outline eroded by clearance {clearance}"
+        ),
+    }
+    .uncovered((silk_name, silk), &[board], &-clearance.clone(), min_area)
+}
+
+/// Warn about solder mask openings outside the permitted board material.
+///
+/// Positive `clearance` erodes the filled board with a round offset.
+/// Zero uses the board itself and negative values expand it. Holes in
+/// the resulting board count as outside. Group residual components
+/// with native area strictly above `min_area`.
+/// Failed measurements or required projections remain explicit alongside
+/// independent findings. Shared work denial blocks the review.
+pub fn solder_mask_board_edge_clearance(
+    mask_name: &str,
+    mask: &PcbRegion,
+    board_name: &str,
+    board: &PcbRegion,
+    clearance: &Scalar,
+    min_area: &Scalar,
+) -> Vec<Violation> {
+    LayerPair {
+        check: "solder-mask-to-board-edge-clearance",
+        layers: [mask_name, board_name],
+        severity: Severity::Warning,
+        message: format!(
+            "solder mask opening falls outside the board outline eroded by clearance {clearance}"
+        ),
+    }
+    .uncovered((mask_name, mask), &[board], &-clearance.clone(), min_area)
 }

@@ -225,15 +225,30 @@ exceeded this limit. Such a candidate may have no actual neck.
 `copper-balance` and `local-copper-density-readiness` are separate CLI checks:
 the former compares whole-layer copper area, while the latter scans matching
 windows for local plating/etch-density imbalance.
-Paste aperture overhang, coverage, ratio, paste/mask alignment,
-exposed-copper review, mask-island keepout, paste aperture spacing, solder-mask
-coverage/opening-ratio/annular-ring/expansion/overlap-clearance, and solder-mask opening
-spacing use a private layer-polygon spatial index before exact intersection,
-subtraction, or offset/intersection review. Silkscreen overlap and clearance
-use the same index for blocker candidate selection, while silkscreen text-height
-readiness scans disconnected islands as flattened legend/marking proxies.
-Together these keep sparse Gerber aperture and legend layers bounded without
-exposing bbox-center candidates as public geometry semantics.
+
+[Coverage and board insets](layer/coverage.rs) subtract permitted material.
+[Paired intersections](layer/intersections.rs) test exposed copper, the
+outer band of mask openings and legend conflicts. Both measure individual
+components of the resulting filled set before requesting report coordinates.
+Two adjacent flashes can make one reportable component. Repeated flashes
+do not multiply its area. For signed silkscreen clearance, blockers up to
+the absolute distance away can contribute even during erosion. A disk
+centered on the legend may cross an internal blocker seam.
+
+[Copper overlap](layer/copper.rs) groups reportable components by the set
+of distinct, trimmed IPC-D-356 net names strictly inside each one. A point
+on a boundary or in a hole contributes nothing. An overlap without evidence
+remains an error even when another overlap on the same layers contains a
+single net. A single name warrants review and cannot prove connectivity.
+
+[Opening dimensions and ratios](layer/openings.rs) and
+[spacing](layer/spacing.rs) preserve profile identities where required.
+The native spatial index prunes only certified gaps. Missing enclosures
+keep candidates eligible. A failed required measurement or report yields
+geometry uncertainty alongside independent findings. Shared work denial
+invalidates the review. Silkscreen text height uses individual islands as
+proxies for flattened markings.
+
 `acid-trap` and `acid-trap-trace-junction` are also separate CLI checks:
 polygon-vertex traps operate on flattened copper, while trace-junction traps use
 KiCad segment identity before the board copper is flattened into layer shapes.

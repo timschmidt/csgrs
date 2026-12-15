@@ -1,27 +1,42 @@
 //! Layer-level geometry checks over native regions and their finite report views.
 //!
-//! These checks are independent of KiCad concepts such as nets and drills, so
-//! Gerber-derived layers and KiCad-derived layers share the same behavior.
+//! Gerber and KiCad layers share the same material checks. Paired
+//! overlap and coverage rules measure regularized material, while
+//! spacing and aperture rules preserve individual profile identities.
+//! Optional IPC-D-356 points supply local net evidence for copper overlap.
 //!
-//! Reliability note: offset/opening operations, local-density windows, and
-//! boundary-distance fallbacks approximate manufacturing concerns over polygon
-//! data. Double-check suspect results against CAM tooling when geometry is
-//! self-touching, highly fragmented, or near rule thresholds.
+//! Width, density and process margins are manufacturing heuristics. A
+//! certified geometric decision under the supplied rule does not establish
+//! manufacturability. Inspect the stated input, area and reporting limits
+//! of each rule, especially for fragmented or near-threshold geometry.
 
+mod copper;
+/// Report overlapping copper with optional IPC-D-356 evidence.
+pub use copper::{copper_overlap, copper_overlap_with_ipc356};
 mod coverage;
-/// Review paired layer coverage and signed copper margins.
+/// Review paired layer coverage, signed copper margins and board insets.
 pub use coverage::{
-    paste_aperture_coverage, paste_mask_alignment, paste_overhang, paste_overhang_from_features,
-    solder_mask_expansion, solder_mask_expansion_from_features, solder_mask_opening_coverage,
+    board_edge_clearance, paste_aperture_coverage, paste_mask_alignment, paste_overhang,
+    paste_overhang_from_features, silkscreen_board_edge_clearance,
+    solder_mask_board_edge_clearance, solder_mask_expansion, solder_mask_expansion_from_features,
+    solder_mask_opening_coverage,
 };
 
 /// Check retained copper margins, native area gates and failure scope.
 #[cfg(test)]
 mod coverage_regressions;
+mod intersections;
+/// Intersect paired process layers on their native material.
+pub use intersections::{
+    exposed_copper, silkscreen_clearance, silkscreen_overlap, solder_mask_overlap_clearance,
+};
 /// Test native opening decisions and independent reporting across all nine checks.
 #[cfg(test)]
 mod opening_regressions;
 mod openings;
+/// Exercise paired layer reviews across disconnected material and signed margins.
+#[cfg(test)]
+mod pair_regressions;
 /// Compare the native area and dimensions of process profiles and copper.
 pub use openings::{
     minimum_mask_opening, minimum_paste_aperture, paste_aperture_ratio,
@@ -45,11 +60,44 @@ use crate::geometry::{
     multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
     polygons_to_profile, rect_polygon,
 };
-use crate::ipc356::Ipc356Point;
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
 const DUPLICATE_LAYER_OVERLAP_RATIO: &str = "0.999999";
+
+/// Output contract shared by the paired material checks.
+struct LayerPair<'a> {
+    /// Stable identifier for the rule and its geometry failures.
+    check: &'static str,
+    /// Public report order, which can differ from subtraction order.
+    layers: [&'a str; 2],
+    /// Severity of a proved defect. Uncertainty always blocks review.
+    severity: Severity,
+    /// Rule description, including any requested margin or net evidence.
+    message: String,
+}
+
+impl LayerPair<'_> {
+    /// Copy the two stable labels into an owned diagnostic.
+    fn names(&self) -> Vec<String> {
+        self.layers.map(str::to_owned).into()
+    }
+
+    /// Group the qualifying shapes without discarding independent failures.
+    fn report(self, shapes: Vec<crate::report::ViolationPolygon>, findings: &mut Vec<Violation>) {
+        if !shapes.is_empty() {
+            findings.push(Violation::new(
+                self.check,
+                self.severity,
+                self.names(),
+                None,
+                shapes,
+                Vec::new(),
+                Some(self.message),
+            ));
+        }
+    }
+}
 
 /// Aggregate all candidate profiles using their native owners, with
 /// the original process layer label for subsequent diagnostics.
@@ -124,162 +172,6 @@ fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &
             || crate::scalar::try_compare(&(&right[axis + 2] + &clearance), &left[axis])
                 .is_ok_and(|order| order.is_lt())
     })
-}
-
-/// Run the `copper_overlap` design-readiness check or report helper.
-pub fn copper_overlap(
-    left_name: &str,
-    left: &PcbRegion,
-    right_name: &str,
-    right: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    intersection_violation(
-        PairCheck {
-            check: "copper-overlap",
-            severity: Severity::Error,
-            message: "copper regions overlap across layers",
-        },
-        left_name,
-        left,
-        right_name,
-        right,
-        min_area,
-    )
-}
-
-/// Run a copper-overlap check that uses IPC-D-356 net evidence when available.
-pub fn copper_overlap_with_ipc356(
-    left_name: &str,
-    left: &PcbRegion,
-    right_name: &str,
-    right: &PcbRegion,
-    ipc356_points: &[Ipc356Point],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "copper-overlap-with-ipc356",
-        &[left_name, right_name],
-        || {
-            let overlap = match intersection_for_check(
-                left,
-                right,
-                "copper-overlap",
-                vec![left_name.to_string(), right_name.to_string()],
-            ) {
-                Ok(overlap) => overlap,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            let nets = ipc356_nets_in_region(&overlap, ipc356_points)?;
-            let (severity, message) = match nets.as_slice() {
-                [net] => (
-                    Severity::Warning,
-                    format!(
-                        "copper regions overlap across layers with IPC-D-356 same-net evidence for {net}; review whether the overlap is intentional"
-                    ),
-                ),
-                [] => (
-                    Severity::Error,
-                    "copper regions overlap across layers without IPC-D-356 same-net evidence"
-                        .to_string(),
-                ),
-                _ => (
-                    Severity::Error,
-                    format!(
-                        "copper regions overlap across layers with mixed IPC-D-356 net evidence: {}",
-                        nets.join(", ")
-                    ),
-                ),
-            };
-
-            Ok(vec![Violation::new(
-                "copper-overlap",
-                severity,
-                vec![left_name.to_string(), right_name.to_string()],
-                None,
-                shapes,
-                Vec::new(),
-                Some(message),
-            )])
-        },
-    )
-}
-
-fn ipc356_nets_in_region(
-    overlap: &PcbRegion,
-    ipc356_points: &[Ipc356Point],
-) -> Result<Vec<String>, crate::PcbGeometryUncertainty> {
-    let mut nets = std::collections::BTreeSet::new();
-    for point in ipc356_points {
-        let net = point.net.trim();
-        if net.is_empty() {
-            continue;
-        }
-        if overlap.classify_xy(point.location[0].clone(), point.location[1].clone())?
-            == hypercurve::RegionPointLocation::Inside
-        {
-            nets.insert(net.to_string());
-        }
-    }
-    Ok(nets.into_iter().collect())
-}
-
-/// Run the `board_edge_clearance` design-readiness check or report helper.
-pub fn board_edge_clearance(
-    copper_name: &str,
-    copper: &PcbRegion,
-    board_name: &str,
-    board: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "copper-to-board-edge-clearance",
-        &[copper_name, board_name],
-        || {
-            let allowed = match offset_for_check(
-                board,
-                -clearance.clone(),
-                "copper-to-board-edge-clearance",
-                vec![copper_name.to_string(), board_name.to_string()],
-            ) {
-                Ok(allowed) => allowed,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let intrusion = match difference_for_check(
-                copper,
-                &allowed,
-                "copper-to-board-edge-clearance",
-                vec![copper_name.to_string(), board_name.to_string()],
-            ) {
-                Ok(intrusion) => intrusion,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes =
-                multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-
-            if shapes.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            Ok(vec![Violation::new(
-                "copper-to-board-edge-clearance",
-                Severity::Error,
-                vec![copper_name.to_string(), board_name.to_string()],
-                None,
-                shapes,
-                Vec::new(),
-                Some(format!(
-                    "copper falls outside the board outline eroded by clearance {clearance}"
-                )),
-            )])
-        },
-    )
 }
 
 /// Warn when geometry enters board-cutout regions created by nested outline
@@ -452,219 +344,6 @@ fn board_outline_cutouts(
     }
 
     Ok(cutouts)
-}
-
-/// Run the `silkscreen_board_edge_clearance` design-readiness check or report helper.
-pub fn silkscreen_board_edge_clearance(
-    silk_name: &str,
-    silk: &PcbRegion,
-    board_name: &str,
-    board: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let allowed = match offset_for_check(
-        board,
-        -clearance.clone(),
-        "silkscreen-to-board-edge-clearance",
-        vec![silk_name.to_string(), board_name.to_string()],
-    ) {
-        Ok(allowed) => allowed,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    let intrusion = match difference_for_check(
-        silk,
-        &allowed,
-        "silkscreen-to-board-edge-clearance",
-        vec![silk_name.to_string(), board_name.to_string()],
-    ) {
-        Ok(intrusion) => intrusion,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "silkscreen-to-board-edge-clearance",
-        Severity::Warning,
-        vec![silk_name.to_string(), board_name.to_string()],
-        intrusion,
-        min_area,
-        format!("silkscreen falls outside the board outline eroded by clearance {clearance}"),
-    )
-}
-
-/// Run the `solder_mask_board_edge_clearance` design-readiness check or report helper.
-pub fn solder_mask_board_edge_clearance(
-    mask_name: &str,
-    mask: &PcbRegion,
-    board_name: &str,
-    board: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let allowed = match offset_for_check(
-        board,
-        -clearance.clone(),
-        "solder-mask-to-board-edge-clearance",
-        vec![mask_name.to_string(), board_name.to_string()],
-    ) {
-        Ok(allowed) => allowed,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    let intrusion = match difference_for_check(
-        mask,
-        &allowed,
-        "solder-mask-to-board-edge-clearance",
-        vec![mask_name.to_string(), board_name.to_string()],
-    ) {
-        Ok(intrusion) => intrusion,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "solder-mask-to-board-edge-clearance",
-        Severity::Warning,
-        vec![mask_name.to_string(), board_name.to_string()],
-        intrusion,
-        min_area,
-        format!(
-            "solder mask opening falls outside the board outline eroded by clearance {clearance}"
-        ),
-    )
-}
-
-/// Run the `solder_mask_overlap_clearance` design-readiness check or report helper.
-///
-/// Mask opening clearance bands are built from indexed nearby openings before
-/// exact intersection with copper. Bounding-box candidates limit CSG workload;
-/// offset-ring intersection decides the warning geometry.
-pub fn solder_mask_overlap_clearance(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let vulnerable_copper = match indexed_intersection_with_mode(
-        "solder-mask-overlap-clearance",
-        copper_name,
-        copper,
-        mask_name,
-        mask,
-        scalar_broad_phase_radius(clearance),
-        IndexedCoverMode::OffsetRing(clearance.clone()),
-    ) {
-        Ok(vulnerable) => vulnerable,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation(
-        "solder-mask-overlap-clearance",
-        Severity::Warning,
-        vec![copper_name.to_string(), mask_name.to_string()],
-        vulnerable_copper,
-        min_area,
-        format!("covered copper is within mask opening clearance {clearance}"),
-    )
-}
-
-/// Run the `exposed_copper` design-readiness check or report helper.
-///
-/// Copper islands are intersected only with indexed nearby mask openings before
-/// exact CSG. The index only bounds
-/// candidate generation, while polygon intersection decides the finding.
-pub fn exposed_copper(
-    copper_name: &str,
-    copper: &PcbRegion,
-    mask_name: &str,
-    mask_openings: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let overlap = match indexed_intersection(
-        "exposed-copper",
-        copper_name,
-        copper,
-        mask_name,
-        mask_openings,
-        0.0,
-    ) {
-        Ok(overlap) => overlap,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "exposed-copper",
-        Severity::Warning,
-        vec![copper_name.to_string(), mask_name.to_string()],
-        overlap,
-        min_area,
-        "copper intersects solder mask openings".to_string(),
-    )
-}
-
-/// Run the `silkscreen_overlap` design-readiness check or report helper.
-///
-/// Silkscreen geometry is intersected only with indexed nearby blocker
-/// candidates before exact CSG, keeping sparse legend/blocker
-/// exports bounded without changing the reported geometry predicate.
-pub fn silkscreen_overlap(
-    silk_name: &str,
-    silk: &PcbRegion,
-    blocker_name: &str,
-    blocker: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let overlap = match indexed_intersection_with_mode(
-        "silkscreen-overlap",
-        silk_name,
-        silk,
-        blocker_name,
-        blocker,
-        0.0,
-        IndexedCoverMode::AsIs,
-    ) {
-        Ok(overlap) => overlap,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation_scalar(
-        "silkscreen-overlap",
-        Severity::Warning,
-        vec![silk_name.to_string(), blocker_name.to_string()],
-        overlap,
-        min_area,
-        "silkscreen overlaps copper or exposed-pad geometry".to_string(),
-    )
-}
-
-/// Run the `silkscreen_clearance` design-readiness check or report helper.
-///
-/// Blocker candidates are selected through `LayerPolygonSpatialIndex`, then
-/// expanded and intersected exactly. The index is only a broad phase, so clearance findings remain
-/// CSG-derived.
-pub fn silkscreen_clearance(
-    silk_name: &str,
-    silk: &PcbRegion,
-    blocker_name: &str,
-    blocker: &PcbRegion,
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let intrusion = match indexed_intersection_with_mode(
-        "silkscreen-clearance",
-        silk_name,
-        silk,
-        blocker_name,
-        blocker,
-        scalar_broad_phase_radius(clearance),
-        IndexedCoverMode::Offset(clearance.clone()),
-    ) {
-        Ok(intrusion) => intrusion,
-        Err(uncertainty) => return vec![*uncertainty],
-    };
-    shapes_violation(
-        "silkscreen-clearance",
-        Severity::Warning,
-        vec![silk_name.to_string(), blocker_name.to_string()],
-        intrusion,
-        min_area,
-        format!("silkscreen is within clearance {clearance} of blocker geometry"),
-    )
 }
 
 /// Warn about legend material removed by opening each supplied polygon
@@ -2175,40 +1854,6 @@ pub fn board_outline_nesting_readiness_with_grid(
     })
 }
 
-fn intersection_violation(
-    spec: PairCheck<'_>,
-    left_name: &str,
-    left: &PcbRegion,
-    right_name: &str,
-    right: &PcbRegion,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(spec.check, &[left_name, right_name], || {
-        let overlap = match intersection_for_check(
-            left,
-            right,
-            spec.check,
-            vec![left_name.to_string(), right_name.to_string()],
-        ) {
-            Ok(overlap) => overlap,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-        if shapes.is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(vec![Violation::new(
-            spec.check,
-            spec.severity,
-            vec![left_name.to_string(), right_name.to_string()],
-            None,
-            shapes,
-            Vec::new(),
-            Some(spec.message.to_string()),
-        )])
-    })
-}
-
 const BOARD_OUTLINE_NOTCH_ANGLE_DEGREES: &str = "300";
 const BOARD_OUTLINE_GEOMETRY_TOLERANCE: &str = "0.000001";
 const BOARD_OUTLINE_DUPLICATE_OVERLAP_RATIO: &str = "0.999999";
@@ -2845,205 +2490,6 @@ fn locations_are_equal(left: &[f64; 2], right: &[f64; 2]) -> bool {
         .unwrap_or(false)
 }
 
-/// Project an exact rule distance only for conservative finite spatial-index
-/// candidate generation. A certified upper enclosure avoids dropping boundary
-/// candidates; unavailable projections disable culling with an infinite radius.
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    crate::projection::finite_enclosure(value).map_or(f64::INFINITY, |bounds| bounds[1].max(0.0))
-}
-
-#[derive(Clone)]
-enum IndexedCoverMode {
-    AsIs,
-    Offset(Scalar),
-    OffsetRing(Scalar),
-}
-
-fn indexed_intersection(
-    requested_check: &str,
-    subject_name: &str,
-    subject: &PcbRegion,
-    cover_name: &str,
-    cover: &PcbRegion,
-    search_radius: f64,
-) -> Result<PcbRegion, Box<Violation>> {
-    indexed_intersection_with_mode(
-        requested_check,
-        subject_name,
-        subject,
-        cover_name,
-        cover,
-        search_radius,
-        IndexedCoverMode::AsIs,
-    )
-}
-
-fn indexed_intersection_with_mode(
-    requested_check: &str,
-    subject_name: &str,
-    subject: &PcbRegion,
-    cover_name: &str,
-    cover: &PcbRegion,
-    search_radius: f64,
-    mode: IndexedCoverMode,
-) -> Result<PcbRegion, Box<Violation>> {
-    let subject_polygons = subject
-        .try_to_multipolygon()
-        .map_err(|uncertainty| {
-            Box::new(crate::checks::geometry_uncertainty_violation(
-                requested_check,
-                vec![subject_name.to_owned(), cover_name.to_owned()],
-                uncertainty,
-            ))
-        })?
-        .0;
-    let subject_count = subject_polygons.len();
-    let cover_polygons = cover
-        .try_to_multipolygon()
-        .map_err(|uncertainty| {
-            Box::new(crate::checks::geometry_uncertainty_violation(
-                requested_check,
-                vec![subject_name.to_owned(), cover_name.to_owned()],
-                uncertainty,
-            ))
-        })?
-        .0;
-    let cover_index = LayerPolygonSpatialIndex::new(&cover_polygons, search_radius);
-    let mut overlap_polygons = Vec::new();
-    let mut candidate_polygons = 0usize;
-
-    for subject_polygon in subject_polygons {
-        let candidates = cover_index.candidates_near_polygon(&subject_polygon, search_radius);
-        candidate_polygons += candidates.len();
-        if candidates.is_empty() {
-            continue;
-        }
-
-        let subject_island = polygon_to_profile(subject_polygon, Some(metadata(subject_name)));
-        let cover_candidates = candidates
-            .into_iter()
-            .map(|index| cover_polygons[index].clone())
-            .collect::<Vec<_>>();
-        let cover_region = polygons_to_profile(cover_candidates, Some(metadata(cover_name)));
-        let cover_region = match mode {
-            IndexedCoverMode::AsIs => cover_region,
-            IndexedCoverMode::Offset(ref distance) => offset_for_check(
-                &cover_region,
-                distance.clone(),
-                requested_check,
-                vec![subject_name.to_string(), cover_name.to_string()],
-            )?,
-            IndexedCoverMode::OffsetRing(ref distance) => {
-                let expanded = offset_for_check(
-                    &cover_region,
-                    distance.clone(),
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                )?;
-                difference_for_check(
-                    &expanded,
-                    &cover_region,
-                    requested_check,
-                    vec![subject_name.to_string(), cover_name.to_string()],
-                )?
-            }
-        };
-        let overlap = intersection_for_check(
-            &subject_island,
-            &cover_region,
-            requested_check,
-            vec![subject_name.to_string(), cover_name.to_string()],
-        )?;
-        overlap_polygons.extend(
-            overlap
-                .try_to_multipolygon()
-                .map_err(|uncertainty| {
-                    Box::new(crate::checks::geometry_uncertainty_violation(
-                        requested_check,
-                        vec![subject_name.to_owned(), cover_name.to_owned()],
-                        uncertainty,
-                    ))
-                })?
-                .0,
-        );
-    }
-
-    log::trace!(
-        "indexed layer intersection: subject={subject_name} subject_islands={} cover={cover_name} cover_islands={} cover_buckets={} candidate_polygons={} search_radius={search_radius:.6}",
-        subject_count,
-        cover_polygons.len(),
-        cover_index.bucket_count(),
-        candidate_polygons
-    );
-
-    Ok(polygons_to_profile(
-        overlap_polygons,
-        Some(metadata(subject_name)),
-    ))
-}
-
-struct PairCheck<'a> {
-    check: &'a str,
-    severity: Severity,
-    message: &'a str,
-}
-
-fn shapes_violation(
-    check: &str,
-    severity: Severity,
-    layers: Vec<String>,
-    region: PcbRegion,
-    min_area: &Scalar,
-    message: String,
-) -> Vec<Violation> {
-    let layer_names = layers.iter().map(String::as_str).collect::<Vec<_>>();
-    crate::checks::run_geometry_check(check, &layer_names, || {
-        let shapes = multipolygon_to_shapes_scalar(&region.try_to_multipolygon()?, min_area)?;
-
-        if shapes.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            check,
-            severity,
-            layers.clone(),
-            None,
-            shapes,
-            Vec::new(),
-            Some(message),
-        )])
-    })
-}
-
-fn shapes_violation_scalar(
-    check: &str,
-    severity: Severity,
-    layers: Vec<String>,
-    region: PcbRegion,
-    min_area: &Scalar,
-    message: String,
-) -> Vec<Violation> {
-    let layer_names = layers.iter().map(String::as_str).collect::<Vec<_>>();
-    crate::checks::run_geometry_check(check, &layer_names, || {
-        let shapes = multipolygon_to_shapes_scalar(&region.try_to_multipolygon()?, min_area)?;
-
-        if shapes.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            check,
-            severity,
-            layers.clone(),
-            None,
-            shapes,
-            Vec::new(),
-            Some(message),
-        )])
-    })
-}
-
 fn collect_acute_vertices(
     ring: &LineString<f64>,
     max_angle_degrees: &Scalar,
@@ -3238,6 +2684,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// The common unit square contributes exactly one report polygon.
     #[test]
     fn copper_overlap_reports_intersection_coordinates() {
         let top = region("top", vec![square(0.0, 0.0, 2.0, 2.0)]);
@@ -3256,6 +2703,7 @@ pub(crate) mod tests {
         assert!((violations[0].polygons[0].area - 1.0).abs() < 1.0e-9);
     }
 
+    /// One net inside the overlap changes the error to a review warning.
     #[test]
     fn copper_overlap_with_ipc356_marks_same_net_evidence_as_review_warning() {
         let top = region("top", vec![square(0.0, 0.0, 2.0, 2.0)]);
@@ -3281,6 +2729,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Two net names inside the same material component keep the error.
     #[test]
     fn copper_overlap_with_ipc356_reports_mixed_net_evidence_as_error() {
         let top = region("top", vec![square(0.0, 0.0, 2.0, 2.0)]);
@@ -3438,6 +2887,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A pad inside the outline crosses the quarter-unit inset.
     #[test]
     fn board_edge_clearance_reports_copper_outside_eroded_outline() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -3455,6 +2905,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// A corner marking crosses the permitted board inset.
     #[test]
     fn silkscreen_board_edge_clearance_reports_legend_near_edge() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -3473,6 +2924,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "silkscreen-to-board-edge-clearance");
     }
 
+    /// An inset marking stays within the permitted board material.
     #[test]
     fn silkscreen_board_edge_clearance_allows_inset_legend() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -3491,6 +2943,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A mask opening reaching the clearance band triggers the mask rule.
     #[test]
     fn solder_mask_board_edge_clearance_reports_opening_near_edge() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -3509,6 +2962,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "solder-mask-to-board-edge-clearance");
     }
 
+    /// An interior opening stays inside the shrunken board.
     #[test]
     fn solder_mask_board_edge_clearance_allows_inset_opening() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4381,6 +3835,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Distinguish the near-edge trace from a trace beyond the inset.
     #[test]
     fn board_edge_clearance_covers_trace_below_point_two_mm() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4418,6 +3873,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Copper crossing the outline remains an error even at zero clearance.
     #[test]
     fn board_edge_clearance_reports_pad_crossing_outline() {
         let board = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -4939,6 +4395,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// One large opening exposes copper on two distinct pads.
     #[test]
     fn exposed_copper_reports_oversized_mask_opening_touching_neighbor() {
         let copper = region(
@@ -4958,6 +4415,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Keep the one local opening in a field with two thousand distant ones.
     #[test]
     fn exposed_copper_culls_sparse_mask_fields() {
         let copper = region("top", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5357,6 +4815,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// The opening margin reaches the neighboring copper strip.
     #[test]
     fn solder_mask_overlap_clearance_reports_adjacent_covered_copper() {
         let copper = region("top", vec![square(1.05, 0.0, 1.20, 1.0)]);
@@ -5375,6 +4834,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "solder-mask-overlap-clearance");
     }
 
+    /// Remove the original opening from the expanded mask band.
     #[test]
     fn solder_mask_overlap_clearance_ignores_intentionally_open_copper() {
         let copper = region("top", vec![square(0.1, 0.1, 0.9, 0.9)]);
@@ -5393,6 +4853,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A gap greater than the margin leaves the copper protected.
     #[test]
     fn solder_mask_overlap_clearance_allows_distant_covered_copper() {
         let copper = region("top", vec![square(1.2, 0.0, 1.4, 1.0)]);
@@ -5411,6 +4872,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Offset only the necessary part of a sparse field of openings.
     #[test]
     fn solder_mask_overlap_clearance_culls_sparse_opening_fields() {
         let copper = region("top", vec![square(1.05, 0.0, 1.20, 1.0)]);
@@ -5442,6 +4904,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A narrow stroke crosses an opening in the paired layer.
     #[test]
     fn silkscreen_overlap_reports_legend_over_pad_or_slot() {
         let pad_opening = region("mask", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5461,6 +4924,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Panel marks use the same overlap test as other paired blockers.
     #[test]
     fn silkscreen_overlap_reports_legend_over_v_score_or_slot_geometry() {
         let panel_feature = region(
@@ -5484,6 +4948,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "silkscreen-overlap");
     }
 
+    /// Find a single obstruction among two thousand distant blockers.
     #[test]
     fn silkscreen_overlap_culls_sparse_blocker_fields() {
         let blockers = region(
@@ -5517,6 +4982,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// An expanded opening reaches an otherwise disjoint legend stroke.
     #[test]
     fn silkscreen_clearance_reports_legend_near_blocker() {
         let pad_opening = region("mask", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5538,6 +5004,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "silkscreen-clearance");
     }
 
+    /// The legend lies outside the expanded opening.
     #[test]
     fn silkscreen_clearance_allows_distant_legend() {
         let pad_opening = region("mask", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -5559,6 +5026,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Retain the local margin conflict while pruning distant obstructions.
     #[test]
     fn silkscreen_clearance_culls_sparse_blocker_fields() {
         let blockers = region(
@@ -6212,7 +5680,8 @@ pub(crate) mod tests {
         )
     }
 
-    fn ipc_point(net: &str, location: [f64; 2]) -> Ipc356Point {
+    /// A net label at exact binary coordinates with no optional fabrication data.
+    pub(super) fn ipc_point(net: &str, location: [f64; 2]) -> Ipc356Point {
         Ipc356Point {
             net: net.to_string(),
             reference: None,

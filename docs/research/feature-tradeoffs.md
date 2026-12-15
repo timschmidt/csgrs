@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC paired layer intersections (15 December 2026)
+
+Keep component-local net evidence, native area filtering and complete
+signed clearance neighborhoods. The [audit](rustdoc-audit.md) records
+the corrected failures separately. Recheck the linked size and board
+inset cost at the next coordinated release.
+
+Compared with `a1ac0c73f` under the same release compiler and flags.
+A 30 by 30 grid of unit squares at pitch five accompanied four local
+one-by-half openings aligned to four unit pads. Four indexed reviews
+tested exposure, mask band, legend overlap and legend clearance. The
+copper pair used the four pads twice, first without IPC-D-356 and then
+with four interior GND points and 100 remote VCC points. Three edge
+checks compared a unit square with a centered 0.75 by 0.5 board. All
+margins were one eighth. The groups ran in order with shared owners.
+Each run produced nine identical findings and 5,863 bytes of JSON.
+
+| Median | Before | After | Before on CPU 17 | After on CPU 17 |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed reviews (ms) | 25.314 | 22.322 | 25.024 | 22.294 |
+| Copper overlaps (ms) | 0.439 | 0.214 | 0.439 | 0.211 |
+| Board insets (ms) | 7.225 | 7.285 | 7.216 | 7.275 |
+| Peak RSS (KiB) | 35,228 | 34,932 | 34,988 | 34,964 |
+
+Seven alternating pairs used ordinary scheduling and 21 used CPU 17
+on a shared host. Times include finding construction and exclude setup
+and JSON serialization. Peak RSS covers each process lifetime.
+The release CLI shrank from 46,714,984 to 46,692,432 bytes. Linked
+text fell from 36,000,417 to 35,998,065 bytes. The development probe
+grew from 27,318,992 to 27,460,368 bytes. The sparse and copper groups
+were faster on these inputs. Small changes in inset time and memory
+need confirmation on an isolated host.
+
 ### HyperDRC opening dimensions, ratios and spacing (15 December 2026)
 
 Keep native measurements and independent failures on all nine opening

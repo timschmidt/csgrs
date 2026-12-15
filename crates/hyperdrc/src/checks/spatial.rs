@@ -206,7 +206,9 @@ impl LayerPolygonSpatialIndex {
             .filter(|&index| index != polygon_index)
             .collect()
     }
-    /// Query an external polygon. Keep every input if the query has no box.
+    /// Exercise external queries against the enclosure grid, including
+    /// the all-candidate fallback for a missing query box.
+    #[cfg(test)]
     pub(super) fn candidates_near_polygon(
         &self,
         polygon: &Polygon<f64>,

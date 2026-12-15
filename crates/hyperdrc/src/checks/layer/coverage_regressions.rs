@@ -5,7 +5,7 @@ use crate::geometry::{circle_region, empty_profile, regions_to_profile};
 use crate::scalar::scalar;
 
 /// A centered strip of height four, with exactly representable edges.
-fn strip(x: f64, width: f64) -> PcbRegion {
+pub(super) fn strip(x: f64, width: f64) -> PcbRegion {
     polygon_to_profile(rect_polygon([x, 0.], [width, 4.], 0.), None)
 }
 

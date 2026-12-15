@@ -53,13 +53,18 @@ should not become primitive-float geometry decisions.
 - `mask-island-keepout` reports an error for each pair of mask profiles whose
   round offsets overlap in material above the area cutoff. Both profiles
   receive the full keepout distance. The earlier index identifies the pair.
-- `copper-overlap`: intersect one copper layer with another copper layer and
-  report overlapping geometry that may create unintended capacitance. When
-  IPC-D-356 net points are loaded, overlap regions with one net are downgraded
-  to review warnings with same-net evidence, while missing or mixed net evidence
-  remains an error.
-- `board-edge-clearance`: erode the board outline by the requested clearance,
-  subtract that allowed region from copper, and report any remaining copper.
+- `copper-overlap` reports common copper that may create unintended
+  capacitance. Each regularized overlap component must exceed the area
+  threshold. Only IPC-D-356 points strictly inside that component count.
+  Trim names and ignore blank names. One distinct name reduces the error
+  to a review warning. Missing or mixed evidence leaves an error. Group
+  components with identical evidence. Point access side and diameter do
+  not establish connectivity or change this classification.
+- `board-edge-clearance` reports copper outside the board inset as an
+  error. For copper, mask openings and legend, positive clearance erodes
+  the board with a round offset, zero uses the board and negative values
+  expand it. Holes in the permitted region remain outside. Report each
+  residual component above the native area cutoff in the grouped finding.
 - `board-outline-cutout-clearance`: detect nested board outlines that represent
   cutouts and report subject geometry that enters those regions within the
   configured clearance.
@@ -115,9 +120,9 @@ should not become primitive-float geometry decisions.
 - `paste-mask-alignment` joins paste/copper and copper/mask pairs by
   their shared copper layer and warns where paste extends beyond the
   combined mask openings.
-- `exposed-copper`: intersect paired copper and solder mask opening geometry.
-  Mask-opening candidates use the layer polygon spatial index before exact
-  intersection review.
+- `exposed-copper` warns where copper intersects the paired mask openings.
+  Measure components of the common material, counting each area once.
+  The native spatial index keeps openings with unknown bounds eligible.
 - `solder-mask-opening-coverage` reports an error for paired copper that
   would remain covered by mask after subtracting the openings.
 - `solder-mask-opening-ratio-readiness` uses the full union of qualifying
@@ -130,24 +135,24 @@ should not become primitive-float geometry decisions.
 - `solder-mask-expansion` warns where mask openings extend beyond the paired
   copper after applying the configured clearance. The native feature check
   uses the same signed copper margin convention as paste overhang.
-- `solder-mask-overlap-clearance`: expand paired solder mask openings by the
-  configured clearance, subtract the intentional opening, and warn on covered
-  copper in that vulnerable band. Mask-opening candidates use the layer polygon
-  spatial index before exact offset-ring intersection.
-- `solder-mask-board-edge-clearance`: warn when explicit mask-opening layers
-  fall outside the board outline eroded by the configured clearance.
+- `solder-mask-overlap-clearance` expands the union of mask openings
+  and subtracts all original openings. Warn on covered copper in the
+  resulting band. Nonpositive clearance produces no outer band.
+- `solder-mask-board-edge-clearance` warns where supplied mask openings
+  fall outside the permitted board region.
 - `solder-mask-opening-spacing` offsets both openings by half the
   requested bridge width. Report one warning per unordered pair with
   material overlap above the area cutoff. Tangency alone is clear.
-- `silkscreen-overlap`: intersect silkscreen with explicitly paired blocker
-  geometry such as copper, paste, or mask openings. Blocker candidates use the
-  layer polygon spatial index before exact intersection review.
-- `silkscreen-clearance`: expand explicitly paired blocker geometry by the
-  configured clearance and warn when silkscreen falls inside that clipping
-  region. Blocker candidates use the layer polygon spatial index before exact
-  expanded-blocker intersection review.
-- `silkscreen-board-edge-clearance`: warn when explicit silkscreen layers fall
-  outside the board outline eroded by the configured clearance.
+- `silkscreen-overlap` warns where legend material intersects the paired
+  blockers, which may include copper, paste, mask openings or panel marks.
+- `silkscreen-clearance` applies a round offset to the blocker union before
+  testing for legend overlap. Positive distances grow the union. Negative
+  distances shrink it. In either case, include blockers within the absolute
+  distance to account for offset disks crossing internal seams. As with
+  exposed copper and mask bands, report only material components strictly
+  above the area cutoff. Boundary contact alone is clear.
+- `silkscreen-board-edge-clearance` warns where supplied legend material
+  falls outside the permitted board region.
 - `waiver-governance`: warn when waiver entries are underspecified. Scope
   checks require at least one of `id`, `check`, `layers`, or `message_contains`;
   metadata checks require non-empty `reason`, `owner`, `review_date`, `source`,
