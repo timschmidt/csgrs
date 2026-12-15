@@ -140,6 +140,60 @@ certified sign before clamping. Approximate and unresolved signs abort
 the run. The [report labels](scripts/measurement-status.mjs) apply the
 same family qualifications to old and new IDs.
 
+## Polynomial arithmetic and elimination
+
+These 12 replacements use the same [Rust closures](src/polynomial_benchmark.rs)
+for timing and allocation measurements. Each path checks the scalar or degree
+inside the loop. The adapter also converts values to decimal text for
+evaluation and resultant queries. A check at one point establishes that
+projection alone. Use fresh output directories to keep archived measurements
+separate.
+
+Let p = (x−1)(x−2)(x−3) and q = (x−1)(x−2). The first ten rows use the
+`polynomial.` prefix. The last two use `bivariate.`.
+
+| Archived suffix | Current suffix | Checked result |
+| --- | --- | --- |
+| `evaluate` | `horner_at_7` | p(7) = 120 |
+| `binary_0` | `sum_at_7` | (p+q)(7) = 150 |
+| `binary_1` | `difference_at_7` | (p−q)(7) = 90 |
+| `binary_2` | `product_at_7` | (pq)(7) = 3,600 |
+| `binary_3` | `monic_remainder_at_7` | The remainder of p modulo x²+1 is 10x, giving 70 |
+| `binary_4` | `composition_at_7` | p(q(7)) = 29 × 28 × 27 = 21,924 |
+| `derivative` | `second_derivative_at_7` | Differentiate p twice and evaluate 6x−12 at 7 to get 30 |
+| `resultant` | `shared_factor_resultant` | Res(p,q) = 0 because q divides p |
+| `gcd` | `gcd_degree` | The last nonzero chain member and the native GCD both have degree 2 |
+| `square_free` | `square_free_degree` | Removing one copy of x+2 from (x−1)(x+2)² leaves degree 2 |
+| `evaluate` | `difference_at_3_7` | u−t = 4 at (t,u) = (3,7) |
+| `resultant` | `eliminate_second_at_7` | Eliminate u from u−t and u+t−1, then evaluate 2t−1 at t = 7 to get 13 |
+
+The archived Rust arithmetic and composition probes combined values at
+the site. CORE formed polynomial coefficients before evaluation. Both
+implementations now form coefficients. The old Rust derivative probe
+evaluated a prewritten derivative. The old GCD and square-free probes
+observed a whole signed chain or an optional polynomial without checking
+the degree. The square-free input already had simple roots. A shared
+factor still masks known sign and magnitude discrepancies in CORE's
+univariate resultant, so that family remains qualified.
+
+The archived remainder was zero, which hid the sign of the first
+Hypersolve row. The current monic case negates that row. Hypersolve
+computes the entire chain even for this first-row observation. The same
+chain gives a GCD degree without constructing a normalized GCD. Both rows
+are labeled adapted. For nonmonic divisors the reduction scales can also
+differ. For example, dividing 2x²+1 by 2x gives 1 in CORE and −2 in the
+signed chain. The [one-shot adapter](cpp/exactcore_oracle.cpp) trims
+trailing zeros on the divisor and rejects a zero divisor with status −3.
+
+The archived bivariate Rust loop stopped at an unchecked report. The
+one-shot native adapter rebuilt both inputs, while the retained CORE
+routine reduced both inputs in place. Replaying the latter yielded 13
+once and zero thereafter. The current retained loop copies both inputs
+inside each iteration. The Rust loop requires successful elimination with
+the requested parameter before evaluating the coefficients. The
+[regressions](tests/polynomial.rs) exercise repeated calls across batches,
+padded divisors, the original divisible pair and nonzero remainders.
+
 ## Unary sign and cubic workloads
 
 Use a fresh output directory for these five replacements. Each invocation

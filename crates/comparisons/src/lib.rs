@@ -40,6 +40,7 @@ mod operation_catalog;
 #[cfg(feature = "path")]
 pub mod path_benchmark;
 pub mod planar_benchmark;
+pub mod polynomial_benchmark;
 /// Checked planar and spatial relations shared across measurement paths.
 mod relation_benchmark;
 /// Shared spatial triangle inputs and checked Boolean projections.
@@ -267,6 +268,7 @@ unsafe extern "C" {
         out_len: usize,
     ) -> c_int;
     /// Combine two polynomial arrays before evaluation and write integer text.
+    /// Selector 3 returns −3 for an all-zero divisor, including padded encodings.
     fn ec_polynomial_binary_eval(
         operation: c_int,
         left: *const i64,
@@ -1124,7 +1126,13 @@ pub fn polynomial_eval(coefficients: &[i64], x: i64) -> Result<String, OracleErr
 }
 
 /// Evaluates a CORE polynomial addition (`0`), subtraction (`1`), multiplication (`2`),
-/// pseudo-remainder (`3`), or composition (`4`) at `x`.
+/// pseudo-remainder (`3`), or left-after-right composition (`4`) at `x`.
+/// Coefficients ascend by power. An empty slice panics. An unknown selector
+/// returns status −1 and an all-zero pseudo-divisor returns −3. Trailing
+/// divisor zeros are removed before pseudo-division. CORE may cancel common
+/// factors of the leading coefficients, so nonmonic divisors can give a
+/// different scale from the first signed Hypersolve remainder even after
+/// reversing its sign. Only the integer evaluation is returned.
 pub fn polynomial_binary_eval(
     operation: i32,
     left: &[i64],
@@ -1149,7 +1157,9 @@ pub fn polynomial_binary_eval(
     })
 }
 
-/// Evaluates an iterated CORE polynomial derivative at `x`.
+/// Differentiate ascending integer coefficients `order` times and evaluate
+/// at `x`. Order zero preserves the input. At or above the coefficient
+/// count the derivative is zero without further iterations. Empty input panics.
 pub fn polynomial_derivative_eval(
     coefficients: &[i64],
     order: u32,
@@ -1171,7 +1181,9 @@ pub fn polynomial_derivative_eval(
     })
 }
 
-/// Computes CORE's univariate resultant.
+/// Return CORE's integer resultant for two nonempty coefficient lists.
+/// Nonzero results can differ from the Sylvester determinant in both
+/// sign and magnitude. A shared factor can hide both discrepancies.
 pub fn polynomial_resultant(left: &[i64], right: &[i64]) -> Result<String, OracleError> {
     assert!(!left.is_empty() && !right.is_empty());
     polynomial_output("polynomial_resultant", |out, out_len| {
@@ -1202,14 +1214,16 @@ pub fn polynomial_discriminant(coefficients: &[i64]) -> Result<String, OracleErr
     })
 }
 
-/// Returns the degree of CORE's polynomial GCD.
+/// Return only the degree of CORE's polynomial GCD. A zero polynomial
+/// result has degree −1. Caught exceptions return −4. Empty inputs panic.
 pub fn polynomial_gcd_degree(left: &[i64], right: &[i64]) -> i32 {
     assert!(!left.is_empty() && !right.is_empty());
     // SAFETY: both slices match their declared lengths.
     unsafe { ec_polynomial_gcd_degree(left.as_ptr(), left.len(), right.as_ptr(), right.len()) }
 }
 
-/// Returns the degree of the square-free part produced by CORE.
+/// Return the degree after CORE removes repeated factors. The zero
+/// polynomial has degree −1. Caught exceptions return −4. Empty input panics.
 pub fn polynomial_square_free_degree(coefficients: &[i64]) -> i32 {
     assert!(!coefficients.is_empty());
     // SAFETY: the slice matches its declared length.

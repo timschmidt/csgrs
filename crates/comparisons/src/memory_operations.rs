@@ -13,17 +13,12 @@ use hyperlimit::{
 };
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
-use hypersolve::{
-    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter,
-    resultant_bivariate_polynomial_system, resultant_univariate_polynomials, square_free_part,
-    subresultant_chain_univariate_polynomials,
-};
 use hypertri::{PointD, TriangulationContext};
 
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
     cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3, path_benchmark,
-    planar_benchmark, planar_benchmark::point as p2,
+    planar_benchmark, planar_benchmark::point as p2, polynomial_benchmark as poly,
 };
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -60,7 +55,6 @@ impl HyperMemoryOperation {
             .or_else(|| geometry2_runner(id))
             .or_else(|| geometry3_runner(id))
             .or_else(|| polynomial_runner(id))
-            .or_else(|| bivariate_runner(id))
             .or_else(|| triangulation_runner(id))
             .or_else(|| curve_runner(id))
             .or_else(|| mesh_runner(id))
@@ -93,14 +87,6 @@ fn real(text: &str) -> Real {
 /// Lift one signed integer coefficient or coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
-}
-
-/// Parse an unsigned byte after a family prefix and enforce the inclusive upper
-/// bound. The caller validates the exact spelling against the catalog.
-fn indexed_suffix(id: &str, prefix: &str, maximum: u8) -> Option<u8> {
-    let suffix = id.strip_prefix(prefix)?;
-    let value = suffix.parse::<u8>().ok()?;
-    (value <= maximum).then_some(value)
 }
 
 /// Retain nonzero fractions for arithmetic, ordering and cloning numerator and
@@ -590,92 +576,28 @@ fn measured<T>(run: impl Fn() -> T + 'static) -> Runner {
     Box::new(move || drop(black_box(run())))
 }
 
-/// Retain a monic cubic and quadratic factor for evaluation and algebra.
-/// Reuse the latency fixtures for the discriminant, counts and isolation.
+/// Use the latency fixtures for both polynomial families. Each closure
+/// checks the exact projection and refuses incomplete elimination reports.
 fn polynomial_runner(id: &str) -> Option<Runner> {
-    let left = cubic_benchmark::COEFFICIENTS.map(r);
-    let right = [2, -3, 1].map(r);
-
-    if id == "polynomial.evaluate" {
-        return Some(Box::new(move || {
-            drop(black_box(Real::eval_poly(&left, &r(7))));
-        }));
-    }
-
-    if let Some(operation) = indexed_suffix(id, "polynomial.binary_", 4) {
-        return Some(Box::new(move || {
-            let output = match operation {
-                0 => Real::eval_poly(&left, &r(7)) + Real::eval_poly(&right, &r(7)),
-                1 => Real::eval_poly(&left, &r(7)) - Real::eval_poly(&right, &r(7)),
-                2 => Real::eval_poly(&left, &r(7)) * Real::eval_poly(&right, &r(7)),
-                3 => Real::eval_poly(
-                    &subresultant_chain_univariate_polynomials(&left, &right, -128)
-                        .unwrap()
-                        .steps[0]
-                        .remainder,
-                    &r(7),
-                ),
-                4 => Real::eval_poly(&left, &Real::eval_poly(&right, &r(7))),
-                _ => unreachable!(),
-            };
-            drop(black_box(output));
-        }));
-    }
-
     match id {
-        "polynomial.derivative" => {
-            let derivative = [r(-12), r(6)];
-            Some(Box::new(move || {
-                drop(black_box(Real::eval_poly(&derivative, &r(7))));
-            }))
-        }
-        "polynomial.resultant" => Some(Box::new(move || {
-            drop(black_box(
-                resultant_univariate_polynomials(&left, &right, -128).unwrap(),
-            ));
-        })),
+        "polynomial.horner_at_7" => Some(measured(poly::evaluate())),
+        "polynomial.sum_at_7" => Some(measured(poly::sum())),
+        "polynomial.difference_at_7" => Some(measured(poly::difference())),
+        "polynomial.product_at_7" => Some(measured(poly::product())),
+        "polynomial.monic_remainder_at_7" => Some(measured(poly::remainder())),
+        "polynomial.composition_at_7" => Some(measured(poly::composition())),
+        "polynomial.second_derivative_at_7" => Some(measured(poly::second_derivative())),
+        "polynomial.shared_factor_resultant" => Some(measured(poly::shared_factor_resultant())),
+        "polynomial.gcd_degree" => Some(measured(poly::gcd_degree())),
+        "polynomial.square_free_degree" => Some(measured(poly::square_free_degree(POLICY))),
+        "bivariate.difference_at_3_7" => Some(measured(poly::bivariate_value())),
+        "bivariate.eliminate_second_at_7" => Some(measured(poly::bivariate_resultant())),
         "polynomial.cubic_discriminant" => Some(measured(cubic_benchmark::discriminant())),
-        "polynomial.gcd" => Some(Box::new(move || {
-            drop(black_box(
-                subresultant_chain_univariate_polynomials(&left, &right, -128).unwrap(),
-            ));
-        })),
-        "polynomial.square_free" => Some(Box::new(move || {
-            drop(black_box(square_free_part(left.to_vec(), POLICY)));
-        })),
         "polynomial.sturm_total" => Some(measured(cubic_benchmark::total(POLICY))),
         "polynomial.sturm_closed_1_2" => Some(measured(cubic_benchmark::closed_interval(POLICY))),
         "polynomial.isolate_cubic" => Some(measured(cubic_benchmark::isolation(POLICY))),
         _ => None,
     }
-}
-
-/// Evaluate rows at 7 then the resulting polynomial at 3, or compute a system
-/// resultant retaining the first parameter. The resultant outcome is dropped.
-fn bivariate_runner(id: &str) -> Option<Runner> {
-    let left = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1), r(0)]]);
-    if id == "bivariate.evaluate" {
-        return Some(Box::new(move || {
-            let coefficients = left
-                .coefficients
-                .iter()
-                .map(|row| Real::eval_poly(row, &r(7)))
-                .collect::<Vec<_>>();
-            drop(black_box(Real::eval_poly(&coefficients, &r(3))));
-        }));
-    }
-    if id == "bivariate.resultant" {
-        let right = BivariatePolynomial::new(vec![vec![r(-1), r(1)], vec![r(1), r(0)]]);
-        return Some(Box::new(move || {
-            drop(black_box(resultant_bivariate_polynomial_system(
-                &left,
-                &right,
-                CurveResultantParameter::First,
-                CurveIntersectionResultantConfig::default(),
-            )));
-        }));
-    }
-    None
 }
 
 /// Retain six planar points and construct a fresh Delaunay complex per call.

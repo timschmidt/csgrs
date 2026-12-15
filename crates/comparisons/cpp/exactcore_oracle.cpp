@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,8 @@ CORE::Polynomial<NT> polynomial(const std::int64_t *coefficients, std::size_t co
     if (count == 0) {
         return CORE::Polynomial<NT>();
     }
+    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::length_error("CORE polynomial coefficient count");
     std::vector<NT> converted(count);
     for (std::size_t index = 0; index < count; ++index) {
         converted[index] = NT(CORE::BigInt(std::to_string(coefficients[index])));
@@ -867,6 +870,13 @@ extern "C" int ec_polynomial_binary_eval(
     char *out,
     std::size_t out_len) {
     try {
+        // CORE tests the original divisor's storage degree during pseudo-division
+        // even after contracting a copy. Align both degrees and reject zero
+        // before reduceStep can be called on an empty polynomial.
+        if (operation == 3) {
+            while (right_count && right[right_count - 1] == 0) --right_count;
+            if (!right_count) return -3;
+        }
         CORE::Polynomial<CORE::BigInt> a = polynomial<CORE::BigInt>(left, left_count);
         const CORE::Polynomial<CORE::BigInt> b = polynomial<CORE::BigInt>(right, right_count);
         CORE::Polynomial<CORE::BigInt> result;
@@ -897,6 +907,8 @@ extern "C" int ec_polynomial_derivative_eval(
     try {
         CORE::Polynomial<CORE::BigInt> value =
             polynomial<CORE::BigInt>(coefficients, coefficient_count);
+        // Repeated differentiation stays zero after exhausting the degree.
+        if (order >= coefficient_count) return write_string("0", out, out_len);
         for (std::uint32_t index = 0; index < order; ++index) value.differentiate();
         return write_string(render(value.eval(CORE::BigInt(std::to_string(x)))), out, out_len);
     } catch (...) {

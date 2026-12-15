@@ -89,16 +89,6 @@ bool begins_with(const std::string &id, const char *prefix) {
   return id.size() >= length && id.compare(0, length, prefix) == 0;
 }
 
-int indexed_suffix(const std::string &id, const char *prefix, int maximum) {
-  if (!begins_with(id, prefix))
-    return -1;
-  const std::string suffix = id.substr(std::strlen(prefix));
-  if (suffix.size() != 1 || suffix[0] < '0' || suffix[0] > '9')
-    return -1;
-  const int value = suffix[0] - '0';
-  return value <= maximum ? value : -1;
-}
-
 CORE::BigInt integer(std::int64_t value) {
   return CORE::BigInt(static_cast<long>(value));
 }
@@ -1284,71 +1274,85 @@ struct PolynomialState {
   CORE::Polynomial<CORE::BigInt> right;
   CORE::BigInt x;
 
-  PolynomialState()
+  explicit PolynomialState(bool nonfactor)
       : left(
             polynomial<CORE::BigInt>(std::vector<std::int64_t>{-6, 11, -6, 1})),
-        right(polynomial<CORE::BigInt>(std::vector<std::int64_t>{2, -3, 1})),
+        right(polynomial<CORE::BigInt>(nonfactor
+              ? std::vector<std::int64_t>{1, 0, 1}
+              : std::vector<std::int64_t>{2, -3, 1})),
         x(integer(7)) {}
 };
+
+// Check the exact projection inside each iteration, before the output dies.
+void observe_integer(const CORE::BigInt &value, int expected) {
+  if (value != expected)
+    throw std::runtime_error("unexpected polynomial value");
+  benchmark_observe(value);
+}
+
+void observe_degree(const CORE::Polynomial<CORE::BigInt> &value, int expected) {
+  const int degree = value.getTrueDegree();
+  if (degree != expected)
+    throw std::runtime_error("unexpected polynomial degree");
+  benchmark_observe(degree);
+}
 
 ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
   if (!begins_with(id, "polynomial."))
     return 0;
-  const std::shared_ptr<PolynomialState> state(new PolynomialState());
-  if (is(id, "polynomial.evaluate"))
-    return fixture([state]() {
-      const CORE::BigInt result = state->left.eval(state->x);
-      benchmark_observe(result);
+  if (is(id, "polynomial.square_free_degree")) {
+    // (x - 1)(x + 2)^2 has two distinct factors.
+    const CORE::Polynomial<CORE::BigInt> input =
+        polynomial<CORE::BigInt>(std::vector<std::int64_t>{-4, 0, 3, 1});
+    return fixture([input]() {
+      CORE::Polynomial<CORE::BigInt> result = input;
+      result.sqFreePart();
+      observe_degree(result, 2);
     });
-  const int binary_operation = indexed_suffix(id, "polynomial.binary_", 4);
-  switch (binary_operation) {
-  case 0:
+  }
+  const std::shared_ptr<PolynomialState> state(
+      new PolynomialState(is(id, "polynomial.monic_remainder_at_7")));
+  if (is(id, "polynomial.horner_at_7"))
+    return fixture([state]() {
+      observe_integer(state->left.eval(state->x), 120);
+    });
+  if (is(id, "polynomial.sum_at_7"))
     return fixture([state]() {
       const CORE::Polynomial<CORE::BigInt> result = state->left + state->right;
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 150);
     });
-  case 1:
+  if (is(id, "polynomial.difference_at_7"))
     return fixture([state]() {
       const CORE::Polynomial<CORE::BigInt> result = state->left - state->right;
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 90);
     });
-  case 2:
+  if (is(id, "polynomial.product_at_7"))
     return fixture([state]() {
       const CORE::Polynomial<CORE::BigInt> result = state->left * state->right;
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 3600);
     });
-  case 3:
+  if (is(id, "polynomial.monic_remainder_at_7"))
     return fixture([state]() {
       CORE::Polynomial<CORE::BigInt> result = state->left;
       result.pseudoRemainder(state->right);
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 70);
     });
-  case 4:
+  if (is(id, "polynomial.composition_at_7"))
     return fixture([state]() {
       const CORE::Polynomial<CORE::BigInt> result =
           composeHorner(state->left, state->right);
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 21924);
     });
-  default:
-    break;
-  }
-  if (is(id, "polynomial.derivative"))
+  if (is(id, "polynomial.second_derivative_at_7"))
     return fixture([state]() {
       CORE::Polynomial<CORE::BigInt> result = state->left;
       result.differentiate();
       result.differentiate();
-      const CORE::BigInt evaluated = result.eval(state->x);
-      benchmark_observe(evaluated);
+      observe_integer(result.eval(state->x), 30);
     });
-  if (is(id, "polynomial.resultant"))
+  if (is(id, "polynomial.shared_factor_resultant"))
     return fixture([state]() {
-      const CORE::BigInt result = CORE::res(state->left, state->right);
-      benchmark_observe(result);
+      observe_integer(CORE::res(state->left, state->right), 0);
     });
   if (is(id, "polynomial.cubic_discriminant"))
     return fixture([state]() {
@@ -1358,17 +1362,9 @@ ec_benchmark_fixture *polynomial_fixture(const std::string &id) {
         throw std::runtime_error("unexpected cubic discriminant proxy");
       benchmark_observe(result);
     });
-  if (is(id, "polynomial.gcd"))
+  if (is(id, "polynomial.gcd_degree"))
     return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> result =
-          CORE::gcd(state->left, state->right);
-      benchmark_observe(result);
-    });
-  if (is(id, "polynomial.square_free"))
-    return fixture([state]() {
-      CORE::Polynomial<CORE::BigInt> result = state->left;
-      result.sqFreePart();
-      benchmark_observe(result);
+      observe_degree(CORE::gcd(state->left, state->right), 2);
     });
   if (is(id, "polynomial.sturm_total"))
     return fixture([state]() {
@@ -1423,18 +1419,21 @@ ec_benchmark_fixture *bivariate_fixture(const std::string &id) {
   if (!begins_with(id, "bivariate."))
     return 0;
   const std::shared_ptr<BivariateState> state(new BivariateState());
-  if (is(id, "bivariate.evaluate"))
+  if (is(id, "bivariate.difference_at_3_7"))
     return fixture([state]() {
       const CORE::BigInt result =
           state->left.eval<CORE::BigInt>(state->x, state->y);
-      benchmark_observe(result);
+      observe_integer(result, 4);
     });
-  if (is(id, "bivariate.resultant"))
+  if (is(id, "bivariate.eliminate_second_at_7"))
     return fixture([state]() {
-      const CORE::Polynomial<CORE::BigInt> resultant =
-          CORE::resY(state->left, state->right);
+      // resY reduces both arguments in place. Copy inside the loop or
+      // every call after the first would measure a different system.
+      auto left = state->left;
+      auto right = state->right;
+      const CORE::Polynomial<CORE::BigInt> resultant = CORE::resY(left, right);
       const CORE::BigInt result = resultant.eval(state->y);
-      benchmark_observe(result);
+      observe_integer(result, 13);
     });
   return 0;
 }

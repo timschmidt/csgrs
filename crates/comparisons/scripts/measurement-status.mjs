@@ -1,7 +1,7 @@
 // In the archived betweenness and plane probes the adapters received
 // different queries. Other numbered runs often stopped at a classifier,
 // determinant or orientation without reducing it to the named result.
-export function measurementWarning(operation) {
+export function measurementWarning(operation, tier = "retained") {
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");
@@ -19,13 +19,30 @@ export function measurementWarning(operation) {
     "path.circle_point_membership", "path.circle_circle_relation",
   ].includes(operation)) return "adapted";
 
+  // Archived resY calls consumed their inputs and returned zero after
+  // the first iteration. The adapter rebuilt its inputs, but neither
+  // archived Rust loop evaluated the elimination report at the site.
+  if (operation === "bivariate.resultant") {
+    return tier === "adapter" ? "historical-proxy" : "historical-mismatch";
+  }
+  if (/^polynomial\.binary_[0-4]$/.test(operation) ||
+      ["polynomial.derivative", "polynomial.gcd", "polynomial.square_free"].includes(operation)) {
+    return "historical-proxy";
+  }
+  // The signed chain computes more than the first ordinary remainder
+  // and establishes the GCD degree without normalizing a GCD.
+  if (operation === "polynomial.monic_remainder_at_7" || operation === "polynomial.gcd_degree") {
+    return "adapted";
+  }
+
   // The old cubic returned opposite signs. Both Rust count paths ran
   // isolation without projecting the report or applying the interval.
   if (operation === "polynomial.discriminant") return "historical-mismatch";
   if (operation === "polynomial.root_count" || operation === "polynomial.root_count_interval") {
     return "historical-proxy";
   }
-  if (operation === "polynomial.cubic_discriminant" || operation === "polynomial.resultant") {
+  if (["polynomial.cubic_discriminant", "polynomial.resultant",
+       "polynomial.shared_factor_resultant"].includes(operation)) {
     return "divergent-family";
   }
   if (operation === "polynomial.root_isolation" || operation === "polynomial.isolate_cubic") {

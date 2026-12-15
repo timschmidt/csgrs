@@ -4,6 +4,10 @@ The [scaling checks](INTEGRATION.md#memory-scaling-checks) also postdate
 this archive. The original Rust traversal checksum could count an
 incorrect classification as a completed query.
 
+The [polynomial replay guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
+identifies archived Rust probes that skipped part of the operation.
+Repeated elimination also changed the retained native inputs.
+
 The [27 checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
 change the setup or result checks. These archived measurements predate
 those changes. A native disk metric alone cannot count boundary hits.

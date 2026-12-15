@@ -28,11 +28,6 @@ use hyperlimit::{
     point_plane_value,
 };
 use hyperreal::{Rational, Real, RealSign};
-use hypersolve::{
-    BivariatePolynomial, CurveIntersectionResultantConfig, CurveResultantParameter,
-    resultant_bivariate_polynomial_system, resultant_univariate_polynomials, square_free_part,
-    subresultant_chain_univariate_polynomials,
-};
 use hypertri::{PointD, TriangulationContext};
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
@@ -43,7 +38,7 @@ const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 
 /// Shared timing and retained-fixture setup.
 mod support;
-use exactcore_hyper_comparison::planar_benchmark;
+use exactcore_hyper_comparison::{planar_benchmark, polynomial_benchmark as poly};
 use support::{checked, pair};
 
 /// Implementation suffix used by Criterion and both analysis tiers.
@@ -688,57 +683,80 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     }
 }
 
-/// Exercise the monic cubic with roots 1, 2, 3 and its quadratic factor, plus
-/// a linear bivariate system. The derivative row evaluates a fixed second
-/// derivative. The checked discriminant row computes the derivative at runtime.
-/// Sturm counts and isolation have separate result contracts.
+/// Check each polynomial projection after performing the underlying operation.
+/// The monic remainder uses a nonfactor and square-free reduction removes a
+/// repeated root. Sturm counts and isolation have distinct contracts.
 fn polynomial_benchmarks(criterion: &mut Criterion) {
     let left = cubic_benchmark::COEFFICIENTS;
-    let right = [2, -3, 1];
-    let left_real = left.map(r);
-    let right_real = right.map(r);
+    let right = poly::FACTOR;
     pair(
         criterion,
-        "polynomial.evaluate",
-        || polynomial_eval(&left, 7).unwrap(),
-        || Real::eval_poly(&left_real, &r(7)),
-    );
-    for operation in 0..=4 {
-        let id = format!("polynomial.binary_{operation}");
-        pair(
-            criterion,
-            &id,
-            || polynomial_binary_eval(operation, &left, &right, 7).unwrap(),
-            || match operation {
-                0 => Real::eval_poly(&left_real, &r(7)) + Real::eval_poly(&right_real, &r(7)),
-                1 => Real::eval_poly(&left_real, &r(7)) - Real::eval_poly(&right_real, &r(7)),
-                2 => Real::eval_poly(&left_real, &r(7)) * Real::eval_poly(&right_real, &r(7)),
-                3 => Real::eval_poly(
-                    &subresultant_chain_univariate_polynomials(&left_real, &right_real, -128)
-                        .unwrap()
-                        .steps[0]
-                        .remainder,
-                    &r(7),
-                ),
-                4 => Real::eval_poly(&left_real, &Real::eval_poly(&right_real, &r(7))),
-                _ => unreachable!(),
-            },
-        );
-    }
-    pair(
-        criterion,
-        "polynomial.derivative",
-        || polynomial_derivative_eval(&left, 2, 7).unwrap(),
-        || {
-            let derivative = [r(-12), r(6)];
-            Real::eval_poly(&derivative, &r(7))
-        },
+        "polynomial.horner_at_7",
+        checked(|| polynomial_eval(&left, 7).unwrap(), "120".to_owned()),
+        poly::evaluate(),
     );
     pair(
         criterion,
-        "polynomial.resultant",
-        || polynomial_resultant(&left, &right).unwrap(),
-        || resultant_univariate_polynomials(&left_real, &right_real, -128).unwrap(),
+        "polynomial.sum_at_7",
+        checked(
+            || polynomial_binary_eval(0, &left, &right, 7).unwrap(),
+            "150".to_owned(),
+        ),
+        poly::sum(),
+    );
+    pair(
+        criterion,
+        "polynomial.difference_at_7",
+        checked(
+            || polynomial_binary_eval(1, &left, &right, 7).unwrap(),
+            "90".to_owned(),
+        ),
+        poly::difference(),
+    );
+    pair(
+        criterion,
+        "polynomial.product_at_7",
+        checked(
+            || polynomial_binary_eval(2, &left, &right, 7).unwrap(),
+            "3600".to_owned(),
+        ),
+        poly::product(),
+    );
+    pair(
+        criterion,
+        "polynomial.monic_remainder_at_7",
+        checked(
+            || polynomial_binary_eval(3, &left, &poly::DIVISOR, 7).unwrap(),
+            "70".to_owned(),
+        ),
+        poly::remainder(),
+    );
+    pair(
+        criterion,
+        "polynomial.composition_at_7",
+        checked(
+            || polynomial_binary_eval(4, &left, &right, 7).unwrap(),
+            "21924".to_owned(),
+        ),
+        poly::composition(),
+    );
+    pair(
+        criterion,
+        "polynomial.second_derivative_at_7",
+        checked(
+            || polynomial_derivative_eval(&left, 2, 7).unwrap(),
+            "30".to_owned(),
+        ),
+        poly::second_derivative(),
+    );
+    pair(
+        criterion,
+        "polynomial.shared_factor_resultant",
+        checked(
+            || polynomial_resultant(&left, &right).unwrap(),
+            "0".to_owned(),
+        ),
+        poly::shared_factor_resultant(),
     );
     pair(
         criterion,
@@ -752,17 +770,16 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     );
     pair(
         criterion,
-        "polynomial.gcd",
-        || polynomial_gcd_degree(&left, &right),
-        || subresultant_chain_univariate_polynomials(&left_real, &right_real, -128).unwrap(),
+        "polynomial.gcd_degree",
+        checked(|| polynomial_gcd_degree(&left, &right), 2),
+        poly::gcd_degree(),
     );
     pair(
         criterion,
-        "polynomial.square_free",
-        || polynomial_square_free_degree(&left),
-        || square_free_part(left_real.to_vec(), POLICY),
+        "polynomial.square_free_degree",
+        checked(|| polynomial_square_free_degree(&poly::REPEATED), 2),
+        poly::square_free_degree(POLICY),
     );
-
     pair(
         criterion,
         "polynomial.sturm_total",
@@ -801,35 +818,26 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
         cubic_benchmark::isolation(POLICY),
     );
 
-    let left_flat = [0, 1, -1, 0];
-    let right_flat = [-1, 1, 1, 0];
-    let left_bivariate = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1), r(0)]]);
-    let right_bivariate = BivariatePolynomial::new(vec![vec![r(-1), r(1)], vec![r(1), r(0)]]);
     pair(
         criterion,
-        "bivariate.evaluate",
-        || bivariate_eval(&left_flat, 2, 2, 3, 7).unwrap(),
-        || {
-            let first_coefficients = left_bivariate
-                .coefficients
-                .iter()
-                .map(|row| Real::eval_poly(row, &r(7)))
-                .collect::<Vec<_>>();
-            Real::eval_poly(&first_coefficients, &r(3))
-        },
+        "bivariate.difference_at_3_7",
+        checked(
+            || bivariate_eval(&poly::DIFFERENCE, 2, 2, 3, 7).unwrap(),
+            "4".to_owned(),
+        ),
+        poly::bivariate_value(),
     );
     pair(
         criterion,
-        "bivariate.resultant",
-        || bivariate_resultant_eval(true, &left_flat, &right_flat, 2, 2, 7).unwrap(),
-        || {
-            resultant_bivariate_polynomial_system(
-                &left_bivariate,
-                &right_bivariate,
-                CurveResultantParameter::First,
-                CurveIntersectionResultantConfig::default(),
-            )
-        },
+        "bivariate.eliminate_second_at_7",
+        checked(
+            || {
+                bivariate_resultant_eval(true, &poly::DIFFERENCE, &poly::SUM_MINUS_ONE, 2, 2, 7)
+                    .unwrap()
+            },
+            "13".to_owned(),
+        ),
+        poly::bivariate_resultant(),
     );
 }
 

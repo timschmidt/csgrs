@@ -137,7 +137,7 @@ fn c_oracle_symbols(header: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Collect quoted benchmark IDs and expand the bounded integer ranges used by the named benchmark loops.
+/// Collect the literal IDs registered outside the shared relation table.
 fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
     /// Literal ID prefixes for scalar, algebraic, geometric and curve benchmark groups.
     const PREFIXES: [&str; 14] = [
@@ -161,9 +161,7 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
 
     let mut ids = BTreeSet::new();
     for literal in source.split('"').skip(1).step_by(2) {
-        if literal == "polynomial.binary_{operation}" {
-            ids.extend((0..=4).map(|index| format!("polynomial.binary_{index}")));
-        } else if PREFIXES
+        if PREFIXES
             .iter()
             .chain(EXTRA_PREFIXES.iter())
             .any(|prefix| literal.starts_with(prefix))
@@ -504,9 +502,21 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
 /// Ensure archived measurements cannot be replayed under different contracts.
 /// Invoke the new retained checks twice to catch state changes between calls.
 #[test]
-fn checked_scalar_and_cubic_ids_replace_the_archived_workloads() {
+fn checked_scalar_and_polynomial_ids_replace_the_archived_workloads() {
     for (archive, current) in [
         ("real.sign", "real.sin_sign"),
+        ("polynomial.evaluate", "polynomial.horner_at_7"),
+        ("polynomial.binary_0", "polynomial.sum_at_7"),
+        ("polynomial.binary_1", "polynomial.difference_at_7"),
+        ("polynomial.binary_2", "polynomial.product_at_7"),
+        ("polynomial.binary_3", "polynomial.monic_remainder_at_7"),
+        ("polynomial.binary_4", "polynomial.composition_at_7"),
+        ("polynomial.derivative", "polynomial.second_derivative_at_7"),
+        ("polynomial.resultant", "polynomial.shared_factor_resultant"),
+        ("polynomial.gcd", "polynomial.gcd_degree"),
+        ("polynomial.square_free", "polynomial.square_free_degree"),
+        ("bivariate.evaluate", "bivariate.difference_at_3_7"),
+        ("bivariate.resultant", "bivariate.eliminate_second_at_7"),
         ("polynomial.discriminant", "polynomial.cubic_discriminant"),
         ("polynomial.root_count", "polynomial.sturm_total"),
         (
@@ -520,7 +530,7 @@ fn checked_scalar_and_cubic_ids_replace_the_archived_workloads() {
         exactcore_hyper_comparison::PreparedBenchmark::new(current)
             .unwrap()
             .run_iterations(2)
-            .unwrap();
+            .unwrap_or_else(|error| panic!("failed repeated fixture {current}: {error}"));
         #[cfg(feature = "memory-profile")]
         {
             assert!(exactcore_hyper_comparison::HyperMemoryOperation::new(archive).is_err());

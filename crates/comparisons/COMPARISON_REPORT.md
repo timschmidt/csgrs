@@ -28,6 +28,8 @@ totals retain their original dates.
 check discrete answers in all three measurement paths. The
 [unary sign and cubic cases](INTEGRATION.md#unary-sign-and-cubic-workloads)
 now check signs, closed counts, individual isolators and the cubic discriminant.
+The [polynomial arithmetic and elimination cases](INTEGRATION.md#polynomial-arithmetic-and-elimination)
+check the requested projections, including repeated bivariate elimination.
 The [checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
 retain the Rust operands and check exact witnesses. The historical
 suite counts below predate these regressions and the active path test.
@@ -370,7 +372,7 @@ uses 128 cases in addition to deterministic identities.
 | ID | Status | exactCore | Hyper | Result |
 |---|---|---|---|---|
 | `polynomial-evaluation` | matched | `Polynomial::eval` | `Real::eval_poly` | Exact integer/rational evaluation and randomized cases agree |
-| `polynomial-binary` | matched | add, subtract, multiply, compose and pseudo-remainder | coefficient arithmetic and first subresultant remainder | Compared by exact evaluation at shared points; results agree |
+| `polynomial-binary` | matched | add, subtract, multiply, compose and pseudo-remainder | coefficient arithmetic and first subresultant remainder | Arithmetic, composition and sign-corrected monic remainders agree at the tested sites. Nonmonic reduction scales can differ |
 | `polynomial-derivative` | matched | nth derivative | iterated coefficient differentiation | Orders through degree exhaustion agree |
 | `polynomial-resultant` | divergent | `res(p,q)` | standard `resultant_univariate_polynomials` | Negation agrees on the tested linear pairs. For x³+2 and x² the bridge gives magnitude 2 and the defining root product gives 4 |
 | `constant-resultant` | divergent | exactCore constant-polynomial base case | standard resultant convention | For x²−2 and 3 the bridge returns 3 and the standard resultant is 9 |
@@ -381,7 +383,7 @@ uses 128 cases in addition to deterministic identities.
 | `polynomial-interval-count` | matched | closed Sturm count | half-open Sturm count plus the lower root when present | Cases include both endpoints, singleton intervals and nonroots |
 | `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | The cubic checks each isolator against all three roots. The one-shot bridge projects bounds to binary64 |
 | `bivariate-evaluation` | matched | `BiPoly::eval`/specialization | `BivariatePolynomial` coefficient evaluation | Exact specialization in either variable agrees |
-| `bivariate-resultant` | matched | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Both elimination directions agree when evaluated in the retained variable |
+| `bivariate-resultant` | matched | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Both elimination directions agree at the tested sites. Retained CORE runs require fresh copies of both inputs |
 
 ### Triangulation (1 family)
 

@@ -60124,11 +60124,55 @@ unchanged. The phase counters assume traffic fits u64, and process samples
 are successive Linux readings. Batch reservation checks supply no global
 resource bound. No allocation, latency or geometric closure claim follows.
 
-## Next work
+## Polynomial comparison projections and replay (2026-12-14)
 
-Check the remaining polynomial comparison rows for differentiation,
-pseudo-remainders, GCD and square-free part. Verify which projection each
-adapter checks and qualify the archived rows where work differs.
+Reviewed all of `crates/comparisons/src/polynomial_benchmark.rs` and the
+affected catalog, Criterion, memory, bridge, native and reporting paths.
+Under P1, P6 and P35–P37 the two sides must perform the advertised work
+and check the observed result on every repetition. See the
+[fixture equations and ID migration](../../crates/comparisons/INTEGRATION.md#polynomial-arithmetic-and-elimination)
+for all twelve replacements. The original Rust loops combined point values,
+evaluated a written-out derivative or accepted unchecked intermediate
+structures. The new closures form coefficients and differentiate the source,
+require completed elimination and check the scalar or degree. The divisible
+remainder case survives in tests. A nonzero monic example exposes the
+signed chain's opposite sign, and a nonmonic example separates its scale
+from CORE's. The GCD and remainder probes still compute full chains.
+
+The original polynomial and manifest targets passed 20 with four ignored.
+The new zero-divisor test terminated the original native adapter with
+SIGSEGV. It now checks refusal, padded inputs and subsequent reuse.
+A one-iteration smoke run missed a second failure exposed by the two-pass
+manifest. A direct retained CORE probe returned 13, 0, 0, 0 as elimination
+mutated its arguments. Each iteration now copies the two source polynomials.
+Tests exercise both repeated iterations and successive batches, including
+preservation of the selected parameter. Report tests distinguish the
+historical one-shot proxy from the mutated retained case.
+
+### Checks and limits
+
+Verified the 85 pinned exactCorelib inputs at
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`. Serialized locked comparison
+tests passed 134 with 18 existing ignores across all features and 54 with
+four ignores for the library, polynomial and manifest targets under
+`curve,mesh,path`. All 480 dev-profile Criterion smoke cases and 320
+isolated allocation workers (160 operation pairs, three repetitions)
+completed. All three Node report tests and 19 audit-script tests passed,
+as did all-feature all-target Clippy with warnings denied, comparison and
+workspace formatting and diff checks. Full CI was waived. These checks
+establish neither performance nor equality of unobserved coefficients.
+
+Private HTML and JSON builds with warnings denied covered 344 library
+declarations, five named re-exports, two handwritten implementation members,
+23 comparable declarations and 11 declarations each in the polynomial
+and manifest targets. The 22 generated library trait members still lack
+individual prose. Checked the rendered polynomial functions and expanded
+test bodies (30 library, 23 polynomial, seven manifest), including the
+ignored discrepancy cases. The staged inventory references 2,911 of 3,226
+Rust files including partial reviews. References alone do not establish
+coverage.
+
+## Next work
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

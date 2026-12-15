@@ -498,3 +498,83 @@ fn native_discriminant_agreement_is_specific_to_the_benchmark_cubic() {
     assert_eq!(polynomial_discriminant(&[-12, 22, -12, 2]).unwrap(), "128");
     assert_eq!(polynomial_discriminant(&[-2, 0, 0, 1]).unwrap(), "-18");
 }
+
+/// Pseudo-division by an all-zero divisor has no quotient/remainder contract.
+/// Leading zero padding on a genuine divisor must preserve the remainder.
+#[test]
+fn pseudo_division_rejects_zero_and_contracts_padded_divisors() {
+    let p = [-6, 11, -6, 1];
+    for divisor in [&[0][..], &[0, 0, 0][..]] {
+        let error = polynomial_binary_eval(3, &p, divisor, 7).unwrap_err();
+        assert_eq!(error.status, -3);
+        assert_eq!(error.operation, "polynomial_binary_eval");
+    }
+    for divisor in [&[1, 0, 1][..], &[1, 0, 1, 0, 0][..]] {
+        assert_eq!(polynomial_binary_eval(3, &p, divisor, 7).unwrap(), "70");
+    }
+}
+
+/// The old exact factor hides the sign of the first signed remainder.
+/// With x²+1 as divisor, p = (x−6)(x²+1) + 10x. The stored row is −10x.
+#[test]
+fn signed_remainder_needs_a_nonzero_witness() {
+    let p = [-6, 11, -6, 1];
+    for (q, value) in [([2, -3, 1], 0), ([1, 0, 1], 70)] {
+        let chain =
+            subresultant_chain_univariate_polynomials(&reals(&p), &reals(&q), -128).unwrap();
+        let step = &chain.steps[0];
+        assert_eq!(step.zero_remainder, value == 0);
+        assert_eq!(Real::eval_poly(&step.remainder, &real(7)), real(-value));
+        assert_eq!(
+            polynomial_binary_eval(3, &p, &q, 7).unwrap(),
+            value.to_string()
+        );
+    }
+}
+
+/// For (2x²+1)/(2x), CORE cancels the divisible leading term directly.
+/// The fraction-free step scales the dividend by two before cancellation.
+#[test]
+fn nonmonic_remainders_can_have_different_scales() {
+    let (p, q) = ([1, 0, 2], [0, 2]);
+    let chain = subresultant_chain_univariate_polynomials(&reals(&p), &reals(&q), -128).unwrap();
+    assert_eq!(chain.steps[0].remainder, [real(-2)]);
+    assert_eq!(polynomial_binary_eval(3, &p, &q, 7).unwrap(), "1");
+}
+
+/// Eliminating u from u−t and u+t−1 yields 2t−1. Specialize at 7
+/// to distinguish the linear polynomial from the observed scalar.
+#[test]
+fn bivariate_elimination_preserves_the_retained_parameter() {
+    let p = [0, 1, -1, 0];
+    let q = [-1, 1, 1, 0];
+    assert_eq!(bivariate_eval(&p, 2, 2, 3, 7).unwrap(), "4");
+    assert_eq!(
+        bivariate_resultant_eval(true, &p, &q, 2, 2, 7).unwrap(),
+        "13"
+    );
+}
+
+/// CORE reduces both arguments of resY in place. Without per-call
+/// copies, the fixed system returns 13 once and then zero. Cover both
+/// successive iterations in a batch and reuse of the same handle.
+#[test]
+fn retained_bivariate_elimination_restarts_from_both_inputs() {
+    let mut fixture =
+        exactcore_hyper_comparison::PreparedBenchmark::new("bivariate.eliminate_second_at_7")
+            .unwrap();
+    fixture.run_iterations(1).unwrap();
+    fixture.run_iterations(3).unwrap();
+    fixture.run_iterations(1).unwrap();
+}
+
+/// A derivative past the stored degree is zero even at the maximum
+/// order. The adapter must stop after the polynomial is exhausted.
+#[test]
+fn derivative_order_above_the_degree_is_bounded() {
+    assert_eq!(
+        polynomial_derivative_eval(&[1, 2, 3], u32::MAX, 7).unwrap(),
+        "0"
+    );
+    assert_eq!(polynomial_derivative_eval(&[0, 0], 0, 7).unwrap(), "0");
+}

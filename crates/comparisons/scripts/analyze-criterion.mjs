@@ -53,7 +53,7 @@ function semanticStatus(operation) {
   if (/^matrix[34]\.determinant$/.test(operation)) return "divergent-family";
   // Only the old one-shot adapter rounded the expression before deciding its sign.
   if (tier === "adapter" && operation === "real.sign") return "historical-proxy";
-  const warning = measurementWarning(operation);
+  const warning = measurementWarning(operation, tier);
   if (warning) return warning;
   if (operation.startsWith("triangulation.")) return "adapted";
   return "matched";

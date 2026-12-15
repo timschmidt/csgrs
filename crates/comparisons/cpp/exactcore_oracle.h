@@ -61,6 +61,7 @@ double ec_plane3_point_distance(const int64_t *coordinates);
 int ec_triangle3_relation(int operation, const int64_t *coordinates);
 
 int ec_polynomial_eval(const int64_t *coefficients, size_t coefficient_count, int64_t x, char *out, size_t out_len);
+/* Selector 3 uses CORE's reduction scale. Reject a zero divisor with -3. */
 int ec_polynomial_binary_eval(int operation, const int64_t *left, size_t left_count,
                               const int64_t *right, size_t right_count, int64_t x,
                               char *out, size_t out_len);

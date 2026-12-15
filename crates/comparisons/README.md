@@ -107,6 +107,9 @@ The analyzer uses the current polynomial and geometry qualifications.
 The [checked geometry guide](INTEGRATION.md#checked-geometry-workloads)
 lists 27 IDs that now require a `.checked` suffix and explains the
 differences between native and Rust witnesses.
+The [polynomial guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
+maps the arithmetic and elimination IDs and explains which operations
+return a value, a degree or a specialization.
 The [sign and cubic guide](INTEGRATION.md#unary-sign-and-cubic-workloads)
 maps retired IDs to the checked cases and explains CORE's conditional zeros.
 Archived campaign reports preserve their original classifications.

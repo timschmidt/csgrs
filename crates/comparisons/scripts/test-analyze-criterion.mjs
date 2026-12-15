@@ -32,6 +32,24 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "polynomial.sturm_closed_1_2": "matched",
     "polynomial.isolate_cubic": "adapted",
     "polynomial.resultant": "divergent-family",
+    "polynomial.evaluate": "matched",
+    "polynomial.derivative": "historical-proxy",
+    "polynomial.gcd": "historical-proxy",
+    "polynomial.square_free": "historical-proxy",
+    "bivariate.evaluate": "matched",
+    "bivariate.resultant": "historical-mismatch",
+    "polynomial.horner_at_7": "matched",
+    "polynomial.sum_at_7": "matched",
+    "polynomial.difference_at_7": "matched",
+    "polynomial.product_at_7": "matched",
+    "polynomial.composition_at_7": "matched",
+    "polynomial.monic_remainder_at_7": "adapted",
+    "polynomial.second_derivative_at_7": "matched",
+    "polynomial.shared_factor_resultant": "divergent-family",
+    "polynomial.gcd_degree": "adapted",
+    "polynomial.square_free_degree": "matched",
+    "bivariate.difference_at_3_7": "matched",
+    "bivariate.eliminate_second_at_7": "matched",
     "geometry3.triangle_relation_1": "historical-mismatch",
     "geometry3.triangle_relation_3": "historical-mismatch",
     "geometry3.triangle_relation_5": "historical-mismatch",
@@ -39,6 +57,7 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "geometry3.triangle_intersects_line": "divergent-family",
     "geometry3.triangle_contains": "divergent-family",
   };
+  for (let i = 0; i <= 4; i++) expected["polynomial.binary_" + i] = "historical-proxy";
   for (const suffix of ["", ".checked"]) {
     for (const id of [
       "geometry2.line_intersection", "geometry2.circle_point_distance", "geometry2.point_distance",
@@ -84,6 +103,7 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
     assert.deepEqual(statuses, {
       ...expected,
+      "bivariate.resultant": tier === "adapter" ? "historical-proxy" : "historical-mismatch",
       "real.sign": tier === "adapter" ? "historical-proxy" : "matched",
     });
   }
@@ -101,6 +121,11 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
     assert.equal(comparableOperations.find((item) => item.operation === id).semanticStatus, expected);
     assert.equal(markdown.split(`${id} (${expected})`).length - 1, 2);
   };
+  for (let i = 0; i <= 4; i++) check("polynomial.binary_" + i, "historical-proxy");
+  check("polynomial.derivative", "historical-proxy");
+  check("polynomial.gcd", "historical-proxy");
+  check("polynomial.square_free", "historical-proxy");
+  check("bivariate.resultant", "historical-mismatch");
   check("polynomial.discriminant", "historical-mismatch");
   check("polynomial.root_count", "historical-proxy");
   check("polynomial.root_count_interval", "historical-proxy");
