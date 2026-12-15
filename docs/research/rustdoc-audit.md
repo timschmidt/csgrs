@@ -39634,6 +39634,98 @@ Verified its 16 files (46,718 bytes) separately with
 `483c6a0d3f25379ffac0e58d0313b8680e92d7e9596d3711f20769be071c52da`.
 The evidence repository was not published.
 
+## Hypercircuit placement transforms and length tuning (2026-12-15)
+
+Against `1f8f74053`, read `crates/hypercircuit/src/route_constraints.rs`
+through the length, phase, synthesis, clearance, zone and polygon helpers.
+Rechecked the changes and their consumers in `crates/hypercircuit/src/layout.rs`,
+`crates/hypercircuit/src/placement.rs`, `crates/hypercircuit/src/autoroute.rs`,
+`crates/hypercircuit/tests/placement.rs` and `crates/hypercircuit/tests/autoroute.rs`.
+Recorded the diagnostic and phase member changes in
+`crates/hypercircuit/CHANGELOG.md` and `docs/MIGRATIONS.md` and refreshed
+the latter's review in `docs/research/rustdoc-integration-status.json`.
+
+Retained nine regressions under P6, P8, P19, P30 and P35–P37.
+
+- After a flip or half-turn, search rebuilt a peer at its authored
+  orientation. The pad at (8,5) reverted to (10,5) and the valid
+  two-unit distance to (6,5) failed. Use the current transform and
+  substitute only the trial component. Exercise locked, movable and
+  grid trials and check the applied board independently.
+- A later symbolic angle or the next grid extent could defeat a
+  completed search. Generate orientations on demand, retaining the
+  grid prefix for reuse. A separating axis can settle clearance even
+  when another axis is unresolved. Preserve the first trial failure
+  for a component, including the rule or peer and comparison details,
+  or the board query error for a flat box. Search remains greedy.
+- The original six-unit route accepted vertical turns in a horizontal
+  channel. Keep that routed geometry as a rejection test, including
+  uncertainty and retry. Check each generated leg against the same
+  net selector and closed-region contact predicate as routing. A
+  single forbidden contact rejects a phase group with the failed
+  member available for diagnosis. No group replacement survives.
+- A leg from (2,4) to (3,4) left the tuning polygon between 17/8
+  and 19/8 despite legal ends and midpoint. After excluding proper
+  crossings, split at incident polygon vertices and check one exact
+  point per open interval of constant membership. Exercise both
+  windings and a legal collinear overlap. Scratch storage is linear
+  in the vertex count. Insertion and repeated point classification
+  can take quadratic work per leg.
+
+Read, documented and ran the following examples with layout alone and
+with drc, interchange and lceda. The two runs produced identical stdout
+and identical negotiated routing replay HTML and SVG.
+
+- `crates/hypercircuit/examples/advanced_routing.rs` keeps the channel
+  and extends the board and route so a later front span can take two
+  cycles. Check both vias, the retained back span, length 12 to 16 and
+  replay without another change.
+- `crates/hypercircuit/examples/phase_tuning.rs` checks exact length
+  ten on both nets and zero skew.
+- `crates/hypercircuit/examples/layout_module.rs` checks the front and
+  mirrored back placements at (6,3) and (19,3).
+- `crates/hypercircuit/examples/parameterized_module.rs` checks both
+  override sources, conductance 3/4 and zero output voltage.
+- `crates/hypercircuit/examples/fluent_design.rs` checks the fixed
+  origin and exact five-volt result on replay.
+
+Private HTML and JSON inventories in the two configurations found
+174/174 and 178/178 named items documented in route constraints,
+611/611 in layout, 169/169 in placement, 471/471 in autoroute, 17/17
+in predicate and 16/16 across the examples, excluding derived members.
+Inspected the rendered search, orientation, tuning and polygon contracts.
+Expanded test bodies have docs on 27/27 and 83/83 library tests,
+24/24 and 25/25 placement tests and 68/68 and 72/72 autoroute tests.
+Verified the two generated proptest doc attributes separately.
+
+Locked tests passed for layout (153) and the combined features (286)
+across the library, placement, layout, layout module, authoring and
+autoroute, with CLI, curved outlines, interchange, materialization,
+release workflow, stitching and workflow added in the combined run.
+Clippy denied warnings for both selections including examples and the
+default library. Private Cargo docs and direct Rustdoc denied warnings.
+Verbose Cargo test logs include third-party warnings. Workspace
+formatting, 14 scope tests, seven field tests and repository budget
+passed. Full CI remains waived. Of 3,254 Rust paths, 274 still lack
+an exact ledger reference. References alone do not certify coverage.
+
+On x86_64 Linux, Xeon E5-2680 v2, rustc 1.100.0, combined locked dev
+builds without incremental compilation or debuginfo, summed object text
+grew from 23,490,611 to 23,559,765 bytes and rlib size from 140,757,432
+to 141,007,454. The locked two-trial probe required exactly one flip
+and checked every returned placement. With 128 literal rotations both
+runs went from 1,743 allocation requests and 283,521 bytes to 1,344
+and 166,212. With one angle the second call went from 1,351 and
+162,562 to 1,344 and 160,116. No timing, peak memory or shipped
+binary improvement is claimed.
+
+The local csgrs-evidence branch `rustdoc-tuning-20261215` retains
+commit `75eaeff1428218d7aa268cedc5ba30f4ef16b84c`. Verified the
+15 files (55,115 bytes) separately with `scripts/evidence_archive.py`.
+The digest in `docs/evidence-archive.tsv` is
+`58faa0bb73d1be59e330ccb571f843f259bff51ea41f5922e56ee0a459c6f128`.
+The evidence repository was not published.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39648,10 +39740,14 @@ inherited materialization certainty and capability profile digest failures.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.
 Check structural admission of pad geometry and pad and keepout layers.
-Trace incomplete class rules, differential pair sizing, authoring diagnostics
-and candidate distance checks using authored peer orientations. Review
-unresolved feasibility versus board containment in search and the cost
-of enumerating orientations before the candidate limit. Check pair and via
+Trace incomplete class rules, differential pair sizing and authoring
+diagnostics. Check unresolved orientation comparisons during ranking,
+board containment refusals and multi-peer alignment. Follow terminal
+escape, width and clearance through tuning, validation of standalone
+patterns, the loss of individual failures during synthesis, assembly
+count overflow and zone materialization certainty. Check source identity
+on report application and the distinction between undecided alignment
+and unsupported geometry during length measurement. Check pair and via
 clearance between provisional paths and ordering failures in routing sort
 callbacks. Follow ts-circuit intake through repeated
 object keys, zero-length paths and semantic restoration diagnostics. Check

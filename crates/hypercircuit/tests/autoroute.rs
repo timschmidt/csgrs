@@ -4246,3 +4246,199 @@ fn effective_net_class_requires_a_decided_order() {
         }]
     );
 }
+
+/// Preserve the original advanced routing case. The back channel admits
+/// the six-unit solution, but the first detour would turn on its boundary.
+#[test]
+fn tuning_preserves_the_negotiated_channel() {
+    let (mut circuit, mut layout) = fixture(true);
+    circuit.instances.truncate(2);
+    layout.placements.truncate(2);
+    let net = NetId::new("A").unwrap();
+    let region = RouteConstraintRegionId::new("back-only-channel").unwrap();
+    layout
+        .rules
+        .route_constraint_regions
+        .push(RouteConstraintRegion {
+            id: region.clone(),
+            boundary: vec![p(5, 0), p(7, 0), p(7, 10), p(5, 10)],
+            nets: vec![net.clone()],
+            allowed_layers: vec![TraceLayer(1)],
+            allowed_directions: vec![RouteDirection::Horizontal],
+            allow_vias: false,
+        });
+    layout.rules.escape_policies.push(EscapePolicy {
+        id: EscapePolicyId::new("source-fanout").unwrap(),
+        instances: vec![layout.placements[0].instance.clone()],
+        nets: vec![net.clone()],
+        max_distance: Real::one(),
+        allowed_layers: vec![TraceLayer(0)],
+        allowed_directions: vec![RouteDirection::Horizontal],
+        allow_vias: false,
+    });
+    let pattern = LengthTuningPatternId::new("data-length").unwrap();
+    layout
+        .rules
+        .length_tuning_patterns
+        .push(LengthTuningPattern {
+            id: pattern.clone(),
+            net: net.clone(),
+            route: None,
+            region: vec![p(3, 4), p(9, 4), p(9, 8), p(3, 8)],
+            target_length: Real::from(10),
+            tolerance: Real::zero(),
+            amplitude: Real::one(),
+            pitch: Real::one(),
+            maximum_cycles: 2,
+            side: LengthTuningSide::Left,
+        });
+    let negotiated = layout
+        .negotiated_autoroute(
+            &circuit,
+            NegotiatedRoutePolicy {
+                nets: vec![net],
+                via_land_diameter: Real::one(),
+                via_drill_diameter: Real::one(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(negotiated.status, NegotiatedRouteStatus::Complete);
+    let mut routed = negotiated.apply_to(&layout).unwrap();
+    let back = &routed.routes[1];
+    assert_eq!(back.layer, TraceLayer(1));
+    assert_eq!(back.segments[0].start(), &p(4, 5));
+    assert_eq!(back.segments[0].end(), &p(8, 5));
+    let result = routed.realize_length_tuning(&pattern);
+    assert_eq!(result.original_length, Some(Real::from(6)));
+    assert_eq!(result.status, LengthTuningStatus::Rejected);
+    assert_eq!(
+        result.issues,
+        [hypercircuit::LengthTuningIssue::RouteConstraintViolation {
+            route: back.id.clone(),
+            region: region.clone()
+        }]
+    );
+    assert!(result.apply_to(&routed).is_none());
+    let x = Real::from(5) + symbolic::symbolic_zero();
+    routed.rules.route_constraint_regions[0].boundary = vec![
+        Point2::new(x.clone(), Real::from(6)),
+        p(6, 6),
+        p(6, 7),
+        Point2::new(x, Real::from(7)),
+    ];
+    let uncertain = routed.realize_length_tuning(&pattern);
+    assert_eq!(
+        uncertain.issues,
+        [
+            hypercircuit::LengthTuningIssue::IndeterminateRouteConstraint {
+                route: back.id.clone(),
+                region
+            }
+        ]
+    );
+    assert!(uncertain.apply_to(&routed).is_none());
+    // Moving the channel away from the detour permits the original cycles.
+    routed.rules.route_constraint_regions[0].boundary = vec![p(5, 1), p(7, 1), p(7, 3), p(5, 3)];
+    let retry = routed.realize_length_tuning(&pattern);
+    assert_eq!(retry.status, LengthTuningStatus::Applied);
+    assert_eq!(retry.realized_length, Some(Real::from(10)));
+}
+
+/// One forbidden turn on the boundary of a closed region rejects the whole
+/// phase group. Verify net filtering, layer restrictions and a legal retry.
+#[test]
+fn tuning_region_contact_blocks_phase_publication() {
+    let (circuit, mut layout) = differential_fixture();
+    let group = install_differential_phase_tuning(&mut layout);
+    let region = RouteConstraintRegionId::new("closed").unwrap();
+    layout
+        .rules
+        .route_constraint_regions
+        .push(RouteConstraintRegion {
+            id: region.clone(),
+            boundary: vec![p(2, 7), p(3, 7), p(3, 8), p(2, 8)],
+            nets: vec![NetId::new("A").unwrap()],
+            allowed_layers: vec![TraceLayer(0)],
+            allowed_directions: vec![RouteDirection::Horizontal],
+            allow_vias: false,
+        });
+    assert!(layout.validate(&circuit).is_valid());
+    assert_eq!(
+        layout.realize_phase_tuning(&circuit, &group).status,
+        PhaseTuningStatus::Applied
+    );
+    layout.rules.route_constraint_regions[0].nets.clear();
+    let blocked = layout.realize_phase_tuning(&circuit, &group);
+    assert_eq!(blocked.status, PhaseTuningStatus::Rejected);
+    assert!(blocked.tuned_routes.is_empty());
+    assert!(blocked.apply_to(&layout).is_none());
+    assert_eq!(blocked.members.len(), 2);
+    assert_eq!(
+        blocked.members[1].issues,
+        [hypercircuit::LengthTuningIssue::RouteConstraintViolation {
+            route: layout.routes[1].id.clone(),
+            region: region.clone()
+        }]
+    );
+    let pattern = &layout.rules.length_tuning_patterns[1].id;
+    layout.rules.route_constraint_regions[0]
+        .allowed_directions
+        .push(RouteDirection::Vertical);
+    layout.rules.route_constraint_regions[0].allowed_layers = vec![TraceLayer(1)];
+    let wrong_layer = layout.realize_length_tuning(pattern);
+    assert_eq!(wrong_layer.status, LengthTuningStatus::Rejected);
+    assert_eq!(
+        wrong_layer.issues,
+        [hypercircuit::LengthTuningIssue::RouteConstraintViolation {
+            route: layout.routes[1].id.clone(),
+            region
+        }]
+    );
+    layout.rules.route_constraint_regions[0].allowed_layers = vec![TraceLayer(0)];
+    let report = layout.realize_phase_tuning(&circuit, &group);
+    assert_eq!(report.status, PhaseTuningStatus::Applied);
+    assert_eq!(report.tuned_routes.len(), 2);
+}
+
+/// All vertices of the proposed linework are inside the polygon or on its
+/// boundary. The first horizontal leg still leaves through a notch between
+/// two polygon vertices, even though its own midpoint remains on the edge.
+#[test]
+fn tuning_region_checks_open_intervals_between_contacts() {
+    let (circuit, mut layout) = differential_fixture();
+    install_differential_phase_tuning(&mut layout);
+    let q = |n| Point2::new((Real::from(n) / Real::from(8)).unwrap(), Real::from(4));
+    let pattern = &mut layout.rules.length_tuning_patterns[0];
+    let id = pattern.id.clone();
+    // From x=2 to x=3 the boundary goes above y=4 on (17/8,19/8).
+    pattern.region = vec![
+        p(1, 3),
+        p(2, 3),
+        p(2, 4),
+        q(17),
+        Point2::new((Real::from(9) / Real::from(4)).unwrap(), Real::from(5)),
+        q(19),
+        p(3, 4),
+        p(3, 3),
+        p(9, 3),
+        p(9, 6),
+        p(1, 6),
+    ];
+    assert!(layout.validate(&circuit).is_valid());
+    for _ in 0..2 {
+        let blocked = layout.realize_length_tuning(&id);
+        assert_eq!(blocked.status, LengthTuningStatus::Rejected);
+        assert_eq!(
+            blocked.issues,
+            [hypercircuit::LengthTuningIssue::OutsideRegion]
+        );
+        assert!(blocked.apply_to(&layout).is_none());
+        layout.rules.length_tuning_patterns[0].region.reverse();
+    }
+    // Flatten the notch, retaining all collinear contact vertices.
+    layout.rules.length_tuning_patterns[0].region[4] = q(18);
+    let retry = layout.realize_length_tuning(&id);
+    assert_eq!(retry.status, LengthTuningStatus::Applied);
+    assert_eq!(retry.realized_length, Some(Real::from(10)));
+}

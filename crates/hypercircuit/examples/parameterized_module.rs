@@ -10,6 +10,7 @@ use hypercircuit::{
     SubcircuitInstance, SubcircuitInstanceId, SubcircuitPortBinding, TransientPolicy,
 };
 
+/// Retain an integer device value with its physical unit and default source.
 fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -19,6 +20,8 @@ fn parameter(name: &str, value: i64, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Expose the load and ground ports and bind the module's ten-ohm
+/// default to R1's resistance. Propagate invalid identity errors.
 fn resistor_module() -> Result<Circuit, Box<dyn Error>> {
     let output = NetId::new("OUT")?;
     let reference = NetId::new("REF")?;
@@ -93,6 +96,8 @@ fn resistor_module() -> Result<Circuit, Box<dyn Error>> {
     }))
 }
 
+/// Connect one parallel load and name the root override so that the
+/// flattened resistance can be traced to this specific instance.
 fn module_instance(
     id: &str,
     output: &NetId,
@@ -120,6 +125,8 @@ fn module_instance(
     })
 }
 
+/// Flatten two loads, check both override sources and solve the undriven
+/// node. The two conductances sum to three quarters of a siemens.
 fn main() -> Result<(), Box<dyn Error>> {
     let output = NetId::new("OUT")?;
     let ground = NetId::new("GND")?;
@@ -145,6 +152,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     .flatten()?;
     let system = flattened.linear_mna_from_devices()?;
     let solution = system.solve_exact()?;
+    assert_eq!(system.matrix, vec![vec![(Real::from(3) / Real::from(4))?]]);
+    assert_eq!(solution.candidate, [Real::zero()]);
+    assert!(solution.replay.accepted);
+    assert_eq!(flattened.instances.len(), 2);
+    for (instance, (name, value)) in flattened
+        .instances
+        .iter()
+        .zip([("load-a", 2), ("load-b", 4)])
+    {
+        assert_eq!(instance.id.as_str(), format!("{name}/R1"));
+        assert_eq!(instance.parameters[0].value, Real::from(value));
+        assert_eq!(
+            instance.parameters[0].source,
+            format!("root.{name}.resistance")
+        );
+    }
     println!(
         "flattened conductance={}, OUT={}, replay={}",
         system.matrix[0][0], solution.candidate[0], solution.replay.accepted

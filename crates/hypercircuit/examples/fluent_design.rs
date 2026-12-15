@@ -8,6 +8,9 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Build a five-volt resistive load, lock the resistor origin and render
+/// its schematic. Check exact DC replay and placement satisfaction. The
+/// partial copper illustrates retained intent and still needs release checks.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "fluent-demo",
@@ -129,6 +132,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let checked = design.finish()?;
     let lowering = checked.circuit.lower_linear_devices();
+    assert!(lowering.is_complete());
+    assert_eq!(lowering.stamps.len(), 2);
+    let system = checked.circuit.linear_mna_from_devices()?;
+    let dc = system.solve_exact()?;
+    assert!(dc.replay.accepted);
+    assert_eq!(
+        system.unknowns[0],
+        hypercircuit::MnaUnknown::NetVoltage(supply.id().clone())
+    );
+    assert_eq!(dc.candidate[0], Real::from(5));
+    let resolved = checked
+        .layout
+        .resolve_placement_constraints(&checked.circuit);
+    assert!(resolved.is_satisfied());
+    assert_eq!(
+        resolved.placements[0].position,
+        Point2::new(Real::from(15), Real::from(9))
+    );
     let schematic = checked
         .schematic
         .to_svg(&checked.circuit, SchematicSvgOptions::default())?;

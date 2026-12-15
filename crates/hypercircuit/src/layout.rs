@@ -3030,15 +3030,7 @@ impl PcbLayout {
                         continue;
                     };
                     (
-                        orders_hold(
-                            [
-                                (&min.x, &point.x),
-                                (&point.x, &max.x),
-                                (&min.y, &point.y),
-                                (&point.y, &max.y),
-                            ],
-                            |order| !order.is_gt(),
-                        ),
+                        placement_in_region(point, min, max),
                         PlacementResolutionIssue::OutsideRegion(constraint.id.clone()),
                     )
                 }
@@ -3052,18 +3044,22 @@ impl PcbLayout {
                     {
                         continue;
                     }
-                    let Some((subject, anchor)) =
-                        placement_anchor_point(self, &placements, subject)
-                            .zip(placement_anchor_point(self, &placements, anchor))
-                    else {
+                    let Some(decision) = placement_within_distance(
+                        self,
+                        |id| {
+                            placements
+                                .iter()
+                                .find(|placement| &placement.instance == id)
+                        },
+                        subject,
+                        anchor,
+                        maximum,
+                    ) else {
                         issues.push(PlacementResolutionIssue::InvalidLayout);
                         continue;
                     };
-                    let dx = subject.x - anchor.x;
-                    let dy = subject.y - anchor.y;
                     (
-                        required_order(&(&dx * &dx + &dy * &dy), &(maximum * maximum))
-                            .map(|order| !order.is_gt()),
+                        decision,
                         PlacementResolutionIssue::OutsideDistance(constraint.id.clone()),
                     )
                 }
@@ -3148,18 +3144,54 @@ fn placement_anchor_exists(
     }
 }
 
-/// Resolve an anchor against the supplied placement snapshot. Pin anchors
-/// average transformed pad centers with equal weight. Validate the layout
-/// first, since missing pads drop out of that mean. Return `None` for a
-/// missing placement, unavailable pad or empty set of centers.
-pub(crate) fn placement_anchor_point(
+/// Test both inclusive coordinate ranges. A proved violation decides
+/// the result even if a preceding comparison was uncertain.
+pub(crate) fn placement_in_region(
+    point: &Point2,
+    min: &Point2,
+    max: &Point2,
+) -> Result<bool, UndecidedOrder> {
+    orders_hold(
+        [
+            (&min.x, &point.x),
+            (&point.x, &max.x),
+            (&min.y, &point.y),
+            (&point.y, &max.y),
+        ],
+        |order| !order.is_gt(),
+    )
+}
+
+/// Compare squared anchor distance against a validated positive limit.
+/// The lookup supplies one consistent placement snapshot, including any
+/// trial substitution. Missing geometry returns `None`, whereas a refused
+/// arithmetic comparison returns `Some(Err(_))`.
+pub(crate) fn placement_within_distance<'a>(
     layout: &PcbLayout,
-    placements: &[PcbPlacement],
+    lookup: impl Fn(&CircuitInstanceId) -> Option<&'a PcbPlacement>,
+    subject: &PlacementAnchor,
+    anchor: &PlacementAnchor,
+    maximum: &Real,
+) -> Option<Result<bool, UndecidedOrder>> {
+    let point = |anchor: &PlacementAnchor| {
+        placement_anchor_point(layout, lookup(anchor.instance())?, anchor)
+    };
+    let subject = point(subject)?;
+    let anchor = point(anchor)?;
+    let dx = subject.x - anchor.x;
+    let dy = subject.y - anchor.y;
+    Some(required_order(&(&dx * &dx + &dy * &dy), &(maximum * maximum)).map(|order| !order.is_gt()))
+}
+
+/// Resolve an anchor on its selected component. Pin anchors average
+/// transformed pad centers with equal weight. Validate the layout first,
+/// since missing pads drop out of that mean. Return `None` for an
+/// unavailable pad, missing footprint or empty set of centers.
+fn placement_anchor_point(
+    layout: &PcbLayout,
+    placement: &PcbPlacement,
     anchor: &PlacementAnchor,
 ) -> Option<Point2> {
-    let placement = placements
-        .iter()
-        .find(|placement| placement.instance == *anchor.instance())?;
     match anchor {
         PlacementAnchor::Instance(_) => Some(placement.position.clone()),
         PlacementAnchor::Pin { pin, .. } => {

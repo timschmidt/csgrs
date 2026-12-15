@@ -1,3 +1,7 @@
+//! Route DATA through a horizontal back-layer channel and tune it on
+//! a later front-layer span. Replay files show the negotiated passes
+//! before tuning and are written relative to the working directory.
+
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, BoardSide, Circuit, CircuitId, CircuitInstance,
     CircuitInstanceId, ComponentId, DeviceModel, DeviceModelId, DeviceModelKind, DevicePin,
@@ -12,10 +16,14 @@ use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 use std::path::Path;
 
+/// Place a vertex exactly on the integer grid of the example.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Check the detour and its exact length before and after reapplication.
+/// This executable fixture expects valid identities, a complete solution
+/// and write access to `target/advanced-routing-replay`.
 fn main() {
     let net = NetId::new("DATA").unwrap();
     let model = DeviceModelId::new("terminal").unwrap();
@@ -60,7 +68,7 @@ fn main() {
     let layout = PcbLayout {
         id: BoardId::new("advanced-routing").unwrap(),
         outline: BoardOutline {
-            exterior: vec![point(0, 0), point(10, 0), point(10, 10), point(0, 10)]
+            exterior: vec![point(0, 0), point(16, 0), point(16, 10), point(0, 10)]
                 .try_into()
                 .expect("integer polygon coordinates are strictly orderable"),
             cutouts: Vec::new(),
@@ -115,7 +123,7 @@ fn main() {
             PcbPlacement {
                 instance: CircuitInstanceId::new("sink").unwrap(),
                 land_pattern: footprint,
-                position: point(8, 5),
+                position: point(14, 5),
                 rotation_degrees: Real::zero(),
                 side: BoardSide::Front,
             },
@@ -147,8 +155,8 @@ fn main() {
                 id: tuning.clone(),
                 net: net.clone(),
                 route: None,
-                region: vec![point(3, 4), point(9, 4), point(9, 8), point(3, 8)],
-                target_length: Real::from(10),
+                region: vec![point(3, 4), point(15, 4), point(15, 8), point(3, 8)],
+                target_length: Real::from(16),
                 tolerance: Real::zero(),
                 amplitude: Real::one(),
                 pitch: Real::one(),
@@ -173,6 +181,8 @@ fn main() {
         .unwrap();
     let constrained_edges = routed.route_constraint_evidence[0].constrained_planar_edges;
     let escaped_edges = routed.escape_policy_evidence[0].constrained_planar_edges;
+    assert_eq!(routed.status, hypercircuit::NegotiatedRouteStatus::Complete);
+    assert!(constrained_edges > 0 && escaped_edges > 0);
     let replay_directory = Path::new("target/advanced-routing-replay");
     std::fs::create_dir_all(replay_directory).unwrap();
     for state in &routed.iteration_states {
@@ -203,9 +213,30 @@ fn main() {
     std::fs::write(replay_directory.join("index.html"), replay.html).unwrap();
     let replay_passes = routed.iteration_states.len();
     let routed = routed.apply_to(&layout).unwrap();
+    assert_eq!(routed.vias.len(), 2);
     let tuned = routed.realize_length_tuning(&tuning);
     assert_eq!(tuned.status, LengthTuningStatus::Applied);
+    assert_eq!(tuned.original_length, Some(Real::from(12)));
+    assert_eq!(tuned.realized_length, Some(Real::from(16)));
+    assert_eq!(tuned.cycles, 2);
+    let replacement = tuned.tuned_route.as_ref().unwrap();
+    assert_eq!(replacement.layer, front);
+    assert_eq!(replacement.segments.first().unwrap().start(), &point(8, 5));
+    assert_eq!(replacement.segments.last().unwrap().end(), &point(14, 5));
+    assert!(
+        routed
+            .routes
+            .iter()
+            .filter(|r| r.layer == back)
+            .any(|r| r.segments.len() == 1
+                && r.segments[0].start() == &point(4, 5)
+                && r.segments[0].end() == &point(8, 5))
+    );
     let final_layout = tuned.apply_to(&routed).unwrap();
+    assert_eq!(
+        final_layout.realize_length_tuning(&tuning).status,
+        LengthTuningStatus::AlreadySatisfied
+    );
     assert!(final_layout.validate(&circuit).is_valid());
     println!(
         "region_edges={constrained_edges}, escape_edges={escaped_edges}, vias={}, length={} -> {}, cycles={}, replay_passes={replay_passes}, replay_dir={}",

@@ -14,10 +14,14 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Place a vertex exactly on the integer grid of the example.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Bind both child ports to the same root net and compose one reflected
+/// copy. Check the transformed origins and route directions. The footprints
+/// are empty placeholders for identity and transform checks only.
 fn main() -> Result<(), Box<dyn Error>> {
     let signal = NetId::new("SIGNAL")?;
     let module_model = DeviceModelId::new("module-part")?;
@@ -163,6 +167,39 @@ fn main() -> Result<(), Box<dyn Error>> {
         ],
     }
     .compose(&circuits)?;
+    assert_eq!(report.modules.len(), 2);
+    assert_eq!(report.layout.placements.len(), 2);
+    assert_eq!(report.layout.routes.len(), 2);
+    for (i, (name, origin, side, start, end)) in [
+        (
+            "left/U1",
+            point(6, 3),
+            BoardSide::Front,
+            point(5, 2),
+            point(7, 2),
+        ),
+        (
+            "right/U1",
+            point(19, 3),
+            BoardSide::Back,
+            point(20, 2),
+            point(18, 2),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let placed = &report.layout.placements[i];
+        assert_eq!(placed.instance.as_str(), name);
+        assert_eq!(placed.position, origin);
+        assert_eq!(placed.side, side);
+        let route = &report.layout.routes[i];
+        assert_eq!(route.net, root_signal);
+        assert_eq!(route.segments.len(), 1);
+        assert_eq!(route.segments[0].start(), &start);
+        assert_eq!(route.segments[0].end(), &end);
+    }
+    assert!(report.layout.validate(&report.circuit).is_valid());
     println!(
         "composed {} modules into {} placements and {} routes",
         report.modules.len(),

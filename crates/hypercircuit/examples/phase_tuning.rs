@@ -1,3 +1,6 @@
+//! Synthesize one two-route phase group, apply its intent, and
+//! verify exact lengths and zero skew on the retained board.
+
 use hypercircuit::{
     BoardOutline, Design, DifferentialPairRule, PcbStackup, PhaseTuningGroupId, PhaseTuningStatus,
     PhaseTuningSynthesisPolicy, PhaseTuningSynthesisStatus, Real, Route,
@@ -5,10 +8,13 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Place a vertex exactly on the integer grid of the example.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Tune two parallel six-unit traces to ten units. Propagate design errors
+/// and require successful synthesis, atomic replacement and an idle replay.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "phase-tuned-pair",
@@ -51,11 +57,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = retained.realize_phase_tuning(&checked.circuit, &synthesis.group_id);
     assert_eq!(report.status, PhaseTuningStatus::Applied);
     assert_eq!(report.realized_skew, Some(Real::zero()));
+    assert_eq!(report.tuned_routes.len(), 2);
+    assert_eq!(
+        report.realized_lengths,
+        [
+            (positive.id().clone(), Real::from(10)),
+            (negative.id().clone(), Real::from(10))
+        ]
+    );
     let tuned = report
         .apply_to(&retained)
         .expect("accepted group applies every route atomically");
     let replay = tuned.realize_phase_tuning(&checked.circuit, &synthesis.group_id);
     assert_eq!(replay.status, PhaseTuningStatus::AlreadySatisfied);
+    assert_eq!(replay.realized_lengths, report.realized_lengths);
+    assert!(replay.tuned_routes.is_empty());
 
     println!(
         "phase group {} tuned {} routes to exact zero skew",

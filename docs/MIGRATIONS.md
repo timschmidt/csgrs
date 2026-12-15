@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit placement search and route tuning (2026-12-15)
+
+Regenerate placement reports when a rotation or board side can change
+the location of a pin or pad. Later trials now use the accepted transform
+of the other component. Update exhaustive `PlacementSolveIssue` matches
+to keep the first geometry failure reported for a component.
+
+- `UndecidedConstraint` identifies the rule and instance.
+  `UndecidedClearance` identifies both components. Preserve `needed`
+  and `stage` for either refusal.
+- `BoardQueryFailed` carries the board geometry error. Keep this
+  distinct from `IndeterminateBoardContainment`, which can also arise
+  when a search coordinate cannot be ordered against the board bounds.
+
+A legal length adjustment must stay inside or on the requested polygon
+for every leg. A detour may touch a routing region only if the rule
+permits its net, layer and direction or excludes the net from its scope.
+When no later span succeeds, inspect `LengthTuningIssue` for
+`RouteConstraintViolation` or `IndeterminateRouteConstraint`. Both
+carry the route and region IDs. The latter means contact could not be
+decided. A single length proposal still needs separate checks for pad
+escape, width and clearance before fabrication.
+
+`PhaseTuningReport::members` includes the failed length attempt on
+member rejection. Earlier members can contain provisional changes.
+Apply the group with `PhaseTuningReport::apply_to` on the source layout.
+A rejected group has no replacements and returns `None`.
+
 ## Hypercircuit placement and inherited routing rules (2026-12-15)
 
 Update exhaustive matches for the following diagnostics. Keep the

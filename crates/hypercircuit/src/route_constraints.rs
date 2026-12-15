@@ -2,8 +2,9 @@
 //!
 //! Negotiated search consumes region and escape policy directly. This module
 //! realizes bounded length-tuning intent after a route proposal has stable
-//! semantic identities. The result remains a proposal: ordinary layout
-//! validation and HyperDRC release checks still certify the resulting copper.
+//! semantic identities. Generated tuning spans must respect the closed
+//! routing regions. Proposals still require checks for terminal escape,
+//! sizing, clearance and release readiness.
 
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
@@ -15,14 +16,15 @@ use hypercurve::{CurveRegion2, RegionPointLocation};
 use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
 use hyperlimit::{
-    RingPointLocation, SegmentIntersection, classify_point_ring_even_odd,
-    classify_segment_intersection,
+    PointSegmentLocation, RingPointLocation, SegmentIntersection, classify_point_ring_even_odd,
+    classify_point_segment, classify_segment_intersection,
 };
 use hyperpath::LinePathSegment;
 use hyperreal::Real;
 
 use crate::autoroute::{
-    point_segment_distance_squared, segment_clear_of_placed_pad, segment_segment_distance_squared,
+    constraint_selects_net, edge_touches_region, point_segment_distance_squared,
+    segment_clear_of_placed_pad, segment_segment_distance_squared,
 };
 use crate::{
     Circuit, CircuitInstanceId, DifferentialPairId, KeepoutId, KeepoutScope, LengthTuningPattern,
@@ -47,8 +49,11 @@ pub enum LengthTuningStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LengthTuningIssue {
     /// No retained request has the selected stable identity.
-    UnknownPattern(LengthTuningPatternId),
-    /// At least one selected-net route contains a curve or diagonal segment.
+    UnknownPattern(
+        /// Request key missing from the retained design rules.
+        LengthTuningPatternId,
+    ),
+    /// A selected-net span is curved, diagonal or lacks proof of axis alignment.
     UnsupportedNetGeometry,
     /// Existing route length is already above the accepted target interval.
     TargetBelowCurrent,
@@ -60,6 +65,20 @@ pub enum LengthTuningIssue {
     IndeterminateRegion,
     /// Exact length or capacity ordering could not be decided.
     IndeterminateOrdering,
+    /// A generated edge touched a region excluding its layer or direction.
+    RouteConstraintViolation {
+        /// Source span's route.
+        route: RouteId,
+        /// Rule whose closed boundary or interior the replacement touched.
+        region: crate::RouteConstraintRegionId,
+    },
+    /// A forbidden layer or direction required an unresolved region test.
+    IndeterminateRouteConstraint {
+        /// Source span's route.
+        route: RouteId,
+        /// Rule whose contact could not be decided.
+        region: crate::RouteConstraintRegionId,
+    },
     /// Every geometrically eligible serpentine leaves the authored tuning region.
     OutsideRegion,
 }
@@ -90,7 +109,9 @@ pub struct LengthTuningReport {
 }
 
 impl LengthTuningReport {
-    /// Applies an accepted replacement without changing unrelated PCB intent.
+    /// Replace the matching route in a clone of the original board. Returns
+    /// `None` without a replacement or a matching ID. The caller must supply
+    /// the same source board because the ID alone cannot verify its geometry.
     pub fn apply_to(&self, layout: &PcbLayout) -> Option<PcbLayout> {
         let tuned = self.tuned_route.as_ref()?;
         let mut result = layout.clone();
@@ -106,7 +127,7 @@ impl LengthTuningReport {
 /// Terminal outcome of one atomic multi-pattern phase-tuning request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhaseTuningStatus {
-    /// At least one member route changed and the complete assembly was certified.
+    /// At least one member changed and the configured group checks passed.
     Applied,
     /// Every member already met its target and no route changed.
     AlreadySatisfied,
@@ -126,7 +147,7 @@ pub enum PhaseTuningZoneCollisionMode {
 /// Certified outcome for one tuned-route/realized-zone pair.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhaseTuningRealizedZoneStatus {
-    /// Materialization proved its configured clearance is at least the required clearance.
+    /// The fill is empty or the configured zone clearance suffices.
     Clear,
     /// An exact point classification proved copper inside the extra clearance band.
     Collision,
@@ -143,7 +164,7 @@ pub struct PhaseTuningRealizedZoneEvidence {
     pub zone: ZoneId,
     /// Exact clearance required outside the already widened route copper.
     pub required_clearance: Real,
-    /// Whether island processing left no copper in the zone.
+    /// Whether the materialized zone profile is empty.
     pub realized_fill_empty: bool,
     /// Number of islands retained by zone materialization.
     pub retained_islands: usize,
@@ -155,9 +176,15 @@ pub struct PhaseTuningRealizedZoneEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningObstacle {
     /// Another retained route.
-    Route(RouteId),
+    Route(
+        /// Foreign centerline whose swept copper must clear the tuned route.
+        RouteId,
+    ),
     /// A retained via land spanning the tuned route layer.
-    Via(ViaId),
+    Via(
+        /// Via whose land occupies the tested conductor.
+        ViaId,
+    ),
     /// A conservatively enveloped placed pad land.
     Pad {
         /// Placed logical instance.
@@ -166,9 +193,15 @@ pub enum PhaseTuningObstacle {
         pad: PadId,
     },
     /// A retained foreign-net copper-zone source boundary.
-    Zone(ZoneId),
+    Zone(
+        /// Foreign fill whose authored or realized profile is being checked.
+        ZoneId,
+    ),
     /// An all-copper or layer-scoped copper keepout.
-    Keepout(KeepoutId),
+    Keepout(
+        /// Copper exclusion active on the tested layer.
+        KeepoutId,
+    ),
 }
 
 /// Audited reason an atomic phase-tuning request was rejected.
@@ -180,13 +213,22 @@ pub enum PhaseTuningIssue {
         crate::ZoneStitchingError,
     ),
     /// No retained group has the selected stable identity.
-    UnknownGroup(PhaseTuningGroupId),
-    /// The group references absent/repeated patterns or fewer than two distinct nets.
+    UnknownGroup(
+        /// Group key absent from the board rules.
+        PhaseTuningGroupId,
+    ),
+    /// Structural validation, membership, dimensions or length checks failed.
     InvalidContract,
     /// One member's ordinary bounded tuning request was rejected.
-    MemberRejected(LengthTuningPatternId),
+    MemberRejected(
+        /// Failed pattern. Inspect the attempted member reports for its issue.
+        LengthTuningPatternId,
+    ),
     /// Exact clearance against a curved foreign route is not implemented.
-    UnsupportedCollisionGeometry(RouteId),
+    UnsupportedCollisionGeometry(
+        /// Route for which the line-based clearance check could not proceed.
+        RouteId,
+    ),
     /// Generated copper violates the retained edge-clearance contract.
     ClearanceViolation {
         /// Generated/tuned route.
@@ -210,7 +252,10 @@ pub enum PhaseTuningIssue {
     /// Constant-spacing differential coupling could not be decided.
     IndeterminateDifferentialCoupling,
     /// Candidate-layout zone materialization could not be certified.
-    RealizedZoneMaterialization(String),
+    RealizedZoneMaterialization(
+        /// Materialization diagnostic or description of the missing evidence.
+        String,
+    ),
 }
 
 /// Exact all-or-nothing evidence for one retained phase-tuning group.
@@ -220,7 +265,7 @@ pub struct PhaseTuningReport {
     pub group: PhaseTuningGroupId,
     /// Terminal outcome.
     pub status: PhaseTuningStatus,
-    /// Member reports in retained group order.
+    /// Attempted members in retained order, including a rejected length request.
     pub members: Vec<LengthTuningReport>,
     /// Exact member-net lengths before realization.
     pub original_lengths: Vec<(crate::NetId, Real)>,
@@ -239,7 +284,9 @@ pub struct PhaseTuningReport {
 }
 
 impl PhaseTuningReport {
-    /// Applies every accepted replacement atomically.
+    /// Replace the group routes by ID on a clone of the original board.
+    /// Rejection or an absent route yields `None`. Use the same source
+    /// geometry and policy because this step does not rerun certification.
     pub fn apply_to(&self, layout: &PcbLayout) -> Option<PcbLayout> {
         if self.status == PhaseTuningStatus::Rejected {
             return None;
@@ -286,7 +333,9 @@ pub struct PhaseTuningSynthesisPolicy {
 }
 
 impl PhaseTuningSynthesisPolicy {
-    /// Creates an exact bounded synthesis request.
+    /// Collect the requested nets in order, default to the longest length
+    /// and zero tolerance, margin, skew and additional clearance. Synthesis
+    /// checks the inputs and tries up to 256 complete assemblies by default.
     pub fn new(
         group: PhaseTuningGroupId,
         nets: impl IntoIterator<Item = NetId>,
@@ -335,19 +384,40 @@ pub enum PhaseTuningSynthesisIssue {
     /// Generated group or member identity already exists.
     DuplicateIdentity,
     /// A selected net is absent from retained routes.
-    UnknownNet(NetId),
-    /// A selected net contains curved or diagonal route geometry.
-    UnsupportedNetGeometry(NetId),
+    UnknownNet(
+        /// Selected net without an authored route.
+        NetId,
+    ),
+    /// A selected net lacks a proved orthogonal decomposition.
+    UnsupportedNetGeometry(
+        /// Member whose complete orthogonal length could not be established.
+        NetId,
+    ),
     /// The selected exact target is below one member's current length.
-    TargetBelowCurrent(NetId),
+    TargetBelowCurrent(
+        /// Net already longer than the target plus tolerance.
+        NetId,
+    ),
     /// No bounded cycle count can meet one member's exact target interval.
-    UnreachableTarget(NetId),
+    UnreachableTarget(
+        /// Net for which no allowed excursion count fits the tolerance.
+        NetId,
+    ),
     /// No orthogonal span can carry one member's required cycles.
-    NoEligibleSpan(NetId),
+    NoEligibleSpan(
+        /// Net without an admitted tuning span or bounding region.
+        NetId,
+    ),
     /// Exact generated-copper containment against the board could not be decided.
-    IndeterminateBoardBoundary(NetId),
+    IndeterminateBoardBoundary(
+        /// Net whose candidate envelope could not be certified inside the board.
+        NetId,
+    ),
     /// Exact retained-length or capacity ordering could not be decided.
-    IndeterminateOrdering(NetId),
+    IndeterminateOrdering(
+        /// Member requiring an unresolved length or span comparison.
+        NetId,
+    ),
     /// Every generated assembly failed atomic phase/clearance certification.
     NoCertifiedAssembly,
     /// Candidate certification stopped at the caller's hard assembly bound.
@@ -363,7 +433,7 @@ pub struct PhaseTuningSynthesisReport {
     pub status: PhaseTuningSynthesisStatus,
     /// Exact selected or inferred common target.
     pub target_length: Option<Real>,
-    /// Complete candidate assemblies available before the caller bound.
+    /// Product of candidate counts, saturating at `usize::MAX`.
     pub candidate_assemblies_available: usize,
     /// Complete candidate assemblies passed to atomic certification.
     pub candidate_assemblies_considered: usize,
@@ -378,7 +448,8 @@ pub struct PhaseTuningSynthesisReport {
 }
 
 impl PhaseTuningSynthesisReport {
-    /// Adds certified generated intent without changing copper.
+    /// Append generated intent to a clone and validate it without replacing
+    /// copper. Return `None` for rejection, a missing group or validation issues.
     pub fn apply_intent_to(&self, circuit: &Circuit, layout: &PcbLayout) -> Option<PcbLayout> {
         if self.status == PhaseTuningSynthesisStatus::Rejected {
             return None;
@@ -393,14 +464,19 @@ impl PhaseTuningSynthesisReport {
         result.validate(circuit).is_valid().then_some(result)
     }
 
-    /// Applies the already-certified route replacements atomically.
+    /// Apply just the retained group replacements to the original layout,
+    /// returning `None` when no applicable realization is available.
     pub fn apply_tuned_to(&self, layout: &PcbLayout) -> Option<PcbLayout> {
         self.realization.as_ref()?.apply_to(layout)
     }
 }
 
 impl PcbLayout {
-    /// Synthesizes and atomically certifies one bounded multi-net tuning assembly.
+    /// Try candidate combinations in net order, varying the last member
+    /// fastest. Return the first successful group realization. The assembly
+    /// limit bounds certification attempts, excluding per-net generation,
+    /// geometry work and candidate storage. A rejection can also reflect
+    /// an unproved policy sign or an unsupported length measurement.
     pub fn synthesize_phase_tuning(
         &self,
         circuit: &Circuit,
@@ -618,7 +694,14 @@ impl PcbLayout {
         }
     }
 
-    /// Realizes one bounded exact serpentine request against retained routes.
+    /// Search orthogonal spans of the selected net in route and segment order.
+    /// A span must fit the cycle count and tuning polygon. Every generated
+    /// edge must obey the layer and direction of each touched routing region,
+    /// including boundary contact. A rejected span leaves later spans eligible.
+    ///
+    /// An already satisfied target checks length alone. Applying a proposed
+    /// route still requires separate terminal escape, width and clearance
+    /// checks. This single-pattern operation has no circuit pin bindings.
     pub fn realize_length_tuning(&self, pattern: &LengthTuningPatternId) -> LengthTuningReport {
         let Some(pattern_value) = self
             .rules
@@ -709,7 +792,8 @@ impl PcbLayout {
             }
         };
 
-        let mut indeterminate = false;
+        let mut undecided = None;
+        let mut blocked = None;
         let mut had_capacity = false;
         let selected_routes = self
             .routes
@@ -736,51 +820,30 @@ impl PcbLayout {
                     Some(true) => continue,
                     Some(false) => {}
                     None => {
-                        indeterminate = true;
+                        undecided.get_or_insert(LengthTuningIssue::IndeterminateOrdering);
                         continue;
                     }
                 }
                 had_capacity = true;
                 let Some(points) = tuning_points(line.start(), line.end(), cycles, pattern_value)
                 else {
+                    undecided.get_or_insert(LengthTuningIssue::IndeterminateOrdering);
                     continue;
                 };
                 match polyline_inside_region(&points, &pattern_value.region) {
                     Some(true) => {
-                        let mut tuned = source.clone();
-                        let mut replacements = Vec::new();
-                        let mut replacement_indeterminate = false;
-                        for pair in points.windows(2) {
-                            match pair[0]
-                                .x
-                                .predicate_eq(&pair[1].x)
-                                .zip(pair[0].y.predicate_eq(&pair[1].y))
-                                .map(|(x, y)| x && y)
-                            {
-                                Some(true) => {}
-                                Some(false) => match LinePathSegment::new(
-                                    pair[0].clone(),
-                                    pair[1].clone(),
-                                    crate::PREDICATE_POLICY,
-                                ) {
-                                    Ok(segment) => {
-                                        replacements.push(PcbRouteSegment::Line(segment));
-                                    }
-                                    Err(_) => {
-                                        replacement_indeterminate = true;
-                                        break;
-                                    }
-                                },
-                                None => {
-                                    replacement_indeterminate = true;
-                                    break;
-                                }
+                        let replacements = match tuning_segments(self, source, &points) {
+                            Ok(segments) => segments,
+                            Err(issue @ LengthTuningIssue::RouteConstraintViolation { .. }) => {
+                                blocked.get_or_insert(issue);
+                                continue;
                             }
-                        }
-                        if replacement_indeterminate {
-                            indeterminate = true;
-                            continue;
-                        }
+                            Err(issue) => {
+                                undecided.get_or_insert(issue);
+                                continue;
+                            }
+                        };
+                        let mut tuned = source.clone();
                         tuned
                             .segments
                             .splice(segment_index..=segment_index, replacements);
@@ -801,7 +864,9 @@ impl PcbLayout {
                         };
                     }
                     Some(false) => {}
-                    None => indeterminate = true,
+                    None => {
+                        undecided.get_or_insert(LengthTuningIssue::IndeterminateRegion);
+                    }
                 }
             }
         }
@@ -809,22 +874,22 @@ impl PcbLayout {
             pattern.clone(),
             Some(original_length),
             target,
-            if indeterminate {
-                LengthTuningIssue::IndeterminateRegion
-            } else if had_capacity {
+            undecided.or(blocked).unwrap_or(if had_capacity {
                 LengthTuningIssue::OutsideRegion
             } else {
                 LengthTuningIssue::NoEligibleSpan
-            },
+            }),
         )
     }
 
     /// Realizes and certifies every member of one phase group atomically.
     ///
     /// Member patterns are evaluated in retained group order against a private
-    /// working layout. No partial route set is exposed if one member fails,
+    /// working layout. No group replacement is available if one member fails,
     /// final skew exceeds the group contract, or generated line geometry
     /// violates clearance to foreign retained copper or copper keepouts.
+    /// Use the group report for application. Individual attempts in
+    /// `members` describe intermediate boards and are diagnostic only.
     pub fn realize_phase_tuning(
         &self,
         circuit: &Circuit,
@@ -895,6 +960,7 @@ impl PcbLayout {
         for pattern in &group_value.patterns {
             let report = working.realize_length_tuning(pattern);
             if report.status == LengthTuningStatus::Rejected {
+                members.push(report);
                 return rejected_phase(
                     group.clone(),
                     members,
@@ -1096,6 +1162,8 @@ impl PcbLayout {
 }
 
 #[cfg(feature = "geometry")]
+/// Keep the attempted member and zone evidence while withdrawing all
+/// group replacements and final length claims after a repour failure.
 fn reject_realized_phase(
     mut report: PhaseTuningReport,
     issue: PhaseTuningIssue,
@@ -1109,6 +1177,10 @@ fn reject_realized_phase(
 }
 
 #[cfg(feature = "geometry")]
+/// Check changed routes against foreign realized fills on their layer.
+/// Require materialized identities and island evidence. Record each pair
+/// through the first failure. Empty fills and sufficient declared clearance
+/// pass directly. Larger clearance requests require additional evidence.
 fn realized_zone_collision(
     layout: &PcbLayout,
     materialized: &crate::PcbMaterializationReport,
@@ -1211,6 +1283,9 @@ fn realized_zone_collision(
 }
 
 #[cfg(feature = "geometry")]
+/// Try both normal offsets at each quarter point of an orthogonal span.
+/// Contact inside the additional clearance band proves intrusion. A miss
+/// does not prove clearance. An unsupported or undecided probe returns `None`.
 fn realized_zone_intrusion_probe(
     route: &PcbRoute,
     zone: &CurveRegion2,
@@ -1265,6 +1340,8 @@ fn realized_zone_intrusion_probe(
     Some(false)
 }
 
+/// Keep diagnostic member attempts and known original lengths. A rejected
+/// group supplies no atomic replacements, realized lengths or final skew.
 fn rejected_phase(
     group: PhaseTuningGroupId,
     members: Vec<LengthTuningReport>,
@@ -1285,6 +1362,8 @@ fn rejected_phase(
     }
 }
 
+/// Collect whole-net orthogonal lengths in pattern order. One unsupported
+/// member prevents a group total from being reported.
 fn phase_lengths(
     layout: &PcbLayout,
     patterns: &[&LengthTuningPattern],
@@ -1295,6 +1374,8 @@ fn phase_lengths(
         .collect()
 }
 
+/// Subtract the least member length from the greatest. An empty group or
+/// undecided extremum has no certified skew.
 fn length_skew(lengths: &[(crate::NetId, Real)]) -> Option<Real> {
     let mut values = lengths.iter().map(|(_, length)| length);
     let first = values.next()?.clone();
@@ -1316,6 +1397,10 @@ fn length_skew(lengths: &[(crate::NetId, Real)]) -> Option<Real> {
     Some(maximum - minimum)
 }
 
+/// Check that the two explicitly selected routes are nonempty, same-layer
+/// line chains related by one translation of the specified center spacing.
+/// Compare both endpoints of corresponding spans. A refused equality gives
+/// `None`. This correspondence alone does not certify edge clearance.
 fn differential_routes_remain_coupled(
     layout: &PcbLayout,
     patterns: &[&LengthTuningPattern],
@@ -1378,6 +1463,9 @@ fn differential_routes_remain_coupled(
     )
 }
 
+/// Check each changed route against same-layer foreign copper and active
+/// keepouts using group clearance. Include authored and realized stitching
+/// vias. Stop at the first failure. Only straight route segments participate.
 fn phase_tuning_collision(
     circuit: &Circuit,
     layout: &PcbLayout,
@@ -1584,6 +1672,8 @@ fn phase_tuning_collision(
     None
 }
 
+/// Check each line against the placed pad with the required radial expansion.
+/// Distinguish a proved obstruction from an undecided predicate.
 fn route_pad_collision_issue(
     route: &PcbRoute,
     placement: &crate::PcbPlacement,
@@ -1624,6 +1714,8 @@ fn route_pad_collision_issue(
     None
 }
 
+/// Require both endpoints outside the obstacle and at least the requested
+/// centerline distance to every closed polygon side. Report the first failure.
 fn route_polygon_collision_issue(
     route: &PcbRoute,
     boundary: &[Point2],
@@ -1682,6 +1774,9 @@ fn route_polygon_collision_issue(
     None
 }
 
+/// Keep front-side indices. On the back, subtract the local index from the
+/// greatest conductor index, saturating at zero. This arithmetic assumes
+/// contiguous zero-based copper numbering.
 fn placed_layer(
     layout: &PcbLayout,
     layer: hyperpath::TraceLayer,
@@ -1703,6 +1798,8 @@ fn placed_layer(
     hyperpath::TraceLayer(last.saturating_sub(layer.0))
 }
 
+/// Choose the larger required clearance, keeping the first on equality.
+/// Return `None` when the comparison is undecided.
 fn maximum_real(first: &Real, second: &Real) -> Option<Real> {
     match first.predicate_cmp(second)? {
         Ordering::Less => Some(second.clone()),
@@ -1710,6 +1807,8 @@ fn maximum_real(first: &Real, second: &Real) -> Option<Real> {
     }
 }
 
+/// Retain the known target and search counts but emit no group, member
+/// patterns or realization for an unsuccessful search.
 fn rejected_synthesis(
     group_id: PhaseTuningGroupId,
     target_length: Option<Real>,
@@ -1730,6 +1829,10 @@ fn rejected_synthesis(
     }
 }
 
+/// For a satisfied member bound its first segment. Otherwise enumerate both
+/// sides of every sufficiently long orthogonal span for the first matching
+/// cycle count. Test board containment with half the route width before
+/// retaining a candidate region. Atomic checks take place later.
 fn tuning_synthesis_candidates(
     layout: &PcbLayout,
     net: &NetId,
@@ -1882,6 +1985,8 @@ fn tuning_synthesis_candidates(
     }
 }
 
+/// Enclose every proposed vertex in an axis-aligned rectangle padded by
+/// `margin`. Missing points, undecided limits or a collapsed axis return `None`.
 fn synthesis_region(points: &[Point2], margin: &Real) -> Option<Vec<Point2>> {
     let first = points.first()?;
     let mut min_x = first.x.clone();
@@ -1917,6 +2022,57 @@ fn synthesis_region(points: &[Point2], margin: &Real) -> Option<Vec<Point2>> {
     ])
 }
 
+/// Construct each nonzero orthogonal leg only after checking every relevant
+/// routing region. A permitted layer and direction need no contact predicate.
+/// Otherwise require proof that the closed segment misses the region.
+fn tuning_segments(
+    layout: &PcbLayout,
+    source: &PcbRoute,
+    points: &[Point2],
+) -> Result<Vec<PcbRouteSegment>, LengthTuningIssue> {
+    let mut segments = Vec::new();
+    for pair in points.windows(2) {
+        let start = &pair[0];
+        let end = &pair[1];
+        let direction = match (start.x.predicate_eq(&end.x), start.y.predicate_eq(&end.y)) {
+            (Some(true), Some(true)) => continue,
+            (Some(true), Some(false)) => crate::RouteDirection::Vertical,
+            (Some(false), Some(true)) => crate::RouteDirection::Horizontal,
+            (Some(false), Some(false)) => return Err(LengthTuningIssue::UnsupportedNetGeometry),
+            _ => return Err(LengthTuningIssue::IndeterminateOrdering),
+        };
+        for region in &layout.rules.route_constraint_regions {
+            if !constraint_selects_net(&region.nets, &source.net)
+                || (region.allowed_layers.contains(&source.layer)
+                    && region.allowed_directions.contains(&direction))
+            {
+                continue;
+            }
+            match edge_touches_region(start, end, &region.boundary) {
+                Some(false) => {}
+                Some(true) => {
+                    return Err(LengthTuningIssue::RouteConstraintViolation {
+                        route: source.id.clone(),
+                        region: region.id.clone(),
+                    });
+                }
+                None => {
+                    return Err(LengthTuningIssue::IndeterminateRouteConstraint {
+                        route: source.id.clone(),
+                        region: region.id.clone(),
+                    });
+                }
+            }
+        }
+        let line = LinePathSegment::new(start.clone(), end.clone(), crate::PREDICATE_POLICY)
+            .map_err(|_| LengthTuningIssue::IndeterminateOrdering)?;
+        segments.push(PcbRouteSegment::Line(line));
+    }
+    Ok(segments)
+}
+
+/// Keep known lengths and the reason for declining a pattern, without
+/// publishing a replacement or claiming a completed cycle.
 fn rejected(
     pattern: LengthTuningPatternId,
     original_length: Option<Real>,
@@ -1937,6 +2093,8 @@ fn rejected(
     }
 }
 
+/// Return the first positive cycle count meeting the absolute tolerance,
+/// `Ok(None)` when the bound is exhausted, or an error on refused ordering.
 fn matching_cycle_count(
     original_length: &Real,
     pattern: &LengthTuningPattern,
@@ -1954,10 +2112,14 @@ fn matching_cycle_count(
     Ok(None)
 }
 
+/// Measure every route of the pattern net. Its optional route selector
+/// restricts where to insert cycles, independent of this total.
 fn net_orthogonal_length(layout: &PcbLayout, pattern: &LengthTuningPattern) -> Option<Real> {
     net_orthogonal_length_for_net(layout, &pattern.net)
 }
 
+/// Sum axis lengths over all matching centerlines, excluding via depth.
+/// No matching routes sum to zero. A curve or unproved axis returns `None`.
 fn net_orthogonal_length_for_net(layout: &PcbLayout, net: &NetId) -> Option<Real> {
     layout
         .routes
@@ -1976,6 +2138,8 @@ fn net_orthogonal_length_for_net(layout: &PcbLayout, net: &NetId) -> Option<Real
         })
 }
 
+/// Use the absolute change on the varying axis when either coordinate is
+/// proved equal. Otherwise return `None`, including for undecided alignment.
 fn orthogonal_line_length(start: &Point2, end: &Point2) -> Option<Real> {
     match (start.x.predicate_cmp(&end.x), start.y.predicate_cmp(&end.y)) {
         (Some(Ordering::Equal), _) => Some(real_abs(&(end.y.clone() - start.y.clone()))),
@@ -1984,6 +2148,9 @@ fn orthogonal_line_length(start: &Point2, end: &Point2) -> Option<Real> {
     }
 }
 
+/// Follow the directed orthogonal span from its start, advancing twice by
+/// one pitch and making one perpendicular excursion and return per cycle.
+/// Append any remaining straight run. Require a decided direction and end.
 fn tuning_points(
     start: &Point2,
     end: &Point2,
@@ -2039,6 +2206,8 @@ fn tuning_points(
     Some(points)
 }
 
+/// Return an exact unit step along a proved nonzero displacement.
+/// Zero and unresolved signs give no direction.
 fn direction_sign(value: &Real) -> Option<Real> {
     match value.predicate_cmp(&Real::zero())? {
         Ordering::Less => Some(-Real::one()),
@@ -2047,26 +2216,63 @@ fn direction_sign(value: &Real) -> Option<Real> {
     }
 }
 
+/// Check the entire centerline in the closed tuning polygon. Once proper
+/// crossings are excluded, every change of membership in the interior
+/// of a leg occurs at a polygon vertex. Split at those vertices, including
+/// overlap endpoints. Each open interval then has constant membership, so
+/// one exact midpoint decides it. An unresolved predicate returns `None`.
 fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> {
+    let inside = |point: &Point2| {
+        classify_point_ring_even_odd(region, point, crate::PREDICATE_POLICY)
+            .value()
+            .map(|location| location != RingPointLocation::Outside)
+    };
     for point in points {
-        if classify_point_ring_even_odd(region, point, crate::PREDICATE_POLICY).value()?
-            == RingPointLocation::Outside
-        {
+        if !inside(point)? {
             return Some(false);
         }
     }
+    let mut cuts = Vec::new();
     for segment in points.windows(2) {
-        for index in 0..region.len() {
-            if classify_segment_intersection(
+        cuts.clear();
+        for (index, vertex) in region.iter().enumerate() {
+            match classify_segment_intersection(
                 &segment[0],
                 &segment[1],
-                &region[index],
+                vertex,
                 &region[(index + 1) % region.len()],
                 crate::PREDICATE_POLICY,
             )
             .value()?
-                == SegmentIntersection::Proper
             {
+                SegmentIntersection::Proper => return Some(false),
+                SegmentIntersection::Disjoint => continue,
+                _ => {}
+            }
+            if cuts.is_empty() {
+                cuts.extend([&segment[0], &segment[1]]);
+            }
+            // An edge can touch at its far endpoint. Its successor processes
+            // that vertex. Only strict interior contacts add a cut.
+            for i in 1..cuts.len() {
+                match classify_point_segment(cuts[i - 1], cuts[i], vertex, crate::PREDICATE_POLICY)
+                    .value()?
+                {
+                    PointSegmentLocation::OnSegment => {
+                        cuts.insert(i, vertex);
+                        break;
+                    }
+                    PointSegmentLocation::OnEndpoint => break,
+                    _ => {}
+                }
+            }
+        }
+        for ends in cuts.windows(2) {
+            let midpoint = Point2::new(
+                ((&ends[0].x + &ends[1].x) / Real::from(2)).ok()?,
+                ((&ends[0].y + &ends[1].y) / Real::from(2)).ok()?,
+            );
+            if !inside(&midpoint)? {
                 return Some(false);
             }
         }
@@ -2074,10 +2280,12 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
     Some(true)
 }
 
+/// Retain the exact magnitude of a signed coordinate change or deviation.
 fn real_abs(value: &Real) -> Real {
     value.abs()
 }
 
+/// Accept zero or positivity only on a decided strict comparison.
 fn is_non_negative(value: &Real) -> bool {
     matches!(
         value.predicate_cmp(&Real::zero()),

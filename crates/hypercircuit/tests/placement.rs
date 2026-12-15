@@ -1068,3 +1068,267 @@ fn placement_empty_orientation_intersection_skips_grid() {
         );
     }
 }
+
+/// A previously accepted flip or half-turn moves the off-center pad
+/// from (10,5) to (8,5). The peer at (5,5) then has pad center (6,5),
+/// exactly two units away. Check locked, movable and grid trials.
+#[test]
+fn placement_distance_uses_the_accepted_peer_transform() {
+    use hypercircuit::PlacementAnchor;
+    for flip in [true, false] {
+        for (lock_second, require_grid) in [(true, false), (false, false), (false, true)] {
+            let (circuit, mut layout) = fixture();
+            layout.placements[0].position = p(9, 5);
+            layout.land_patterns[0].pads[0].center = p(1, 0);
+            let first = layout.placements[0].instance.clone();
+            let second = layout.placements[1].instance.clone();
+            let rule = |id, kind| PlacementConstraint {
+                id: PlacementConstraintId::new(id).unwrap(),
+                kind,
+            };
+            let orientation = if flip {
+                PlacementConstraintKind::AllowedSides {
+                    instance: first.clone(),
+                    sides: vec![BoardSide::Back],
+                }
+            } else {
+                PlacementConstraintKind::AllowedRotations {
+                    instance: first.clone(),
+                    rotations_degrees: vec![Real::from(180)],
+                }
+            };
+            let peer = if flip {
+                PlacementAnchor::Pad {
+                    instance: first.clone(),
+                    pad: PadId::new("1").unwrap(),
+                }
+            } else {
+                PlacementAnchor::Pin {
+                    instance: first.clone(),
+                    pin: PinRef::new("1").unwrap(),
+                }
+            };
+            let subject = PlacementAnchor::Pin {
+                instance: second.clone(),
+                pin: PinRef::new("1").unwrap(),
+            };
+            layout.placement_constraints = vec![
+                rule(
+                    "fixed",
+                    PlacementConstraintKind::Fixed {
+                        instance: first,
+                        position: p(9, 5),
+                    },
+                ),
+                rule("orientation", orientation),
+                rule(
+                    "gap",
+                    PlacementConstraintKind::WithinDistance {
+                        subject,
+                        anchor: peer,
+                        maximum: Real::from(2),
+                    },
+                ),
+            ];
+            if lock_second {
+                layout.placement_constraints.push(rule(
+                    "fixed-peer",
+                    PlacementConstraintKind::Fixed {
+                        instance: second.clone(),
+                        position: p(5, 5),
+                    },
+                ));
+            }
+            if require_grid {
+                // The peer must move from (5,5) to (6,5). This is still
+                // inside the limit only with the accepted first orientation.
+                layout.placement_constraints.push(rule(
+                    "grid",
+                    PlacementConstraintKind::Within {
+                        instance: second,
+                        min: p(6, 5),
+                        max: p(6, 5),
+                    },
+                ));
+            }
+            let report = layout.solve_placement(&circuit, &PlacementSolvePolicy::default());
+            assert!(
+                report.is_solved(),
+                "{flip} {lock_second} {require_grid}: {:?}",
+                report.issues
+            );
+            assert_eq!(report.placements[0].transform_point(&p(1, 0)), p(8, 5));
+            assert_eq!(
+                report.placements[1].position,
+                if require_grid { p(6, 5) } else { p(5, 5) }
+            );
+            assert_eq!(report.moves.len(), if require_grid { 2 } else { 1 });
+            let applied = report.apply_to(&layout);
+            assert!(
+                applied
+                    .resolve_placement_constraints(&circuit)
+                    .is_satisfied()
+            );
+        }
+    }
+}
+
+/// A locked origin may already satisfy the first listed angle. A later
+/// undecidable duplicate must not invalidate a completed original trial.
+#[test]
+fn placement_stops_before_unused_locked_angles() {
+    let (circuit, mut layout) = fixture();
+    layout.placements[1].position = p(10, 5);
+    let instance = layout.placements[0].instance.clone();
+    layout.placement_constraints = vec![
+        PlacementConstraint {
+            id: PlacementConstraintId::new("locked").unwrap(),
+            kind: PlacementConstraintKind::Fixed {
+                instance: instance.clone(),
+                position: p(5, 5),
+            },
+        },
+        PlacementConstraint {
+            id: PlacementConstraintId::new("angles").unwrap(),
+            kind: PlacementConstraintKind::AllowedRotations {
+                instance,
+                rotations_degrees: vec![Real::zero(), symbolic::symbolic_zero()],
+            },
+        },
+    ];
+    for (optimize, limit) in [(false, 100), (true, 1)] {
+        let policy = PlacementSolvePolicy {
+            optimize_legal_authored_positions: optimize,
+            max_candidates_per_component: limit,
+            ..Default::default()
+        };
+        let report = layout.solve_placement(&circuit, &policy);
+        assert!(report.is_solved(), "{:?}", report.issues);
+        assert!(report.moves.is_empty());
+    }
+}
+
+/// The only available grid trial is the origin. Comparing either next
+/// coordinate to 20 would require an irrelevant symbolic decision.
+#[test]
+fn placement_does_not_probe_past_the_candidate_limit() {
+    let (circuit, mut layout) = fixture();
+    layout.placements[1].position = p(10, 5);
+    let policy = PlacementSolvePolicy {
+        optimize_legal_authored_positions: true,
+        grid_pitch: Real::from(20) + symbolic::symbolic_zero(),
+        max_candidates_per_component: 2,
+        ..Default::default()
+    };
+    let report = layout.solve_placement(&circuit, &policy);
+    assert!(report.is_solved(), "{:?}", report.issues);
+    assert!(report.moves.is_empty());
+}
+
+/// A refused origin test is a constraint decision. Board containment of
+/// every rectangular envelope in this fixture is independently decidable.
+#[test]
+fn placement_attributes_a_refused_candidate_to_its_constraint() {
+    let (circuit, mut layout) = fixture();
+    layout.placements[1].position = p(10, 5);
+    let instance = layout.placements[0].instance.clone();
+    let id = PlacementConstraintId::new("bound").unwrap();
+    layout.placement_constraints = vec![PlacementConstraint {
+        id: id.clone(),
+        kind: PlacementConstraintKind::Within {
+            instance: instance.clone(),
+            min: Point2::new(Real::from(5) + symbolic::symbolic_zero(), Real::zero()),
+            max: p(15, 10),
+        },
+    }];
+    let report = layout.solve_placement(
+        &circuit,
+        &PlacementSolvePolicy {
+            max_candidates_per_component: 1,
+            ..Default::default()
+        },
+    );
+    assert!(!report.is_solved());
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = compare_reals(
+        &(Real::from(5) + symbolic::symbolic_zero()),
+        &Real::from(5),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("expected an undecided minimum")
+    };
+    assert_eq!(
+        report.issues[0],
+        PlacementSolveIssue::UndecidedConstraint {
+            instance,
+            constraint: id,
+            needed,
+            stage
+        }
+    );
+    assert!(
+        report
+            .issues
+            .iter()
+            .all(|issue| !matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
+    );
+}
+
+/// Clearance equality on X is undecided. Separation on Y is nevertheless
+/// sufficient, while aligned boxes require the original arithmetic decision.
+#[test]
+fn placement_uses_any_proved_separating_axis() {
+    let (circuit, mut layout) = fixture();
+    let policy = PlacementSolvePolicy {
+        clearance: Real::one() + symbolic::symbolic_zero(),
+        max_candidates_per_component: 1,
+        ..Default::default()
+    };
+    layout.placements[1].position = p(8, 13);
+    let clear = layout.solve_placement(&circuit, &policy);
+    assert!(clear.is_solved(), "{:?}", clear.issues);
+    assert!(clear.moves.is_empty());
+    layout.placements[1].position = p(8, 5);
+    let refused = layout.solve_placement(&circuit, &policy);
+    assert!(!refused.is_solved());
+    assert!(
+        matches!(&refused.issues[0],PlacementSolveIssue::UndecidedClearance{instance,other,..} if instance.as_str()=="U1" && other.as_str()=="U2")
+    );
+    assert!(
+        !refused
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
+    );
+}
+
+/// A collinear body has zero box height. The board query rejects the
+/// input with an explicit geometry error before classifying containment.
+#[test]
+fn placement_keeps_invalid_box_errors() {
+    let (circuit, mut layout) = fixture();
+    layout.land_patterns[0].body.as_mut().unwrap().outline = vec![p(-1, 0), p(0, 0), p(1, 0)];
+    let report = layout.solve_placement(
+        &circuit,
+        &PlacementSolvePolicy {
+            max_candidates_per_component: 1,
+            ..Default::default()
+        },
+    );
+    assert!(!report.is_solved());
+    for placement in &layout.placements {
+        assert!(
+            report
+                .issues
+                .contains(&PlacementSolveIssue::BoardQueryFailed {
+                    instance: placement.instance.clone(),
+                    source: hypercircuit::BoardBoundaryGeometryError::InvalidBox
+                })
+        );
+    }
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, PlacementSolveIssue::IndeterminateBoardContainment(_)))
+    );
+}

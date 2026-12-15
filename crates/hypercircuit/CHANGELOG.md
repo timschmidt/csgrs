@@ -4,6 +4,12 @@
 
 ### Breaking
 
+- Placement checks anchor distances using accepted flips and rotations.
+  Match the new constraint, clearance and board query failures on
+  `PlacementSolveIssue`. See the [migration notes](../../docs/MIGRATIONS.md).
+- Tuning checks the whole replacement against the closed tuning polygon
+  and applicable routing regions. Handle both new `LengthTuningIssue`
+  variants. Rejected phase groups include the failed member report.
 - Placement and routing now report undecided comparisons separately for
   constraint bounds and satisfaction, direct probe dimensions, preferred
   via fit and effective trace width. Update exhaustive matches as described

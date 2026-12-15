@@ -5,7 +5,7 @@
 //! `HyperDrcHandoff` remains the release authority for exact component
 //! overlap and board-readiness certification when the `drc` feature is enabled.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, UndecidedOrder, required_order};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -194,7 +194,8 @@ pub struct PlacementSolvePolicy {
     /// Exact conservative clearance between same-side placement envelopes.
     pub clearance: Real,
     /// Limit on placements tested per component, counting the original.
-    /// Orientation generation, arithmetic and storage are outside this count.
+    /// Also bounds the prefix of distinct orientations retained for the grid.
+    /// Inspecting input lists, arithmetic and storage have no total bound here.
     pub max_candidates_per_component: usize,
     /// Reconsider legal authored origins instead of only repairing collisions.
     ///
@@ -325,7 +326,7 @@ pub enum PlacementSolveIssue {
         /// Unresolved equation, violated restriction or refused comparison.
         PlacementResolutionIssue,
     ),
-    /// Strict comparisons could not establish the selected local envelope.
+    /// Strict comparisons could not establish the local or transformed envelope.
     IndeterminateEnvelope(
         /// Component whose bounds are unavailable for collision checks.
         CircuitInstanceId,
@@ -361,9 +362,38 @@ pub enum PlacementSolveIssue {
         /// Tried placements including the original, up to the policy limit.
         candidates_tested: usize,
     },
-    /// A bound, grid limit, collision, containment or constraint check was undecided.
+    /// A candidate could not be classified against an authored restriction.
+    UndecidedConstraint {
+        /// Component being tried, which may be either distance anchor.
+        instance: CircuitInstanceId,
+        /// Authored rule requiring the comparison.
+        constraint: crate::PlacementConstraintId,
+        /// Arithmetic refinement needed by the strict predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage.
+        stage: hyperlimit::Escalation,
+    },
+    /// No separating axis was proved and a same-side clearance test was undecided.
+    UndecidedClearance {
+        /// Candidate whose package envelope was tested.
+        instance: CircuitInstanceId,
+        /// Other package participating in the comparison.
+        other: CircuitInstanceId,
+        /// Refinement needed to establish separation or collision.
+        needed: hyperlimit::RefinementNeed,
+        /// Last comparison stage.
+        stage: hyperlimit::Escalation,
+    },
+    /// The board query rejected the candidate box or failed during classification.
+    BoardQueryFailed {
+        /// Component whose transformed box was queried.
+        instance: CircuitInstanceId,
+        /// Original rejection or geometry failure.
+        source: crate::BoardBoundaryGeometryError,
+    },
+    /// A board containment or grid extent comparison was undecided.
     IndeterminateBoardContainment(
-        /// Component affected by an unresolved bound or feasibility test.
+        /// Component whose trial could not be classified against the board.
         CircuitInstanceId,
     ),
     /// A candidate orientation or exact score could not be established or ranked.
@@ -488,14 +518,18 @@ impl Bounds {
         }
     }
 
-    /// Test separation on both axes. Equality at the clearance threshold
-    /// is legal. An undecided comparison returns `None`.
-    fn collides(&self, other: &Self, clearance: &Real) -> Option<bool> {
-        let x_before = (self.max_x.clone() + clearance.clone()).predicate_le(&other.min_x)?;
-        let x_after = (other.max_x.clone() + clearance.clone()).predicate_le(&self.min_x)?;
-        let y_before = (self.max_y.clone() + clearance.clone()).predicate_le(&other.min_y)?;
-        let y_after = (other.max_y.clone() + clearance.clone()).predicate_le(&self.min_y)?;
-        Some(!(x_before || x_after || y_before || y_after))
+    /// A gap at least as wide as the clearance along either axis separates
+    /// the boxes. Keep the first refusal only if no direction proves a gap.
+    fn collides(&self, other: &Self, clearance: &Real) -> Result<bool, UndecidedOrder> {
+        crate::layout::orders_hold(
+            [
+                (&(&self.max_x + clearance), &other.min_x),
+                (&(&other.max_x + clearance), &self.min_x),
+                (&(&self.max_y + clearance), &other.min_y),
+                (&(&other.max_y + clearance), &self.min_y),
+            ],
+            Ordering::is_gt,
+        )
     }
 }
 
@@ -506,6 +540,9 @@ impl PcbLayout {
     /// remaining original placement before a row-major grid. The exterior
     /// bounds delimit the grid. The full boundary including cutouts tests
     /// each candidate box. Optional scoring can move a legal placement.
+    /// Distances to peers use the latest accepted face, angle and origin.
+    /// Each component retains its first geometric trial failure and reports
+    /// unresolved ranking separately. Later proposals remain provisional.
     ///
     /// The search is greedy and keeps the earlier candidate on tied costs.
     /// A missing candidate within the limit does not prove infeasibility.
@@ -688,10 +725,13 @@ impl PcbLayout {
             }
         }
 
-        let mut positions = report
+        // Only the transforms change. Look up the latest complete placement
+        // by its stable slot, including earlier changes of angle or face.
+        let indices = self
             .placements
             .iter()
-            .map(|placement| (placement.instance.clone(), placement.position.clone()))
+            .enumerate()
+            .map(|(index, p)| (&p.instance, index))
             .collect::<BTreeMap<_, _>>();
         let mut occupied = Vec::<(CircuitInstanceId, BoardSide, Bounds)>::new();
         for index in 0..report.placements.len() {
@@ -718,55 +758,45 @@ impl PcbLayout {
                     ));
                 continue;
             };
-            let Some(rotations) = allowed_rotations(self, &instance, &authored.rotation_degrees)
-            else {
-                report
-                    .issues
-                    .push(PlacementSolveIssue::IndeterminateCandidateScore(
-                        instance.clone(),
-                    ));
-                continue;
-            };
             let sides = allowed_sides(self, &instance, authored.side);
-            let mut candidates = vec![authored.clone()];
-            for rotation in rotations {
-                for side in &sides {
-                    let mut candidate = authored.clone();
-                    candidate.rotation_degrees.clone_from(&rotation);
-                    candidate.side = *side;
-                    if !candidates.contains(&candidate) {
-                        candidates.push(candidate);
-                    }
-                }
-            }
+            let alternatives = orientation_choices(self, &authored, &sides, true).map(|result| {
+                result.map(|(rotation, side)| PcbPlacement {
+                    rotation_degrees: rotation.clone(),
+                    side,
+                    ..authored.clone()
+                })
+            });
+            let candidates = std::iter::once(Ok(authored.clone())).chain(alternatives);
             let mut accepted: Option<(PcbPlacement, Bounds, PlacementCandidateScore)> = None;
             let mut tested = 0_usize;
-            let mut indeterminate_board = false;
+            let mut geometry_issue = None;
             let mut indeterminate_score = false;
-            for candidate in candidates
-                .into_iter()
-                .take(policy.max_candidates_per_component)
-            {
+            for candidate in candidates.take(policy.max_candidates_per_component) {
+                let Ok(candidate) = candidate else {
+                    indeterminate_score = true;
+                    break;
+                };
                 tested += 1;
                 let Some(same_as_authored) = placements_equal(&candidate, &authored) else {
                     indeterminate_score = true;
                     continue;
                 };
                 let Some(bounds) = transformed_bounds(local, &candidate) else {
-                    indeterminate_board = true;
+                    geometry_issue.get_or_insert_with(|| {
+                        PlacementSolveIssue::IndeterminateEnvelope(instance.clone())
+                    });
                     continue;
                 };
                 match candidate_allowed(
                     self,
                     &board_boundary,
-                    &instance,
                     &candidate,
-                    &positions,
+                    |id| indices.get(id).map(|&i| &report.placements[i]),
                     &bounds,
                     &occupied,
                     &policy.clearance,
                 ) {
-                    Some(true) => {
+                    Ok(true) => {
                         let Some(score) = candidate_score(
                             self,
                             circuit,
@@ -795,17 +825,13 @@ impl PcbLayout {
                             }
                         }
                     }
-                    Some(false) => {}
-                    None => indeterminate_board = true,
+                    Ok(false) => {}
+                    Err(issue) => {
+                        geometry_issue.get_or_insert(issue);
+                    }
                 }
             }
-            if indeterminate_board {
-                report
-                    .issues
-                    .push(PlacementSolveIssue::IndeterminateBoardContainment(
-                        instance.clone(),
-                    ));
-            }
+            report.issues.extend(geometry_issue);
             if indeterminate_score {
                 report
                     .issues
@@ -817,18 +843,17 @@ impl PcbLayout {
                 let Some(authored_bounds) = transformed_bounds(local, &authored) else {
                     report
                         .issues
-                        .push(PlacementSolveIssue::IndeterminateBoardContainment(
-                            instance.clone(),
-                        ));
+                        .push(PlacementSolveIssue::IndeterminateEnvelope(instance.clone()));
                     continue;
                 };
-                if envelope_inside_board(&authored_bounds, &board_boundary) == Some(false) {
+                if envelope_inside_board(&authored_bounds, &board_boundary, &instance) == Ok(false)
+                {
                     report
                         .issues
                         .push(PlacementSolveIssue::LockedOutsideBoard(instance));
                 } else if let Some((other, _, _)) = occupied.iter().find(|(_, side, bounds)| {
                     *side == authored.side
-                        && authored_bounds.collides(bounds, &policy.clearance) == Some(true)
+                        && authored_bounds.collides(bounds, &policy.clearance) == Ok(true)
                 }) {
                     report.issues.push(PlacementSolveIssue::LockedCollision {
                         first: other.clone(),
@@ -872,15 +897,13 @@ impl PcbLayout {
             };
             let mut tested = 0_usize;
             let mut accepted: Option<(PcbPlacement, Bounds, PlacementCandidateScore)> = None;
-            let mut indeterminate_board = false;
+            let mut geometry_issue = None;
             let mut indeterminate_score = false;
 
             let Some(authored_bounds) = transformed_bounds(local, &authored) else {
                 report
                     .issues
-                    .push(PlacementSolveIssue::IndeterminateBoardContainment(
-                        instance.clone(),
-                    ));
+                    .push(PlacementSolveIssue::IndeterminateEnvelope(instance.clone()));
                 continue;
             };
             let mut blockers = occupied.clone();
@@ -891,13 +914,13 @@ impl PcbLayout {
                 let Some(future_bounds) = transformed_bounds(future_local, future) else {
                     report
                         .issues
-                        .push(PlacementSolveIssue::IndeterminateBoardContainment(
-                            instance.clone(),
+                        .push(PlacementSolveIssue::IndeterminateEnvelope(
+                            future.instance.clone(),
                         ));
                     continue 'placements;
                 };
                 if future.side != authored.side
-                    || authored_bounds.collides(&future_bounds, &policy.clearance) != Some(true)
+                    || authored_bounds.collides(&future_bounds, &policy.clearance) != Ok(true)
                 {
                     blockers.push((future.instance.clone(), future.side, future_bounds));
                 }
@@ -921,14 +944,13 @@ impl PcbLayout {
             match candidate_allowed(
                 self,
                 &board_boundary,
-                &instance,
                 &authored,
-                &positions,
+                |id| indices.get(id).map(|&i| &report.placements[i]),
                 &authored_bounds,
                 &blockers,
                 &policy.clearance,
             ) {
-                Some(true) => {
+                Ok(true) => {
                     accepted = Some((authored.clone(), authored_bounds, authored_score.clone()));
                     if !policy.optimize_legal_authored_positions {
                         report.placements[index] = authored.clone();
@@ -936,119 +958,127 @@ impl PcbLayout {
                         continue;
                     }
                 }
-                Some(false) => {}
-                None => indeterminate_board = true,
+                Ok(false) => {}
+                Err(issue) => {
+                    geometry_issue.get_or_insert(issue);
+                }
             }
 
-            let Some(rotations) = allowed_rotations(self, &instance, &authored.rotation_degrees)
-            else {
-                report
-                    .issues
-                    .push(PlacementSolveIssue::IndeterminateCandidateScore(
-                        instance.clone(),
-                    ));
-                continue;
-            };
             let sides = allowed_sides(self, &instance, authored.side);
+            // Cache only the orientations reached at the first grid point.
+            // Later points reuse them in the same order, even when that
+            // first point coincided with the already tested original.
+            let mut alternatives = orientation_choices(self, &authored, &sides, false).peekable();
+            let mut choices = Vec::new();
             let mut y = board_bounds.min_y.clone();
-            'rows: loop {
-                // A disjoint orientation domain can never consume a grid candidate.
-                if rotations.is_empty() || sides.is_empty() {
-                    break;
-                }
+            'rows: while tested < policy.max_candidates_per_component
+                && (!choices.is_empty() || alternatives.peek().is_some())
+            {
                 match y.predicate_le(&board_bounds.max_y) {
-                    Some(true) if tested < policy.max_candidates_per_component => {}
+                    Some(true) => {}
                     Some(_) => break,
                     None => {
-                        indeterminate_board = true;
+                        geometry_issue.get_or_insert_with(|| {
+                            PlacementSolveIssue::IndeterminateBoardContainment(instance.clone())
+                        });
                         break;
                     }
                 }
                 let mut x = board_bounds.min_x.clone();
-                loop {
+                while tested < policy.max_candidates_per_component {
                     match x.predicate_le(&board_bounds.max_x) {
-                        Some(true) if tested < policy.max_candidates_per_component => {}
+                        Some(true) => {}
                         Some(_) => break,
                         None => {
-                            indeterminate_board = true;
+                            geometry_issue.get_or_insert_with(|| {
+                                PlacementSolveIssue::IndeterminateBoardContainment(instance.clone())
+                            });
                             break 'rows;
                         }
                     }
                     let position = Point2::new(x.clone(), y.clone());
                     x += policy.grid_pitch.clone();
-                    for rotation in &rotations {
-                        for side in &sides {
-                            if tested >= policy.max_candidates_per_component {
+                    for index in 0.. {
+                        if tested >= policy.max_candidates_per_component {
+                            break 'rows;
+                        }
+                        if index == choices.len() {
+                            let Some(choice) = alternatives.next() else {
                                 break;
+                            };
+                            choices.push(choice);
+                        }
+                        let Ok((rotation, side)) = choices[index] else {
+                            indeterminate_score = true;
+                            break 'rows;
+                        };
+                        let mut candidate = authored.clone();
+                        candidate.position.clone_from(&position);
+                        candidate.rotation_degrees.clone_from(rotation);
+                        candidate.side = side;
+                        match placements_equal(&candidate, &authored) {
+                            Some(true) => continue,
+                            Some(false) => {}
+                            None => {
+                                indeterminate_score = true;
+                                continue;
                             }
-                            let mut candidate = authored.clone();
-                            candidate.position.clone_from(&position);
-                            candidate.rotation_degrees.clone_from(rotation);
-                            candidate.side = *side;
-                            match placements_equal(&candidate, &authored) {
-                                Some(true) => continue,
-                                Some(false) => {}
-                                None => {
+                        }
+                        tested += 1;
+                        let Some(bounds) = transformed_bounds(local, &candidate) else {
+                            geometry_issue.get_or_insert_with(|| {
+                                PlacementSolveIssue::IndeterminateEnvelope(instance.clone())
+                            });
+                            continue;
+                        };
+                        match candidate_allowed(
+                            self,
+                            &board_boundary,
+                            &candidate,
+                            |id| indices.get(id).map(|&i| &report.placements[i]),
+                            &bounds,
+                            &blockers,
+                            &policy.clearance,
+                        ) {
+                            Ok(true) => {
+                                let Some(score) = candidate_score(
+                                    self,
+                                    circuit,
+                                    &candidate,
+                                    &authored,
+                                    &report.placements,
+                                    policy,
+                                ) else {
                                     indeterminate_score = true;
                                     continue;
-                                }
-                            }
-                            tested += 1;
-                            let Some(bounds) = transformed_bounds(local, &candidate) else {
-                                indeterminate_board = true;
-                                continue;
-                            };
-                            match candidate_allowed(
-                                self,
-                                &board_boundary,
-                                &instance,
-                                &candidate,
-                                &positions,
-                                &bounds,
-                                &blockers,
-                                &policy.clearance,
-                            ) {
-                                Some(true) => {
-                                    let Some(score) = candidate_score(
-                                        self,
-                                        circuit,
-                                        &candidate,
-                                        &authored,
-                                        &report.placements,
-                                        policy,
-                                    ) else {
-                                        indeterminate_score = true;
-                                        continue;
-                                    };
-                                    match &accepted {
-                                        None => accepted = Some((candidate, bounds, score)),
-                                        Some((_, _, best_score)) => {
-                                            match compare_candidate_scores(&score, best_score) {
-                                                Some(Ordering::Less) => {
-                                                    accepted = Some((candidate, bounds, score));
-                                                }
-                                                Some(Ordering::Equal | Ordering::Greater) => {}
-                                                None => indeterminate_score = true,
+                                };
+                                match &accepted {
+                                    None => accepted = Some((candidate, bounds, score)),
+                                    Some((_, _, best_score)) => {
+                                        match compare_candidate_scores(&score, best_score) {
+                                            Some(Ordering::Less) => {
+                                                accepted = Some((candidate, bounds, score));
                                             }
+                                            Some(Ordering::Equal | Ordering::Greater) => {}
+                                            None => indeterminate_score = true,
                                         }
                                     }
                                 }
-                                Some(false) => {}
-                                None => indeterminate_board = true,
+                            }
+                            Ok(false) => {}
+                            Err(issue) => {
+                                geometry_issue.get_or_insert(issue);
                             }
                         }
                     }
                 }
+                if tested >= policy.max_candidates_per_component {
+                    break;
+                }
                 y += policy.grid_pitch.clone();
             }
 
-            if indeterminate_board {
-                report
-                    .issues
-                    .push(PlacementSolveIssue::IndeterminateBoardContainment(
-                        instance.clone(),
-                    ));
-            }
+            report.issues.extend(geometry_issue);
             if indeterminate_score {
                 report
                     .issues
@@ -1078,7 +1108,6 @@ impl PcbLayout {
                     accepted_score,
                 });
             }
-            positions.insert(instance.clone(), position.position.clone());
             occupied.push((instance, position.side, bounds));
             report.placements[index] = position;
         }
@@ -1131,110 +1160,100 @@ impl PcbLayout {
     }
 }
 
-/// Check occupied boxes on this face, then the board and relevant placement
-/// restrictions. Use the first other origin for alignment. Distance checks
-/// substitute current origins but retain authored peer orientations. The
-/// final constraint pass checks the full proposal. Return `None` on refusal.
-#[allow(clippy::too_many_arguments)]
-fn candidate_allowed(
+/// Test same-side separation, board containment and the restrictions that
+/// involve this candidate. Read each peer's complete current transform from
+/// the search report. Alignment uses the first other origin as a target,
+/// with the full group checked again on the final proposal.
+fn candidate_allowed<'a>(
     layout: &PcbLayout,
     board_boundary: &BoardBoundaryGeometry,
-    instance: &CircuitInstanceId,
-    candidate: &PcbPlacement,
-    positions: &BTreeMap<CircuitInstanceId, Point2>,
+    candidate: &'a PcbPlacement,
+    peer: impl Fn(&CircuitInstanceId) -> Option<&'a PcbPlacement>,
     bounds: &Bounds,
     occupied: &[(CircuitInstanceId, BoardSide, Bounds)],
     clearance: &Real,
-) -> Option<bool> {
-    for (_, other_side, other) in occupied {
-        if *other_side != candidate.side {
-            continue;
-        }
-        match bounds.collides(other, clearance) {
-            Some(true) => return Some(false),
-            Some(false) => {}
-            None => return None,
+) -> Result<bool, PlacementSolveIssue> {
+    let instance = &candidate.instance;
+    for (other_id, other_side, other) in occupied {
+        if *other_side == candidate.side
+            && bounds.collides(other, clearance).map_err(|error| {
+                PlacementSolveIssue::UndecidedClearance {
+                    instance: instance.clone(),
+                    other: other_id.clone(),
+                    needed: error.needed,
+                    stage: error.stage,
+                }
+            })?
+        {
+            return Ok(false);
         }
     }
-    match envelope_inside_board(bounds, board_boundary) {
-        Some(true) => {}
-        decision => return decision,
+    if !envelope_inside_board(bounds, board_boundary, instance)? {
+        return Ok(false);
     }
+    let lookup = |id: &CircuitInstanceId| {
+        if id == instance {
+            Some(candidate)
+        } else {
+            peer(id)
+        }
+    };
     for constraint in &layout.placement_constraints {
         let decision = match &constraint.kind {
             PlacementConstraintKind::Within {
                 instance: constrained,
                 min,
                 max,
-            } if constrained == instance => Some(
-                min.x.predicate_le(&candidate.position.x)?
-                    && candidate.position.x.predicate_le(&max.x)?
-                    && min.y.predicate_le(&candidate.position.y)?
-                    && candidate.position.y.predicate_le(&max.y)?,
-            ),
+            } if constrained == instance => {
+                crate::layout::placement_in_region(&candidate.position, min, max)
+            }
             PlacementConstraintKind::WithinDistance {
                 subject,
                 anchor,
                 maximum,
             } if subject.instance() == instance || anchor.instance() == instance => {
-                let mut placements = layout.placements.clone();
-                for placement in &mut placements {
-                    if placement.instance == candidate.instance {
-                        placement.clone_from(candidate);
-                    } else if let Some(position) = positions.get(&placement.instance) {
-                        placement.position.clone_from(position);
-                    }
-                }
-                let Some((subject, anchor)) =
-                    crate::layout::placement_anchor_point(layout, &placements, subject).zip(
-                        crate::layout::placement_anchor_point(layout, &placements, anchor),
-                    )
-                else {
-                    return Some(false);
+                crate::layout::placement_within_distance(layout, lookup, subject, anchor, maximum)
+                    .ok_or(PlacementSolveIssue::InvalidLayout)?
+            }
+            PlacementConstraintKind::AlignX { instances }
+            | PlacementConstraintKind::AlignY { instances }
+                if instances.contains(instance) =>
+            {
+                let Some(peer) = instances.iter().find(|id| *id != instance) else {
+                    continue;
                 };
-                let dx = subject.x - anchor.x;
-                let dy = subject.y - anchor.y;
-                (dx.clone() * dx + dy.clone() * dy)
-                    .predicate_le(&(maximum.clone() * maximum.clone()))
-            }
-            PlacementConstraintKind::AlignX { instances } if instances.contains(instance) => {
-                match alignment_target(instances, instance, positions, |point| &point.x) {
-                    Some(target) => candidate
-                        .position
-                        .x
-                        .predicate_cmp(target)
-                        .map(|value| value == Ordering::Equal),
-                    None => Some(true),
+                let target = &lookup(peer)
+                    .ok_or(PlacementSolveIssue::InvalidLayout)?
+                    .position;
+                if matches!(constraint.kind, PlacementConstraintKind::AlignX { .. }) {
+                    required_order(&candidate.position.x, &target.x)
+                } else {
+                    required_order(&candidate.position.y, &target.y)
                 }
-            }
-            PlacementConstraintKind::AlignY { instances } if instances.contains(instance) => {
-                match alignment_target(instances, instance, positions, |point| &point.y) {
-                    Some(target) => candidate
-                        .position
-                        .y
-                        .predicate_cmp(target)
-                        .map(|value| value == Ordering::Equal),
-                    None => Some(true),
-                }
+                .map(Ordering::is_eq)
             }
             PlacementConstraintKind::AllowedRotations {
                 instance: constrained,
                 rotations_degrees,
             } if constrained == instance => {
-                real_slice_contains(rotations_degrees, &candidate.rotation_degrees).ok()
+                real_slice_contains(rotations_degrees, &candidate.rotation_degrees)
             }
             PlacementConstraintKind::AllowedSides {
                 instance: constrained,
                 sides,
-            } if constrained == instance => Some(sides.contains(&candidate.side)),
-            _ => Some(true),
+            } if constrained == instance => Ok(sides.contains(&candidate.side)),
+            _ => continue,
         };
-        match decision {
-            Some(true) => {}
-            decision => return decision,
+        if !decision.map_err(|error| PlacementSolveIssue::UndecidedConstraint {
+            instance: instance.clone(),
+            constraint: constraint.id.clone(),
+            needed: error.needed,
+            stage: error.stage,
+        })? {
+            return Ok(false);
         }
     }
-    Some(true)
+    Ok(true)
 }
 
 /// Compare identities and face before coordinates and literal angle.
@@ -1527,82 +1546,98 @@ fn compare_candidate_scores(
     }
 }
 
-/// Classify the whole envelope against the strict board profile. Project
-/// boundary errors and uncertain containment to an undecided result.
-fn envelope_inside_board(bounds: &Bounds, boundary: &BoardBoundaryGeometry) -> Option<bool> {
-    match boundary
-        .contains_axis_aligned_box(
-            &Point2::new(bounds.min_x.clone(), bounds.min_y.clone()),
-            &Point2::new(bounds.max_x.clone(), bounds.max_y.clone()),
-            PredicatePolicy::STRICT,
-        )
-        .ok()?
-    {
-        Classification::Decided(decision) => Some(decision),
-        Classification::Uncertain(_) => None,
+/// Test the full transformed box, preserving invalid input and query errors
+/// separately from a strict containment predicate that did not decide.
+fn envelope_inside_board(
+    bounds: &Bounds,
+    boundary: &BoardBoundaryGeometry,
+    instance: &CircuitInstanceId,
+) -> Result<bool, PlacementSolveIssue> {
+    match boundary.contains_axis_aligned_box(
+        &Point2::new(bounds.min_x.clone(), bounds.min_y.clone()),
+        &Point2::new(bounds.max_x.clone(), bounds.max_y.clone()),
+        PredicatePolicy::STRICT,
+    ) {
+        Ok(Classification::Decided(decision)) => Ok(decision),
+        Ok(Classification::Uncertain(_)) => Err(
+            PlacementSolveIssue::IndeterminateBoardContainment(instance.clone()),
+        ),
+        Err(source) => Err(PlacementSolveIssue::BoardQueryFailed {
+            instance: instance.clone(),
+            source,
+        }),
     }
 }
 
-/// Read the requested coordinate from the first different member. A missing
-/// member or position leaves the candidate without a local target.
-fn alignment_target<'a>(
-    instances: &[CircuitInstanceId],
-    candidate: &CircuitInstanceId,
-    positions: &'a BTreeMap<CircuitInstanceId, Point2>,
-    coordinate: impl Fn(&'a Point2) -> &'a Real,
-) -> Option<&'a Real> {
-    instances
-        .iter()
-        .find(|instance| *instance != candidate)
-        .and_then(|instance| positions.get(instance))
-        .map(coordinate)
-}
-
-/// Intersect literal angle choices. Prefer the original if admitted, then
-/// unique entries in first-list order. With no restrictions keep just the
-/// original. An unresolved membership or equality check returns `None`.
-fn allowed_rotations(
-    layout: &PcbLayout,
-    instance: &CircuitInstanceId,
-    authored: &Real,
-) -> Option<Vec<Real>> {
+/// Enumerate the allowed face and angle combinations with the original
+/// values first when admitted. Locked components have already tried the
+/// entire original transform. Deduplicate other literal angles in source
+/// order, stopping on an undecided intersection or equality. Each caller
+/// limits the prefix it needs before constructing candidate placements.
+fn orientation_choices<'a>(
+    layout: &'a PcbLayout,
+    authored: &'a PcbPlacement,
+    sides: &'a [BoardSide],
+    locked: bool,
+) -> impl Iterator<Item = Result<(&'a Real, BoardSide), UndecidedOrder>> + 'a {
     let constraints = layout
         .placement_constraints
         .iter()
         .filter_map(|constraint| match &constraint.kind {
             PlacementConstraintKind::AllowedRotations {
-                instance: constrained,
+                instance,
                 rotations_degrees,
-            } if constrained == instance => Some(rotations_degrees),
+            } if *instance == authored.instance => Some(rotations_degrees.as_slice()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let Some(first) = constraints.first() else {
-        return Some(vec![authored.clone()]);
-    };
-    let mut rotations = Vec::new();
-    if constraints
-        .iter()
-        .map(|constraint| real_slice_contains(constraint, authored).ok())
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .all(|contains| contains)
-    {
-        rotations.push(authored.clone());
-    }
-    for rotation in *first {
-        let already_retained = real_slice_contains(&rotations, rotation).ok()?;
-        let allowed_everywhere = constraints
-            .iter()
-            .map(|constraint| real_slice_contains(constraint, rotation).ok())
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .all(|contains| contains);
-        if !already_retained && allowed_everywhere {
-            rotations.push(rotation.clone());
+    let first = constraints.first().copied().unwrap_or_default();
+    let mut retained = Vec::new();
+    let mut stopped = sides.is_empty();
+    let mut rotations = std::iter::once((true, &authored.rotation_degrees))
+        .chain(first.iter().map(|angle| (false, angle)));
+    let angles = std::iter::from_fn(move || {
+        if stopped {
+            return None;
         }
-    }
-    Some(rotations)
+        for (original, angle) in rotations.by_ref() {
+            let include = (|| {
+                if real_slice_contains(&retained, angle)? {
+                    return Ok(false);
+                }
+                // Each entry of the first list establishes its own membership.
+                for list in constraints.iter().skip(usize::from(!original)) {
+                    if !real_slice_contains(list, angle)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })();
+            match include {
+                Ok(false) => continue,
+                Ok(true) => {
+                    retained.push(angle.clone());
+                    return Some(Ok((original, angle)));
+                }
+                Err(error) => {
+                    stopped = true;
+                    return Some(Err(error));
+                }
+            }
+        }
+        None
+    });
+    angles.flat_map(move |choice| {
+        sides
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, &side)| match choice {
+                Ok((true, _)) if locked && side == authored.side => None,
+                Ok((_, angle)) => Some(Ok((angle, side))),
+                Err(error) if index == 0 => Some(Err(error)),
+                Err(_) => None,
+            })
+    })
 }
 
 /// Find a certified equal angle. An unresolved comparison prevents a

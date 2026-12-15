@@ -4665,7 +4665,7 @@ fn authored_constraints_allow_edge(
 }
 
 /// An empty filter selects every net. Otherwise require explicit membership.
-fn constraint_selects_net(selected: &[NetId], net: &NetId) -> bool {
+pub(crate) fn constraint_selects_net(selected: &[NetId], net: &NetId) -> bool {
     selected.is_empty() || selected.contains(net)
 }
 
@@ -4705,7 +4705,11 @@ fn route_direction(direction: Direction) -> RouteDirection {
 
 /// Test endpoint membership followed by intersections with every polygon side. Interior,
 /// boundary and crossing contact all activate a rule.
-fn edge_touches_region(start: &Point2, end: &Point2, boundary: &[Point2]) -> Option<bool> {
+pub(crate) fn edge_touches_region(
+    start: &Point2,
+    end: &Point2,
+    boundary: &[Point2],
+) -> Option<bool> {
     if classify_point_ring_even_odd(boundary, start, crate::PREDICATE_POLICY).value()?
         != RingPointLocation::Outside
         || classify_point_ring_even_odd(boundary, end, crate::PREDICATE_POLICY).value()?
