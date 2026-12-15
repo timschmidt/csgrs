@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath selected Bézier visits (2026-12-14)
+
+Recompute cached cubic and rational quadratic arrangement reports. An
+overlapping pair of isolators can now yield strict order or equality.
+Use the order and sequence fields to decide whether to traverse spans.
+Equal visits still block a strict sequence. A proved order alone supplies
+no native cut.
+
+For cubic support contacts and axial inverse boundaries, a verified
+rational root can now appear as a singleton before segment clipping.
+This can change the number of fragments and their indices, including when
+a contact lies exactly at a line endpoint. Use the promotion records to
+identify native visits. Root recovery has a finite refinement cap and can
+leave a parameter represented only by its interval. Overlap traversal may
+remain unresolved even after all individual endpoints have been promoted.
+
 ## Hyperpath overlap evidence and face walks (2026-12-14)
 
 Rebuild cached line and Bézier arrangements. Check the pair events and

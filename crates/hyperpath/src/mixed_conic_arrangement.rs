@@ -17,7 +17,8 @@ use crate::bezier_arrangement::{
     HomogeneousPoint2, LineRationalQuadraticBezierIntersection,
     LineRationalQuadraticBezierIntersectionClass, LineRationalQuadraticBezierIntersectionReport,
     LineRationalQuadraticBezierInverseBoundarySource, LineRationalQuadraticBezierInverseRootDomain,
-    LineRationalQuadraticBezierSupportOverlap, intersect_line_rational_quadratic_bezier,
+    LineRationalQuadraticBezierSupportOverlap, compare_contact_roots,
+    intersect_line_rational_quadratic_bezier,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode,
@@ -138,12 +139,13 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointOrderClass {
     Equal,
     /// The left breakpoint parameter is certified after the right parameter.
     After,
-    /// The isolating intervals overlap or exact comparison did not decide.
+    /// Comparison could not certify order or equality.
     Unknown,
 }
 
 /// Comparison of two candidates on the same conic, including candidates outside the
-/// source. Two point witnesses or strictly disjoint isolators can determine the order.
+/// source. For overlapping isolators the solver can still certify a shared
+/// selection or distinguish the roots by refinement and exact comparison.
 /// Native splitting has a separate witness requirement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicBreakpointOrder {
@@ -191,7 +193,7 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker {
         /// Second candidate index in the report.
         right: usize,
     },
-    /// Same-curve represented-parameter intervals overlap or comparison did not decide.
+    /// The comparison of the two selected parameters remained undecided.
     UnknownOrder {
         /// First candidate index in the report.
         left: usize,
@@ -1321,40 +1323,18 @@ pub(crate) fn real_in_closed_interval(
     )
 }
 
-/// Compare two exact witnesses directly. Otherwise require strict separation of the stored
-/// intervals and leave touching intervals unresolved.
+/// Preserve direct or refined order evidence for inverse visits on a single conic.
 fn compare_algebraic_conic_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> LineRationalQuadraticBezierAlgebraicBreakpointOrderClass {
-    if let (Some(left_exact), Some(right_exact)) =
-        (&left.interval.exact_root, &right.interval.exact_root)
-    {
-        return match compare_reals(left_exact, right_exact, policy).value() {
-            Some(Ordering::Less) => {
-                LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Before
-            }
-            Some(Ordering::Equal) => {
-                LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Equal
-            }
-            Some(Ordering::Greater) => {
-                LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::After
-            }
-            None => LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Unknown,
-        };
-    }
-    match compare_reals(&left.interval.upper, &right.interval.lower, policy).value() {
-        Some(Ordering::Less) => {
-            return LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Before;
-        }
-        Some(Ordering::Equal | Ordering::Greater) | None => {}
-    }
-    match compare_reals(&right.interval.upper, &left.interval.lower, policy).value() {
-        Some(Ordering::Less) => LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::After,
-        Some(Ordering::Equal | Ordering::Greater) | None => {
-            LineRationalQuadraticBezierAlgebraicBreakpointOrderClass::Unknown
-        }
+    use LineRationalQuadraticBezierAlgebraicBreakpointOrderClass as Order;
+    match compare_contact_roots(left, right, policy) {
+        Some(Ordering::Less) => Order::Before,
+        Some(Ordering::Equal) => Order::Equal,
+        Some(Ordering::Greater) => Order::After,
+        None => Order::Unknown,
     }
 }
 

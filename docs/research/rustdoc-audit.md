@@ -38684,13 +38684,67 @@ denied. Verbose detached compilation also printed third-party num crate
 warnings. The scope, field and repository budget checks passed. These
 checks give no timing comparison or sustained fuzzing evidence.
 
+## Hyperpath selected contact parameters (2026-12-14)
+
+Reviewed all of `crates/hyperpath/src/mixed_cubic_arrangement.rs` and
+`crates/hyperpath/src/bezier_arrangement/roots.rs`. Traced isolation,
+coordinate images, projection and clipping in
+`crates/hyperpath/src/bezier_arrangement.rs` and rechecked ordering in
+`crates/hyperpath/src/mixed_conic_arrangement.rs`. The direct file remains
+partial. P6, P8–P9, P16–P19 and P37 require certified visit order, source
+identity, explicit uncertainty and recoverable exhaustion. Six new cases
+in `crates/hyperpath/tests/bezier_cells.rs` failed on `35049f4a1`.
+The regression suite exercises both policies.
+
+| Inputs | Required evidence |
+| --- | --- |
+| y = t³ against 1/2 + 2⁻²⁰ and two copies of 1/2 | Distinguish both strict pairs and the equal selections. Only the tie should block the cubic sequence. |
+| Horizontal translates separated by 2⁻²⁰ | Order projected visits along the line and invert that order on reversal. Keep interval-only cuts out of native fragments. |
+| A reversed short segment on x = t³ | Establish opposite line and cubic orders even with overlapping initial isolators. |
+| A short segment on x = 16t(1−t) | Order the inverse visits as 0, 2, 3, 1 and include the extremum at 4. |
+| (3t, ±t³) cut at t = 1/d | The original endpoint cut failed already at d = 3. Check interior and endpoint cuts at 3, 67 and 1009, local midpoint evaluation, linked incidence and mixed replay. |
+| Inverse boundaries with denominator 67 | Recover both conic visits 1/67 and 66/67 and both cubic cuts 1/67 and 2/67. Leave unresolved traversal unlinked. |
+
+For a primitive integer leading magnitude q, any rational root r has
+integer qr. Test candidates in the selected half-open interval and replay
+the equation before constructing an image. Up to 256 extra bisections
+can narrow the search. The small-denominator fallback preserves the
+1/3 visit with a factor containing 2³⁰⁰. This cap does not bound coefficient
+growth or guarantee recovery of every rational visit. Root comparisons
+can prove strict order or equality without a native point. No approximation
+or guessed equality supplies a split.
+
+A seventh regression exhausted a 64-refinement retry during development
+because promotion repeated an unsuccessful witness search for 2t³ = 1.
+With the second search removed a zero budget denies isolation and the retry
+reports a represented root without successors. The large-coefficient case
+is the eighth test and guards previously supported behavior.
+
+Both private HTML and JSON builds with warnings denied showed 288/288
+cubic declarations, 6/6 in the root module, 192/192 conic and 210/286
+direct. The cubic derives supplied 102 members without separate prose.
+Inspected rendered root recovery, comparisons, reports, inverse equations
+and restriction formulas. Direct test-target builds showed 16/16
+declarations including shared helpers and 11/11 in
+`crates/hyperpath/tests/path_primitives.rs`. Reviewed eight more cubic
+contact tests there. Expansion showed 29/29 documented Bézier cell tests
+and 46/444 path primitive tests.
+
+Hyperpath passed 599 default and 603 all-feature tests. All 194
+`path_predicates` dev-profile smoke cases and five fixed Bézier fuzz
+seeds passed. Hypercircuit passed 19 layout tests and the routing corpus.
+Workspace and detached formatting, Hyperpath all-feature all-target
+Clippy, detached all-bin check and Clippy, scope, field and repository
+budget checks passed. Clippy denied warnings. Verbose detached compilation
+printed third-party num warnings. No timing or sustained fuzzing claim.
+
 ## Next work
 
-Finish the direct and cubic Hyperpath arrangement sources. Check repeated
+Finish the direct Hyperpath arrangement source. Check repeated
 order comparisons after preflight, endpoint parity at mixed vertices,
 tied tangents, omitted area walks, traversal of coincident supports and
 transport of represented visits into later operations. Review the remaining
-406 expanded path primitive tests. Continue with the remaining pad, via
+398 expanded path primitive tests. Continue with the remaining pad, via
 and representation fuzz targets, crate root and benchmark.
 
 Review source attribution when numeric and nonnumeric rows share a source

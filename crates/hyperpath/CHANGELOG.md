@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Line and Bézier arrangements can now order close algebraic visits and
+recognize equal selections even with overlapping isolators. Cubic contacts
+and axial cubic or conic inverse boundaries recover verified rational
+parameters before clipping. This can add native splits at segment endpoints.
+
 Conic split sequences now exclude extrapolated and undecided inverse
 roots while preserving their original indices. Axial cubic overlap
 checks account for interior turns. Unresolved cubic and conic events

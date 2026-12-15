@@ -724,3 +724,314 @@ fn cubic_overlap_checks_the_derivative_and_the_full_range() {
         );
     }
 }
+
+/// The cube function strictly orders two levels closer than the initial
+/// isolation width. Repeated levels select the same irrational parameter.
+#[test]
+fn selected_cubic_order_distinguishes_close_and_repeated_levels() {
+    use hyperpath::{
+        LineCubicBezierAlgebraicBreakpointOrderClass as Order,
+        LineCubicBezierAlgebraicBreakpointSequenceBlocker as Blocker,
+        arrange_line_segments_with_cubic_beziers,
+    };
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(2, 0), p(3, 1))];
+        let line = |y: Real| {
+            LinePathSegment::new(Point2::new(r(0), y.clone()), Point2::new(r(3), y), policy)
+                .unwrap()
+        };
+        let lower = line(rq(1, 2));
+        let upper = line(rq(524289, 1048576));
+        let pair = arrange_line_segments_with_cubic_beziers(
+            &[upper, lower.clone(), lower],
+            &curves,
+            policy,
+        )
+        .unwrap();
+        assert_eq!(pair.algebraic_breakpoints.len(), 3);
+        assert_eq!(
+            pair.algebraic_breakpoint_orders
+                .iter()
+                .map(|o| o.cubic_order.unwrap())
+                .collect::<Vec<_>>(),
+            [Order::After, Order::After, Order::Equal]
+        );
+        assert_eq!(
+            pair.algebraic_breakpoint_sequences[0].blockers,
+            [Blocker::EqualOrder { left: 1, right: 2 }]
+        );
+        assert!(pair.exact_algebraic_breakpoint_promotions.is_empty());
+        assert!(pair.cell_graph.half_edges.iter().all(|h| h.next.is_none()));
+    }
+}
+
+/// Two translates of (3t,t³) intersect one line at distinct selected
+/// abscissae. Reversing the line reverses only the projected order.
+#[test]
+fn selected_cubic_projected_order_tracks_line_direction() {
+    use hyperpath::{
+        LineCubicBezierAlgebraicBreakpointOrderClass as Order,
+        arrange_line_segments_with_cubic_beziers,
+    };
+    for policy in POLICIES {
+        let curves = [r(0), rq(1, 1048576)].map(|dx| {
+            let at = |x, y| Point2::new(r(x) + dx.clone(), r(y));
+            CubicBezier::new(at(0, 0), at(1, 0), at(2, 0), at(3, 1))
+        });
+        for (a, b, order, sequence) in [(0, 4, Order::Before, [0, 1]), (4, 0, Order::After, [1, 0])]
+        {
+            let line = LinePathSegment::new(
+                Point2::new(r(a), rq(1, 2)),
+                Point2::new(r(b), rq(1, 2)),
+                policy,
+            )
+            .unwrap();
+            let report =
+                arrange_line_segments_with_cubic_beziers(&[line], &curves, policy).unwrap();
+            assert_eq!(report.algebraic_breakpoint_orders.len(), 1);
+            assert_eq!(
+                report.algebraic_breakpoint_orders[0].line_order,
+                Some(order)
+            );
+            assert_eq!(report.algebraic_breakpoint_orders[0].cubic_order, None);
+            assert_eq!(
+                report
+                    .algebraic_breakpoint_sequences
+                    .last()
+                    .unwrap()
+                    .breakpoints,
+                sequence
+            );
+            assert_eq!(report.algebraic_source_spans.len(), 7);
+            assert_eq!(report.algebraic_endpoint_envelopes.len(), 7);
+            assert_eq!(report.line_breakpoints[0].len(), 2);
+        }
+    }
+}
+
+/// On the line image t³ a reversed short segment orders its two
+/// endpoint visits oppositely to the cubic. Neither visit is rational.
+#[test]
+fn selected_cubic_inverses_keep_independent_chart_orders() {
+    use hyperpath::{
+        LineCubicBezierAlgebraicOverlapBreakpointOrderClass as Order,
+        arrange_line_segments_with_cubic_beziers,
+    };
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(0, 0), p(0, 0), p(1, 0))];
+        let line = LinePathSegment::new(
+            Point2::new(rq(524289, 1048576), r(0)),
+            Point2::new(rq(1, 2), r(0)),
+            policy,
+        )
+        .unwrap();
+        let report = arrange_line_segments_with_cubic_beziers(&[line], &curves, policy).unwrap();
+        let pair = &report.algebraic_overlap_breakpoint_orders[0];
+        assert_eq!(pair.cubic_order, Some(Order::After));
+        assert_eq!(pair.line_order, Some(Order::Before));
+        assert_eq!(
+            report.algebraic_overlap_breakpoint_sequences[0].breakpoints,
+            [1, 0]
+        );
+        assert_eq!(
+            report.algebraic_overlap_breakpoint_sequences[1].breakpoints,
+            [0, 1]
+        );
+        assert_eq!(report.algebraic_overlap_source_spans.len(), 6);
+        assert!(
+            report
+                .exact_algebraic_overlap_breakpoint_promotions
+                .is_empty()
+        );
+    }
+}
+
+/// Each boundary of a short segment has two irrational visits to
+/// x=16t(1−t). The two branches traverse the boundaries in opposite order.
+#[test]
+fn selected_conic_inverses_order_both_branches() {
+    for policy in POLICIES {
+        let curves =
+            [RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap()];
+        let line =
+            LinePathSegment::new(p(1, 0), Point2::new(rq(1048577, 1048576), r(0)), policy).unwrap();
+        let report =
+            arrange_line_segments_with_rational_quadratic_beziers(&[line], &curves, policy)
+                .unwrap();
+        assert_eq!(
+            report.algebraic_breakpoint_sequences[0].breakpoints,
+            [0, 2, 3, 1]
+        );
+        assert_eq!(report.algebraic_source_spans.len(), 5);
+        assert_eq!(report.algebraic_endpoint_envelopes[2].x_upper, r(4));
+        assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+    }
+}
+
+/// A selected non-dyadic rational must survive both an interior cut
+/// and a line ending exactly at the cut. Test both signs of the leading
+/// coefficient and replay the restriction on its own local parameter.
+#[test]
+fn selected_cubic_rational_visit_survives_clipping() {
+    use hyperpath::{
+        arrange_line_segments_with_cubic_beziers, arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        for d in [3, 67, 1009] {
+            for sign in [1, -1] {
+                let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(2, 0), p(3, sign))];
+                let height = rq(sign, d * d * d);
+                let hit = Point2::new(rq(3, d), height.clone());
+                for (end, count) in [(hit.clone(), 1), (Point2::new(r(3), height.clone()), 2)] {
+                    let lines =
+                        [
+                            LinePathSegment::new(Point2::new(r(0), height.clone()), end, policy)
+                                .unwrap(),
+                        ];
+                    let report =
+                        arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+                    assert_eq!(
+                        report.exact_algebraic_breakpoint_promotions.len(),
+                        1,
+                        "d={d} count={count}"
+                    );
+                    let promotion = &report.exact_algebraic_breakpoint_promotions[0];
+                    assert_eq!(promotion.cubic_parameter, rq(1, d));
+                    assert_eq!(promotion.point, hit);
+                    assert_eq!(
+                        promotion.line_parameter,
+                        if count == 1 { r(1) } else { rq(1, d) }
+                    );
+                    assert_eq!(report.line_fragments.len(), count);
+                    assert_eq!(report.cubic_fragments.len(), 2);
+                    assert_eq!(
+                        report.cubic_fragments[0]
+                            .curve
+                            .eval(BezierParameter::new(1, 2).unwrap()),
+                        Point2::new(rq(3, 2 * d), rq(sign, 8 * d * d * d))
+                    );
+                    assert!(
+                        report
+                            .cell_graph
+                            .half_edges
+                            .iter()
+                            .all(|h| h.next.is_some())
+                    );
+                    let mixed =
+                        arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy)
+                            .unwrap();
+                    assert_eq!(mixed.cubic_fragments, report.cubic_fragments);
+                    assert_eq!(
+                        mixed
+                            .cubic_algebraic_evidence
+                            .exact_algebraic_breakpoint_promotions,
+                        report.exact_algebraic_breakpoint_promotions
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Inverse equations retain rational branch visits even when ordinary
+/// bisection cannot land on their denominators.
+#[test]
+fn selected_rational_overlap_visits_replay_in_source_order() {
+    for policy in POLICIES {
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap();
+        let boundary = Point2::new(rq(16 * 66, 67 * 67), r(0));
+        let line = LinePathSegment::new(boundary.clone(), p(5, 0), policy).unwrap();
+        let report =
+            arrange_line_segments_with_rational_quadratic_beziers(&[line], &[conic], policy)
+                .unwrap();
+        assert_eq!(report.exact_algebraic_breakpoint_promotions.len(), 2);
+        assert_eq!(report.conic_breakpoints[0][1].parameter, rq(1, 67));
+        assert_eq!(report.conic_breakpoints[0][2].parameter, rq(66, 67));
+        assert_eq!(report.conic_breakpoints[0][2].point, boundary);
+        let cubic = CubicBezier::new(p(0, 0), p(0, 0), p(0, 0), p(1, 0));
+        let line = LinePathSegment::new(
+            Point2::new(rq(8, 67 * 67 * 67), r(0)),
+            Point2::new(rq(1, 67 * 67 * 67), r(0)),
+            policy,
+        )
+        .unwrap();
+        let report =
+            hyperpath::arrange_line_segments_with_cubic_beziers(&[line], &[cubic], policy).unwrap();
+        assert_eq!(
+            report.exact_algebraic_overlap_breakpoint_promotions.len(),
+            2
+        );
+        assert_eq!(report.cubic_breakpoints[0][1].parameter, rq(1, 67));
+        assert_eq!(report.cubic_breakpoints[0][2].parameter, rq(2, 67));
+        assert!(
+            report
+                .cell_graph
+                .half_edges
+                .iter()
+                .all(|h| h.next.is_none())
+        );
+    }
+}
+
+/// A denied isolation cannot publish a partial graph or poison the retry.
+/// For 2t³=1 the isolator already excludes every multiple of 1/2.
+#[test]
+fn selected_cubic_retry_skips_impossible_rational_search() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(p(0, 0), p(1, 0), p(2, 0), p(3, 1))];
+        let lines = [LinePathSegment::new(
+            Point2::new(r(0), rq(1, 2)),
+            Point2::new(r(3), rq(1, 2)),
+            policy,
+        )
+        .unwrap()];
+        let arrange =
+            || hyperpath::arrange_line_segments_with_cubic_beziers(&lines, &curves, policy);
+        let denied = with_budget(WorkBudget::ZERO, arrange);
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let report = with_budget(
+            WorkBudget {
+                refinements: 64,
+                promotions: 64,
+            },
+            arrange,
+        )
+        .result
+        .unwrap()
+        .unwrap();
+        assert_eq!(report.algebraic_breakpoints.len(), 1);
+        assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+        assert!(
+            report
+                .cell_graph
+                .half_edges
+                .iter()
+                .all(|h| h.next.is_none())
+        );
+    }
+}
+
+/// A large leading coefficient can leave many rational candidates
+/// after refinement. Preserve the small root of (3t−1)(3·2^300 t²+3).
+#[test]
+fn selected_cubic_large_lead_retains_small_denominator() {
+    for policy in POLICIES {
+        let n = (0..300).fold(r(1), |a, _| a * r(2));
+        let curves = [CubicBezier::new(
+            p(0, -3),
+            p(1, 0),
+            Point2::new(r(2), r(3) - &n),
+            Point2::new(r(3), r(6) + r(6) * n),
+        )];
+        let lines = [LinePathSegment::new(p(0, 0), p(3, 0), policy).unwrap()];
+        let report =
+            hyperpath::arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+        assert_eq!(report.exact_algebraic_breakpoint_promotions.len(), 1);
+        assert_eq!(
+            report.exact_algebraic_breakpoint_promotions[0].cubic_parameter,
+            rq(1, 3)
+        );
+        assert_eq!(report.cubic_breakpoints[0][1].point, p(1, 0));
+    }
+}

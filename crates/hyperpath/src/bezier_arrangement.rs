@@ -10,14 +10,18 @@
 //! rational Bezier interval does not generally preserve the endpoint-weight
 //! normalization used by [`crate::bezier::RationalQuadraticBezier`].
 
+mod roots;
+
+pub(crate) use roots::compare_contact_roots;
+use roots::contact_roots;
 use std::cmp::Ordering;
 
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
 use hyperreal::{Real, RealExactSetFacts};
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
-    AlgebraicRootRepresentation, Constraint, Expr, Problem, RootIsolationConfig,
-    represent_univariate_algebraic_roots, transform_algebraic_root_polynomial_image,
+    AlgebraicRootRepresentation, Constraint, Expr, Problem,
+    transform_algebraic_root_polynomial_image,
 };
 
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
@@ -140,15 +144,9 @@ pub enum LineCubicAlgebraicPointDomain {
     Unknown,
 }
 
-/// Represented algebraic point image for a line/cubic support root.
-///
-/// The `x` and `y` fields are `hypersolve` polynomial-image reports for
-/// `B_x(alpha)` and `B_y(alpha)`, where `alpha` is the represented cubic
-/// support root. They are retained even when topology remains
-/// [`LineCubicBezierIntersectionClass::Unknown`]. This is the Yap EGC
-/// separation in concrete form: the exact algebraic object is carried forward,
-/// while only certified order predicates may later turn it into a split event.
-/// The image construction uses a resultant-based algebraic image.
+/// Coordinate images of a single selected parameter. Inspect each transformation
+/// status before consuming its bounds. An axial support determines the fixed
+/// coordinate directly. General segments require both coordinate bounds for clipping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicPointImage {
     /// Exact represented image for the curve's x-coordinate at the support root.
@@ -159,14 +157,10 @@ pub struct LineCubicBezierAlgebraicPointImage {
     pub segment_domain: LineCubicAlgebraicPointDomain,
 }
 
-/// Represented algebraic root of the line/cubic support equation.
-///
-/// This is retained event evidence, not a split breakpoint. The parameter is
-/// an algebraic object represented by its exact support polynomial and a
-/// Sturm-isolated interval from `hypersolve`. Its point image is also retained
-/// as exact resultant evidence; until a downstream scheduler consumes those
-/// image intervals as topology, these roots keep the topological relation
-/// [`LineCubicBezierIntersectionClass::Unknown`].
+/// One selected real root of the infinite line equation. The source polynomial and
+/// isolator identify the visit. A verified rational parameter can narrow the interval
+/// to a singleton before the point is tested against the segment. Check both domain
+/// decisions before using the visit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicSupportRoot {
     /// Represented algebraic parameter root for the cubic support equation.
@@ -197,16 +191,9 @@ pub enum LineCubicBezierInverseBoundarySource {
     SegmentEnd,
 }
 
-/// Retained algebraic root of a cubic line-image inverse equation.
-///
-/// The parameter represents one root of `B_v(t) - value == 0`, where `B_v`
-/// is the cubic coordinate that varies along the retained line support. Roots
-/// are represented with Sturm-isolated exact algebraic objects rather than
-/// sampled values. Exact algebraic evidence is retained even when current topology
-/// code cannot yet materialize a native split at that represented parameter.
-/// The isolation step is the classical Sturm theorem (1835) as developed for
-/// exact real-root algorithms by Collins and Loos, "Real Zeros of Polynomials"
-/// (1982).
+/// One selected solution of B(t)=v in the varying coordinate of an axial support. The
+/// same endpoint can have multiple preimages. A certified order between two visits
+/// does not supply their native parameter values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicInverseRoot {
     /// Certified domain relationship for the cubic parameter.
@@ -254,23 +241,11 @@ pub struct LineCubicBezierSupportOverlap {
     pub inverse_boundary_roots: Vec<LineCubicBezierInverseBoundaryRoots>,
 }
 
-/// Exact event report for an axis-aligned line segment and cubic Bezier.
-///
-/// The retained line is substituted into one cubic Bezier coordinate. Constant,
-/// linear, and quadratic support polynomials are solved exactly and replayed
-/// against the parameter and segment domains. True cubic support roots are
-/// retained as represented algebraic parameters with exact algebraic point
-/// images, but the topological class remains
-/// [`LineCubicBezierIntersectionClass::Unknown`] until the mixed scheduler
-/// consumes that image evidence as concrete breakpoints. Same-support cubic
-/// line images retain support-overlap evidence, monotonicity certificates, and
-/// algebraic inverse-boundary roots. Concrete overlap topology is promoted only
-/// when both overlap endpoints have exact `Real` source parameters.
-///
-/// Unsupported algebraic discovery is reported instead of sampled. The Bezier
-/// restriction/replay rows use the retained polynomial
-/// object discipline described by de Casteljau subdivision and by Farouki,
-/// *Pythagorean Hodograph Curves* (2008).
+/// Direct contacts between a finite line segment and a cubic. Both the axial and
+/// general predicates use this report. A genuine cubic point equation leaves the
+/// class unknown and the direct list empty. The arrangement can still use selected
+/// roots and image evidence to split both sources. An empty root list with unknown
+/// class cannot certify disjointness.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierIntersectionReport {
     /// Certified intersection class.
@@ -280,7 +255,7 @@ pub struct LineCubicBezierIntersectionReport {
     pub intersections: Vec<LineCubicBezierIntersection>,
     /// Represented algebraic support roots for true cubic equations.
     pub algebraic_support_roots: Vec<LineCubicBezierAlgebraicSupportRoot>,
-    /// Retained support-overlap evidence when the cubic lies on the line support.
+    /// Optional evidence for a shared axial support, including unresolved traversal.
     pub support_overlap: Option<LineCubicBezierSupportOverlap>,
 }
 
@@ -333,16 +308,9 @@ pub enum LineRationalQuadraticBezierInverseRootDomain {
     Unknown,
 }
 
-/// Retained algebraic root of a rational-quadratic line-image inverse equation.
-///
-/// The parameter represents one root of
-/// `N_v(t) - value * W(t) == 0`, where `N_v/W` is the conic coordinate that
-/// varies along the retained line support. Roots are represented with
-/// `hypersolve` Sturm isolation rather than converted to primitive floats. An
-/// exact algebraic object may be reported even when current topology code cannot yet
-/// order and split with it. The univariate isolation step is the classical
-/// Sturm sequence approach; see Sturm (1835) and Collins and Loos, "Real
-/// Zeros of Polynomials" (1982).
+/// One selected solution of N(t)−vW(t)=0 for the varying coordinate N/W at a segment
+/// endpoint v. Check the parameter domain before consuming it. Outside the unit
+/// interval the equation alone gives no guarantee that W is nonzero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicInverseRoot {
     /// Certified domain relationship for the conic parameter.
@@ -405,21 +373,11 @@ pub struct LineRationalQuadraticBezierIntersection {
     pub point: Point2,
 }
 
-/// Exact event report for an axis-aligned line segment and rational quadratic conic.
-///
-/// The predicate substitutes the retained line coordinate into the homogeneous
-/// conic equation before dividing by weight: for a horizontal line, for example,
-/// it solves `Y(t) - y_line W(t) = 0` as an exact scalar quadratic. Candidate
-/// roots are accepted only after parameter-domain, nonzero-weight, and
-/// segment-bound replay. Same-support overlaps are promoted only for certified
-/// monotone rational line images, where exact endpoint parameters can be
-/// recovered by replaying the one-dimensional rational equation. This follows
-/// Yap, "Towards Exact Geometric
-/// Computation," *Computational Geometry* 7.1-2 (1997), by keeping the exact
-/// conic object and returning `Unknown` instead of flattening or dividing
-/// undecidable denominators. The homogeneous construction is the standard
-/// rational Bezier/conic representation described by Farouki, *Pythagorean
-/// Hodograph Curves* (2008).
+/// Contacts of a finite segment with a rational quadratic. Both the axial and general
+/// predicates solve a homogeneous support equation and replay direct visits against
+/// the curve domain, denominator and segment bounds. A shared axial support can
+/// retain inverse evidence even when the direct class is unknown. General overlaps
+/// lack that separate record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierIntersectionReport {
     /// Certified intersection class.
@@ -427,7 +385,7 @@ pub struct LineRationalQuadraticBezierIntersectionReport {
     /// Witnesses in increasing conic-parameter order, including separate
     /// visits to a single point.
     pub intersections: Vec<LineRationalQuadraticBezierIntersection>,
-    /// Retained support-overlap evidence when the conic lies on the line support.
+    /// Optional evidence for a shared axial support, including unresolved traversal.
     pub support_overlap: Option<LineRationalQuadraticBezierSupportOverlap>,
 }
 
@@ -893,8 +851,9 @@ pub fn intersect_line_cubic_bezier(
     }
 }
 
-/// Intersect an axis-aligned line segment with a cubic Bezier exactly where
-/// the retained support equation has degree at most two.
+/// Solve degree-lowered contacts directly and retain selected roots for
+/// genuine cubic equations. A line without a certified axis yields an empty
+/// unknown report. Use [`intersect_line_cubic_bezier`] for general segments.
 pub fn intersect_axis_aligned_line_cubic_bezier(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1518,6 +1477,8 @@ fn solve_rational_quadratic_implicit_line_roots(
     }
 }
 
+/// Solve for contact with the fixed axial coordinate only after proving the cubic
+/// term vanishes. A genuine cubic or an undecided degree needs another path.
 fn solve_cubic_coordinate_roots_up_to_quadratic(
     curve: &CubicBezier,
     axis: Axis,
@@ -1534,6 +1495,8 @@ fn solve_cubic_coordinate_roots_up_to_quadratic(
     }
 }
 
+/// Solve the implicit line equation when substitution leaves at most a quadratic.
+/// Return no direct solution list for a cubic or an undecided reduction.
 fn solve_cubic_implicit_line_roots_up_to_quadratic(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1549,6 +1512,8 @@ fn solve_cubic_implicit_line_roots_up_to_quadratic(
     }
 }
 
+/// Return descending powers for the coordinate perpendicular to the segment direction
+/// minus its fixed support value.
 fn cubic_coordinate_polynomial(
     curve: &CubicBezier,
     axis: Axis,
@@ -1565,6 +1530,8 @@ fn cubic_coordinate_polynomial(
     (a, b, c, d)
 }
 
+/// Convert the four implicit line values at the controls into descending powers of
+/// the cubic parameter. Finite segment bounds are applied separately.
 fn cubic_implicit_line_polynomial(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1580,12 +1547,17 @@ fn cubic_implicit_line_polynomial(
     (a, b, c, d)
 }
 
+/// Output coordinate for polynomial evaluation at a selected parameter.
 #[derive(Clone, Copy)]
 enum PointCoordinate {
+    /// Horizontal position in the input frame.
     X,
+    /// Vertical position in the input frame.
     Y,
 }
 
+/// Return one Cartesian coordinate in ascending powers for evaluation as a polynomial
+/// image of an isolated root.
 fn cubic_point_coordinate_polynomial(
     curve: &CubicBezier,
     coordinate: PointCoordinate,
@@ -1600,6 +1572,7 @@ fn cubic_point_coordinate_polynomial(
     vec![p0, c, b, a]
 }
 
+/// Copy the chosen Cartesian component, independent of the line direction.
 fn point_coordinate(point: &Point2, coordinate: PointCoordinate) -> Real {
     match coordinate {
         PointCoordinate::X => point.x.clone(),
@@ -1607,6 +1580,8 @@ fn point_coordinate(point: &Point2, coordinate: PointCoordinate) -> Real {
     }
 }
 
+/// Retain selections of the axial support equation and clip their varying coordinate
+/// images to the segment.
 fn true_cubic_algebraic_support_report(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1633,6 +1608,8 @@ fn true_cubic_algebraic_support_report(
     )
 }
 
+/// Substitute the cubic into a general line equation and use both coordinate images
+/// to check segment membership.
 fn true_cubic_general_line_algebraic_support_report(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1656,6 +1633,9 @@ fn true_cubic_general_line_algebraic_support_report(
     )
 }
 
+/// Require a proved cubic term. Isolate real roots and recover verified rational
+/// witnesses before classifying parameters and images. Keep the direct event unknown
+/// even when a scheduler can promote a visit.
 fn true_cubic_algebraic_support_report_from_polynomial(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -1682,25 +1662,16 @@ fn true_cubic_algebraic_support_report_from_polynomial(
         + Expr::real(a) * t.powi(3);
     problem.add_constraint(Constraint::equality("line cubic support root", residual));
     let analysis = problem.analyze();
-    let roots = represent_univariate_algebraic_roots(
-        &analysis,
-        RootIsolationConfig {
-            policy,
-            max_interval_width: Some((Real::one() / Real::from(1024)).expect("nonzero width")),
-            max_refinement_steps: 64,
-        },
-    )
-    .into_iter()
-    .flat_map(|report| report.roots)
-    .map(|root| {
-        let point_image = point_image(curve, segment, &root, policy);
-        LineCubicBezierAlgebraicSupportRoot {
-            parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
-            parameter: root,
-            point_image,
-        }
-    })
-    .collect();
+    let roots = contact_roots(&analysis, policy)
+        .map(|root| {
+            let point_image = point_image(curve, segment, &root, policy);
+            LineCubicBezierAlgebraicSupportRoot {
+                parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
+                parameter: root,
+                point_image,
+            }
+        })
+        .collect();
     LineCubicBezierIntersectionReport {
         class: LineCubicBezierIntersectionClass::Unknown,
         intersections: Vec::new(),
@@ -1709,6 +1680,8 @@ fn true_cubic_algebraic_support_report_from_polynomial(
     }
 }
 
+/// Map the same source selection through both coordinates. The support equation
+/// already fixes one coordinate, so only the other image is needed for clipping.
 fn cubic_axis_algebraic_point_image(
     curve: &CubicBezier,
     segment: &LinePathSegment,
@@ -1739,6 +1712,8 @@ fn cubic_axis_algebraic_point_image(
     }
 }
 
+/// Retain both coordinate transformation reports, including failures, and test their
+/// bounds against the finite segment box.
 fn cubic_general_line_algebraic_point_image(
     curve: &CubicBezier,
     segment: &LinePathSegment,
@@ -1769,6 +1744,8 @@ fn cubic_general_line_algebraic_point_image(
     }
 }
 
+/// Test the entire varying image against the closed axial extent. A missing
+/// transformation or partial overlap leaves membership undecided.
 fn classify_algebraic_point_segment_domain(
     x: &AlgebraicRootPolynomialImageReport,
     y: &AlgebraicRootPolynomialImageReport,
@@ -1804,6 +1781,8 @@ fn classify_algebraic_point_segment_domain(
     }
 }
 
+/// Require two available images. Containment needs both axes, while a strict
+/// separation on either axis excludes the point.
 fn classify_algebraic_point_segment_box_domain(
     x: &AlgebraicRootPolynomialImageReport,
     y: &AlgebraicRootPolynomialImageReport,
@@ -1837,6 +1816,8 @@ fn classify_algebraic_point_segment_box_domain(
     }
 }
 
+/// Borrow a selected coordinate only when the image construction reports success and
+/// supplies a representation.
 fn transformed_image_representation(
     image: &AlgebraicRootPolynomialImageReport,
 ) -> Option<&AlgebraicRootRepresentation> {
@@ -1845,6 +1826,8 @@ fn transformed_image_representation(
         .flatten()
 }
 
+/// Certify full inclusion or strict separation using closed bounds. Leave a partial
+/// intersection or undecided comparison unclassified.
 fn algebraic_interval_against_closed_bounds(
     lower: &Real,
     upper: &Real,
@@ -1868,6 +1851,9 @@ fn algebraic_interval_against_closed_bounds(
     }
 }
 
+/// Prefer a point witness for the closed unit test. Otherwise require the entire
+/// isolator inside or strictly outside, preserving uncertainty at a straddled
+/// endpoint.
 fn classify_algebraic_root_unit_domain(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -1896,6 +1882,8 @@ fn classify_algebraic_root_unit_domain(
     }
 }
 
+/// Check a conic inverse witness or its isolator against the closed unit interval.
+/// Preserve an undecided boundary for the scheduler.
 fn classify_rational_quadratic_inverse_root_domain(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -2778,6 +2766,8 @@ fn classify_cubic_hodograph_controls(
     }
 }
 
+/// Keep both endpoint equations in segment order and retain every inverse visit
+/// separately even on a reversing cubic.
 fn cubic_inverse_boundary_roots(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -2803,6 +2793,9 @@ fn cubic_inverse_boundary_roots(
     .collect()
 }
 
+/// Isolate the varying coordinate minus the boundary value. Preserve extrapolated
+/// roots with their own domain classifications. An empty list alone cannot certify
+/// exclusion.
 fn represent_cubic_varying_roots(
     curve: &CubicBezier,
     axis: Axis,
@@ -2822,21 +2815,12 @@ fn represent_cubic_varying_roots(
         residual,
     ));
     let analysis = problem.analyze();
-    represent_univariate_algebraic_roots(
-        &analysis,
-        RootIsolationConfig {
-            policy,
-            max_interval_width: Some((Real::one() / Real::from(1024)).expect("nonzero width")),
-            max_refinement_steps: 64,
-        },
-    )
-    .into_iter()
-    .flat_map(|report| report.roots)
-    .map(|root| LineCubicBezierAlgebraicInverseRoot {
-        parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
-        parameter: root,
-    })
-    .collect()
+    contact_roots(&analysis, policy)
+        .map(|root| LineCubicBezierAlgebraicInverseRoot {
+            parameter_domain: classify_algebraic_root_unit_domain(&root, policy),
+            parameter: root,
+        })
+        .collect()
 }
 
 fn line_image_parameter(
@@ -3164,6 +3148,8 @@ fn rational_quadratic_support_overlap(
     }
 }
 
+/// Retain segment endpoint equations in traversal order. Skip a repeated boundary
+/// only on proved equality.
 fn rational_quadratic_inverse_boundary_roots(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -3198,6 +3184,9 @@ fn rational_quadratic_inverse_boundary_roots(
     retained
 }
 
+/// Isolate N(t)−value·W(t) on the axial support and label each selected parameter
+/// separately. An identity, uncertain coefficient or unavailable isolation also gives
+/// an empty list.
 fn represent_rational_quadratic_inverse_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
@@ -3239,21 +3228,12 @@ fn represent_rational_quadratic_inverse_roots(
         residual,
     ));
     let analysis = problem.analyze();
-    represent_univariate_algebraic_roots(
-        &analysis,
-        RootIsolationConfig {
-            policy,
-            max_interval_width: Some((Real::one() / Real::from(1024)).expect("nonzero width")),
-            max_refinement_steps: 64,
-        },
-    )
-    .into_iter()
-    .flat_map(|report| report.roots)
-    .map(|root| LineRationalQuadraticBezierAlgebraicInverseRoot {
-        parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy),
-        parameter: root,
-    })
-    .collect()
+    contact_roots(&analysis, policy)
+        .map(|root| LineRationalQuadraticBezierAlgebraicInverseRoot {
+            parameter_domain: classify_rational_quadratic_inverse_root_domain(&root, policy),
+            parameter: root,
+        })
+        .collect()
 }
 
 fn rational_quadratic_hodograph_numerator_controls(

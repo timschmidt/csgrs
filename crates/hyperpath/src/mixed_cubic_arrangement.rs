@@ -9,11 +9,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
-use hyperreal::{Rational, Real, RealExactSetFacts};
+use hyperreal::{Real, RealExactSetFacts};
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
-    AlgebraicRootRepresentation, IsolatedRootRefinementStatus, RootIsolationConfig,
-    refine_isolated_univariate_polynomial_interval, transform_algebraic_root_polynomial_image,
+    AlgebraicRootRepresentation, transform_algebraic_root_polynomial_image,
 };
 
 use crate::bezier::CubicBezier;
@@ -23,7 +22,7 @@ use crate::bezier_arrangement::{
     LineCubicBezierAlgebraicInverseRoot, LineCubicBezierAlgebraicPointImage,
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
-    LineCubicBezierInverseBoundarySource, LineCubicBezierSupportOverlap,
+    LineCubicBezierInverseBoundarySource, LineCubicBezierSupportOverlap, compare_contact_roots,
     intersect_line_cubic_bezier,
 };
 use crate::curve_cell::{
@@ -108,21 +107,10 @@ pub enum LineCubicBezierAlgebraicBreakpointDomain {
     Unknown,
 }
 
-/// Retained algebraic breakpoint candidate for a true line/cubic support root.
-///
-/// This is the mixed-scheduler counterpart to
-/// [`LineCubicBezierAlgebraicSupportRoot`]. It keeps the represented cubic
-/// parameter, the exact algebraic point image, and a normalized line-parameter
-/// image `dot(B(alpha)-line.start, line.end-line.start) / |line|^2`.
-///
-/// The line-parameter image is constructed with `hypersolve`'s resultant-based
-/// algebraic polynomial image. This directly follows Yap, "Towards Exact
-/// Geometric Computation" (1997): the scheduler retains exact algebraic
-/// objects with replayable evidence, but it does not insert them into the
-/// rational breakpoint/fragments lists until ordering and construction are
-/// supported. The elimination step is the Sylvester resultant construction
-/// used by Sylvester (1853) and the certified-root discipline of Collins and
-/// Loos, "Real Zeros of Polynomials" (1982).
+/// A root of the cubic support equation with its point and normalized projection onto
+/// the directed line. The arrangement keeps a candidate here only after certifying
+/// both source domains. A separate promotion records whether native fragments can use
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicBreakpoint {
     /// Line segment index.
@@ -150,17 +138,9 @@ pub enum LineCubicBezierAlgebraicOverlapBreakpointDomain {
     Unknown,
 }
 
-/// Retained algebraic breakpoint candidate for a line/cubic overlap boundary.
-///
-/// The predicate layer retains represented roots of `B_v(t) - value == 0`
-/// for line-boundary values on a same-support cubic. This scheduler attaches
-/// each represented root to the exact line endpoint that induced the boundary
-/// value. The record is replay evidence, not concrete topology: it is kept
-/// separate from [`CubicBezierRealBreakpoint`] until an algebraic
-/// materialization pass can split cubic curves at represented parameters.
-///
-/// Exact algebraic objects remain explicit; the represented roots come from the
-/// Sturm/Collins-Loos univariate root discipline used by `hypersolve`.
+/// One inverse visit to a segment endpoint on a common axial support. Several cubic
+/// parameters can give the same point. The report keeps each selection, including
+/// extrapolated and undecided roots, with the endpoint that supplied the equation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicOverlapBreakpoint {
     /// Line segment index.
@@ -192,24 +172,13 @@ pub enum LineCubicBezierAlgebraicOverlapBreakpointOrderClass {
     Equal,
     /// The left retained boundary root is certified after the right root.
     After,
-    /// The isolating intervals overlap or exact comparison did not decide.
+    /// The available evidence did not establish order or equality.
     Unknown,
 }
 
-/// Pairwise ordering evidence for retained cubic overlap-boundary roots.
-///
-/// Same-support overlap roots carry two source parameters: the exact line
-/// endpoint parameter (`0` or `1`) and the represented cubic inverse root.
-/// This report records exact pairwise order on either source when both
-/// candidates are certified in-domain. It deliberately does not mutate
-/// [`LineCubicBezierArrangementReport::line_breakpoints`] or
-/// [`LineCubicBezierArrangementReport::cubic_breakpoints`].
-///
-/// This is the Yap object/predicate boundary from "Towards Exact Geometric
-/// Computation" (1997): the exact roots and their order certificates are kept
-/// as replay evidence, while concrete topology waits for an algebraic split
-/// materializer. Represented root comparisons follow the Sturm/Collins-Loos
-/// isolating-interval model used by `hypersolve`.
+/// Order of two in-domain inverse visits on each shared source. Segment endpoints
+/// have parameters zero or one. Cubic parameters may require root refinement. Two
+/// visits can tie on the line and be strictly ordered on the cubic.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicOverlapBreakpointOrder {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_overlap_breakpoints`].
@@ -226,9 +195,15 @@ pub struct LineCubicBezierAlgebraicOverlapBreakpointOrder {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierAlgebraicOverlapBreakpointSequenceSource {
     /// Breakpoints ordered by exact endpoint parameter on a retained line.
-    Line(usize),
+    Line(
+        /// Input segment whose direction defines increasing parameter.
+        usize,
+    ),
     /// Breakpoints ordered by represented source parameter on a retained cubic.
-    Curve(usize),
+    Curve(
+        /// Input cubic whose traversal defines increasing parameter.
+        usize,
+    ),
 }
 
 /// Sequence readiness for retained cubic overlap-boundary roots.
@@ -250,7 +225,7 @@ pub enum LineCubicBezierAlgebraicOverlapBreakpointSequenceBlocker {
         /// Second candidate index in the report.
         right: usize,
     },
-    /// Same-source represented intervals overlap or comparison did not decide.
+    /// Comparison on this source could not establish order or equality.
     UnknownOrder {
         /// First candidate index in the report.
         left: usize,
@@ -266,19 +241,10 @@ pub enum LineCubicBezierAlgebraicOverlapBreakpointSequenceBlocker {
     },
 }
 
-/// Ordered retained cubic overlap-boundary breakpoint indices for one source.
-///
-/// The indices address
-/// [`LineCubicBezierArrangementReport::algebraic_overlap_breakpoints`].
-/// Only candidates certified
-/// [`LineCubicBezierAlgebraicOverlapBreakpointDomain::InsideLineAndCurve`]
-/// can produce an ordered sequence. Outside and unknown roots remain retained
-/// on the report as exact evidence, but are omitted from readiness sequences
-/// and never become span boundaries.
-///
-/// Exact objects are not discarded, but topological readiness is stated separately.
-/// The represented cubic roots use Collins and Loos, "Real Zeros of
-/// Polynomials" (1982), via `hypersolve` isolating intervals.
+/// Indices into the overlap candidates for one source. Only certified in-domain
+/// visits participate. Every pair must have strict order before sorting. A tie,
+/// missing comparison or unknown order preserves discovery order and blocks spans for
+/// this source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineCubicBezierAlgebraicOverlapBreakpointSequence {
     /// Source whose parameter orders this sequence.
@@ -297,23 +263,18 @@ pub enum LineCubicBezierAlgebraicOverlapSourceSpanBoundary {
     /// The exact source parameter `0`.
     SourceStart,
     /// An index in [`LineCubicBezierArrangementReport::algebraic_overlap_breakpoints`].
-    Breakpoint(usize),
+    Breakpoint(
+        /// Candidate index in the corresponding report list.
+        usize,
+    ),
     /// The exact source parameter `1`.
     SourceEnd,
 }
 
-/// Conservative source-parameter interval between ordered cubic overlap boundaries.
-///
-/// Spans are emitted only for ordered in-domain overlap-boundary sequences.
-/// They are not line or cubic fragments; they are retained interval hulls that
-/// later algebraic split construction can replay. Line spans use exact
-/// endpoint parameters, and cubic spans use the retained Sturm isolating
-/// intervals of the inverse-boundary roots.
-///
-/// This is the same retained-object discipline advocated by Yap, "Towards
-/// Exact Geometric Computation" (1997): exact algebraic candidates advance
-/// scheduling without being converted to sampled breakpoints. The root
-/// intervals follow Collins and Loos, "Real Zeros of Polynomials" (1982).
+/// Adjacent inverse boundaries on an ordered source, padded with zero and one. The
+/// bounds enclose the two parameters and everything between them. A visit at a source
+/// endpoint can produce a singleton span. These spans alone cannot establish overlap
+/// traversal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicOverlapSourceSpan {
     /// Source whose parameter space owns this span.
@@ -328,52 +289,27 @@ pub struct LineCubicBezierAlgebraicOverlapSourceSpan {
     pub parameter_upper: Real,
 }
 
-/// Conservative coordinate envelope for a cubic overlap source span.
-///
-/// The envelope is indexed by
-/// [`LineCubicBezierArrangementReport::algebraic_overlap_source_spans`]. It
-/// encloses the two span endpoints, exact source endpoints and retained
-/// same-support inverse-boundary points, and certified interior coordinate
-/// extrema for curve-owned spans. It is still a retained replay box rather
-/// than a materialized algebraic subcurve: extrema are admitted only when exact
-/// comparison proves that the derivative root lies inside the retained source
-/// interval.
-///
-/// Represented roots and exact endpoint witnesses remain first-class retained objects
-/// until a later construction pass can materialize algebraic subcurves. The
-/// root intervals that make the source spans valid follow Collins and Loos,
-/// "Real Zeros of Polynomials" (1982); the cubic extrema use the derivative
-/// characterization of polynomial Bezier coordinates described by Farouki,
-/// "The Bernstein Polynomial Basis: A Centennial Retrospective" (2012).
+/// Box around a span between inverse visits or source endpoints. Cubic boxes also
+/// include coordinate extrema in the closed parameter bounds. If any required
+/// comparison fails the box is omitted. Use the stored span index to recover its
+/// source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicOverlapEndpointEnvelope {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_overlap_source_spans`].
     pub span: usize,
-    /// Conservative lower x-coordinate bound for the span endpoints.
+    /// Conservative lower x-coordinate bound for the enclosed span.
     pub x_lower: Real,
-    /// Conservative upper x-coordinate bound for the span endpoints.
+    /// Conservative upper x-coordinate bound for the enclosed span.
     pub x_upper: Real,
-    /// Conservative lower y-coordinate bound for the span endpoints.
+    /// Conservative lower y-coordinate bound for the enclosed span.
     pub y_lower: Real,
-    /// Conservative upper y-coordinate bound for the span endpoints.
+    /// Conservative upper y-coordinate bound for the enclosed span.
     pub y_upper: Real,
 }
 
-/// Exact native cubic breakpoint promoted from a retained overlap-boundary root.
-///
-/// Same-support line/cubic overlap boundaries are usually retained as
-/// represented algebraic inverse roots. When the isolating interval carries an
-/// exact rational witness, however, the mixed scheduler can replay that root
-/// as an ordinary cubic `Real` split parameter while keeping the represented
-/// source candidate available for audit.
-///
-/// This is the exact-construction boundary advocated by Yap, "Towards Exact
-/// Geometric Computation" (1997): a represented object is materialized only
-/// when the predicate layer has already certified an exact rational value and
-/// domain membership. The root witness follows the Collins-Loos real-root
-/// isolation model used by `hypersolve`; the emitted sub-curves are still
-/// cubic Bezier restrictions built by de Casteljau subdivision, as described
-/// in Farouki, *Pythagorean Hodograph Curves* (2008).
+/// Receipt for an in-domain inverse parameter with a point witness. The cubic
+/// acquires a native cut unless already split there. The line already has the
+/// endpoint. The overlap can still lack a certified traversal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierExactAlgebraicOverlapBreakpointPromotion {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_overlap_breakpoints`].
@@ -386,21 +322,9 @@ pub struct LineCubicBezierExactAlgebraicOverlapBreakpointPromotion {
     pub point: Point2,
 }
 
-/// Exact native line/cubic breakpoints promoted from a true cubic support root.
-///
-/// A retained line/cubic support root may be represented by a cubic polynomial
-/// even when its isolator contains an exact rational witness. In that case the
-/// mixed scheduler can replay the root as ordinary `Real` line and cubic split
-/// parameters, while still retaining the original algebraic source candidate
-/// for audit and for downstream exact cell construction.
-///
-/// This is a deliberately narrow materialization step: exact construction
-/// happens only after the predicate layer supplies a valid rational root witness,
-/// exact resultant point/line images, and certified domain membership. The
-/// resultant images cite Sylvester (1853) and Collins and Loos, "Real Zeros
-/// of Polynomials" (1982); the native cubic fragments remain de Casteljau
-/// restrictions of the original Bezier curve, as in Farouki,
-/// *Pythagorean Hodograph Curves* (2008).
+/// A native visit whose projected parameter and both coordinates passed their
+/// retained image bounds. Each successful candidate keeps its own receipt even when
+/// another visit already inserted the same split.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierExactAlgebraicBreakpointPromotion {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_breakpoints`].
@@ -422,28 +346,18 @@ pub struct LineCubicBezierExactAlgebraicBreakpointPromotion {
 pub enum LineCubicBezierAlgebraicBreakpointOrderClass {
     /// The left breakpoint parameter is certified before the right parameter.
     Before,
-    /// The represented parameters are certified equal from exact root witnesses.
+    /// The selections denote the same value, possibly without point witnesses.
     Equal,
     /// The left breakpoint parameter is certified after the right parameter.
     After,
-    /// The isolating intervals overlap or exact comparison did not decide.
+    /// The available evidence did not establish order or equality.
     Unknown,
 }
 
-/// Pairwise ordering evidence for retained algebraic line/cubic breakpoints.
-///
-/// A candidate carries two relevant represented values: the cubic source
-/// parameter and the normalized line parameter image. The scheduler records a
-/// curve order only when two candidates share a cubic source, and a line order
-/// only when they share a retained line. Orders are certified from exact root
-/// witnesses or separated Sturm/resultant isolating intervals; overlapping
-/// intervals stay [`LineCubicBezierAlgebraicBreakpointOrderClass::Unknown`].
-///
-/// Exact algebraic order evidence is retained as a report, but it does not mutate
-/// the concrete `Real` breakpoint lists until construction can consume the
-/// represented roots without sampling. The polynomial images are the
-/// Sylvester-resultant construction used by Sylvester (1853) and Collins and
-/// Loos, "Real Zeros of Polynomials" (1982).
+/// Comparison on each shared source. Cubic parameters order visits on the curve.
+/// Normalized polynomial images order them along the directed segment. Touching or
+/// overlapping isolators can still yield a proof by comparing the selected roots. An
+/// absent field means the pair lacks that shared source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicBreakpointOrder {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_breakpoints`].
@@ -460,9 +374,15 @@ pub struct LineCubicBezierAlgebraicBreakpointOrder {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierAlgebraicBreakpointSequenceSource {
     /// Breakpoints ordered by normalized parameter on a retained line segment.
-    Line(usize),
+    Line(
+        /// Input segment whose direction defines increasing parameter.
+        usize,
+    ),
     /// Breakpoints ordered by source parameter on a retained cubic Bezier.
-    Curve(usize),
+    Curve(
+        /// Input cubic whose traversal defines increasing parameter.
+        usize,
+    ),
 }
 
 /// Sequence readiness for represented algebraic line/cubic breakpoints.
@@ -484,7 +404,7 @@ pub enum LineCubicBezierAlgebraicBreakpointSequenceBlocker {
         /// Second candidate index in the report.
         right: usize,
     },
-    /// Pairwise order evidence exists but the isolated algebraic intervals still overlap.
+    /// The recorded comparison could not establish order or equality.
     UnknownOrder {
         /// First candidate index in the report.
         left: usize,
@@ -500,22 +420,9 @@ pub enum LineCubicBezierAlgebraicBreakpointSequenceBlocker {
     },
 }
 
-/// Ordered retained algebraic breakpoint indices for one line or cubic source.
-///
-/// This is a readiness report for future algebraic split materialization, not
-/// a fragment list. The indices address
-/// [`LineCubicBezierArrangementReport::algebraic_breakpoints`]. When the
-/// sequence is [`LineCubicBezierAlgebraicBreakpointSequenceClass::Ordered`],
-/// every pair on the same source has exact order evidence and `breakpoints` is
-/// sorted in that source parameter. When it is ambiguous, blockers describe the
-/// missing or undecidable comparisons and the original discovery order is
-/// preserved.
-///
-/// Exact algebraic decisions are retained as first-class certificates and uncertain
-/// decisions remain explicit. The pairwise certificates consumed here are
-/// Sturm-isolated root comparisons in the sense of Collins and Loos, "Real
-/// Zeros of Polynomials" (1982), with line-parameter images constructed by the
-/// Sylvester resultant of Sylvester (1853).
+/// Indices into the support candidates for one source. Strict pairwise order permits
+/// sorting. Otherwise the indices remain in discovery order with all blockers. This
+/// sequence is independent of the inverse visits on a shared support.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineCubicBezierAlgebraicBreakpointSequence {
     /// Source whose parameter orders this sequence.
@@ -534,28 +441,18 @@ pub enum LineCubicBezierAlgebraicSourceSpanBoundary {
     /// The exact source parameter `0`.
     SourceStart,
     /// An index in [`LineCubicBezierArrangementReport::algebraic_breakpoints`].
-    Breakpoint(usize),
+    Breakpoint(
+        /// Candidate index in the corresponding report list.
+        usize,
+    ),
     /// The exact source parameter `1`.
     SourceEnd,
 }
 
-/// Conservative source-parameter interval between ordered algebraic breakpoints.
-///
-/// Spans are emitted only from
-/// [`LineCubicBezierAlgebraicBreakpointSequenceClass::Ordered`] sequences.
-/// They are not curve fragments. A span records the smallest retained interval
-/// that is guaranteed to contain the true source subrange between two adjacent
-/// ordered boundaries. For represented algebraic endpoints this uses the
-/// Sturm isolating interval retained by `hypersolve`; for line sources it uses
-/// the transformed normalized line-parameter image.
-///
-/// This is the Yap-style certificate/object separation from Yap, "Towards
-/// Exact Geometric Computation" (1997): exact construction can later replay
-/// these intervals and represented roots, while this scheduler avoids sampling
-/// or pretending the nonlinear algebraic boundary is a concrete `Real`
-/// breakpoint. The isolating-interval discipline is the Collins-Loos model
-/// from Collins and Loos, "Real Zeros of Polynomials" (1982); line source
-/// images rely on the Sylvester resultant construction of Sylvester (1853).
+/// Pair of adjacent boundaries in an ordered sequence padded by the original
+/// endpoints. Bounds run from the lower limit of the first selection to the upper
+/// limit of the second. Neighboring spans may overlap and endpoint visits may produce
+/// singleton spans.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicSourceSpan {
     /// Source whose parameter space owns this span.
@@ -570,35 +467,20 @@ pub struct LineCubicBezierAlgebraicSourceSpan {
     pub parameter_upper: Real,
 }
 
-/// Conservative coordinate envelope for an algebraic source span.
-///
-/// The envelope is indexed by
-/// [`LineCubicBezierArrangementReport::algebraic_source_spans`]. It encloses
-/// exact source endpoints, retained algebraic breakpoint point images, and any
-/// certified cubic coordinate extrema whose exact derivative roots lie inside
-/// a curve-owned retained span. It is still not a sampled approximation and
-/// still does not materialize a nonlinear algebraic subcurve: extrema are
-/// included only when exact root membership in the retained interval is
-/// decidable.
-///
-/// Predicates and constructed objects remain separate, and unsupported construction keeps
-/// exact certificates instead of floating approximations. The algebraic point
-/// images use the Sylvester resultant construction of Sylvester (1853) and the
-/// Sturm/Collins-Loos isolating-interval model from Collins and Loos, "Real
-/// Zeros of Polynomials" (1982). The interior extrema replay exact polynomial
-/// Bezier derivative roots, using the Bernstein/polynomial curve treatment
-/// described by Farouki, *Pythagorean Hodograph Curves* (2008).
+/// Conservative box for a span on a line or cubic. The scheduler combines both
+/// boundary images with any cubic coordinate extrema in the closed parameter bounds.
+/// Missing evidence can leave gaps in the span indices.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierAlgebraicEndpointEnvelope {
     /// Index in [`LineCubicBezierArrangementReport::algebraic_source_spans`].
     pub span: usize,
-    /// Conservative lower x-coordinate bound for the span endpoints.
+    /// Conservative lower x-coordinate bound for the enclosed span.
     pub x_lower: Real,
-    /// Conservative upper x-coordinate bound for the span endpoints.
+    /// Conservative upper x-coordinate bound for the enclosed span.
     pub x_upper: Real,
-    /// Conservative lower y-coordinate bound for the span endpoints.
+    /// Conservative lower y-coordinate bound for the enclosed span.
     pub y_lower: Real,
-    /// Conservative upper y-coordinate bound for the span endpoints.
+    /// Conservative upper y-coordinate bound for the enclosed span.
     pub y_upper: Real,
 }
 
@@ -686,12 +568,12 @@ pub struct LineCubicBezierArrangementReport {
         Vec<LineCubicBezierAlgebraicOverlapBreakpointSequence>,
     /// Conservative source spans induced by certified cubic overlap-boundary sequences.
     pub algebraic_overlap_source_spans: Vec<LineCubicBezierAlgebraicOverlapSourceSpan>,
-    /// Conservative endpoint coordinate envelopes for retained overlap source spans.
+    /// Conservative coordinate envelopes for retained overlap source spans.
     pub algebraic_overlap_endpoint_envelopes: Vec<LineCubicBezierAlgebraicOverlapEndpointEnvelope>,
-    /// Exact rational overlap-boundary roots promoted into native cubic split parameters.
+    /// Witnessed overlap-boundary roots promoted into native cubic split parameters.
     pub exact_algebraic_overlap_breakpoint_promotions:
         Vec<LineCubicBezierExactAlgebraicOverlapBreakpointPromotion>,
-    /// Exact rational true-cubic support roots promoted into native split parameters.
+    /// Witnessed true-cubic support roots promoted into native split parameters.
     pub exact_algebraic_breakpoint_promotions:
         Vec<LineCubicBezierExactAlgebraicBreakpointPromotion>,
     /// Pairwise exact order evidence for retained algebraic breakpoints.
@@ -700,7 +582,7 @@ pub struct LineCubicBezierArrangementReport {
     pub algebraic_breakpoint_sequences: Vec<LineCubicBezierAlgebraicBreakpointSequence>,
     /// Conservative source spans induced by certified algebraic breakpoint sequences.
     pub algebraic_source_spans: Vec<LineCubicBezierAlgebraicSourceSpan>,
-    /// Conservative endpoint coordinate envelopes for retained algebraic source spans.
+    /// Conservative coordinate envelopes for retained algebraic source spans.
     pub algebraic_endpoint_envelopes: Vec<LineCubicBezierAlgebraicEndpointEnvelope>,
     /// Sorted line breakpoints induced by line endpoints and certified events.
     pub line_breakpoints: Vec<Vec<MixedCubicLineArrangementBreakpoint>>,
@@ -708,7 +590,7 @@ pub struct LineCubicBezierArrangementReport {
     pub cubic_breakpoints: Vec<Vec<CubicBezierRealBreakpoint>>,
     /// Positive-length line fragments.
     pub line_fragments: Vec<MixedCubicLineArrangementFragment>,
-    /// Positive-length cubic Bezier fragments.
+    /// Cubic restrictions between distinct source parameters.
     pub cubic_fragments: Vec<CubicBezierRealFragment>,
     /// Native endpoint incidence. An unresolved pair leaves successors
     /// unset and face and role lists empty. A true cubic equation permits
@@ -1018,6 +900,9 @@ fn retained_algebraic_breakpoints(
         .collect()
 }
 
+/// Expand each endpoint equation in discovery order. Attach the fixed point and
+/// directed line parameter to every inverse root, preserving even those outside the
+/// cubic.
 fn retained_algebraic_cubic_overlap_breakpoints(
     line_index: usize,
     curve_index: usize,
@@ -1126,8 +1011,7 @@ fn promote_exact_algebraic_cubic_breakpoints(
         if breakpoint.domain != LineCubicBezierAlgebraicBreakpointDomain::InsideLineAndCurve {
             continue;
         }
-        let Some(cubic_parameter) =
-            exact_or_refined_cubic_root(&breakpoint.cubic_parameter, policy)
+        let Some(cubic_parameter) = breakpoint.cubic_parameter.exact_point_witness().cloned()
         else {
             continue;
         };
@@ -1174,74 +1058,6 @@ fn promote_exact_algebraic_cubic_breakpoints(
         });
     }
     Ok(promotions)
-}
-
-/// Prefer an existing witness, then a small rational root, then an exact hit within 256
-/// interval refinement steps. Keep all other roots represented.
-fn exact_or_refined_cubic_root(
-    root: &AlgebraicRootRepresentation,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    if let Some(exact) = &root.interval.exact_root {
-        return Some(exact.clone());
-    }
-    if let Some(witness) = exact_rational_grid_witness(root, policy) {
-        return Some(witness);
-    }
-    let refinement = refine_isolated_univariate_polynomial_interval(
-        &root.polynomial_coefficients,
-        &root.interval,
-        RootIsolationConfig {
-            policy,
-            max_interval_width: None,
-            max_refinement_steps: 256,
-        },
-    );
-    if refinement.status == IsolatedRootRefinementStatus::ExactRoot {
-        return refinement
-            .refined_interval
-            .and_then(|interval| interval.exact_root);
-    }
-    None
-}
-
-/// Search fractions in the unit interval with denominator at most 64. Require containment
-/// and exact polynomial zero before accepting a candidate.
-fn exact_rational_grid_witness(
-    root: &AlgebraicRootRepresentation,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    // A retained Sturm interval may be too narrow to hit a rational root by
-    // bisection if the interval endpoints are not aligned with that rational.
-    // For the native materialization boundary we therefore replay small exact
-    // rational candidates against the support polynomial and the isolating
-    // interval. This is still Yap-style exact construction: no approximation
-    // is admitted, and every accepted candidate is an exact polynomial root
-    // inside the existing Collins-Loos isolator.
-    for denominator in 1_u64..=64 {
-        for numerator in 0_i64..=(denominator as i64) {
-            let candidate = Real::new(Rational::fraction(numerator, denominator).ok()?);
-            if !exact_value_inside_interval(
-                &candidate,
-                &root.interval.lower,
-                &root.interval.upper,
-                policy,
-            ) {
-                continue;
-            }
-            if compare_reals(
-                &evaluate_real_polynomial(&root.polynomial_coefficients, &candidate),
-                &Real::zero(),
-                policy,
-            )
-            .value()
-                == Some(Ordering::Equal)
-            {
-                return Some(candidate);
-            }
-        }
-    }
-    None
 }
 
 /// Evaluate the normalized projection polynomial, declining unavailable coefficients.
@@ -1304,6 +1120,8 @@ fn exact_value_inside_interval(
         && matches!(upper, Some(Ordering::Equal | Ordering::Less))
 }
 
+/// Compare each pair of in-domain inverse visits once. Record both orders if they
+/// share both sources and omit pairs with neither source in common.
 fn algebraic_cubic_overlap_breakpoint_orders(
     breakpoints: &[LineCubicBezierAlgebraicOverlapBreakpoint],
     policy: PredicatePolicy,
@@ -1343,12 +1161,15 @@ fn algebraic_cubic_overlap_breakpoint_orders(
     orders
 }
 
+/// Admit only visits proved to lie on the finite cubic and segment.
 fn algebraic_cubic_overlap_breakpoint_is_in_domain(
     breakpoint: &LineCubicBezierAlgebraicOverlapBreakpoint,
 ) -> bool {
     breakpoint.domain == LineCubicBezierAlgebraicOverlapBreakpointDomain::InsideLineAndCurve
 }
 
+/// Group admitted inverse indices by source. Emit cubic groups then line groups in
+/// ascending input index, preserving discovery order within each until certified.
 fn algebraic_cubic_overlap_breakpoint_sequences(
     breakpoints: &[LineCubicBezierAlgebraicOverlapBreakpoint],
     orders: &[LineCubicBezierAlgebraicOverlapBreakpointOrder],
@@ -1387,6 +1208,8 @@ fn algebraic_cubic_overlap_breakpoint_sequences(
     sequences
 }
 
+/// Check every inverse pair for missing, unknown or equal order. Sort by the recorded
+/// comparisons only when no pair blocks the sequence.
 fn algebraic_cubic_overlap_breakpoint_sequence_for_source(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     mut indices: Vec<usize>,
@@ -1446,6 +1269,8 @@ fn algebraic_cubic_overlap_breakpoint_sequence_for_source(
     }
 }
 
+/// Translate a directed inverse comparison for sorting. An index equals itself.
+/// Missing or undecided evidence cannot supply a comparator.
 fn algebraic_cubic_overlap_ordering_for_sort(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     left: usize,
@@ -1463,6 +1288,8 @@ fn algebraic_cubic_overlap_ordering_for_sort(
     }
 }
 
+/// Search the inverse pair records in either direction and orient the result from
+/// left to right. An absent source order remains absent.
 fn algebraic_cubic_overlap_order_between(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     left: usize,
@@ -1483,6 +1310,7 @@ fn algebraic_cubic_overlap_order_between(
         .map(reverse_algebraic_cubic_overlap_order)
 }
 
+/// Pick the line endpoint order or the cubic inverse order for this sequence.
 fn algebraic_cubic_overlap_order_for_source(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     order: &LineCubicBezierAlgebraicOverlapBreakpointOrder,
@@ -1493,6 +1321,7 @@ fn algebraic_cubic_overlap_order_for_source(
     }
 }
 
+/// Swap strict directions while preserving ties and uncertainty on a reversed lookup.
 fn reverse_algebraic_cubic_overlap_order(
     order: LineCubicBezierAlgebraicOverlapBreakpointOrderClass,
 ) -> LineCubicBezierAlgebraicOverlapBreakpointOrderClass {
@@ -1512,6 +1341,8 @@ fn reverse_algebraic_cubic_overlap_order(
     }
 }
 
+/// Pad each strictly ordered inverse sequence with the source endpoints. Retain outer
+/// parameter bounds for each adjacent pair with both selections available.
 fn algebraic_cubic_overlap_source_spans(
     breakpoints: &[LineCubicBezierAlgebraicOverlapBreakpoint],
     sequences: &[LineCubicBezierAlgebraicOverlapBreakpointSequence],
@@ -1555,6 +1386,8 @@ fn algebraic_cubic_overlap_source_spans(
     spans
 }
 
+/// Use singleton bounds for source and line endpoints and the selected isolator for a
+/// cubic inverse. Missing indices yield no interval.
 fn algebraic_cubic_overlap_boundary_interval(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     boundary: LineCubicBezierAlgebraicOverlapSourceSpanBoundary,
@@ -1580,6 +1413,8 @@ fn algebraic_cubic_overlap_boundary_interval(
     }
 }
 
+/// Enclose each pair of endpoint images and all relevant cubic stationary points.
+/// Skip only spans whose references or required comparisons fail.
 fn algebraic_cubic_overlap_endpoint_envelopes(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
@@ -1629,6 +1464,8 @@ fn algebraic_cubic_overlap_endpoint_envelopes(
         .collect()
 }
 
+/// Recover a singleton from the referenced source endpoint or the segment endpoint
+/// that generated the inverse equation. Invalid indices yield no box.
 fn algebraic_cubic_overlap_boundary_point_interval(
     source: LineCubicBezierAlgebraicOverlapBreakpointSequenceSource,
     boundary: LineCubicBezierAlgebraicOverlapSourceSpanBoundary,
@@ -1659,6 +1496,9 @@ fn algebraic_cubic_overlap_boundary_point_interval(
     }
 }
 
+/// Map the selected root to the normalized line parameter. Preserve the solver status
+/// even if the image has no representation. Failed coefficient division yields no
+/// report.
 fn algebraic_line_parameter_image(
     line: &LinePathSegment,
     curve: &CubicBezier,
@@ -1683,6 +1523,8 @@ fn algebraic_line_parameter_image(
     ))
 }
 
+/// For direction D and origin A form dot(B(t)−A,D)/dot(D,D) in ascending powers.
+/// Decline any failed division by the squared length.
 fn cubic_line_parameter_polynomial(
     line: &LinePathSegment,
     curve: &CubicBezier,
@@ -1723,6 +1565,8 @@ fn cubic_line_parameter_polynomial(
         .ok()
 }
 
+/// Convert four Bernstein ordinates to ascending power coefficients for the
+/// projection.
 fn cubic_coordinate_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real) -> [Real; 4] {
     [
         p0.clone(),
@@ -1757,6 +1601,8 @@ fn classify_algebraic_breakpoint_domain(
     }
 }
 
+/// Require a successful image and compare its entire enclosure with the unit segment.
+/// Return no classification for unavailable or straddling bounds.
 fn classify_line_parameter_image(
     image: &AlgebraicRootPolynomialImageReport,
     policy: PredicatePolicy,
@@ -1772,6 +1618,8 @@ fn classify_line_parameter_image(
     )
 }
 
+/// Certify closed containment or strict separation from the unit interval. Partial
+/// overlap and undecidable comparisons leave membership open.
 fn interval_inside_unit(lower: &Real, upper: &Real, policy: PredicatePolicy) -> Option<bool> {
     let lower_zero = compare_reals(lower, &Real::zero(), policy).value()?;
     let upper_one = compare_reals(upper, &Real::one(), policy).value()?;
@@ -1789,6 +1637,8 @@ fn interval_inside_unit(lower: &Real, upper: &Real, policy: PredicatePolicy) -> 
     }
 }
 
+/// Visit each support pair once. Compare shared cubic parameters and shared line
+/// projections independently, omitting pairs on unrelated sources.
 fn algebraic_cubic_breakpoint_orders(
     breakpoints: &[LineCubicBezierAlgebraicBreakpoint],
     policy: PredicatePolicy,
@@ -1823,6 +1673,8 @@ fn algebraic_cubic_breakpoint_orders(
     orders
 }
 
+/// Collect support indices by input cubic, then by input line. Each group begins in
+/// discovery order and has its own ordering decision.
 fn algebraic_cubic_breakpoint_sequences(
     breakpoints: &[LineCubicBezierAlgebraicBreakpoint],
     orders: &[LineCubicBezierAlgebraicBreakpointOrder],
@@ -1858,6 +1710,8 @@ fn algebraic_cubic_breakpoint_sequences(
     sequences
 }
 
+/// Accumulate all ties and unresolved comparisons before sorting. A single blocker
+/// preserves the entire original support sequence.
 fn algebraic_cubic_breakpoint_sequence_for_source(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     mut indices: Vec<usize>,
@@ -1917,6 +1771,8 @@ fn algebraic_cubic_breakpoint_sequence_for_source(
     }
 }
 
+/// Map the recorded support order to a comparator, handling identity directly and
+/// refusing absent or undecided evidence.
 fn algebraic_cubic_ordering_for_sort(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     left: usize,
@@ -1934,6 +1790,8 @@ fn algebraic_cubic_ordering_for_sort(
     }
 }
 
+/// Find a support pair in either orientation and return its order on the requested
+/// source, reversing a backward match.
 fn algebraic_cubic_order_between(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     left: usize,
@@ -1954,6 +1812,8 @@ fn algebraic_cubic_order_between(
         .map(reverse_algebraic_cubic_order)
 }
 
+/// Choose projected line order or cubic parameter order according to the sequence
+/// owner.
 fn algebraic_cubic_order_for_source(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     order: &LineCubicBezierAlgebraicBreakpointOrder,
@@ -1964,6 +1824,8 @@ fn algebraic_cubic_order_for_source(
     }
 }
 
+/// Invert the direction of a strict comparison. Equality and uncertainty are
+/// symmetric.
 fn reverse_algebraic_cubic_order(
     order: LineCubicBezierAlgebraicBreakpointOrderClass,
 ) -> LineCubicBezierAlgebraicBreakpointOrderClass {
@@ -1983,6 +1845,8 @@ fn reverse_algebraic_cubic_order(
     }
 }
 
+/// Bracket each ordered group with zero and one. Emit the outer bounds of consecutive
+/// selections, skipping pairs with missing intervals.
 fn algebraic_cubic_source_spans(
     breakpoints: &[LineCubicBezierAlgebraicBreakpoint],
     sequences: &[LineCubicBezierAlgebraicBreakpointSequence],
@@ -2026,6 +1890,8 @@ fn algebraic_cubic_source_spans(
     spans
 }
 
+/// Bound a source endpoint exactly or read the selected cubic or projected line
+/// isolator. A missing index or failed projection gives no interval.
 fn algebraic_cubic_boundary_interval(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     boundary: LineCubicBezierAlgebraicSourceSpanBoundary,
@@ -2053,6 +1919,8 @@ fn algebraic_cubic_boundary_interval(
     }
 }
 
+/// Bound each span with available endpoint images and certified coordinate extrema.
+/// Keep its original index even if earlier boxes were unavailable.
 fn algebraic_cubic_endpoint_envelopes(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
@@ -2101,6 +1969,8 @@ fn algebraic_cubic_endpoint_envelopes(
         .collect()
 }
 
+/// Use the outer bounds of both selections so uncertainty about endpoint positions
+/// can only enlarge the search for stationary points.
 fn algebraic_cubic_span_interior_extrema(
     curve: &CubicBezier,
     span: &LineCubicBezierAlgebraicSourceSpan,
@@ -2114,6 +1984,8 @@ fn algebraic_cubic_span_interior_extrema(
     )
 }
 
+/// Evaluate both coordinates at all isolated derivative roots in the closed bounds.
+/// Any undecided degree, root calculation or membership withholds the entire list.
 fn algebraic_cubic_interval_interior_extrema(
     curve: &CubicBezier,
     parameter_lower: &Real,
@@ -2139,14 +2011,21 @@ fn algebraic_cubic_interval_interior_extrema(
     Some(extrema)
 }
 
+/// Closed coordinate bounds for one boundary image or stationary point.
 #[derive(Clone, Debug)]
 struct CubicPointInterval {
+    /// Left limit of the point enclosure.
     x_lower: Real,
+    /// Right limit of the point enclosure.
     x_upper: Real,
+    /// Bottom limit of the point enclosure.
     y_lower: Real,
+    /// Top limit of the point enclosure.
     y_upper: Real,
 }
 
+/// Use singleton source endpoints or both transformed coordinate intervals. Missing
+/// references and failed images leave the boundary unboxed.
 fn algebraic_cubic_boundary_point_interval(
     source: LineCubicBezierAlgebraicBreakpointSequenceSource,
     boundary: LineCubicBezierAlgebraicSourceSpanBoundary,
@@ -2185,6 +2064,8 @@ fn algebraic_cubic_boundary_point_interval(
     }
 }
 
+/// Wrap a known point as a singleton box for the same optional pipeline as algebraic
+/// images. This case always succeeds.
 fn point_exact_interval(point: &Point2) -> Option<CubicPointInterval> {
     Some(CubicPointInterval {
         x_lower: point.x.clone(),
@@ -2194,6 +2075,8 @@ fn point_exact_interval(point: &Point2) -> Option<CubicPointInterval> {
     })
 }
 
+/// Fold nonempty point enclosures into left, right, bottom and top limits. Any
+/// undecided extremum comparison withholds the box.
 fn certified_point_interval_bounds(
     points: &[CubicPointInterval],
     policy: PredicatePolicy,
@@ -2214,12 +2097,17 @@ fn certified_point_interval_bounds(
     Some((x_lower, x_upper, y_lower, y_upper))
 }
 
+/// Axis whose stationary parameters may enlarge a span box.
 #[derive(Clone, Copy)]
 enum CubicCoordinate {
+    /// Locate horizontal extent using zeros of dx/dt.
     X,
+    /// Locate vertical extent using zeros of dy/dt.
     Y,
 }
 
+/// Solve 3at²+2bt+c for all stationary parameters of one coordinate before clipping
+/// to a span.
 fn cubic_derivative_roots(
     curve: &CubicBezier,
     coordinate: CubicCoordinate,
@@ -2231,6 +2119,8 @@ fn cubic_derivative_roots(
     solve_quadratic_or_linear_roots(qa, qb, c, policy)
 }
 
+/// Return descending power coefficients of the chosen coordinate, with the constant
+/// last so differentiation can drop it.
 fn cubic_extrema_coordinate_power_coefficients(
     curve: &CubicBezier,
     coordinate: CubicCoordinate,
@@ -2245,6 +2135,7 @@ fn cubic_extrema_coordinate_power_coefficients(
     (a, b, c, p0)
 }
 
+/// Read the selected ordinate of a control or endpoint without numerical conversion.
 fn cubic_coordinate(point: &Point2, coordinate: CubicCoordinate) -> Real {
     match coordinate {
         CubicCoordinate::X => point.x.clone(),
@@ -2252,6 +2143,8 @@ fn cubic_coordinate(point: &Point2, coordinate: CubicCoordinate) -> Real {
     }
 }
 
+/// Certify the derivative degree before choosing the linear or quadratic solve.
+/// Propagate any undecided sign or failed root construction.
 fn solve_quadratic_or_linear_roots(
     a: Real,
     b: Real,
@@ -2264,6 +2157,8 @@ fn solve_quadratic_or_linear_roots(
     }
 }
 
+/// Solve bt+c=0 if division is possible. A constant derivative has no isolated
+/// stationary parameters even when identically zero.
 fn solve_linear_roots(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
     match compare_reals(&b, &Real::zero(), policy).value()? {
         Ordering::Equal => Some(Vec::new()),
@@ -2271,22 +2166,24 @@ fn solve_linear_roots(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<R
     }
 }
 
+/// Translate a certified selected-root comparison to a support order, keeping failed
+/// comparison distinct from equality.
 fn compare_algebraic_cubic_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> LineCubicBezierAlgebraicBreakpointOrderClass {
-    compare_algebraic_intervals(
-        left.interval.exact_root.as_ref(),
-        &left.interval.lower,
-        &left.interval.upper,
-        right.interval.exact_root.as_ref(),
-        &right.interval.lower,
-        &right.interval.upper,
-        policy,
-    )
+    use LineCubicBezierAlgebraicBreakpointOrderClass as Order;
+    match compare_contact_roots(left, right, policy) {
+        Some(Ordering::Less) => Order::Before,
+        Some(Ordering::Equal) => Order::Equal,
+        Some(Ordering::Greater) => Order::After,
+        None => Order::Unknown,
+    }
 }
 
+/// Use the same selected-root comparison for inverse visits and preserve its
+/// uncertainty in the overlap report.
 fn compare_algebraic_cubic_overlap_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -2308,6 +2205,8 @@ fn compare_algebraic_cubic_overlap_parameters(
     }
 }
 
+/// Order endpoint parameters on the oriented segment. Preserve a tie even when the
+/// visits differ on the cubic.
 fn compare_exact_cubic_overlap_line_parameters(
     left: &Real,
     right: &Real,
@@ -2321,6 +2220,8 @@ fn compare_exact_cubic_overlap_line_parameters(
     }
 }
 
+/// Compare successful normalized projections by selected root. A failed
+/// transformation cannot order the two visits on the line.
 fn compare_algebraic_polynomial_images(
     left: &AlgebraicRootPolynomialImageReport,
     right: &AlgebraicRootPolynomialImageReport,
@@ -2332,17 +2233,10 @@ fn compare_algebraic_polynomial_images(
     let Some(right_representation) = transformed_image_representation(right) else {
         return LineCubicBezierAlgebraicBreakpointOrderClass::Unknown;
     };
-    compare_algebraic_intervals(
-        left_representation.interval.exact_root.as_ref(),
-        &left_representation.interval.lower,
-        &left_representation.interval.upper,
-        right_representation.interval.exact_root.as_ref(),
-        &right_representation.interval.lower,
-        &right_representation.interval.upper,
-        policy,
-    )
+    compare_algebraic_cubic_parameters(left_representation, right_representation, policy)
 }
 
+/// Borrow only a populated image whose solver status confirms the transformation.
 fn transformed_image_representation(
     image: &AlgebraicRootPolynomialImageReport,
 ) -> Option<&AlgebraicRootRepresentation> {
@@ -2351,35 +2245,8 @@ fn transformed_image_representation(
         .flatten()
 }
 
-fn compare_algebraic_intervals(
-    left_exact: Option<&Real>,
-    left_lower: &Real,
-    left_upper: &Real,
-    right_exact: Option<&Real>,
-    right_lower: &Real,
-    right_upper: &Real,
-    policy: PredicatePolicy,
-) -> LineCubicBezierAlgebraicBreakpointOrderClass {
-    if let (Some(left_exact), Some(right_exact)) = (left_exact, right_exact) {
-        return match compare_reals(left_exact, right_exact, policy).value() {
-            Some(Ordering::Less) => LineCubicBezierAlgebraicBreakpointOrderClass::Before,
-            Some(Ordering::Equal) => LineCubicBezierAlgebraicBreakpointOrderClass::Equal,
-            Some(Ordering::Greater) => LineCubicBezierAlgebraicBreakpointOrderClass::After,
-            None => LineCubicBezierAlgebraicBreakpointOrderClass::Unknown,
-        };
-    }
-    match compare_reals(left_upper, right_lower, policy).value() {
-        Some(Ordering::Less) => return LineCubicBezierAlgebraicBreakpointOrderClass::Before,
-        Some(Ordering::Equal | Ordering::Greater) | None => {}
-    }
-    match compare_reals(right_upper, left_lower, policy).value() {
-        Some(Ordering::Less) => LineCubicBezierAlgebraicBreakpointOrderClass::After,
-        Some(Ordering::Equal | Ordering::Greater) | None => {
-            LineCubicBezierAlgebraicBreakpointOrderClass::Unknown
-        }
-    }
-}
-
+/// Append a projection only for a new point on this line. Undecided point equality
+/// stops the schedule before duplicate cuts can escape.
 fn insert_line_breakpoint(
     breakpoints: &mut Vec<MixedCubicLineArrangementBreakpoint>,
     line_index: usize,
@@ -2398,6 +2265,8 @@ fn insert_line_breakpoint(
     Ok(())
 }
 
+/// Transfer a direct event into the same parameter-indexed list used by promoted
+/// visits.
 fn insert_cubic_breakpoint(
     breakpoints: &mut Vec<CubicBezierRealBreakpoint>,
     curve_index: usize,
@@ -2413,6 +2282,8 @@ fn insert_cubic_breakpoint(
     )
 }
 
+/// Deduplicate by cubic parameter, preserving distinct visits to one point. Report an
+/// undecidable comparison with the source index.
 fn insert_exact_cubic_breakpoint(
     breakpoints: &mut Vec<CubicBezierRealBreakpoint>,
     curve_index: usize,
@@ -2439,6 +2310,8 @@ fn insert_exact_cubic_breakpoint(
     Ok(())
 }
 
+/// Store the dot product from the line origin and the squared line length so later
+/// comparisons can avoid division.
 fn line_breakpoint(
     line_index: usize,
     line: &LinePathSegment,
@@ -2458,6 +2331,8 @@ fn line_breakpoint(
     }
 }
 
+/// Preflight all projected orders per line, then sort and merge adjacent equal
+/// points. Fail if a required order or equality cannot be certified.
 fn sort_and_dedup_line_breakpoints(
     breakpoints: &mut [Vec<MixedCubicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -2486,6 +2361,8 @@ fn sort_and_dedup_line_breakpoints(
     Ok(())
 }
 
+/// Compare every unordered pair before sorting. The first unavailable comparison
+/// identifies the offending input line.
 fn certify_line_orders(
     points: &[MixedCubicLineArrangementBreakpoint],
     line_index: usize,
@@ -2501,6 +2378,8 @@ fn certify_line_orders(
     Ok(())
 }
 
+/// Cross multiply normalized projections with positive squared-length denominators.
+/// Return no order on an undecidable comparison.
 fn compare_line_parameters(
     left: &MixedCubicLineArrangementBreakpoint,
     right: &MixedCubicLineArrangementBreakpoint,
@@ -2514,6 +2393,8 @@ fn compare_line_parameters(
     .value()
 }
 
+/// Verify all parameter pairs before sorting each curve. Merge adjacent equal
+/// parameters and propagate any undecided comparison.
 fn sort_and_dedup_cubic_breakpoints(
     breakpoints: &mut [Vec<CubicBezierRealBreakpoint>],
     policy: PredicatePolicy,
@@ -2545,6 +2426,8 @@ fn sort_and_dedup_cubic_breakpoints(
     Ok(())
 }
 
+/// Check all pairs on one cubic before relying on a total parameter comparator.
+/// Identify that curve on failure.
 fn certify_cubic_orders(
     points: &[CubicBezierRealBreakpoint],
     curve_index: usize,
@@ -2562,6 +2445,8 @@ fn certify_cubic_orders(
     Ok(())
 }
 
+/// Connect consecutive sorted cuts, skipping equal projections. Translate segment
+/// construction failure to an undecided endpoint equality.
 fn build_line_fragments(
     breakpoints: &[Vec<MixedCubicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -2588,6 +2473,8 @@ fn build_line_fragments(
     Ok(fragments)
 }
 
+/// Restrict the original cubic between adjacent distinct parameters. Keep the source
+/// visits and reject undecided parameter equality.
 fn build_cubic_fragments(
     breakpoints: &[Vec<CubicBezierRealBreakpoint>],
     curves: &[CubicBezier],
@@ -2617,6 +2504,8 @@ fn build_cubic_fragments(
     Ok(fragments)
 }
 
+/// Reparameterize the interval from a to b onto the unit interval. The inner controls
+/// are B(a)+(b−a)B′(a)/3 and B(b)−(b−a)B′(b)/3.
 fn cubic_subcurve_real(curve: &CubicBezier, start: &Real, end: &Real) -> CubicBezier {
     let start_point = eval_cubic_real(curve, start);
     let end_point = eval_cubic_real(curve, end);
@@ -2638,6 +2527,8 @@ fn cubic_subcurve_real(curve: &CubicBezier, start: &Real, end: &Real) -> CubicBe
     CubicBezier::new(start_point, control0, control1, end_point)
 }
 
+/// Evaluate both Bernstein coordinates at a native scalar. The caller selects the
+/// domain and this polynomial performs no clamping.
 fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let omt2 = one_minus_t.clone() * one_minus_t.clone();
@@ -2658,6 +2549,8 @@ fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     )
 }
 
+/// Evaluate the quadratic Bernstein derivative from three scaled control differences.
+/// Stationary parameters give a zero vector.
 fn derivative_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let omt2 = one_minus_t.clone() * one_minus_t.clone();
@@ -2673,6 +2566,8 @@ fn derivative_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     )
 }
 
+/// Summarize the scalar representations of all input endpoint and control
+/// coordinates, excluding derived root and parameter records.
 fn input_exact_facts(lines: &[LinePathSegment], curves: &[CubicBezier]) -> RealExactSetFacts {
     let mut values = Vec::new();
     for line in lines {
@@ -2698,6 +2593,8 @@ fn input_exact_facts(lines: &[LinePathSegment], curves: &[CubicBezier]) -> RealE
     Real::exact_set_facts(values)
 }
 
+/// Summarize endpoint and control coordinates after restriction. A repeated vertex
+/// contributes once per occurrence in the fragments.
 fn fragment_exact_facts(
     lines: &[MixedCubicLineArrangementFragment],
     curves: &[CubicBezierRealFragment],

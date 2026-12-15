@@ -2729,6 +2729,7 @@ fn line_cubic_bezier_arrangement_orders_multiple_algebraic_breakpoints() {
     assert_eq!(report.cubic_fragments.len(), 4);
 }
 
+/// Two identical lines tie on the cubic but retain independent line spans and boxes.
 #[test]
 fn line_cubic_bezier_arrangement_blocks_duplicate_algebraic_curve_sequence() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2800,6 +2801,7 @@ fn line_cubic_bezier_arrangement_blocks_duplicate_algebraic_curve_sequence() {
     }));
 }
 
+/// The root at one half precedes the segment beginning at three quarters.
 #[test]
 fn line_cubic_bezier_arrangement_rejects_algebraic_breakpoint_outside_line_span() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2827,6 +2829,7 @@ fn line_cubic_bezier_arrangement_rejects_algebraic_breakpoint_outside_line_span(
     assert_eq!(report.cubic_breakpoints[0].len(), 2);
 }
 
+/// Check both coordinate images of the selected contact at (1/2, 1/8).
 #[test]
 fn line_cubic_bezier_intersection_retains_true_cubic_algebraic_support_roots() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2867,6 +2870,7 @@ fn line_cubic_bezier_intersection_retains_true_cubic_algebraic_support_roots() {
     assert_interval_contains(rq(1, 8), &y_image.lower, &y_image.upper);
 }
 
+/// The support root t=2 lies outside both the cubic and the retained horizontal line.
 #[test]
 fn line_cubic_bezier_intersection_marks_outside_algebraic_support_roots() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2887,6 +2891,7 @@ fn line_cubic_bezier_intersection_marks_outside_algebraic_support_roots() {
     );
 }
 
+/// Preserve the image of the irrational cube root of one half as predicate evidence.
 #[test]
 fn line_cubic_bezier_intersection_keeps_algebraic_point_image_without_topology_promotion() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2919,6 +2924,7 @@ fn line_cubic_bezier_intersection_keeps_algebraic_point_image_without_topology_p
     assert_interval_contains(rq(1, 2), &y_image.lower, &y_image.upper);
 }
 
+/// The diagonal support has three real roots and requires the general line predicate.
 #[test]
 fn line_cubic_bezier_intersection_retains_general_true_cubic_algebraic_support_roots() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2946,6 +2952,7 @@ fn line_cubic_bezier_intersection_retains_general_true_cubic_algebraic_support_r
     }));
 }
 
+/// Two diagonal contacts lie in the source domains. Only one supplies a native split.
 #[test]
 fn line_cubic_bezier_arrangement_retains_general_algebraic_breakpoints() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -2974,6 +2981,7 @@ fn line_cubic_bezier_arrangement_retains_general_algebraic_breakpoints() {
     assert_eq!(report.cubic_breakpoints[0].len(), 3);
 }
 
+/// The axial segment cuts an affine cubic at one quarter and three quarters.
 #[test]
 fn line_cubic_bezier_arrangement_splits_degree_elevated_overlap() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 0, 1), pq(16, 3, 0, 1), p(8, 0));
