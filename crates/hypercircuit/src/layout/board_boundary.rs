@@ -23,7 +23,8 @@ pub enum BoardContourSegment {
         /// Directed endpoints of the authored straight edge.
         LinePathSegment,
     ),
-    /// Exact directed circular edge owned and certified by hyperpath.
+    /// Directed circular edge with Hyperpath incidence and chord receipts.
+    /// Exact native replay requires certified endpoints.
     CircularArc(
         /// Center, endpoints, radius and sweep direction of the authored arc.
         ExplicitCircularArc,

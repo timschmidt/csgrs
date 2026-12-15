@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Native replay preserves validation findings and refuses ambiguous JSON
+  and uncertified board arcs. Legacy undo and redo retain distinct symbol
+  drawings. Handle undecided placement and transient checks using the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Electrical checks retain invalid graphs, unexpanded children and the
   identity of each regulator occurrence. Native release and CLI checks
   include semantic supply and role findings. Update diagnostic matches,

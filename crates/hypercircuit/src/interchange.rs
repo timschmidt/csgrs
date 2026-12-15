@@ -1,5 +1,20 @@
-//! Versioned semantic JSON interchange for circuit and schematic intent.
+//! Checked native JSON for circuits, authored intent, schematics and board geometry.
+//!
+//! Use [`SemanticDocument::from_json_migrating`] to retain the schema upgrade
+//! report. The loader rejects duplicate object keys before applying migrations.
+//! Exact points retain Hyperreal values. Lines and directed arcs must pass
+//! Hyperpath construction again under the strict circuit policy. Decoding a
+//! cubic retains its controls without proving regularity. Structural validation
+//! alone cannot certify the filled board, electrical behavior or fabrication.
+//!
+//! Serde traits describe the current wire shape. Direct Serde calls bypass the
+//! document gates. Use [`SemanticDocument::to_json_pretty`] for checked output.
+//! Loading buffers a JSON tree and validation can clone the circuit library.
+//! Neither entry point imposes a total work or memory budget.
 
+pub(crate) mod json;
+
+use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 
 use hyperlattice::Point2;
@@ -102,7 +117,7 @@ pub struct SemanticDocument {
     pub design_revision: DesignRevision,
     /// Authoritative circuit graph and simulation intent.
     pub circuit: Circuit,
-    /// Reusable child-circuit definitions reachable from the root circuit.
+    /// Additional definitions validated even when unreachable from the root.
     #[serde(default)]
     pub circuit_definitions: Vec<Circuit>,
     /// Optional nominal signal-bundle and directional modport contracts.
@@ -135,76 +150,117 @@ pub struct SemanticDocument {
 /// Failure to construct, encode, or decode a semantic design document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SemanticInterchangeError {
-    /// JSON syntax or data-shape failure.
-    Json(String),
+    /// Syntax, duplicate keys, migration conflicts, scalar or primitive decoding failures.
+    Json(
+        /// Decoder message, with position when the parser supplies one.
+        String,
+    ),
     /// The document belongs to another schema family or revision.
-    UnsupportedSchema { schema: String, version: u32 },
+    UnsupportedSchema {
+        /// Authored schema family.
+        schema: String,
+        /// Revision refused for this operation.
+        version: u32,
+    },
     /// The retained circuit graph failed structural validation.
-    InvalidCircuit { issue_count: usize },
+    InvalidCircuit {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::CircuitValidationIssue>,
+    },
     /// The retained reusable circuit hierarchy failed cross-definition validation.
-    InvalidCircuitLibrary { issue_count: usize },
+    InvalidCircuitLibrary {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::CircuitLibraryValidationIssue>,
+    },
     /// Schematic endpoints or nets disagree with the retained circuit.
-    InvalidSchematic { issue_count: usize },
+    InvalidSchematic {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::SchematicValidationIssue>,
+    },
     /// PCB identities, references, or structural intent are inconsistent.
-    InvalidPcb { issue_count: usize },
+    InvalidPcb {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::LayoutValidationIssue>,
+    },
+    /// A route or board arc consumed a terminal decision that native JSON
+    /// cannot carry. Reconstruct with certified incidence before saving.
+    UncertifiedArc {
+        /// JSON pointer to the affected segment in the document.
+        path: String,
+        /// Original start incidence, end incidence and chord order, respectively.
+        receipts: Box<[hyperlimit::PredicateOutcome<std::cmp::Ordering>; 3]>,
+    },
     /// Signal-bundle definitions or endpoint mappings are inconsistent.
-    InvalidSignalBundles { issue_count: usize },
+    InvalidSignalBundles {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::SignalBundleValidationIssue>,
+    },
     /// Authored source/net/role/part intent is invalid or stale.
-    InvalidDesignIntent { issue_count: usize },
+    InvalidDesignIntent {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::DesignIntentIssue>,
+    },
     /// Design-for-test intent is structurally inconsistent.
-    InvalidTestIntent { issue_count: usize },
+    InvalidTestIntent {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::TestIntentIssue>,
+    },
     /// Panel intent is structurally or geometrically inconsistent.
     InvalidPanel {
         /// Findings in validation order, including a missing board reference when applicable.
         issues: Vec<crate::PanelIssue>,
     },
     /// Authored event trace ordering, payload, or addresses are inconsistent.
-    InvalidEventTrace { issue_count: usize },
+    InvalidEventTrace {
+        /// Zero-based request index and local or hierarchical address failure.
+        issues: Vec<(usize, crate::CircuitEventValidationIssue)>,
+        /// First scheduling error, also available through [`std::error::Error::source`].
+        agenda: Option<crate::CircuitEventAgendaError>,
+    },
     /// Exact transient-run bounds or adaptation controls are invalid.
     InvalidTransientRun,
+    /// The strict policy could not decide a required time or step inequality.
+    IndeterminateTransientRun,
     /// Canvas or per-wire presentation metadata is invalid.
-    InvalidSchematicPresentation { issue_count: usize },
+    InvalidSchematicPresentation {
+        /// All findings from the refusing stage, in validation order.
+        issues: Vec<crate::SchematicPresentationIssue>,
+    },
 }
 
 impl Display for SemanticInterchangeError {
+    /// Name the refusing stage and surface its first finding to text-only callers.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        /// Avoid dumping an entire validation report into the CLI message.
+        fn findings<T: std::fmt::Debug>(
+            f: &mut Formatter<'_>,
+            stage: &str,
+            issues: &[T],
+        ) -> std::fmt::Result {
+            write!(f, "semantic {stage}: {} validation issue(s)", issues.len())?;
+            if let Some(first) = issues.first() {
+                write!(f, ": {first:?}")?;
+            }
+            Ok(())
+        }
         match self {
             Self::Json(message) => write!(formatter, "semantic JSON error: {message}"),
             Self::UnsupportedSchema { schema, version } => {
                 write!(formatter, "unsupported semantic schema {schema}@{version}")
             }
-            Self::InvalidCircuit { issue_count } => {
-                write!(
-                    formatter,
-                    "semantic circuit has {issue_count} validation issue(s)"
-                )
+            Self::InvalidCircuit { issues } => findings(formatter, "circuit", issues),
+            Self::InvalidCircuitLibrary { issues } => {
+                findings(formatter, "circuit hierarchy", issues)
             }
-            Self::InvalidCircuitLibrary { issue_count } => write!(
+            Self::InvalidSchematic { issues } => findings(formatter, "schematic", issues),
+            Self::UncertifiedArc { path, .. } => write!(
                 formatter,
-                "semantic circuit hierarchy has {issue_count} validation issue(s)"
+                "uncertified circular arc at {path} cannot be saved as exact"
             ),
-            Self::InvalidSchematic { issue_count } => write!(
-                formatter,
-                "semantic schematic has {issue_count} validation issue(s)"
-            ),
-            Self::InvalidPcb { issue_count } => {
-                write!(
-                    formatter,
-                    "semantic PCB has {issue_count} validation issue(s)"
-                )
-            }
-            Self::InvalidSignalBundles { issue_count } => write!(
-                formatter,
-                "semantic signal bundles have {issue_count} validation issue(s)"
-            ),
-            Self::InvalidDesignIntent { issue_count } => write!(
-                formatter,
-                "semantic authored intent has {issue_count} validation issue(s)"
-            ),
-            Self::InvalidTestIntent { issue_count } => write!(
-                formatter,
-                "semantic test intent has {issue_count} validation issue(s)"
-            ),
+            Self::InvalidPcb { issues } => findings(formatter, "PCB", issues),
+            Self::InvalidSignalBundles { issues } => findings(formatter, "signal bundles", issues),
+            Self::InvalidDesignIntent { issues } => findings(formatter, "authored intent", issues),
+            Self::InvalidTestIntent { issues } => findings(formatter, "test intent", issues),
             Self::InvalidPanel { issues } => {
                 write!(
                     formatter,
@@ -216,28 +272,37 @@ impl Display for SemanticInterchangeError {
                 }
                 Ok(())
             }
-            Self::InvalidEventTrace { issue_count } => write!(
-                formatter,
-                "semantic event trace has {issue_count} validation issue(s)"
-            ),
+            Self::InvalidEventTrace { issues, agenda } => {
+                findings(formatter, "event trace addresses", issues)?;
+                if let Some(error) = agenda {
+                    write!(formatter, ", scheduling failed: {error}")?;
+                }
+                Ok(())
+            }
             Self::InvalidTransientRun => {
                 formatter.write_str("semantic transient run configuration is invalid")
             }
-            Self::InvalidSchematicPresentation { issue_count } => write!(
-                formatter,
-                "semantic schematic presentation has {issue_count} validation issue(s)"
-            ),
+            Self::IndeterminateTransientRun => {
+                formatter.write_str("semantic transient run policy ordering is indeterminate")
+            }
+            Self::InvalidSchematicPresentation { issues } => {
+                findings(formatter, "schematic presentation", issues)
+            }
         }
     }
 }
 
 impl std::error::Error for SemanticInterchangeError {
-    /// Expose the first panel finding. The variant retains all findings in validation order.
+    /// Expose the agenda error or first panel error. Other findings are typed data.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidPanel { issues } => {
                 issues.first().map(|issue| issue as &dyn std::error::Error)
             }
+            Self::InvalidEventTrace {
+                agenda: Some(error),
+                ..
+            } => Some(error),
             _ => None,
         }
     }
@@ -321,7 +386,7 @@ impl SemanticDocument {
         let report = library.validate();
         if !report.is_valid() {
             return Err(SemanticInterchangeError::InvalidCircuitLibrary {
-                issue_count: report.issues.len(),
+                issues: report.issues,
             });
         }
         let root = library
@@ -390,8 +455,16 @@ impl SemanticDocument {
     pub fn from_json_migrating(
         json: &str,
     ) -> Result<(Self, SemanticMigrationReport), SemanticInterchangeError> {
-        let mut value = serde_json::from_str::<serde_json::Value>(json)
-            .map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
+        let value =
+            json::parse(json).map_err(|error| SemanticInterchangeError::Json(error.to_string()))?;
+        Self::decode_value(value)
+    }
+
+    /// Upgrade a parsed document, including a document taken from an editor
+    /// history. The containing parser has already checked all object keys.
+    pub(crate) fn decode_value(
+        mut value: serde_json::Value,
+    ) -> Result<(Self, SemanticMigrationReport), SemanticInterchangeError> {
         let schema = value
             .get("schema")
             .and_then(serde_json::Value::as_str)
@@ -504,14 +577,19 @@ impl SemanticDocument {
         ))
     }
 
-    /// Encodes deterministic pretty JSON after replaying semantic validation.
+    /// Encode deterministic pretty JSON after replaying semantic validation.
+    /// An arc with terminal endpoint evidence returns [`SemanticInterchangeError::UncertifiedArc`].
+    /// Other scalar encoding failures carry the serializer message.
     pub fn to_json_pretty(&self) -> Result<String, SemanticInterchangeError> {
         self.validate()?;
         serde_json::to_string_pretty(self)
             .map_err(|error| SemanticInterchangeError::Json(error.to_string()))
     }
 
-    /// Replays the schema, circuit, and schematic consistency gates.
+    /// Check schema, root, hierarchy, bundles, authored and test intent, panel,
+    /// events, transient policy, schematic, presentation and PCB in that order.
+    /// The first failing stage retains its findings. Successful validation does
+    /// not run electrical rules, solve a circuit or qualify a physical release.
     pub fn validate(&self) -> Result<(), SemanticInterchangeError> {
         if self.schema != SEMANTIC_SCHEMA || self.version != SEMANTIC_SCHEMA_VERSION {
             return Err(SemanticInterchangeError::UnsupportedSchema {
@@ -522,32 +600,32 @@ impl SemanticDocument {
         let circuit = self.circuit.validate();
         if !circuit.is_valid() {
             return Err(SemanticInterchangeError::InvalidCircuit {
-                issue_count: circuit.issues.len(),
+                issues: circuit.issues,
             });
         }
         let library = self.circuit_library();
         let hierarchy = library.validate();
         if !hierarchy.is_valid() {
             return Err(SemanticInterchangeError::InvalidCircuitLibrary {
-                issue_count: hierarchy.issues.len(),
+                issues: hierarchy.issues,
             });
         }
         let bundle_report = self.signal_bundles.validate(&library);
         if !bundle_report.is_valid() {
             return Err(SemanticInterchangeError::InvalidSignalBundles {
-                issue_count: bundle_report.issues.len(),
+                issues: bundle_report.issues,
             });
         }
         let intent_report = self.design_intent.validate(&library);
         if !intent_report.is_valid() {
             return Err(SemanticInterchangeError::InvalidDesignIntent {
-                issue_count: intent_report.issues.len(),
+                issues: intent_report.issues,
             });
         }
         let test_issues = self.test_intent.validate_against(&library);
         if !test_issues.is_empty() {
             return Err(SemanticInterchangeError::InvalidTestIntent {
-                issue_count: test_issues.len(),
+                issues: test_issues,
             });
         }
         if let Some(panel) = &self.panel {
@@ -561,42 +639,36 @@ impl SemanticDocument {
                 return Err(SemanticInterchangeError::InvalidPanel { issues });
             }
         }
-        let mut event_issue_count = self
-            .event_trace
-            .iter()
-            .map(|event| {
-                event
-                    .validate_against(&self.circuit, Some(&self.signal_bundles))
-                    .len()
-                    + event.validate_hierarchy(&library).len()
-            })
-            .sum::<usize>();
-        if let Some(first) = self.event_trace.first() {
-            let mut agenda = CircuitEventAgenda::new(first.time.clone());
-            if agenda
+        let mut issues = Vec::new();
+        for (index, event) in self.event_trace.iter().enumerate() {
+            let local = event.validate_against(&self.circuit, Some(&self.signal_bundles));
+            issues.extend(
+                local
+                    .into_iter()
+                    .chain(event.validate_hierarchy(&library))
+                    .map(|issue| (index, issue)),
+            );
+        }
+        let agenda = self.event_trace.first().and_then(|first| {
+            CircuitEventAgenda::new(first.time.clone())
                 .schedule_preordered(self.event_trace.clone())
-                .is_err()
-            {
-                event_issue_count += 1;
+                .err()
+        });
+        if !issues.is_empty() || agenda.is_some() {
+            return Err(SemanticInterchangeError::InvalidEventTrace { issues, agenda });
+        }
+        if let Some(policy) = &self.transient_run {
+            match crate::simulation::run_policy_is_valid(policy) {
+                Some(true) => {}
+                Some(false) => return Err(SemanticInterchangeError::InvalidTransientRun),
+                None => return Err(SemanticInterchangeError::IndeterminateTransientRun),
             }
-        }
-        if event_issue_count != 0 {
-            return Err(SemanticInterchangeError::InvalidEventTrace {
-                issue_count: event_issue_count,
-            });
-        }
-        if self
-            .transient_run
-            .as_ref()
-            .is_some_and(|policy| policy.validate().is_err())
-        {
-            return Err(SemanticInterchangeError::InvalidTransientRun);
         }
         if let Some(schematic) = &self.schematic {
             let report = schematic.validate(&self.circuit);
             if !report.is_valid() {
                 return Err(SemanticInterchangeError::InvalidSchematic {
-                    issue_count: report.issues.len(),
+                    issues: report.issues,
                 });
             }
         }
@@ -605,14 +677,15 @@ impl SemanticDocument {
             .validate(&self.circuit, self.schematic.as_ref());
         if !presentation_issues.is_empty() {
             return Err(SemanticInterchangeError::InvalidSchematicPresentation {
-                issue_count: presentation_issues.len(),
+                issues: presentation_issues,
             });
         }
         if let Some(pcb) = &self.pcb {
+            validate_arc_evidence(pcb)?;
             let report = pcb.validate(&self.circuit);
             if !report.is_valid() {
                 return Err(SemanticInterchangeError::InvalidPcb {
-                    issue_count: report.issues.len(),
+                    issues: report.issues,
                 });
             }
         }
@@ -620,6 +693,8 @@ impl SemanticDocument {
     }
 }
 
+/// Before v28 a string member denoted a real signal. Preserve typed members
+/// supplied explicitly and leave final reference checks to bundle validation.
 fn migrate_typed_bundle_members(
     value: &mut serde_json::Value,
 ) -> Result<(), SemanticInterchangeError> {
@@ -651,10 +726,10 @@ fn migrate_typed_bundle_members(
     Ok(())
 }
 
-fn migrate_reusable_schematic_symbols(
-    value: &mut serde_json::Value,
-) -> Result<(), SemanticInterchangeError> {
-    let models_by_instance = value
+/// Match legacy placements to their root instance models. Missing and
+/// malformed references are diagnosed when resolving a placement or decoding the graph.
+pub(crate) fn models_by_instance(value: &serde_json::Value) -> BTreeMap<String, String> {
+    value
         .get("circuit")
         .and_then(|circuit| circuit.get("instances"))
         .and_then(serde_json::Value::as_array)
@@ -666,7 +741,86 @@ fn migrate_reusable_schematic_symbols(
                 instance.get("model")?.as_str()?.to_owned(),
             ))
         })
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .collect()
+}
+
+/// Move one embedded drawing into a single-unit definition and leave the
+/// placement pointing to that unit. Both records default to unit one.
+/// Mixed old and new selection fields cannot identify a unique drawing.
+pub(crate) fn promote_symbol(
+    symbol: &mut serde_json::Value,
+    models_by_instance: &BTreeMap<String, String>,
+) -> Result<serde_json::Value, SemanticInterchangeError> {
+    let object = symbol.as_object_mut().ok_or_else(|| {
+        SemanticInterchangeError::Json("legacy schematic symbol must be an object".into())
+    })?;
+    let symbol_id = object
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            SemanticInterchangeError::Json("legacy schematic symbol id must be a string".into())
+        })?
+        .to_owned();
+    let instance = object
+        .get("instance")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            SemanticInterchangeError::Json(
+                "legacy schematic symbol instance must be a string".into(),
+            )
+        })?;
+    let model = models_by_instance.get(instance).ok_or_else(|| {
+        SemanticInterchangeError::Json(format!(
+            "legacy schematic symbol {symbol_id} references absent instance {instance}"
+        ))
+    })?;
+    if object.contains_key("definition") {
+        return Err(SemanticInterchangeError::Json(format!(
+            "legacy symbol {symbol_id} also supplies a definition"
+        )));
+    }
+    let definition = format!("legacy:{symbol_id}");
+    object.insert(
+        "definition".into(),
+        serde_json::Value::String(definition.clone()),
+    );
+    let unit = object
+        .entry("unit")
+        .or_insert_with(|| serde_json::Value::from(1))
+        .clone();
+    let body_width = object.remove("body_width").ok_or_else(|| {
+        SemanticInterchangeError::Json(format!(
+            "legacy schematic symbol {symbol_id} has no body_width"
+        ))
+    })?;
+    let body_height = object.remove("body_height").ok_or_else(|| {
+        SemanticInterchangeError::Json(format!(
+            "legacy schematic symbol {symbol_id} has no body_height"
+        ))
+    })?;
+    let pins = object.remove("pins").ok_or_else(|| {
+        SemanticInterchangeError::Json(format!("legacy schematic symbol {symbol_id} has no pins"))
+    })?;
+    Ok(serde_json::json!({
+        "id": definition,
+        "model": model,
+        "name": symbol_id,
+        "units": [{
+            "unit": unit,
+            "body_width": body_width,
+            "body_height": body_height,
+            "pins": pins,
+            "graphics": [],
+        }],
+    }))
+}
+
+/// Before v20 each placed symbol carried its geometry. Keep the placement
+/// order and model identity, refusing to discard a second drawing.
+fn migrate_reusable_schematic_symbols(
+    value: &mut serde_json::Value,
+) -> Result<(), SemanticInterchangeError> {
+    let models = models_by_instance(value);
     let Some(schematic) = value
         .get_mut("schematic")
         .and_then(serde_json::Value::as_object_mut)
@@ -674,6 +828,21 @@ fn migrate_reusable_schematic_symbols(
         return Ok(());
     };
     if schematic.contains_key("symbol_definitions") {
+        if schematic
+            .get("symbols")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|symbols| {
+                symbols.iter().any(|s| {
+                    s.get("pins").is_some()
+                        || s.get("body_width").is_some()
+                        || s.get("body_height").is_some()
+                })
+            })
+        {
+            return Err(SemanticInterchangeError::Json(
+                "legacy symbol geometry conflicts with the symbol library".into(),
+            ));
+        }
         return Ok(());
     }
     let symbols = schematic
@@ -682,65 +851,10 @@ fn migrate_reusable_schematic_symbols(
         .ok_or_else(|| {
             SemanticInterchangeError::Json("legacy schematic symbols must be an array".into())
         })?;
-    let mut definitions = Vec::with_capacity(symbols.len());
-    for symbol in symbols {
-        let object = symbol.as_object_mut().ok_or_else(|| {
-            SemanticInterchangeError::Json("legacy schematic symbol must be an object".into())
-        })?;
-        let symbol_id = object
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json("legacy schematic symbol id must be a string".into())
-            })?
-            .to_owned();
-        let instance = object
-            .get("instance")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                SemanticInterchangeError::Json(
-                    "legacy schematic symbol instance must be a string".into(),
-                )
-            })?;
-        let model = models_by_instance.get(instance).ok_or_else(|| {
-            SemanticInterchangeError::Json(format!(
-                "legacy schematic symbol {symbol_id} references absent instance {instance}"
-            ))
-        })?;
-        let definition = format!("legacy:{symbol_id}");
-        let unit = object
-            .get("unit")
-            .cloned()
-            .unwrap_or_else(|| serde_json::Value::from(1));
-        let body_width = object.remove("body_width").ok_or_else(|| {
-            SemanticInterchangeError::Json(format!(
-                "legacy schematic symbol {symbol_id} has no body_width"
-            ))
-        })?;
-        let body_height = object.remove("body_height").ok_or_else(|| {
-            SemanticInterchangeError::Json(format!(
-                "legacy schematic symbol {symbol_id} has no body_height"
-            ))
-        })?;
-        let pins = object.remove("pins").ok_or_else(|| {
-            SemanticInterchangeError::Json(format!(
-                "legacy schematic symbol {symbol_id} has no pins"
-            ))
-        })?;
-        definitions.push(serde_json::json!({
-            "id": definition,
-            "model": model,
-            "name": symbol_id,
-            "units": [{
-                "unit": unit,
-                "body_width": body_width,
-                "body_height": body_height,
-                "pins": pins,
-                "graphics": [],
-            }],
-        }));
-        object.insert("definition".into(), serde_json::Value::String(definition));
-    }
+    let definitions = symbols
+        .iter_mut()
+        .map(|symbol| promote_symbol(symbol, &models))
+        .collect::<Result<Vec<_>, _>>()?;
     schematic.insert(
         "symbol_definitions".into(),
         serde_json::Value::Array(definitions),
@@ -748,6 +862,8 @@ fn migrate_reusable_schematic_symbols(
     Ok(())
 }
 
+/// Before v21 a model handle implied unit scale, zero rotation and a vertical
+/// offset equal to the body standoff. Infer the container from the URI suffix.
 fn migrate_external_pcb_3d_models(
     value: &mut serde_json::Value,
 ) -> Result<(), SemanticInterchangeError> {
@@ -772,6 +888,14 @@ fn migrate_external_pcb_3d_models(
             continue;
         };
         if body.contains_key("model") {
+            if body
+                .get("model_handle")
+                .is_some_and(|handle| !handle.is_null())
+            {
+                return Err(SemanticInterchangeError::Json(
+                    "legacy body supplies both model and model_handle".into(),
+                ));
+            }
             continue;
         }
         let legacy = body
@@ -780,18 +904,7 @@ fn migrate_external_pcb_3d_models(
         let model = match legacy {
             serde_json::Value::Null => serde_json::Value::Null,
             serde_json::Value::String(uri) => {
-                let lower = uri.to_ascii_lowercase();
-                let format = if lower.ends_with(".obj") {
-                    "WavefrontObj"
-                } else if lower.ends_with(".step") || lower.ends_with(".stp") {
-                    "Step"
-                } else if lower.ends_with(".wrl") || lower.ends_with(".vrml") {
-                    "Vrml"
-                } else if lower.ends_with(".gltf") || lower.ends_with(".glb") {
-                    "Gltf"
-                } else {
-                    "Unspecified"
-                };
+                let format = crate::layout::pcb_3d_model_format_from_uri(&uri);
                 let offset_z = body
                     .get("standoff")
                     .cloned()
@@ -823,6 +936,8 @@ fn migrate_external_pcb_3d_models(
     Ok(())
 }
 
+/// Move a v21 body model to the pattern's independent model list.
+/// Do not discard a nonempty legacy declaration when a list is also present.
 fn migrate_independent_pcb_3d_models(
     value: &mut serde_json::Value,
 ) -> Result<(), SemanticInterchangeError> {
@@ -838,14 +953,19 @@ fn migrate_independent_pcb_3d_models(
         let object = pattern.as_object_mut().ok_or_else(|| {
             SemanticInterchangeError::Json("land pattern must be an object".into())
         })?;
-        if object.contains_key("models") {
-            continue;
-        }
         let model = object
             .get_mut("body")
             .and_then(serde_json::Value::as_object_mut)
             .and_then(|body| body.remove("model"))
             .unwrap_or(serde_json::Value::Null);
+        if object.contains_key("models") {
+            if !model.is_null() {
+                return Err(SemanticInterchangeError::Json(
+                    "legacy body model conflicts with pattern models".into(),
+                ));
+            }
+            continue;
+        }
         object.insert(
             "models".into(),
             serde_json::Value::Array(match model {
@@ -857,6 +977,7 @@ fn migrate_independent_pcb_3d_models(
     Ok(())
 }
 
+/// Before v23 an absent local rotation meant exactly zero degrees.
 fn migrate_pad_local_rotations(
     value: &mut serde_json::Value,
 ) -> Result<(), SemanticInterchangeError> {
@@ -889,6 +1010,7 @@ fn migrate_pad_local_rotations(
     Ok(())
 }
 
+/// Convert the exterior and each hole of a pre-v15 polygon independently.
 fn migrate_board_contours(value: &mut serde_json::Value) -> Result<(), SemanticInterchangeError> {
     let Some(outline) = value
         .get_mut("pcb")
@@ -912,6 +1034,8 @@ fn migrate_board_contours(value: &mut serde_json::Value) -> Result<(), SemanticI
     Ok(())
 }
 
+/// Join each vertex to its cyclic successor, keeping the authored winding.
+/// Empty and degenerate rings remain subject to ordinary board validation.
 fn migrate_point_ring(
     ring: &serde_json::Value,
 ) -> Result<serde_json::Value, SemanticInterchangeError> {
@@ -935,13 +1059,68 @@ fn migrate_point_ring(
     Ok(serde_json::Value::Array(segments))
 }
 
+/// Reject a qualified arc before losing its original three predicate receipts.
+/// Direct Serde operations on standalone routes and contours also check the
+/// same Hyperpath facts but can only report a serializer error.
+fn validate_arc_evidence(pcb: &PcbLayout) -> Result<(), SemanticInterchangeError> {
+    for (index, contour) in std::iter::once(&pcb.outline.exterior)
+        .chain(&pcb.outline.cutouts)
+        .enumerate()
+    {
+        for (segment, edge) in contour.segments().iter().enumerate() {
+            if let BoardContourSegment::CircularArc(arc) = edge
+                && !arc.facts().has_certified_endpoints()
+            {
+                let path = if index == 0 {
+                    format!("/pcb/outline/exterior/{segment}")
+                } else {
+                    format!("/pcb/outline/cutouts/{}/{segment}", index - 1)
+                };
+                return Err(uncertified_arc(path, arc));
+            }
+        }
+    }
+    for (index, route) in pcb.routes.iter().enumerate() {
+        for (segment, edge) in route.segments.iter().enumerate() {
+            if let PcbRouteSegment::CircularArc(arc) = edge
+                && !arc.facts().has_certified_endpoints()
+            {
+                return Err(uncertified_arc(
+                    format!("/pcb/routes/{index}/segments/{segment}"),
+                    arc,
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep the decisions from construction even if a later predicate could
+/// establish a stronger fact from a different cache or policy.
+fn uncertified_arc(path: String, arc: &ExplicitCircularArc) -> SemanticInterchangeError {
+    let facts = arc.facts();
+    SemanticInterchangeError::UncertifiedArc {
+        path,
+        receipts: Box::new([
+            facts.start_incidence,
+            facts.end_incidence,
+            facts.chord_order,
+        ]),
+    }
+}
+
+/// Two exact coordinate records in the containing board or local frame.
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ExactPoint {
+    /// First coordinate, retaining its scalar representation.
     x: Real,
+    /// Second coordinate in the same units.
     y: Real,
 }
 
 impl From<&Point2> for ExactPoint {
+    /// Copy the scalar handles without projecting the point into display coordinates.
     fn from(point: &Point2) -> Self {
         Self {
             x: point.x.clone(),
@@ -951,14 +1130,17 @@ impl From<&Point2> for ExactPoint {
 }
 
 impl From<ExactPoint> for Point2 {
+    /// Move the decoded scalars back into the native lattice point.
     fn from(point: ExactPoint) -> Self {
         Self::new(point.x, point.y)
     }
 }
 
+/// Serde adapter for a required exact planar position.
 pub(crate) mod point {
     use super::{Deserialize, ExactPoint, Point2, Serialize};
 
+    /// Write the two scalar records in their original frame.
     pub fn serialize<S>(point: &Point2, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -966,6 +1148,7 @@ pub(crate) mod point {
         ExactPoint::from(point).serialize(serializer)
     }
 
+    /// Require both coordinates and propagate any scalar validation failure.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<Point2, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -974,9 +1157,11 @@ pub(crate) mod point {
     }
 }
 
+/// Keep absence distinct from a position at the origin.
 pub(crate) mod optional_point {
     use super::{Deserialize, ExactPoint, Point2, Serialize};
 
+    /// Encode an absent position as null and preserve both coordinates otherwise.
     pub fn serialize<S>(point: &Option<Point2>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -984,6 +1169,7 @@ pub(crate) mod optional_point {
         point.as_ref().map(ExactPoint::from).serialize(serializer)
     }
 
+    /// Restore null as absence. Invalid supplied coordinates fail decoding.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Point2>, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -992,9 +1178,11 @@ pub(crate) mod optional_point {
     }
 }
 
+/// Ordered vertices for polygonal and other point-based intent.
 pub(crate) mod points {
     use super::{Deserialize, ExactPoint, Point2, Serialize};
 
+    /// Write every point in order, including repeated vertices.
     pub fn serialize<S>(points: &[Point2], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -1006,6 +1194,7 @@ pub(crate) mod points {
             .serialize(serializer)
     }
 
+    /// Recover the complete sequence. Its owner checks closure and cardinality.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<Point2>, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -1015,9 +1204,11 @@ pub(crate) mod points {
     }
 }
 
+/// Wire representation of a single routing layer index.
 pub(crate) mod trace_layer {
     use super::TraceLayer;
 
+    /// Write the unsigned index without converting to a layer name.
     pub fn serialize<S>(layer: &TraceLayer, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -1025,6 +1216,7 @@ pub(crate) mod trace_layer {
         serializer.serialize_u16(layer.0)
     }
 
+    /// Require a 16-bit index. The stackup establishes whether the layer exists.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<TraceLayer, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -1033,66 +1225,95 @@ pub(crate) mod trace_layer {
     }
 }
 
+/// Shared native geometry for one oriented board edge or route span.
+/// Ownership and connectivity remain properties of the enclosing sequence.
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum ExactBoardContourSegment {
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum ExactSegment {
+    /// Directed straight span, with endpoint orders checked on replay.
     Line {
+        /// Departure point.
         start: ExactPoint,
+        /// Arrival point.
         end: ExactPoint,
     },
+    /// Directed circle portion. Equal endpoints select a full turn in
+    /// Hyperpath, subject to the stricter rules of the enclosing layout.
     CircularArc {
+        /// Origin for both radial vectors.
         center: ExactPoint,
+        /// Positive distance that both endpoints must satisfy.
         radius: Real,
+        /// Initial point on the circle.
         start: ExactPoint,
+        /// Final point on the same circle.
         end: ExactPoint,
+        /// True selects counterclockwise traversal, false selects clockwise.
         counter_clockwise: bool,
     },
+    /// Polynomial cubic in Bernstein order, including stationary controls.
     CubicBezier {
+        /// Value at parameter zero.
         start: ExactPoint,
+        /// Control adjacent to the start, determining the initial derivative.
         control0: ExactPoint,
+        /// Control adjacent to the end, determining the final derivative.
         control1: ExactPoint,
+        /// Value at parameter one.
         end: ExactPoint,
     },
 }
 
-fn encode_board_contour(contour: &BoardContour) -> Vec<ExactBoardContourSegment> {
-    contour
-        .segments()
-        .iter()
-        .map(|segment| match segment {
-            BoardContourSegment::Line(segment) => ExactBoardContourSegment::Line {
-                start: ExactPoint::from(segment.start()),
-                end: ExactPoint::from(segment.end()),
-            },
-            BoardContourSegment::CircularArc(arc) => ExactBoardContourSegment::CircularArc {
-                center: ExactPoint::from(arc.center()),
-                radius: arc.radius().clone(),
-                start: ExactPoint::from(arc.start()),
-                end: ExactPoint::from(arc.end()),
-                counter_clockwise: arc.direction() == ArcDirection::Ccw,
-            },
-            BoardContourSegment::CubicBezier(bezier) => ExactBoardContourSegment::CubicBezier {
-                start: ExactPoint::from(bezier.start()),
-                control0: ExactPoint::from(bezier.control0()),
-                control1: ExactPoint::from(bezier.control1()),
-                end: ExactPoint::from(bezier.end()),
-            },
-        })
-        .collect()
-}
+impl ExactSegment {
+    /// Store endpoints alone. Hyperpath reconstructs bounds and axial facts.
+    fn line(line: &LinePathSegment) -> Self {
+        Self::Line {
+            start: line.start().into(),
+            end: line.end().into(),
+        }
+    }
 
-fn decode_board_contour<E: serde::de::Error>(
-    segments: Vec<ExactBoardContourSegment>,
-) -> Result<BoardContour, E> {
-    segments
-        .into_iter()
-        .map(|segment| match segment {
-            ExactBoardContourSegment::Line { start, end } => {
+    /// Serialize only certified endpoint and sweep selections. The native
+    /// representation cannot express a consumed terminal predicate.
+    fn arc<E: serde::ser::Error>(arc: &ExplicitCircularArc) -> Result<Self, E> {
+        if !arc.facts().has_certified_endpoints() {
+            return Err(E::custom(
+                "uncertified circular arc cannot be saved as exact",
+            ));
+        }
+        Ok(Self::CircularArc {
+            center: arc.center().into(),
+            radius: arc.radius().clone(),
+            start: arc.start().into(),
+            end: arc.end().into(),
+            counter_clockwise: arc.direction() == ArcDirection::Ccw,
+        })
+    }
+
+    /// Retain the control polygon and direction independently of tessellation.
+    fn cubic(curve: &CubicBezier) -> Self {
+        Self::CubicBezier {
+            start: curve.start().into(),
+            control0: curve.control0().into(),
+            control1: curve.control1().into(),
+            end: curve.end().into(),
+        }
+    }
+
+    /// Rebuild one primitive under strict predicates in either native carrier.
+    /// A failed endpoint order, incidence or radius check stops decoding.
+    /// Cubic construction alone makes no claim about regularity or joins.
+    fn decode<T, E: serde::de::Error>(self) -> Result<T, E>
+    where
+        T: From<LinePathSegment> + From<ExplicitCircularArc> + From<CubicBezier>,
+    {
+        match self {
+            Self::Line { start, end } => {
                 LinePathSegment::new(start.into(), end.into(), crate::PREDICATE_POLICY)
-                    .map(BoardContourSegment::Line)
+                    .map(T::from)
                     .map_err(|error| E::custom(format!("{error:?}")))
             }
-            ExactBoardContourSegment::CircularArc {
+            Self::CircularArc {
                 center,
                 radius,
                 start,
@@ -1110,77 +1331,107 @@ fn decode_board_contour<E: serde::de::Error>(
                 },
                 crate::PREDICATE_POLICY,
             )
-            .map(BoardContourSegment::CircularArc)
+            .map(T::from)
             .map_err(|error| E::custom(format!("{error:?}"))),
-            ExactBoardContourSegment::CubicBezier {
+            Self::CubicBezier {
                 start,
                 control0,
                 control1,
                 end,
-            } => Ok(BoardContourSegment::CubicBezier(CubicBezier::new(
-                start.into(),
-                control0.into(),
-                control1.into(),
-                end.into(),
-            ))),
+            } => Ok(
+                CubicBezier::new(start.into(), control0.into(), control1.into(), end.into()).into(),
+            ),
+        }
+    }
+}
+
+/// Encode a cyclic traversal exactly as retained, without inserting closing edges.
+fn encode_board_contour<E: serde::ser::Error>(
+    contour: &BoardContour,
+) -> Result<Vec<ExactSegment>, E> {
+    contour
+        .segments()
+        .iter()
+        .map(|segment| match segment {
+            BoardContourSegment::Line(line) => Ok(ExactSegment::line(line)),
+            BoardContourSegment::CircularArc(arc) => ExactSegment::arc(arc),
+            BoardContourSegment::CubicBezier(curve) => Ok(ExactSegment::cubic(curve)),
         })
+        .collect()
+}
+
+/// Recover directed primitives without repairing gaps or deciding the filled set.
+fn decode_board_contour<E: serde::de::Error>(
+    segments: Vec<ExactSegment>,
+) -> Result<BoardContour, E> {
+    segments
+        .into_iter()
+        .map(ExactSegment::decode)
         .collect::<Result<Vec<_>, _>>()
         .map(BoardContour::from_segments)
 }
 
+/// The substrate exterior is one ordered sequence of exact primitives.
 pub(crate) mod board_contour {
     use super::{
-        BoardContour, Deserialize, ExactBoardContourSegment, Serialize, decode_board_contour,
+        BoardContour, Deserialize, ExactSegment, Serialize, decode_board_contour,
         encode_board_contour,
     };
 
+    /// Retain traversal and fail on an uncertified arc.
     pub fn serialize<S>(contour: &BoardContour, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
-        encode_board_contour(contour).serialize(serializer)
+        encode_board_contour::<S::Error>(contour)?.serialize(serializer)
     }
 
+    /// Restore the authored sequence. PCB validation checks cyclic joins.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<BoardContour, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        decode_board_contour(Vec::<ExactBoardContourSegment>::deserialize(deserializer)?)
+        decode_board_contour(Vec::<ExactSegment>::deserialize(deserializer)?)
     }
 }
 
+/// Each substrate cutout has its own closed traversal.
 pub(crate) mod board_contours {
     use super::{
-        BoardContour, Deserialize, ExactBoardContourSegment, Serialize, decode_board_contour,
+        BoardContour, Deserialize, ExactSegment, Serialize, decode_board_contour,
         encode_board_contour,
     };
 
+    /// Keep hole order and boundaries separate, refusing uncertified arcs.
     pub fn serialize<S>(contours: &[BoardContour], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
         contours
             .iter()
-            .map(encode_board_contour)
-            .collect::<Vec<_>>()
+            .map(encode_board_contour::<S::Error>)
+            .collect::<Result<Vec<_>, _>>()?
             .serialize(serializer)
     }
 
+    /// Rebuild all cutouts or fail on the first malformed primitive.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<BoardContour>, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        Vec::<Vec<ExactBoardContourSegment>>::deserialize(deserializer)?
+        Vec::<Vec<ExactSegment>>::deserialize(deserializer)?
             .into_iter()
             .map(decode_board_contour)
             .collect()
     }
 }
 
+/// Layer lists for multilayer copper features.
 pub(crate) mod trace_layers {
     use super::TraceLayer;
     use serde::{Deserialize, Serialize};
 
+    /// Preserve the supplied order and multiplicity of layer indices.
     pub fn serialize<S>(layers: &[TraceLayer], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -1192,6 +1443,7 @@ pub(crate) mod trace_layers {
             .serialize(serializer)
     }
 
+    /// Read unsigned 16-bit indices without sorting or deduplicating the list.
     pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<TraceLayer>, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -1201,107 +1453,35 @@ pub(crate) mod trace_layers {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum ExactRouteSegment {
-    Line {
-        start: ExactPoint,
-        end: ExactPoint,
-    },
-    CircularArc {
-        center: ExactPoint,
-        radius: Real,
-        start: ExactPoint,
-        end: ExactPoint,
-        counter_clockwise: bool,
-    },
-    CubicBezier {
-        start: ExactPoint,
-        control0: ExactPoint,
-        control1: ExactPoint,
-        end: ExactPoint,
-    },
-}
-
+/// Ordered centerlines used in PCB routes and reversible edit records.
 pub(crate) mod route_segments {
-    use super::{
-        ArcDirection, CubicBezier, Deserialize, ExactPoint, ExactRouteSegment, ExplicitCircularArc,
-        LinePathSegment, PcbRouteSegment, Serialize,
-    };
+    use super::{Deserialize, ExactSegment, PcbRouteSegment};
+    use serde::ser::SerializeSeq;
 
-    pub fn serialize<S>(segments: &[PcbRouteSegment], serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        segments
-            .iter()
-            .map(|segment| match segment {
-                PcbRouteSegment::Line(segment) => ExactRouteSegment::Line {
-                    start: ExactPoint::from(segment.start()),
-                    end: ExactPoint::from(segment.end()),
-                },
-                PcbRouteSegment::CircularArc(arc) => ExactRouteSegment::CircularArc {
-                    center: ExactPoint::from(arc.center()),
-                    radius: arc.radius().clone(),
-                    start: ExactPoint::from(arc.start()),
-                    end: ExactPoint::from(arc.end()),
-                    counter_clockwise: arc.direction() == ArcDirection::Ccw,
-                },
-                PcbRouteSegment::CubicBezier(bezier) => ExactRouteSegment::CubicBezier {
-                    start: ExactPoint::from(bezier.start()),
-                    control0: ExactPoint::from(bezier.control0()),
-                    control1: ExactPoint::from(bezier.control1()),
-                    end: ExactPoint::from(bezier.end()),
-                },
-            })
-            .collect::<Vec<_>>()
-            .serialize(serializer)
+    /// Stream directed primitives, stopping before writing a qualified arc.
+    pub fn serialize<S: serde::Serializer>(
+        segments: &[PcbRouteSegment],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut sequence = serializer.serialize_seq(Some(segments.len()))?;
+        for segment in segments {
+            let wire = match segment {
+                PcbRouteSegment::Line(line) => ExactSegment::line(line),
+                PcbRouteSegment::CircularArc(arc) => ExactSegment::arc::<S::Error>(arc)?,
+                PcbRouteSegment::CubicBezier(curve) => ExactSegment::cubic(curve),
+            };
+            sequence.serialize_element(&wire)?;
+        }
+        sequence.end()
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<PcbRouteSegment>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Vec::<ExactRouteSegment>::deserialize(deserializer)?
+    /// Replay each primitive strictly. The layout checks route continuity and width.
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PcbRouteSegment>, D::Error> {
+        Vec::<ExactSegment>::deserialize(deserializer)?
             .into_iter()
-            .map(|segment| match segment {
-                ExactRouteSegment::Line { start, end } => {
-                    LinePathSegment::new(start.into(), end.into(), crate::PREDICATE_POLICY)
-                        .map(PcbRouteSegment::Line)
-                        .map_err(|error| serde::de::Error::custom(format!("{error:?}")))
-                }
-                ExactRouteSegment::CircularArc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                    counter_clockwise,
-                } => ExplicitCircularArc::new(
-                    center.into(),
-                    radius,
-                    start.into(),
-                    end.into(),
-                    if counter_clockwise {
-                        ArcDirection::Ccw
-                    } else {
-                        ArcDirection::Cw
-                    },
-                    crate::PREDICATE_POLICY,
-                )
-                .map(PcbRouteSegment::CircularArc)
-                .map_err(|error| serde::de::Error::custom(format!("{error:?}"))),
-                ExactRouteSegment::CubicBezier {
-                    start,
-                    control0,
-                    control1,
-                    end,
-                } => Ok(PcbRouteSegment::CubicBezier(CubicBezier::new(
-                    start.into(),
-                    control0.into(),
-                    control1.into(),
-                    end.into(),
-                ))),
-            })
+            .map(ExactSegment::decode)
             .collect()
     }
 }

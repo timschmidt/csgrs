@@ -803,7 +803,8 @@ pub enum PcbRouteSegment {
         /// Directed endpoints of the straight centerline.
         LinePathSegment,
     ),
-    /// Exact directed circular arc owned and certified by hyperpath.
+    /// Directed circular arc with Hyperpath incidence and chord receipts.
+    /// Exact native replay requires certified endpoints.
     CircularArc(
         /// Retained circle, endpoints and traversal direction.
         ExplicitCircularArc,

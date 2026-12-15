@@ -40321,6 +40321,91 @@ Verified 46 files (243,126 bytes) on local evidence branch
 The digest recorded in `docs/evidence-archive.tsv` is
 `92d80a614e6ac229f46f1604d13d7b0e388e59f0655d1b6179bbce5ef7c8bd7f`.
 
+## Hypercircuit native replay and editor evidence (2026-12-15)
+
+Read `crates/hypercircuit/src/interchange.rs`,
+`crates/hypercircuit/src/interchange/json.rs` and
+`crates/hypercircuit/tests/edit.rs` throughout. Rechecked the affected
+fixtures and tests in `crates/hypercircuit/tests/interchange.rs` and
+the guard in `scripts/test-hypercircuit-rustdoc.py`. Reviewed the batch,
+placement, error chain, history and migration paths in
+`crates/hypercircuit/src/edit.rs`. The remaining edit arms and helpers
+still need line review. Traced the affected consumers and constructors
+in `crates/hypercircuit/src/layout.rs`,
+`crates/hypercircuit/src/layout/board_boundary.rs`,
+`crates/hypercircuit/src/simulation.rs`,
+`crates/hypercircuit/src/event_simulation.rs`,
+`crates/hypercircuit/src/schematic.rs`,
+`crates/hypercircuit/src/manufacturing_release.rs`,
+`crates/hypercircuit/src/bin/hypercircuit.rs`,
+`crates/hyperpath/src/arc.rs` and `crates/hyperpath/src/segment.rs`.
+
+### Reproductions and retained behavior
+
+All 14 native and three editor regression witnesses failed against
+`31c124ba4`. Keep the original reproducers in the evidence archive and
+the strengthened typed assertions in the regular suites (P6, P8, P11,
+P19, P30 and P35).
+
+- Both checked JSON loaders reject duplicate decoded keys before
+  migration. Exact points and the shared board and route segment codec
+  reject foreign fields. Strict reconstruction checks line and arc
+  definitions. A qualified route arc previously lost its
+  qualification on write. Checked saving now reports the segment and its
+  three construction receipts for routes, cutouts and the exterior. A positive control covers both
+  sweeps, both policies, exact cubic controls, joins, stable bytes and
+  rejection of an inconsistent radius.
+- Legacy drawings retain unit identity, dimensions and pins across
+  forward and inverse edits. The width sequence 10, 7, 10 survives undo,
+  save, reload and redo. Only schematic edit payloads undergo promotion.
+  Malformed symbols fail decoding and mixed drawing selectors and model
+  declarations fail explicitly. A history upgrade uses current instance
+  models and cannot infer missing historical models.
+- Retain nested document failures, offending circuit IDs, indexed event
+  issues and scheduling failures. The transient check shares the solver's
+  strict decision sequence. Keep unresolved placement comparisons
+  separate from proved conflicts and return the placement findings.
+  Clearing pending checks for a removed board prevents a panic and
+  preserves undo and redo.
+
+Checked interchange still buffers the tree without a total work or
+memory bound. Direct Serde decoding bypasses semantic validation.
+Scalar and geometric constructor failures during decoding still cross
+the public boundary as `Json(String)`. Follow that remaining P30 gap
+and the cost of copying migrated drawings into retained layouts.
+
+### Focused verification and remaining coverage
+
+Default, interchange and all-feature runs passed 44, 281 and 413 tests
+respectively, with overlapping targets. Both interchange configurations
+also passed their doctests, private Cargo docs with warnings denied and
+the final 33-test interchange rerun. Focused Clippy with warnings denied
+and workspace formatting passed. The owner waived the full workflow matrix.
+
+Private Rustdoc JSON and HTML checked 314, 653 and 773 root re-exports
+respectively. For both native configurations the two interchange files
+covered 157/157 and 16/16 items. Editor and interchange test files covered
+13/13 and 3/3 emitted items plus 39/39 and 33/33 expanded test functions.
+Inspected generated Serde implementations for the document, history,
+point and segment. Checked rendered private descriptions and confirmed
+that removing `visit_map` documentation in a copy fails the guard.
+
+All-feature inventory covered 8,889 of 10,182 items in 59 library files
+excluding derived trait members. Of 1,293 gaps in 14 files, 101 are in
+`edit.rs`. The archived inventory gives locations. These totals measure
+emitted documentation separately from reading and exclude other targets.
+
+Six before and after fixtures agreed on every recorded dispatch row.
+The mixed span regression pins 48 strict structural sign queries and
+zero approximation events. See [the tradeoff entry](feature-tradeoffs.md)
+for the allocation and size samples and [migrations](../MIGRATIONS.md)
+for the public error changes. No shipped performance claim follows.
+
+Verified 33 files (290,222 bytes) on local evidence branch
+`rustdoc-interchange-20261215` at `13ed7cc853f49d13299166eed3fed9f2bd504920`.
+The digest recorded in `docs/evidence-archive.tsv` is
+`ccc2dc64b834cfe1b758fa49716b759a41a1dba462652f5cb779ab4f50f155f6`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

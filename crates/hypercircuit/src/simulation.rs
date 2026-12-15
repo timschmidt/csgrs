@@ -2749,7 +2749,7 @@ fn nonlinear_terminal_voltage(
 
 /// Check controls in declaration order, stopping at the first failing
 /// condition. Return `None` only for an undecided strict predicate.
-fn run_policy_is_valid(policy: &TransientRunPolicy) -> Option<bool> {
+pub(crate) fn run_policy_is_valid(policy: &TransientRunPolicy) -> Option<bool> {
     if !policy.start_time.predicate_lt(&policy.stop_time)?
         || policy.initial_timestep.predicate_sign()? != RealSign::Positive
         || policy.minimum_timestep.predicate_sign()? != RealSign::Positive

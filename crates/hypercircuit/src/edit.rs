@@ -4,7 +4,7 @@
 //! profiles. A batch is applied to a clone, structurally validated, checked
 //! against retained placement constraints, and committed only as one revision.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{UndecidedOrder, required_order};
 
 use std::fmt::{Display, Formatter};
 
@@ -49,7 +49,10 @@ pub const DESIGN_HISTORY_MIN_MIGRATABLE_VERSION: u32 = 1;
     serde::Deserialize,
     serde::Serialize,
 )]
-pub struct DesignRevision(u64);
+pub struct DesignRevision(
+    /// Persisted counter, including the last revision before overflow.
+    u64,
+);
 
 impl DesignRevision {
     /// Constructs an explicit imported or persisted revision.
@@ -62,6 +65,7 @@ impl DesignRevision {
         self.0
     }
 
+    /// Reserve the next revision without wrapping a stale editor token back to zero.
     fn next(self) -> Option<Self> {
         self.0.checked_add(1).map(Self)
     }
@@ -1962,9 +1966,15 @@ pub enum DesignEditError {
     /// The document has no retained PCB to edit.
     MissingPcb,
     /// A stable target is absent from the retained PCB.
-    MissingTarget(EditTarget),
+    MissingTarget(
+        /// Absent object required by this operation.
+        EditTarget,
+    ),
     /// An insertion attempted to reuse an existing stable target.
-    ExistingTarget(EditTarget),
+    ExistingTarget(
+        /// Identity already in use at insertion.
+        EditTarget,
+    ),
     /// A generated or imported insertion position is outside the target list.
     InvalidInsertionIndex {
         /// Object that could not be inserted.
@@ -1975,11 +1985,29 @@ pub enum DesignEditError {
         len: usize,
     },
     /// A touched placement conflicts with authored placement constraints.
-    PlacementConstraintConflict(CircuitInstanceId),
-    /// Constraint resolution itself found one or more unsatisfied predicates.
-    UnsatisfiedPlacementConstraints { issue_count: usize },
+    PlacementConstraintConflict(
+        /// Instance with a proved difference in placement.
+        CircuitInstanceId,
+    ),
+    /// Comparing the authored and resolved transform required a stronger proof.
+    UndecidedPlacement {
+        /// Placement whose coordinates or rotation could not be compared.
+        instance: CircuitInstanceId,
+        /// Additional refinement or capability requested by the strict comparison.
+        needed: hyperlimit::RefinementNeed,
+        /// Last predicate stage reached.
+        stage: hyperlimit::Escalation,
+    },
+    /// Constraint resolution found a violation or an unresolved obligation.
+    UnsatisfiedPlacementConstraints {
+        /// All placement findings, including the affected constraints and predicate receipts.
+        issues: Vec<crate::PlacementResolutionIssue>,
+    },
     /// The edited clone failed ordinary semantic validation.
-    InvalidResult(SemanticInterchangeError),
+    InvalidResult(
+        /// First failing stage of candidate validation.
+        SemanticInterchangeError,
+    ),
     /// The monotonic revision counter cannot advance.
     RevisionOverflow,
 }
@@ -1988,9 +2016,15 @@ pub enum DesignEditError {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DesignHistoryError {
     /// Current document or decoded history is semantically invalid.
-    InvalidDocument(SemanticInterchangeError),
+    InvalidDocument(
+        /// Underlying document admission failure.
+        SemanticInterchangeError,
+    ),
     /// A committed/undo/redo batch failed atomic replay.
-    Edit(DesignEditError),
+    Edit(
+        /// Rejected batch, including the cause of a failed inverse.
+        DesignEditError,
+    ),
     /// No committed transaction is available to undo.
     NothingToUndo,
     /// No reverted transaction is available to redo.
@@ -2014,12 +2048,21 @@ pub enum DesignHistoryError {
     /// Serialized replay evidence is not contiguous with the current document.
     InvalidReplayLog,
     /// Serialized history JSON is malformed.
-    Json(String),
+    Json(
+        /// Parser or migration message for the enclosing history.
+        String,
+    ),
     /// Serialized history belongs to another schema family or revision.
-    UnsupportedSchema { schema: String, version: u32 },
+    UnsupportedSchema {
+        /// Supplied history family.
+        schema: String,
+        /// Revision outside the accepted range for that family.
+        version: u32,
+    },
 }
 
 impl Display for DesignEditError {
+    /// Identify the offending edit, including its target or nested diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidEditor => formatter.write_str("design edit batch editor is empty"),
@@ -2047,9 +2090,19 @@ impl Display for DesignEditError {
                 "edited placement {} conflicts with retained constraints",
                 instance.as_str()
             ),
-            Self::UnsatisfiedPlacementConstraints { issue_count } => write!(
+            Self::UndecidedPlacement {
+                instance,
+                needed,
+                stage,
+            } => write!(
                 formatter,
-                "edited placement has {issue_count} unsatisfied constraint(s)"
+                "placement {} comparison undecided at {stage:?}, needs {needed:?}",
+                instance.as_str()
+            ),
+            Self::UnsatisfiedPlacementConstraints { issues } => write!(
+                formatter,
+                "edited placement has {} unresolved or violated constraint(s)",
+                issues.len()
             ),
             Self::InvalidResult(error) => write!(formatter, "edited document is invalid: {error}"),
             Self::RevisionOverflow => formatter.write_str("design revision overflow"),
@@ -2057,9 +2110,18 @@ impl Display for DesignEditError {
     }
 }
 
-impl std::error::Error for DesignEditError {}
+impl std::error::Error for DesignEditError {
+    /// Retain semantic diagnostics when validation rejected an edited clone.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidResult(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl Display for DesignHistoryError {
+    /// Describe the replay, revision or decoding problem for an editor client.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidDocument(error) => write!(formatter, "invalid history document: {error}"),
@@ -2097,7 +2159,16 @@ impl Display for DesignHistoryError {
     }
 }
 
-impl std::error::Error for DesignHistoryError {}
+impl std::error::Error for DesignHistoryError {
+    /// Expose the failing document or replay operation without parsing display text.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidDocument(error) => Some(error),
+            Self::Edit(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl SemanticDocument {
     /// Replays and atomically commits one revision-checked semantic edit batch.
@@ -2109,6 +2180,8 @@ impl SemanticDocument {
             .map(|(report, _)| report)
     }
 
+    /// Build inverse operations from each intermediate state, then validate
+    /// the final clone and only commit when all touched placements agree.
     fn apply_edit_batch_with_inverse(
         &mut self,
         batch: &DesignEditBatch,
@@ -2139,6 +2212,12 @@ impl SemanticDocument {
             let target = edit.target();
             inverse.push(inverse_edit(&candidate, edit)?);
             apply_edit(&mut candidate, edit)?;
+            if matches!(edit, DesignEdit::RemovePcb { .. }) {
+                // The removed board is retained in the inverse. Its edits
+                // impose no constraints on a later, independent board.
+                touched_placements.clear();
+                touched_constraints = false;
+            }
             if let EditTarget::Placement(instance) = &target {
                 touched_placements.push(instance.clone());
             }
@@ -2153,14 +2232,11 @@ impl SemanticDocument {
             .validate()
             .map_err(DesignEditError::InvalidResult)?;
         if !touched_placements.is_empty() || touched_constraints {
-            let pcb = candidate
-                .pcb
-                .as_ref()
-                .expect("PCB existence checked before editing");
+            let pcb = candidate.pcb.as_ref().ok_or(DesignEditError::MissingPcb)?;
             let resolution = pcb.resolve_placement_constraints(&candidate.circuit);
             if !resolution.is_satisfied() {
                 return Err(DesignEditError::UnsatisfiedPlacementConstraints {
-                    issue_count: resolution.issues.len(),
+                    issues: resolution.issues,
                 });
             }
             let placements_to_compare = if touched_constraints {
@@ -2184,8 +2260,18 @@ impl SemanticDocument {
                     .iter()
                     .find(|placement| placement.instance == instance)
                     .expect("resolved placement target must still exist");
-                if edit_placements_equal(authored, resolved) != Some(true) {
-                    return Err(DesignEditError::PlacementConstraintConflict(instance));
+                match edit_placements_equal(authored, resolved) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return Err(DesignEditError::PlacementConstraintConflict(instance));
+                    }
+                    Err(UndecidedOrder { needed, stage }) => {
+                        return Err(DesignEditError::UndecidedPlacement {
+                            instance,
+                            needed,
+                            stage,
+                        });
+                    }
                 }
             }
         }
@@ -2202,22 +2288,22 @@ impl SemanticDocument {
     }
 }
 
+/// Check discrete identity first, then compare X, Y and rotation in that
+/// order. Stop at the first mismatch or unresolved strict predicate.
 fn edit_placements_equal(
     first: &crate::PcbPlacement,
     second: &crate::PcbPlacement,
-) -> Option<bool> {
+) -> Result<bool, UndecidedOrder> {
     if first.instance != second.instance
         || first.land_pattern != second.land_pattern
         || first.side != second.side
     {
-        return Some(false);
+        return Ok(false);
     }
-    Some(
-        first.position.x.predicate_eq(&second.position.x)?
-            && first.position.y.predicate_eq(&second.position.y)?
-            && first
-                .rotation_degrees
-                .predicate_eq(&second.rotation_degrees)?,
+    Ok(
+        required_order(&first.position.x, &second.position.x)?.is_eq()
+            && required_order(&first.position.y, &second.position.y)?.is_eq()
+            && required_order(&first.rotation_degrees, &second.rotation_degrees)?.is_eq(),
     )
 }
 
@@ -2431,11 +2517,17 @@ impl DesignHistory {
         Self::from_json_migrating(json).map(|(history, _)| history)
     }
 
-    /// Decodes history and reports an automatic upgrade to the current revision.
+    /// Reject duplicate fields and upgrade older histories before checking
+    /// the current document and its replay log. A v1 history starts the log
+    /// at its current revision. Earlier writes cannot be inferred.
+    ///
+    /// Symbol migration uses current instance models and can add distinct
+    /// drawing definitions to each retained schematic. The loader buffers
+    /// the JSON tree and has no total allocation or work limit.
     pub fn from_json_migrating(
         json: &str,
     ) -> Result<(Self, DesignHistoryMigrationReport), DesignHistoryError> {
-        let mut value = serde_json::from_str::<serde_json::Value>(json)
+        let mut value = crate::interchange::json::parse(json)
             .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
         let schema = value
             .get("schema")
@@ -2476,6 +2568,8 @@ impl DesignHistory {
         ))
     }
 
+    /// Validate the current document and contiguous revision/address evidence.
+    /// Inverse and forward edits are checked against their target when replayed.
     fn validate(&self) -> Result<(), DesignHistoryError> {
         if self.schema != DESIGN_HISTORY_SCHEMA || self.version != DESIGN_HISTORY_VERSION {
             return Err(DesignHistoryError::UnsupportedSchema {
@@ -2508,171 +2602,151 @@ impl DesignHistory {
     }
 }
 
+/// Upgrade the embedded document, then migrate only the symbol-bearing
+/// operations on each stack. Behavioral fields can have the same names as
+/// drawing fields and must never be interpreted as edit instructions.
 fn migrate_history_reusable_schematic_symbols(
     value: &mut serde_json::Value,
 ) -> Result<(), DesignHistoryError> {
     let document_value = value
         .get_mut("document")
         .ok_or_else(|| DesignHistoryError::Json("history document is missing".into()))?;
-    let document_json = serde_json::to_string(&*document_value)
-        .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
-    let document = SemanticDocument::from_json(&document_json)
-        .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
+    let (document, _) = SemanticDocument::decode_value(document_value.take())
+        .map_err(DesignHistoryError::InvalidDocument)?;
     *document_value = serde_json::to_value(document)
         .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
 
-    let models_by_instance = value
-        .get("document")
-        .and_then(|document| document.get("circuit"))
-        .and_then(|circuit| circuit.get("instances"))
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|instance| {
-            Some((
-                instance.get("id")?.as_str()?.to_owned(),
-                instance.get("model")?.as_str()?.to_owned(),
-            ))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let mut definitions = std::collections::BTreeMap::new();
-    collect_legacy_history_symbol_definitions(value, &models_by_instance, &mut definitions)?;
-    migrate_legacy_history_symbol_values(value, &definitions)
-}
-
-fn collect_legacy_history_symbol_definitions(
-    value: &serde_json::Value,
-    models_by_instance: &std::collections::BTreeMap<String, String>,
-    definitions: &mut std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), DesignHistoryError> {
-    match value {
-        serde_json::Value::Array(values) => {
-            for value in values {
-                collect_legacy_history_symbol_definitions(value, models_by_instance, definitions)?;
+    let models = crate::interchange::models_by_instance(document_value);
+    let mut drawings = std::collections::BTreeMap::new();
+    let mut layouts = Vec::new();
+    let mut symbols = Vec::new();
+    let Some(root) = value.as_object_mut() else {
+        return Err(DesignHistoryError::Json("history must be an object".into()));
+    };
+    for (key, field) in root {
+        match key.as_str() {
+            "document" => {
+                if let Some(layout) = field
+                    .get_mut("schematic")
+                    .filter(|layout| !layout.is_null())
+                {
+                    layouts.push(layout);
+                }
             }
-        }
-        serde_json::Value::Object(object) => {
-            if is_legacy_history_symbol(object) {
-                let symbol = object
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .expect("legacy symbol predicate checked id");
-                let instance = object
-                    .get("instance")
-                    .and_then(serde_json::Value::as_str)
-                    .expect("legacy symbol predicate checked instance");
-                let model = models_by_instance.get(instance).ok_or_else(|| {
-                    DesignHistoryError::Json(format!(
-                        "legacy history symbol {symbol} references absent instance {instance}"
-                    ))
-                })?;
-                let definition = format!("legacy:{symbol}");
-                definitions.entry(definition.clone()).or_insert_with(|| {
-                    serde_json::json!({
-                        "id": definition,
-                        "model": model,
-                        "name": symbol,
-                        "units": [{
-                            "unit": object.get("unit").cloned().unwrap_or_else(|| serde_json::Value::from(1)),
-                            "body_width": object["body_width"].clone(),
-                            "body_height": object["body_height"].clone(),
-                            "pins": object["pins"].clone(),
-                            "graphics": [],
-                        }],
-                    })
-                });
-            }
-            for value in object.values() {
-                collect_legacy_history_symbol_definitions(value, models_by_instance, definitions)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn migrate_legacy_history_symbol_values(
-    value: &mut serde_json::Value,
-    definitions: &std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), DesignHistoryError> {
-    match value {
-        serde_json::Value::Array(values) => {
-            for value in values {
-                migrate_legacy_history_symbol_values(value, definitions)?;
-            }
-        }
-        serde_json::Value::Object(object) => {
-            if is_legacy_history_symbol(object) {
-                let symbol = object
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .expect("legacy symbol predicate checked id")
-                    .to_owned();
-                object.remove("body_width");
-                object.remove("body_height");
-                object.remove("pins");
-                object.insert(
-                    "definition".into(),
-                    serde_json::Value::String(format!("legacy:{symbol}")),
-                );
-            }
-            for value in object.values_mut() {
-                migrate_legacy_history_symbol_values(value, definitions)?;
-            }
-            if is_history_schematic_layout(object) {
-                let library = object
-                    .entry("symbol_definitions")
-                    .or_insert_with(|| serde_json::Value::Array(Vec::new()))
-                    .as_array_mut()
-                    .ok_or_else(|| {
-                        DesignHistoryError::Json(
-                            "history schematic symbol_definitions must be an array".into(),
-                        )
-                    })?;
-                let mut existing = library
-                    .iter()
-                    .filter_map(|definition| definition.get("id")?.as_str())
-                    .map(str::to_owned)
-                    .collect::<std::collections::BTreeSet<_>>();
-                for (id, definition) in definitions {
-                    if existing.insert(id.clone()) {
-                        library.push(definition.clone());
+            "undo" | "redo" => {
+                for edit in history_edits(field) {
+                    for (kind, payload) in edit.as_object_mut().into_iter().flatten() {
+                        match kind.as_str() {
+                            "InsertSchematic" => layouts.extend(payload.get_mut("schematic")),
+                            "InsertSchematicSymbol" | "SetSchematicSymbolDefinition" => {
+                                symbols.extend(payload.get_mut("symbol"))
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
+            _ => {}
         }
-        _ => {}
+    }
+
+    // Reserve existing names before assigning new ones. Different states
+    // of one placement may have different drawings on undo and redo.
+    for layout in &layouts {
+        for definition in layout
+            .get("symbol_definitions")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = definition.get("id").and_then(serde_json::Value::as_str) {
+                drawings.insert(id.to_owned(), None);
+            }
+        }
+    }
+    for layout in &mut layouts {
+        if let Some(placements) = layout
+            .get_mut("symbols")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for symbol in placements {
+                migrate_history_symbol(symbol, &models, &mut drawings)?;
+            }
+        }
+    }
+    for symbol in symbols {
+        migrate_history_symbol(symbol, &models, &mut drawings)?;
+    }
+    if drawings.values().any(Option::is_some) {
+        for layout in layouts {
+            let library = layout
+                .as_object_mut()
+                .and_then(|layout| {
+                    layout
+                        .entry("symbol_definitions")
+                        .or_insert_with(|| serde_json::json!([]))
+                        .as_array_mut()
+                })
+                .ok_or_else(|| {
+                    DesignHistoryError::Json("invalid history schematic library".into())
+                })?;
+            library.extend(drawings.values().flatten().cloned());
+        }
     }
     Ok(())
 }
 
-fn is_legacy_history_symbol(object: &serde_json::Map<String, serde_json::Value>) -> bool {
-    [
-        "id",
-        "instance",
-        "unit",
-        "position",
-        "quarter_turns",
-        "body_width",
-        "body_height",
-        "pins",
-    ]
-    .into_iter()
-    .all(|field| object.contains_key(field))
+/// Yield each forward and inverse edit of one stack. Final decoding
+/// reports any ill-typed containers skipped during this migration.
+fn history_edits(value: &mut serde_json::Value) -> impl Iterator<Item = &mut serde_json::Value> {
+    value
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .flat_map(|pair| pair.as_object_mut().into_iter().flatten())
+        .filter(|(key, _)| matches!(key.as_str(), "forward" | "inverse"))
+        .flat_map(|(_, batch)| {
+            batch
+                .get_mut("edits")
+                .and_then(serde_json::Value::as_array_mut)
+                .into_iter()
+                .flatten()
+        })
 }
 
-fn is_history_schematic_layout(object: &serde_json::Map<String, serde_json::Value>) -> bool {
-    [
-        "symbols",
-        "ports",
-        "wires",
-        "labels",
-        "sheets",
-        "sheet_ports",
-        "sheet_links",
-    ]
-    .into_iter()
-    .all(|field| object.contains_key(field))
+/// Intern one legacy drawing. Resolve collisions by exact JSON identity
+/// so editing a symbol's size does not silently change an earlier revision.
+fn migrate_history_symbol(
+    symbol: &mut serde_json::Value,
+    models: &std::collections::BTreeMap<String, String>,
+    drawings: &mut std::collections::BTreeMap<String, Option<serde_json::Value>>,
+) -> Result<(), DesignHistoryError> {
+    if !["body_width", "body_height", "pins"]
+        .iter()
+        .any(|key| symbol.get(*key).is_some())
+    {
+        return Ok(());
+    }
+    let mut drawing = crate::interchange::promote_symbol(symbol, models)
+        .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
+    let base = drawing["id"]
+        .as_str()
+        .ok_or_else(|| DesignHistoryError::Json("missing migrated symbol id".into()))?
+        .to_owned();
+    let mut id = base.clone();
+    let mut suffix = 1usize;
+    while let Some(existing) = drawings.get(&id) {
+        if existing.as_ref() == Some(&drawing) {
+            symbol["definition"] = id.into();
+            return Ok(());
+        }
+        id = format!("{base}:{suffix}");
+        drawing["id"] = id.clone().into();
+        suffix += 1;
+    }
+    symbol["definition"] = id.clone().into();
+    drawings.insert(id, Some(drawing));
+    Ok(())
 }
 
 fn inverse_edit(

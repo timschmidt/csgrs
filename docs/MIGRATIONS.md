@@ -5,6 +5,42 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit native replay and editor diagnostics (2026-12-15)
+
+Use `SemanticDocument` and `DesignHistory` with `from_json` or
+`from_json_migrating` and `to_json_pretty` for checked interchange.
+Direct Serde calls bypass document validation. The schema versions stay
+the same. Remove duplicate object keys, including equivalent escaped
+spellings, and extra fields on exact points and segments. Scalar and
+primitive construction failures during decoding still return `Json`
+with the decoder message.
+
+For `SemanticInterchangeError` variants that carried `issue_count`, read
+`issues` from the first failing stage. Use `issues.len()` for its count.
+For `InvalidEventTrace`, inspect both the zero-based request indices and
+findings in `issues` and the optional first scheduling failure in `agenda`.
+Handle `IndeterminateTransientRun` separately from `InvalidTransientRun`.
+A strict comparison that needs more evidence cannot establish invalidity.
+
+Handle `UncertifiedArc` before saving. Its `path` locates a board outline,
+cutout or route segment by JSON pointer. Its `receipts` preserve start
+incidence, end incidence and chord order in that order. Reconstruct from
+the original geometry with certified endpoints. The native wire format
+cannot retain a terminal approximation decision.
+
+For `DesignEditError::UnsatisfiedPlacementConstraints` use `issues` in
+place of `issue_count`. Handle `UndecidedPlacement` using `instance`,
+`needed` and `stage`. A proved mismatch returns `PlacementConstraintConflict`.
+Follow `Error::source` through history and edit errors for nested failures.
+
+When upgrading embedded schematic drawings, omit the definition selector
+and supply the original dimensions and pins. A missing unit defaults to
+one on the placement and drawing. Pre-v15 histories may acquire several
+definition IDs for distinct drawings of one symbol across undo and redo.
+Migration looks up models in the current document. It cannot infer a
+missing historical model. Supply one unambiguous 3D model declaration
+when upgrading legacy board bodies.
+
 ## Hypercircuit electrical checks and release gates (2026-12-15)
 
 For a single circuit, handle `CircuitValidation` and `UnexpandedSubcircuit`

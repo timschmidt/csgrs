@@ -1,3 +1,5 @@
+//! Check atomic document edits, placement evidence and reversible history across replay.
+
 #![cfg(feature = "interchange")]
 
 use hypercircuit::{
@@ -22,10 +24,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Use integer coordinates to avoid any rounding when comparing restored placements.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Supply one pinless unit sized ten by eight for the fixture's custom model.
 fn schematic_definition() -> SchematicSymbolDefinition {
     SchematicSymbolDefinition {
         id: SchematicSymbolDefinitionId::new("editor-symbol").unwrap(),
@@ -41,6 +45,7 @@ fn schematic_definition() -> SchematicSymbolDefinition {
     }
 }
 
+/// Build a placed component with region and rotation constraints, plus a connected route, via and copper zone.
 fn fixture() -> SemanticDocument {
     let signal = NetId::new("SIGNAL").unwrap();
     let model = DeviceModelId::new("editor-part").unwrap();
@@ -157,6 +162,7 @@ fn fixture() -> SemanticDocument {
         .unwrap()
 }
 
+/// Group the supplied ordered operations into an editor transaction based on revision zero.
 fn batch(edits: Vec<DesignEdit>) -> DesignEditBatch {
     DesignEditBatch {
         id: DesignEditId::new("editor-batch-1").unwrap(),
@@ -166,6 +172,7 @@ fn batch(edits: Vec<DesignEdit>) -> DesignEditBatch {
     }
 }
 
+/// Use one strictly orderable line on layer zero as a new unit-width signal route.
 fn route(id: &str, start: Point2, end: Point2) -> PcbRoute {
     PcbRoute {
         id: RouteId::new(id).unwrap(),
@@ -179,6 +186,7 @@ fn route(id: &str, start: Point2, end: Point2) -> PcbRoute {
     }
 }
 
+/// Construct a tented signal via with drill diameter one half on the single conductor.
 fn via(id: &str, center: Point2) -> PcbVia {
     PcbVia {
         id: ViaId::new(id).unwrap(),
@@ -193,6 +201,7 @@ fn via(id: &str, center: Point2) -> PcbVia {
     }
 }
 
+/// Translate a two-unit square along both axes to form a separate solid signal zone.
 fn zone(id: &str, offset: i64) -> CopperZone {
     CopperZone::solid(
         ZoneId::new(id).unwrap(),
@@ -207,14 +216,17 @@ fn zone(id: &str, offset: i64) -> CopperZone {
     )
 }
 
+/// Take the fixture's front placement with its original instance and footprint identities.
 fn placement() -> PcbPlacement {
     fixture().pcb.unwrap().placements.remove(0)
 }
 
+/// Preserve the order of the region and allowed-rotation rules when removing and restoring them.
 fn placement_constraints() -> Vec<PlacementConstraint> {
     fixture().pcb.unwrap().placement_constraints
 }
 
+/// Create a named empty footprint whose identity can be reassigned independently of its geometry.
 fn land_pattern(id: &str) -> LandPattern {
     LandPattern {
         id: LandPatternId::new(id).unwrap(),
@@ -226,6 +238,7 @@ fn land_pattern(id: &str) -> LandPattern {
     }
 }
 
+/// Use an unparameterized, pinless custom model for dependency and replacement tests.
 fn device_model(id: &str) -> DeviceModel {
     DeviceModel {
         id: DeviceModelId::new(id).unwrap(),
@@ -235,6 +248,7 @@ fn device_model(id: &str) -> DeviceModel {
     }
 }
 
+/// Keep the component label equal to the instance label and refer to the supplied model.
 fn circuit_instance(id: &str, model: DeviceModelId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -246,6 +260,7 @@ fn circuit_instance(id: &str, model: DeviceModelId) -> CircuitInstance {
     }
 }
 
+/// Commit five edits in order, check exact JSON replay and recover the three-halves trace width from KiCad.
 #[test]
 fn exact_editor_batch_commits_once_and_survives_json_and_kicad() {
     let mut document = fixture();
@@ -350,6 +365,7 @@ fn exact_editor_batch_commits_once_and_survives_json_and_kicad() {
     );
 }
 
+/// Refuse stale revisions, zero width, disconnected lines and a missing via without changing any field.
 #[test]
 fn stale_or_invalid_batches_leave_the_document_unchanged() {
     let original = fixture();
@@ -374,7 +390,14 @@ fn stale_or_invalid_batches_leave_the_document_unchanged() {
             width: Real::zero(),
         }]))
         .unwrap_err();
-    assert!(matches!(error, DesignEditError::InvalidResult(_)));
+    assert_eq!(
+        error,
+        DesignEditError::InvalidResult(hypercircuit::SemanticInterchangeError::InvalidPcb {
+            issues: vec![hypercircuit::LayoutValidationIssue::NonPositiveRouteWidth(
+                RouteId::new("route-1").unwrap()
+            )],
+        })
+    );
     assert_eq!(invalid, original);
 
     let mut disconnected = original.clone();
@@ -401,7 +424,14 @@ fn stale_or_invalid_batches_leave_the_document_unchanged() {
             ],
         }]))
         .unwrap_err();
-    assert!(matches!(error, DesignEditError::InvalidResult(_)));
+    assert_eq!(
+        error,
+        DesignEditError::InvalidResult(hypercircuit::SemanticInterchangeError::InvalidPcb {
+            issues: vec![hypercircuit::LayoutValidationIssue::DisconnectedRoute(
+                RouteId::new("route-1").unwrap()
+            )],
+        })
+    );
     assert_eq!(disconnected, original);
 
     let mut missing = original.clone();
@@ -415,6 +445,7 @@ fn stale_or_invalid_batches_leave_the_document_unchanged() {
     assert_eq!(missing, original);
 }
 
+/// Advance revisions on undo and redo, restore a saved redo stack and discard it on a new branch.
 #[test]
 fn reversible_history_round_trips_and_keeps_revisions_monotonic() {
     let original = fixture();
@@ -507,6 +538,7 @@ fn reversible_history_round_trips_and_keeps_revisions_monotonic() {
     assert_eq!(restored.redo(), Err(DesignHistoryError::NothingToRedo));
 }
 
+/// Restore inserted copper and roll back a route removal when the following via duplicates an identity.
 #[test]
 fn structural_copper_edits_are_serializable_reversible_and_atomic() {
     let original = fixture();
@@ -577,6 +609,7 @@ fn structural_copper_edits_are_serializable_reversible_and_atomic() {
     assert_eq!(history.document(), &before);
 }
 
+/// Remove and reinsert a placement with its constraints, rejecting a removal that strands the rules.
 #[test]
 fn structural_placement_edits_are_serializable_reversible_and_atomic() {
     let original = fixture();
@@ -663,6 +696,7 @@ fn structural_placement_edits_are_serializable_reversible_and_atomic() {
     assert_eq!(atomic, original);
 }
 
+/// Reassign a footprint in the same batch as a library change and refuse dangling references.
 #[test]
 fn land_pattern_library_edits_are_dependency_aware_and_exactly_reversible() {
     let original = fixture();
@@ -744,6 +778,7 @@ fn land_pattern_library_edits_are_dependency_aware_and_exactly_reversible() {
     assert_eq!(history.document().pcb, swapped.pcb);
 }
 
+/// Reject a duplicate footprint insertion but rebase another editor's assignment to that new footprint.
 #[test]
 fn land_pattern_presence_conflicts_by_identity_while_assignment_rebases() {
     let alternate = land_pattern("ALTERNATE_PATTERN");
@@ -792,6 +827,7 @@ fn land_pattern_presence_conflicts_by_identity_while_assignment_rebases() {
     );
 }
 
+/// Undo board and package changes together and keep the restored board intact on an invalid stackup.
 #[test]
 fn board_configuration_keepouts_and_land_patterns_edit_reversibly() {
     let original = fixture();
@@ -868,6 +904,25 @@ fn board_configuration_keepouts_and_land_patterns_edit_reversibly() {
             }],
         })
         .unwrap_err();
+    use std::error::Error;
+    let cause = error.source().unwrap().source().unwrap();
+    assert_eq!(
+        cause.downcast_ref::<hypercircuit::SemanticInterchangeError>(),
+        Some(&hypercircuit::SemanticInterchangeError::InvalidPcb {
+            issues: vec![
+                hypercircuit::LayoutValidationIssue::MissingCopperStackup,
+                hypercircuit::LayoutValidationIssue::UnknownRouteLayer {
+                    route: RouteId::new("route-1").unwrap(),
+                    layer: TraceLayer(0),
+                },
+                hypercircuit::LayoutValidationIssue::InvalidVia(ViaId::new("via-1").unwrap()),
+                hypercircuit::LayoutValidationIssue::UnknownZoneLayer {
+                    zone: ZoneId::new("zone-1").unwrap(),
+                    layer: TraceLayer(0),
+                },
+            ],
+        })
+    );
     assert!(matches!(
         error,
         DesignHistoryError::Edit(DesignEditError::InvalidResult(_))
@@ -875,6 +930,7 @@ fn board_configuration_keepouts_and_land_patterns_edit_reversibly() {
     assert_eq!(history.document(), &before_invalid);
 }
 
+/// Reject changing the scope of a keepout introduced after the writer's observed revision.
 #[test]
 fn keepout_presence_conflicts_with_stale_definition_edits() {
     let keepout = PcbKeepout {
@@ -911,6 +967,7 @@ fn keepout_presence_conflicts_with_stale_definition_edits() {
     );
 }
 
+/// Replace model, instance, constraint and copper together, then reject an oversized drill atomically.
 #[test]
 fn complete_circuit_and_copper_definitions_edit_as_one_atomic_batch() {
     let original = fixture();
@@ -1003,6 +1060,7 @@ fn complete_circuit_and_copper_definitions_edit_as_one_atomic_batch() {
     assert_eq!(history.document(), &before_invalid);
 }
 
+/// Report a route definition conflict when another writer already changed its width.
 #[test]
 fn complete_route_definition_conflicts_with_stale_narrow_writes() {
     let original = fixture();
@@ -1041,6 +1099,7 @@ fn complete_route_definition_conflicts_with_stale_narrow_writes() {
     );
 }
 
+/// Replay a serialized model insertion and instance reassignment on a circuit with no board.
 #[test]
 fn circuit_library_edits_work_without_a_pcb_and_round_trip_history() {
     let source = fixture();
@@ -1077,6 +1136,7 @@ fn circuit_library_edits_work_without_a_pcb_and_round_trip_history() {
     assert!(document.pcb.is_none());
 }
 
+/// Recover both presence states and the full layout when attaching, undoing and detaching a board.
 #[test]
 fn pcb_container_attaches_to_circuit_only_documents_and_undoes_exactly() {
     let source = fixture();
@@ -1115,6 +1175,7 @@ fn pcb_container_attaches_to_circuit_only_documents_and_undoes_exactly() {
     assert_eq!(history.document().pcb, Some(pcb));
 }
 
+/// Report the stale route width address when its entire board has been removed.
 #[test]
 fn pcb_container_presence_conflicts_with_stale_nested_board_edits() {
     let board = BoardId::new("editor-board").unwrap();
@@ -1149,6 +1210,7 @@ fn pcb_container_presence_conflicts_with_stale_nested_board_edits() {
     );
 }
 
+/// Undo a new grounded net and pin connection, then refuse removal while the net is connected.
 #[test]
 fn circuit_only_net_and_pin_binding_edits_are_reversible() {
     let mut circuit = fixture().circuit;
@@ -1222,6 +1284,7 @@ fn circuit_only_net_and_pin_binding_edits_are_reversible() {
     assert_eq!(history.document(), &before);
 }
 
+/// Move a route, via and zone to one new net, then retire it only with a complete reassignment.
 #[test]
 fn pcb_copper_net_reassignment_is_atomic_and_dependency_checked() {
     let original = fixture();
@@ -1300,6 +1363,7 @@ fn pcb_copper_net_reassignment_is_atomic_and_dependency_checked() {
     assert_eq!(history.document().pcb, reassigned.pcb);
 }
 
+/// Report the ground field when a stale writer targets a newly created net.
 #[test]
 fn net_presence_conflicts_with_stale_net_property_writes() {
     let alternate = Net {
@@ -1337,6 +1401,7 @@ fn net_presence_conflicts_with_stale_net_property_writes() {
     );
 }
 
+/// Reverse bus order, expand the slice and change a port, retaining the dependency on the parent bus.
 #[test]
 fn bus_slice_and_port_edits_are_dependency_checked_and_reversible() {
     let source = fixture();
@@ -1462,6 +1527,7 @@ fn bus_slice_and_port_edits_are_dependency_checked_and_reversible() {
     assert_eq!(history.document().circuit, before.circuit);
 }
 
+/// Reject a stale membership write to a bus that did not exist at the observed revision.
 #[test]
 fn bus_presence_conflicts_with_stale_membership_edits() {
     let bus = Bus {
@@ -1498,6 +1564,7 @@ fn bus_presence_conflicts_with_stale_membership_edits() {
     );
 }
 
+/// Change rail, parameter, waveform, child definition and solver policy and undo to the inserted state.
 #[test]
 fn remaining_circuit_collections_edit_atomically_and_reversibly() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -1676,6 +1743,7 @@ fn remaining_circuit_collections_edit_atomically_and_reversibly() {
     assert_eq!(history.document(), &before_invalid);
 }
 
+/// Toggle a voltage-source stamp list as one field and preserve its branch and component identities.
 #[test]
 fn identityless_manual_stamps_replace_as_one_exact_reversible_field() {
     let original = fixture();
@@ -1704,6 +1772,7 @@ fn identityless_manual_stamps_replace_as_one_exact_reversible_field() {
     assert_eq!(history.document().circuit.stamps, stamps);
 }
 
+/// Refuse a stale change to a newly introduced rail even when its net already existed.
 #[test]
 fn rail_presence_conflicts_with_stale_definition_edits() {
     let signal = NetId::new("SIGNAL").unwrap();
@@ -1744,6 +1813,7 @@ fn rail_presence_conflicts_with_stale_definition_edits() {
     );
 }
 
+/// Prevent deleting a logical port still represented by a schematic placement.
 #[test]
 fn circuit_port_removal_observes_schematic_references() {
     let mut circuit = fixture().circuit;
@@ -1770,6 +1840,7 @@ fn circuit_port_removal_observes_schematic_references() {
     assert_eq!(document, original);
 }
 
+/// Create two linked sheets in one transaction, restore the drawing after edits and reject a dangling sheet symbol.
 #[test]
 fn schematic_structure_edits_build_hierarchy_and_undo_to_no_schematic() {
     let original = fixture();
@@ -1987,6 +2058,7 @@ fn schematic_structure_edits_build_hierarchy_and_undo_to_no_schematic() {
     assert_eq!(history.document().schematic, built.schematic);
 }
 
+/// Reject insertion into a schematic that disappeared since the author observed it.
 #[test]
 fn schematic_container_presence_conflicts_with_stale_nested_edits() {
     let mut original = fixture();
@@ -2029,6 +2101,7 @@ fn schematic_container_presence_conflicts_with_stale_nested_edits() {
     );
 }
 
+/// Identify the stale placement definition when the selected symbol was removed.
 #[test]
 fn schematic_object_presence_conflicts_with_stale_definition_edits() {
     let symbol = SchematicSymbol {
@@ -2077,6 +2150,7 @@ fn schematic_object_presence_conflicts_with_stale_definition_edits() {
     );
 }
 
+/// Coordinate model removal with reassignment and recover both the circuit and board after adding a placed instance.
 #[test]
 fn circuit_instances_and_models_edit_atomically_across_the_pcb_boundary() {
     let original = fixture();
@@ -2172,6 +2246,7 @@ fn circuit_instances_and_models_edit_atomically_across_the_pcb_boundary() {
     assert_eq!(history.document().pcb, before_insert.pcb);
 }
 
+/// Report stale writes to a deleted instance and a competing insertion of the same model ID.
 #[test]
 fn circuit_presence_changes_reject_stale_identity_writes() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2242,6 +2317,7 @@ fn circuit_presence_changes_reject_stale_identity_writes() {
     );
 }
 
+/// Reject a width edit on a deleted route while allowing insertion of an unrelated route.
 #[test]
 fn presence_changes_conflict_with_stale_field_edits_but_not_other_objects() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2295,6 +2371,7 @@ fn presence_changes_conflict_with_stale_field_edits_but_not_other_objects() {
     );
 }
 
+/// Detect stale transform, footprint and constraint removal writes after deleting their subjects.
 #[test]
 fn placement_presence_and_constraint_presence_reject_stale_writes() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2394,6 +2471,7 @@ fn placement_presence_and_constraint_presence_reject_stale_writes() {
     );
 }
 
+/// Merge width and centerline changes, then reject an overlapping width write without extending the log.
 #[test]
 fn concurrent_commits_rebase_disjoint_fields_and_reject_overlapping_writes() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2469,6 +2547,7 @@ fn concurrent_commits_rebase_disjoint_fields_and_reject_overlapping_writes() {
     assert_eq!(history.replay_log().len(), 2);
 }
 
+/// Refuse rebases before the retained lower bound after both compaction and legacy import.
 #[test]
 fn replay_log_compaction_and_v1_migration_refuse_unprovable_rebases() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2521,6 +2600,7 @@ fn replay_log_compaction_and_v1_migration_refuse_unprovable_rebases() {
     );
 }
 
+/// Reject a serialized revision jump even when the current circuit itself remains valid.
 #[test]
 fn serialized_history_rejects_noncontiguous_replay_evidence() {
     let mut history = DesignHistory::new(fixture()).unwrap();
@@ -2543,6 +2623,7 @@ fn serialized_history_rejects_noncontiguous_replay_evidence() {
     );
 }
 
+/// Check the ordered history version range from two through fourteen and reject a future revision.
 #[test]
 fn version_two_through_fourteen_histories_migrate_and_future_versions_are_rejected() {
     let history = DesignHistory::new(fixture()).unwrap();
@@ -2564,6 +2645,7 @@ fn version_two_through_fourteen_histories_migrate_and_future_versions_are_reject
     ));
 }
 
+/// Keep the original revision and origin when a transform disagrees with a fixed placement.
 #[test]
 fn touched_fixed_placement_constraints_are_not_silently_overridden() {
     let mut document = fixture();
@@ -2595,6 +2677,7 @@ fn touched_fixed_placement_constraints_are_not_silently_overridden() {
     assert_eq!(document, original);
 }
 
+/// Reject a newly inserted fixed constraint that would move an existing authored placement.
 #[test]
 fn inserted_driving_constraint_cannot_silently_reposition_authored_placement() {
     let mut document = fixture();
@@ -2615,4 +2698,96 @@ fn inserted_driving_constraint_cannot_silently_reposition_authored_placement() {
         DesignEditError::PlacementConstraintConflict(CircuitInstanceId::new("U1").unwrap())
     );
     assert_eq!(document, original);
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// A board removed after placement edits has no surviving constraints.
+/// The inverse batch must still recover the original authored board.
+#[test]
+fn guard_removing_a_touched_board_replays_both_directions() {
+    let original = fixture();
+    let mut history = DesignHistory::new(original.clone()).unwrap();
+    let pcb = original.pcb.as_ref().unwrap();
+    history
+        .commit(batch(vec![
+            DesignEdit::SetPlacementTransform {
+                instance: pcb.placements[0].instance.clone(),
+                position: point(4, 4),
+                rotation_degrees: Real::zero(),
+                side: BoardSide::Front,
+            },
+            DesignEdit::remove_placement_constraint(pcb.placement_constraints[0].id.clone()),
+            DesignEdit::RemovePcb {
+                board: pcb.id.clone(),
+            },
+        ]))
+        .unwrap();
+    assert!(history.document().pcb.is_none());
+    let mut loaded = DesignHistory::from_json(&history.to_json_pretty().unwrap()).unwrap();
+    loaded.undo().unwrap();
+    assert_eq!(loaded.document().pcb, original.pcb);
+    loaded.redo().unwrap();
+    assert!(loaded.document().pcb.is_none());
+    assert_eq!(loaded.document().design_revision.value(), 3);
+}
+
+/// An unproved equality with a fixed origin cannot establish a placement conflict.
+#[test]
+fn guard_indeterminate_placement_is_distinct_from_conflict() {
+    let mut document = fixture();
+    let original = document.clone();
+    let instance = CircuitInstanceId::new("U1").unwrap();
+    let error = document
+        .apply_edit_batch(&batch(vec![DesignEdit::insert_placement_constraint(
+            PlacementConstraint {
+                id: PlacementConstraintId::new("exact").unwrap(),
+                kind: PlacementConstraintKind::Fixed {
+                    instance: instance.clone(),
+                    position: Point2::new(Real::one() + symbolic::symbolic_zero(), Real::one()),
+                },
+            },
+        )]))
+        .unwrap_err();
+    assert_ne!(
+        error,
+        DesignEditError::PlacementConstraintConflict(instance)
+    );
+    assert_eq!(document, original);
+}
+
+/// Equal finding counts must not conflate a failed rotation and an undecided predicate.
+#[test]
+fn guard_placement_resolution_retains_its_refusal() {
+    let reject = |rotation_degrees| {
+        let mut document = fixture();
+        let original = document.clone();
+        let error = document
+            .apply_edit_batch(&batch(vec![DesignEdit::SetPlacementTransform {
+                instance: CircuitInstanceId::new("U1").unwrap(),
+                position: point(1, 1),
+                rotation_degrees,
+                side: BoardSide::Front,
+            }]))
+            .unwrap_err();
+        assert_eq!(document, original);
+        error
+    };
+    let constraint = PlacementConstraintId::new("rotations").unwrap();
+    assert_eq!(
+        reject(Real::from(45)),
+        DesignEditError::UnsatisfiedPlacementConstraints {
+            issues: vec![hypercircuit::PlacementResolutionIssue::DisallowedRotation(
+                constraint.clone()
+            )]
+        }
+    );
+    let DesignEditError::UnsatisfiedPlacementConstraints { issues } =
+        reject(symbolic::symbolic_zero())
+    else {
+        panic!("expected a placement validation report");
+    };
+    assert!(matches!(issues.as_slice(),
+        [hypercircuit::PlacementResolutionIssue::Undecided {constraint: id, ..}] if *id == constraint));
 }

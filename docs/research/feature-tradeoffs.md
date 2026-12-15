@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit native validation evidence (15 December 2026)
+
+Keep the first failing validator's findings, event positions and scheduling
+failure, and refuse to discard arc qualification. Semantic, edit and history
+errors grew from 32, 48 and 48 inline bytes to 48, 56 and 56 respectively.
+Preserving historical symbol geometry may store each distinct drawing in
+each retained layout. The loader buffers the document and has no aggregate
+work or memory budget.
+
+Two fresh processes per build ran the same interchange fixtures on x86_64
+Linux with rustc 1.100.0. Development counts include setup, assertions,
+allocations and reallocations. Bytes are requested sizes. The all-feature
+builds also agreed on every recorded dispatch row for these fixtures.
+
+| Fixture | `31c124ba4` requests / bytes | Retained requests / bytes | Dispatch events |
+| --- | ---: | ---: | ---: |
+| Semantic round trip | 863 / 145,700 | 863 / 145,700 | 240 |
+| v8 migration | 2,359 / 320,318 | 2,359 / 320,318 | 354 |
+| v19 symbol promotion | 798 / 93,722 | 800 / 93,833 | 14 |
+| Authored event trace | 950 / 164,235 | 950 / 164,235 | 243 |
+| Mixed board and route spans, including a bad radius | 13,755 / 2,514,764 | 13,747 / 2,508,620 | 3,035 |
+| New history round trip | 869 / 148,237 | 869 / 148,237 | 242 |
+
+Development rlib bytes fell from 127,902,004 to 127,765,220. Summed object
+text rose from 21,364,682 to 21,365,477 bytes. Probe text rose from
+39,421,321 to 39,431,197 bytes. The samples do not establish peak memory,
+timing or shipped size. Revisit drawing sharing on long histories with
+many layouts. See the native replay entry in [the audit](rustdoc-audit.md)
+for the probes and source revisions.
+
 ### Hypercircuit electrical evidence (15 December 2026)
 
 Keep local validation and occurrence-specific regulator identities.

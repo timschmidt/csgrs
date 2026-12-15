@@ -13,7 +13,7 @@ from check_rustdoc_items import item_coverage
 
 
 def check(inventory, root):
-    """Check authored ERC items, public paths and their local target descriptions."""
+    """Check electrical and native replay items, public paths and target descriptions."""
     report = json.loads(inventory.read_text())
     items = report["index"]
     crate = items[str(report["root"])]
@@ -21,6 +21,12 @@ def check(inventory, root):
         raise ValueError("expected a Hypercircuit inventory")
     source = Path(crate["span"]["filename"])
     files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs")}
+    modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
+               if "module" in items[str(key)]["inner"]}
+    required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
+    if "interchange" in modules:
+        files.update(str(source.parent / name) for name in ("interchange.rs", "interchange/json.rs"))
+        required.update({"SemanticDocument", "SemanticInterchangeError", "DesignHistory"})
     coverage = item_coverage(report, files)
     errors = [f"absent source {name}" for name in coverage["absent_sources"]]
     for row in coverage["missing"]:
@@ -47,7 +53,7 @@ def check(inventory, root):
         if f'id="reexport.{name}"' not in index:
             errors.append(f"missing rendered re-export of {name}")
 
-    for name in sorted({"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"} - names):
+    for name in sorted(required - names):
         errors.append(f"missing public path for {name}")
     if errors:
         raise SystemExit("\n".join(errors))
