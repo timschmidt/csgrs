@@ -1,5 +1,6 @@
 use super::*;
 
+/// Place a single square-sized primitive at x = 10²⁰ and require one front feature.
 fn pad(shape: &str, detail: &str) -> CopperFeature {
     let root = sexp::parse(&format!("(kicad_pcb (footprint fixture (pad 1 smd {shape} (at 100000000000000000000 0) (size 16384 16384) (layers F.Cu) {detail})))")).unwrap();
     let mut copper = Vec::new();
@@ -8,6 +9,7 @@ fn pad(shape: &str, detail: &str) -> CopperFeature {
     copper.remove(0)
 }
 
+/// Subtract the four corner deficits from the square using the exact disk area.
 #[test]
 fn rounded_pad_retains_native_arcs_after_parser_assembly() {
     let pad = pad("roundrect", "(roundrect_rratio 0.25)");
@@ -19,6 +21,7 @@ fn rounded_pad_retains_native_arcs_after_parser_assembly() {
     );
 }
 
+/// Check the remaining area after clipping all four corners at a quarter of the side.
 #[test]
 fn chamfered_pad_retains_native_corners_after_parser_assembly() {
     let pad = pad(
@@ -28,6 +31,7 @@ fn chamfered_pad_retains_native_corners_after_parser_assembly() {
     assert_eq!(pad.region.try_area().unwrap(), Scalar::from(234_881_024));
 }
 
+/// Check exact area and a displaced vertex after applying both trapezoid deltas.
 #[test]
 fn trapezoid_pad_retains_native_half_deltas_after_parser_assembly() {
     let pad = pad("trapezoid", "(rect_delta 2048 4096)");

@@ -1,5 +1,6 @@
 use super::*;
 
+/// Import a front pad with caller-supplied shape fields, retaining guarded regions.
 fn pads(shape: &str, parameters: &str) -> Vec<CopperFeature> {
     let root = sexp::parse(&format!(
         "(kicad_pcb (footprint fixture (at 0 0) (pad 1 smd {shape} (layers F.Cu) {parameters})))"
@@ -10,6 +11,7 @@ fn pads(shape: &str, parameters: &str) -> Vec<CopperFeature> {
     copper
 }
 
+/// Require a size diagnostic for missing, incomplete and nonfinite primitive dimensions.
 #[test]
 fn unavailable_primitive_sizes_remain_source_failures() {
     for shape in ["rect", "circle", "oval", "trapezoid", "roundrect"] {
@@ -29,6 +31,7 @@ fn unavailable_primitive_sizes_remain_source_failures() {
     }
 }
 
+/// Drop both plain and rounded rectangles when either dimension is exactly zero.
 #[test]
 fn explicit_zero_rectangle_dimensions_are_still_excluded() {
     for size in ["(size 0 2)", "(size 2 0)", "(size 0 0)"] {
@@ -37,6 +40,7 @@ fn explicit_zero_rectangle_dimensions_are_still_excluded() {
     }
 }
 
+/// Keep positive area for dimensions that underflow or overflow binary64.
 #[test]
 fn nonzero_sizes_outside_binary64_range_remain_native() {
     for shape in ["rect", "circle", "oval", "trapezoid", "roundrect"] {
@@ -64,6 +68,7 @@ fn nonzero_sizes_outside_binary64_range_remain_native() {
     }
 }
 
+/// Use the polygon's own coordinates even if the custom pad lacks a usable size.
 #[test]
 fn custom_primitive_does_not_require_an_unused_pad_size() {
     for size in ["", "(size inf 1)", "(size 1e-400 1)"] {
@@ -78,6 +83,7 @@ fn custom_primitive_does_not_require_an_unused_pad_size() {
     }
 }
 
+/// Require size evidence when an empty primitive list forces a fallback.
 #[test]
 fn empty_custom_fallback_retains_missing_size() {
     let copper = pads("custom", "(primitives)");
@@ -92,6 +98,7 @@ fn empty_custom_fallback_retains_missing_size() {
     );
 }
 
+/// Check exact area, anchor and right edge after translation to a large coordinate.
 #[test]
 fn retained_large_rectangle_survives_pad_assembly() {
     let copper = pads("rect", "(at 100000000000000000000 0) (size 16384 16384)");
@@ -110,6 +117,7 @@ fn retained_large_rectangle_survives_pad_assembly() {
     );
 }
 
+/// Preserve two outer lands with a shared drill and exact center with or without a layer table.
 #[test]
 fn front_and_back_copper_alias_expands_only_to_the_outer_layers() {
     let root = sexp::parse("(kicad_pcb (footprint fixture (at 0 0) (pad 1 np_thru_hole circle (at 2.89 -2.605 270) (size 0.65 0.65) (drill 0.65) (layers F&B.Cu *.Mask))))").unwrap();

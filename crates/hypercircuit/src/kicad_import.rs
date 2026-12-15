@@ -591,33 +591,60 @@ impl Importer {
         })
     }
 
-    /// Index .Cu declarations in encounter order. Keep stackup entries with name, type and
+    /// Index copper declarations in encounter order. Slots and names
+    /// must be distinct. Do not assume the writer's legacy slot numbering
+    /// for newer input. Keep stackup entries with name, type and
     /// thickness, then append any missing conductors using the fallback.
     fn parse_layers(&mut self) -> Result<PcbStackup, KiCadImportError> {
-        let layer_nodes = self
-            .root
-            .named_child("layers")
+        let table = {
+            let mut tables = self.root.named_children("layers");
+            let table = tables.next();
+            if tables.next().is_some() {
+                return Err(KiCadImportError::Parse(
+                    "multiple KiCad layer tables".into(),
+                ));
+            }
+            table
+        };
+        let mut declared = Vec::new();
+        let mut slots = BTreeSet::new();
+        for node in table
             .into_iter()
-            .flat_map(|layers| layers.children().iter().skip(1))
-            .filter(|layer| layer.atom_at(1).is_some_and(|name| name.ends_with(".Cu")))
-            .cloned()
-            .collect::<Vec<_>>();
-        if layer_nodes.is_empty() {
+            .flat_map(|table| table.children().iter().skip(1))
+        {
+            let Some(name) = node.atom_at(1).filter(|name| name.ends_with(".Cu")) else {
+                continue;
+            };
+            let slot = node
+                .atom_at(0)
+                .and_then(|text| text.parse::<u16>().ok())
+                .ok_or_else(|| {
+                    KiCadImportError::Parse(format!("invalid copper slot for {name:?}"))
+                })?;
+            if !slots.insert(slot) {
+                return Err(KiCadImportError::Parse(format!(
+                    "duplicate copper slot {slot}"
+                )));
+            }
+            if matches!(name, "*.Cu" | "*In.Cu" | "F&B.Cu") {
+                return Err(KiCadImportError::Parse(format!(
+                    "copper mask {name:?} used as a layer name"
+                )));
+            }
+            let index = u16::try_from(declared.len())
+                .map_err(|_| KiCadImportError::Parse("too many copper layers".into()))?;
+            let trace = TraceLayer(index);
+            if self.layers.insert(name.into(), trace).is_some() {
+                return Err(KiCadImportError::Parse(format!(
+                    "duplicate copper layer {name:?}"
+                )));
+            }
+            declared.push((name.to_owned(), trace));
+        }
+        if declared.is_empty() {
             return Err(KiCadImportError::UnknownCopperLayer(
                 "no declared copper layers".into(),
             ));
-        }
-        let mut declared = Vec::new();
-        for (index, node) in layer_nodes.into_iter().enumerate() {
-            let name = node
-                .atom_at(1)
-                .expect("filtered layer has a name")
-                .to_owned();
-            let index = u16::try_from(index)
-                .map_err(|_| KiCadImportError::Parse("too many copper layers".into()))?;
-            let trace = TraceLayer(index);
-            self.layers.insert(name.clone(), trace);
-            declared.push((name, trace));
         }
 
         let stackup = self
@@ -1836,15 +1863,13 @@ impl Importer {
             .ok_or_else(|| KiCadImportError::UnknownCopperLayer(name.into()))
     }
 
-    /// Expand `*.Cu` and named copper into sorted unique layer indices. Ignore other names and
-    /// reject undeclared copper.
+    /// Expand masks for all, inner or outer copper to sorted distinct
+    /// indices. Ignore non-copper names and reject undeclared copper.
     fn expand_layers(&self, names: &[String]) -> Result<Vec<TraceLayer>, KiCadImportError> {
         let mut layers = Vec::new();
         for name in names {
-            if name == "*.Cu" {
-                layers.extend(self.layers.values().copied());
-            } else if name.ends_with(".Cu") {
-                layers.push(self.layer_named(name)?);
+            if !crate::kicad::expand_copper_layer(name, &self.layers, &mut layers) {
+                return Err(KiCadImportError::UnknownCopperLayer(name.clone()));
             }
         }
         layers.sort_unstable();

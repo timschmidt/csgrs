@@ -7,7 +7,7 @@
 //! Both syntax trees reside in memory. Neither nesting nor total work has an
 //! import-wide budget.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{UndecidedOrder, required_order};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
@@ -240,11 +240,20 @@ pub enum KiCadLibraryImportError {
         /// Requested symbol whose parent chain failed.
         String,
     ),
-    /// A scalar was missing or malformed, or a geometric comparison was undecided.
+    /// Strict comparison could not establish an option sign or geometry order.
+    UndecidedComparison {
+        /// Option name or construction requiring the decision.
+        field: String,
+        /// Requested refinement or missing capability.
+        needed: hyperlimit::RefinementNeed,
+        /// Last stage reached by the strict comparison.
+        stage: hyperlimit::Escalation,
+    },
+    /// A scalar was missing or malformed.
     InvalidNumber {
         /// Destination or operation requiring a decision.
         field: String,
-        /// Source spelling, empty for absence, or a comparison diagnostic.
+        /// Source spelling, empty for absence.
         token: String,
     },
     /// A native identity could not become a stable retained id.
@@ -264,12 +273,17 @@ pub enum KiCadLibraryImportError {
         /// Pad number absent from the electrical model.
         String,
     ),
-    /// A required option was absent or its positivity was unproved.
+    /// A required option was absent or a dimension was proven nonpositive.
     InvalidOptions(
         /// Unmet policy requirements.
         String,
     ),
-    /// Resulting portable part failed authoritative validation.
+    /// Preserve the underlying portable-part validation failure.
+    PartValidation(
+        /// Typed package diagnostic, also available through the error chain.
+        Box<PackageResolutionError>,
+    ),
+    /// Legacy validation message. New failures use [`Self::PartValidation`].
     InvalidPortablePart(
         /// Display text of the package validation failure.
         String,
@@ -290,6 +304,17 @@ impl Display for KiCadLibraryImportError {
             Self::MissingSymbol(symbol) => write!(formatter, "KiCad symbol {symbol} is absent"),
             Self::InvalidSymbolInheritance(symbol) => {
                 write!(formatter, "invalid KiCad symbol inheritance for {symbol}")
+            }
+            Self::UndecidedComparison {
+                field,
+                needed,
+                stage,
+            } => write!(
+                formatter,
+                "KiCad library comparison unresolved for {field} at {stage:?} ({needed:?})"
+            ),
+            Self::PartValidation(error) => {
+                write!(formatter, "invalid imported portable part: {error}")
             }
             Self::InvalidNumber { field, token } => {
                 write!(formatter, "invalid KiCad number {token:?} for {field}")
@@ -313,7 +338,15 @@ impl Display for KiCadLibraryImportError {
     }
 }
 
-impl std::error::Error for KiCadLibraryImportError {}
+impl std::error::Error for KiCadLibraryImportError {
+    /// Expose package validation without forcing callers to parse the message.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::PartValidation(error) => Some(error.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 impl KiCadPartLibraryImportReport {
     /// Read one `kicad_symbol_lib` and one `footprint` or legacy `module`.
@@ -356,9 +389,8 @@ impl KiCadPartLibraryImportReport {
             symbol: Some(symbol),
             land_pattern: Some(land_pattern),
         };
-        part.validate().map_err(|error| {
-            KiCadLibraryImportError::InvalidPortablePart(package_error_text(error))
-        })?;
+        part.validate()
+            .map_err(|error| KiCadLibraryImportError::PartValidation(Box::new(error)))?;
         Ok(Self {
             part,
             symbol_properties: properties,
@@ -786,12 +818,7 @@ impl LibraryImporter {
         }
         let mut width = max_x - min_x;
         let mut height = max_y - min_y;
-        if width.predicate_le(&Real::zero()).ok_or_else(|| {
-            KiCadLibraryImportError::InvalidNumber {
-                field: "symbol.bounds.width".into(),
-                token: "indeterminate".into(),
-            }
-        })? {
+        if !library_order(&width, &Real::zero(), "symbol.bounds.width")?.is_gt() {
             width = self.options.minimum_symbol_body_extent.clone();
             self.omissions
                 .push(KiCadLibraryImportOmission::MinimumSymbolBodyExtent {
@@ -799,12 +826,7 @@ impl LibraryImporter {
                     axis: "x".into(),
                 });
         }
-        if height.predicate_le(&Real::zero()).ok_or_else(|| {
-            KiCadLibraryImportError::InvalidNumber {
-                field: "symbol.bounds.height".into(),
-                token: "indeterminate".into(),
-            }
-        })? {
+        if !library_order(&height, &Real::zero(), "symbol.bounds.height")?.is_gt() {
             height = self.options.minimum_symbol_body_extent.clone();
             self.omissions
                 .push(KiCadLibraryImportOmission::MinimumSymbolBodyExtent {
@@ -897,7 +919,7 @@ impl LibraryImporter {
                     }
                 }
             };
-            let copper_layers = self.pad_copper_layers(pad, number)?;
+            let copper_layers = self.pad_copper_layers(pad, number);
             let drill = self.pad_drill(pad, index)?;
             let plating = match (drill.is_some(), pad.atom_at(2)) {
                 (true, Some("np_thru_hole")) => Plating::NonPlated,
@@ -966,42 +988,28 @@ impl LibraryImporter {
         })
     }
 
-    /// Sort and deduplicate routing layers. Both `*.Cu` and `F&B.Cu`
-    /// currently expand to every configured layer. Report unknown copper
-    /// names and ignore non-copper layers.
-    fn pad_copper_layers(
-        &mut self,
-        pad: &Sexp,
-        number: &str,
-    ) -> Result<Vec<TraceLayer>, KiCadLibraryImportError> {
-        let names = pad
+    /// Expand all, outer and inner copper independently. Keep each
+    /// mapped index once in ascending order and report unmapped explicit
+    /// copper names. Ignore other process layers.
+    fn pad_copper_layers(&mut self, pad: &Sexp, number: &str) -> Vec<TraceLayer> {
+        let mut result = Vec::new();
+        for name in pad
             .named_child("layers")
-            .map(|layers| {
-                layers
-                    .children()
-                    .iter()
-                    .skip(1)
-                    .filter_map(Sexp::as_atom)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut result = BTreeSet::new();
-        for name in names {
-            if matches!(name, "*.Cu" | "F&B.Cu") {
-                result.extend(self.options.copper_layers.values().copied());
-            } else if name.ends_with(".Cu") {
-                if let Some(layer) = self.options.copper_layers.get(name) {
-                    result.insert(*layer);
-                } else {
-                    self.omissions
-                        .push(KiCadLibraryImportOmission::UnsupportedCopperLayer {
-                            pad: number.into(),
-                            layer: name.into(),
-                        });
-                }
+            .into_iter()
+            .flat_map(|layers| layers.children().iter().skip(1))
+            .filter_map(Sexp::as_atom)
+        {
+            if !crate::kicad::expand_copper_layer(name, &self.options.copper_layers, &mut result) {
+                self.omissions
+                    .push(KiCadLibraryImportOmission::UnsupportedCopperLayer {
+                        pad: number.into(),
+                        layer: name.into(),
+                    });
             }
         }
-        Ok(result.into_iter().collect())
+        result.sort_unstable();
+        result.dedup();
+        result
     }
 
     /// Read a round diameter or a centered oval slot. The smaller extent
@@ -1022,12 +1030,11 @@ impl LibraryImporter {
                 / Real::from(2))
             .map_err(|_| KiCadLibraryImportError::Parse("invalid slot drill".into()))?;
             let cutter = min_real(&width, &height)?;
-            let width_is_longer = width.predicate_ge(&height).ok_or_else(|| {
-                KiCadLibraryImportError::InvalidNumber {
-                    field: format!("footprint.pads[{index}].drill"),
-                    token: "indeterminate slot ordering".into(),
-                }
-            })?;
+            let width_is_longer = required_order(&width, &height)
+                .map_err(|error| {
+                    comparison_error(&format!("footprint.pads[{index}].drill"), error)
+                })?
+                .is_ge();
             let (start, end) = if width_is_longer {
                 (
                     Point2::new(-half_length.clone(), Real::zero()),
@@ -1175,15 +1182,10 @@ impl LibraryImporter {
             .map(|token| self.number(token, &format!("{field}.stroke")))
             .transpose()?;
         match width {
-            Some(width) => match width.predicate_gt(&Real::zero()) {
-                Some(true) => Ok((width, false)),
-                Some(false) => Ok((self.options.default_symbol_stroke_width.clone(), true)),
-                None => Err(KiCadLibraryImportError::InvalidNumber {
-                    field: field.into(),
-                    token: "indeterminate stroke width".into(),
-                }),
-            },
-            None => Ok((self.options.default_symbol_stroke_width.clone(), true)),
+            Some(width) if library_order(&width, &Real::zero(), field)?.is_gt() => {
+                Ok((width, false))
+            }
+            Some(_) | None => Ok((self.options.default_symbol_stroke_width.clone(), true)),
         }
     }
 
@@ -1392,20 +1394,24 @@ impl LibraryImporter {
     }
 }
 
-/// Require a nonblank export name, a nonempty layer map and proven positive
-/// fallbacks. An undecided sign currently produces the same error as a nonpositive one.
+/// Require a nonblank export name, proven positive fallback dimensions
+/// and a nonempty layer map. Keep the first unresolved comparison intact.
 fn validate_options(
     options: &KiCadPartLibraryImportOptions,
 ) -> Result<(), KiCadLibraryImportError> {
     if options.export_name.trim().is_empty()
-        || options
-            .default_symbol_stroke_width
-            .predicate_gt(&Real::zero())
-            != Some(true)
-        || options
-            .minimum_symbol_body_extent
-            .predicate_gt(&Real::zero())
-            != Some(true)
+        || !library_order(
+            &options.default_symbol_stroke_width,
+            &Real::zero(),
+            "default_symbol_stroke_width",
+        )?
+        .is_gt()
+        || !library_order(
+            &options.minimum_symbol_body_extent,
+            &Real::zero(),
+            "minimum_symbol_body_extent",
+        )?
+        .is_gt()
         || options.copper_layers.is_empty()
     {
         return Err(KiCadLibraryImportError::InvalidOptions(
@@ -1451,31 +1457,44 @@ fn layer_role(name: &str) -> LayerRole {
     }
 }
 
+/// Identify the failed comparison without changing the underlying policy receipt.
+fn comparison_error(field: &str, error: UndecidedOrder) -> KiCadLibraryImportError {
+    KiCadLibraryImportError::UndecidedComparison {
+        field: field.into(),
+        needed: error.needed,
+        stage: error.stage,
+    }
+}
+
+/// Require strict ordering before selecting a fallback, dimension or direction.
+fn library_order(
+    left: &Real,
+    right: &Real,
+    field: &str,
+) -> Result<std::cmp::Ordering, KiCadLibraryImportError> {
+    required_order(left, right).map_err(|error| comparison_error(field, error))
+}
+
 /// Keep the left value on equality and fail if the larger operand is undecided.
 fn max_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> {
-    match left.predicate_cmp(right) {
-        Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal) => Ok(left.clone()),
-        Some(std::cmp::Ordering::Less) => Ok(right.clone()),
-        None => Err(KiCadLibraryImportError::InvalidNumber {
-            field: "geometry ordering".into(),
-            token: "indeterminate".into(),
-        }),
-    }
+    Ok(
+        if library_order(left, right, "geometry ordering")?.is_lt() {
+            right
+        } else {
+            left
+        }
+        .clone(),
+    )
 }
 
 /// Keep the left value on equality and fail if the smaller operand is undecided.
 fn min_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> {
-    match left.predicate_cmp(right) {
-        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(left.clone()),
-        Some(std::cmp::Ordering::Greater) => Ok(right.clone()),
-        None => Err(KiCadLibraryImportError::InvalidNumber {
-            field: "geometry ordering".into(),
-            token: "indeterminate".into(),
-        }),
-    }
-}
-
-/// Retain only the validator message in the legacy portable-part error.
-fn package_error_text(error: PackageResolutionError) -> String {
-    error.to_string()
+    Ok(
+        if library_order(left, right, "geometry ordering")?.is_gt() {
+            right
+        } else {
+            left
+        }
+        .clone(),
+    )
 }

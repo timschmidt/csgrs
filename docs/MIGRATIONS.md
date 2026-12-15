@@ -5,6 +5,37 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## KiCad copper selection and failure reporting (2026-12-15)
+
+Hypercircuit board import expects one layer table. Give each copper
+layer a distinct name and unsigned 16-bit slot. Declare conductors in
+stack order, including when slot numbers follow a different order.
+Reserve `*.Cu` for all copper, `F&B.Cu` for the two faces and `*In.Cu`
+for numbered inner layers. Use the same canonical names in a library's
+routing map. A library that used `F&B.Cu` to obtain inner lands must
+request them explicitly or use `*.Cu`. HyperDRC now expands `*In.Cu`
+and counts a layer once per primitive even when selectors overlap.
+Regenerate saved results that depended on the former interpretation.
+
+The Hypercircuit 20240108 writer assigns canonical copper names by
+stack position. Inspect `StackupLayerNameLowered` for source names.
+A drill no longer expands a subset of lands to every copper layer.
+Supply every referenced routing index in the stackup. Review omissions
+on the export report even if no design rule sidecar was generated.
+
+Update exhaustive error matches before rebuilding.
+
+- `KiCadExportError` distinguishes `ZeroDecimalPlaces`, `InvalidCircuit`,
+  `InvalidLayout`, `TooManyConductors` and `UnknownCopperLayer`.
+  The two validation variants carry the original issue lists.
+  `InvalidDesign` remains a guard for class resolution.
+  The selected file version accepts at most 32 conductors.
+- `KiCadLibraryImportError::UndecidedComparison` carries the field,
+  refinement need and escalation stage. Handle it separately from an
+  invalid dimension or malformed number. Use `PartValidation` or
+  `Error::source` to inspect a `PackageResolutionError`. The legacy
+  `InvalidPortablePart` variant remains available.
+
 ## Hypercircuit KiCad net and pad identity (2026-12-15)
 
 Use a bare positive signed 32-bit integer to refer to a net by code.

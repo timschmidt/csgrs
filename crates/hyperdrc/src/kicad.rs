@@ -18,12 +18,22 @@ mod pads;
 mod text;
 mod tracks;
 
-pub use tracks::{TrackLoadError, TrackLoadFailure};
+/// Identify the rejected straight segment through the loader's error chain.
+pub use tracks::TrackLoadError;
+/// Distinguish invalid source fields, undecided width, budget denial and construction errors.
+pub use tracks::TrackLoadFailure;
 
 use custom_pad::custom_pad_polygons;
 use footprint_graphics::parse_footprint_graphics;
 use graphics::parse_graphics;
-pub use model::{BoardModel, CopperFeature, CopperKind, DrillFeature};
+/// Collect layer features, drills and optional board and panel profiles for checks.
+pub use model::BoardModel;
+/// Keep a single layer's copper region together with its anchor and optional net.
+pub use model::CopperFeature;
+/// Select applicable checks by the source role of a copper feature.
+pub use model::CopperKind;
+/// Describe a circular drill or slot diameter proxy without a routed path.
+pub use model::DrillFeature;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -37,10 +47,18 @@ use crate::geometry::{
 use crate::sexp::{self, Sexp};
 use crate::{LayerMetadata, Scalar};
 
-/// Load a KiCad board, preserving exact source locations and native PCB regions.
+/// Read a UTF-8 board into layer-specific copper, drill hits and optional
+/// outline and panel profiles. Native pads and vias retain source expressions
+/// where supported. Graphics, zone boundaries and some track bodies pass
+/// through finite geometry. Loading alone cannot certify source fidelity.
+///
+/// Missing layers can suppress pads, malformed positions can suppress vias
+/// and failed pad or via construction can leave a region carrying an error.
+/// Consumers must check the region before using it.
 ///
 /// # Errors
 ///
+/// File and S-expression errors carry the source path.
 /// Straight tracks require one `start` and `end` pair and one nonnegative
 /// `width`. Malformed fields, unresolved signs, exhausted shared work budgets,
 /// and failed positive-width construction return a [`TrackLoadError`] through
@@ -104,12 +122,15 @@ pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {
     })
 }
 
+/// Index complete code and name pairs. The last declaration for a code wins.
 fn parse_nets(root: &Sexp) -> HashMap<i32, String> {
     root.named_children("net")
         .filter_map(|net| Some((net.i32_at(1)?, net.atom_at(2)?.to_string())))
         .collect()
 }
 
+/// Collect `.Cu` names in the first layer table in source order. Ignore slot
+/// numbers and retain repeated names until selector expansion.
 fn parse_declared_copper_layers(root: &Sexp) -> Vec<String> {
     // KiCad's board-level `(layers ...)` table is the authoritative expansion
     // context for `"*.Cu"` pad/via/graphics layer wildcards. See the KiCad
@@ -134,6 +155,11 @@ fn parse_declared_copper_layers(root: &Sexp) -> Vec<String> {
     layers
 }
 
+/// Place each retained pad region on every selected layer and append footprint
+/// graphics separately. Keep regions whose emptiness check fails so downstream
+/// checks can report construction errors. An invalid placement uses a zero
+/// diagnostic anchor and suppresses the drill. A missing layer list skips the
+/// whole pad. An empty selection can still contribute a drill.
 fn parse_footprints(
     root: &Sexp,
     nets: &HashMap<i32, String>,
@@ -208,6 +234,8 @@ fn parse_footprints(
     }
 }
 
+/// Flag named corners clockwise from top left. Missing or unknown names
+/// leave the corresponding corners unselected.
 fn chamfered_corners(pad: &Sexp) -> [bool; 4] {
     let Some(chamfer) = pad.named_child("chamfer") else {
         return [false; 4];
@@ -232,6 +260,10 @@ fn chamfered_corners(pad: &Sexp) -> [bool; 4] {
     ]
 }
 
+/// Stop on a straight-track error. Skip vias without a readable position.
+/// Keep a failed via disk as a guarded region. Each positioned via contributes
+/// one plated hit with the parsed drill diameter, falling back to the via size
+/// and then zero. Explicit via layers name individual lands here.
 fn parse_tracks_and_vias(
     root: &Sexp,
     nets: &HashMap<i32, String>,
@@ -296,6 +328,9 @@ fn parse_tracks_and_vias(
     Ok(())
 }
 
+/// Read a round diameter or the larger dimension of an oval or rectangular
+/// slot in millimeters. Return `None` for a missing or invalid dimension.
+/// This scalar omits slot orientation and does not validate positivity.
 fn drill_diameter_scalar(drill: &Sexp) -> Option<Scalar> {
     if drill.atom_at(1) == Some("oval") || drill.atom_at(1) == Some("rect") {
         let width = SourceScalar::parse(SourceUnit::KiCadMillimeter, drill.atom_at(2)?)?.value;
@@ -313,7 +348,7 @@ fn drill_diameter_scalar(drill: &Sexp) -> Option<Scalar> {
 /// copper. This keeps annular-ring and drill-spacing readiness checks aligned
 /// with the physical drill hit instead of the pad anchor. The affine transform
 /// convention matches the source field defined by the KiCad S-expression pad
-/// drill grammar.
+/// drill grammar. Missing or unprojectable offsets fall back to zero.
 fn drill_location_from_pad_scalar(
     drill: &Sexp,
     pad_location: &[Scalar; 2],
@@ -340,6 +375,9 @@ fn drill_location_from_pad_scalar(
     location
 }
 
+/// Import each zone outline as an independent finite polygon on the first
+/// `layer` or `unknown`. Anchor it at the first readable source vertex.
+/// This skips fill reconstruction, clearances and multilayer expansion.
 fn parse_zones(root: &Sexp, nets: &HashMap<i32, String>, copper: &mut Vec<CopperFeature>) {
     for zone in root.named_children("zone") {
         let net = net_name(zone, nets);
@@ -372,6 +410,8 @@ fn parse_zones(root: &Sexp, nets: &HashMap<i32, String>, copper: &mut Vec<Copper
     }
 }
 
+/// Build one finite polygon from at least three readable vertices. Return
+/// an empty list for shorter sequences. No simplicity check runs here.
 pub(super) fn polygons_from_pts(parent: &Sexp) -> Vec<Polygon<f64>> {
     let points = points_from_pts(parent);
 
@@ -382,6 +422,7 @@ pub(super) fn polygons_from_pts(parent: &Sexp) -> Vec<Polygon<f64>> {
     vec![polygon_from_points(points)]
 }
 
+/// Project the retained source vertices into binary64 in encounter order.
 pub(super) fn points_from_pts(parent: &Sexp) -> Vec<[f64; 2]> {
     points_from_pts_source(parent)
         .into_iter()
@@ -389,6 +430,7 @@ pub(super) fn points_from_pts(parent: &Sexp) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Concatenate the `xy` children of all `pts` lists, skipping unreadable pairs.
 pub(super) fn points_from_pts_source(parent: &Sexp) -> Vec<ParsedPoint2> {
     parent
         .named_children("pts")
@@ -397,21 +439,23 @@ pub(super) fn points_from_pts_source(parent: &Sexp) -> Vec<ParsedPoint2> {
         .collect()
 }
 
+/// Read a named coordinate pair for finite graphics, dropping its exact values and grid.
 pub(super) fn xy_from_child(parent: &Sexp, child_name: &str) -> Option<[f64; 2]> {
     Some(xy_from_child_source(parent, child_name)?.approximate)
 }
 
 /// Parse a KiCad two-coordinate child while retaining source-token exactness.
 ///
-/// Existing parser outputs remain `f64` compatibility geometry, but exact
-/// predicates can consume the retained [`Real`] values and source-grid facts.
-/// Representation information is retained until a predicate or adapter
-/// deliberately chooses an arithmetic package.
+/// Return `None` if the first matching child is absent, either token is
+/// invalid or the compatibility projection fails. Successful reads retain
+/// both [`Real`] values and the combined source-grid facts.
 pub(super) fn xy_from_child_source(parent: &Sexp, child_name: &str) -> Option<ParsedPoint2> {
     let child = parent.named_child(child_name)?;
     parsed_xy(child)
 }
 
+/// Prefer a readable direct width over a nested stroke width. Use the supplied
+/// default when both are absent or unreadable.
 pub(super) fn stroke_width(parent: &Sexp, default: f64) -> f64 {
     parent
         .named_child("width")
@@ -425,6 +469,8 @@ pub(super) fn stroke_width(parent: &Sexp, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// Copy immediate atoms after the list head. A missing list returns `None`
+/// and a present list without such atoms returns an empty vector.
 fn atom_values(list: Option<&Sexp>) -> Option<Vec<String>> {
     Some(
         list?
@@ -447,6 +493,8 @@ pub(super) struct ParsedPoint2 {
     pub grid: SourceGridFacts,
 }
 
+/// Parse two millimeter decimals and combine their grids. Require both
+/// finite projections even when the caller needs only the exact point.
 fn parsed_xy(node: &Sexp) -> Option<ParsedPoint2> {
     let x = SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(1)?)?;
     let y = SourceScalar::parse(SourceUnit::KiCadMillimeter, node.atom_at(2)?)?;
@@ -460,6 +508,8 @@ fn parsed_xy(node: &Sexp) -> Option<ParsedPoint2> {
     })
 }
 
+/// Resolve a numeric net through the table, then its inline label. Use a
+/// noninteger first atom directly. Missing names stay unassigned.
 fn net_name(item: &Sexp, nets: &HashMap<i32, String>) -> Option<String> {
     let net = item.named_child("net")?;
     if let Some(code) = net.i32_at(1) {
@@ -471,36 +521,54 @@ fn net_name(item: &Sexp, nets: &HashMap<i32, String>) -> Option<String> {
     net.atom_at(1).map(str::to_string)
 }
 
+/// Select each copper name once in first-use order. `F&B.Cu` selects the
+/// two faces. `*.Cu` uses the declared stack or both faces if absent.
+/// `*In.Cu` needs declared `InN.Cu` names with positive indices. Explicit
+/// `.Cu` names pass through even without a matching declaration.
 pub(super) fn expand_copper_layers(
     layers: &[String],
     declared_copper_layers: &[String],
 ) -> Vec<String> {
     let mut out = Vec::new();
+    let mut include = |name: &str| {
+        if !out.iter().any(|previous| previous == name) {
+            out.push(name.to_owned());
+        }
+    };
     for layer in layers {
         match layer.as_str() {
-            "F&B.Cu" => {
-                out.push("F.Cu".to_string());
-                out.push("B.Cu".to_string());
+            "*.Cu" if !declared_copper_layers.is_empty() => {
+                for name in declared_copper_layers {
+                    include(name);
+                }
+                log::trace!(
+                    "expanded KiCad *.Cu wildcard over declared copper layers: count={}",
+                    declared_copper_layers.len()
+                );
             }
-            "*.Cu" => {
-                if declared_copper_layers.is_empty() {
-                    out.push("F.Cu".to_string());
-                    out.push("B.Cu".to_string());
-                } else {
-                    out.extend(declared_copper_layers.iter().cloned());
-                    log::trace!(
-                        "expanded KiCad *.Cu wildcard over declared copper layers: count={}",
-                        declared_copper_layers.len()
-                    );
+            "F&B.Cu" | "*.Cu" => {
+                include("F.Cu");
+                include("B.Cu");
+            }
+            "*In.Cu" => {
+                for name in declared_copper_layers {
+                    if let Some(number) =
+                        name.strip_prefix("In").and_then(|n| n.strip_suffix(".Cu"))
+                        && number.parse::<u16>().is_ok_and(|index| index > 0)
+                    {
+                        include(name);
+                    }
                 }
             }
-            layer if layer.ends_with(".Cu") => out.push(layer.to_string()),
+            layer if layer.ends_with(".Cu") => include(layer),
             _ => {}
         }
     }
     out
 }
 
+/// Rotate a finite graphics point by mathematical degrees and translate it.
+/// Positive 90 degrees maps `(x, y)` to `(-y, x)` before translation.
 pub(super) fn rotate_translate(point: [f64; 2], origin: [f64; 2], angle_degrees: f64) -> [f64; 2] {
     let theta = angle_degrees.to_radians();
     let cos = theta.cos();
@@ -511,6 +579,8 @@ pub(super) fn rotate_translate(point: [f64; 2], origin: [f64; 2], angle_degrees:
     ]
 }
 
+/// Apply KiCad pad rotation in the source frame before adding the origin.
+/// Positive 90 degrees maps `(x, y)` to `(y, -x)` using real expressions.
 fn rotate_translate_scalar(
     point: &[Scalar; 2],
     origin: &[Scalar; 2],
@@ -526,10 +596,13 @@ fn rotate_translate_scalar(
     ]
 }
 
+/// Supply two exact zeros for omitted offsets and fallback diagnostic anchors.
 fn exact_origin() -> [Scalar; 2] {
     [Scalar::zero(), Scalar::zero()]
 }
 
+/// Average finite graphics coordinates componentwise. The intermediate
+/// sums can overflow even when the mathematical midpoint is finite.
 pub(super) fn midpoint(start: [f64; 2], end: [f64; 2]) -> [f64; 2] {
     [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]
 }
@@ -543,6 +616,7 @@ pub(crate) fn midpoint_scalar(start: &[Scalar; 2], end: &[Scalar; 2]) -> [Scalar
     ]
 }
 
+/// Exercise mixed board imports, exact source fields and finite report adapters.
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -558,6 +632,7 @@ mod tests {
         parse_tracks_and_vias, parse_zones, xy_from_child_source,
     };
 
+    /// Check that a mixed board yields copper, a via drill and an outline.
     #[test]
     fn parses_basic_kicad_board_features() {
         let path = std::env::temp_dir().join("hyperdrc-basic.kicad_pcb");
@@ -586,6 +661,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the placed anchor and nonempty projection of a custom polygon pad.
     #[test]
     fn parses_custom_pad_primitives() {
         let path = std::env::temp_dir().join("hyperdrc-custom-pad.kicad_pcb");
@@ -624,6 +700,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Bound the projected area and piece count of hollow custom pad strokes.
     #[test]
     fn parses_custom_pad_unfilled_primitives_as_stroked_geometry() {
         let path = std::env::temp_dir().join("hyperdrc-custom-pad-unfilled.kicad_pcb");
@@ -682,6 +759,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the sampled arc pieces and rotated pad anchor together.
     #[test]
     fn parses_custom_pad_arc_primitives() {
         let path = std::env::temp_dir().join("hyperdrc-custom-pad-arc.kicad_pcb");
@@ -733,6 +811,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check that curve strokes and the text proxy inherit pad ownership.
     #[test]
     fn parses_custom_pad_bezier_and_text_primitives() {
         let path = std::env::temp_dir().join("hyperdrc-custom-pad-bezier-text.kicad_pcb");
@@ -788,6 +867,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Measure nested stroke widths through both pad and panel projections.
     #[test]
     fn parses_modern_stroke_width_for_graphics_and_custom_pad_primitives() {
         let path = std::env::temp_dir().join("hyperdrc-stroke-widths.kicad_pcb");
@@ -836,6 +916,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the projected effect of the corner radius and retain the pad net.
     #[test]
     fn parses_roundrect_pads_with_rratio() {
         let path = std::env::temp_dir().join("hyperdrc-roundrect-pad.kicad_pcb");
@@ -871,6 +952,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Locate all four displaced trapezoid corners in the projected outline.
     #[test]
     fn parses_trapezoid_pads_with_rect_delta() {
         let path = std::env::temp_dir().join("hyperdrc-trapezoid-pad.kicad_pcb");
@@ -909,6 +991,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Verify exact mixed-corner area and boundary incidence before comparing the report.
     #[test]
     fn parses_chamfered_roundrect_pads() {
         let path = std::env::temp_dir().join("hyperdrc-chamfered-pad.kicad_pcb");
@@ -956,6 +1039,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the drilled center, diameter and net after applying a local offset.
     #[test]
     fn parses_pad_drill_offsets_in_rotated_pad_coordinates() {
         let path = std::env::temp_dir().join("hyperdrc-pad-drill-offset.kicad_pcb");
@@ -986,6 +1070,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check both outer copies of a rotated pad and their projected area.
     #[test]
     fn parses_rotated_footprint_and_pad_geometry_on_expanded_copper_layers() {
         let path = std::env::temp_dir().join("hyperdrc-rotated-pad.kicad_pcb");
@@ -1033,6 +1118,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Exclude the degenerate line while retaining both rotated primitives.
     #[test]
     fn custom_pad_primitives_skip_degenerate_lines_and_rotate_shapes() {
         let path = std::env::temp_dir().join("hyperdrc-custom-pad-antagonistic.kicad_pcb");
@@ -1074,6 +1160,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the placement, ownership and kinds of unnetted front graphics.
     #[test]
     fn parses_footprint_copper_graphics() {
         let path = std::env::temp_dir().join("hyperdrc-footprint-copper-graphics.kicad_pcb");
@@ -1160,6 +1247,50 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// A pad that names a face twice still contributes one land on that face.
+    #[test]
+    fn overlapping_copper_masks_preserve_first_occurrence() {
+        let layers = ["B.Cu".into(), "F&B.Cu".into(), "*.Cu".into()];
+        let declared = ["F.Cu".into(), "In1.Cu".into(), "B.Cu".into()];
+        assert_eq!(
+            super::expand_copper_layers(&layers, &declared),
+            ["B.Cu", "F.Cu", "In1.Cu"]
+        );
+    }
+
+    /// Check actual pad placement on a stack whose inner slots precede the back face.
+    #[test]
+    fn inner_copper_mask_selects_only_declared_inner_lands() {
+        let root = sexp::parse(
+            r#"(kicad_pcb
+              (layers (0 "F.Cu" signal) (4 "In1.Cu" signal)
+                      (6 "In2.Cu" signal) (2 "B.Cu" signal))
+              (footprint "P" (at 1 2)
+                (pad "1" thru_hole circle (at 0 0) (size 2 2)
+                  (drill 1) (layers "*In.Cu" "*.Mask"))))"#,
+        )
+        .unwrap();
+        let mut copper = Vec::new();
+        let mut drills = Vec::new();
+        parse_footprints(
+            &root,
+            &HashMap::new(),
+            &super::parse_declared_copper_layers(&root),
+            &mut copper,
+            &mut drills,
+        );
+        assert_eq!(drills.len(), 1);
+        assert_eq!(
+            copper
+                .iter()
+                .map(|pad| pad.layer.as_str())
+                .collect::<Vec<_>>(),
+            ["In1.Cu", "In2.Cu"]
+        );
+        assert!(super::expand_copper_layers(&["*In.Cu".into()], &[]).is_empty());
+    }
+
+    /// Count four copies each of a pad, graphic and via with just one drill hit.
     #[test]
     fn expands_wildcard_copper_layers_from_declared_kicad_layers() {
         let path = std::env::temp_dir().join("hyperdrc-declared-copper-layers.kicad_pcb");
@@ -1237,6 +1368,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check that both curve spellings produce positive-area front strokes.
     #[test]
     fn parses_footprint_bezier_alias_graphics() {
         let path = std::env::temp_dir().join("hyperdrc-footprint-bezier-alias.kicad_pcb");
@@ -1278,6 +1410,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Bound the area of unfilled graphic strokes and check their unnetted ownership.
     #[test]
     fn parses_footprint_unfilled_copper_graphics_as_strokes() {
         let path = std::env::temp_dir().join("hyperdrc-footprint-unfilled-graphics.kicad_pcb");
@@ -1333,6 +1466,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check that arc graphics contribute a panel profile.
     #[test]
     fn parses_panel_arcs() {
         let path = std::env::temp_dir().join("hyperdrc-panel-arc.kicad_pcb");
@@ -1355,6 +1489,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Require a positive projected panel area from the curve strokes.
     #[test]
     fn parses_panel_bezier_graphics() {
         let path = std::env::temp_dir().join("hyperdrc-panel-bezier.kicad_pcb");
@@ -1382,6 +1517,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Separate board and panel polygon areas by their declared layers.
     #[test]
     fn parses_graphic_polygons_for_edge_and_panel_layers() {
         let path = std::env::temp_dir().join("hyperdrc-graphic-polygons.kicad_pcb");
@@ -1422,6 +1558,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check slot diameter proxies and plating alongside a round hit.
     #[test]
     fn parses_oval_and_rect_drills_as_slot_keepouts() {
         let path = std::env::temp_dir().join("hyperdrc-slot-drills.kicad_pcb");
@@ -1465,6 +1602,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Require multiple panel outlines from the accepted layer aliases.
     #[test]
     fn parses_common_panelization_layer_names() {
         let path = std::env::temp_dir().join("hyperdrc-panel-layer-names.kicad_pcb");
@@ -1501,6 +1639,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Join shuffled edges into one projected outline of the expected area.
     #[test]
     fn unordered_edge_lines_are_stitched_into_single_outline_polygon() {
         let path = std::env::temp_dir().join("hyperdrc-unordered-edge-lines.kicad_pcb");
@@ -1524,6 +1663,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Keep distinct nearby endpoints separate during outline stitching.
     #[test]
     fn near_endpoint_edge_lines_are_not_stitched_by_float_tolerance() {
         let path = std::env::temp_dir().join("hyperdrc-near-edge-lines.kicad_pcb");
@@ -1549,6 +1689,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Preserve trailing decimal places in grid facts alongside exact coordinates.
     #[test]
     fn kicad_decimal_points_retain_exact_source_denominator() {
         let parsed = sexp::parse("(gr_line (start -1.25 2.500) (end 0 0))").unwrap();
@@ -1563,6 +1704,7 @@ mod tests {
         assert_eq!(point.exact[1], "2.500".parse::<Scalar>().unwrap());
     }
 
+    /// Verify disk area and point classifications on the original mixed fixture.
     #[test]
     fn coincident_track_keeps_its_disk_without_non_copper_fallback_shapes() {
         let path = std::env::temp_dir().join("hyperdrc-degenerate-geometry.kicad_pcb");
@@ -1613,6 +1755,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Skip a short zone outline while retaining the valid polygon and its net.
     #[test]
     fn zones_skip_underdefined_polygons_and_keep_valid_area() {
         let path = std::env::temp_dir().join("hyperdrc-zone-antagonistic.kicad_pcb");
@@ -1651,6 +1794,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Reject a board whose outer expression never closes.
     #[test]
     fn malformed_kicad_file_returns_error() {
         let path = std::env::temp_dir().join("hyperdrc-malformed.kicad_pcb");
@@ -1662,6 +1806,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Allow a board without copper, drill hits or an outline.
     #[test]
     fn minimal_empty_board_is_valid_and_empty() {
         let path = std::env::temp_dir().join("hyperdrc-empty.kicad_pcb");
@@ -1675,6 +1820,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Check the terminal segment error separately from guarded pad uncertainty.
     #[test]
     fn incomplete_track_rejects_load_while_pad_failure_remains_guarded() {
         let path = std::env::temp_dir().join("hyperdrc-incomplete.kicad_pcb");
@@ -1723,11 +1869,14 @@ mod tests {
     }
 }
 
+/// Compare native circular features with their report chords.
 #[cfg(test)]
 mod native_circle_tests;
 
+/// Exercise pad placement, layer selection and source dimensions beyond binary64.
 #[cfg(test)]
 mod rectangle_tests;
 
+/// Check native pad areas and boundary incidence at large coordinate offsets.
 #[cfg(test)]
 mod pad_primitive_tests;

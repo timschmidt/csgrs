@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### KiCad copper selection and export diagnostics (15 December 2026)
+
+Keep unique copper declarations, checked feature references, selected
+drilled lands and typed failure evidence. Both sidecars now consume one
+resolved net-class list. Review-board output reports name changes and
+policy omissions even when no custom rule can express the constraint.
+
+| Completed Hypercircuit fixture | `32db95a52` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Board export | 895 / 53,233 | 895 / 53,185 |
+| Edit and reimport | 5,364 / 273,364 | 5,348 / 272,662 |
+| Stackup and rule replay | 6,087 / 321,062 | 6,051 / 318,268 |
+| Composite class import | 3,187 / 180,109 | 3,169 / 178,712 |
+
+Two fresh development processes on each side agreed with matched layout
+dependencies on x86_64 Linux. Counts include fixture setup, checks and
+reallocations. Standalone rlib bytes changed from 92,065,158 to
+92,021,510 and summed object text from 10,892,445 to 10,891,344.
+Linked probe text grew from 31,253,261 to 31,276,301 bytes. The
+inline import report, export report and export error remained 824,
+168 and 48 bytes respectively. These measurements cover the four
+development probes only. Recheck deployed size, large layer maps,
+overlapping HyperDRC masks and repeated placements at release.
+See the [audit](rustdoc-audit.md) for replay inputs.
+
 ### KiCad connection identity and shared syntax reader (15 December 2026)
 
 Keep checked net identity, logical pad numbering and a reader which

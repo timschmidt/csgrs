@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- KiCad import checks copper declarations and distinguishes inner,
+  outer and all-layer masks. Export preserves drilled pad selections,
+  checks routing indices and reports unsupported class policy even
+  without a rule file. See the [migration notes](../../docs/MIGRATIONS.md)
+  for layer naming and typed export and library errors.
 - KiCad import distinguishes quoted net names from integer codes, rejects
   conflicting connections and reports duplicate library symbols. Board
   export preserves shared pin numbers. See the [migration notes](../../docs/MIGRATIONS.md)

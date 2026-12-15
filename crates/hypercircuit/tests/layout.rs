@@ -6,14 +6,14 @@ use hypercircuit::{
     AdapterKind, AssemblyOutputs, BoardId, BoardOutline, BoardSide, Circuit, CircuitId,
     CircuitInstance, CircuitInstanceId, ComponentId, CoordinateFrame2, CopperZone, DeviceModel,
     DeviceModelId, DeviceModelKind, DevicePin, DrillShape, KeepoutId, KeepoutScope,
-    KiCadExportOmission, KiCadExportOptions, KiCadImportError, KiCadImportOmission,
-    KiCadImportOptions, KiCadImportReport, LandPattern, LandPatternGraphic, LandPatternGraphicId,
-    LandPatternGraphicPrimitive, LandPatternId, LandPatternPad, LayerRole, LayoutValidationIssue,
-    Net, NetClass, NetClassId, NetId, PadId, PadPinMap, PadShape, PanelBoardInstance,
-    PanelDefinition, PcbDesignRules, PcbKeepout, PcbLayout, PcbPlacement, PcbRoute, PcbStackup,
-    PcbVia, PinBinding, PinElectricalKind, PinRef, Plating, Real, RigidTransform2, RouteId,
-    RoutingNetAliases, RoutingProblemReport, RoutingSolution, RoutingSolutionOmission,
-    StackupLayer, StackupLayerKind, TransientPolicy, ViaId, ZoneId,
+    KiCadExportError, KiCadExportOmission, KiCadExportOptions, KiCadImportError,
+    KiCadImportOmission, KiCadImportOptions, KiCadImportReport, LandPattern, LandPatternGraphic,
+    LandPatternGraphicId, LandPatternGraphicPrimitive, LandPatternId, LandPatternPad, LayerRole,
+    LayoutValidationIssue, Net, NetClass, NetClassId, NetId, PadId, PadPinMap, PadShape,
+    PanelBoardInstance, PanelDefinition, PcbDesignRules, PcbKeepout, PcbLayout, PcbPlacement,
+    PcbRoute, PcbStackup, PcbVia, PinBinding, PinElectricalKind, PinRef, Plating, Real,
+    RigidTransform2, RouteId, RoutingNetAliases, RoutingProblemReport, RoutingSolution,
+    RoutingSolutionOmission, StackupLayer, StackupLayerKind, TransientPolicy, ViaId, ZoneId,
 };
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, PcbViaStack, SpecctraRoute, TraceLayer, ViaDrillIntent};
@@ -1254,7 +1254,6 @@ fn kicad_project_never_retargets_custom_constraints() {
 /// An excessive formatting request must not panic, publish partial files or prevent retry.
 #[test]
 fn kicad_export_preserves_checked_rounding_failures() {
-    use hypercircuit::KiCadExportError;
     let (circuit, layout) = fixture();
     let err = layout
         .export_kicad(
@@ -1596,5 +1595,273 @@ fn kicad_net_unmapped_pad_cannot_take_a_logical_number() {
         matches!(layout.export_kicad(&circuit,KiCadExportOptions::default()),
         Err(hypercircuit::KiCadExportError::AmbiguousPad {land_pattern,pad})
         if land_pattern=="R_0603" && pad=="1")
+    );
+}
+
+/// Exercise the writer's legacy copper slots with distinct internal names in stack order.
+fn kicad_stack(conductors: u16) -> (Circuit, PcbLayout) {
+    let (circuit, mut layout) = fixture();
+    for position in 1..conductors - 1 {
+        layout.stackup.layers.insert(
+            usize::from(position),
+            StackupLayer {
+                name: format!("In{position}.Cu"),
+                kind: StackupLayerKind::Conductor(TraceLayer(position + 1)),
+                thickness: Real::one(),
+                material: None,
+            },
+        );
+    }
+    (circuit, layout)
+}
+
+/// The last representable interior conductor owns slot 30 exactly once.
+#[test]
+fn kicad_layer_capacity_is_checked_before_publication() {
+    let (circuit, layout) = kicad_stack(32);
+    let export = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap();
+    assert_eq!(
+        export
+            .board
+            .lines()
+            .filter(|l| l.ends_with(" signal)"))
+            .count(),
+        32
+    );
+    for slot in 1..31 {
+        assert!(
+            export
+                .board
+                .contains(&format!(r#"({slot} "In{slot}.Cu" signal)"#))
+        );
+    }
+    assert!(export.board.contains(r#"(31 "B.Cu" signal)"#));
+    let imported = read_net_board(&export.board).unwrap();
+    assert_eq!(imported.layout.zones[0].layer, TraceLayer(31));
+    let (circuit, layout) = kicad_stack(33);
+    assert!(layout.validate(&circuit).is_valid());
+    assert_eq!(
+        layout
+            .export_kicad(&circuit, KiCadExportOptions::default())
+            .unwrap_err(),
+        KiCadExportError::TooManyConductors(33)
+    );
+}
+
+/// Unknown pad and artwork layers cannot acquire a front copper connection.
+#[test]
+fn kicad_layer_unknown_references_cannot_select_front() {
+    for feature in ["surface", "through", "artwork"] {
+        let (circuit, mut layout) = fixture();
+        let pattern = &mut layout.land_patterns[0];
+        if feature == "artwork" {
+            pattern.graphics[0].layer = LayerRole::Copper(TraceLayer(7));
+        } else {
+            pattern.pads[0].copper_layers = vec![TraceLayer(7)];
+            if feature == "through" {
+                pattern.pads[0].drill = Some(DrillShape::Round {
+                    diameter: Real::one(),
+                });
+                pattern.pads[0].plating = Plating::Plated;
+            }
+        }
+        assert_eq!(
+            layout
+                .export_kicad(&circuit, KiCadExportOptions::default())
+                .unwrap_err(),
+            KiCadExportError::UnknownCopperLayer(TraceLayer(7))
+        );
+    }
+}
+
+/// A plated drill through a board does not imply a copper land on every layer.
+#[test]
+fn kicad_layer_drilled_pad_retains_its_selected_lands() {
+    let (circuit, mut layout) = kicad_stack(4);
+    let pad = &mut layout.land_patterns[0].pads[0];
+    pad.copper_layers = vec![TraceLayer(0), TraceLayer(1)];
+    pad.drill = Some(DrillShape::Round {
+        diameter: Real::one(),
+    });
+    pad.plating = Plating::Plated;
+    let export = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap();
+    let imported = read_net_board(&export.board).unwrap();
+    assert_eq!(
+        imported.layout.land_patterns[0].pads[0].copper_layers,
+        [TraceLayer(0), TraceLayer(3)]
+    );
+}
+
+/// Distinguish the outer pair, internal copper and the complete stack in board input.
+#[test]
+fn kicad_layer_masks_select_declared_conductors() {
+    for (mask, expected) in [
+        (r#""F&B.Cu""#, vec![0, 3]),
+        (r#""*In.Cu""#, vec![1, 2]),
+        (r#""*.Cu""#, vec![0, 1, 2, 3]),
+        (r#""In1.Cu" "F&B.Cu" "B.Cu""#, vec![0, 1, 3]),
+    ] {
+        let board = format!(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal)
+            (6 "In2.Cu" signal) (2 "B.Cu" signal))
+            (footprint "P" (at 1 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers {mask} "F.Mask")))
+            (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts")))"#
+        );
+        let report = read_net_board(&board).unwrap();
+        assert_eq!(
+            report.layout.land_patterns[0].pads[0].copper_layers,
+            expected.into_iter().map(TraceLayer).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Ambiguous layer declarations cannot reassign a feature by source order.
+#[test]
+fn kicad_layer_declarations_are_unambiguous() {
+    for entry in [
+        r#"(2 "F.Cu" signal)"#,
+        r#"(0 "B.Cu" signal)"#,
+        r#"(2 "*.Cu" signal)"#,
+    ] {
+        let board = format!(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) {entry})
+          (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts")))"#
+        );
+        assert!(matches!(
+            read_net_board(&board),
+            Err(KiCadImportError::Parse(_))
+        ));
+    }
+}
+
+/// Stackup and feature references must use the same canonical names after lowering.
+#[test]
+fn kicad_layer_custom_names_are_reported_and_replayable() {
+    let (circuit, mut layout) = fixture();
+    layout.stackup.layers[0].name = "signal top".into();
+    layout.stackup.layers[2].name = "signal bottom".into();
+    let export = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap();
+    for (layer, emitted) in [("signal top", "F.Cu"), ("signal bottom", "B.Cu")] {
+        assert!(
+            export
+                .omissions
+                .contains(&KiCadExportOmission::StackupLayerNameLowered {
+                    layer: layer.into(),
+                    emitted: emitted.into()
+                })
+        );
+    }
+    let imported = read_net_board(&export.board).unwrap();
+    assert_eq!(imported.layout.routes[0].layer, TraceLayer(0));
+    assert_eq!(imported.layout.zones[0].layer, TraceLayer(1));
+    assert_eq!(imported.layout.stackup.layers[2].name, "B.Cu");
+}
+
+/// Class intent which cannot enter a custom rule must still appear in the report.
+#[test]
+fn kicad_layer_unemitted_class_keeps_policy_evidence() {
+    let (circuit, mut layout) = fixture();
+    let via = hypercircuit::ViaStyleId::new("drilled").unwrap();
+    layout.rules.via_styles.push(hypercircuit::ViaStyle {
+        id: via.clone(),
+        land_diameter: Real::from(2),
+        drill_diameter: Real::one(),
+        plating: Plating::Plated,
+        mask: Default::default(),
+        allowed_spans: Vec::new(),
+    });
+    let base = NetClass {
+        id: NetClassId::new("base").unwrap(),
+        parent: None,
+        nets: Vec::new(),
+        min_trace_width: None,
+        preferred_trace_width: None,
+        min_clearance: None,
+        preferred_via_land_diameter: None,
+        preferred_via_drill_diameter: None,
+        preferred_via_style: Some(via),
+        max_length: None,
+        max_via_count: None,
+        target_impedance_ohms: Some(Real::from(50)),
+        impedance_tolerance_ohms: None,
+        requires_reference_plane: true,
+    };
+    let derived = NetClass {
+        id: NetClassId::new("derived").unwrap(),
+        parent: Some(base.id.clone()),
+        nets: vec![NetId::new("SIGNAL").unwrap()],
+        preferred_via_style: None,
+        target_impedance_ohms: None,
+        requires_reference_plane: false,
+        ..base.clone()
+    };
+    layout.rules.net_classes = vec![base, derived];
+    let report = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap();
+    assert!(report.design_rules.is_none());
+    assert!(report.design_rule_projections.is_empty());
+    assert!(report.project.is_some());
+    assert!(
+        report
+            .omissions
+            .contains(&KiCadExportOmission::NetClassInheritanceLowered {
+                net_class: "derived".into()
+            })
+    );
+    for class in ["base", "derived"] {
+        assert!(
+            report
+                .omissions
+                .contains(&KiCadExportOmission::NetClassSignalIntegrityPolicy {
+                    net_class: class.into()
+                })
+        );
+        assert!(
+            report
+                .omissions
+                .contains(&KiCadExportOmission::NetClassViaStylePreference {
+                    net_class: class.into(),
+                    via_style: "drilled".into()
+                })
+        );
+    }
+}
+
+/// Validation findings must remain distinguishable from an invalid formatting request.
+#[test]
+fn kicad_layer_export_separates_precision_and_validation_failures() {
+    let (mut circuit, mut layout) = fixture();
+    let precision = layout
+        .export_kicad(&circuit, KiCadExportOptions { decimal_places: 0 })
+        .unwrap_err();
+    layout.routes[0].layer = TraceLayer(7);
+    let physical = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap_err();
+    circuit.nets.push(circuit.nets[0].clone());
+    let logical = layout
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap_err();
+    assert_eq!(precision, KiCadExportError::ZeroDecimalPlaces);
+    assert_eq!(
+        physical,
+        KiCadExportError::InvalidLayout(vec![LayoutValidationIssue::UnknownRouteLayer {
+            route: layout.routes[0].id.clone(),
+            layer: TraceLayer(7),
+        }])
+    );
+    assert_eq!(
+        logical,
+        KiCadExportError::InvalidCircuit(vec![
+            hypercircuit::CircuitValidationIssue::DuplicateNet(circuit.nets[0].id.clone()),
+            hypercircuit::CircuitValidationIssue::MultipleGroundNets,
+        ])
     );
 }

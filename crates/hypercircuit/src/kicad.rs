@@ -38,6 +38,41 @@ pub(crate) fn unique_text(base: &str, used: &mut BTreeSet<String>, index: usize)
     candidate
 }
 
+/// Expand a board or library copper selector into the caller's routing
+/// indices. Outer and inner membership depend on the native names, never
+/// the numeric order of the configured indices. Leave sorting and duplicate
+/// removal to the caller. Return false only for an unmapped explicit copper
+/// name, which a board rejects and a library records as an omission.
+pub(crate) fn expand_copper_layer(
+    name: &str,
+    declared: &BTreeMap<String, TraceLayer>,
+    layers: &mut Vec<TraceLayer>,
+) -> bool {
+    match name {
+        "*.Cu" => layers.extend(declared.values().copied()),
+        "F&B.Cu" => layers.extend(
+            ["F.Cu", "B.Cu"]
+                .iter()
+                .filter_map(|key| declared.get(*key).copied()),
+        ),
+        "*In.Cu" => layers.extend(declared.iter().filter_map(|(key, layer)| {
+            let number = key.strip_prefix("In")?.strip_suffix(".Cu")?;
+            number
+                .parse::<u16>()
+                .is_ok_and(|index| index > 0)
+                .then_some(*layer)
+        })),
+        name if name.ends_with(".Cu") => {
+            let Some(layer) = declared.get(name) else {
+                return false;
+            };
+            layers.push(*layer);
+        }
+        _ => {}
+    }
+    true
+}
+
 /// Walk the four corners of a local, axis-aligned KiCad rectangle from its authored start.
 pub(crate) fn rectangle_vertices(start: Point2, end: Point2) -> [Point2; 4] {
     let second = Point2::new(end.x.clone(), start.y.clone());
@@ -153,7 +188,7 @@ pub enum KiCadExportOmission {
     StackupLayerNameLowered {
         /// Authored stackup name.
         layer: String,
-        /// Replacement dielectric or outside mask name.
+        /// Canonical emitted name for the conductor, dielectric or outside mask.
         emitted: String,
     },
     /// Net-class inheritance was flattened into one effective custom rule.
@@ -286,7 +321,31 @@ pub enum KiCadExportError {
         /// Physical pad without an unambiguous number.
         pad: String,
     },
-    /// Zero decimal places, invalid circuit or board, or failed class resolution.
+    /// This writer requires at least one fractional place.
+    ZeroDecimalPlaces,
+    /// Logical validation failed before layout validation.
+    InvalidCircuit(
+        /// Circuit issues in validation order.
+        Vec<crate::CircuitValidationIssue>,
+    ),
+    /// The circuit passed but the board failed structural checks.
+    InvalidLayout(
+        /// Board issues including any undecided predicate receipts.
+        Vec<crate::LayoutValidationIssue>,
+    ),
+    /// The selected 20240108 board format has only 32 copper slots.
+    TooManyConductors(
+        /// Number of conductors requested by the stackup.
+        usize,
+    ),
+    /// A feature requested a routing index absent from the exported stackup.
+    UnknownCopperLayer(
+        /// Exact index on the retained feature.
+        TraceLayer,
+    ),
+    /// Legacy general validation error. New structural failures carry
+    /// their issue lists. This remains a guard for failed class resolution
+    /// after structural validation.
     InvalidDesign,
     /// A board arc could not supply a midpoint. This legacy variant also covers
     /// an unknown sweep. Decimal failures use [`Self::DecimalProjection`].
@@ -314,6 +373,28 @@ impl Display for KiCadExportError {
             Self::AmbiguousPad { land_pattern, pad } => write!(
                 formatter,
                 "ambiguous KiCad pad number for {land_pattern:?} pad {pad:?}"
+            ),
+            Self::ZeroDecimalPlaces => {
+                formatter.write_str("KiCad export requires at least one fractional place")
+            }
+            Self::InvalidCircuit(issues) => write!(
+                formatter,
+                "KiCad export found {} circuit issue(s)",
+                issues.len()
+            ),
+            Self::InvalidLayout(issues) => write!(
+                formatter,
+                "KiCad export found {} layout issue(s)",
+                issues.len()
+            ),
+            Self::TooManyConductors(count) => write!(
+                formatter,
+                "KiCad export needs {count} copper slots but has 32"
+            ),
+            Self::UnknownCopperLayer(index) => write!(
+                formatter,
+                "no KiCad copper layer for routing index {}",
+                index.0
             ),
             Self::InvalidDesign => formatter.write_str("cannot export an invalid circuit layout"),
             Self::NonFiniteScalar(field) => {
@@ -344,6 +425,11 @@ impl PcbLayout {
     /// project and rule companions in memory. Inspect [`KiCadExportReport::omissions`]
     /// for skipped geometry, chord substitutions and unsupported process intent.
     ///
+    /// The 20240108 writer assigns up to 32 conductors in stack order.
+    /// It reports canonical name changes and fails on missing copper indices.
+    /// Both companions use the same resolved net classes. Inspect policy
+    /// omissions even when the report has no custom rules.
+    ///
     /// Dimensions use [`Real::try_fixed_decimal`] with a refinement floor of
     /// `-4096` bits for the underlying computable. The floor bounds each rounding
     /// search separately. It does not limit total work. A successful projection
@@ -354,11 +440,16 @@ impl PcbLayout {
         circuit: &Circuit,
         options: KiCadExportOptions,
     ) -> Result<KiCadExportReport, KiCadExportError> {
-        if options.decimal_places == 0
-            || !circuit.validate().is_valid()
-            || !self.validate(circuit).is_valid()
-        {
-            return Err(KiCadExportError::InvalidDesign);
+        if options.decimal_places == 0 {
+            return Err(KiCadExportError::ZeroDecimalPlaces);
+        }
+        let logical = circuit.validate();
+        if !logical.is_valid() {
+            return Err(KiCadExportError::InvalidCircuit(logical.issues));
+        }
+        let physical = self.validate(circuit);
+        if !physical.is_valid() {
+            return Err(KiCadExportError::InvalidLayout(physical.issues));
         }
         let mut emitter = Emitter::new(options);
         let net_numbers = circuit
@@ -367,7 +458,7 @@ impl PcbLayout {
             .enumerate()
             .map(|(index, net)| (net.id.clone(), index + 1))
             .collect::<BTreeMap<_, _>>();
-        let conductor_layers = conductor_layers(self);
+        let conductor_layers = conductor_layers(self, &mut emitter)?;
         let thickness = self
             .stackup
             .layers
@@ -411,9 +502,13 @@ impl PcbLayout {
         writeln!(emitter.board, "    (49 \"F.CrtYd\" user)")
             .map_err(|_| KiCadExportError::Formatting)?;
         writeln!(emitter.board, "  )").map_err(|_| KiCadExportError::Formatting)?;
-        emit_stackup(&mut emitter, self)?;
-        emit_design_rules(&mut emitter, self)?;
-        emit_project_settings(&mut emitter, self)?;
+        emit_stackup(&mut emitter, self, &conductor_layers)?;
+        let resolved = self
+            .rules
+            .resolve_net_classes()
+            .map_err(|_| KiCadExportError::InvalidDesign)?;
+        emit_design_rules(&mut emitter, self, &resolved)?;
+        emit_project_settings(&mut emitter, self, &resolved)?;
         for net in &circuit.nets {
             writeln!(
                 emitter.board,
@@ -445,7 +540,7 @@ impl PcbLayout {
                 BoardSide::Back => conductor_layers.last(),
             }
             .map(|(_, name, _)| name.as_str())
-            .unwrap_or("F.Cu");
+            .expect("layout validation requires a conductor");
             let x = emitter.number(
                 &format!("placement.{}.x", placement.instance.as_str()),
                 &placement.position.x,
@@ -533,7 +628,7 @@ impl PcbLayout {
                     crate::PcbRouteSegment::Line(_) => writeln!(
                         emitter.board,
                         "  (segment (start {x0} {y0}) (end {x1} {y1}) (width {width}) (layer {}) (net {}))",
-                        quote(layer_name(&conductor_layers, route.layer)),
+                        quote(layer_name(&conductor_layers, route.layer)?),
                         net_numbers[&route.net]
                     )
                     .map_err(|_| KiCadExportError::Formatting)?,
@@ -550,7 +645,7 @@ impl PcbLayout {
                         writeln!(
                             emitter.board,
                             "  (arc (start {x0} {y0}) (mid {xm} {ym}) (end {x1} {y1}) (width {width}) (layer {}) (net {}))",
-                            quote(layer_name(&conductor_layers, route.layer)),
+                            quote(layer_name(&conductor_layers, route.layer)?),
                             net_numbers[&route.net]
                         )
                         .map_err(|_| KiCadExportError::Formatting)?;
@@ -598,8 +693,8 @@ impl PcbLayout {
             writeln!(
                 emitter.board,
                 "  (via (at {x} {y}) (size {size}) (drill {drill}) (layers {} {}) (net {}))",
-                quote(layer_name(&conductor_layers, via.start_layer)),
-                quote(layer_name(&conductor_layers, via.end_layer)),
+                quote(layer_name(&conductor_layers, via.start_layer)?),
+                quote(layer_name(&conductor_layers, via.end_layer)?),
                 net_numbers[&via.net]
             )
             .map_err(|_| KiCadExportError::Formatting)?;
@@ -621,7 +716,7 @@ impl PcbLayout {
                 "  (zone (net {}) (net_name {}) (layer {}) (hatch edge 0.5)",
                 net_numbers[&zone.net],
                 quote(zone.net.as_str()),
-                quote(layer_name(&conductor_layers, zone.layer))
+                quote(layer_name(&conductor_layers, zone.layer)?)
             )
             .map_err(|_| KiCadExportError::Formatting)?;
             writeln!(emitter.board, "    (priority {})", zone.priority)
@@ -849,7 +944,11 @@ impl Emitter {
 
 /// Write retained layer thicknesses and materials in order. Canonicalize outside mask
 /// names and project internal masks and custom kinds to numbered dielectric cores.
-fn emit_stackup(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadExportError> {
+fn emit_stackup(
+    emitter: &mut Emitter,
+    layout: &PcbLayout,
+    conductors: &[ConductorLayer],
+) -> Result<(), KiCadExportError> {
     let conductor_positions = layout
         .stackup
         .layers
@@ -867,7 +966,9 @@ fn emit_stackup(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadEx
     writeln!(emitter.board, "    (stackup").map_err(|_| KiCadExportError::Formatting)?;
     for (index, layer) in layout.stackup.layers.iter().enumerate() {
         let (name, kind) = match &layer.kind {
-            StackupLayerKind::Conductor(_) => (layer.name.clone(), "copper".to_owned()),
+            StackupLayerKind::Conductor(index) => {
+                (layer_name(conductors, *index)?.into(), "copper".to_owned())
+            }
             StackupLayerKind::Dielectric => {
                 dielectric_index += 1;
                 let canonical = format!("dielectric {dielectric_index}");
@@ -952,15 +1053,40 @@ fn emit_stackup(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadEx
 
 /// Build version 1 net-name conditions for expressible names with effective width,
 /// clearance, length or via-count limits. Skip empty conditions and classes without
-/// bounds. Class-specific inheritance, style and signal-integrity notices accompany
-/// emitted rules only.
-fn emit_design_rules(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadExportError> {
-    let resolved = layout
-        .rules
-        .resolve_net_classes()
-        .map_err(|_| KiCadExportError::InvalidDesign)?;
+/// bounds. Report inherited, via-style and signal-integrity intent for every
+/// class, even if the writer cannot emit a condition or constraint.
+fn emit_design_rules(
+    emitter: &mut Emitter,
+    layout: &PcbLayout,
+    resolved: &[crate::ResolvedNetClass],
+) -> Result<(), KiCadExportError> {
     let mut contents = String::from("(version 1)\n");
     for (authored, effective) in layout.rules.net_classes.iter().zip(resolved) {
+        if authored.parent.is_some() {
+            emitter
+                .omissions
+                .push(KiCadExportOmission::NetClassInheritanceLowered {
+                    net_class: authored.id.as_str().into(),
+                });
+        }
+        if let Some(via_style) = &effective.preferred_via_style {
+            emitter
+                .omissions
+                .push(KiCadExportOmission::NetClassViaStylePreference {
+                    net_class: authored.id.as_str().into(),
+                    via_style: via_style.as_str().into(),
+                });
+        }
+        if effective.target_impedance_ohms.is_some()
+            || effective.impedance_tolerance_ohms.is_some()
+            || effective.requires_reference_plane
+        {
+            emitter
+                .omissions
+                .push(KiCadExportOmission::NetClassSignalIntegrityPolicy {
+                    net_class: authored.id.as_str().into(),
+                });
+        }
         let nets = authored
             .nets
             .iter()
@@ -1034,31 +1160,6 @@ fn emit_design_rules(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), Ki
                 constraints,
                 flattened_inheritance: authored.parent.is_some(),
             });
-        if authored.parent.is_some() {
-            emitter
-                .omissions
-                .push(KiCadExportOmission::NetClassInheritanceLowered {
-                    net_class: authored.id.as_str().into(),
-                });
-        }
-        if let Some(via_style) = &effective.preferred_via_style {
-            emitter
-                .omissions
-                .push(KiCadExportOmission::NetClassViaStylePreference {
-                    net_class: authored.id.as_str().into(),
-                    via_style: via_style.as_str().into(),
-                });
-        }
-        if effective.target_impedance_ohms.is_some()
-            || effective.impedance_tolerance_ohms.is_some()
-            || effective.requires_reference_plane
-        {
-            emitter
-                .omissions
-                .push(KiCadExportOmission::NetClassSignalIntegrityPolicy {
-                    net_class: authored.id.as_str().into(),
-                });
-        }
     }
     let advanced = &layout.rules;
     if !advanced.via_styles.is_empty()
@@ -1118,14 +1219,11 @@ struct ProjectSettings {
 fn emit_project_settings(
     emitter: &mut Emitter,
     layout: &PcbLayout,
+    resolved: &[crate::ResolvedNetClass],
 ) -> Result<(), KiCadExportError> {
     if layout.rules.net_classes.is_empty() {
         return Ok(());
     }
-    let resolved = layout
-        .rules
-        .resolve_net_classes()
-        .map_err(|_| KiCadExportError::InvalidDesign)?;
     let mut classes = Vec::new();
     let mut assignments = serde_json::Map::new();
     for (index, (authored, effective)) in layout.rules.net_classes.iter().zip(resolved).enumerate()
@@ -1250,45 +1348,57 @@ fn project_number(
     RawValue::from_string(token).map_err(|_| KiCadExportError::Formatting)
 }
 
-/// KiCad slot, source layer name and retained routing index in stackup order.
-type ConductorLayer = (u16, String, TraceLayer);
+/// KiCad slot, canonical board name and source routing index in stackup order.
+type ConductorLayer = (usize, String, TraceLayer);
 
-/// Number the first conductor zero and a distinct last conductor 31. Interior positions
-/// saturate at 30, so stacks over 32 conductors can reuse a slot.
-fn conductor_layers(layout: &PcbLayout) -> Vec<ConductorLayer> {
-    let layers = layout
+/// The selected board version assigns front copper to slot 0, back copper
+/// to slot 31 and inner layers to slots 1 through 30. A one-layer board
+/// uses only the front slot. Reject overflow before assigning any names.
+fn conductor_layers(
+    layout: &PcbLayout,
+    emitter: &mut Emitter,
+) -> Result<Vec<ConductorLayer>, KiCadExportError> {
+    let conductors = layout
         .stackup
         .layers
         .iter()
         .filter_map(|layer| match layer.kind {
-            StackupLayerKind::Conductor(index) => Some((layer.name.clone(), index)),
+            StackupLayerKind::Conductor(index) => Some((&layer.name, index)),
             _ => None,
-        })
-        .collect::<Vec<_>>();
-    let last = layers.len().saturating_sub(1);
-    layers
-        .into_iter()
-        .enumerate()
-        .map(|(position, (name, index))| {
-            let slot = if position == 0 {
-                0
-            } else if position == last {
-                31
-            } else {
-                u16::try_from(position).unwrap_or(30).min(30)
-            };
-            (slot, name, index)
-        })
-        .collect()
+        });
+    let count = conductors.clone().count();
+    if count > 32 {
+        return Err(KiCadExportError::TooManyConductors(count));
+    }
+    let mut layers = Vec::with_capacity(count);
+    for (position, (source, index)) in conductors.enumerate() {
+        let (slot, name) = if position == 0 {
+            (0, "F.Cu".to_owned())
+        } else if position + 1 == count {
+            (31, "B.Cu".to_owned())
+        } else {
+            (position, format!("In{position}.Cu"))
+        };
+        if source != &name {
+            emitter
+                .omissions
+                .push(KiCadExportOmission::StackupLayerNameLowered {
+                    layer: source.clone(),
+                    emitted: name.clone(),
+                });
+        }
+        layers.push((slot, name, index));
+    }
+    Ok(layers)
 }
 
-/// Find the first matching trace index. An absent index currently falls back to `F.Cu`.
-fn layer_name(layers: &[ConductorLayer], index: TraceLayer) -> &str {
+/// Resolve the validated routing index without inventing a front copper connection.
+fn layer_name(layers: &[ConductorLayer], index: TraceLayer) -> Result<&str, KiCadExportError> {
     layers
         .iter()
         .find(|(_, _, candidate)| *candidate == index)
         .map(|(_, name, _)| name.as_str())
-        .unwrap_or("F.Cu")
+        .ok_or(KiCadExportError::UnknownCopperLayer(index))
 }
 
 /// Write lines and midpoint arcs to Edge.Cuts with a 0.1 mm stroke. Fail on an unavailable
@@ -1343,8 +1453,8 @@ fn emit_contour(
 
 /// Number mapped pads by logical pin, preserving shared terminals.
 /// Keep an unmapped pad's identifier unless that would connect it to
-/// a mapped pin. Drilled pads span all
-/// copper and mask layers. Custom polygons receive a unit anchor. Record substituted
+/// a mapped pin. Drilled pads use mask openings on both sides but
+/// retain exactly their selected copper lands. Custom polygons receive a unit anchor. Record substituted
 /// drills, radius ratios and omitted margins.
 fn emit_pad(
     emitter: &mut Emitter,
@@ -1455,17 +1565,25 @@ fn emit_pad(
         quote(number)
     )
     .map_err(|_| KiCadExportError::Formatting)?;
-    if pad.drill.is_some() {
-        write!(emitter.board, " \"*.Cu\" \"*.Mask\"").map_err(|_| KiCadExportError::Formatting)?;
+    if pad.drill.is_some()
+        && pad.copper_layers.len() == conductor_layers.len()
+        && conductor_layers
+            .iter()
+            .all(|(_, _, index)| pad.copper_layers.contains(index))
+    {
+        write!(emitter.board, " \"*.Cu\"").map_err(|_| KiCadExportError::Formatting)?;
     } else {
         for layer in &pad.copper_layers {
             write!(
                 emitter.board,
                 " {}",
-                quote(layer_name(conductor_layers, *layer))
+                quote(layer_name(conductor_layers, *layer)?)
             )
             .map_err(|_| KiCadExportError::Formatting)?;
         }
+    }
+    if pad.drill.is_some() {
+        write!(emitter.board, " \"*.Mask\"").map_err(|_| KiCadExportError::Formatting)?;
     }
     write!(emitter.board, ")").map_err(|_| KiCadExportError::Formatting)?;
     if let Some(net) = net {
@@ -1612,7 +1730,7 @@ fn emit_land_pattern_graphic(
         pattern.id.as_str(),
         graphic.id.as_str()
     );
-    let layer = quote(&graphic_layer(&graphic.layer, side, conductor_layers));
+    let layer = quote(&graphic_layer(&graphic.layer, side, conductor_layers)?);
     let stroke = graphic_stroke(emitter, pattern, graphic, &prefix)?;
     match &graphic.primitive {
         LandPatternGraphicPrimitive::Line { start, end } => {
@@ -1697,13 +1815,17 @@ fn graphic_stroke(
 
 /// Swap mask, paste and silkscreen roles on rear placements. Select fabrication and
 /// courtyard by side. Keep explicit copper indices, Edge.Cuts and custom names.
-fn graphic_layer(role: &LayerRole, side: BoardSide, conductor_layers: &[ConductorLayer]) -> String {
+fn graphic_layer(
+    role: &LayerRole,
+    side: BoardSide,
+    conductor_layers: &[ConductorLayer],
+) -> Result<String, KiCadExportError> {
     let swap = |front: &str, back: &str| match side {
         BoardSide::Front => front.to_owned(),
         BoardSide::Back => back.to_owned(),
     };
-    match role {
-        LayerRole::Copper(layer) => layer_name(conductor_layers, *layer).into(),
+    Ok(match role {
+        LayerRole::Copper(layer) => layer_name(conductor_layers, *layer)?.into(),
         LayerRole::FrontSolderMask => swap("F.Mask", "B.Mask"),
         LayerRole::BackSolderMask => swap("B.Mask", "F.Mask"),
         LayerRole::FrontPaste => swap("F.Paste", "B.Paste"),
@@ -1714,7 +1836,7 @@ fn graphic_layer(role: &LayerRole, side: BoardSide, conductor_layers: &[Conducto
         LayerRole::Fabrication => swap("F.Fab", "B.Fab"),
         LayerRole::Courtyard => swap("F.CrtYd", "B.CrtYd"),
         LayerRole::Custom(name) => name.clone(),
-    }
+    })
 }
 
 /// Surround text in double quotes and escape backslashes and double quotes in that order.

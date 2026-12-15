@@ -40754,6 +40754,110 @@ Verified 55 files (386,873 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `5085c513800e57f4ca2b8cdf0fca0a2bbca0c89e40c17be46978742043662584`.
 
+## KiCad copper selection and export diagnostics (2026-12-15)
+
+Rechecked the writer and board and library readers in
+`crates/hypercircuit/src/kicad.rs`, `crates/hypercircuit/src/kicad_import.rs`
+and `crates/hypercircuit/src/kicad_library.rs`. Followed layer tables,
+routing indices, stackup names, pad and artwork references, sidecars,
+option comparisons and portable part errors through
+`crates/hypercircuit/tests/layout.rs` and
+`crates/hypercircuit/tests/kicad_library.rs`. Read the loader and inline
+fixtures in `crates/hyperdrc/src/kicad.rs` and the three test modules
+`crates/hyperdrc/src/kicad/native_circle_tests.rs`,
+`crates/hyperdrc/src/kicad/rectangle_tests.rs` and
+`crates/hyperdrc/src/kicad/pad_primitive_tests.rs`. Traced graphics and pad
+calls into the child modules. Separate work remains on those implementation
+files. Scope follows P6, P19, P30 and P35–P37.
+
+### Failure evidence and changes
+
+Reproduced all five findings from the preceding entry on `32db95a52`.
+The writer reused slot 30 for a 33rd conductor, projected a missing pad
+index to front copper and omitted signal-integrity policy without a
+custom rule. The library reader assigned an inner land to `F&B.Cu`
+and gave the same error for undecided and proven zero stroke widths.
+Eight board and two library cases failed before repair. Two independent
+HyperDRC tests found a literal `*In.Cu` layer and six lands from three
+overlapping selectors. Keep the original probes alongside the thirteen
+new tests, including the missing-pin error chain.
+
+The [KiCad layer vocabulary](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/index.html)
+and [selector definitions](https://docs.kicad.org/doxygen/pcb__io__kicad__sexpr__parser_8cpp_source.html)
+guide the review format. A single writer table assigns up to 32 conductors
+by physical order and reports canonical renamings. Unknown routing
+indices on exported pads and artwork fail. A drill retains the selected
+lands. The reader checks distinct copper slots and names independently
+of stack order. Readers distinguish all, inner and outer masks.
+HyperDRC deduplicates by first occurrence. Its fallback when the
+declarations are absent remains specific to that loader.
+
+Both review sidecars use one resolved class list. All classes report
+inherited, via-style and signal-integrity losses before rule filtering.
+Circuit and layout failures preserve issue lists. Strict library
+comparisons report field, need and stage, and the package error survives
+portable part validation. See [migrations](../MIGRATIONS.md).
+
+### Focused evidence
+
+The layout, interchange and all-feature selections passed 98, 227 and
+307 checks respectively. A separate test matched all six pinned
+Easyduino imports. KiCad CLI 9.0.2 read the four- and 32-conductor
+outputs. Both reimported with the selected outer lands. Four Gerber
+plots confirmed a front and back pad flash with neither inner layer
+flashed. Export rejected 33 before writing. DRC reported a dangling
+track and clipped reference on each synthetic board. These probes
+exercise file consumption and layer identity only.
+
+Private inventories counted 153 writer, 156 board reader and 131 library
+reader items. The three gates checked 585, 653 and 773 root re-exports.
+Three individual missing descriptions in scratch JSON each failed the
+gate. Checked rendered HTML and expanded tests including 44 layout and
+eight library cases. The Hypercircuit all-feature source inventory
+counts 9,276 of 10,255 items outside derived members, leaving 979
+gaps. HyperDRC test-configuration Rustdoc counted 36 loader items and
+two per test file. Expansion checked all 46 test functions across
+these files separately. Focused strict Clippy and private docs passed
+in both crates. Hypercircuit doctests passed in both affected builds.
+The owner waived full CI for this session.
+
+All four matched Hypercircuit development probes retained identical
+dispatch rows (404, 1,463, 1,576 and 927 events). Requested bytes
+declined in each and the standalone probe's linked text grew 23,040
+bytes. See [feature tradeoffs](feature-tradeoffs.md).
+
+### Open findings
+
+The 50 focused HyperDRC loader tests passed. The broad debug baseline
+passed 80 checks before interruption after 505 CPU seconds on the
+complex project test. The release KiCad selection passed 82 checks
+and failed the unchanged 120-second smoke assertion at 149.649389443
+worker seconds. The same release fixture on `32db95a52` took 147.614127513
+worker seconds. Both boards completed on both revisions with 12 and 201
+active findings respectively and no waivers. Compared the
+old and new expansion functions directly on 20,515 CPArti and 10,312
+HVP109A layer expressions. All ordered selections agreed. Profile the
+layer sanity and minimum neck checks separately. These runs establish
+neither a performance pass nor a reliable timing delta.
+
+The separate `rear.py` probe places a front-local pad on the back.
+Routing chose the rear index on a two-layer board while KiCad plotted
+the pad at (5, 5) on front copper. With conductor IDs 0, 2, 3, 1
+routing selected 3 for the same pad. Trace placement across
+`crates/hypercircuit/src/routing.rs`, `crates/hypercircuit/src/autoroute.rs`,
+`crates/hypercircuit/src/route_constraints.rs`,
+`crates/hypercircuit/src/tscircuit_routing.rs` and
+`crates/hypercircuit/src/materialize.rs`. Reconcile board-space KiCad
+references with reusable patterns and pinned native fixtures before
+changing the stored convention. Also check custom artwork names,
+arc midpoint failures, via spans, slot proxies, missing positions and
+the different rotation conventions for finite graphics and native pads.
+
+Verified 64 files (345,055 bytes) on local evidence branch
+`rustdoc-layers-20261215` at `e7875d36ba54de5ca7477a082f16e4999454b1b1`.
+The digest in `docs/evidence-archive.tsv` is
+`2de376f6b949519718ec8ab6e77ab21889c68bb4eed74defb6675fc15e381dd4`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

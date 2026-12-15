@@ -4,11 +4,13 @@
 use std::path::Path;
 
 use hypercircuit::{
-    BoardOutline, Design, DeviceModelId, DeviceModelKind, DrillShape, KiCadLibraryImportOmission,
-    KiCadPartLibraryImportOptions, KiCadPartLibraryImportReport, LandPatternId, PartInstance,
-    PcbStackup, Real, SchematicPoint, SchematicSymbolDefinitionId, SymbolUnitPlacement,
+    BoardOutline, Design, DeviceModelId, DeviceModelKind, DrillShape, KiCadLibraryImportError,
+    KiCadLibraryImportOmission, KiCadPartLibraryImportOptions, KiCadPartLibraryImportReport,
+    LandPatternId, PartInstance, PcbStackup, Real, SchematicPoint, SchematicSymbolDefinitionId,
+    SymbolUnitPlacement,
 };
 use hyperlattice::Point2;
+use hyperpath::TraceLayer;
 
 /// Symbol inheritance fixture with two passive pins and an unsupported curve.
 const SYMBOL_LIBRARY: &str = r#"
@@ -283,5 +285,99 @@ fn library_identity_duplicate_symbol_names_fail() {
     assert!(
         matches!(KiCadPartLibraryImportReport::from_str(&duplicate,"Child",FOOTPRINT,options()),
         Err(hypercircuit::KiCadLibraryImportError::DuplicateSymbol(name)) if name=="Child")
+    );
+}
+
+/// Map outer and inner masks by name even when routing indices have a different order.
+#[test]
+fn kicad_layer_library_masks_are_not_interchangeable() {
+    for (mask, indices) in [
+        ("F&B.Cu", vec![0, 1]),
+        ("*In.Cu", vec![2, 4]),
+        ("*.Cu", vec![0, 1, 2, 4]),
+    ] {
+        let options = options()
+            .copper_layer("In1.Cu", TraceLayer(4))
+            .copper_layer("In2.Cu", TraceLayer(2));
+        let report = KiCadPartLibraryImportReport::from_str(
+            SYMBOL_LIBRARY,
+            "Child",
+            &FOOTPRINT.replace("*.Cu", mask),
+            options,
+        )
+        .unwrap();
+        let pattern = report.part.land_pattern.unwrap();
+        assert_eq!(
+            pattern.pads[1].copper_layers,
+            indices.into_iter().map(TraceLayer).collect::<Vec<_>>()
+        );
+        assert!(
+            !report
+                .omissions
+                .iter()
+                .any(|o| matches!(o, KiCadLibraryImportOmission::UnsupportedCopperLayer { .. }))
+        );
+    }
+}
+
+/// Shared strict predicate witness for a structurally unresolved exact zero.
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Distinguish a strict comparison refusal from a proven invalid option.
+#[test]
+fn kicad_layer_option_errors_preserve_the_comparison() {
+    let read = |opt| {
+        KiCadPartLibraryImportReport::from_str(SYMBOL_LIBRARY, "Child", FOOTPRINT, opt).unwrap_err()
+    };
+    for stroke in [true, false] {
+        let configure = |value| {
+            if stroke {
+                options().default_symbol_stroke_width(value)
+            } else {
+                options().minimum_symbol_body_extent(value)
+            }
+        };
+        let unresolved = symbolic::symbolic_zero();
+        let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::compare_reals(
+            &unresolved,
+            &Real::zero(),
+            hyperlimit::PredicatePolicy::STRICT,
+        ) else {
+            panic!("fixture requires an unresolved comparison");
+        };
+        let field = if stroke {
+            "default_symbol_stroke_width"
+        } else {
+            "minimum_symbol_body_extent"
+        };
+        assert_eq!(
+            read(configure(unresolved)),
+            KiCadLibraryImportError::UndecidedComparison {
+                field: field.into(),
+                needed,
+                stage,
+            }
+        );
+        for invalid in [Real::zero(), Real::from(-1)] {
+            assert!(matches!(
+                read(configure(invalid)),
+                KiCadLibraryImportError::InvalidOptions(_)
+            ));
+        }
+    }
+}
+
+/// Preserve the validator's typed cause when a required pin has no physical pad.
+#[test]
+fn kicad_layer_missing_pin_retains_package_error() {
+    use std::error::Error;
+    let footprint = FOOTPRINT.replace(r#"(pad "2""#, r#"(pad """#);
+    let error =
+        KiCadPartLibraryImportReport::from_str(SYMBOL_LIBRARY, "Child", &footprint, options())
+            .unwrap_err();
+    assert!(
+        matches!(error.source().and_then(|cause|cause.downcast_ref::<hypercircuit::PackageResolutionError>()),
+        Some(hypercircuit::PackageResolutionError::InvalidArtifact(message)) if message.contains("omits required pin 2"))
     );
 }

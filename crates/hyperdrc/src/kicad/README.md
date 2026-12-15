@@ -37,7 +37,10 @@ Important consequences:
 - Wildcard copper layers are expanded from the board layer table when that
   evidence is present, because readiness checks need the fabricated copper
   picture rather than only the source token.
-  `F&B.Cu` expands to front and back copper only, including on multilayer boards.
+  `F&B.Cu` selects the two faces. `*In.Cu` selects declared `InN.Cu`
+  layers with positive indices. Without a table, `*.Cu` selects both
+  faces and `*In.Cu` selects none. Overlapping selectors contribute
+  each layer once per source primitive, in first-use order.
 - Text and some graphics are approximated conservatively as geometry proxies.
   Exact rendering remains a known gap rather than a hidden promise.
 - Unsupported KiCad semantics should be documented as limits and added with

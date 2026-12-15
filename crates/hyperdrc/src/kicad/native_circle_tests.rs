@@ -1,6 +1,7 @@
 use super::*;
 use crate::scalar::scalar;
 
+/// Require the same interior point near the circular rim on both via lands.
 #[test]
 fn authored_via_contains_points_between_its_circle_and_report_chords() {
     let board = load_kicad_pcb(Path::new(concat!(
@@ -22,6 +23,7 @@ fn authored_via_contains_points_between_its_circle_and_report_chords() {
     }
 }
 
+/// Load an inline via without a net or layer table and return its lands and drill hits.
 fn parse_via(source: &str) -> (Vec<CopperFeature>, Vec<DrillFeature>) {
     let root = sexp::parse(source).unwrap();
     let mut copper = vec![];
@@ -31,6 +33,7 @@ fn parse_via(source: &str) -> (Vec<CopperFeature>, Vec<DrillFeature>) {
     (copper, drills)
 }
 
+/// Test decimal center, bounds and opposite sides of the rim at sub-binary64 spacing.
 #[test]
 fn via_source_center_and_size_retain_all_decimal_digits() {
     let (copper, drills) = parse_via(
@@ -69,6 +72,7 @@ fn via_source_center_and_size_retain_all_decimal_digits() {
     }
 }
 
+/// Carry invalid diameters through each layer to failed offsets and error findings.
 #[test]
 fn invalid_via_size_is_retained_as_a_geometry_failure() {
     for size in ["-2", "0", "NaN"] {
@@ -89,6 +93,7 @@ fn invalid_via_size_is_retained_as_a_geometry_failure() {
     }
 }
 
+/// Keep an infinite pad size observable through both area and emptiness failures.
 #[test]
 fn invalid_pad_geometry_is_retained_for_diagnostics_instead_of_area_filtered() {
     let root=sexp::parse("(kicad_pcb (footprint fixture (at 0 0) (pad 1 smd rect (at 0 0) (size inf 1) (layers F.Cu))))").unwrap();
@@ -100,6 +105,7 @@ fn invalid_pad_geometry_is_retained_for_diagnostics_instead_of_area_filtered() {
     assert!(copper[0].region.try_is_empty().is_err());
 }
 
+/// Drop a proven zero-size disk during footprint assembly.
 #[test]
 fn certified_empty_pad_geometry_is_still_excluded() {
     let root=sexp::parse("(kicad_pcb (footprint fixture (at 0 0) (pad 1 smd circle (at 0 0) (size 0 0) (layers F.Cu))))").unwrap();
