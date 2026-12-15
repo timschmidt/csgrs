@@ -282,6 +282,19 @@ KiCad segment identity before the board copper is flattened into layer shapes.
 Trace-junction candidates use the shared copper spatial index before exact
 same-net overlap and angle review.
 
+[Outline contacts and recesses](layer/contours.rs) inspect each
+input ring before fill regularization can split a crossing into
+simple faces. Generated profiles supply native boundary curves.
+An ordinary shared endpoint is allowed. A retraced edge, a crossing
+or a second visit away from a join is an error. Contact between
+different rings is outside this check.
+
+The notch warning covers reflex openings up to 60° and retains
+the earlier shallow reflex turns up to 60°. Each ring supplies
+its own orientation. A zero signed area prevents angle review.
+An undecided test or missing required marker yields geometry
+uncertainty. Separate rings can still produce findings.
+
 [Layer sanity](layer/sanity.rs) reviews finite artwork for missing
 bounds, invalid coordinates and ring crossings. It compares the
 regularized material area against an optional maximum. Repeated flashes

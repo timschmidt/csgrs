@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC outline contacts and recesses (2026-12-15)
+
+Regenerate outline and layer sanity reports and review affected waivers.
+Public signatures, CLI names and shared execution version 22 are unchanged.
+
+- Outline checks use each original line ring supplied to `Polygon::new`,
+  including after rigid placement. A regularized fill can hide a crossing.
+  Generated profiles contribute their native boundaries. Grid metadata
+  cannot restore detail lost before import.
+- Within a ring, nonadjacent touches and retraced edges now count along
+  with crossings. Layer sanity also checks finite display rings, so it can
+  report a rendering defect on a simple native profile.
+- The notch warning includes sharp reflex openings up to 60° alongside
+  the existing shallow reflex turns up to 60°. A right angle clears both
+  tests. Holes use their own winding. Zero signed area, unavailable
+  tangents or unresolved comparisons can now block review.
+
 ## HyperDRC local copper density (2026-12-15)
 
 Recompute density reports and review affected waivers. The two public

@@ -1,7 +1,7 @@
 //! Primitive polygon constructors.
 //!
 //! Constructors promote finite parser coordinates into exact Hypercurve-backed
-//! profiles immediately. The retained finite rings exist only for reports.
+//! profiles immediately. Polygon inputs retain the original line traversal.
 
 use std::f64::consts::PI;
 
@@ -45,7 +45,12 @@ pub fn circle_polygon(center: [f64; 2], radius: f64, segments: usize) -> Polygon
     }
 }
 
-/// Run the `line_polygon` design-readiness check or report helper.
+/// Approximate a butt-ended stroke with a rectangular line ring.
+/// Return `None` for nonfinite arguments, nonpositive width or a
+/// computed length of zero. Norm and normal calculations use binary64.
+/// Rounding or overflow can create collapsed or invalid vertices.
+/// Inspect [`Polygon::try_exact_region`] for construction failures.
+/// Exactness of the resulting lines is relative to those vertices.
 pub fn line_polygon(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon<f64>> {
     if !all_finite(start) || !all_finite(end) || !width.is_finite() {
         return None;
@@ -68,7 +73,9 @@ pub fn line_polygon(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygo
     ]))
 }
 
-/// Run the `polygon_from_points` design-readiness check or report helper.
+/// Build a polygon from finite dyadic coordinates in traversal order.
+/// Close an open ring. Nonfinite input supplies a failed empty ring to
+/// [`Polygon::new`]. The checked native handoff reports the failure.
 pub fn polygon_from_points(points: Vec<[f64; 2]>) -> Polygon<f64> {
     if points
         .iter()
@@ -99,6 +106,10 @@ pub fn polygon_from_points(points: Vec<[f64; 2]>) -> Polygon<f64> {
 /// and exhausted shared budgets remain attached to the result; checked queries
 /// return that failure. Retry from the original polygon in a fresh budget.
 ///
+/// Original line contacts and corners remain available in their input
+/// frame. Their markers use the exact composed placement, even after
+/// several calls. Generated profiles retain native boundary authority.
+///
 /// Finite parameters are imported exactly from their binary64 values. Non-finite
 /// parameters retain the input report view and record a construction failure.
 pub fn transform_polygon(
@@ -116,12 +127,14 @@ pub fn transform_polygon(
         * hyperreal::Real::pi()
         / hyperreal::Real::from(180_u16);
     let angle = angle.expect("180 is nonzero");
+    let rotation = [angle.clone().cos(), angle.sin()];
+    let translation = origin.map(super::exact_real);
     let exact = transform_exact_region(
         polygon,
-        angle.clone().cos(),
-        angle.sin(),
-        hyperreal::Real::try_from(origin[0]).expect("finite origin promotes exactly"),
-        hyperreal::Real::try_from(origin[1]).expect("finite origin promotes exactly"),
+        rotation[0].clone(),
+        rotation[1].clone(),
+        translation[0].clone(),
+        translation[1].clone(),
     );
     let exterior = LineString(
         polygon
@@ -156,7 +169,11 @@ pub fn transform_polygon(
         })
         .collect();
     match exact {
-        Ok(exact) => Polygon::from_exact_region(exact, exterior, interiors),
+        Ok(exact) => Polygon::from_exact_region(exact, exterior, interiors).with_outline_placement(
+            polygon,
+            rotation,
+            translation,
+        ),
         Err(error) => {
             Polygon::from_exact_region(hypercurve::CurveRegion2::empty(), exterior, interiors)
                 .with_exact_construction_error(error.to_string())
@@ -164,7 +181,14 @@ pub fn transform_polygon(
     }
 }
 
-/// Run the `arc_line_polygons` design-readiness check or report helper.
+/// Sample the signed circular sweep in degrees at uniform angular
+/// intervals and stroke consecutive chords with [`line_polygon`].
+/// Use at least four steps. Nonfinite arguments yield no polygons.
+/// Zero or negative widths and collapsed chords contribute no strokes.
+/// The separate rectangles can overlap or leave gaps. Neither a radial
+/// error bound nor preservation of circular topology is certified.
+/// Storage grows with the requested count, which must fit memory and
+/// leave room for one additional endpoint.
 pub fn arc_line_polygons(
     center: [f64; 2],
     start: [f64; 2],
@@ -210,6 +234,12 @@ pub fn arc_line_polygons(
 /// contiguous cubic-path convention while still accepting KiCad's documented
 /// four-point form.
 ///
+/// Use at least four intervals per span. Ignore an incomplete final
+/// span. Nonfinite inputs and nonpositive widths return no polygons.
+/// Skip failed stroke requests as described by [`line_polygon`]. Sample
+/// storage scales with the step count and the output can grow by that
+/// count per span. The strokes certify no error or topology bound.
+///
 /// The evaluation uses de Casteljau subdivision, the stable geometric
 /// construction presented in Farin, *Curves and Surfaces for CAGD: A Practical
 /// Guide*, 5th ed., Academic Press, 2002.
@@ -249,6 +279,7 @@ pub fn bezier_line_polygons(points: &[[f64; 2]], width: f64, segments: usize) ->
     polygons
 }
 
+/// Evaluate the cubic by three rounds of binary64 interpolation on the unit interval.
 fn cubic_bezier_point(control: [[f64; 2]; 4], t: f64) -> [f64; 2] {
     let a = lerp_point(control[0], control[1], t);
     let b = lerp_point(control[1], control[2], t);
@@ -258,6 +289,7 @@ fn cubic_bezier_point(control: [[f64; 2]; 4], t: f64) -> [f64; 2] {
     lerp_point(d, e, t)
 }
 
+/// Interpolate without clamping. Large opposite coordinates may overflow the subtraction.
 fn lerp_point(start: [f64; 2], end: [f64; 2], t: f64) -> [f64; 2] {
     [
         start[0] + (end[0] - start[0]) * t,
@@ -265,10 +297,12 @@ fn lerp_point(start: [f64; 2], end: [f64; 2], t: f64) -> [f64; 2] {
     ]
 }
 
+/// Require both coordinates to be finite before sampling or applying a stroke.
 fn all_finite(point: [f64; 2]) -> bool {
     point[0].is_finite() && point[1].is_finite()
 }
 
+/// Rotate about the origin in degrees, then translate the report point. Rounding and overflow affect this display view.
 fn rotate_translate(point: [f64; 2], center: [f64; 2], angle_degrees: f64) -> [f64; 2] {
     let theta = angle_degrees.to_radians();
     let cos = theta.cos();

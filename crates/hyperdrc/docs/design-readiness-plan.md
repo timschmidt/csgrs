@@ -129,10 +129,15 @@ using KiCad 9.0.2.
   `Edge.Cuts` data has no closed polygon area.
 - `board-outline-fragments`: warn when an explicit board outline layer or KiCad
   `Edge.Cuts` data parses to multiple disconnected outline regions.
-- `board-outline-self-intersection-readiness`: report explicit board-outline
-  and parsed KiCad `Edge.Cuts` contours that self-intersect.
-- `board-outline-notch-readiness`: report sharp inside-corners in outline
-  contours that are likely below router capability.
+- `board-outline-self-intersection-readiness` reports crossings, repeated
+  visits and retraces within an outline ring, including parsed KiCad
+  `Edge.Cuts`. Review the original lines where retained and native
+  boundary curves on generated profiles. Layer sanity separately checks
+  for contacts in the finite rendering.
+- `board-outline-notch-readiness` warns on reflex openings of at most
+  60° and shallow reflex turns of at most 60°. Measure the turn at a join
+  from directed tangents relative to that ring's winding. This screening
+  rule cannot establish clearance for a particular tool.
 - `board-outline-duplicate-readiness` screens native profiles for
   repeated exports by comparing each positive area with the common
   material area. A missing optional marker leaves the warning intact.

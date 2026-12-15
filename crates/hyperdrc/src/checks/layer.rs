@@ -10,6 +10,15 @@
 //! manufacturability. Inspect the stated input, area and reporting limits
 //! of each rule, especially for fragmented or near-threshold geometry.
 
+/// Native outline events, winding, display limits and retry.
+#[cfg(test)]
+mod contour_regressions;
+mod contours;
+/// Screen native outline contacts and reflex joins.
+pub use contours::{
+    board_outline_notch_readiness, board_outline_notch_readiness_with_grid,
+    board_outline_self_intersection_readiness, board_outline_self_intersection_readiness_with_grid,
+};
 mod copper;
 /// Containment, ownership, projection and failure regressions.
 #[cfg(test)]
@@ -78,8 +87,7 @@ pub use spacing::{mask_island_keepout, paste_aperture_spacing, solder_mask_openi
 mod width;
 use width::convex_polygon_width_at_least;
 
-use hypercurve::{LineLineIntersection, LineSeg2};
-use hyperlimit::{Point2, SegmentIntersection, Sign, compare_reals};
+use hyperlimit::Point2;
 
 use crate::PREDICATE_POLICY;
 
@@ -641,376 +649,10 @@ pub fn board_outline_fragments(
     })
 }
 
-/// Reject outline rings that self-intersect, which usually produces an invalid
-/// profile for profile-based CAM preparation.
-pub fn board_outline_self_intersection_readiness(
-    layer_name: &str,
-    outline: &PcbRegion,
-) -> Vec<Violation> {
-    board_outline_self_intersection_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Reject outline rings that self-intersect using retained source-grid facts.
-///
-/// The retained grid is provenance for the exact segment-classification gate.
-/// It is not a report certificate by itself: the returned marker location is
-/// still a compatibility coordinate for human review.
-pub fn board_outline_self_intersection_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "board-outline-self-intersection-readiness",
-        &[layer_name],
-        || {
-            let intersections =
-                collect_ring_self_intersections_with_grid(&outline.try_to_multipolygon()?, grid);
-            if intersections.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            Ok(vec![Violation::new(
-                "board-outline-self-intersection-readiness",
-                Severity::Error,
-                vec![layer_name.to_string()],
-                None,
-                Vec::new(),
-                intersections,
-                Some("board outline contains self-intersecting contour edges".to_string()),
-            )])
-        },
-    )
-}
-
-/// Flag strong inside-corners on board outlines where a narrow notch is likely to
-/// exceed router capability.
-pub fn board_outline_notch_readiness(layer_name: &str, outline: &PcbRegion) -> Vec<Violation> {
-    board_outline_notch_readiness_with_grid(
-        layer_name,
-        outline,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Flag board-outline notches using retained source-grid facts.
-///
-/// The inside-corner/reflex decision is a topology predicate and is classified
-/// through `hyperlimit::orient2` after lifting source coordinates. The final
-/// notch angle remains a compatibility metric for reporting and thresholding at
-/// the finite report boundary. Exact predicates decide topology;
-/// approximate quantities stay named adapters.
-pub fn board_outline_notch_readiness_with_grid(
-    layer_name: &str,
-    outline: &PcbRegion,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("board-outline-notch-readiness", &[layer_name], || {
-        let mut locations = Vec::new();
-
-        let multipolygon = outline.try_to_multipolygon()?;
-        for polygon in &multipolygon.0 {
-            collect_board_outline_notches_with_grid(polygon.exterior(), &mut locations, grid);
-            for hole in polygon.interiors() {
-                collect_board_outline_notches_with_grid(hole, &mut locations, grid);
-            }
-        }
-
-        if locations.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "board-outline-notch-readiness",
-            Severity::Warning,
-            vec![layer_name.to_string()],
-            None,
-            Vec::new(),
-            locations,
-            Some("board outline contains sharp notch inside-corners".to_string()),
-        )])
-    })
-}
-
-const BOARD_OUTLINE_NOTCH_ANGLE_DEGREES: &str = "300";
 /// Relative area and bounds screening scale used only by duplicate reviews.
 const BOARD_OUTLINE_GEOMETRY_TOLERANCE: &str = "0.000001";
-fn collect_ring_self_intersections(multipolygon: &MultiPolygon<f64>) -> Vec<[f64; 2]> {
-    collect_ring_self_intersections_with_grid(multipolygon, SourceGridFacts::PRIMITIVE_FLOAT_EDGE)
-}
 
-fn collect_ring_self_intersections_with_grid(
-    multipolygon: &MultiPolygon<f64>,
-    grid: SourceGridFacts,
-) -> Vec<[f64; 2]> {
-    let mut locations = Vec::new();
-
-    for polygon in &multipolygon.0 {
-        collect_segment_self_intersections_with_grid(polygon.exterior(), &mut locations, grid);
-        for hole in polygon.interiors() {
-            collect_segment_self_intersections_with_grid(hole, &mut locations, grid);
-        }
-    }
-
-    locations
-}
-
-fn collect_segment_self_intersections_with_grid(
-    ring: &LineString<f64>,
-    locations: &mut Vec<[f64; 2]>,
-    grid: SourceGridFacts,
-) {
-    let coords = open_ring_coords(ring);
-    if coords.len() < 4 {
-        return;
-    }
-
-    let edge_count = coords.len();
-    for left in 0..edge_count {
-        for right in (left + 1)..edge_count {
-            if are_ring_edges_adjacent(left, right, edge_count) {
-                continue;
-            }
-            if !segment_bounding_boxes_overlap(
-                coords[left],
-                coords[(left + 1) % edge_count],
-                coords[right],
-                coords[(right + 1) % edge_count],
-            ) {
-                continue;
-            }
-
-            let intersection = ring_segment_intersection_with_grid(
-                coords[left],
-                coords[(left + 1) % edge_count],
-                coords[right],
-                coords[(right + 1) % edge_count],
-                grid,
-            );
-
-            if let Some(location) = intersection {
-                push_unique_location(locations, location);
-            }
-        }
-    }
-}
-
-fn collect_board_outline_notches_with_grid(
-    ring: &LineString<f64>,
-    locations: &mut Vec<[f64; 2]>,
-    grid: SourceGridFacts,
-) {
-    let coords = open_ring_coords(ring);
-    if coords.len() < 3 {
-        return;
-    }
-
-    let is_ccw = ring_is_ccw(ring);
-    for index in 0..coords.len() {
-        let previous = coords[(index + coords.len() - 1) % coords.len()];
-        let current = coords[index];
-        let next = coords[(index + 1) % coords.len()];
-
-        let orientations = match is_ccw {
-            Some(is_ccw) => [Some(is_ccw), None],
-            None => [Some(false), Some(true)],
-        };
-        let interior_angle = orientations
-            .into_iter()
-            .flatten()
-            .filter_map(|is_ccw| {
-                board_outline_notch_interior_angle_with_grid(previous, current, next, is_ccw, grid)
-            })
-            .max_by(|left, right| {
-                compare_reals(left, right, PREDICATE_POLICY)
-                    .value()
-                    .expect("exact notch angles must be comparable")
-            });
-        let Some(interior_angle) = interior_angle else {
-            continue;
-        };
-        if compare_reals(
-            &interior_angle,
-            &crate::scalar::scalar(BOARD_OUTLINE_NOTCH_ANGLE_DEGREES),
-            PREDICATE_POLICY,
-        )
-        .value()
-            == Some(std::cmp::Ordering::Less)
-        {
-            continue;
-        }
-
-        push_unique_location(locations, [current.x, current.y]);
-    }
-}
-
-fn board_outline_notch_interior_angle_with_grid(
-    previous: Coord<f64>,
-    current: Coord<f64>,
-    next: Coord<f64>,
-    is_ccw: bool,
-    grid: SourceGridFacts,
-) -> Option<Scalar> {
-    let provenance = RuleGeometryProvenance::new("board-outline-notch-readiness", grid);
-    let previous_exact = lift_coord_with_provenance(previous, provenance)?;
-    let current_exact = lift_coord_with_provenance(current, provenance)?;
-    let next_exact = lift_coord_with_provenance(next, provenance)?;
-    let first_x = &current_exact.x - &previous_exact.x;
-    let first_y = &current_exact.y - &previous_exact.y;
-    let second_x = &next_exact.x - &current_exact.x;
-    let second_y = &next_exact.y - &current_exact.y;
-    let first_length = (&first_x * &first_x + &first_y * &first_y).sqrt().ok()?;
-    let second_length = (&second_x * &second_x + &second_y * &second_y)
-        .sqrt()
-        .ok()?;
-    if crate::scalar::eq(&first_length, &Scalar::zero())
-        || crate::scalar::eq(&second_length, &Scalar::zero())
-    {
-        return None;
-    }
-    let mut cosine =
-        ((&first_x * &second_x + &first_y * &second_y) / (first_length * second_length)).ok()?;
-    let negative_one = crate::scalar::scalar("-1");
-    let one = crate::scalar::scalar("1");
-    if crate::scalar::lt(&cosine, &negative_one) {
-        cosine = negative_one;
-    } else if crate::scalar::gt(&cosine, &one) {
-        cosine = one;
-    }
-    let raw_angle = (cosine.acos().ok()? * crate::scalar::scalar("180") / Scalar::pi()).ok()?;
-    let orientation = orient_coords_with_grid(previous, current, next, grid)?;
-    let is_reflex = matches!(
-        (is_ccw, orientation),
-        (true, Sign::Negative) | (false, Sign::Positive)
-    );
-    if !is_reflex {
-        return None;
-    }
-
-    Some(crate::scalar::scalar("360") - raw_angle)
-}
-
-fn orient_coords_with_grid(
-    previous: Coord<f64>,
-    current: Coord<f64>,
-    next: Coord<f64>,
-    grid: SourceGridFacts,
-) -> Option<Sign> {
-    let provenance = RuleGeometryProvenance::new("board-outline-notch-readiness", grid);
-    let previous = lift_coord_with_provenance(previous, provenance)?;
-    let current = lift_coord_with_provenance(current, provenance)?;
-    let next = lift_coord_with_provenance(next, provenance)?;
-    hyperlimit::orient2(&previous, &current, &next, PREDICATE_POLICY).value()
-}
-
-fn ring_is_ccw(ring: &LineString<f64>) -> Option<bool> {
-    let mut points = ring.0.iter();
-    let first = points.next()?;
-    let mut previous = first;
-    let mut doubled = Scalar::zero();
-    for point in points {
-        let previous_x = Scalar::try_from(previous.x).ok()?;
-        let previous_y = Scalar::try_from(previous.y).ok()?;
-        let point_x = Scalar::try_from(point.x).ok()?;
-        let point_y = Scalar::try_from(point.y).ok()?;
-        doubled += previous_x * point_y - point_x * previous_y;
-        previous = point;
-    }
-    if previous != first {
-        doubled += Scalar::try_from(previous.x).ok()? * Scalar::try_from(first.y).ok()?
-            - Scalar::try_from(first.x).ok()? * Scalar::try_from(previous.y).ok()?;
-    }
-    match crate::scalar::sign(&doubled)? {
-        Sign::Positive => Some(true),
-        Sign::Negative => Some(false),
-        Sign::Zero => None,
-    }
-}
-
-fn are_ring_edges_adjacent(left: usize, right: usize, edge_count: usize) -> bool {
-    right == left + 1 || right + 1 == left || (left == 0 && right == edge_count - 1)
-}
-
-fn segment_bounding_boxes_overlap(
-    start_a: Coord<f64>,
-    end_a: Coord<f64>,
-    start_b: Coord<f64>,
-    end_b: Coord<f64>,
-) -> bool {
-    // Bounding volumes reject candidates before exact narrow predicates. This
-    // f64 test only rejects pairs whose axis-aligned boxes are strictly
-    // separated in the imported compatibility geometry; all possible contacts
-    // still flow to the exact segment classifier below.
-    let min_ax = start_a.x.min(end_a.x);
-    let max_ax = start_a.x.max(end_a.x);
-    let min_ay = start_a.y.min(end_a.y);
-    let max_ay = start_a.y.max(end_a.y);
-    let min_bx = start_b.x.min(end_b.x);
-    let max_bx = start_b.x.max(end_b.x);
-    let min_by = start_b.y.min(end_b.y);
-    let max_by = start_b.y.max(end_b.y);
-
-    max_ax >= min_bx && max_bx >= min_ax && max_ay >= min_by && max_by >= min_ay
-}
-
-fn ring_segment_intersection_with_grid(
-    start_a: Coord<f64>,
-    end_a: Coord<f64>,
-    start_b: Coord<f64>,
-    end_b: Coord<f64>,
-    grid: SourceGridFacts,
-) -> Option<[f64; 2]> {
-    // Outline self-intersection is a topology readiness decision, not a visual
-    // nicety. Classify the closed segments through `hyperlimit` before asking
-    // Hypercurve also constructs the exact intersection point used for the
-    // report marker; no second finite line-intersection algorithm is involved.
-    let provenance = RuleGeometryProvenance::new("board-outline-self-intersection", grid);
-    let a = lift_coord_with_provenance(start_a, provenance)?;
-    let b = lift_coord_with_provenance(end_a, provenance)?;
-    let c = lift_coord_with_provenance(start_b, provenance)?;
-    let d = lift_coord_with_provenance(end_b, provenance)?;
-    match hyperlimit::classify_segment_intersection(&a, &b, &c, &d, PREDICATE_POLICY).value() {
-        Some(SegmentIntersection::Disjoint | SegmentIntersection::EndpointTouch) => return None,
-        Some(
-            SegmentIntersection::Proper
-            | SegmentIntersection::CollinearOverlap
-            | SegmentIntersection::Identical,
-        ) => {}
-        None => return Some([(start_a.x + end_a.x) / 2.0, (start_a.y + end_a.y) / 2.0]),
-    }
-
-    let segment_a = LineSeg2::try_new(
-        hypercurve::Point2::new(a.x, a.y),
-        hypercurve::Point2::new(b.x, b.y),
-    )
-    .ok()?;
-    let segment_b = LineSeg2::try_new(
-        hypercurve::Point2::new(c.x, c.y),
-        hypercurve::Point2::new(d.x, d.y),
-    )
-    .ok()?;
-    match segment_a.intersect_line(&segment_b).ok()? {
-        LineLineIntersection::Point { point, kind, .. } => {
-            if matches!(kind, hypercurve::IntersectionKind::Endpoint) {
-                return None;
-            }
-            Some([point.x().to_f64_lossy()?, point.y().to_f64_lossy()?])
-        }
-        LineLineIntersection::Overlap { segment, .. } => Some([
-            crate::scalar::half(&(segment.start().x() + segment.end().x())).to_f64_lossy()?,
-            crate::scalar::half(&(segment.start().y() + segment.end().y())).to_f64_lossy()?,
-        ]),
-        LineLineIntersection::None => None,
-        LineLineIntersection::Uncertain { .. } => {
-            Some([(start_a.x + end_a.x) / 2.0, (start_a.y + end_a.y) / 2.0])
-        }
-    }
-}
-
+/// Lift a finite display coordinate using the provenance of its report adapter.
 fn lift_coord_with_provenance(
     coord: Coord<f64>,
     provenance: RuleGeometryProvenance,
@@ -1021,6 +663,8 @@ fn lift_coord_with_provenance(
     ))
 }
 
+/// Append the first occurrence of a finite marker in discovery order.
+/// This groups display positions only and never identifies source events.
 fn push_unique_location(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
     if !points
         .iter()
@@ -1030,6 +674,8 @@ fn push_unique_location(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
     }
 }
 
+/// Compare finite marker dyadics under STRICT. Keep both markers
+/// whenever conversion or equality is undecided.
 fn locations_are_equal(left: &[f64; 2], right: &[f64; 2]) -> bool {
     let provenance = RuleGeometryProvenance::new(
         "layer-report-location-deduplication",
@@ -1177,6 +823,7 @@ pub(crate) mod tests {
     use crate::ipc356::Ipc356Point;
     use crate::kicad::load_kicad_pcb;
 
+    /// Keep nearby dyadic display locations distinct without a distance tolerance.
     #[test]
     fn report_location_deduplication_does_not_merge_nearby_exact_points() {
         assert!(locations_are_equal(&[1.0, 2.0], &[1.0, 2.0]));
@@ -2506,6 +2153,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A single traversal crosses at the common midpoint of the diagonals.
     #[test]
     fn board_outline_self_intersection_readiness_reports_bow_tie() {
         let outline = region(
@@ -2531,6 +2179,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A supplied Gerber grid leaves the native crossing visible.
     #[test]
     fn board_outline_self_intersection_readiness_accepts_retained_gerber_grid() {
         let outline = region(
@@ -2558,6 +2207,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Ordinary closure of a rectangle is allowed.
     #[test]
     fn board_outline_self_intersection_readiness_allows_rectangle() {
         let outline = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -2565,6 +2215,7 @@ pub(crate) mod tests {
         assert!(board_outline_self_intersection_readiness("edge", &outline).is_empty());
     }
 
+    /// Preserve the historical shallow turn at the base of a recess.
     #[test]
     fn board_outline_notch_readiness_reports_sharp_notch() {
         let outline = region(
@@ -2593,6 +2244,7 @@ pub(crate) mod tests {
         assert!(!violations[0].locations.is_empty());
     }
 
+    /// Gerber source metadata must preserve the shallow recess warning.
     #[test]
     fn board_outline_notch_readiness_accepts_retained_gerber_grid() {
         let outline = region(
@@ -2621,6 +2273,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-notch-readiness");
     }
 
+    /// A convex square contains no reflex turn.
     #[test]
     fn board_outline_notch_readiness_allows_convex_geometry() {
         let outline = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -2628,6 +2281,7 @@ pub(crate) mod tests {
         assert!(board_outline_notch_readiness("edge", &outline).is_empty());
     }
 
+    /// Reversing the same recess preserves the warning.
     #[test]
     fn board_outline_notch_readiness_is_orientation_agnostic() {
         let ccw = vec![
@@ -2656,6 +2310,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-notch-readiness");
     }
 
+    /// Inspect the traversal of a hole independently of the exterior.
     #[test]
     fn board_outline_notch_readiness_detects_notch_in_hole() {
         let mut outer = square(0.0, 0.0, 10.0, 10.0).exterior().0.clone();
@@ -4156,6 +3811,7 @@ pub(crate) mod tests {
         }
     }
 
+    /// The simple exterior cannot hide a crossed hole ring.
     #[test]
     fn board_outline_self_intersection_readiness_reports_hole_self_intersection() {
         let outline = region(

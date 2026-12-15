@@ -68,11 +68,11 @@ fn certify_width(segments: &[Segment2], minimum: &Scalar) -> Option<bool> {
 }
 
 /// Directed unnormalized XY tangent. A positive scale preserves angular order.
-type Tangent = (Scalar, Scalar);
+pub(super) type Tangent = (Scalar, Scalar);
 
 /// Start and end tangents in traversal order. The radial vector rotates a
 /// quarter turn toward the direction of motion on a circular span.
-fn tangents(edge: &Segment2) -> (Tangent, Tangent) {
+pub(super) fn tangents(edge: &Segment2) -> (Tangent, Tangent) {
     match edge {
         Segment2::Line(line) => {
             let direction = line.end().delta_from(line.start());

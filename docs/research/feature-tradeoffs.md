@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC outline contacts and recesses (15 December 2026)
+
+Keep the original traversal for line rings and use native curves on
+generated profiles. Regularization can erase a repeated visit. The
+[audit](rustdoc-audit.md) records the changed findings. Revisit the
+quadratic pair checks and the cost of retaining placed outlines on
+large boards at the next release.
+
+Compared with `5f4b5c245` on 64 visits to a square and 16 to a disk
+with 64 display segments. Contact and sanity review each add one bow
+tie. Each process timed the three passes in table order, including
+finding construction. Setup and final serialization were outside
+the timers. The complete reports matched across revisions (1,341 bytes).
+
+| Review | Median ms, seven pairs | Median ms, 21 pairs on CPU 17 |
+| --- | ---: | ---: |
+| Self-contact | 0.216 → 0.454 | 0.211 → 0.439 |
+| Reflex joins | 56.017 → 0.342 | 55.821 → 0.330 |
+| Layer sanity | 0.735 → 0.763 | 0.692 → 0.752 |
+
+Concurrent builds could affect timings. Median peak process RSS
+was unchanged within each series at 16,076 and 16,188 KiB respectively.
+On this host `Polygon<f64>` grew from 88 to 104 bytes. Placed line
+profiles additionally share the original rings and retain a composed
+placement. The shipped release CLI grew from 46,755,888 to 46,788,336
+bytes and the development probe from 26,956,832 to 27,034,464 bytes.
+
 ### HyperDRC copper density (15 December 2026)
 
 Keep regularized area and native clipping. Grid scheduling skips

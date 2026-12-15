@@ -43797,6 +43797,89 @@ Verified 87 files (662,460 bytes) on local evidence branch
 The record digest is
 `71d5cd900b385bbcc0d0f66404b7bca947d551b331c2ecbb257f03fdbe9a28bb`.
 
+## HyperDRC outline contacts and recesses (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/geometry/types.rs`,
+`crates/hyperdrc/src/geometry/primitives.rs`,
+`crates/hyperdrc/src/checks/layer/contours.rs`,
+`crates/hyperdrc/src/checks/layer/contour_regressions.rs` and
+`crates/hyperdrc/tests/outline_contours.rs` line by line for
+P1, P4–P6, P8–P11, P13, P16–P20, P29–P30 and P35–P37.
+Rechecked the affected functions in `crates/hyperdrc/src/checks/layer/sanity.rs`
+and `crates/hyperdrc/src/checks/layer/width.rs`. Reviewed the old
+screens, marker helpers and related tests in `crates/hyperdrc/src/checks/layer.rs`.
+Traced profile retention, projection, placement, shared work refusal,
+reporting, event filtering and KiCad dispatch. The larger parent,
+parser, application and kernel files remain partial reviews. All 134
+parent test bodies and 38 public signatures across the checked files
+match `5f4b5c245` after ignoring whitespace, doc lines and the underscore
+on unused grid parameters.
+
+On the base 21 focused tests passed, then eight new unit cases and
+one KiCad case failed. A narrow V was missed, as were a touch on a
+distant edge and an adjacent retrace. Display crossings could condemn
+simple generated geometry. Reviewing regularized loops alone still
+failed six cases in the first draft. The independent source probe found
+one, two and two events on a bow tie, point touch and retrace. Their
+fills had two, two and one simple loops respectively, all without
+self-contact. One draft test had already discarded its source.
+The replacement translates the input by 10²⁰ until the preview collapses.
+A separate generated control tests the two resulting simple faces.
+
+Keep original binary line rings through rigid placement and transport
+markers with the composed transform. Use native loops for generated
+profiles. Inspect each ring separately, including holes. Retain ordinary
+endpoint connectivity, nonadjacent touches, tangencies and overlaps as
+distinct cases. Lines and arcs use contour events. Other curves need
+self and pair replay with matching endpoint parameters to excuse a
+join. Blocked replay or missing report coordinates produces uncertainty.
+Layer sanity independently checks finite display contours. Local errors
+preserve independent findings. Shared work denial blocks the review.
+
+The old angle formula detected shallow reflex turns through 60°.
+Preserve that warning and also catch reflex openings through 60°.
+Orient by each ring's signed area. At a reflex join compare the squared
+cross product with three times the squared dot product, including
+equality. A negative dot selects a sharp opening. A positive dot selects
+a shallow turn. Zero area and stationary or reversing joins cannot give
+a clean verdict. The 17 unit regressions include exact surd equality,
+neighboring binary values, a closing retrace, repeated placement,
+a quadratic, a distant disk, local failure and retry. The CLI now
+marks only the tip at (4, 2) in the V fixture. A separate touching V
+triggers both checks. The square report matches the base byte for byte.
+
+The first exact pass took over seven milliseconds for display sanity
+on the small matched workload. Strict separation of nonadjacent boxes
+can clear finite rings with at least four nonzero edges. A retrace would
+put the shorter edge's far endpoint on the other edge, forcing a
+nonadjacent contact. Keep all candidates on the kernel path. The
+[feature ledger](feature-tradeoffs.md) records increased contact cost
+and polygon storage, cheaper corner review and image sizes. Pair counts
+can still be quadratic. These checks cannot recover lost import data,
+certify tool clearance or classify contacts between separate rings.
+
+Passed 2,088 all-feature HyperDRC release tests including doctests
+with complex fixtures required, 604 focused debug and 43 integration
+tests. The inventory exposed three undocumented trait methods. After
+adding their comments, 275 focused debug tests, the CLI regression,
+three doctests, seven Easyduino and 25 fabrication tests passed.
+Public and private documentation, all-target HyperDRC Clippy with
+warnings denied and workspace formatting passed. Verbose dependency
+warnings are archived. The owner waived full workspace checks.
+
+Private and hidden inventories excluding derived trait members reached
+3,216/4,388 library and 3,583/4,901 unit declarations. Selected files
+reached 131/131 library, 136/136 unit and 1/1 command declarations.
+Removing each selected comment independently exposed all 268 gaps
+and six more across the three parent helpers in both builds. Verified
+35 expanded tests, both re-export expansions, six private passages
+and seven public passages.
+
+Verified 87 files (830,945 bytes) on local evidence branch
+`rustdoc-hyperdrc-contours-20261215` at `56bfbf3baa3b704ed7d93aceda45d865c69569d9`.
+The record digest is
+`269d890630e7f58d188d374e5972960e5de52acd7fa4dab77c927660cedbb71f`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43813,9 +43896,9 @@ Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Check notch and self-intersection failures at the
-graphic input boundary, including the shared contour screen in
-layer sanity and finite report crossings on generated curves.
+release policy. Trace outline traversal loss when graphics become
+strokes before profile construction. Check size arithmetic in
+arc sampling and the report-only signed area fallback.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

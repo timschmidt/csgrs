@@ -5,7 +5,8 @@
 //! asking for any display geometry. All run under STRICT. A failed shared
 //! work budget blocks publication even after a successful cached query.
 
-use super::{collect_ring_self_intersections, short_span};
+use super::contours::display_contacts;
+use super::short_span;
 use crate::checks::{geometry_result_for_check, review_layers};
 use crate::geometry::{LineString, MultiPolygon, Polygon, multipolygon_to_shapes_scalar};
 use crate::projection::NativeProfile;
@@ -20,7 +21,9 @@ pub(super) const SANITY: &str = "layer-sanity";
 /// in square millimeters against an optional inclusive maximum.
 ///
 /// This inspection needs a finite report. Nonfinite input and crossings
-/// within a report ring are errors. The segment screen does not establish
+/// within a report ring are errors. So are retraces and nonadjacent
+/// touches. A failed display ring query leaves other diagnostics visible.
+/// The display screen does not establish
 /// the simplicity of the original curves. Empty material and a missing
 /// display rectangle are separate warnings. An area above the maximum
 /// reports the source profiles, which may overlap or repeat.
@@ -55,7 +58,7 @@ pub fn layer_sanity(
                 Vec::new(),
             ));
         }
-        let intersections = collect_ring_self_intersections(&report);
+        let intersections = display_contacts(&report, layer_name, findings);
         if !intersections.is_empty() {
             findings.push(diagnostic(
                 Severity::Error,

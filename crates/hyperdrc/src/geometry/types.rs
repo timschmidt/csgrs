@@ -5,7 +5,7 @@
 //! topology-bearing polygon owns a
 //! [`hypercurve::CurveRegion2`](https://github.com/timschmidt/csgrs/tree/main/crates/hypercurve).
 //! Area, bounds, containment, and Boolean consumers therefore remain in
-//! Hypercurve; the coordinate rings are only finite output views.
+//! Hypercurve. Ring input also retains its pre-regularization traversal.
 
 use std::sync::{Arc, OnceLock};
 
@@ -14,7 +14,7 @@ use hyperlimit::{Sign, classify_real_sign};
 use hyperreal::Real;
 
 use crate::PREDICATE_POLICY;
-/// A finite report coordinate.
+/// One report coordinate pair. Construction alone does not enforce finiteness.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Coord<T = f64> {
     /// Horizontal coordinate.
@@ -23,11 +23,15 @@ pub struct Coord<T = f64> {
     pub y: T,
 }
 
-/// A finite report polyline.
+/// Ordered polyline coordinates. Polygon import permits implicit closure.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct LineString<T = f64>(pub Vec<Coord<T>>);
+pub struct LineString<T = f64>(
+    /// Vertices in traversal order, possibly empty or explicitly closed.
+    pub Vec<Coord<T>>,
+);
 
 impl<T> From<Vec<Coord<T>>> for LineString<T> {
+    /// Take ownership of the vertices in order without closing or validating the line.
     fn from(points: Vec<Coord<T>>) -> Self {
         Self(points)
     }
@@ -44,6 +48,8 @@ impl LineString<f64> {
         self.0.iter()
     }
 
+    /// Signed binary64 shoelace area with implicit closure. Fewer than
+    /// three vertices give zero. Cancellation and overflow are possible.
     fn signed_ring_area(&self) -> f64 {
         if self.0.len() < 3 {
             return 0.0;
@@ -62,25 +68,67 @@ impl LineString<f64> {
     }
 }
 
+/// Traversal evidence distinct from the filled region. Regularization can
+/// split a bow tie or erase a retrace before outline inspection.
+#[derive(Clone, Debug)]
+enum OutlineSource {
+    /// The profile was built around an existing native region. Its rings
+    /// are display geometry and cannot establish contour incidence.
+    Native,
+    /// The stored rings are the original dyadic line input.
+    Input,
+    /// Original line input with a composed rotation and translation.
+    Placed(
+        /// Clones share immutable input geometry and the map to board space.
+        Arc<PlacedOutline>,
+    ),
+}
+
+/// Retain source edges through rigid placement without rounding any join.
+/// Only the original line rings and the latest map need to survive.
+#[derive(Debug)]
+struct PlacedOutline {
+    /// Original exterior followed by each original hole.
+    rings: Arc<[LineString<f64>]>,
+    /// Real and imaginary parts of the unit rotation factor.
+    rotation: [Real; 2],
+    /// Board-space image of the input origin.
+    origin: [Real; 2],
+}
+
 /// An exact-backed material profile with finite report rings.
+/// Outline review also retains the original traversal for line input.
+/// Equality compares display rings only.
 #[derive(Clone, Debug)]
 pub struct Polygon<T = f64> {
+    /// Exterior report ring, also the input if the source is unplaced lines.
     exterior: LineString<T>,
+    /// Hole report rings in input or component order.
     interiors: Vec<LineString<T>>,
+    /// Source of the traversal consumed by board outline rules.
+    outline: OutlineSource,
+    /// Authoritative regularized fill for material decisions.
     region: Arc<CurveRegion2>,
+    /// Native construction failure retained even with an empty placeholder.
     exact_construction_error: Option<Arc<str>>,
+    /// Shared successful native filled integral.
     exact_area: Arc<OnceLock<Real>>,
+    /// Shared successful native extrema, including certified absence.
     exact_bounds: Arc<OnceLock<Option<[Real; 4]>>>,
 }
 
 impl PartialEq for Polygon<f64> {
+    /// Compare the exterior and ordered hole vertices, ignoring source and native geometry.
     fn eq(&self, other: &Self) -> bool {
         self.exterior == other.exterior && self.interiors == other.interiors
     }
 }
 
 impl Polygon<f64> {
-    /// Builds exact line topology from finite parser coordinates.
+    /// Import each finite coordinate as its exact binary value and close
+    /// each ring implicitly. Keep the original lines for outline checks
+    /// even if regularization separates the material into several faces.
+    /// A construction failure is retained for checked queries.
     pub fn new(exterior: LineString<f64>, interiors: Vec<LineString<f64>>) -> Self {
         let (region, exact_construction_error) = match region_from_rings(&exterior, &interiors) {
             Ok(region) => (region, None),
@@ -89,6 +137,7 @@ impl Polygon<f64> {
         Self {
             exterior,
             interiors,
+            outline: OutlineSource::Input,
             region: Arc::new(region),
             exact_construction_error,
             exact_area: Arc::new(OnceLock::new()),
@@ -105,6 +154,7 @@ impl Polygon<f64> {
         Self {
             exterior,
             interiors,
+            outline: OutlineSource::Native,
             region: Arc::new(region),
             exact_construction_error: None,
             exact_area: Arc::new(OnceLock::new()),
@@ -112,6 +162,8 @@ impl Polygon<f64> {
         }
     }
 
+    /// Attach report rings to an existing native component without
+    /// attributing its sampled edges to the original source.
     pub(crate) fn from_shared_exact_region(
         region: Arc<CurveRegion2>,
         exterior: LineString<f64>,
@@ -120,11 +172,66 @@ impl Polygon<f64> {
         Self {
             exterior,
             interiors,
+            outline: OutlineSource::Native,
             region,
             exact_construction_error: None,
             exact_area: Arc::new(OnceLock::new()),
             exact_bounds: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Return original line rings only where the input defines them.
+    /// Their contacts and angles survive all rigid placements.
+    pub(crate) fn outline_rings(&self) -> Option<(&LineString<f64>, &[LineString<f64>])> {
+        match &self.outline {
+            OutlineSource::Native => None,
+            OutlineSource::Input => Some((&self.exterior, &self.interiors)),
+            OutlineSource::Placed(source) => source.rings.split_first(),
+        }
+    }
+
+    /// Map a proved source contact or corner into board coordinates.
+    /// Native geometry and unplaced input already use the board frame.
+    pub(crate) fn outline_marker(&self, point: &hypercurve::Point2) -> [Real; 2] {
+        if let OutlineSource::Placed(source) = &self.outline {
+            place_point(&source.rotation, &source.origin, point.x(), point.y())
+        } else {
+            [point.x().clone(), point.y().clone()]
+        }
+    }
+
+    /// Preserve input traversal after a successful rigid transform.
+    /// Compose maps in application order and retain the original rings
+    /// only once, irrespective of the number of subsequent placements.
+    pub(super) fn with_outline_placement(
+        mut self,
+        source: &Self,
+        rotation: [Real; 2],
+        origin: [Real; 2],
+    ) -> Self {
+        let placed = match &source.outline {
+            OutlineSource::Native => return self,
+            OutlineSource::Input => PlacedOutline {
+                rings: std::iter::once(&source.exterior)
+                    .chain(&source.interiors)
+                    .cloned()
+                    .collect(),
+                rotation,
+                origin,
+            },
+            OutlineSource::Placed(previous) => PlacedOutline {
+                rings: previous.rings.clone(),
+                rotation: place_point(
+                    &rotation,
+                    &[Real::zero(), Real::zero()],
+                    &previous.rotation[0],
+                    &previous.rotation[1],
+                ),
+                origin: place_point(&rotation, &origin, &previous.origin[0], &previous.origin[1]),
+            },
+        };
+        self.outline = OutlineSource::Placed(Arc::new(placed));
+        self
     }
 
     /// Returns the finite material boundary used by report code.
@@ -152,14 +259,17 @@ impl Polygon<f64> {
         })
     }
 
+    /// Clone the native owner after separate source validation.
     pub(crate) fn shared_exact_region(&self) -> Arc<CurveRegion2> {
         self.region.clone()
     }
 
+    /// Inspect the retained failure without using the placeholder geometry.
     pub(crate) fn exact_construction_error(&self) -> Option<&str> {
         self.exact_construction_error.as_deref()
     }
 
+    /// Attach a source failure that checked queries must report before using caches.
     pub(crate) fn with_exact_construction_error(mut self, detail: impl Into<Arc<str>>) -> Self {
         self.exact_construction_error = Some(detail.into());
         self
@@ -172,6 +282,7 @@ impl Polygon<f64> {
         self.exact_area().cloned()
     }
 
+    /// Borrow the first completed integral shared by clones. A failed attempt remains retryable.
     pub(crate) fn exact_area(&self) -> Result<&Real, crate::PcbGeometryUncertainty> {
         let operation = "polygon-area";
         crate::operations::evaluate(operation, None, || {
@@ -210,6 +321,7 @@ impl Polygon<f64> {
         self.exact_bounds().map(|bounds| bounds.cloned())
     }
 
+    /// Borrow cached native extrema under STRICT. Cache an empty result only after a successful query.
     pub(crate) fn exact_bounds(&self) -> Result<Option<&[Real; 4]>, crate::PcbGeometryUncertainty> {
         let operation = "polygon-bounds";
         crate::operations::evaluate(operation, None, || {
@@ -265,7 +377,9 @@ impl Polygon<f64> {
         .flatten()
     }
 
-    /// Returns the finite projected-ring area used in reports.
+    /// Subtract absolute hole areas from the absolute exterior area in
+    /// binary64. This display metric can be negative for invalid rings
+    /// or nonfinite after overflow.
     ///
     /// Decision predicates use the authoritative region through
     /// `polygon_area_scalar` instead.
@@ -278,7 +392,10 @@ impl Polygon<f64> {
                 .sum::<f64>()
     }
 
-    /// Returns the exact exterior orientation projected to a finite scalar.
+    /// Signed area of the exterior report ring alone. Sum its exact
+    /// dyadic products and round for display. Empty input, failed
+    /// lifting or unavailable conversion gives zero. This convenience
+    /// value cannot establish winding, emptiness or material area.
     pub fn signed_area(&self) -> f64 {
         exact_ring_signed_area(&self.exterior)
             .and_then(|area| area.to_f64_lossy())
@@ -297,18 +414,25 @@ impl Polygon<f64> {
     }
 }
 
-/// A collection of exact-backed material profiles.
+/// Report profiles in source or projection order. Equality compares
+/// corresponding display rings. Profiles can overlap or repeat.
 #[derive(Clone, Debug, Default)]
-pub struct MultiPolygon<T = f64>(pub Vec<Polygon<T>>);
+pub struct MultiPolygon<T = f64>(
+    /// One entry per supplied profile without deduplication.
+    pub Vec<Polygon<T>>,
+);
 
 impl PartialEq for MultiPolygon<f64> {
+    /// Compare the displayed profiles in order, including repeated occurrences.
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
 
 impl MultiPolygon<f64> {
-    /// Returns the sum of finite projected component areas for reports.
+    /// Sum projected ring areas for display. Repeated profiles count
+    /// repeatedly and overflow is possible. Use [`crate::PcbRegion::try_area`]
+    /// for the regularized native fill.
     pub fn unsigned_area(&self) -> f64 {
         self.0.iter().map(Polygon::unsigned_area).sum()
     }
@@ -333,15 +457,19 @@ impl MultiPolygon<f64> {
     }
 }
 
-/// A finite view of a certified exact axis-aligned bounding box.
+/// Axis-aligned limits for display or scheduling. The producer decides
+/// whether these are rounded extrema, diagnostic bounds or a certified
+/// enclosure. The type itself carries no such proof.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect<T = f64> {
+    /// Supplied lower corner.
     min: Coord<T>,
+    /// Supplied upper corner.
     max: Coord<T>,
 }
 
 impl Rect<f64> {
-    /// Constructs a rectangle from ordered corners.
+    /// Store corners as supplied without ordering or finiteness checks.
     pub const fn new(min: Coord<f64>, max: Coord<f64>) -> Self {
         Self { min, max }
     }
@@ -356,17 +484,18 @@ impl Rect<f64> {
         self.max
     }
 
-    /// Returns horizontal extent.
+    /// Subtract the supplied X limits. The result can be negative or overflow.
     pub fn width(&self) -> f64 {
         self.max.x - self.min.x
     }
 
-    /// Returns vertical extent.
+    /// Subtract the supplied Y limits. The result can be negative or overflow.
     pub fn height(&self) -> f64 {
         self.max.y - self.min.y
     }
 }
 
+/// Round all four extrema for display. Return no rectangle on a nonfinite or missing conversion.
 fn exact_bounds_rect(bounds: &[Real; 4]) -> Option<Rect<f64>> {
     let finite = |value: &Real| value.to_f64_lossy().filter(|value| value.is_finite());
     Some(Rect::new(
@@ -381,6 +510,7 @@ fn exact_bounds_rect(bounds: &[Real; 4]) -> Option<Rect<f64>> {
     ))
 }
 
+/// Enclose the displayed exterior and holes together. Require at least one vertex and all finite coordinates.
 fn finite_diagnostic_rect(
     exterior: &LineString<f64>,
     interiors: &[LineString<f64>],
@@ -407,6 +537,15 @@ fn finite_diagnostic_rect(
     Some(Rect::new(min, max))
 }
 
+/// Apply the same rotation and translation as the native polygon map.
+fn place_point([c, s]: &[Real; 2], [dx, dy]: &[Real; 2], x: &Real, y: &Real) -> [Real; 2] {
+    [
+        Real::diff_of_products(c, x, s, y) + dx,
+        Real::dot2_refs([s, c], [x, y]) + dy,
+    ]
+}
+
+/// Construct the regularized material from its outer loop and holes.
 fn region_from_rings(
     exterior: &LineString<f64>,
     interiors: &[LineString<f64>],
@@ -420,6 +559,7 @@ fn region_from_rings(
         .map_err(|error| format!("exact polygon region construction failed: {error}"))
 }
 
+/// Normalize the traversal for its material or hole role. Reject invalid vertices, unresolved winding and failed dyadic line construction.
 fn ring_to_contour(ring: &LineString<f64>, hole: bool) -> Result<Contour2, String> {
     let mut points = ring
         .0
@@ -447,6 +587,7 @@ fn ring_to_contour(ring: &LineString<f64>, hole: bool) -> Result<Contour2, Strin
         .map_err(|error| format!("exact polygon contour construction failed: {error}"))
 }
 
+/// Sum dyadic cross products with implicit closure. Missing or unrepresentable vertices have no signed area here.
 fn exact_ring_signed_area(ring: &LineString<f64>) -> Option<Real> {
     let mut points = ring.0.iter();
     let first = points.next()?;
