@@ -1,116 +1,136 @@
-//! Assembly, fixture-access, and DFA readiness checks.
-//!
-//! These checks operate on parsed KiCad pads/drills plus optional sidecars and
-//! focus on whether a board package is ready for placement, probing, tooling,
-//! and fine-pitch assembly review.
-//!
-//! Reliability note: assembly checks use copper footprints as proxies for real
-//! bodies, tooling envelopes, and process keepouts. Suspect results need review
-//! against the assembly drawing, package data, and fixture/process constraints.
+//! Assembly and fixture review of selected KiCad copper, drills,
+//! outlines and sidecars. Pad envelopes and net-name hints cannot
+//! establish package intent. Native predicates use STRICT. Required
+//! failures remain explicit and a shared denial blocks the review.
+//! An empty layer selection includes all layers. Spatial filters can
+//! still admit all pairs when bounds overlap or are unavailable.
 
-use super::drill::keepout::DiskReview;
-use super::drill::keepout::mechanical_drills;
+use super::board::{
+    looks_chassis_net, looks_connector_net, looks_gold_finger_net, looks_ground_net,
+    looks_high_current_net, looks_high_speed_net, looks_high_voltage_net, selected_copper_features,
+};
+use super::drill::keepout::{DiskReview, mechanical_drills};
+use super::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect_margin};
 use super::spatial::native_radius_upper;
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::checks::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect_margin};
-
-mod mouse_bite;
-mod testpoint;
-use crate::checks::{intersection_for_check, offset_for_check};
-use crate::geometry::multipolygon_to_shapes_scalar;
+use super::{geometry_result_for_check, measurements, review_board};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
+use crate::{PcbRegion, Scalar};
+
+mod keepout;
+mod mouse_bite;
+mod pairs;
+mod registration;
+mod testpoint;
+
+/// Review optical and conformal-coating clearance with separate contact rules.
+pub use keepout::{conformal_coating_keepout_readiness, fiducial_keepout_readiness};
+/// Inspect rows of small non-plated holes using their native centers.
 pub use mouse_bite::mouse_bite_readiness;
+/// Review component pad gaps, connector access and small-pad balance.
+pub use pairs::{
+    component_spacing_readiness, connector_rework_clearance_readiness, pad_pair_asymmetry_readiness,
+};
+/// Count global targets and tooling holes and check boundary distances.
+pub use registration::{fiducial_readiness, tooling_hole_readiness};
+/// Review test net coverage, probe placement and copper clearance.
 pub use testpoint::{
     testpoint_accessibility_readiness, testpoint_copper_clearance_readiness,
     testpoint_coverage_readiness,
 };
 
-/// Review component-pad proxies against the assembly edge-clearance band.
-///
-/// IPC-7351B treats component placement courtyard and fabrication/assembly
-/// tolerances as process constraints. Until parsed package courtyards are
-/// available, this check uses non-fiducial KiCad pads as conservative body
-/// proxies, then applies a rectangular broad phase before exact outline-distance
-/// review on simple board rectangles.
+/// Screen selected non-fiducial pads except likely edge contacts and
+/// chassis nets. Warn for a boundary gap strictly below `clearance`.
+/// Missing outlines skip the screen. A certified rectangular margin
+/// can exclude interior pads. The gap cannot prove containment and
+/// the pad cannot establish the component courtyard. A failed decision
+/// or marker leaves other pad findings intact.
 pub fn component_edge_clearance_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     clearance: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "component-edge-clearance-readiness",
-        &[&board.source],
-        || {
-            let Some(outline) = &board.board_outline else {
-                return Ok(Vec::new());
-            };
-
-            let outline_rect = axis_aligned_outline_rect(outline);
-            let broad_phase_clearance = native_radius_upper(clearance);
-            let candidate_pads = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.kind == CopperKind::Pad)
-                .filter(|feature| !likely_fiducial(feature))
-                .filter(|feature| !feature.net.as_deref().is_some_and(looks_edge_intent_net))
-                .collect::<Vec<_>>();
-            let mut rect_rejections = 0_usize;
-            let mut exact_checks = 0_usize;
-            let mut violations = Vec::new();
-            for feature in &candidate_pads {
-                if outline_rect.as_ref().is_some_and(|rect| {
-                    feature_bounds_inside_rect_margin(feature, rect, broad_phase_clearance)
-                }) {
-                    rect_rejections += 1;
-                    continue;
-                }
-                exact_checks += 1;
-                let Some(edge_gap) = crate::checks::boundary_distance_for_check(
-                    &feature.region,
-                    outline,
-                    "component-edge-clearance-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::checks::metric_cmp_for_check(
-                    &edge_gap,
-                    clearance,
-                    "component-edge-clearance-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                )
-                .is_some_and(|order| order.is_lt())
-                {
-                    violations.push(Violation::new(
-                    "component-edge-clearance-readiness", Severity::Warning,
-                    vec![feature.layer.clone()], None, Vec::new(),
-                    vec![feature.try_location_f64()?],
-                    Some(format!(
-                        "component pad is {edge_gap:#.6} from board edge, below assembly edge clearance {clearance:#.6}; review pick-and-place, depanelization, clamp, and rework access",
-                        edge_gap = edge_gap.diagnostic_decimal(-256),
-                        clearance = clearance.diagnostic_decimal(-256),
-                    )),
-                ));
-                }
+    const CHECK: &str = "component-edge-clearance-readiness";
+    review_board(board, CHECK, |findings| {
+        let Some(outline) = &board.board_outline else {
+            return Ok(());
+        };
+        let rect = axis_aligned_outline_rect(outline);
+        let margin = native_radius_upper(clearance);
+        let mut rejected = 0;
+        let mut measured = 0;
+        for feature in component_pads(board, selected_layers, CHECK, findings) {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
+            if feature.net.as_deref().is_some_and(looks_edge_intent_net) {
+                continue;
+            }
+            if rect
+                .as_ref()
+                .is_some_and(|r| feature_bounds_inside_rect_margin(feature, r, margin))
+            {
+                rejected += 1;
+                continue;
+            }
+            measured += 1;
+            let Some(edge_gap) = short_gap(
+                &feature.region,
+                outline,
+                clearance,
+                CHECK,
+                &feature.layer,
+                findings,
+            ) else {
+                continue;
+            };
+            let Some(marker) = geometry_result_for_check(
+                feature.try_location_f64(),
+                CHECK,
+                &[&feature.layer],
+                findings,
+            ) else {
+                continue;
+            };
+            findings.push(Violation::new(
+                CHECK,
+                Severity::Warning,
+                vec![feature.layer.clone()],
+                None,
+                Vec::new(),
+                vec![marker],
+                Some(format!(
+                    "component pad is {edge_gap:#.6} from board edge, below assembly edge clearance {clearance:#.6}; review pick-and-place, depanelization, clamp, and rework access",
+                    edge_gap = edge_gap.diagnostic_decimal(-256),
+                    clearance = clearance.diagnostic_decimal(-256),
+                )),
+            ));
+        }
+        log::trace!(
+            "{CHECK} source={} pads={} rect_rejections={rejected} exact_checks={measured} clearance={:#.6} violations={}",
+            board.source,
+            rejected + measured,
+            clearance.diagnostic_decimal(-256),
+            findings.len()
+        );
+        Ok(())
+    })
+}
 
-            log::trace!(
-                "component-edge clearance readiness: source={} pads={} rect_rejections={} exact_checks={} clearance={clearance:#.6} violations={}",
-                board.source,
-                candidate_pads.len(),
-                rect_rejections,
-                exact_checks,
-                violations.len(),
-                clearance = clearance.diagnostic_decimal(-256),
-            );
-
-            Ok(violations)
-        },
-    )
+/// Return a gap only on strict shortfall. Empty boundaries provide
+/// no distance. Record a failed distance or order at the point of use.
+fn short_gap(
+    left: &PcbRegion,
+    right: &PcbRegion,
+    limit: &Scalar,
+    check: &str,
+    layer: &str,
+    findings: &mut Vec<Violation>,
+) -> Option<Scalar> {
+    let gap = super::boundary_distance_for_check(left, right, check, &[layer], findings)?;
+    super::metric_cmp_for_check(&gap, limit, check, &[layer], findings)?
+        .is_lt()
+        .then_some(gap)
 }
 
 /// Warn on selected non-fiducial pad proxies near board or sidecar
@@ -126,753 +146,14 @@ pub fn component_hole_clearance_readiness(
     min_area: &Scalar,
 ) -> Vec<Violation> {
     let drills = mechanical_drills(board, extra_drills);
-    let pads = component_pads(board, selected_layers);
-    DiskReview::Component.review(board, &drills, &pads, clearance, min_area)
-}
-
-/// Review spacing between large component-pad proxies on the same side.
-///
-/// IPC-7351B frames courtyard spacing as an assembly-process contract rather
-/// than only a copper DRC rule. Until parsed package courtyards are available,
-/// this readiness check uses large KiCad pads as conservative body proxies and
-/// runs exact polygon distance only after shared spatial candidate generation.
-pub fn component_spacing_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    clearance: &Scalar,
-    minimum_pad_dimension: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("component-spacing-readiness", &[&board.source], || {
-        let mut violations = Vec::new();
-        let mut pads = Vec::new();
-        for feature in selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.kind == CopperKind::Pad && !likely_fiducial(feature))
-        {
-            let Some(Some(dimension)) = crate::checks::geometry_result_for_check(
-                super::minimum_bounding_dimension(&feature.region),
-                "component-spacing-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::checks::metric_cmp_for_check(
-                &dimension,
-                minimum_pad_dimension,
-                "component-spacing-readiness",
-                &[&feature.layer],
-                &mut violations,
-            )
-            .is_some_and(|order| order.is_ge())
-            {
-                pads.push(feature);
-            }
-        }
-
-        let broad_phase_clearance = native_radius_upper(clearance);
-        let candidate_pairs = same_layer_feature_candidate_pairs(&pads, broad_phase_clearance);
-        log::trace!(
-            "component spacing readiness: source={} pads={} candidate_pairs={} clearance={clearance:#.6} minimum_pad_dimension={minimum_pad_dimension:#.6}",
-            board.source,
-            pads.len(),
-            candidate_pairs.len(),
-            clearance = clearance.diagnostic_decimal(-256),
-            minimum_pad_dimension = minimum_pad_dimension.diagnostic_decimal(-256),
-        );
-        let candidate_pair_count = candidate_pairs.len();
-        let mut exact_pair_count = 0usize;
-        for (left_index, right_index) in candidate_pairs {
-            let left = pads[left_index];
-            let right = pads[right_index];
-            if !regiones_within_clearance(&left.region, &right.region, broad_phase_clearance) {
-                continue;
-            }
-            exact_pair_count += 1;
-
-            let Some(gap) = crate::checks::boundary_distance_for_check(
-                &left.region,
-                &right.region,
-                "component-spacing-readiness",
-                &[&left.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::checks::metric_cmp_for_check(
-                &gap,
-                clearance,
-                "component-spacing-readiness",
-                &[&left.layer],
-                &mut violations,
-            )
-            .is_none_or(|order| !order.is_lt())
-            {
-                continue;
-            }
-
-            // Full component-to-component review needs courtyard/body data. Until
-            // the KiCad model carries that, use only large pad copper as a
-            // conservative proxy for connectors, modules, and bulky packages.
-            // IPC-7351B frames land patterns and courtyard spacing as assembly
-            // process constraints; this check is a review signal, not a final
-            // courtyard DRC.
-            violations.push(Violation::new(
-                "component-spacing-readiness",
-                Severity::Warning,
-                vec![left.layer.clone()],
-                None,
-                Vec::new(),
-                vec![
-                    left.try_location_f64()?,
-                    right.try_location_f64()?,
-                ],
-                Some(format!(
-                    "large component pad proxies are {gap:#.6} apart, below assembly component spacing {clearance:#.6}; review courtyard/body clearance and rework access",
-                    gap = gap.diagnostic_decimal(-256),
-                    clearance = clearance.diagnostic_decimal(-256),
-                )),
-            ));
-        }
-
-        log::trace!(
-            "component spacing readiness: source={} exact_pairs={} violations={}",
-            board.source,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_pair_count);
-
-        Ok(violations)
-    })
-}
-
-/// Review rework clearance around likely connector pads.
-///
-/// IPC-7711/7721 rework guidance treats connector replacement as a
-/// tool-access, thermal-control, and neighboring-component risk. This check
-/// infers connector pads from net names, uses the same spatial candidate pass as
-/// component spacing, and then reports exact polygon gaps below the configured
-/// rework clearance.
-pub fn connector_rework_clearance_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    clearance: &Scalar,
-    minimum_pad_dimension: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "connector-rework-clearance-readiness",
-        &[&board.source],
-        || {
-            let pads = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.kind == CopperKind::Pad)
-                .filter(|feature| !likely_fiducial(feature))
-                .collect::<Vec<_>>();
-            let mut violations = Vec::new();
-            let mut connector_pads = BTreeSet::new();
-            for (index, feature) in pads
-                .iter()
-                .enumerate()
-                .filter(|(_, feature)| feature.net.as_deref().is_some_and(looks_connector_net))
-            {
-                let Some(Some(dimension)) = crate::checks::geometry_result_for_check(
-                    super::minimum_bounding_dimension(&feature.region),
-                    "connector-rework-clearance-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::checks::metric_cmp_for_check(
-                    &dimension,
-                    minimum_pad_dimension,
-                    "connector-rework-clearance-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                )
-                .is_some_and(|order| order.is_ge())
-                {
-                    connector_pads.insert(index);
-                }
-            }
-
-            let broad_phase_clearance = native_radius_upper(clearance);
-            let candidate_pairs = same_layer_feature_candidate_pairs(&pads, broad_phase_clearance);
-            log::trace!(
-                "connector rework clearance readiness: source={} pads={} connectors={} candidate_pairs={} clearance={clearance:#.6} minimum_pad_dimension={minimum_pad_dimension:#.6}",
-                board.source,
-                pads.len(),
-                connector_pads.len(),
-                candidate_pairs.len(),
-                clearance = clearance.diagnostic_decimal(-256),
-                minimum_pad_dimension = minimum_pad_dimension.diagnostic_decimal(-256),
-            );
-            let candidate_pair_count = candidate_pairs.len();
-            let mut exact_pair_count = 0usize;
-            for (left_index, right_index) in candidate_pairs {
-                let (connector_index, neighbor_index) = match (
-                    connector_pads.contains(&left_index),
-                    connector_pads.contains(&right_index),
-                ) {
-                    (true, false) => (left_index, right_index),
-                    (false, true) => (right_index, left_index),
-                    // Connector-to-connector collisions are usually component-spacing
-                    // review, while non-connector pairs are irrelevant here.
-                    _ => continue,
-                };
-                let connector = pads[connector_index];
-                let neighbor = pads[neighbor_index];
-                if connector.net.is_some() && connector.net == neighbor.net {
-                    continue;
-                }
-                exact_pair_count += 1;
-
-                let Some(gap) = crate::checks::boundary_distance_for_check(
-                    &connector.region,
-                    &neighbor.region,
-                    "connector-rework-clearance-readiness",
-                    &[&connector.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::checks::metric_cmp_for_check(
-                    &gap,
-                    clearance,
-                    "connector-rework-clearance-readiness",
-                    &[&connector.layer],
-                    &mut violations,
-                )
-                .is_none_or(|order| !order.is_lt())
-                {
-                    continue;
-                }
-
-                // IPC-7711/7721 rework guidance treats connector removal/replacement as
-                // a tool-access and thermal-control problem, not only an electrical DRC
-                // issue. Candidate generation is broad-phase; this exact polygon gap
-                // remains the finding decision.
-                violations.push(Violation::new(
-                "connector-rework-clearance-readiness",
-                Severity::Warning,
-                vec![connector.layer.clone()],
-                None,
-                Vec::new(),
-                vec![
-                    connector.try_location_f64()?,
-                    neighbor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely connector pad on net {:?} is {gap:#.6} from neighboring pad, below rework clearance {clearance:#.6}; review soldering iron and connector rework access",
-                    connector.net,
-                    gap = gap.diagnostic_decimal(-256),
-                    clearance = clearance.diagnostic_decimal(-256),
-                )),
-            ));
-            }
-
-            log::trace!(
-                "connector rework clearance readiness: source={} exact_pairs={} violations={}",
-                board.source,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_pair_count);
-
-            Ok(violations)
-        },
+    pad_keepouts(
+        board,
+        selected_layers,
+        &drills,
+        clearance,
+        min_area,
+        DiskReview::Component,
     )
-}
-
-/// Warn when a likely two-terminal pad pair has asymmetric copper area.
-///
-/// The same wetting-force balance that drives tombstoning is sensitive to land
-/// geometry: unequal pad areas change solder volume and wetting force. IPC-7351
-/// land-pattern guidance and Eurocircuits' tombstoning notes both describe
-/// symmetric pad geometry as a mitigation for chip resistors/capacitors.
-pub fn pad_pair_asymmetry_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    max_pair_gap: &Scalar,
-    max_area_ratio: &Scalar,
-    max_pad_dimension: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("pad-pair-asymmetry-readiness", &[&board.source], || {
-        let mut pads = Vec::new();
-        for feature in selected_copper_features(board, selected_layers) {
-            if feature.kind != CopperKind::Pad || likely_fiducial(feature) {
-                continue;
-            }
-            let area = feature.region.try_area()?;
-            let Some((_, max_dimension)) =
-                super::measurements::bounding_dimensions(&feature.region)?
-            else {
-                continue;
-            };
-            if crate::scalar::try_compare(&area, &Scalar::zero())?.is_gt()
-                && crate::scalar::try_compare(&max_dimension, max_pad_dimension)?.is_le()
-            {
-                pads.push((feature, area, max_dimension));
-            }
-        }
-        let mut violations = Vec::new();
-
-        let pad_features = pads
-            .iter()
-            .map(|(feature, _, _)| *feature)
-            .collect::<Vec<_>>();
-        let broad_phase_gap = native_radius_upper(max_pair_gap);
-        let candidate_pairs = same_layer_feature_candidate_pairs(&pad_features, broad_phase_gap);
-        let candidate_pair_count = candidate_pairs.len();
-        let mut exact_pair_count = 0_usize;
-        log::trace!(
-            "pad-pair asymmetry readiness: source={} pads={} candidate_pairs={} max_pair_gap={max_pair_gap:#.6} max_area_ratio={max_area_ratio:#.3} max_pad_dimension={max_pad_dimension:#.6}",
-            board.source,
-            pads.len(),
-            candidate_pair_count,
-            max_pair_gap = max_pair_gap.diagnostic_decimal(-256),
-            max_area_ratio = max_area_ratio.diagnostic_decimal(-256),
-            max_pad_dimension = max_pad_dimension.diagnostic_decimal(-256),
-        );
-        for (left_index, right_index) in candidate_pairs {
-            let (left, ref left_area, _) = pads[left_index];
-            let (right, ref right_area, _) = pads[right_index];
-            if left.net.is_some() && left.net == right.net {
-                continue;
-            }
-            if !regiones_within_clearance(&left.region, &right.region, broad_phase_gap) {
-                continue;
-            }
-
-            let Some(gap) = crate::checks::boundary_distance_for_check(
-                &left.region,
-                &right.region,
-                "pad-pair-asymmetry-readiness",
-                &[&left.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            if crate::checks::metric_cmp_for_check(
-                &gap,
-                max_pair_gap,
-                "pad-pair-asymmetry-readiness",
-                &[&left.layer],
-                &mut violations,
-            )
-            .is_none_or(|order| order.is_gt())
-            {
-                continue;
-            }
-            exact_pair_count += 1;
-
-            let (larger_area, smaller_area) =
-                if crate::scalar::try_compare(left_area, right_area)?.is_ge() {
-                    (left_area, right_area)
-                } else {
-                    (right_area, left_area)
-                };
-            let area_ratio = crate::scalar::try_divide(larger_area, smaller_area)?;
-            if crate::scalar::try_compare(&area_ratio, max_area_ratio)?.is_le() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "pad-pair-asymmetry-readiness",
-            Severity::Warning,
-            vec![left.layer.clone()],
-            None,
-            Vec::new(),
-            vec![
-                left.try_location_f64()?,
-                right.try_location_f64()?,
-            ],
-            Some(format!(
-                "neighboring small pads have copper area ratio {area_ratio:#.3}, above {max_area_ratio:#.3}; review two-terminal land pattern symmetry and tombstoning risk",
-                area_ratio = area_ratio.diagnostic_decimal(-256),
-                max_area_ratio = max_area_ratio.diagnostic_decimal(-256),
-            )),
-        ));
-        }
-
-        log::trace!(
-            "pad-pair asymmetry readiness: source={} exact_pairs={} violations={}",
-            board.source,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_pair_count);
-
-        Ok(violations)
-    })
-}
-
-/// Review likely non-plated tooling holes for count and edge clearance.
-///
-/// Tooling holes are filtered by plated state and finished diameter before
-/// outline proximity is checked. The edge review stays exact through
-/// boundary-distance geometry. IPC-7351B and IPC-9252B-style assembly/test
-/// planning both rely on repeatable fixture registration, so sparse drill-table
-/// trace counters make missing or edge-crowded tooling evidence visible before
-/// release.
-pub fn tooling_hole_readiness(
-    board: &BoardModel,
-    extra_drills: &[DrillFeature],
-    minimum_diameter: &Scalar,
-    maximum_diameter: &Scalar,
-    edge_clearance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("tooling-hole-readiness", &[&board.source], || {
-        let mut drills = board.drills.clone();
-        drills.extend_from_slice(extra_drills);
-
-        let candidates = drills
-            .iter()
-            .filter(|drill| !drill.plated)
-            .filter(|drill| {
-                crate::scalar::ge(&drill.diameter, minimum_diameter)
-                    && crate::scalar::le(&drill.diameter, maximum_diameter)
-            })
-            .collect::<Vec<_>>();
-        let mut violations = Vec::new();
-        let mut edge_checks = 0_usize;
-
-        if candidates.len() < 2 {
-            violations.push(Violation::new(
-                "tooling-hole-readiness",
-                Severity::Warning,
-                vec!["tooling-holes".to_string()],
-                None,
-                Vec::new(),
-                candidates.iter().map(|drill| drill.try_location_f64()).collect::<Result<Vec<_>, _>>()?,
-                Some(format!(
-                    "found {} likely tooling hole(s); assembly panels usually need at least two non-plated tooling holes between {minimum_diameter:#.6} and {maximum_diameter:#.6}",
-                    candidates.len(),
-                    minimum_diameter = minimum_diameter.diagnostic_decimal(-256),
-                    maximum_diameter = maximum_diameter.diagnostic_decimal(-256),
-                )),
-            ));
-        }
-
-        if let Some(outline) = &board.board_outline {
-            for drill in &candidates {
-                edge_checks += 1;
-                let radius = crate::scalar::half(&drill.diameter);
-                let Some(circle) = crate::checks::geometry_result_for_check(
-                    crate::geometry::circle_region(&drill.location, &radius),
-                    "tooling-hole-readiness",
-                    &[&board.source],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                let keepout = PcbRegion::new(
-                    circle,
-                    Some(LayerMetadata {
-                        name: "tooling hole".to_string(),
-                    }),
-                );
-                let Some(edge_gap) = crate::checks::boundary_distance_for_check(
-                    &keepout,
-                    outline,
-                    "tooling-hole-readiness",
-                    &[&board.source],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                if crate::checks::metric_cmp_for_check(
-                    &edge_gap,
-                    edge_clearance,
-                    "tooling-hole-readiness",
-                    &[&board.source],
-                    &mut violations,
-                )
-                .is_none_or(|order| !order.is_lt())
-                {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                    "tooling-hole-readiness",
-                    Severity::Warning,
-                    vec!["tooling-holes".to_string()],
-                    None,
-                    Vec::new(),
-                    vec![drill.try_location_f64()?],
-                    Some(format!(
-                        "likely tooling hole is {edge_gap:#.6} from board edge, below fixture edge clearance {edge_clearance:#.6}",
-                        edge_gap = edge_gap.diagnostic_decimal(-256),
-                        edge_clearance = edge_clearance.diagnostic_decimal(-256),
-                    )),
-                ));
-            }
-        }
-
-        log::trace!(
-            "tooling-hole readiness: source={} board_drills={} extra_drills={} candidates={} edge_checks={} minimum_diameter={minimum_diameter:#.6} maximum_diameter={maximum_diameter:#.6} edge_clearance={edge_clearance:#.6} violations={}",
-            board.source,
-            board.drills.len(),
-            extra_drills.len(),
-            candidates.len(),
-            edge_checks,
-            violations.len(),
-            minimum_diameter = minimum_diameter.diagnostic_decimal(-256),
-            maximum_diameter = maximum_diameter.diagnostic_decimal(-256),
-            edge_clearance = edge_clearance.diagnostic_decimal(-256),
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Infer global fiducials and review count plus edge clearance by board side.
-///
-/// IPC-7351B treats fiducials as assembly registration targets with optical
-/// keepout needs. This readiness check infers likely unnetted pad targets and,
-/// on rectangular boards, rejects clearly interior candidates
-/// before exact outline-distance review.
-pub fn fiducial_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("fiducial-readiness", &[&board.source], || {
-        let broad_phase_clearance = native_radius_upper(edge_clearance);
-        let mut candidates_by_layer: BTreeMap<String, Vec<&CopperFeature>> = BTreeMap::new();
-        for feature in selected_copper_features(board, selected_layers) {
-            if likely_fiducial(feature) {
-                candidates_by_layer
-                    .entry(feature.layer.clone())
-                    .or_default()
-                    .push(feature);
-            }
-        }
-
-        let mut expected_layers = board
-            .copper
-            .iter()
-            .filter(|feature| {
-                selected_layers.is_empty() || selected_layers.contains(&feature.layer)
-            })
-            .map(|feature| feature.layer.clone())
-            .collect::<BTreeSet<_>>();
-        expected_layers.retain(|layer| layer == "F.Cu" || layer == "B.Cu");
-        if expected_layers.is_empty() {
-            expected_layers.extend(candidates_by_layer.keys().cloned());
-        }
-
-        let mut violations = Vec::new();
-        let outline_rect = board
-            .board_outline
-            .as_ref()
-            .and_then(axis_aligned_outline_rect);
-        let mut edge_candidates = 0_usize;
-        let mut rect_rejections = 0_usize;
-        let mut exact_edge_checks = 0_usize;
-        for layer in expected_layers {
-            let candidates = candidates_by_layer.get(&layer).cloned().unwrap_or_default();
-            if candidates.len() < 2 {
-                violations.push(Violation::new(
-                    "fiducial-readiness",
-                    Severity::Warning,
-                    vec![layer.clone()],
-                    None,
-                    Vec::new(),
-                    candidates.iter().map(|feature| feature.try_location_f64()).collect::<Result<Vec<_>, _>>()?,
-                    Some(format!(
-                        "layer {layer} has {} likely fiducial(s); assembly usually expects at least two per populated side",
-                        candidates.len()
-                    )),
-                ));
-            }
-
-            if let Some(outline) = &board.board_outline {
-                for candidate in candidates {
-                    edge_candidates += 1;
-                    if outline_rect.as_ref().is_some_and(|rect| {
-                        feature_bounds_inside_rect_margin(candidate, rect, broad_phase_clearance)
-                    }) {
-                        rect_rejections += 1;
-                        continue;
-                    }
-                    exact_edge_checks += 1;
-                    let Some(distance_to_edge) = crate::checks::boundary_distance_for_check(
-                        &candidate.region,
-                        outline,
-                        "fiducial-readiness",
-                        &[&candidate.layer],
-                        &mut violations,
-                    ) else {
-                        continue;
-                    };
-                    if crate::checks::metric_cmp_for_check(
-                        &distance_to_edge,
-                        edge_clearance,
-                        "fiducial-readiness",
-                        &[&candidate.layer],
-                        &mut violations,
-                    )
-                    .is_none_or(|order| !order.is_lt())
-                    {
-                        continue;
-                    }
-                    violations.push(Violation::new(
-                        "fiducial-readiness",
-                        Severity::Warning,
-                        vec![layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![candidate.try_location_f64()?],
-                        Some(format!(
-                            "likely fiducial is {:#.6} from board edge, below clearance {:#.6}",
-                            (distance_to_edge).diagnostic_decimal(-256),
-                            (edge_clearance).diagnostic_decimal(-256),
-                        )),
-                    ));
-                }
-            }
-        }
-
-        log::trace!(
-            "fiducial readiness: source={} layers={} edge_candidates={} rect_rejections={} exact_edge_checks={} edge_clearance={edge_clearance:#.6} violations={}",
-            board.source,
-            candidates_by_layer.len(),
-            edge_candidates,
-            rect_rejections,
-            exact_edge_checks,
-            violations.len(),
-            edge_clearance = edge_clearance.diagnostic_decimal(-256),
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Review likely fiducial targets for same-layer copper keepout intrusions.
-///
-/// IPC-7351B treats fiducials as placement registration features. This check
-/// models the optical clearance annulus as an offset target region, uses a
-/// feature-grid broad phase, and then reports exact CSG or boundary-touch
-/// intrusions that can reduce camera contrast.
-pub fn fiducial_keepout_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("fiducial-keepout-readiness", &[&board.source], || {
-        let broad_phase_clearance = native_radius_upper(clearance);
-        let features = selected_copper_features(board, selected_layers);
-        let fiducials = features
-            .iter()
-            .copied()
-            .filter(|feature| likely_fiducial(feature))
-            .collect::<Vec<_>>();
-        let blockers = features
-            .into_iter()
-            .filter(|feature| !likely_fiducial(feature))
-            .collect::<Vec<_>>();
-        let blocker_index = FeatureGridIndex::new(&blockers, broad_phase_clearance);
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-        let mut exact_pair_count = 0_usize;
-        log::trace!(
-            "fiducial keepout readiness: source={} fiducials={} blockers={} buckets={} clearance={clearance:#.6} min_area={min_area:#.9}",
-            board.source,
-            fiducials.len(),
-            blockers.len(),
-            blocker_index.bucket_count(),
-            clearance = clearance.diagnostic_decimal(-256),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-
-        for fiducial in fiducials {
-            let keepout = match offset_for_check(
-                &fiducial.region,
-                clearance.clone(),
-                "fiducial-keepout-readiness",
-                vec![fiducial.layer.clone()],
-            ) {
-                Ok(keepout) => keepout,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            for blocker_index in blocker_index.near_circle(
-                fiducial.try_location_f64()?,
-                feature_query_radius(fiducial, broad_phase_clearance),
-            ) {
-                candidate_count += 1;
-                let blocker = blockers[blocker_index];
-                if fiducial.layer != blocker.layer {
-                    continue;
-                }
-                if !regiones_within_clearance(
-                    &fiducial.region,
-                    &blocker.region,
-                    broad_phase_clearance,
-                ) {
-                    continue;
-                }
-                exact_pair_count += 1;
-
-                // IPC-7351B treats fiducials as assembly registration features. A
-                // clear copper-free annulus around the target improves optical
-                // contrast for placement cameras; this models that annulus as an
-                // offset target region and reports same-layer copper intrusions.
-                let overlap = match intersection_for_check(
-                    &keepout,
-                    &blocker.region,
-                    "fiducial-keepout-readiness",
-                    vec![fiducial.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let fallback_hit = shapes.is_empty()
-                    && (crate::checks::boundaries_within_for_check(
-                        &keepout,
-                        &blocker.region,
-                        &Scalar::zero(),
-                        "fiducial-keepout-readiness",
-                        &[&blocker.layer],
-                        &mut violations,
-                    ) == Some(true));
-                if shapes.is_empty() && !fallback_hit {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "fiducial-keepout-readiness",
-                Severity::Warning,
-                vec![fiducial.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    fiducial.try_location_f64()?,
-                    blocker.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely fiducial has same-layer copper inside optical keepout {clearance:#.6}; review placement-camera contrast, mask opening, and assembly fiducial keepout",
-                    clearance = clearance.diagnostic_decimal(-256),
-                )),
-            ));
-            }
-        }
-
-        log::trace!(
-            "fiducial keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_count);
-
-        Ok(violations)
-    })
 }
 
 /// Review plated holes on solder-process or connector-like nets.
@@ -916,220 +197,47 @@ pub fn press_fit_keepout_readiness(
     )
 }
 
-/// Review coating-mask clearance around likely contacts, fiducials, and probes.
-///
-/// IPC J-STD-001H treats conformal coating as a workmanship/process control
-/// item. Geometry cannot prove a coating mask exists, but nearby copper around
-/// likely no-coat features is a useful release-review prompt. A lightweight
-/// grid selects neighboring pads before exact keepout/pad CSG
-/// intersection.
-pub fn conformal_coating_keepout_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    keepout: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "conformal-coating-keepout-readiness",
-        &[&board.source],
-        || {
-            let features = selected_copper_features(board, selected_layers);
-            let no_coat_features = features
-                .iter()
-                .copied()
-                .filter(|feature| likely_no_coat_feature(feature))
-                .collect::<Vec<_>>();
-            let pads = features
-                .iter()
-                .copied()
-                .filter(|feature| feature.kind == CopperKind::Pad)
-                .collect::<Vec<_>>();
-            let broad_phase_keepout = native_radius_upper(keepout);
-            let pad_index = FeatureGridIndex::new(&pads, broad_phase_keepout);
-            let mut violations = Vec::new();
-            let mut candidate_count = 0usize;
-            let mut exact_pair_count = 0usize;
-
-            for &no_coat in &no_coat_features {
-                let keepout_region = match offset_for_check(
-                    &no_coat.region,
-                    keepout.clone(),
-                    "conformal-coating-keepout-readiness",
-                    vec![no_coat.layer.clone()],
-                ) {
-                    Ok(keepout) => keepout,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let query_radius = feature_query_radius(no_coat, broad_phase_keepout);
-                for neighbor_index in
-                    pad_index.near_circle(no_coat.try_location_f64()?, query_radius)
-                {
-                    candidate_count += 1;
-                    let neighbor = pads[neighbor_index];
-                    if std::ptr::eq(no_coat, neighbor) {
-                        continue;
-                    }
-                    if no_coat.layer != neighbor.layer {
-                        continue;
-                    }
-                    if !regiones_within_clearance(
-                        &no_coat.region,
-                        &neighbor.region,
-                        broad_phase_keepout,
-                    ) {
-                        continue;
-                    }
-                    if no_coat.net.is_some() && no_coat.net == neighbor.net {
-                        continue;
-                    }
-                    exact_pair_count += 1;
-                    let overlap = match intersection_for_check(
-                        &keepout_region,
-                        &neighbor.region,
-                        "conformal-coating-keepout-readiness",
-                        vec![no_coat.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    if shapes.is_empty() {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "conformal-coating-keepout-readiness",
-                Severity::Warning,
-                vec![no_coat.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    no_coat.try_location_f64()?,
-                    neighbor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely no-coat feature {:?} has neighboring pad {:?} inside coating keepout {keepout:#.6}; review conformal-coating mask, cleanliness, and contact/test access",
-                    no_coat.net,
-                    neighbor.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "conformal-coating keepout readiness: source={} no_coat_features={} pads={} buckets={} candidate_pairs={} exact_pairs={} keepout={keepout:#.6} violations={}",
-                board.source,
-                no_coat_features.len(),
-                pads.len(),
-                pad_index.bucket_count(),
-                candidate_count,
-                exact_pair_count,
-                violations.len(),
-                keepout = keepout.diagnostic_decimal(-256),
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
-}
-
-fn selected_copper_features<'a>(
+/// Keep board order and require a certified exclusion from registration
+/// before treating an unnamed pad as a component.
+fn component_pads<'a>(
     board: &'a BoardModel,
-    selected_layers: &[String],
+    layers: &[String],
+    check: &str,
+    findings: &mut Vec<Violation>,
 ) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
-fn feature_query_radius(feature: &CopperFeature, clearance: f64) -> Option<f64> {
-    super::spatial::feature_span(feature).map(|span| (span / 2.0 + clearance).next_up())
-}
-
-struct FeatureGridIndex<'a> {
-    features: &'a [&'a CopperFeature],
-    index: super::spatial::CopperSpatialIndex<'a>,
-}
-
-impl<'a> FeatureGridIndex<'a> {
-    fn new(features: &'a [&'a CopperFeature], clearance: f64) -> Self {
-        Self {
-            features,
-            index: super::spatial::CopperSpatialIndex::new(features, clearance),
-        }
-    }
-    fn bucket_count(&self) -> usize {
-        self.index.bucket_count()
-    }
-    fn near_circle(&self, center: [f64; 2], radius: impl Into<Option<f64>>) -> Vec<usize> {
-        match radius.into() {
-            Some(radius) => self.index.all_layers_near_circle(center, radius),
-            None => (0..self.features.len()).collect(),
-        }
-    }
-}
-
-fn same_layer_feature_candidate_pairs(
-    features: &[&CopperFeature],
-    clearance: f64,
-) -> Vec<(usize, usize)> {
-    let index = super::spatial::CopperSpatialIndex::new(features, clearance);
-    features
-        .iter()
-        .enumerate()
-        .flat_map(|(left, feature)| {
-            index
-                .same_layer_near_feature(feature, clearance)
-                .into_iter()
-                .filter(move |right| *right > left)
-                .map(move |right| (left, right))
+    selected_copper_features(board, layers)
+        .into_iter()
+        .take_while(|_| hypersolve::work_budget::exhaustion().is_none())
+        .filter(|pad| {
+            pad.kind == CopperKind::Pad
+                && geometry_result_for_check(
+                    measurements::likely_fiducial(pad),
+                    check,
+                    &[&pad.layer],
+                    findings,
+                ) == Some(false)
         })
         .collect()
 }
 
-fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
-    let Some(left_bounds) = left.conservative_bounds() else {
-        return true;
-    };
-    let Some(right_bounds) = right.conservative_bounds() else {
-        return true;
-    };
-
-    // AABB broad phase before exact segment/polygon distance.
-    left_bounds.min().x - clearance <= right_bounds.max().x
-        && left_bounds.max().x + clearance >= right_bounds.min().x
-        && left_bounds.min().y - clearance <= right_bounds.max().y
-        && left_bounds.max().y + clearance >= right_bounds.min().y
-}
-
-fn likely_fiducial(feature: &CopperFeature) -> bool {
-    if feature.kind != CopperKind::Pad || feature.net.is_some() {
-        return false;
-    }
-
-    let Some(bounds) = feature.region.conservative_bounds() else {
-        return false;
-    };
-    let width = bounds.max().x - bounds.min().x;
-    let height = bounds.max().y - bounds.min().y;
-    let min_dimension = width.min(height);
-    let max_dimension = width.max(height);
-
-    min_dimension >= 0.5 && max_dimension <= 2.5 && min_dimension / max_dimension >= 0.75
-}
-
-/// Retain parsed pads in board order on selected layers (all if empty),
-/// excluding unnamed features with fiducial-like projected dimensions.
-fn component_pads<'a>(board: &'a BoardModel, layers: &[String]) -> Vec<&'a CopperFeature> {
-    selected_copper_features(board, layers)
-        .into_iter()
-        .filter(|pad| pad.kind == CopperKind::Pad && !likely_fiducial(pad))
-        .collect()
+/// Without qualifying drills no pad role is required. Otherwise keep
+/// failed classifications alongside the independent disk review.
+fn pad_keepouts(
+    board: &BoardModel,
+    layers: &[String],
+    drills: &[&DrillFeature],
+    clearance: &Scalar,
+    min_area: &Scalar,
+    rule: DiskReview,
+) -> Vec<Violation> {
+    let (check, _) = rule.labels();
+    review_board(board, check, |findings| {
+        if !drills.is_empty() {
+            let pads = component_pads(board, layers, check, findings);
+            findings.extend(rule.review(board, drills, &pads, clearance, min_area));
+        }
+        Ok(())
+    })
 }
 
 /// Select plated process holes by net name before any radius or
@@ -1147,56 +255,15 @@ fn process_keepouts(
         .iter()
         .filter(|hole| hole.plated && hole.net.as_deref().is_some_and(matches_net))
         .collect::<Vec<_>>();
-    rule.review(
-        board,
-        &drills,
-        &component_pads(board, layers),
-        keepout,
-        min_area,
-    )
+    pad_keepouts(board, layers, &drills, keepout, min_area, rule)
 }
 
+/// Treat gold-contact and chassis labels as potential intentional edge features.
 fn looks_edge_intent_net(net: &str) -> bool {
     looks_gold_finger_net(net) || looks_chassis_net(net)
 }
 
-fn looks_gold_finger_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    ["GOLD", "FINGER", "EDGE", "CARD_EDGE", "CONN_EDGE"]
-        .iter()
-        .any(|token| normalized.contains(token))
-}
-
-fn looks_chassis_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "CHASSIS" | "SHIELD" | "EARTH" | "PE" | "PROTECTIVE_EARTH"
-    ) || normalized.ends_with("_SHIELD")
-        || normalized.ends_with("-SHIELD")
-        || normalized.contains("CHASSIS")
-}
-
-fn looks_connector_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    [
-        "CONN",
-        "CONNECTOR",
-        "USB",
-        "JACK",
-        "SOCKET",
-        "PLUG",
-        "HEADER",
-        "VBUS",
-        "SHIELD",
-        "CHASSIS",
-        "CARD_EDGE",
-        "EDGE_CONN",
-    ]
-    .iter()
-    .any(|token| normalized.contains(token))
-}
-
+/// Match through-hole or wave-solder fragments as well as connector names.
 fn looks_solder_process_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     looks_connector_net(net)
@@ -1213,6 +280,7 @@ fn looks_solder_process_net(net: &str) -> bool {
         .any(|token| normalized.contains(token))
 }
 
+/// Include connector hints, pins, backplanes and explicit press-fit labels.
 fn looks_press_fit_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     looks_connector_net(net)
@@ -1221,14 +289,8 @@ fn looks_press_fit_net(net: &str) -> bool {
             .any(|token| normalized.contains(token))
 }
 
-fn likely_no_coat_feature(feature: &CopperFeature) -> bool {
-    likely_fiducial(feature)
-        || feature
-            .net
-            .as_deref()
-            .is_some_and(|net| looks_connector_net(net) || looks_testpoint_required_net(net))
-}
-
+/// Request fixture or coating review on critical net names and common
+/// reset, debugging and programming signals. Matching is ASCII case insensitive.
 fn looks_testpoint_required_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
@@ -1245,45 +307,7 @@ fn looks_testpoint_required_net(net: &str) -> bool {
         || tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_ground_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "GND" | "GROUND" | "PGND" | "AGND" | "DGND"
-    ) || normalized.ends_with("_GND")
-        || normalized.ends_with("-GND")
-}
-
-fn looks_high_current_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    [
-        "VBAT", "VBUS", "VIN", "VCC", "VDD", "VOUT", "PWR", "POWER", "MOTOR", "PHASE", "+12V",
-        "+5V", "+3V3", "12V", "5V", "3V3", "1V8",
-    ]
-    .iter()
-    .any(|token| normalized.contains(token))
-}
-
-fn looks_high_speed_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    [
-        "USB", "D+", "D-", "DP", "DM", "CLK", "CLOCK", "TX", "RX", "SERDES", "PCIE", "PCI", "MIPI",
-        "LVDS", "HDMI", "ETH", "RGMII", "SGMII", "SATA", "CAN",
-    ]
-    .iter()
-    .any(|token| normalized.contains(token))
-}
-
-fn looks_high_voltage_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    [
-        "HV", "HIGHV", "MAINS", "LINE", "NEUTRAL", "LIVE", "VAC", "AC_L", "AC_N", "RECT", "BULK",
-        "400V", "240V", "230V", "120V", "48V",
-    ]
-    .iter()
-    .any(|token| normalized.contains(token))
-}
-
+/// Include RF, audio, analog, sensing and oscillator name fragments.
 fn looks_sensitive_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     [
@@ -1294,10 +318,12 @@ fn looks_sensitive_net(net: &str) -> bool {
     .any(|token| normalized.contains(token))
 }
 
+/// Trim surrounding whitespace and fold ASCII case for IPC name matching.
 fn normalize_net(net: &str) -> String {
     net.trim().to_ascii_uppercase()
 }
 
+/// Check assembly and fixture rules on named and unnamed front and back copper.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1312,6 +338,7 @@ mod tests {
     use crate::ipc356::{Ipc356AccessSide, Ipc356FeatureType, Ipc356Point, Ipc356Soldermask};
     use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 
+    /// Flag a 2.2 area ratio between overlapping small pads and describe the solder risk.
     #[test]
     fn pad_pair_asymmetry_readiness_reports_mismatched_neighbor_pads() {
         let board = board_with_copper(vec![
@@ -1337,6 +364,7 @@ mod tests {
         );
     }
 
+    /// Exclude balanced areas, excessive boundary distance and an oversized pad.
     #[test]
     fn pad_pair_asymmetry_readiness_allows_balanced_distant_or_large_pads() {
         let balanced = board_with_copper(vec![
@@ -1366,6 +394,7 @@ mod tests {
         }
     }
 
+    /// Find the single unbalanced pair among two thousand remote pads.
     #[test]
     fn pad_pair_asymmetry_readiness_culls_sparse_pad_fields() {
         let mut copper = (0..2_000)
@@ -1398,6 +427,7 @@ mod tests {
         );
     }
 
+    /// Recognize a pin name and report neighboring signal copper inside its solder band.
     #[test]
     fn selective_wave_solder_keepout_reports_neighboring_pad() {
         let board = board_with_copper_and_drills(
@@ -1419,6 +449,7 @@ mod tests {
         );
     }
 
+    /// Recognize a press-fit connector and report its neighboring signal pad.
     #[test]
     fn press_fit_keepout_reports_neighboring_pad() {
         let board = board_with_copper_and_drills(
@@ -1437,6 +468,7 @@ mod tests {
         assert_eq!(violations[0].check, "press-fit-keepout-readiness");
     }
 
+    /// Find signal copper within the offset USB data pad.
     #[test]
     fn conformal_coating_keepout_reports_contact_neighbor() {
         let board = board_with_copper(vec![
@@ -1455,6 +487,7 @@ mod tests {
         assert_eq!(violations[0].check, "conformal-coating-keepout-readiness");
     }
 
+    /// Keep the local coating intrusion while culling two thousand distant pads.
     #[test]
     fn conformal_coating_keepout_culls_large_sparse_pad_fields() {
         let mut copper = vec![copper_pad("USB_DP", [0.0, 0.0], 0.4, 0.4)];
@@ -1487,6 +520,7 @@ mod tests {
         );
     }
 
+    /// Exclude a generic drill net and a ground pad far from its neighbor.
     #[test]
     fn process_keepouts_allow_distant_or_unmatched_features() {
         let board = board_with_copper_and_drills(
@@ -1526,6 +560,7 @@ mod tests {
         );
     }
 
+    /// Find one isolated drill among a thousand well-spaced mouse-bite pairs.
     #[test]
     fn mouse_bite_readiness_culls_sparse_drill_rows() {
         let mut drills = (0..1_000)
@@ -1586,6 +621,7 @@ mod tests {
         );
     }
 
+    /// Distinguish two solder hits from one press-fit hit in a sparse field.
     #[test]
     fn process_drill_keepouts_cull_sparse_pad_fields() {
         let copper = (0..2_000)
@@ -1637,6 +673,7 @@ mod tests {
         );
     }
 
+    /// Order the non-plated drill marker before the affected pad marker.
     #[test]
     fn component_hole_clearance_readiness_reports_pad_near_npth() {
         let board = board_with_copper_and_drills(
@@ -1657,6 +694,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.45, 0.0]]);
     }
 
+    /// Cull distant drill and pad arrays while keeping one near pair.
     #[test]
     fn component_hole_clearance_readiness_culls_sparse_pad_and_hole_fields() {
         let copper = (0..2_000)
@@ -1696,6 +734,7 @@ mod tests {
         );
     }
 
+    /// Keep the two close large pads in board order in the spacing report.
     #[test]
     fn component_spacing_readiness_reports_close_large_pad_proxies() {
         let board = board_with_copper(vec![
@@ -1715,6 +754,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [1.15, 0.0]]);
     }
 
+    /// Exclude large gaps, undersized pads, opposite sides and unselected layers.
     #[test]
     fn component_spacing_readiness_accepts_distant_small_other_layer_or_selected_out_pads() {
         let distant = board_with_copper(vec![
@@ -1774,6 +814,7 @@ mod tests {
         );
     }
 
+    /// Report the nearby signal pad after the USB connector and skip the connector pair.
     #[test]
     fn connector_rework_clearance_readiness_reports_tight_neighboring_pad() {
         let board = board_with_copper(vec![
@@ -1794,6 +835,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.82, 0.0]]);
     }
 
+    /// Isolate the close USB and signal pair among distant connector and signal pads.
     #[test]
     fn connector_rework_clearance_readiness_culls_sparse_pad_fields() {
         let mut copper = (0..2_000)
@@ -1826,6 +868,7 @@ mod tests {
         );
     }
 
+    /// Find one spacing shortfall among two thousand remote component proxies.
     #[test]
     fn component_spacing_readiness_culls_sparse_component_fields() {
         let mut copper = (0..2_000)
@@ -1857,6 +900,7 @@ mod tests {
         );
     }
 
+    /// Keep the optical target first in the same-layer intrusion markers.
     #[test]
     fn fiducial_keepout_readiness_reports_same_layer_copper_intrusion() {
         let board = board_with_copper(vec![
@@ -1876,6 +920,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.75, 0.0]]);
     }
 
+    /// Exclude distant, other-layer and unselected optical candidates.
     #[test]
     fn fiducial_keepout_readiness_accepts_clear_other_layer_or_selected_out_copper() {
         let clear = board_with_copper(vec![
@@ -1918,6 +963,7 @@ mod tests {
         );
     }
 
+    /// Retain one local optical blocker among two thousand remote records.
     #[test]
     fn fiducial_keepout_readiness_culls_sparse_blocker_fields() {
         let mut copper = vec![fiducial("F.Cu", [-10.0, -10.0], 0.8)];
@@ -1947,6 +993,7 @@ mod tests {
         );
     }
 
+    /// Report the probe before the nearby unrelated copper marker.
     #[test]
     fn testpoint_copper_clearance_readiness_reports_unrelated_nearby_copper() {
         let board = board_with_copper(vec![
@@ -1969,6 +1016,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [0.4, 0.0]]);
     }
 
+    /// Exempt same-net copper and exclude distant and unselected pads.
     #[test]
     fn testpoint_copper_clearance_readiness_accepts_same_net_far_or_selected_out_copper() {
         let same_net = board_with_copper(vec![
@@ -2026,6 +1074,7 @@ mod tests {
         );
     }
 
+    /// Retain the local unrelated pad while culling distant probe neighbors.
     #[test]
     fn testpoint_copper_clearance_readiness_culls_sparse_copper_fields() {
         let mut copper = (0..2_000)
@@ -2060,6 +1109,7 @@ mod tests {
         );
     }
 
+    /// Name both nets of the close probe pair and exclude the distant third probe.
     #[test]
     fn testpoint_accessibility_readiness_reports_close_probe_spacing() {
         let board = board_with_copper(Vec::new());
@@ -2082,6 +1132,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["net:TP1", "net:TP2"]);
     }
 
+    /// Find one tight pair among two thousand isolated probe sites.
     #[test]
     fn testpoint_accessibility_readiness_culls_sparse_probe_fields() {
         let board = board_with_copper(Vec::new());
@@ -2113,6 +1164,7 @@ mod tests {
         );
     }
 
+    /// Find the lone bottom match for a top probe despite distant front copper.
     #[test]
     fn testpoint_accessibility_readiness_culls_sparse_side_parity_copper() {
         let mut copper = (0..2_000)
@@ -2155,10 +1207,12 @@ mod tests {
         );
     }
 
+    /// Build a copper-only fixture with no drill records.
     fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
         board_with_copper_and_drills(copper, Vec::new())
     }
 
+    /// Keep the given copper and drills in order without outline or panel constraints.
     fn board_with_copper_and_drills(
         copper: Vec<CopperFeature>,
         drills: Vec<DrillFeature>,
@@ -2172,10 +1226,12 @@ mod tests {
         }
     }
 
+    /// Place an axis-aligned named rectangular pad on the front layer.
     fn copper_pad(net: &str, location: [f64; 2], width: f64, height: f64) -> CopperFeature {
         copper_pad_on_layer("F.Cu", net, location, width, height)
     }
 
+    /// Build a centered rectangular pad proxy on a specified layer.
     fn copper_pad_on_layer(
         layer: &str,
         net: &str,
@@ -2200,6 +1256,7 @@ mod tests {
         }
     }
 
+    /// Use an unnamed square of the specified side as a registration target.
     fn fiducial(layer: &str, location: [f64; 2], diameter: f64) -> CopperFeature {
         CopperFeature {
             layer: layer.to_string(),
@@ -2218,6 +1275,7 @@ mod tests {
         }
     }
 
+    /// Associate an exact binary diameter with a plated drill and its process net.
     fn plated_drill(net: &str, location: [f64; 2], diameter: f64) -> DrillFeature {
         DrillFeature {
             location: [
@@ -2230,6 +1288,7 @@ mod tests {
         }
     }
 
+    /// Build a non-plated drill with no net for component keepout review.
     fn npth_drill(location: [f64; 2], diameter: f64) -> DrillFeature {
         DrillFeature {
             location: [
@@ -2242,6 +1301,7 @@ mod tests {
         }
     }
 
+    /// Attach optional diameter data to an IPC point with no side or mask evidence.
     fn ipc_point(net: &str, location: [f64; 2], diameter: Option<f64>) -> Ipc356Point {
         Ipc356Point {
             net: net.to_string(),
@@ -2258,6 +1318,7 @@ mod tests {
         }
     }
 
+    /// Model an open top-side surface probe with known diameter and pin identity.
     fn accessible_ipc_point(net: &str, location: [f64; 2], diameter: f64) -> Ipc356Point {
         Ipc356Point {
             net: net.to_string(),

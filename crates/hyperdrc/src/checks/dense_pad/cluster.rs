@@ -8,12 +8,16 @@ use crate::{PcbGeometryUncertainty, Scalar};
 /// One certified qualifying metric. The diagnostic calls it a minimum only
 /// when every candidate and comparison needed for that claim was certified.
 pub(super) struct MetricWitness<T> {
+    /// Associated source record or pair. Pitch callers need only the value.
     pub(super) item: T,
+    /// Native metric certified to meet the requested threshold.
     pub(super) value: Scalar,
+    /// True only when the scan also established minimality.
     minimum_certified: bool,
 }
 
 impl<T> MetricWitness<T> {
+    /// Pair the display value with the strongest label justified by the scan.
     pub(super) fn description(&self, minimum: &str, witness: &str) -> String {
         format!(
             "{} {:.6}",
@@ -79,11 +83,19 @@ pub(super) fn select_below<T>(
     }
 }
 
+/// One layer-wide group with a certified close pair. Connectivity
+/// between its other pads is not required.
 pub(super) struct DenseCluster {
+    /// Center separation of a qualifying pair, optionally minimal.
     pub(super) pitch: MetricWitness<()>,
+    /// Arithmetic mean of all submitted pad anchors, including duplicates.
     pub(super) center: [Scalar; 2],
 }
 
+/// Require at least sixteen records and a pair at most `threshold`
+/// apart. A proved nonpositive threshold disables the screen. Native
+/// enclosures may retain every pair. A failed pitch decision without
+/// a certified witness blocks the review. Callers own the shared budget.
 pub(super) fn dense_cluster_context(
     pads: &[&CopperFeature],
     threshold: &Scalar,
@@ -114,6 +126,8 @@ pub(super) fn dense_cluster_context(
     }))
 }
 
+/// Sum both authored coordinates in source order and divide by the
+/// nonzero number of pads. The resulting mean may lie outside the copper.
 fn average_location(features: &[&CopperFeature]) -> [Scalar; 2] {
     let mut sum = [Scalar::zero(), Scalar::zero()];
     for feature in features {
@@ -128,36 +142,9 @@ fn average_location(features: &[&CopperFeature]) -> [Scalar; 2] {
     ]
 }
 
-pub(super) fn likely_fiducial(feature: &CopperFeature) -> Result<bool, PcbGeometryUncertainty> {
-    if feature.kind != crate::kicad::CopperKind::Pad || feature.net.is_some() {
-        return Ok(false);
-    }
-    let Some(bounds) = feature.region.try_native_bounds()? else {
-        return Ok(false);
-    };
-    let width = &bounds[2] - &bounds[0];
-    let height = &bounds[3] - &bounds[1];
-    let half = crate::scalar::scalar("0.5");
-    let maximum = crate::scalar::scalar("2.5");
-    let ratio = crate::scalar::scalar("0.75");
-    // Equivalent to min >= 0.5, max <= 2.5, min/max >= 0.75 without
-    // requiring an otherwise irrelevant width/height ordering or division.
-    let bounds = [
-        (width.clone(), half.clone()),
-        (height.clone(), half),
-        (maximum.clone(), width.clone()),
-        (maximum, height.clone()),
-        (width.clone(), &height * &ratio),
-        (height, width * ratio),
-    ];
-    measurements::any_match(bounds, |(left, right)| {
-        Ok(crate::scalar::try_compare(&left, &right)?.is_lt())
-    })
-    .map(|excluded| !excluded)
-}
-
-/// Below the cap this is the exact count; reaching the cap proves enough
-/// matches regardless of unknown alternatives. Only sub-cap counts are rendered.
+/// For a positive cap, stop once that many matches are proved. Fewer
+/// matches require every remaining candidate to be decided. Return
+/// the first uncertainty if the exact lower count cannot be established.
 pub(super) fn capped_match_count<T>(
     candidates: impl IntoIterator<Item = T>,
     cap: usize,

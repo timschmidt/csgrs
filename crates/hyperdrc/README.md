@@ -526,6 +526,15 @@ minimum. Required failures, exhausted budgets and unavailable report markers
 retain uncertainty. See the
 [dense-cluster evidence and limits](PERFORMANCE.md#native-dense-cluster-consumers-2026-10-09).
 
+Global and local registration checks share a fiducial rule. A pad
+without a net must have both native box spans between 0.5 and 2.5
+inclusive. The shorter must reach at least three quarters of the longer.
+An undecidable classification can block a count or component review.
+Optical and coating checks use copper shapes to select neighbors, so a
+clear field needs no display coordinates. Optical review includes exact
+boundary contact. Coating review requires overlap above its area limit.
+These checks infer placement and masking risks from board geometry.
+
 IPC fixture coverage projects only the reported markers for missing nets.
 Accessibility checks retain native diameter, side, outline and circular-spacing
 decisions; missing diameters stay explicit metadata findings. Probe keepouts use

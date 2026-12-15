@@ -1,15 +1,23 @@
+//! Shared native pad fixtures and regression tests for dense clusters and assembly.
+
 use super::*;
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::scalar::scalar;
 
+/// Select a cluster consumer and its independent failure fixture.
 #[derive(Clone, Copy, Debug)]
 enum Rule {
+    /// Require two nearby registration targets on the pad layer.
     Fiducial,
+    /// Require a nearby escape via.
     Escape,
+    /// Measure the boundary gap from eligible vias to pads.
     ViaSpacing,
+    /// Check pad boundaries for a narrow solder-mask web.
     MaskBridge,
 }
+/// Keep the iteration order aligned with the receipt test’s check array.
 const RULES: [Rule; 4] = [
     Rule::Fiducial,
     Rule::Escape,
@@ -17,9 +25,11 @@ const RULES: [Rule; 4] = [
     Rule::MaskBridge,
 ];
 
+/// Center a square copper region on the X axis using binary64 fixture data.
 fn rectangle(x: f64, width: f64) -> crate::PcbRegion {
     polygons_to_profile(vec![rect_polygon([x, 0.0], [width, width], 0.0)], None)
 }
+/// Choose the native anchor independently of the square copper location.
 fn feature(kind: CopperKind, x: Scalar, shape_x: f64, width: f64) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".into(),
@@ -29,12 +39,14 @@ fn feature(kind: CopperKind, x: Scalar, shape_x: f64, width: f64) -> CopperFeatu
         region: rectangle(shape_x, width),
     }
 }
+/// Place an unnamed front pad at a native anchor with a qualifying square shape.
 fn fiducial(x: Scalar) -> CopperFeature {
     let mut feature = feature(CopperKind::Pad, x, 0.0, 0.8);
     feature.net = None;
     feature
 }
 impl Rule {
+    /// Lay out sixteen unit-pitch centers with distinct copper and the selected support.
     fn board(self, center: Scalar) -> BoardModel {
         let mut copper = (0..16)
             .map(|index| {
@@ -64,6 +76,7 @@ impl Rule {
             panel_features: None,
         }
     }
+    /// Remove required support or create coincident copper for the selected warning.
     fn bad_board(self, center: Scalar) -> BoardModel {
         let mut board = self.board(center);
         match self {
@@ -73,6 +86,7 @@ impl Rule {
         }
         board
     }
+    /// Run on all layers with a tenth-unit spacing rule for boundary checks.
     fn run(self, board: &BoardModel, pitch: &Scalar, radius: &Scalar) -> Vec<Violation> {
         match self {
             Self::Fiducial => local_fiducial_readiness(board, &[], pitch, radius),
@@ -88,6 +102,7 @@ impl Rule {
             Self::MaskBridge => dense_pad_mask_bridge_readiness(board, &[], pitch, &scalar("0.1")),
         }
     }
+    /// Return the public check identifier expected on an ordinary warning.
     fn check(self) -> &'static str {
         match self {
             Self::Fiducial => "local-fiducial-readiness",
@@ -97,19 +112,24 @@ impl Rule {
         }
     }
 }
+/// Force a terminal sign refusal on the trigonometric identity for zero.
 fn unknown_zero() -> Scalar {
     let sine = Scalar::e().sin();
     let cosine = Scalar::e().cos();
     crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one())
 }
+/// Require exactly one explicit geometry uncertainty.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
 }
+/// Apply the same projection and pitch controls to each rule.
 macro_rules! cluster {
     ($name:ident, $rule:ident) => {
+        /// Separate the three shared cases for this consumer.
         mod $name {
             use super::*;
+            /// Large native anchors on a passing board need no finite markers.
             #[test]
             fn huge_centers_need_no_projection_for_a_passing_check() {
                 let board = Rule::$rule.board(scalar("1e400"));
@@ -119,6 +139,7 @@ macro_rules! cluster {
                         .is_empty()
                 );
             }
+            /// An undecidable pitch tie cannot certify a sparse group.
             #[test]
             fn unknown_pitch_cannot_become_a_sparse_cluster() {
                 let board = Rule::$rule.bad_board(Scalar::zero());
@@ -128,6 +149,7 @@ macro_rules! cluster {
                     &Scalar::one(),
                 ));
             }
+            /// An unrepresentable warning location must yield a typed failure.
             #[test]
             fn required_large_report_marker_is_typed() {
                 let board = Rule::$rule.bad_board(scalar("1e400"));
@@ -141,6 +163,7 @@ cluster!(escape, Escape);
 cluster!(via_spacing, ViaSpacing);
 cluster!(mask_bridge, MaskBridge);
 
+/// Distinguish successful clearance from a rule-specific finding on finite boards.
 #[test]
 fn finite_passes_and_findings_remain_distinct() {
     for rule in RULES {
@@ -158,18 +181,21 @@ fn finite_passes_and_findings_remain_distinct() {
         assert_eq!(findings[0].check, rule.check());
     }
 }
+/// A tie at the second target cannot certify an exact count of one.
 #[test]
 fn unknown_fiducial_radius_cannot_become_an_exact_count_of_one() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
     board.copper[17].location[0] = Scalar::one();
     uncertain(&Rule::Fiducial.run(&board, &Scalar::one(), &(Scalar::one() + unknown_zero())));
 }
+/// An unresolved via-radius tie cannot establish missing escape support.
 #[test]
 fn unknown_escape_radius_cannot_become_absence() {
     let mut board = Rule::Escape.board(Scalar::zero());
     board.copper[16].location[0] = Scalar::one();
     uncertain(&Rule::Escape.run(&board, &Scalar::one(), &(Scalar::one() + unknown_zero())));
 }
+/// Uncertain via inclusion cannot excuse coincident copper.
 #[test]
 fn unknown_via_radius_cannot_suppress_close_copper() {
     let mut board = Rule::ViaSpacing.bad_board(Scalar::zero());
@@ -177,10 +203,12 @@ fn unknown_via_radius_cannot_suppress_close_copper() {
     uncertain(&Rule::ViaSpacing.run(&board, &Scalar::one(), &(Scalar::one() + unknown_zero())));
 }
 
+/// Build a native axis-aligned rectangle with lower left corner at the origin.
 fn native_rectangle(width: Scalar, height: Scalar) -> crate::PcbRegion {
     native_rectangle_at(Scalar::zero(), width, height)
 }
 
+/// Close four native line segments with the supplied X origin and spans.
 fn native_rectangle_at(x: Scalar, width: Scalar, height: Scalar) -> crate::PcbRegion {
     use hypercurve::{Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
     let points = [
@@ -201,6 +229,7 @@ fn native_rectangle_at(x: Scalar, width: Scalar, height: Scalar) -> crate::PcbRe
         None,
     )
 }
+/// Reject targets just below the minimum despite binary64 rounding.
 #[test]
 fn fiducial_minimum_dimension_is_native_below_a_float_ulp() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -211,12 +240,14 @@ fn fiducial_minimum_dimension_is_native_below_a_float_ulp() {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].check, Rule::Fiducial.check());
 }
+/// Preserve uncertainty at the inclusive lower dimension limit.
 #[test]
 fn unresolved_fiducial_dimension_is_not_selected_or_dropped() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
     board.copper[16].region = native_rectangle(scalar("0.5") + unknown_zero(), scalar("0.5"));
     uncertain(&Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one()));
 }
+/// Do not reclassify a rejected source as ordinary component copper.
 #[test]
 fn failed_fiducial_source_cannot_become_an_ordinary_pad() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -226,6 +257,7 @@ fn failed_fiducial_source_cannot_become_an_ordinary_pad() {
         .with_exact_construction_error("retained fiducial source failure");
     uncertain(&Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one()));
 }
+/// Propagate failure to establish the native target envelope.
 #[test]
 fn unknown_native_fiducial_bounds_are_required_evidence() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -235,6 +267,7 @@ fn unknown_native_fiducial_bounds_are_required_evidence() {
     );
     uncertain(&Rule::Fiducial.run(&board, &Scalar::one(), &Scalar::one()));
 }
+/// Retain all applicable candidates when the radius exceeds binary64 range.
 #[test]
 fn huge_search_radius_is_supported() {
     for rule in RULES {
@@ -250,6 +283,7 @@ fn huge_search_radius_is_supported() {
     }
 }
 
+/// Stop after two proved targets even if an earlier radius comparison failed.
 #[test]
 fn two_certified_fiducials_win_after_an_unknown_match() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -261,6 +295,7 @@ fn two_certified_fiducials_win_after_an_unknown_match() {
             .is_empty()
     );
 }
+/// A single certified alternative supplies the missing escape evidence.
 #[test]
 fn certified_escape_via_wins_after_an_unknown_match() {
     let mut board = Rule::Escape.board(Scalar::zero());
@@ -274,6 +309,7 @@ fn certified_escape_via_wins_after_an_unknown_match() {
             .is_empty()
     );
 }
+/// Exclude a back-layer target before asking for its unresolved proximity.
 #[test]
 fn other_layer_fiducial_does_not_require_a_matching_certificate() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -290,6 +326,7 @@ fn other_layer_fiducial_does_not_require_a_matching_certificate() {
             .contains("only 1 likely")
     );
 }
+/// Check aspect constraints even when equal extents cannot be ordered.
 #[test]
 fn fiducial_eligibility_needs_no_width_height_order() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -300,6 +337,7 @@ fn fiducial_eligibility_needs_no_width_height_order() {
             .is_empty()
     );
 }
+/// A known oversize height rules out a target despite an unresolved width.
 #[test]
 fn certified_fiducial_exclusion_wins_after_unknown_dimension() {
     let mut board = Rule::Fiducial.board(Scalar::zero());
@@ -308,6 +346,7 @@ fn certified_fiducial_exclusion_wins_after_unknown_dimension() {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].check, Rule::Fiducial.check());
 }
+/// Center-only pitch and support checks do not need named pad copper.
 #[test]
 fn unused_pad_shapes_do_not_override_center_matches() {
     for rule in [Rule::Fiducial, Rule::Escape] {
@@ -321,6 +360,7 @@ fn unused_pad_shapes_do_not_override_center_matches() {
         assert!(rule.run(&board, &Scalar::one(), &Scalar::one()).is_empty());
     }
 }
+/// Qualify density from a certified pair without claiming a minimum pitch.
 #[test]
 fn a_dense_pitch_witness_survives_unknown_minimum_order() {
     for rule in RULES {
@@ -338,6 +378,7 @@ fn a_dense_pitch_witness_survives_unknown_minimum_order() {
         );
     }
 }
+/// Retain candidates with missing shape evidence for required gap queries.
 #[test]
 fn required_shape_failures_survive_candidate_scheduling() {
     for rule in [Rule::ViaSpacing, Rule::MaskBridge] {
@@ -349,6 +390,7 @@ fn required_shape_failures_survive_candidate_scheduling() {
         uncertain(&rule.run(&board, &Scalar::one(), &Scalar::one()));
     }
 }
+/// A proved bad pair survives refusal to establish the global minimum.
 #[test]
 fn certified_bad_pairs_survive_unavailable_optional_minima() {
     for rule in [Rule::ViaSpacing, Rule::MaskBridge] {
@@ -373,6 +415,7 @@ fn certified_bad_pairs_survive_unavailable_optional_minima() {
         );
     }
 }
+/// A valid empty shape contributes no candidate boundary distance.
 #[test]
 fn empty_shapes_are_not_failed_measurements() {
     for rule in [Rule::ViaSpacing, Rule::MaskBridge] {
@@ -381,6 +424,7 @@ fn empty_shapes_are_not_failed_measurements() {
         assert!(rule.run(&board, &Scalar::one(), &Scalar::one()).is_empty());
     }
 }
+/// Reject negative search radii without converting them to positive distances.
 #[test]
 fn negative_search_radius_cannot_become_a_positive_match() {
     for rule in [Rule::Fiducial, Rule::Escape, Rule::ViaSpacing] {
@@ -394,6 +438,7 @@ fn negative_search_radius_cannot_become_a_positive_match() {
         }
     }
 }
+/// A denied scope invalidates warm results and leaves a full retry possible.
 #[test]
 fn exhausted_warm_checks_retain_failure_and_retry() {
     let boards = RULES.map(|rule| rule.board(Scalar::zero()));
@@ -415,6 +460,7 @@ fn exhausted_warm_checks_retain_failure_and_retry() {
         assert!(rule.run(board, &Scalar::one(), &Scalar::one()).is_empty());
     }
 }
+/// Do not publish a pass for an empty board after work denial.
 #[test]
 fn exhausted_empty_paths_retain_failure() {
     let mut board = Rule::Escape.board(Scalar::zero());
@@ -431,6 +477,7 @@ fn exhausted_empty_paths_retain_failure() {
     );
     assert!(denied.result.is_err());
 }
+/// Keep identical serialized uncertainty under a surrounding preview policy.
 #[test]
 fn enclosing_preview_cannot_decide_unknown_pitch() {
     for rule in RULES {
@@ -448,6 +495,7 @@ fn enclosing_preview_cannot_decide_unknown_pitch() {
         assert_eq!(expected, preview, "{rule:?}");
     }
 }
+/// Require a blocking receipt attributed to the board for unavailable pitch.
 #[test]
 fn cluster_uncertainty_blocks_readiness_receipts() {
     use crate::Check;
@@ -474,6 +522,7 @@ fn cluster_uncertainty_blocks_readiness_receipts() {
         assert_eq!(findings[0].layers, [board.source]);
     }
 }
+/// Keep source indices under unknown stored bounds, query bounds and huge radii.
 #[test]
 fn native_shape_index_retains_unavailable_enclosures_and_original_indices() {
     use super::spatial::NativeRegionSpatialIndex;
@@ -507,6 +556,7 @@ fn native_shape_index_rejects_separated_boxes_in_a_shared_cell() {
     assert_eq!(index.later_candidates_near(0, &scalar("1e400")), [1, 2]);
 }
 
+/// Check candidate inclusion against native axis gaps at unit and large scales.
 #[test]
 fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
     use super::spatial::NativeRegionSpatialIndex;
@@ -548,3 +598,5 @@ fn native_shape_index_keeps_exact_closed_contacts_across_scales() {
         }
     }
 }
+
+mod assembly;

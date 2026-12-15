@@ -158,6 +158,49 @@ pub(super) fn polygon_report_center(
         .transpose()
 }
 
+/// Horizontal and vertical extent in that order, absent for an empty
+/// region. Propagate unavailable bounds. The two extents need not be
+/// comparable to each other for a per-axis threshold decision.
+pub(super) fn axis_spans(
+    region: &PcbRegion,
+) -> Result<Option<[Scalar; 2]>, PcbGeometryUncertainty> {
+    Ok(region
+        .try_native_bounds()?
+        .map(|b| [&b[2] - &b[0], &b[3] - &b[1]]))
+}
+
+/// Select only pads without a net. Both native spans must lie in
+/// [0.5, 2.5] and each must be at least three quarters of the other.
+/// An empty box is ineligible. A single proved exclusion suffices
+/// even after a failed comparison. Otherwise propagate uncertainty.
+pub(super) fn likely_fiducial(
+    feature: &crate::kicad::CopperFeature,
+) -> Result<bool, PcbGeometryUncertainty> {
+    if feature.kind != crate::kicad::CopperKind::Pad || feature.net.is_some() {
+        return Ok(false);
+    }
+    let Some([width, height]) = axis_spans(&feature.region)? else {
+        return Ok(false);
+    };
+    let half = crate::scalar::scalar("0.5");
+    let maximum = crate::scalar::scalar("2.5");
+    let ratio = crate::scalar::scalar("0.75");
+    // Equivalent to min >= 0.5, max <= 2.5, min/max >= 0.75 without
+    // requiring an otherwise irrelevant width/height ordering or division.
+    let bounds = [
+        (width.clone(), half.clone()),
+        (height.clone(), half),
+        (maximum.clone(), width.clone()),
+        (maximum, height.clone()),
+        (width.clone(), &height * &ratio),
+        (height, width * ratio),
+    ];
+    any_match(bounds, |(left, right)| {
+        Ok(crate::scalar::try_compare(&left, &right)?.is_lt())
+    })
+    .map(|excluded| !excluded)
+}
+
 /// Return the two axis-aligned spans in ascending order, retaining ties.
 /// Use the validated region bounds across all components. Empty geometry
 /// has no spans. Unresolved extent or ordering queries propagate to the caller.
@@ -168,11 +211,9 @@ pub(super) fn bounding_dimensions(
         "region-dimensions",
         region.metadata().as_ref().map(|m| m.name.as_str()),
         || {
-            let Some(bounds) = region.try_native_bounds()? else {
+            let Some([width, height]) = axis_spans(region)? else {
                 return Ok(None);
             };
-            let width = &bounds[2] - &bounds[0];
-            let height = &bounds[3] - &bounds[1];
             Ok(Some(
                 if super::distance::compare_metrics(&width, &height)?.is_le() {
                     (width, height)

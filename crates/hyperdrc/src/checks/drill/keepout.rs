@@ -31,7 +31,7 @@ pub(in crate::checks) enum DiskReview {
 
 impl DiskReview {
     /// Preserve the requested check name and diagnostic disk metadata.
-    fn labels(self) -> (&'static str, &'static str) {
+    pub(in crate::checks) fn labels(self) -> (&'static str, &'static str) {
         match self {
             Self::Plane => ("plane-clearance-readiness", "mechanical hole"),
             Self::Component => (

@@ -757,16 +757,32 @@ review assembly edge clearance, mechanical keepouts, large-pad component spacing
 proxies, two-terminal land-pattern symmetry, fixture probe access, panel
 tooling, fiducials, and dense fine-pitch escape signals. Dense-pad checks live
 in [`dense_pad.rs`](dense_pad.rs) so BGA cluster geometry stays separate from
-general DFA checks. Dense-pad local-fiducial and escape-via searches use the
-shared copper spatial index before exact center-distance review, and dense
-pad/via spacing indexes both nearby vias and per-cluster pad candidates before
-exact pad-clearance review. Dense-pad mask-bridge review also uses the shared
-copper spatial index before exact pad-to-pad boundary distance. Component-edge
-clearance rejects clearly interior pads on simple rectangular board outlines
-before exact boundary-distance review. Fiducial readiness uses the same
-rectangular-outline edge-band rejection for clearly interior global fiducials,
-and fiducial keepout readiness reports same-layer copper that crowds the optical
-target keepout. Testpoint coverage groups likely critical KiCad nets by normalized
+general DFA checks.
+
+Global and local fiducial reviews use the same native box dimensions for
+pads without nets. Each span must lie in [0.5, 2.5] and reach at least
+three quarters of the other. Check each inequality directly. A proved
+exclusion suffices even if another comparison is undecided. A remaining
+uncertainty cannot establish a target count or make a pad eligible for
+component review. Global review expects two targets on each represented
+and selected outer copper layer. With neither outer layer present it
+reviews layers with likely targets. Tooling review counts non-plated
+board and sidecar holes together, including both diameter limits.
+
+Component and fiducial edge checks can exclude interior pads using a
+certified rectangular outline margin. The remaining boundary gaps are
+strict comparisons. A gap alone cannot establish containment. Component
+spacing requires two pads meeting the minimum dimensions. Rework requires
+exactly one qualifying connector pad. Area balance includes the limiting
+gap and requires a ratio strictly above its threshold. These pair queries
+use native enclosures and can still visit all pairs on dense layouts.
+
+Dense-pad local-fiducial and escape-via searches index native points
+before exact center-distance review. Pad/via spacing indexes both vias
+and per-cluster pad candidates. Mask-bridge review uses native shape
+bounds before exact pad-to-pad boundary distance.
+
+Testpoint coverage groups likely critical KiCad nets by normalized
 IPC-D-356 names before reporting missing fixture records. Testpoint
 accessibility combines probe diameter, spacing, board-edge, access-side,
 feature-type, and soldermask metadata when available; probe spacing and
@@ -777,13 +793,17 @@ uses the shared point grid before exact center-spacing review so sparse
 routed-tab drill fields avoid all-neighbor scans. Testpoint
 copper clearance checks for unrelated selected copper inside the probe keepout,
 using the shared copper spatial index before exact keepout intersection so
-large sparse fixture sidecars avoid all-copper scans. They also flag
-process-specific geometry around likely through-hole
-solder, press-fit, and no-coat contact/test features. Conformal-coating keepout
-uses the assembly feature grid before exact no-coat keepout intersection.
-Their thresholds are
-resolved from `assembly_profile` and the field-level `assembly` rule-deck
-section so prototype, production SMT,
+large sparse fixture sidecars avoid all-copper scans.
+
+Optical and coating keepouts use native region bounds for scheduling.
+Optical review includes boundary contact with the offset target when
+no overlap component clears the area filter. Coating review skips known
+same-net pairs and requires an overlap component strictly above the
+filter. Only findings need finite markers. A failed local query coexists
+with independent findings. Shared solver exhaustion blocks the check.
+
+Assembly thresholds come from `assembly_profile` and the field-level
+`assembly` rule-deck section so prototype, production SMT,
 double-sided SMT, fixture-focused, hand-assembly, selective-solder, wave-solder,
 press-fit, and conformal-coating reviews can use different defaults without
 changing check code.

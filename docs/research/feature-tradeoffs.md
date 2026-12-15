@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC assembly and registration (15 December 2026)
+
+Keep the shared native eligibility test and shape-based scheduling.
+On `63662835c` the KiCad CLI accepted a square just below 0.5 as a
+fiducial, hiding a shortfall. Missing decisions could also change
+tooling counts or remove independent assembly findings.
+
+Seven paired Linux release trials used the same dependencies. Each
+fresh process constructed 900 unit squares on a grid and eight touching
+unit neighbors. The neighbors carried USB names for component spacing
+and coating review, then lost their nets for optical review. All three
+checks used a unit gap or offset and produced eight findings apiece.
+The 11,740 bytes of combined JSON matched in every run. Timings include
+finding construction. Peak RSS includes setup and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Component spacing (ms) | 3.256 | 3.009 |
+| Coating keepout (ms) | 14.286 | 15.490 |
+| Optical keepout (ms) | 12.883 | 13.226 |
+| Probe peak RSS (KiB) | 18,584 | 18,640 |
+| Development probe (bytes) | 27,293,240 | 27,334,848 |
+| Release CLI (bytes) | 46,650,312 | 46,609,400 |
+| CLI linked text (bytes) | 36,004,213 | 35,975,793 |
+
+The release CLI shrank by 40,912 bytes. The development probe grew by
+41,608 bytes. Measurements on the shared host varied. Another 21 pairs
+pinned to CPU 17 gave medians of 4.494 to 4.596 ms for spacing, 22.437
+to 23.069 ms for coating and 19.789 to 20.316 ms for optical review.
+Peak RSS medians were 18,480 and 18,800 KiB. Pinning did not reserve
+that core. Both final series showed slower keepouts. The initial series
+before restoring scalar traces is also archived. Recheck keepout cost
+and memory on an isolated host with sparse and dense boards at release.
+
 ### HyperDRC point spread and thermal review (15 December 2026)
 
 Keep the shared fallible hull and rotating calipers. On `877bcce90`,

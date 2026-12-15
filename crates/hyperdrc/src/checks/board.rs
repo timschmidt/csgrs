@@ -2196,7 +2196,8 @@ fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     None
 }
 
-fn looks_high_speed_net(net: &str) -> bool {
+/// Match high-speed protocol or clock hints anywhere in the ASCII-folded name.
+pub(super) fn looks_high_speed_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "USB", "D+", "D-", "DP", "DM", "CLK", "CLOCK", "TX", "RX", "SERDES", "PCIE", "PCI", "MIPI",
@@ -2217,7 +2218,8 @@ pub(super) fn looks_high_current_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_high_voltage_net(net: &str) -> bool {
+/// Recognize mains, rectifier and voltage fragments for high-voltage review.
+pub(super) fn looks_high_voltage_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "HV", "HIGHV", "MAINS", "LINE", "NEUTRAL", "LIVE", "VAC", "AC_L", "AC_N", "RECT", "BULK",
@@ -2236,7 +2238,8 @@ fn looks_rf_or_antenna_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_chassis_net(net: &str) -> bool {
+/// Recognize chassis, shield and protective earth aliases or suffixes.
+pub(super) fn looks_chassis_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     matches!(
         normalized.as_str(),
@@ -2256,14 +2259,16 @@ pub(super) fn looks_ground_net(net: &str) -> bool {
         || normalized.ends_with("-GND")
 }
 
-fn looks_gold_finger_net(net: &str) -> bool {
+/// Match edge or gold-contact hints as case-insensitive ASCII substrings.
+pub(super) fn looks_gold_finger_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = ["GOLD", "FINGER", "EDGE", "CARD_EDGE", "CONN_EDGE"];
 
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_connector_net(net: &str) -> bool {
+/// Recognize connector, shield or bus-power fragments without inferring a package.
+pub(super) fn looks_connector_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "CONN",

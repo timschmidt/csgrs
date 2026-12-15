@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Assembly checks now classify unnamed fiducial pads from native spans,
+  including decimal sizes near a cutoff. Undecided diameters and pad
+  roles remain explicit. A failed pair or marker leaves independent
+  assembly warnings intact.
 - Hardware and thermal-via distribution now report undecidable hull and
   threshold comparisons as uncertainty. Passing fields need no finite
   markers. Thermal checks retain independent findings on local failure.

@@ -90,6 +90,33 @@ pub use thermal::*;
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
+/// Accumulate independent warnings and failed queries in encounter
+/// order. A global error or shared budget denial invalidates the batch.
+fn review_board(
+    board: &crate::kicad::BoardModel,
+    check: &str,
+    body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
+) -> Vec<Violation> {
+    run_geometry_check(check, &[&board.source], || {
+        crate::operations::evaluate(check, Some(&board.source), || {
+            let mut findings = Vec::new();
+            body(&mut findings)?;
+            Ok(findings)
+        })
+    })
+}
+
+/// Keep a failed Boolean or checked query at its position in the report.
+fn record_result<T>(findings: &mut Vec<Violation>, result: Result<T, Box<Violation>>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(failure) => {
+            findings.push(*failure);
+            None
+        }
+    }
+}
+
 /// Run a check whose report geometry can fail, retaining the operation and
 /// source in the same explicit finding path as native metric failures.
 pub(crate) fn run_geometry_check(

@@ -13,7 +13,8 @@ use crate::report::{Severity, Violation};
 
 mod cluster;
 mod spacing;
-use cluster::{capped_match_count, dense_cluster_context, likely_fiducial};
+use cluster::{capped_match_count, dense_cluster_context};
+use measurements::likely_fiducial;
 #[cfg(test)]
 use spacing::dense_pad_via_spacing_readiness_with_stats;
 pub use spacing::{dense_pad_mask_bridge_readiness, dense_pad_via_spacing_readiness};

@@ -10,6 +10,7 @@ use super::board::{looks_ground_net, looks_high_current_net, selected_copper_fea
 use super::drill::keepout::{DiskReview, mechanical_drills};
 use super::spatial::NativeRegionSpatialIndex;
 use super::{geometry_result_for_check, intersection_for_check, offset_for_check};
+use super::{record_result as record, review_board as review};
 use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
@@ -21,33 +22,6 @@ mod vias;
 pub use copper_area::thermal_copper_area_readiness;
 /// Review the number and spread of matched via records per power zone.
 pub use vias::{thermal_via_distribution_readiness, thermal_via_readiness};
-
-/// Accumulate independent warnings and failed queries in encounter
-/// order. A global error or shared budget denial invalidates the batch.
-fn review(
-    board: &BoardModel,
-    check: &str,
-    body: impl FnOnce(&mut Vec<Violation>) -> Result<(), PcbGeometryUncertainty>,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(check, &[&board.source], || {
-        crate::operations::evaluate(check, Some(&board.source), || {
-            let mut findings = Vec::new();
-            body(&mut findings)?;
-            Ok(findings)
-        })
-    })
-}
-
-/// Keep a failed Boolean or checked query at its position in the report.
-fn record<T>(findings: &mut Vec<Violation>, result: Result<T, Box<Violation>>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(failure) => {
-            findings.push(*failure);
-            None
-        }
-    }
-}
 
 /// Warn on each pad or via with a known net whose regularized overlap
 /// with a same-net zone on its layer has a component strictly above
