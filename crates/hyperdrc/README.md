@@ -228,6 +228,18 @@ each feature's axis-aligned bounding box. A wide box can hide a narrow
 diagonal trace or a local constriction. An unresolved comparison or a
 failed report coordinate produces a geometry uncertainty for that layer.
 
+`teardrop-readiness` looks for a segment narrower than `--min-width`
+entering a same-net pad or via on the same layer. An overlap component
+must exceed `--min-area`. Both comparisons are strict.
+
+`power-pad-entry-readiness` accepts a same-net zone, two via entries
+or a segment at least twice `--min-width` wide within `--net-clearance`
+of a likely power pad. `power-via-return-readiness` looks for ground
+copper within twice `--net-clearance` of a likely power via. Both use
+same-layer boundary distance, including equality. A via surrounded by
+a large pour can still be far from the pour boundary. Check actual
+connectivity and current capacity in the source design.
+
 For differential pairs, width balance compares the smallest positive
 width on each side. Length checks sum the longest exterior endpoint chord
 of each segment, using the longer bounding-box span when no line or arc

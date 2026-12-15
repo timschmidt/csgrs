@@ -440,9 +440,13 @@ Plane-clearance readiness indexes copper zones before exact non-plated
 drill-keepout overlap review, keeping sparse mechanical/plane fields bounded.
 Panelization clearance uses a blocker/copper AABB broad phase before exact
 panel-feature intersection or boundary-distance review.
-Via-in-pad and teardrop readiness use the shared copper spatial index
-before exact same-net CSG overlap checks, keeping sparse pad and anchor fields
-bounded.
+Via-in-pad readiness uses the copper spatial index before same-net
+overlap checks. Teardrop readiness indexes the native regions of pads and
+vias. It compares the shorter segment envelope span with the width limit
+only for candidates on the same net and layer. A warning needs at least
+one overlap component above the area limit. It retains every qualifying
+component and both feature anchors. A failed area test or report coordinate
+leaves other pairs eligible for review.
 
 ## Signal Checks
 
@@ -590,9 +594,12 @@ via centers use a point spatial index before exact pitch review.
 `power-via-return-readiness` reports likely high-current vias whose same-layer
 parsed copper lacks a nearby ground return feature, making large loop-area
 review visible alongside the via-array capacity check. `power-pad-entry-readiness`
-and `power-via-return-readiness` use the shared copper spatial index before
-exact local-support or return-distance review, and their traces separate broad
-candidate support/return features from exact boundary-distance checks.
+and `power-via-return-readiness` schedule candidates by native region
+enclosures. Missing bounds or a radius outside finite binary64 range can
+require scanning the entire selection. The traces count scheduled candidates
+and exact boundary queries separately. A certified support or return settles
+the question even after an undecided candidate. Without a witness, a required
+query failure produces uncertainty for that pad or via.
 Switch-node and inductor copper keepout traces expose broad candidates and exact
 offset/intersection pairs for power-stage EMI triage.
 `split-plane-crossing-readiness` reports likely high-speed segments that cross

@@ -11,6 +11,9 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Power pad and via searches handle exact radii beyond binary64 range.
+  Power and teardrop checks preserve independent findings and report
+  undecided required measurements on the affected layer.
 - Differential pair and net-class checks retain unresolved width, skew
   and spacing decisions. Pair spacing uses native bounds even when the
   search radius exceeds binary64 range. Skew limits on one side cover

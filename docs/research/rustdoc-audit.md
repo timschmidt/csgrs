@@ -42357,6 +42357,84 @@ Verified 41 files (377,913 bytes) on local evidence branch
 The record digest is
 `c7455c924e3d06e5e3b741a45eea9e0d9b70368e65acd419b6eb3c6447130287`.
 
+## HyperDRC power support and teardrop evidence (15 December 2026)
+
+On `1ac60599e` both power searches panicked on a `1e400` mm radius.
+The CLI accepted that exact net clearance and then exited 101 on either
+check. Power entry and teardrop checks treated undecided unit width
+comparisons as definite shortfalls. Unavailable support could produce
+both uncertainty and an absence warning. A failed report anchor lost
+the other two warnings in a three-feature query. The first test patch
+reproduced eight failures. A second pass exposed unnecessary queries
+for disabled pad rules and segments without applicable lands.
+
+### Reviewed scope and decisions
+
+Reviewed all of `crates/hyperdrc/src/checks/power_integrity.rs` and
+`crates/hyperdrc/tests/power_integrity.rs`. Reviewed teardrop selection,
+overlaps, seven tests and fixtures in `crates/hyperdrc/src/checks/board.rs`.
+Rechecked its shared width, layer and net selection helpers. Traced
+`crates/hyperdrc/src/app.rs` dispatch, `crates/hyperdrc/src/cli.rs`
+check descriptions and report filtering in
+`crates/hyperdrc/src/geometry/violations.rs`. These files remain partial.
+Updated `crates/hyperdrc/src/checks/README.md`,
+`crates/hyperdrc/README.md` and `crates/hyperdrc/CHANGELOG.md`.
+
+- P6, P9, P19 and P30. Schedule by native shape enclosures, keeping
+  candidates on unavailable bounds or an oversized radius. Test ground
+  return and same-net support by closed boundary distance. A proved
+  alternative settles existence after an undecided candidate. Without
+  a witness, retain the failure on the affected layer. A proved
+  nonpositive entry threshold or zero required vias disables warnings.
+  Ground exclusions take precedence over power hints. Net names and
+  envelope widths cannot certify electrical behavior.
+- Check same-layer, same-net teardrop candidates before ordering
+  the positive segment width. Require a strict shortfall and a strict
+  component area excess. Project locations only for reportable overlap.
+  A failed intersection, area decision or anchor leaves neighboring
+  findings in order. The report still uses projected output coordinates.
+- P35. Added eleven unit tests and one CLI test. Cases include threshold
+  equality, nested boundaries, distant copper, overlapping power and
+  ground hints, preview callers, failed geometry, warmed queries under
+  denial and retry. Checked unchanged bodies of 249 board tests and
+  nine power tests, the shared selector bodies and the width predicate
+  sequence. The CLI fixture exercises both radii and both sides of
+  one via. The package list excludes integration tests.
+
+### Evidence
+
+P36 comparisons used four alternating pairs per KiCad fixture. All eight
+ordinary fixtures had byte-identical JSON across both builds. For the
+100-pad sparse case, mean development process time was 129.2 and
+125.0 ms, with peak child RSS of 39,560 and 39,208 KiB. The Linux CLI
+grew from 115,210,280 to 115,239,912 bytes. Shared-host measurements
+do not establish release performance or dynamic dispatch counts. At
+`1e400`, the revised CLI completed with zero entry warnings and one
+return warning for the back layer. The old panics exclude a matched
+timing comparison on that input.
+
+Passed 964 focused library tests, 93 integration tests, two README tests
+and three doctests. Checked the basic example, CLI help, package list,
+workspace formatting, all-target Clippy, the new integration target's
+Clippy pass and both public and private library docs with warnings
+denied. The owner's full-workflow waiver applies. The earlier KiCad
+release timing failure remains open.
+
+Including hidden items and excluding derived trait members, the ordinary
+and unit inventories showed 4/4 and 12/12 for power integrity, 38/97
+and 44/112 for board, and 2,597/4,174 and 2,693/4,622 overall. The
+integration inventory showed 1/1. Checked all 17 expanded power tests,
+seven teardrop tests, the expanded CLI regression, six rendered passages
+and 12 ordinary and 20 unit deleted-comment controls. The first expansion
+needed Cargo's binary path for the integration fixture. The retained
+inventory recovers it from the compiler invocation. Counts elsewhere
+include placeholders. Full semantic review remains open.
+
+Verified 35 files (222,539 bytes) on local evidence branch
+`rustdoc-hyperdrc-power-20261215` at `1254e257f7d8819cd256fee41d23e80846b0e079`.
+The record digest is
+`4c83cff4df9f50ef934a5f9cea9d657d33679e34a566e08db4f2aac21890a409`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42371,9 +42449,8 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews. Follow
 the file applicability inventory through explicit pair assignments, mixed
-unrecognized artwork and directory names in path inference. Check remaining
-feature eligibility and width in teardrops and power integrity. Trace
-via geometry, stackup and impedance comparisons and the separate board
+unrecognized artwork and directory names in path inference. Trace via
+geometry, stackup and impedance comparisons and the separate board
 pair suffix parser. Check retention of independent findings on via refusal,
 clearance anchor denial and unresolved class selection. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive

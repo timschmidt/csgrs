@@ -187,7 +187,7 @@ pub enum Check {
     CopperWidthReadiness,
     /// Find KiCad copper still lacking a net after annotation.
     CopperNetIntent,
-    /// Flag narrow same-net trace entries into pads or vias for reinforcement review.
+    /// Flag narrow same-net segment overlaps with pads or vias above the area limit.
     TeardropReadiness,
     /// Find same-net connections to zones for thermal relief review.
     ThermalReliefReadiness,
@@ -245,7 +245,7 @@ pub enum Check {
     HighCurrentReadiness,
     /// Identify isolated vias within a high-current net's via array.
     PowerViaArrayReadiness,
-    /// Look for same-layer ground copper near high-current vias.
+    /// Look for a same-layer ground boundary within twice the net clearance of a power via.
     PowerViaReturnReadiness,
     /// Check the number of same-net vias serving a power or thermal zone.
     ThermalViaReadiness,
@@ -255,7 +255,7 @@ pub enum Check {
     PowerPlaneReadiness,
     /// Compare the shorter envelope span of power-like copper with the preferred width.
     HighCurrentNeckReadiness,
-    /// Screen narrow power pad entries for nearby pours or via support.
+    /// Check same-layer power pad support by pours, two vias or a wide segment.
     PowerPadEntryReadiness,
     /// Check separation of likely high-voltage copper from other nets.
     VoltageClearanceReadiness,

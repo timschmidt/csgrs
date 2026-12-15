@@ -1,28 +1,43 @@
-//! Power-integrity readiness checks around high-current pad entry geometry.
+//! Screen selected copper for power pad support and via return paths.
 //!
-//! These checks look for layout patterns that often need engineering review
-//! before release: connector/regulator pads carrying power through narrow,
-//! single-entry copper rather than a pour, parallel vias, or a wide neck.
+//! Power hints include ASCII substrings such as VIN, VBUS and 3V3. Ground
+//! names and suffixes take precedence. An empty layer list selects all layers.
+//! Each query stays on the source layer. The native index keeps candidates
+//! when an enclosure or radius cannot be projected to finite coordinates.
+//! Another certified match can settle an unresolved existence query.
+//! Otherwise a required measurement, budget or output failure produces
+//! layer-specific geometry uncertainty and leaves other findings intact.
 //!
-//! Reliability note: these checks infer current intent from net names and
-//! estimate conductor support from parsed 2D copper. They are release-readiness
-//! prompts, not ampacity, temperature-rise, or electromigration calculations.
+//! These layout heuristics cannot certify connectivity, ampacity, temperature
+//! rise or loop area. Boundary separation can be positive inside a pour.
 
-use super::minimum_bounding_dimension;
-use super::spatial::CopperSpatialIndex;
+use super::board::{looks_ground_net, looks_high_current_net, selected_copper_features};
+use super::distance::region_boundaries_within;
+use super::geometry_result_for_check;
+use super::measurements::{any_match, minimum_bounding_dimension};
+use super::spatial::NativeRegionSpatialIndex;
 use crate::Scalar;
-use crate::geometry::Rect;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
+use crate::scalar::try_compare;
 
-/// Warn when a likely high-current pad has weak local same-net copper support.
+/// Select named power candidates, excluding ground suffixes even after a power hint.
+fn power_net(feature: &CopperFeature) -> Option<&str> {
+    feature
+        .net
+        .as_deref()
+        .filter(|net| looks_high_current_net(net) && !looks_ground_net(net))
+}
+
+/// Warn when a likely power pad lacks local same-net copper support.
 ///
-/// The check treats a high-current pad as supported when nearby same-net copper
-/// includes a zone/pour, enough parallel vias, or a segment whose approximate
-/// width meets the preferred entry width. IPC-2221B and IPC-2152 frame copper
-/// width, copper area, and thermal rise as design constraints. Same-layer
-/// support candidates use a deterministic grid before exact boundary-distance
-/// review.
+/// Within `support_distance` millimeters of the pad boundary, accept any
+/// zone boundary, at least `minimum_parallel_vias` via entries or a segment
+/// whose shorter axis-aligned span reaches `minimum_entry_width` millimeters.
+/// Both comparisons include equality. The width proxy can overstate local
+/// width. The maximum starts at zero even with no segments. A nonpositive
+/// preferred width or zero required vias therefore disables warnings.
+/// See the module documentation for layer selection and failure handling.
 pub fn power_pad_entry_readiness(
     board: &BoardModel,
     selected_layers: &[String],
@@ -30,348 +45,201 @@ pub fn power_pad_entry_readiness(
     minimum_entry_width: &Scalar,
     minimum_parallel_vias: usize,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("power-pad-entry-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let broad_phase_distance = scalar_broad_phase_radius(support_distance);
-        let feature_index = CopperSpatialIndex::new(&features, broad_phase_distance);
-        let mut candidate_pads = 0usize;
-        let mut candidate_supports = 0usize;
-        let mut exact_supports = 0usize;
-        let mut violations = Vec::new();
+    const CHECK: &str = "power-pad-entry-readiness";
+    // A proved zero baseline can settle the rule even when a candidate
+    // is unavailable. Otherwise retain all independent support alternatives.
+    if minimum_parallel_vias == 0
+        || try_compare(&Scalar::zero(), minimum_entry_width).is_ok_and(|order| order.is_ge())
+    {
+        return Vec::new();
+    }
+    let features = selected_copper_features(board, selected_layers);
+    let feature_index = NativeRegionSpatialIndex::new(
+        features.iter().map(|feature| &feature.region),
+        support_distance,
+    );
+    let mut candidate_pads = 0usize;
+    let mut candidate_supports = 0usize;
+    let mut exact_supports = 0usize;
+    let mut violations = Vec::new();
 
-        for pad in features
-            .iter()
-            .copied()
-            .filter(|feature| feature.kind == CopperKind::Pad)
-        {
-            let Some(net) = &pad.net else {
-                continue;
-            };
-            if !looks_high_current_net(net) || looks_ground_net(net) {
-                continue;
-            }
-            candidate_pads += 1;
-            let (support, support_candidates, support_exact) = local_pad_support(
-                pad,
-                &features,
-                &feature_index,
-                support_distance,
-                broad_phase_distance,
-                &mut violations,
-            );
-            candidate_supports += support_candidates;
-            exact_supports += support_exact;
-            if support.has_zone
-                || support.via_count >= minimum_parallel_vias
-                || crate::scalar::ge(&support.maximum_segment_width, minimum_entry_width)
+    for pad in features
+        .iter()
+        .copied()
+        .filter(|feature| feature.kind == CopperKind::Pad)
+    {
+        let Some(net) = power_net(pad) else {
+            continue;
+        };
+        candidate_pads += 1;
+        let candidates = feature_index.candidates_near(&pad.region, support_distance);
+        candidate_supports += candidates.len();
+        let mut via_count = 0usize;
+        let mut maximum_width = Scalar::zero();
+        let supported = any_match(candidates, |index| {
+            let feature = features[index];
+            if feature.layer != pad.layer
+                || feature.net != pad.net
+                || !matches!(
+                    feature.kind,
+                    CopperKind::Zone | CopperKind::Via | CopperKind::Segment
+                )
             {
-                continue;
+                return Ok(false);
             }
+            exact_supports += 1;
+            if !region_boundaries_within(&pad.region, &feature.region, support_distance)? {
+                return Ok(false);
+            }
+            match feature.kind {
+                CopperKind::Zone => Ok(true),
+                CopperKind::Via => {
+                    via_count += 1;
+                    Ok(via_count >= minimum_parallel_vias)
+                }
+                CopperKind::Segment => {
+                    let Some(width) = minimum_bounding_dimension(&feature.region)? else {
+                        return Ok(false);
+                    };
+                    if try_compare(&width, minimum_entry_width)?.is_ge() {
+                        return Ok(true);
+                    }
+                    if try_compare(&width, &maximum_width)?.is_gt() {
+                        maximum_width = width;
+                    }
+                    Ok(false)
+                }
+                CopperKind::Pad | CopperKind::Artwork => Ok(false),
+            }
+        });
+        let warning = supported.and_then(|found| {
+            if found || try_compare(&maximum_width, minimum_entry_width)?.is_ge() {
+                return Ok(None);
+            }
+            pad.try_location_f64().map(Some)
+        });
+        let Some(Some(location)) =
+            geometry_result_for_check(warning, CHECK, &[&pad.layer], &mut violations)
+        else {
+            continue;
+        };
+        violations.push(Violation::new(
+            CHECK, Severity::Warning, vec![pad.layer.clone()], None, Vec::new(), vec![location],
+            Some(format!(
+                "likely high-current pad on net {net} has no local same-net pour, only {via_count} nearby same-net via(s), and widest entry segment {maximum_width:.6} below preferred width {minimum_entry_width:.6}; review connector/regulator pad current density and copper spreading"
+            )),
+        ));
+    }
 
-            violations.push(Violation::new(
-                "power-pad-entry-readiness",
-                Severity::Warning,
-                vec![pad.layer.clone()],
-                None,
-                Vec::new(),
-                vec![pad.try_location_f64()?],
-                Some(format!(
-                    "likely high-current pad on net {net} has no local same-net pour, only {} nearby same-net via(s), and widest entry segment {:.6} below preferred width {:.6}; review connector/regulator pad current density and copper spreading",
-                    support.via_count,
-                    support.maximum_segment_width,
-                    minimum_entry_width
-                )),
-            ));
-        }
+    log::trace!(
+        "power pad entry readiness: source={} features={} buckets={} candidate_pads={} candidate_supports={} exact_support_checks={} selected_layers={} support_distance={:.6} min_width={:.6} min_vias={} violations={}",
+        board.source,
+        features.len(),
+        feature_index.bucket_count(),
+        candidate_pads,
+        candidate_supports,
+        exact_supports,
+        selected_layers.len(),
+        support_distance,
+        minimum_entry_width,
+        minimum_parallel_vias,
+        violations.len()
+    );
+    debug_assert!(exact_supports <= candidate_supports);
 
-        log::trace!(
-            "power pad entry readiness: source={} features={} buckets={} candidate_pads={} candidate_supports={} exact_support_checks={} selected_layers={} support_distance={:.6} min_width={:.6} min_vias={} violations={}",
-            board.source,
-            features.len(),
-            feature_index.bucket_count(),
-            candidate_pads,
-            candidate_supports,
-            exact_supports,
-            selected_layers.len(),
-            support_distance,
-            minimum_entry_width,
-            minimum_parallel_vias,
-            violations.len()
-        );
-        debug_assert!(exact_supports <= candidate_supports);
-
-        Ok(violations)
-    })
+    violations
 }
 
-/// Warn when likely high-current vias lack a nearby same-layer return feature.
+/// Warn when a likely power via lacks a same-layer ground return.
 ///
-/// This check complements `power-via-array-readiness`: via arrays address
-/// current sharing, while this readiness proxy checks local return geometry near
-/// each high-current via. IPC-2221B and IPC-2152 frame conductor geometry and
-/// current capacity as layout constraints.
-///
-/// Ground-return candidates use `CopperSpatialIndex` as a conservative broad
-/// phase; the
-/// return decision still uses exact polygon boundary distance.
+/// Any selected ground feature with a boundary at most `return_distance`
+/// millimeters from the via boundary establishes proximity. Via center
+/// pitch and current sharing are separate checks. See the module
+/// documentation for inferred names, nested copper and query failures.
 pub fn power_via_return_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     return_distance: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("power-via-return-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let return_features = features
-            .iter()
-            .copied()
-            .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-            .collect::<Vec<_>>();
-        let broad_phase_distance = scalar_broad_phase_radius(return_distance);
-        let return_index = CopperSpatialIndex::new(&return_features, broad_phase_distance);
-        let mut candidate_vias = 0usize;
-        let mut candidate_returns = 0usize;
-        let mut exact_returns = 0usize;
-        let mut violations = Vec::new();
-
-        for via in features
-            .iter()
-            .copied()
-            .filter(|feature| feature.kind == CopperKind::Via)
-        {
-            let Some(net) = &via.net else {
-                continue;
-            };
-            if !looks_high_current_net(net) || looks_ground_net(net) {
-                continue;
-            }
-            candidate_vias += 1;
-            let (has_return, return_candidates, return_exact) = has_nearby_return(
-                via,
-                &return_features,
-                &return_index,
-                return_distance,
-                broad_phase_distance,
-                &mut violations,
-            );
-            candidate_returns += return_candidates;
-            exact_returns += return_exact;
-            if has_return {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "power-via-return-readiness",
-                Severity::Warning,
-                vec![via.layer.clone()],
-                None,
-                Vec::new(),
-                vec![via.try_location_f64()?],
-                Some(format!(
-                    "likely high-current via on net {net} has no parsed same-layer ground return copper within {return_distance:.6}; review power-loop area, decoupling return, and stitching intent"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "power via return readiness: source={} candidate_vias={} return_features={} return_buckets={} candidate_returns={} exact_return_checks={} selected_layers={} return_distance={:.6} violations={}",
-            board.source,
-            candidate_vias,
-            return_features.len(),
-            return_index.bucket_count(),
-            candidate_returns,
-            exact_returns,
-            selected_layers.len(),
-            return_distance,
-            violations.len()
-        );
-        debug_assert!(exact_returns <= candidate_returns);
-
-        Ok(violations)
-    })
-}
-
-struct PadSupport {
-    has_zone: bool,
-    via_count: usize,
-    maximum_segment_width: Scalar,
-}
-
-impl Default for PadSupport {
-    fn default() -> Self {
-        Self {
-            has_zone: false,
-            via_count: 0,
-            maximum_segment_width: Scalar::zero(),
-        }
-    }
-}
-
-fn local_pad_support(
-    pad: &CopperFeature,
-    features: &[&CopperFeature],
-    feature_index: &CopperSpatialIndex<'_>,
-    support_distance: &Scalar,
-    broad_phase_distance: f64,
-    violations: &mut Vec<Violation>,
-) -> (PadSupport, usize, usize) {
-    let mut support = PadSupport::default();
-    let pad_bounds = pad.region.conservative_bounds();
-    let candidates = feature_index.same_layer_near_feature(pad, broad_phase_distance);
-    let candidate_count = candidates.len();
-    let mut exact_count = 0usize;
-
-    for feature_index in candidates {
-        let feature = features[feature_index];
-        if std::ptr::eq(pad, feature)
-            || feature.net != pad.net
-            || !matches!(
-                feature.kind,
-                CopperKind::Segment | CopperKind::Zone | CopperKind::Via
-            )
-        {
-            continue;
-        }
-        let feature_bounds = feature.region.conservative_bounds();
-        if pad_bounds
-            .as_ref()
-            .zip(feature_bounds.as_ref())
-            .is_some_and(|(left, right)| !expanded_rects_overlap(left, right, broad_phase_distance))
-        {
-            continue;
-        }
-        exact_count += 1;
-        if crate::checks::boundaries_within_for_check(
-            &pad.region,
-            &feature.region,
-            support_distance,
-            "power-pad-entry-readiness",
-            &[&pad.layer],
-            violations,
-        ) != Some(true)
-        {
-            continue;
-        }
-
-        match feature.kind {
-            CopperKind::Zone => support.has_zone = true,
-            CopperKind::Via => support.via_count += 1,
-            CopperKind::Segment => {
-                let Some(Some(width)) = crate::checks::geometry_result_for_check(
-                    minimum_bounding_dimension(&feature.region),
-                    "power-pad-entry-readiness",
-                    &[&feature.layer],
-                    violations,
-                ) else {
-                    continue;
-                };
-                if crate::scalar::gt(&width, &support.maximum_segment_width) {
-                    support.maximum_segment_width = width;
-                }
-            }
-            CopperKind::Pad | CopperKind::Artwork => {}
-        }
-    }
-
-    (support, candidate_count, exact_count)
-}
-
-fn has_nearby_return(
-    via: &CopperFeature,
-    return_features: &[&CopperFeature],
-    return_index: &CopperSpatialIndex<'_>,
-    return_distance: &Scalar,
-    broad_phase_distance: f64,
-    violations: &mut Vec<Violation>,
-) -> (bool, usize, usize) {
-    let via_bounds = via.region.conservative_bounds();
-    let candidates = return_index.same_layer_near_feature(via, broad_phase_distance);
-    let candidate_count = candidates.len();
-    let mut exact_count = 0usize;
-
-    let mut has_return = false;
-    for feature_index in candidates {
-        let feature = return_features[feature_index];
-        let feature_bounds = feature.region.conservative_bounds();
-        if via_bounds
-            .as_ref()
-            .zip(feature_bounds.as_ref())
-            .is_some_and(|(left, right)| !expanded_rects_overlap(left, right, broad_phase_distance))
-        {
-            continue;
-        }
-
-        exact_count += 1;
-        if crate::checks::boundaries_within_for_check(
-            &via.region,
-            &feature.region,
-            return_distance,
-            "power-via-return-readiness",
-            &[&via.layer],
-            violations,
-        ) == Some(true)
-        {
-            has_return = true;
-            break;
-        }
-    }
-
-    (has_return, candidate_count, exact_count)
-}
-
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
+    const CHECK: &str = "power-via-return-readiness";
+    let features = selected_copper_features(board, selected_layers);
+    let return_features = features
         .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
+        .copied()
+        .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
+        .collect::<Vec<_>>();
+    let return_index = NativeRegionSpatialIndex::new(
+        return_features.iter().map(|feature| &feature.region),
+        return_distance,
+    );
+    let mut candidate_vias = 0usize;
+    let mut candidate_returns = 0usize;
+    let mut exact_returns = 0usize;
+    let mut violations = Vec::new();
 
-fn looks_high_current_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    let tokens = [
-        "VBAT", "VBUS", "VIN", "VCC", "VDD", "VOUT", "PWR", "POWER", "MOTOR", "PHASE", "+12V",
-        "+5V", "+3V3", "12V", "5V", "3V3", "1V8",
-    ];
-
-    tokens.iter().any(|token| normalized.contains(token))
-}
-
-fn looks_ground_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "GND" | "GROUND" | "PGND" | "AGND" | "DGND"
-    ) || normalized.ends_with("_GND")
-        || normalized.ends_with("-GND")
-}
-
-fn expanded_rects_overlap(left: &Rect<f64>, right: &Rect<f64>, expansion: f64) -> bool {
-    left.min().x - expansion <= right.max().x
-        && left.max().x + expansion >= right.min().x
-        && left.min().y - expansion <= right.max().y
-        && left.max().y + expansion >= right.min().y
-}
-
-fn scalar_broad_phase_radius(value: &Scalar) -> f64 {
-    let projected = value
-        .to_f64_lossy()
-        .expect("power-integrity broad-phase radius must fit the finite compatibility index");
-    if projected > 0.0 {
-        projected.next_up()
-    } else {
-        0.0
+    for via in features
+        .iter()
+        .copied()
+        .filter(|feature| feature.kind == CopperKind::Via)
+    {
+        let Some(net) = power_net(via) else {
+            continue;
+        };
+        candidate_vias += 1;
+        let candidates = return_index.candidates_near(&via.region, return_distance);
+        candidate_returns += candidates.len();
+        let has_return = any_match(candidates, |index| {
+            let feature = return_features[index];
+            if feature.layer != via.layer {
+                return Ok(false);
+            }
+            exact_returns += 1;
+            region_boundaries_within(&via.region, &feature.region, return_distance)
+        });
+        let warning = has_return.and_then(|found| {
+            if found {
+                return Ok(None);
+            }
+            via.try_location_f64().map(Some)
+        });
+        let Some(Some(location)) =
+            geometry_result_for_check(warning, CHECK, &[&via.layer], &mut violations)
+        else {
+            continue;
+        };
+        violations.push(Violation::new(
+            CHECK, Severity::Warning, vec![via.layer.clone()], None, Vec::new(), vec![location],
+            Some(format!(
+                "likely high-current via on net {net} has no parsed same-layer ground return copper within {return_distance:.6}; review power-loop area, decoupling return, and stitching intent"
+            )),
+        ));
     }
+
+    log::trace!(
+        "power via return readiness: source={} candidate_vias={} return_features={} return_buckets={} candidate_returns={} exact_return_checks={} selected_layers={} return_distance={:.6} violations={}",
+        board.source,
+        candidate_vias,
+        return_features.len(),
+        return_index.bucket_count(),
+        candidate_returns,
+        exact_returns,
+        selected_layers.len(),
+        return_distance,
+        violations.len()
+    );
+    debug_assert!(exact_returns <= candidate_returns);
+
+    violations
 }
 
 #[cfg(test)]
+/// Exercise support alternatives, exact distance thresholds and local failures.
 mod tests {
     use super::*;
     use crate::LayerMetadata;
     use crate::geometry::{circle_polygon, line_polygon, polygons_to_profile, rect_polygon};
 
+    /// Keep the supplied copper order on a board without outline or drill rules.
     fn board(copper: Vec<CopperFeature>) -> BoardModel {
         BoardModel {
             source: "unit".to_string(),
@@ -382,6 +250,7 @@ mod tests {
         }
     }
 
+    /// Use an axis-aligned rectangular pad and its authored center on front copper.
     fn pad(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -400,6 +269,7 @@ mod tests {
         }
     }
 
+    /// Stroke a valid line and retain its midpoint as the report anchor.
     fn segment(net: &str, start: [f64; 2], end: [f64; 2], width: f64) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -418,6 +288,7 @@ mod tests {
         }
     }
 
+    /// Represent a rectangular pour with a closed front-layer boundary.
     fn zone(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -436,6 +307,7 @@ mod tests {
         }
     }
 
+    /// Approximate a radius 0.10 mm via with a 32-sided front-layer polygon.
     fn via(net: &str, location: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -454,6 +326,178 @@ mod tests {
         }
     }
 
+    /// Place two unit squares with exactly one millimeter between their boundaries.
+    fn unit_gap(target: CopperKind) -> BoardModel {
+        let mut source = pad("VIN", [0., 0.], [1., 1.]);
+        source.kind = target;
+        let mut other = zone("VIN", [2., 0.], [1., 1.]);
+        if target == CopperKind::Via {
+            other.net = Some("VIN_GND".into());
+        } else {
+            other.kind = CopperKind::Segment;
+        }
+        board(vec![source, other])
+    }
+
+    /// Use the same closed gap and unit width for the two support predicates.
+    fn review(board: &BoardModel, radius: &Scalar) -> Vec<Violation> {
+        if board.copper[0].kind == CopperKind::Via {
+            power_via_return_readiness(board, &[], radius)
+        } else {
+            power_pad_entry_readiness(board, &[], radius, &1.into(), 2)
+        }
+    }
+
+    /// A certified distance still decides support beyond finite binary64 range.
+    #[test]
+    fn power_pad_entry_accepts_unprojectable_radius() {
+        assert!(review(&unit_gap(CopperKind::Pad), &crate::scalar::scalar("1e400")).is_empty());
+    }
+
+    /// Neither an oversized return radius nor a non-reportable anchor can hide a match.
+    #[test]
+    fn power_via_return_accepts_unprojectable_radius() {
+        let mut board = unit_gap(CopperKind::Via);
+        board.copper[0].location[0] = crate::scalar::scalar("1e400");
+        assert!(review(&board, &crate::scalar::scalar("1e400")).is_empty());
+    }
+
+    /// Width equality passes only with a proof, even inside an approximate preview.
+    #[test]
+    fn power_pad_entry_requires_width_evidence() {
+        let board = unit_gap(CopperKind::Pad);
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        let verify = || {
+            let findings = power_pad_entry_readiness(&board, &[], &1.into(), &limit, 2);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].layers, ["F.Cu"]);
+            assert!(review(&board, &1.into()).is_empty());
+            assert_eq!(
+                power_pad_entry_readiness(&board, &[], &1.into(), &2.into(), 2)[0].check,
+                "power-pad-entry-readiness"
+            );
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// One failed candidate cannot prove absence. A separate witness proves existence.
+    #[test]
+    fn power_support_requires_decisive_candidates() {
+        for kind in [CopperKind::Pad, CopperKind::Via] {
+            let mut board = unit_gap(kind);
+            let witness = board.copper[1].clone();
+            board.copper[1].region = witness
+                .region
+                .clone()
+                .with_exact_construction_error("missing support");
+            let findings = review(&board, &1.into());
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].layers, ["F.Cu"]);
+            board.copper.push(witness);
+            assert!(review(&board, &1.into()).is_empty());
+            board.copper.swap(1, 2);
+            assert!(review(&board, &1.into()).is_empty());
+        }
+    }
+
+    /// Preserve neighboring warnings when one required report anchor is unavailable.
+    #[test]
+    fn power_support_retains_independent_findings() {
+        for (kind, check) in [
+            (CopperKind::Pad, "power-pad-entry-readiness"),
+            (CopperKind::Via, "power-via-return-readiness"),
+        ] {
+            let mut board = unit_gap(kind);
+            board.copper.truncate(1);
+            for x in [crate::scalar::scalar("1e400"), 4.into()] {
+                let mut feature = board.copper[0].clone();
+                feature.location[0] = x;
+                board.copper.push(feature);
+            }
+            let findings = review(&board, &1.into());
+            assert_eq!(findings.len(), 3);
+            assert_eq!(findings[0].check, check);
+            assert_eq!(findings[0].locations, [[0., 0.]]);
+            assert_eq!(findings[1].check, "geometry-uncertainty");
+            assert_eq!(findings[1].layers, ["F.Cu"]);
+            assert_eq!(findings[2].check, check);
+            assert_eq!(findings[2].locations, [[4., 0.]]);
+        }
+    }
+
+    /// Boundary distance is inclusive and independent of layer-external copper.
+    #[test]
+    fn power_support_uses_closed_same_layer_boundaries() {
+        for kind in [CopperKind::Pad, CopperKind::Via] {
+            let mut board = unit_gap(kind);
+            assert!(review(&board, &1.into()).is_empty());
+            assert_eq!(
+                review(&board, &crate::scalar::scalar("0.9999999999999999999")).len(),
+                1
+            );
+            board.copper[1].layer = "B.Cu".into();
+            assert_eq!(review(&board, &1.into()).len(), 1);
+            board.copper[1] = zone(
+                if kind == CopperKind::Pad {
+                    "VIN"
+                } else {
+                    "GND"
+                },
+                [0., 0.],
+                [5., 5.],
+            );
+            assert_eq!(review(&board, &1.into()).len(), 1);
+            assert!(review(&board, &2.into()).is_empty());
+        }
+    }
+
+    /// Warming both queries never authorizes reuse during work denial or poisons a retry.
+    #[test]
+    fn power_support_observes_budget_and_retry() {
+        for kind in [CopperKind::Pad, CopperKind::Via] {
+            let board = unit_gap(kind);
+            assert!(review(&board, &1.into()).is_empty());
+            let denied = hypercurve::evaluate_with_budget(
+                crate::PREDICATE_POLICY,
+                hypercurve::WorkBudget::ZERO,
+                || {
+                    crate::test_support::deny_refinement();
+                    let findings = review(&board, &1.into());
+                    assert_eq!(findings.len(), 1);
+                    assert_eq!(findings[0].check, "geometry-uncertainty");
+                    assert_eq!(findings[0].layers, ["F.Cu"]);
+                    assert!(findings[0].message.as_ref().unwrap().contains("budget"));
+                },
+            );
+            assert!(denied.result.is_err());
+            assert!(review(&board, &1.into()).is_empty());
+        }
+    }
+
+    /// A disabled entry rule needs no support geometry. A zone also suffices
+    /// when another candidate has an undecided width.
+    #[test]
+    fn power_pad_entry_accepts_independent_support() {
+        let mut board = unit_gap(CopperKind::Pad);
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        board.copper.push(zone("VIN", [2., 0.], [1., 1.]));
+        assert!(power_pad_entry_readiness(&board, &[], &1.into(), &limit, 2).is_empty());
+        board.copper.pop();
+        let segment = &mut board.copper[1];
+        segment.region = segment
+            .region
+            .clone()
+            .with_exact_construction_error("unavailable");
+        assert!(power_pad_entry_readiness(&board, &[], &1.into(), &limit, 0).is_empty());
+        assert!(power_pad_entry_readiness(&board, &[], &1.into(), &0.into(), 2).is_empty());
+    }
+
+    /// A single narrow segment cannot carry the preferred entry width.
     #[test]
     fn power_pad_entry_reports_unsupported_high_current_pad() {
         let board = board(vec![
@@ -473,6 +517,7 @@ mod tests {
         assert_eq!(violations[0].check, "power-pad-entry-readiness");
     }
 
+    /// Exercise each independent support witness on a separate board.
     #[test]
     fn power_pad_entry_allows_pour_wide_segment_or_parallel_vias() {
         let poured = board(vec![
@@ -521,6 +566,7 @@ mod tests {
         );
     }
 
+    /// Ground and logic pads fall outside the inferred power selection.
     #[test]
     fn power_pad_entry_ignores_ground_and_low_current_pads() {
         let board = board(vec![
@@ -539,6 +585,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Filtering to the back layer excludes the unsupported front pad.
     #[test]
     fn power_pad_entry_respects_selected_layers() {
         let board = board(vec![pad("VIN", [0.0, 0.0], [1.0, 1.0])]);
@@ -554,6 +601,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Reject two thousand distant traces within the sparse search budget.
     #[test]
     fn power_pad_entry_culls_sparse_support_features() {
         let mut copper = vec![pad("VIN", [0.0, 0.0], [1.0, 1.0])];
@@ -589,6 +637,7 @@ mod tests {
         );
     }
 
+    /// A remote ground trace leaves the local via unsupported.
     #[test]
     fn power_via_return_reports_high_current_via_without_return() {
         let board = board(vec![
@@ -602,6 +651,7 @@ mod tests {
         assert_eq!(violations[0].check, "power-via-return-readiness");
     }
 
+    /// A nearby trace can provide a return without another via.
     #[test]
     fn power_via_return_allows_nearby_ground_return() {
         let board = board(vec![
@@ -614,6 +664,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Only the selected power via requires a return.
     #[test]
     fn power_via_return_ignores_low_current_ground_or_selected_out_vias() {
         let board = board(vec![
@@ -636,6 +687,7 @@ mod tests {
         );
     }
 
+    /// Reject a large distant ground field without exhausting the time allowance.
     #[test]
     fn power_via_return_culls_sparse_return_features() {
         let mut copper = vec![via("VIN", [0.0, 0.0])];

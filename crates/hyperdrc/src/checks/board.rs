@@ -36,14 +36,14 @@ use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
-/// Count a positive native envelope once, then request the report anchor only
-/// for a certified shortfall. Empty and nonpositive envelopes supply no witness.
-/// The caller attributes a failed comparison or projection to this feature.
-fn narrow_copper_witness(
+/// Count a positive native envelope once and keep only certified shortfalls.
+/// Empty and nonpositive envelopes supply no width. A refused measurement
+/// or ordering remains an error for the caller to attribute to this feature.
+fn narrow_copper_width(
     feature: &CopperFeature,
     minimum: &Scalar,
     measured_features: &mut usize,
-) -> Result<Option<(Scalar, [f64; 2])>, crate::PcbGeometryUncertainty> {
+) -> Result<Option<Scalar>, crate::PcbGeometryUncertainty> {
     let Some(width) = minimum_bounding_dimension(&feature.region)? else {
         return Ok(None);
     };
@@ -54,7 +54,18 @@ fn narrow_copper_witness(
     if crate::scalar::try_compare(&width, minimum)?.is_ge() {
         return Ok(None);
     }
-    Ok(Some((width, feature.try_location_f64()?)))
+    Ok(Some(width))
+}
+
+/// Request a finite report anchor only for a certified shortfall.
+fn narrow_copper_witness(
+    feature: &CopperFeature,
+    minimum: &Scalar,
+    measured_features: &mut usize,
+) -> Result<Option<(Scalar, [f64; 2])>, crate::PcbGeometryUncertainty> {
+    narrow_copper_width(feature, minimum, measured_features)?
+        .map(|width| feature.try_location_f64().map(|anchor| (width, anchor)))
+        .transpose()
 }
 
 /// Report an error when the shorter axis-aligned span of a selected KiCad
@@ -239,102 +250,104 @@ pub fn via_in_pad_readiness(
     })
 }
 
-/// Run the `teardrop_readiness` design-readiness check or report helper.
+/// Warn about narrow segment entries into same-net pads or vias on the
+/// same selected layer. An empty layer selection includes every layer.
 ///
-/// The rule is a release-readiness proxy for pad/via entry robustness rather
-/// than a true teardrop synthesizer. IPC-2221B treats conductor-to-land joins as
-/// a design reliability concern; HyperDRC keeps that review visible by finding
-/// narrow same-net segment entries after a spatial broad phase filters the
-/// candidate anchors.
+/// The shorter axis-aligned segment span must be positive and strictly
+/// below `min_neck_width` in millimeters. Each warning carries the overlap
+/// components whose individual areas strictly exceed `min_area` in square
+/// millimeters. Touching alone produces no shape. This screen can miss a
+/// rotated or locally narrow entry and does not establish reinforcement.
+///
+/// A failed width query affects that segment. A failed intersection, area
+/// test or required report coordinate affects that pair. Failures, including
+/// shared work denial, appear as layer-specific geometry uncertainty.
 pub fn teardrop_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     min_neck_width: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("teardrop-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let segments = features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Segment)
-            .copied()
-            .collect::<Vec<_>>();
-        let anchors = features
-            .iter()
-            .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Via))
-            .copied()
-            .collect::<Vec<_>>();
-        let anchor_index = CopperSpatialIndex::new(&anchors, 1.0);
-        log::trace!(
-            "teardrop readiness: source={} segments={} anchors={} buckets={} min_neck_width={min_neck_width:.6} min_area={min_area:.9}",
-            board.source,
-            segments.len(),
-            anchors.len(),
-            anchor_index.bucket_count()
-        );
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-
-        for segment in segments {
-            let Some(segment_width) = minimum_bounding_dimension(&segment.region)? else {
-                continue;
-            };
-            if crate::scalar::ge(&segment_width, min_neck_width) {
-                continue;
-            }
-
-            for anchor_index in anchor_index.same_layer_near_feature(segment, 0.0) {
-                candidate_count += 1;
-                let anchor = anchors[anchor_index];
-                if segment.layer != anchor.layer
-                    || segment.net.is_none()
-                    || segment.net != anchor.net
-                {
-                    continue;
-                }
-
-                let overlap = match intersection_for_check(
-                    &segment.region,
-                    &anchor.region,
-                    "teardrop-readiness",
-                    vec![segment.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
+    const CHECK: &str = "teardrop-readiness";
+    let features = selected_copper_features(board, selected_layers);
+    let anchors = features
+        .iter()
+        .copied()
+        .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Via))
+        .collect::<Vec<_>>();
+    let zero = Scalar::zero();
+    let anchor_index = super::spatial::NativeRegionSpatialIndex::new(
+        anchors.iter().map(|feature| &feature.region),
+        &zero,
+    );
+    let mut violations = Vec::new();
+    let mut measured_segments = 0usize;
+    let mut candidate_count = 0usize;
+    let mut segment_count = 0usize;
+    for segment in features
+        .iter()
+        .copied()
+        .filter(|feature| feature.kind == CopperKind::Segment)
+    {
+        segment_count += 1;
+        if segment.net.is_none() {
+            continue;
+        }
+        let candidates = anchor_index.candidates_near(&segment.region, &zero);
+        candidate_count += candidates.len();
+        let mut matching = candidates
+            .into_iter()
+            .map(|index| anchors[index])
+            .filter(|anchor| segment.layer == anchor.layer && segment.net == anchor.net)
+            .peekable();
+        if matching.peek().is_none() {
+            continue;
+        }
+        let Some(Some(segment_width)) = super::geometry_result_for_check(
+            narrow_copper_width(segment, min_neck_width, &mut measured_segments),
+            CHECK,
+            &[&segment.layer],
+            &mut violations,
+        ) else {
+            continue;
+        };
+        for anchor in matching {
+            let result = (|| {
+                let overlap = segment.region.try_intersection(&anchor.region)?;
                 let shapes =
                     multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
                 if shapes.is_empty() {
-                    continue;
+                    return Ok(None);
                 }
-
-                violations.push(Violation::new(
-                "teardrop-readiness",
-                Severity::Warning,
-                vec![segment.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    segment.try_location_f64()?,
-                    anchor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "same-net segment neck width {segment_width:.6} into {:?} is below {min_neck_width:.6}; consider teardrops or wider entry geometry",
-                    anchor.kind
-                )),
-            ));
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![segment.layer.clone()],
+                    None,
+                    shapes,
+                    vec![segment.try_location_f64()?, anchor.try_location_f64()?],
+                    Some(format!(
+                        "same-net segment neck width {segment_width:.6} into {:?} is below {min_neck_width:.6}; consider teardrops or wider entry geometry",
+                        anchor.kind
+                    )),
+                )))
+            })();
+            if let Some(Some(warning)) =
+                super::geometry_result_for_check(result, CHECK, &[&segment.layer], &mut violations)
+            {
+                violations.push(warning);
             }
         }
+    }
 
-        log::trace!(
-            "teardrop readiness: source={} candidate_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
+    log::trace!(
+        "teardrop readiness: source={} segments={segment_count} measured_segments={measured_segments} anchors={} buckets={} min_neck_width={min_neck_width:.6} min_area={min_area:.9} candidate_pairs={candidate_count} violations={}",
+        board.source,
+        anchors.len(),
+        anchor_index.bucket_count(),
+        violations.len()
+    );
+    violations
 }
 
 /// Run the `plane_clearance_readiness` design-readiness check or report helper.
@@ -2288,7 +2301,7 @@ fn looks_high_speed_net(net: &str) -> bool {
 }
 
 /// Match ASCII power hints anywhere in the net name, including inside longer labels.
-fn looks_high_current_net(net: &str) -> bool {
+pub(super) fn looks_high_current_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "VBAT", "VBUS", "VIN", "VCC", "VDD", "VOUT", "PWR", "POWER", "MOTOR", "PHASE", "+12V",
@@ -2327,7 +2340,8 @@ fn looks_chassis_net(net: &str) -> bool {
         || normalized.contains("CHASSIS")
 }
 
-fn looks_ground_net(net: &str) -> bool {
+/// Recognize common ground names or a separator followed by GND, ignoring ASCII case.
+pub(super) fn looks_ground_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     matches!(
         normalized.as_str(),
@@ -2946,7 +2960,7 @@ fn copper_components(
 
 /// Borrow matching features once in board order. An empty filter includes all
 /// layers and repeated names do not duplicate a feature.
-fn selected_copper_features<'a>(
+pub(super) fn selected_copper_features<'a>(
     board: &'a BoardModel,
     selected_layers: &[String],
 ) -> Vec<&'a CopperFeature> {
@@ -4070,6 +4084,83 @@ mod tests {
         );
     }
 
+    /// Pair a unit-width strip with an anchor covering one square millimeter.
+    fn teardrop_board() -> BoardModel {
+        board_with_copper(vec![
+            copper_rect("SIG", CopperKind::Segment, "F.Cu", 0., 0., 3., 1.),
+            copper_rect("SIG", CopperKind::Via, "F.Cu", 0., 0., 1., 1.),
+        ])
+    }
+
+    /// Both the strict shortfall and the strictly positive excess area need proofs.
+    #[test]
+    fn teardrop_readiness_requires_width_and_area_evidence() {
+        use crate::Scalar;
+        let board = teardrop_board();
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        let verify = || {
+            for findings in [
+                teardrop_readiness(&board, &[], &limit, &0.into()),
+                teardrop_readiness(&board, &[], &2.into(), &limit),
+            ] {
+                assert_eq!(findings.len(), 1);
+                assert_eq!(findings[0].check, "geometry-uncertainty");
+                assert_eq!(findings[0].layers, ["F.Cu"]);
+            }
+            assert!(teardrop_readiness(&board, &[], &1.into(), &0.into()).is_empty());
+            assert!(teardrop_readiness(&board, &[], &2.into(), &1.into()).is_empty());
+            let findings = teardrop_readiness(&board, &[], &2.into(), &0.into());
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "teardrop-readiness");
+            assert_eq!(findings[0].polygons[0].area, 1.);
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// Report each same-net overlap independently even when one witness fails.
+    #[test]
+    fn teardrop_readiness_preserves_other_anchors() {
+        for invalid_region in [false, true] {
+            let mut board = teardrop_board();
+            let mut failed = board.copper[1].clone();
+            if invalid_region {
+                failed.region = failed.region.with_exact_construction_error("bad anchor");
+            } else {
+                failed.location[0] = crate::scalar::scalar("1e400");
+            }
+            board.copper.push(failed);
+            board
+                .copper
+                .push(copper_rect("SIG", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.));
+            let findings = teardrop_readiness(&board, &[], &2.into(), &0.into());
+            assert_eq!(findings.len(), 3);
+            assert_eq!(findings[0].locations, [[1.5, 0.5], [0.5, 0.5]]);
+            assert_eq!(findings[1].check, "geometry-uncertainty");
+            assert_eq!(findings[1].layers, ["F.Cu"]);
+            assert_eq!(findings[2].locations, [[1.5, 0.5], [2.5, 0.5]]);
+        }
+    }
+
+    /// A segment without any same-layer, same-net land needs no width decision.
+    #[test]
+    fn teardrop_readiness_ignores_unrelated_anchors() {
+        use crate::Scalar;
+        let mut board = teardrop_board();
+        let limit = Scalar::one() + crate::test_support::terminal_zero(Scalar::zero());
+        board.copper[1].net = Some("OTHER".into());
+        assert!(teardrop_readiness(&board, &[], &limit, &0.into()).is_empty());
+        board.copper[1].net = Some("SIG".into());
+        board.copper[1].layer = "B.Cu".into();
+        assert!(teardrop_readiness(&board, &[], &limit, &0.into()).is_empty());
+        board.copper[1].layer = "F.Cu".into();
+        board.copper[0].net = None;
+        assert!(teardrop_readiness(&board, &[], &limit, &0.into()).is_empty());
+    }
+
+    /// A narrow stroke entering a circular land needs review.
     #[test]
     fn teardrop_readiness_reports_narrow_segment_into_pad() {
         let board = board_with_copper(vec![
@@ -4088,6 +4179,7 @@ mod tests {
         assert_eq!(violations[0].check, "teardrop-readiness");
     }
 
+    /// Ignore wide strokes and narrow strokes on a different net.
     #[test]
     fn teardrop_readiness_allows_wide_or_different_net_segment_entries() {
         let board = board_with_copper(vec![
@@ -4107,6 +4199,7 @@ mod tests {
         );
     }
 
+    /// Both segment and land must belong to a selected layer.
     #[test]
     fn teardrop_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -4142,6 +4235,7 @@ mod tests {
         );
     }
 
+    /// Schedule one nearby overlap among two thousand remote circular lands.
     #[test]
     fn teardrop_readiness_culls_sparse_anchor_fields() {
         let mut copper = (0..2_000)
