@@ -1,8 +1,15 @@
-//! Fuzz target for reusable native Hypermesh geometry emitted by csgrs.
+//! Feed successful primitive meshes through exact flat-shaded GPU export and
+//! strict polygon-soup admission or canonical empty union. Check source-corner order, buffer addressing
+//! and directed index pairing. Rejected modeling parameters skip the handoff.
 
 #![no_main]
 
-use std::collections::BTreeMap;
+#[path = "support/sampled_field.rs"]
+/// Shared cyclic binary64 fixture decoder and native mesh row checks.
+mod sampled_field;
+
+use sampled_field::{assert_mesh_rows, decode_real, real};
+use std::collections::BTreeSet;
 
 use csgrs::solid;
 use hyperlattice::{Point3, Real, Vector3};
@@ -10,16 +17,15 @@ use hyperlimit::PredicatePolicy;
 use hypermesh::{MeshContext, TriangleMesh};
 use libfuzzer_sys::fuzz_target;
 
+/// Recheck the emitted polygons under the strict kernel policy.
 const MESH_CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
-
+/// Smallest generated positive dimension for primitives requiring one.
 fn tolerance() -> Real {
     real(1.0e-9)
 }
 
+/// Clamp a decoded rational dimension against the exact binary value of the fixture floor.
 fn at_least_tolerance(value: Real) -> Real {
     let tolerance = tolerance();
     hyperlimit::real_max(&value, &tolerance, PredicatePolicy::STRICT)
@@ -28,16 +34,8 @@ fn at_least_tolerance(value: Real) -> Real {
         .expect("decoded rationals have decidable order")
 }
 
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-100.0, 100.0))
-}
-
+/// Choose one of eight solid constructors using three finite cyclic scalars and
+/// 3–18 angular segments. The constructor owns dimension and axis validation.
 fn decode_mesh(
     bytes: &[u8],
     idx: &mut usize,
@@ -78,21 +76,21 @@ fn decode_mesh(
     }
 }
 
-fn indexed_triangles_are_closed_manifold(
+/// A nonempty indexed surface must use every directed edge once and include
+/// its reverse. This independent oracle checks neither vertex links nor geometry.
+fn has_paired_directed_edges(
     vertex_count: usize,
     triangles: impl IntoIterator<Item = [usize; 3]>,
 ) -> bool {
-    let mut edge_counts = BTreeMap::<(usize, usize), usize>::new();
+    let mut directed = BTreeSet::new();
     for [a, b, c] in triangles {
-        for [u, v] in [[a, b], [b, c], [c, a]] {
-            if u >= vertex_count || v >= vertex_count || u == v {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if u >= vertex_count || v >= vertex_count || u == v || !directed.insert((u, v)) {
                 return false;
             }
-            let key = if u < v { (u, v) } else { (v, u) };
-            *edge_counts.entry(key).or_insert(0) += 1;
         }
     }
-    !edge_counts.is_empty() && edge_counts.values().all(|count| *count == 2)
+    !directed.is_empty() && directed.iter().all(|&(u, v)| directed.contains(&(v, u)))
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -101,30 +99,50 @@ fuzz_target!(|bytes: &[u8]| {
     }
 
     let mut idx = 0usize;
-    let Ok(mesh) = decode_mesh(bytes, &mut idx) else {
+    let Ok(mut mesh) = decode_mesh(bytes, &mut idx) else {
         return;
     };
+    assert_mesh_rows(&mesh);
     let buffers = mesh
         .to_exact_gpu_mesh_buffers()
-        .expect("csgrs primitives have finite renderer projections");
+        .expect("admitted primitive triangles have certifiable flat normals");
 
-    assert_eq!(buffers.vertices.len(), mesh.positions.len());
-    assert!(buffers.indices.len().is_multiple_of(3));
-    let vertex_count = buffers.vertices.len();
-    for (position, normal) in &buffers.vertices {
+    assert_eq!(buffers.vertices.len(), 3 * mesh.triangles.len());
+    assert_eq!(buffers.indices.len(), buffers.vertices.len());
+    for (corner, (&index, (position, normal))) in
+        buffers.indices.iter().zip(&buffers.vertices).enumerate()
+    {
+        assert_eq!(index as usize, corner);
+        let source = &mesh.positions[mesh.triangles[corner / 3].indices()[corner % 3]];
+        assert_eq!(position.each_ref(), [&source.x, &source.y, &source.z]);
         assert!(position.iter().all(Real::is_finite));
         assert!(normal.iter().all(Real::is_finite));
     }
-    for index in &buffers.indices {
-        assert!((*index as usize) < vertex_count);
+    let soup = hypermesh::polygon_soup(&MESH_CONTEXT, &[mesh.as_ref()]);
+    if mesh.triangles.is_empty() {
+        assert!(mesh.positions.is_empty());
+        assert!(matches!(
+            soup,
+            Err(hypermesh::HypermeshError::EmptyMesh { mesh_index: 0 })
+        ));
+        let result = solid::boolean(&mesh, &mesh, hypermesh::BooleanOp::Union).unwrap();
+        assert!(result.positions.is_empty() && result.triangles.is_empty());
+    } else {
+        soup.expect("nonempty primitives are valid reusable Hypermesh input");
     }
-    hypermesh::polygon_soup(&MESH_CONTEXT, &[mesh.as_ref()])
-        .expect("csgrs primitives remain valid reusable Hypermesh input");
-    assert_eq!(
-        mesh.is_closed_manifold(),
-        indexed_triangles_are_closed_manifold(
+    let paired = |mesh: &TriangleMesh| {
+        has_paired_directed_edges(
             mesh.positions.len(),
-            mesh.triangles.iter().map(|triangle| triangle.indices()),
+            mesh.triangles.iter().map(|t| t.indices()),
         )
-    );
+    };
+    let closed = mesh.is_closed_manifold();
+    assert_eq!(closed, paired(&mesh));
+    if closed {
+        let first = &mut std::sync::Arc::make_mut(&mut mesh.triangles)[0];
+        let [a, b, c] = first.indices();
+        *first = hypermesh::Triangle::new(a, c, b);
+        assert!(!paired(&mesh));
+        assert!(!mesh.is_closed_manifold());
+    }
 });

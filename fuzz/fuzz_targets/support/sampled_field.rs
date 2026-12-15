@@ -1,4 +1,4 @@
-//! Shared scalar decoding and mesh row checks for the sampled-field fuzz targets.
+//! Shared scalar decoding and mesh row checks for sampled fields and primitive mesh handoffs.
 
 use hyperlattice::Real;
 use hypermesh::TriangleMesh;

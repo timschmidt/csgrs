@@ -59524,9 +59524,107 @@ nested fuzz formatting passed, as did all 19 audit-script tests. The ledger
 references 2,879 of 3,215 tracked Rust files, including partial reviews.
 Repository-wide semantic review remains open.
 
+## Spatial triangle witnesses and their consumers (2026-12-13)
+
+On `443e5d0b7`, strict point/triangle classification refused a triangle
+with winding normal `(-h, 0, 1)` when the sign of `h` needed refinement.
+A second case lost a proved negative edge when another edge was undecided.
+A retained strict refusal also prevented the permissive policy from using
+its terminal on a genuinely unresolved degeneracy. The three kernel tests
+failed on the archived revision. They cover fresh and retained normals, both
+policies, vertex incidence, exterior, off-plane and qualified coplanarity.
+The full sign tuple remains available with its original receipt. A coarse
+location needs only the normal's zero test and the edge evidence sufficient
+for that location. A negative edge does not remove a qualification inherited
+from the supporting plane (P4, P6, P8, P19).
+
+In `crates/hyperlimit/src/predicates/triangle.rs`, checked the ordered
+normal construction, full sign accessor, equality witness, receipt reduction
+and its use by callers with an existing orientation. Traced the strict
+point-equality conjunction in `crates/hyperlimit/src/predicates/order.rs`.
+Reviewed the corresponding report fields and strict decisions in
+`crates/hyperphysics/src/shape.rs`. Physics publishes all three oriented
+edge signs for coplanar, nondegenerate triangles. Each required sign now
+carries its operand, refinement need and stopping stage on refusal. Segment
+reports classify the start and end separately and use their original side
+proofs to distinguish touches. Both endpoints on the plane still require
+a separate nonzero-normal proof. The two domain tests in
+`crates/hyperphysics/tests/parameter_domains.rs` failed on the starting
+source. The translated endpoint control in
+`crates/hyperphysics/tests/shape_queries.rs` passed there as well as on the
+updated source. It checks the retained displacement on the sole changing
+axis without assuming scalar normalization. The diagnostic change is in
+`docs/MIGRATIONS.md`.
+
+Followed both uses of the point classifier in
+`crates/hypermesh/src/mesh.rs` (closed surface membership) and
+`crates/hypervoxel/src/triangle_mesh.rs` (strict first-vertex preflight).
+The tilted triangle failed preflight on the starting source. After the
+kernel repair, its z extrema still caused a scalar-order refusal even
+though its origin belonged to the closed query cell. Another test puts
+the lower face of a closed box just below z=0 and the upper face at z=1/2.
+Ordering the first facet can fail, but the upper face proves contact.
+Reversing the facet order must preserve the classification. Direct surface
+and prepared solid paths now accept a proved contained vertex after an
+order refusal. Both retain the first order error when no facet proves
+contact. The prepared report records earlier unresolved rows alongside the
+final boundary result. A prepared solid still requires exact extrema at
+construction. These are scoped predicate and consumer reviews in
+`crates/hypervoxel/src/triangle_solid.rs` and
+`crates/hypervoxel/tests/triangle_mesh_voxelization.rs`.
+
+Reviewed both root fuzz binaries below, their generated entry points and
+their public mesh consumers. A four-zero-byte cube input reproduced a
+36-versus-8 assertion in the old GPU harness. The independent native
+regression checks the outward normal and source position at every one of
+the 36 corners in `tests/native_boundary_failures.rs`. A zero-height cylinder
+then exposed an unexpected panic in the old polygon-soup assertion. The
+native test and fuzz target now require an empty GPU export, the typed
+nonempty-soup error at operand zero, and successful canonical empty union.
+
+- `fuzz/fuzz_targets/fuzz_mesh_hypermesh_adapter.rs` admits eight primitive families, checks exact render rows in triangle-corner order and reuses the mesh as strict polygon soup when nonempty. The directed-edge oracle rejects a reversed face even when every undirected edge still occurs twice.
+- `fuzz/fuzz_targets/fuzz_mesh_polyhedron_constructor.rs` uses cyclic signed words, a bounded binary64 conversion, and candidate faces with deliberately invalid indices. Successful meshes must retain every input position in order and use valid triangle indices. Source face admission permits open surfaces.
+- `fuzz/fuzz_targets/support/sampled_field.rs` supplies the shared ±100 decoder and finite-coordinate checks. The polyhedron target keeps its distinct ±1000 input domain.
+
+All-feature native checks passed for Hyperlimit (419 tests including doctests)
+and Hyperphysics (136). The two affected physics suites also passed with the
+default features disabled (22). The Hypermesh subdivision and symbolic-plane
+suites passed all ten tests, and the separate all-feature Hypervoxel surface,
+solid and Hypermesh-adapter suites passed all 21. WASI Preview 1 executed
+the spatial triangle suite (31), both physics suites (22) and the three
+voxel preflight and facet-order cases. The physics benchmark ran its 10,000
+shape queries in test profile. No cost comparison was made.
+
+The attributed native boundary suite passed all 11 cases. Standalone
+libFuzzer binaries replayed 25 primitive inputs and 164 polyhedron inputs.
+These runs include a reversed face on each admitted closed primitive,
+the zero-height cylinder, a valid indexed face, and repeated and missing
+indices. They measure fixed-input behavior without sanitizer instrumentation.
+
+Scoped Clippy with warnings denied passed for both full root-workspace
+crate target sets (Hyperlimit and Hyperphysics), the Hypervoxel library and
+triangle voxelization suite, the native adapter regression target and both
+fuzz binaries. The private HTML builds, workspace and affected standalone
+formatting checks, and all 19 audit-script tests passed.
+
+Private Rustdoc JSON contains prose for all 535 declarations in the four
+changed library modules, including all 265 fields. The 144 derived trait
+members carry no separate attached prose. The standalone Hypervoxel workspace
+emitted its existing manifest warnings for unused workspace settings and
+redundant package homepages. The final scope scan references 2,883 of 3,215
+tracked Rust files. This includes partial reviews and open work references.
+
 ## Next work
 
-Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source
+Trace the planar triangle and tetrahedron classifiers when one exterior witness is
+available before or after another unresolved sign. Check retained planar
+orientation across policy changes. Compare the seven spatial triangle
+benchmark operations in `crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/src/memory_operations.rs` against their C++ predicates.
+In particular the line-intersection case invokes a segment classifier on the
+Hyper side. Reconcile the measured work and the archived labels.
+
+Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
 measurement from another considered source. Inspect the cure
 decision's retained margin and comparison receipt when layer ordering declines.

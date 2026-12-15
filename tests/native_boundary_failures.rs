@@ -34,6 +34,64 @@ fn triangle(height: Real) -> TriangleMesh {
     )
 }
 
+/// A unit cube has eight shared source positions and 36 flat-shaded corners.
+/// Each emitted row must address its source corner and carry the outward normal
+/// of the unique constant-coordinate face containing that triangle.
+#[test]
+fn shared_cube_positions_expand_to_oriented_gpu_corners() {
+    let mesh = solid::cube(1).unwrap();
+    let buffers = mesh.to_exact_gpu_mesh_buffers().unwrap();
+    assert_eq!(mesh.positions.len(), 8);
+    assert_eq!(mesh.triangles.len(), 12);
+    assert_eq!(buffers.vertices.len(), 36);
+    assert_eq!(buffers.indices, (0..36).collect::<Vec<_>>());
+    for (rows, triangle) in buffers
+        .vertices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(mesh.triangles.iter())
+    {
+        let points = triangle.indices().map(|index| {
+            let p = &mesh.positions[index];
+            [p.x.clone(), p.y.clone(), p.z.clone()]
+        });
+        let axis = (0..3)
+            .find(|&axis| {
+                points[0][axis] == points[1][axis] && points[1][axis] == points[2][axis]
+            })
+            .unwrap();
+        let mut expected = [0, 0, 0].map(Real::from);
+        expected[axis] = if points[0][axis] == Real::zero() {
+            Real::from(-1)
+        } else {
+            Real::one()
+        };
+        for ((position, normal), source) in rows.iter().zip(points) {
+            assert_eq!(position, &source);
+            assert_eq!(normal, &expected);
+        }
+    }
+}
+
+/// A cylinder of zero height exports no corners and remains a valid Boolean
+/// operand. The lower-level polygon-soup constructor requires a nonempty face list.
+#[test]
+fn zero_height_cylinder_preserves_empty_handoff_contracts() {
+    let mesh = solid::cylinder(1, 0, 3).unwrap();
+    let buffers = mesh.to_exact_gpu_mesh_buffers().unwrap();
+    assert!(buffers.vertices.is_empty() && buffers.indices.is_empty());
+    assert!(matches!(
+        hypermesh::polygon_soup(
+            &hypermesh::MeshContext::new(hyperlimit::PredicatePolicy::STRICT),
+            &[mesh.as_ref()]
+        ),
+        Err(hypermesh::HypermeshError::EmptyMesh { mesh_index: 0 })
+    ));
+    let result = solid::boolean(&mesh, &mesh, hypermesh::BooleanOp::Union).unwrap();
+    assert!(result.positions.is_empty() && result.triangles.is_empty());
+}
+
 /// Requires native category/text, exact adapter construction-error equality and a downcastable source.
 fn assert_validation(error: AdapterError, native: ValidationError, kind: ValidationErrorKind) {
     assert_eq!(native.kind(), kind);
