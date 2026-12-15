@@ -15,6 +15,7 @@ overlap correspondences and regularized sets exercised by their current consumer
 
 | Resolved blocker | Regression |
 | --- | --- |
+| A collapsed circular parallel blocked both outer joins at a notch or one join at an eroded reflex corner | `round_dilation_keeps_both_lips_of_a_collapsed_notch`, `eroding_a_frame_rounds_the_collapsed_notch_in_its_hole`, `four_vertex_opening_uses_both_ends_of_a_collapsed_arc`, `full_zone_opening_retains_the_reflex_vertex` |
 | Mixed-family `CurveRegion2` workload covering the 67 pathological fixture cells and four exact Boolean operations | `full_pathological_native_workload_decides_all_268_exact_booleans`; `pathological_pi_weight_conic_decides_native_booleans_without_projection`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` |
 | Algebraic polyline region crossings and all four Boolean operations (`77c36fad9`) | `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`AlgebraicPolylineContacts`); `shared_demo_conic_cubic_contacts_are_complete`; `shared_demo_cubic_pair_contacts_are_complete` |
 | Mixed-family rational-quadratic `RealSign` selection and complex curved Booleans (regression audit `ec05df412`) | `pathological_cell_reaches_curved_intersections_and_decidable_polygon_booleans`; `implicit_conic_route_replays_degree_elevated_line_contact_in_both_orders`; `algebraic_tangent_order_handles_distinct_generators_with_disjoint_enclosures`; corpus case `MixedFamilyRealSign` |

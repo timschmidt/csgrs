@@ -4559,22 +4559,24 @@ impl CurveRegion2 {
 
     /// Offsets every boundary so positive distance expands the filled region.
     ///
-    /// The exact filled side of each loop selects the required signed left
-    /// offset: material exteriors move away from fill while hole boundaries
-    /// move into their voids. Independently offset material components and
-    /// voids are unioned, then the unified void set is subtracted, so overlaps
-    /// created by expansion are returned as regularized boundary topology.
-    /// Native line/arc, materialized polynomial, and rational spans lower to exact analytic
-    /// parallels, split at every certified offset cusp, and retain exact PH
-    /// materializations where available. Round joins are exact circular conics;
-    /// bevel and bounded-miter joins are exact lines. Every general result then
-    /// passes through the same authoritative exact arrangement that removes
-    /// self-walk branches and composes material and hole loops. Certified convex
-    /// all-line contractions, non-convex collapses, and higher carriers use the
-    /// same boundary-walk/band construction and authoritative arrangement.
-    /// Unsupported retained source fragments return explicit uncertainty rather
-    /// than sampled geometry. After corner-option validation, an empty region
-    /// remains empty for every signed distance without requiring its sign.
+    /// Validate the corner style even for the empty region. Empty input
+    /// then stays empty without a sign query. At zero distance return the
+    /// regularized source. For a round erosion, a certified strip narrower
+    /// than the disk diameter can prove that no material survives.
+    ///
+    /// The filled side determines each signed left offset. Dilation uses
+    /// an offset boundary walk when every hole is certified to survive by
+    /// the circle or convex polygon tests, including when there are no
+    /// holes. Other dilations and erosions assemble the span and corner
+    /// bands before combining them with the source. Both routes use the
+    /// exact arrangement to resolve overlaps and select filled boundaries.
+    ///
+    /// A circular parallel can contract to its center. Adjacent ends
+    /// already there need no join. At a certified outer turn, the offset
+    /// radii can select a minor round join even without a tangent at the
+    /// center. Missing tangent or selection evidence can still block other
+    /// corners. Unsupported constructions and undecided predicates return
+    /// typed errors. No display approximation supplies boundary geometry.
     pub fn offset(
         &self,
         distance: Real,
@@ -4603,6 +4605,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Validate options, try the round erosion strip proof and obtain a
+    /// regularized source before dispatching the signed offset.
     fn offset_raw(
         &self,
         distance: Real,
@@ -4709,6 +4713,9 @@ impl CurveRegion2 {
         })
     }
 
+    /// Assemble a dilation walk for loops whose roles and filled sides
+    /// are known. Keep nonzero coverage through folds and require a
+    /// separate convexity proof to bypass general regularization.
     fn offset_exact_boundary_walk_raw(
         &self,
         distance: &Real,
@@ -4892,6 +4899,9 @@ impl CurveRegion2 {
             .map_err(|error| error.with_operation(CurveOperation2::Offset))
     }
 
+    /// Select the dilation walk or combine opposite span bands with
+    /// corner sectors for the complete regularized source. Reject
+    /// inconsistent loop metadata or unmatched source subdivisions.
     fn offset_exact_general_raw(
         &self,
         distance: Real,

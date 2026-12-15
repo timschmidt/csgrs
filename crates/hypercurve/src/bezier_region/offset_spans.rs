@@ -2751,6 +2751,8 @@ pub(super) fn native_segment_endpoint_tangent(segment: &Segment2, start: bool) -
 /// Join consecutive offset spans using their incident directions and signed distance.
 /// An outer turn uses the requested round, bevel or limited miter join. An inward turn
 /// uses the intersection of the offset tangents through the inner miter construction.
+/// At radius collapse, equal ends already meet. Distinct ends require
+/// a certified outer turn and round style when a tangent is absent.
 pub(super) fn append_exact_offset_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,
@@ -2833,6 +2835,32 @@ pub(super) fn append_exact_offset_join(
         }
     }
     let Some((previous_tangent, next_tangent)) = tangents else {
+        // A collapsed circle has no offset tangent. For a strict outer
+        // turn the radii select the minor arc without that tangent. A
+        // collinear or unresolved pair cannot certify this sweep.
+        if matches!(style, OffsetCornerStyle2::Round)
+            && let Some(turn) = offset_end_source_turn(previous, next, policy)?
+        {
+            let Some(side) = real_sign(distance, policy) else {
+                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+            };
+            if exact_sign_product(turn, side) == RealSign::Negative {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "curve-region-exact-offset-join",
+                    "collapsed-round-outer",
+                );
+                return append_exact_round_join(
+                    fragments,
+                    previous,
+                    next,
+                    distance,
+                    crate::arc_bezier::ArcSweepKind::Minor,
+                    policy,
+                );
+            }
+        }
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",

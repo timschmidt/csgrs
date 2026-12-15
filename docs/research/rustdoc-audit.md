@@ -44269,6 +44269,101 @@ Verified 119 files (1,044,359 bytes) on local evidence branch
 The record digest is
 `414e641390e2d78df4f36e8f5bc3313094dd5a514ab4f6c255142e5a9c9c9768`.
 
+## Outer round joins after circular collapse (15 December 2026)
+
+Reproduced on `b0bc7a19e` and checked source tree `0c7b1234a33780cf19e3da50348ac9f7d155e9f0`.
+Hypercurve owns the region construction under P12–P20. HyperDRC
+consumes the opening and filters the area of the removed material.
+
+### Scope and argument
+
+- Reviewed `crates/hypercurve/tests/hypercurve_offset.rs` throughout,
+  including the primitive collapse blocker, zero parallel and second cut.
+  Reviewed the four added witness rows of
+  `crates/hypercurve/qualification/capabilities.json`.
+- In `crates/hypercurve/src/bezier_region.rs` followed public offset
+  selection, the direct walk, band construction and fallback. In
+  `crates/hypercurve/src/bezier_region/offset_spans.rs` checked tangent
+  omission in the native, retained and selected circular constructions
+  and traced the shared join dispatch.
+- In `crates/hypercurve/src/bezier_region/offset_joins.rs` reviewed
+  the early band, contact and turn helpers and the exact round join.
+  Later contact solvers still need review. At a shared vertex each
+  offset radius is the same signed multiple of its source unit normal.
+  Their cross product is the source tangent cross product times the
+  squared distance. At a nonzero outer turn this selects the minor arc
+  even when a circular parallel has shrunk to its center. Equal ends
+  already meet. A missing tangent with no such certificate still
+  cannot select a sweep in the boundary walk.
+- In `crates/hyperdrc/src/checks/layer.rs` reviewed production checks,
+  the timed project helper and nine previously undocumented tests.
+  This is a partial review of the test module.
+
+### Exact and downstream witnesses
+
+The notch dilation, complementary hole erosion, full HVP109A zone
+1772 and four-vertex reduction all returned `Unsupported` on the parent.
+Each now completes with certified results under both policies.
+An independent boundary supplies the two radius-five joins centered
+at (±3, −4). XOR is empty for both authored orientations and for the
+frame erosion. The zone tests check opening inclusions, incidence,
+winding of the arcs, radii and topology. A residual radius of 10⁻¹²
+survives. Cancellation and fresh retry retain the complete expected
+set. Dispatch distinguishes two radial joins and four ordinary joins.
+
+For HVP109A front copper at width 0.0762 mm, checked profiles 65,
+226, 227, 228, 229, 305 and 1772 separately. Each opening contained
+the erosion and lay within the source. Reuniting the loss with the
+opening gave empty XOR with the original. The respective losses had
+77, 75, 43, 79, 21, 77 and 9 components with two lines, one clockwise
+radius-0.0381 arc and no hole. Rational area enclosures at 80 fractional
+bits put just two below 10⁻⁹ mm², component 9 of 226 and 38 of 227.
+The timed fixture now requires one warning with 542 + 381 − 2 polygons.
+The CLI comparison and the separate memory allowance for this
+additional work are in the [tradeoff ledger](feature-tradeoffs.md#hypercurve-round-joins-at-radius-collapse-15-december-2026).
+
+### Verification and limits
+
+- All ten offset tests passed in debug. Seven release integration
+  targets with dispatch tracing passed 148 tests and the three ignored
+  stroke cases passed on explicit replay. All 22 matrix driver tests
+  passed. All four new witnesses passed in separate all-feature release
+  processes with stable inputs.
+- The broader release unit filter passed 874 tests, skipped four
+  marked cases and failed three in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+  Independent parent builds reproduced all three. The selected circle
+  overlap returned a degenerate projection. Finite clipping refused
+  previously qualified endpoints. Removing a vertical factor now gives
+  the exact exterior root 3 where an older test still required a
+  degenerate projection. These failures are separate from the region
+  join. Keep all three in the next acceptance run.
+- HyperDRC passed 262 debug layer tests and 31 release integration
+  tests. Under concurrent probes and builds the first required-fixture
+  release run passed 287 tests and exceeded the 60 s copper check by
+  1.057 s. The unchanged check passed alone and all 288 tests passed
+  together on repeat. Parsing and aggregation are outside the timer.
+  These runs establish little timing margin. Linking an earlier stage
+  probe against changing build artifacts failed. The parent CLI and
+  direct red tests supply the parent observations.
+- Workspace formatting, targeted Clippy and public and private Rustdoc
+  with warnings denied passed. Verbose Cargo logs also contained upstream
+  dependency warnings. Compared 65 public function signatures and
+  145 existing ordinary test bodies across the five Rust files.
+- Hypercurve private JSON reported 8,987 of 12,537 documented, including
+  185 of 307 in the region module, 100 of 100 in offset spans and 23 of
+  57 in offset joins. The offset integration target had 8 of 8 and
+  10 of 10 expanded tests. Checked eight rendered passages and 28
+  individual omission controls. Layer coverage reached 70 of 70,
+  75 of 75 under test configuration and 134 of 134 expanded tests,
+  up from 125. Eleven omission controls detected every deletion.
+  These inventories exclude synthesized items and cannot establish
+  complete semantic coverage.
+
+Verified 108 files (512,893 bytes) on local evidence branch
+`rustdoc-hypercurve-collapsed-joins-20261215` at `d26fd5cecdd0d6e32185e76e83c144b33b59e73b`.
+The record digest is
+`64007d53ebc577e435dd5958e5f061f20207b99b876719e7f1244b9476383c1a`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -44282,9 +44377,12 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
-Verify round joins at collapsed spans on HVP109A F.Cu zone 1772
-and its four-point reduction. Trace pads 65, 226–229 and 305 through
-dilation and compare completed openings with independent expectations.
+Check selected circle overlaps, qualified finite clipping and the
+exterior projection after vertical factor removal. Continue through
+the remaining offset joins and collinear collapse cases. Trace omitted
+uncertain acid-trap angles and projected marker positions. Check whether
+authored profile counts prove outline disconnection and whether outline
+sanity diagnostics match the actual area check.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Check the remaining fallback after skipped custom primitives,

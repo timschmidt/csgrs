@@ -441,7 +441,12 @@ exact signatures.
   filled_area, boundary_profiles, boundary_paths,
   segment_certified, offset, stroke_path}` is the mixed-family region API. `offset` is the
   sole region offset operation and takes an explicit `OffsetCornerStyle2`;
-  unsupported exact carriers remain explicit blockers. `segment_certified`
+  unsupported exact carriers remain explicit blockers. During a round
+  offset a circular span can contract to its center. The two offset radii
+  at an outer corner can then select a minor arc even though the collapsed
+  span has no tangent. This is a region construction. A standalone arc
+  cannot represent a point as its parallel.
+  `segment_certified`
   is a separate lossy output adapter and never participates in offset
   topology. Point queries return membership of the regularized set; authored
   winding multiplicity is resolved during construction.

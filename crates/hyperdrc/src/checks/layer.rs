@@ -201,7 +201,11 @@ fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &
     })
 }
 
-/// Run the `acid_trap_candidates` design-readiness check or report helper.
+/// Flag positive unsigned vertex angles below `max_angle_degrees` on
+/// exterior and hole report rings. Angles use the drawing coordinates,
+/// including any tessellation. They cannot distinguish a convex tip
+/// from a recess. Projection failure yields uncertainty. A vertex whose
+/// angle or threshold comparison cannot be decided contributes no marker.
 pub fn acid_trap_candidates(
     copper_name: &str,
     copper: &PcbRegion,
@@ -247,7 +251,9 @@ fn short_span(bounds: [Scalar; 4]) -> Result<Scalar, crate::PcbGeometryUncertain
     })
 }
 
-/// Run the `mechanical_layer_geometry` design-readiness check or report helper.
+/// Group shapes above `min_area` for review when the layer name suggests
+/// a mechanical, fabrication or user layer. Other names skip geometry.
+/// A failed projection or area check yields a geometry error.
 pub fn mechanical_layer_geometry(
     layer_name: &str,
     region: &PcbRegion,
@@ -275,7 +281,9 @@ pub fn mechanical_layer_geometry(
     })
 }
 
-/// Run the `board_outline_sanity` design-readiness check or report helper.
+/// Warn if no reported polygon has area strictly above `min_area`.
+/// A passing shape can still have defects in the source outline.
+/// Projection or measurement failures yield geometry errors.
 pub fn board_outline_sanity(
     layer_name: &str,
     outline: &PcbRegion,
@@ -299,7 +307,9 @@ pub fn board_outline_sanity(
     })
 }
 
-/// Run the `board_outline_fragments` design-readiness check or report helper.
+/// Report all qualifying polygons when at least two exceed `min_area`.
+/// Authored profiles may overlap, so the count alone cannot prove that
+/// the filled union is disconnected. Report geometry failures separately.
 pub fn board_outline_fragments(
     layer_name: &str,
     outline: &PcbRegion,
@@ -378,6 +388,9 @@ fn locations_are_equal(left: &[f64; 2], right: &[f64; 2]) -> bool {
         .unwrap_or(false)
 }
 
+/// Walk one cyclic drawing ring with at least three vertices. Append
+/// each marker in traversal order only when both strict inequalities
+/// are established. Repeated positions can produce repeated markers.
 fn collect_acute_vertices(
     ring: &LineString<f64>,
     max_angle_degrees: &Scalar,
@@ -408,6 +421,8 @@ fn collect_acute_vertices(
     }
 }
 
+/// Copy the ring, dropping one repeated closing coordinate when present.
+/// Preserve interior repeats and a lone point.
 fn open_ring_coords(ring: &LineString<f64>) -> Vec<Coord<f64>> {
     let mut coords = ring.0.clone();
     if coords.len() > 1 && coords.first() == coords.last() {
@@ -416,6 +431,10 @@ fn open_ring_coords(ring: &LineString<f64>) -> Vec<Coord<f64>> {
     coords
 }
 
+/// Use the normalized dot product of the two rays from `current` to
+/// compute the unsigned angle in degrees. Lift finite drawing values
+/// as exact dyadics. A zero-length ray gives zero for exclusion by the
+/// caller. Failed conversion, roots, division or arccosine give `None`.
 fn angle_degrees_scalar(
     previous: Coord<f64>,
     current: Coord<f64>,
@@ -445,6 +464,8 @@ fn angle_degrees_scalar(
     (radians * crate::scalar::scalar("180") / Scalar::pi()).ok()
 }
 
+/// Test ASCII case-insensitive substrings anywhere in the supplied name.
+/// A directory or unrelated word can also contain one of these markers.
 fn looks_like_mechanical_layer(layer_name: &str) -> bool {
     let lower = layer_name.to_ascii_lowercase();
     lower.contains("mechanical")
@@ -457,12 +478,14 @@ fn looks_like_mechanical_layer(layer_name: &str) -> bool {
         || lower.contains("margin")
 }
 
+/// Preserve the supplied layer label on a newly aggregated profile.
 fn metadata(layer_name: &str) -> LayerMetadata {
     LayerMetadata {
         name: layer_name.to_string(),
     }
 }
 
+/// Layer checks on generated profiles, authored contours and complex board fixtures.
 #[cfg(test)]
 pub(crate) mod tests {
     use std::time::{Duration, Instant};
@@ -1699,7 +1722,8 @@ pub(crate) mod tests {
     }
 
     /// Time front and back copper checks across available boards against 60 seconds of wall time.
-    /// Parsing and aggregation are excluded. Findings are discarded, including uncertainty.
+    /// Exclude parsing and aggregation. Require HVP109A front copper to complete
+    /// every profile and retain all area-qualified losses in one warning.
     pub(crate) fn min_copper_neck_width_completes_on_complex_project_copper_layers() {
         let _geometry_guard = crate::app::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()
@@ -1716,7 +1740,17 @@ pub(crate) mod tests {
             let copper_layers = board.copper_layers(&selected_layers).unwrap();
             let check_started = Instant::now();
             for (layer_name, copper) in copper_layers {
-                let _ = min_copper_neck_width(&layer_name, &copper, &min_width, &min_area);
+                let findings = min_copper_neck_width(&layer_name, &copper, &min_width, &min_area);
+                if board_path.ends_with("HVP109A.kicad_pcb") && layer_name == "F.Cu" {
+                    // Seven previously blocked profiles add 381 residual components.
+                    // Two are below the reporting threshold of 10⁻⁹ mm².
+                    assert_eq!(findings.len(), 1);
+                    let warning = &findings[0];
+                    assert_eq!(warning.check, "minimum-copper-neck-width");
+                    assert_eq!(warning.severity, crate::report::Severity::Warning);
+                    assert_eq!(warning.layers, ["F.Cu"]);
+                    assert_eq!(warning.polygons.len(), 542 + 381 - 2);
+                }
             }
             check_elapsed += check_started.elapsed();
         }
@@ -1784,6 +1818,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// An empty edge profile gives one missing-area warning.
     #[test]
     fn board_outline_sanity_reports_empty_outline_layers() {
         let outline = empty_profile(Some(LayerMetadata {
@@ -1795,6 +1830,7 @@ pub(crate) mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// A ten-unit square clears the minimum area for a closed outline.
     #[test]
     fn board_outline_sanity_accepts_closed_outline_area() {
         let outline = region("edge", vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -1804,6 +1840,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Two separated unit squares produce one grouped fragment warning.
     #[test]
     fn board_outline_fragments_reports_multiple_disconnected_regions() {
         let outline = region(
@@ -1818,6 +1855,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "board-outline-fragments");
     }
 
+    /// One qualifying square cannot trigger the multiple-fragment rule.
     #[test]
     fn board_outline_fragments_allows_single_region() {
         let outline = region("edge", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -3011,6 +3049,7 @@ pub(crate) mod tests {
         assert!(violations.is_empty());
     }
 
+    /// A 0.45 by 0.55 mark falls short of 0.80 and needs one location.
     #[test]
     fn silkscreen_text_height_reports_tiny_legend_islands() {
         let silk = region("silk", vec![square(0.0, 0.0, 0.45, 0.55)]);
@@ -3027,6 +3066,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].locations.len(), 1);
     }
 
+    /// A tall rectangle and a thin horizontal stroke both clear the larger-axis test.
     #[test]
     fn silkscreen_text_height_allows_tall_legend_islands_and_long_lines() {
         let silk = region(
@@ -3546,6 +3586,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Both the drawing and mechanical filename markers select the unit squares for review.
     #[test]
     fn mechanical_layer_geometry_reports_shapes_on_user_or_mechanical_layers() {
         let user = region("Dwgs.User", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -3566,6 +3607,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A unit square on front copper has no mechanical layer name marker.
     #[test]
     fn mechanical_layer_geometry_ignores_normal_copper_layers() {
         let copper = region("F.Cu", vec![square(0.0, 0.0, 1.0, 1.0)]);
@@ -3575,6 +3617,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A concave drawing with sharp tips supplies a nonempty set of markers below 30 degrees.
     #[test]
     fn acid_trap_reports_acute_polygon_vertices() {
         let copper = region(

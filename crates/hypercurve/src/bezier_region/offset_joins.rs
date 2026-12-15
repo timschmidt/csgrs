@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Decide whether adjacent span bands already cover the corner and, if
+/// a sector is needed, which side of its traversal contains the sector.
+/// Equal offset ends need no sector. A nonzero radial cross decides the
+/// turn even if a circle has collapsed. Without either proof a missing
+/// tangent leaves the corner unresolved.
 pub(super) fn exact_offset_join_band_semantics(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
@@ -21,15 +26,6 @@ pub(super) fn exact_offset_join_band_semantics(
         Classification::Decided(false) => None,
         Classification::Uncertain(reason) => Some(reason),
     };
-    let Some((previous_tangent, next_tangent)) = previous
-        .end_tangent
-        .as_ref()
-        .zip(next.start_tangent.as_ref())
-    else {
-        return Ok(Classification::Uncertain(
-            endpoint_reason.unwrap_or(UncertaintyReason::Unsupported),
-        ));
-    };
     // Inner and outer joins are a property of the source path's turn. With
     // source vertex V, the offset ends are V + d*n_previous and
     // V + d*n_next, so their orientation about V is the sign of
@@ -39,10 +35,22 @@ pub(super) fn exact_offset_join_band_semantics(
     // are collinear with V.
     let turn = match offset_end_source_turn(previous, next, policy)? {
         Some(turn) => turn,
-        None => decided!(
-            curve_tangent_cross_sign(previous_tangent, next_tangent, policy),
-            Ok
-        ),
+        None => {
+            let Some((previous_tangent, next_tangent)) = previous
+                .end_tangent
+                .as_ref()
+                .zip(next.start_tangent.as_ref())
+            else {
+                return Ok(Classification::Uncertain(
+                    endpoint_reason.unwrap_or(UncertaintyReason::Unsupported),
+                ));
+            };
+
+            decided!(
+                curve_tangent_cross_sign(previous_tangent, next_tangent, policy),
+                Ok
+            )
+        }
     };
     let distance = match real_sign(distance, policy) {
         Some(distance) => distance,
@@ -186,7 +194,11 @@ pub(super) fn share_exact_offset_band_endpoints(
 
 /// Signs `cross(previous.offset_end - V, next.offset_start - V)` for the
 /// shared source vertex `V`, or `None` when it is zero or undecided.
-fn offset_end_source_turn(
+///
+/// Both displacements are the same signed distance times their respective
+/// left unit normals. Their cross is the source tangent cross scaled by
+/// the squared distance, including at radius collapse.
+pub(super) fn offset_end_source_turn(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
     policy: &CurveContext,
@@ -223,6 +235,9 @@ fn offset_end_source_turn(
     )
 }
 
+/// Check for parallel and opposite incident offset tangents. A missing
+/// tangent gives no reversal event. A failed cross or direction predicate
+/// propagates uncertainty to the stroke builder.
 pub(super) fn exact_offset_spans_form_reversal(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
@@ -248,6 +263,9 @@ pub(super) fn exact_offset_spans_form_reversal(
     }
 }
 
+/// Connect two distinct endpoints with one exact radial segment.
+/// Keep selected endpoints on an algebraic chord when the line cannot
+/// be materialized. No tangent or preferred parameter axis is supplied.
 pub(super) fn exact_offset_band_connector(
     fragments: &mut Vec<BezierSplitFragment2>,
     from: &CurvePoint2,
@@ -326,6 +344,9 @@ pub(super) fn exact_offset_span_band_loop(
         .map(Classification::Decided)
 }
 
+/// Close the nonempty outer join with radial lines from and back to the
+/// source vertex. The caller supplies the connected traversal. An empty
+/// join has no sector to assemble and an undecided connector blocks it.
 pub(super) fn exact_offset_corner_band_loop(
     source_vertex: &CurvePoint2,
     previous_offset_end: &CurvePoint2,
@@ -354,6 +375,9 @@ pub(super) fn exact_offset_corner_band_loop(
         .map(Classification::Decided)
 }
 
+/// Offset each successive source run once, stopping at the open end.
+/// A run may consume several fragments of one carrier or split into
+/// multiple spans. Stop on the first blocked or invalid construction.
 pub(super) fn exact_offset_span_runs_from_open_path(
     source_fragments: &[BezierSplitFragment2],
     distance: &Real,
@@ -378,6 +402,9 @@ pub(super) fn exact_offset_span_runs_from_open_path(
     Ok(Classification::Decided(spans))
 }
 
+/// Build only the sector missing from adjacent span bands. Inner corners
+/// and joins with no additional pieces need no loop. A returned loop
+/// includes the side to mark as filled during regularization.
 pub(super) fn exact_offset_corner_band(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
@@ -413,6 +440,9 @@ pub(super) fn exact_offset_corner_band(
     .map(|loop_| loop_.map(|loop_| Some((loop_, filled_side_is_left))))
 }
 
+/// Combine nonempty material bands with their certified sides under
+/// nonzero winding. Reject inconsistent side counts. Regularize the
+/// whole collection before applying it to a stroke or region.
 pub(super) fn regularized_exact_offset_band_arrangement(
     boundary_loops: Vec<CurveRegionBoundaryLoop2>,
     filled_sides_are_left: Vec<bool>,
@@ -439,6 +469,9 @@ pub(super) fn regularized_exact_offset_band_arrangement(
         .map_err(|error| error.with_operation(CurveOperation2::Offset))
 }
 
+/// Build the full disk at a path endpoint from opposite horizontal
+/// radii and two counterclockwise semicircles. Union with the stroke
+/// absorbs the inward half. A zero radius cannot define this cap.
 pub(super) fn exact_round_path_cap_band(
     center: &Point2,
     distance: &Real,
@@ -460,6 +493,10 @@ pub(super) fn exact_round_path_cap_band(
         .map_err(|error| error.with_operation(CurveOperation2::Offset))
 }
 
+/// Normalize the first nonvanishing one-sided derivative through the
+/// source degree. At the terminal endpoint an even order reverses the
+/// incoming direction. Require a scalar parameter and source geometry.
+/// Return boundary uncertainty when every tested derivative vanishes.
 pub(super) fn exact_path_endpoint_unit_tangent(
     path: &CurvePath2,
     at_start: bool,
@@ -536,6 +573,9 @@ pub(super) fn exact_path_endpoint_unit_tangent(
     Ok(Classification::Uncertain(UncertaintyReason::Boundary))
 }
 
+/// Join the two signed parallels of a line with straight end connectors.
+/// Each side must produce exactly one span. An additional branch violates
+/// the line topology and an undecided side prevents publication.
 pub(super) fn exact_line_stroke_band(
     line: LineSeg2,
     distance: &Real,
@@ -583,6 +623,9 @@ pub(super) fn exact_line_stroke_band(
     Ok(Classification::Decided(boundary))
 }
 
+/// Recover an analytic parallel, its scalar endpoint parameter and
+/// traversal reversal from the incident fragment. A collapsed span,
+/// a different carrier or a nonscalar selection supplies no such tuple.
 pub(super) fn exact_offset_parallel_endpoint(
     span: &ExactOffsetSpan2,
     at_start: bool,
@@ -623,6 +666,9 @@ pub(super) fn exact_offset_parallel_endpoint(
     }
 }
 
+/// Record ordinary double contact of the join circle with a parallel
+/// at the supplied point, when the endpoint parameter is available.
+/// A higher cusp multiplicity requires a separate proof.
 pub(super) fn exact_offset_parallel_tangent_contact(
     span: &ExactOffsetSpan2,
     at_start: bool,
@@ -639,6 +685,8 @@ pub(super) fn exact_offset_parallel_tangent_contact(
     )
 }
 
+/// Bind a tangent line endpoint to the incident parallel, its parameter
+/// and its traversal. Decline if the span has no scalar parallel endpoint.
 pub(super) fn exact_offset_parallel_line_tangent_contact(
     span: &ExactOffsetSpan2,
     at_start: bool,
@@ -653,6 +701,9 @@ pub(super) fn exact_offset_parallel_line_tangent_contact(
     ))
 }
 
+/// Retain line tangency at the supplied circle endpoint only for a
+/// materialized quadratic carrying the exact line image. A collapsed
+/// or unrecognized neighbor contributes no contact record.
 pub(super) fn exact_offset_line_tangent_contact(
     span: &ExactOffsetSpan2,
     at_start: bool,
@@ -940,6 +991,11 @@ pub(super) fn append_retained_parallel_round_join(
     })())
 }
 
+/// Connect two ends on the distance circle about their source vertex.
+/// The caller certifies an outer turn and selects a minor arc or an
+/// antipodal semicircle. The signed left distance fixes the direction.
+/// Preserve available contact evidence and decline unsupported point
+/// representations instead of approximating a missing center or trim.
 pub(super) fn append_exact_round_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,

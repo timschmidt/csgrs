@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Round region offsets can now join a circular parallel that has shrunk
+  to its center to a neighboring span at a certified outer turn. This
+  lets a subsequent dilation consume an eroded reflex corner. A primitive
+  arc offset still needs a nondegenerate arc result.
+
 - Trim-only chord-setback chamfers now accept selected polynomial branches
   whose retained rational maps are certified similarities. Setbacks are
   measured in world coordinates and the trimmed branch keeps its original

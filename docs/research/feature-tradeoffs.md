@@ -14,6 +14,91 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve round joins at radius collapse (15 December 2026)
+
+Keep the nonzero radial turn proof in the [join solver](../../crates/hypercurve/src/bezier_region/offset_joins.rs).
+Recheck stack depth and completion time when changing circular joins,
+Boolean subtraction or the number of concurrent copper profiles.
+Neither the span storage nor the worker count changed. Distinct offset
+ends with a missing tangent previously stopped the walk. This change
+lets the arrangement and downstream checks consume the resulting arcs.
+
+Compared with `b0bc7a19e` on Linux x86-64. These all-feature HyperDRC
+release runs used the same four checks as the profile review below.
+The table records a single CLI run per build under concurrent load.
+CPU includes user and system time across workers.
+
+| Board | Wall seconds | CPU seconds | Copper neck seconds | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| CPArti | 16.244 → 17.100 | 18.049 → 18.916 | 1.429 → 1.459 | 280,988 → 280,288 |
+| HVP109A | 58.518 → 76.364 | 146.555 → 207.167 | 38.570 → 55.911 | 369,732 → 369,252 |
+
+CPArti delivered identical 520,280-byte reports. HVP109A did more
+work. Seven failures disappeared, the front warning grew from 542
+to 921 polygons, and 200 other entries matched. Subtraction alone
+took 0.30 to 13.15 seconds per recovered profile in a separate
+seven-profile probe. The CLI grew from 46,917,344 to 46,918,320 bytes
+in the paired builds. The final test build also enabled development
+dependencies and measured 46,918,208 bytes.
+
+Production Rust grew by 94 lines in Hypercurve and 23 in HyperDRC including
+item docs. In the paired CLI builds GNU size reported text up 1,016
+bytes (0.0028%), data unchanged and BSS down 960. The file grew by
+0.0021%. Development allocation and stack probes grew to 27,979,184
+and 27,989,632 bytes.
+
+#### Memory for the seven added completions
+
+Use the same one-board lifetime, four participants, process capacity,
+headroom and instrumentation as the [profile review](#hyperdrc-profile-width-and-independent-failures-15-december-2026).
+The probes again ran both layers cold and warm including JSON output
+and cleanup. All corresponding cold and warm bytes agreed. All 26
+thread measurements were uncensored. Requested heap excludes allocator
+overhead. CLI RSS measures resident pages separately.
+
+| Board | Lifetime peak | Review peak | After report drop | After board drop | Allocations | Reallocations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPArti | 218,885,998 | 186,741,423 | 183,094,210 | 1,593,341 | 44,456,233 | 1,435,826 |
+| HVP109A | 229,256,147 | 229,256,147 | 164,249,958 | 1,447,255 | 2,103,677,424 | 84,879,840 |
+
+The unchanged CPArti workload stays under its previous caps. Caller,
+worker and combined stack measurements were 63,960, 60,120 and
+244,320 bytes. The earlier HVP109A review stopped before subtraction
+on seven profiles. Completing those calls exceeds its growth budgets
+for peak and retained heap and stack, including the 64 KiB per-thread
+threshold. Keep those limits for the earlier workload.
+
+For the new HVP109A work allow up to 4 MiB of additional peak heap per
+concurrent profile and 1 MiB of additional retention after report drop
+per recovered profile, applied in aggregate. This budgets temporary
+Boolean work by concurrency and surviving exact data by input count.
+Keep the overall limits of 224 MiB peak requested heap, 208 MiB after
+report drop and 2 MiB after cleanup. The 512 MiB process budget still
+requires 128 MiB free. Keep the previous cleanup and RSS growth caps.
+
+The deepest HVP109A caller and worker touched 80,304 and 76,512 bytes
+respectively, with a combined bound from observed maxima of 294,216.
+Reserve an additional 32 KiB per participant for the deeper Boolean
+calls. Cap usage at 96 KiB per thread and 384 KiB combined, leaving
+at least 1,952 KiB in each 2 MiB task.
+
+The following review limits apply only to these fixtures on this host.
+Use the tighter of each pair. Percentages refer to 512 MiB for memory
+and one 2 MiB stack for stack use. Measure positive increments from
+`b0bc7a19e` and carry all charges since `87f7df255` in bytes. For
+unchanged allowances each increment must fit within the previous
+balance. CPArti keeps all prior caps.
+
+| Measure | Added HVP109A allowance | HVP109A cumulative cap | CPArti added / total / left | HVP109A added / total / left |
+| --- | ---: | ---: | ---: | ---: |
+| Lifetime peak | 16 MiB and 3.125% | 20 MiB and 4.125% | 0 / 0 / 4,194,304 | 9,728,296 / 12,649,662 / 8,321,858 |
+| Review peak | 16 MiB and 3.125% | 80 MiB and 15.625% | 0 / 0 / 67,108,864 | 9,728,296 / 74,133,987 / 9,752,093 |
+| After report drop | 7 MiB and 1.375% | 39 MiB and 7.625% | 120 / 120 / 33,554,312 | 5,455,904 / 36,071,182 / 4,823,282 |
+| After board drop | Unchanged | 384 KiB and 0.08% | 224 / 224 / 392,992 | 40,400 / 346,974 / 46,242 |
+| CLI peak RSS | Unchanged | 128 MiB and 25% | 0 / 3,391,488 / 130,826,240 | 0 / 120,045,568 / 14,172,160 |
+| Caller stack | 32 KiB and 1.6% | 38 KiB and 1.9% | 48 / 4,752 / 1,392 | 16,344 / 19,607 / 19,305 |
+| Concurrent stacks | 128 KiB and 6.25% | 320 KiB and 16.25% | 48 / 185,112 / 11,496 | 46,568 / 233,519 / 94,161 |
+
 ### HyperDRC profile width and independent failures (15 December 2026)
 
 Keep the [indexed findings](../MIGRATIONS.md#hyperdrc-width-and-apparent-text-height-2026-12-15)

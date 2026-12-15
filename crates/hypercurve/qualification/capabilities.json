@@ -20853,6 +20853,166 @@
       ],
       "oracle": "The unchanged full construction and its independent rational contact parameter bounds, unique authored inverse and exact forward point equations; byte equality is checked separately. Small owner controls separately verify signed circular images, angular selection, component correspondences and closed-set composition.",
       "timeout_seconds": 900
+    },
+    {
+      "id": "collapsed_round_notch",
+      "target": "hypercurve_offset",
+      "test": "round_dilation_keeps_both_lips_of_a_collapsed_notch",
+      "owner": "Hypercurve",
+      "properties": [
+        "P12",
+        "P14",
+        "P17",
+        "P18"
+      ],
+      "domain": "A rectangular boundary with a clockwise radius-five notch through (0, -5) between (3, -4) and (-3, -4). Both input traversals.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line",
+        "CircularArc"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Dilate by five with round joins. The notch parallel is a point.",
+      "claims": [
+        {
+          "stage": "offsets",
+          "outcome": "exact_success",
+          "assertion": "Construct both minor joins at the collapsed center."
+        },
+        {
+          "stage": "booleans",
+          "outcome": "successful_empty",
+          "assertion": "The XOR with the independently assembled region is empty."
+        }
+      ],
+      "oracle": "Independent lines and radius-five circles around the outer rectangle and both lips. Each new lip arc passes through the collapsed center. Compare the complete filled set by XOR and require a certified receipt.",
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collapsed_round_hole",
+      "target": "hypercurve_offset",
+      "test": "eroding_a_frame_rounds_the_collapsed_notch_in_its_hole",
+      "owner": "Hypercurve",
+      "properties": [
+        "P12",
+        "P14",
+        "P17",
+        "P18"
+      ],
+      "domain": "A rectangular boundary with a clockwise radius-five notch through (0, -5) between (3, -4) and (-3, -4). Reverse that contour as the hole of a square of half-width forty.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line",
+        "CircularArc"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Erode the frame by five with round joins, expanding its hole by five.",
+      "claims": [
+        {
+          "stage": "offsets",
+          "outcome": "exact_success",
+          "assertion": "Assemble the inner and outer offset bands."
+        },
+        {
+          "stage": "booleans",
+          "outcome": "successful_empty",
+          "assertion": "The XOR with the expected square frame and expanded hole is empty."
+        }
+      ],
+      "oracle": "Independent lines and radius-five circles around the outer rectangle and both lips. Each new lip arc passes through the collapsed center. Compare the complete filled set by XOR and require a certified receipt. The outer square shrinks to half-width thirty-five.",
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collapsed_round_zone",
+      "target": "hypercurve_offset",
+      "test": "full_zone_opening_retains_the_reflex_vertex",
+      "owner": "Hypercurve",
+      "properties": [
+        "P12",
+        "P14",
+        "P17",
+        "P18"
+      ],
+      "domain": "HVP109A front copper zone 1772 with 11 vertices in units of 0.0001 mm.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line",
+        "CircularArc"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Round erosion by 381 followed by round dilation by 381. The reflex vertex becomes the center of a clockwise erosion arc.",
+      "claims": [
+        {
+          "stage": "repeated_offsets",
+          "outcome": "exact_success",
+          "assertion": "Retain one new arc incident to the collapsed center with the expected radius and traversal."
+        },
+        {
+          "stage": "booleans",
+          "outcome": "successful_empty",
+          "assertion": "Both the opening minus the original and the erosion minus the opening are empty."
+        }
+      ],
+      "oracle": "Check exact centers, endpoints, squared radii, orientation, one material contour without holes in the opening, both inclusion identities and the certified receipt.",
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collapsed_round_reduction",
+      "target": "hypercurve_offset",
+      "test": "four_vertex_opening_uses_both_ends_of_a_collapsed_arc",
+      "owner": "Hypercurve",
+      "properties": [
+        "P12",
+        "P14",
+        "P17",
+        "P18"
+      ],
+      "domain": "HVP109A front copper zone 1772 with 4 vertices in units of 0.0001 mm.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line",
+        "CircularArc"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Round erosion by 381 followed by round dilation by 381. The reflex vertex becomes the center of a clockwise erosion arc.",
+      "claims": [
+        {
+          "stage": "repeated_offsets",
+          "outcome": "exact_success",
+          "assertion": "Retain two new arcs incident to the collapsed center with the expected radius and traversal."
+        },
+        {
+          "stage": "booleans",
+          "outcome": "successful_empty",
+          "assertion": "Both the opening minus the original and the erosion minus the opening are empty."
+        }
+      ],
+      "oracle": "Check exact centers, endpoints, squared radii, orientation, one material contour without holes in the opening, both inclusion identities and the certified receipt.",
+      "timeout_seconds": 60
     }
   ]
 }
