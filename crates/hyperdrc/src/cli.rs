@@ -558,29 +558,29 @@ pub enum OutputFormat {
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-/// Public enumeration for `ConversionBackend`.
+/// Select one external conversion sequence for every input in this run.
 pub enum ConversionBackend {
-    /// Variant `Transjlc`.
+    /// Invoke TransJLC once for each input tree.
     Transjlc,
-    /// Variant `KicadCli`.
+    /// Run the KiCad CLI exports and DRC on each board file.
     KicadCli,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
-/// Public enumeration for `SourceEda`.
+/// Source dialect passed to TransJLC. KiCad CLI ignores this choice.
 pub enum SourceEda {
-    /// Variant `Auto`.
+    /// Let TransJLC detect the source dialect.
     Auto,
-    /// Variant `Kicad`.
+    /// Request the KiCad input dialect.
     Kicad,
-    /// Variant `Jlc`.
+    /// Request the JLC input dialect.
     Jlc,
-    /// Variant `Protel`.
+    /// Request the Protel input dialect.
     Protel,
 }
 
 impl SourceEda {
-    /// Run or compute `as_transjlc_arg`.
+    /// Return the lowercase value for the TransJLC `--eda` flag.
     pub fn as_transjlc_arg(self) -> &'static str {
         match self {
             SourceEda::Auto => "auto",
@@ -593,11 +593,10 @@ impl SourceEda {
 
 #[derive(Clone, Parser, Debug)]
 #[command(author, version, about)]
-/// Public data model for `Cli`.
+/// Board and package inputs, conversion options, readiness rules and report destinations.
 pub struct Cli {
     /// JSON rule configuration file.
     #[arg(long = "config")]
-    /// Field `config`.
     pub config: Option<PathBuf>,
 
     /// Gerber files to load as separate layers.
@@ -605,71 +604,58 @@ pub struct Cli {
 
     /// Directory containing Gerber files to load as layers. Repeat to merge multiple packages.
     #[arg(long = "gerber-dir")]
-    /// Field `gerber_dirs`.
     pub gerber_dirs: Vec<PathBuf>,
 
     /// ZIP, TAR, TAR.GZ, or TGZ manufacturing package archive to extract and check.
     #[arg(long = "package-archive")]
-    /// Field `package_archives`.
     pub package_archives: Vec<PathBuf>,
 
-    /// Gerber directory to convert before loading. Repeat for multiple input packages.
+    /// TransJLC source directory or KiCad board file. Repeat for multiple conversions.
     #[arg(long = "convert-input")]
-    /// Field `conversion_inputs`.
     pub conversion_inputs: Vec<PathBuf>,
 
     /// Converter backend for --convert-input packages.
     #[arg(long = "converter", value_enum, default_value_t = ConversionBackend::Transjlc)]
-    /// Field `converter`.
     pub converter: ConversionBackend,
 
-    /// Base directory for converted Gerber output.
+    /// Base for conversion-0, conversion-1 and subsequent output directories. Use a fresh base per run.
     #[arg(long = "conversion-output-dir", default_value = "hyperdrc-converted")]
-    /// Field `conversion_output_dir`.
     pub conversion_output_dir: PathBuf,
 
-    /// Source EDA passed to the converter.
+    /// Source dialect passed only to TransJLC.
     #[arg(long = "source-eda", value_enum, default_value_t = SourceEda::Auto)]
-    /// Field `source_eda`.
     pub source_eda: SourceEda,
 
     /// Path to the TransJLC executable used by --converter transjlc.
     #[arg(long = "transjlc-bin", default_value = "TransJLC")]
-    /// Field `transjlc_bin`.
     pub transjlc_bin: PathBuf,
 
     /// Path to the KiCad CLI executable used by --converter kicad-cli.
     #[arg(long = "kicad-cli-bin", default_value = "kicad-cli")]
-    /// Field `kicad_cli_bin`.
     pub kicad_cli_bin: PathBuf,
 
-    /// Ask the converter to create a zip archive when supported.
+    /// Request ZIP output from TransJLC.
     #[arg(long = "conversion-zip")]
-    /// Field `conversion_zip`.
     pub conversion_zip: bool,
 
-    /// Zip file base name passed to converters that support zipped output.
+    /// Archive base name passed to TransJLC.
     #[arg(long = "conversion-zip-name", default_value = "Gerber")]
-    /// Field `conversion_zip_name`.
     pub conversion_zip_name: String,
 
     /// Optional top colorful silkscreen image passed through to TransJLC.
     #[arg(long = "top-color-image")]
-    /// Field `top_color_image`.
     pub top_color_image: Option<PathBuf>,
 
     /// Optional bottom colorful silkscreen image passed through to TransJLC.
     #[arg(long = "bottom-color-image")]
-    /// Field `bottom_color_image`.
     pub bottom_color_image: Option<PathBuf>,
 
-    /// Extra command-line arguments passed to the selected converter backend.
+    /// Pass one argument to TransJLC or the KiCad Gerber export. Repeat to pass more arguments.
     #[arg(
         long = "conversion-arg",
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `conversion_args`.
     pub conversion_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI drill export.
@@ -678,7 +664,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_drill_args`.
     pub kicad_cli_drill_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI position export.
@@ -687,7 +672,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_pos_args`.
     pub kicad_cli_pos_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI IPC-D-356 export.
@@ -696,7 +680,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_ipcd356_args`.
     pub kicad_cli_ipcd356_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI DRC report generation.
@@ -705,17 +688,14 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_drc_args`.
     pub kicad_cli_drc_args: Vec<String>,
 
     /// Also export KiCad CLI manufacturing handoff files into the conversion directory.
     #[arg(long = "kicad-cli-handoff-exports")]
-    /// Field `kicad_cli_handoff_exports`.
     pub kicad_cli_handoff_exports: bool,
 
     /// Also export KiCad CLI DXF/SVG/PDF review drawings into the conversion directory.
     #[arg(long = "kicad-cli-review-exports")]
-    /// Field `kicad_cli_review_exports`.
     pub kicad_cli_review_exports: bool,
 
     /// Extra command-line arguments passed to KiCad CLI DXF export.
@@ -724,7 +704,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_dxf_args`.
     pub kicad_cli_dxf_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI SVG export.
@@ -733,7 +712,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_svg_args`.
     pub kicad_cli_svg_args: Vec<String>,
 
     /// Extra command-line arguments passed to KiCad CLI PDF export.
@@ -742,7 +720,6 @@ pub struct Cli {
         value_name = "ARG",
         allow_hyphen_values = true
     )]
-    /// Field `kicad_cli_pdf_args`.
     pub kicad_cli_pdf_args: Vec<String>,
 
     /// KiCad .kicad_pcb file. Repeat to check multiple boards.
@@ -1582,6 +1559,7 @@ mod tests {
         assert_eq!(cli.files.len(), 2);
     }
 
+    /// Parse directory and archive inputs alongside pass-through flags and optional reports.
     #[test]
     fn parses_gerber_directories_and_conversion_options() {
         let cli = Cli::parse_from([
@@ -1703,6 +1681,7 @@ mod tests {
         assert_eq!(cli.kicad_cli_pdf_args, vec!["--include-border-title"]);
     }
 
+    /// Select the KiCad converter explicitly and retain the configured executable.
     #[test]
     fn parses_kicad_cli_conversion_backend() {
         let cli = Cli::parse_from([

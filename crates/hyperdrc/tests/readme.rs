@@ -1,6 +1,11 @@
+//! Keep the published package introduction consistent with the runnable example and manifest.
+
+/// The package README embedded at test compilation.
 const README: &str = include_str!("../README.md");
+/// Complete source of the native coverage example.
 const QUICKSTART: &str = include_str!("../examples/basic.rs");
 
+/// Require literal agreement inside the marked Rust block apart from outer whitespace.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
@@ -15,6 +20,7 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(body.trim(), QUICKSTART.trim());
 }
 
+/// Check the manifest version and expected sections, keeping performance history separate.
 #[test]
 fn readme_release_metadata_matches_the_manifest() {
     assert!(README.contains(&format!("hyperdrc {}", env!("CARGO_PKG_VERSION"))));

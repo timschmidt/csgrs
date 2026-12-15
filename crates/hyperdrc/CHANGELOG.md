@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Conversion now fingerprints input before running the tool and rejects
+  incomplete inventories. Only KiCad DRC accepts status 5 alongside zero.
+  Each converter log keeps a bounded prefix of each output stream. Unix
+  cancellation stops workers that ignore termination within the converter
+  group. See the [migration notes](../../docs/MIGRATIONS.md).
 - `CapabilityProfile::validate` returns a typed `CapabilityProfileError`.
   It checks enforcement lists and stackup overrides and distinguishes
   undecided comparisons and denied work from invalid limits. See the

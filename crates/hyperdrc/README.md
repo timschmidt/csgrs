@@ -121,8 +121,12 @@ shows the coverage contract without requiring a board file.
 
 <!-- quickstart:start -->
 ```rust
+//! Demonstrate coverage accounting with an infallible adapter and no board input.
+
 use hyperdrc::{Check, CheckExecutionStatus, CheckRunDisposition, ReadinessRunner};
 
+/// Record one executed check without findings and one inapplicable check.
+/// Both have a disposition, so coverage is complete for this two-check plan.
 fn main() {
     let runner = ReadinessRunner::new([Check::StackupReadiness, Check::TestpointCoverageReadiness]);
     let mut findings = Vec::new();
@@ -203,7 +207,10 @@ Use `--check` to select check families, `--config` and rule flags to resolve
 policy, `--waiver` and baseline options to govern known findings, and
 `--help` for the complete generated option list. Converter entry points include
 `--convert-input`, `--converter`, `--conversion-output-dir`, and the
-tool-specific handoff/review export flags.
+tool-specific handoff/review export flags. Give each run a fresh output
+base. Existing files in the numbered destinations participate in discovery.
+Only KiCad DRC accepts status 5 for findings. Other export stages require
+zero. Review the generated layers and parser diagnostics even after success.
 
 ## Inputs and outputs
 

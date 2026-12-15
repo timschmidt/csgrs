@@ -87,7 +87,6 @@ pub mod package_archive;
 pub mod package_policy;
 pub mod parquet_report;
 pub mod pdf_overlay;
-#[doc(hidden)]
 pub mod process_lifecycle;
 pub mod readiness;
 pub mod report;

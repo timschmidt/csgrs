@@ -41928,6 +41928,62 @@ Verified 93 files (341,658 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `85007e8be35bd822e419e94db691ad2680876d1c85a78d84b04c32c065463798`.
 
+## HyperDRC conversion and child ownership (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/conversion.rs` and
+`crates/hyperdrc/src/process_lifecycle.rs` through their test modules.
+Reviewed `crates/hyperdrc/src/main.rs`, `crates/hyperdrc/examples/basic.rs`
+and `crates/hyperdrc/tests/readme.rs`. The example supplies dispositions
+for two selected checks without examining a real board. Traced converter
+flags, CLI signal policy, input selection, output discovery, transformation
+context and DRC report diagnostics. These are partial reviews of the
+CLI parser and application. The changes concern P6, P19, P27, P30 and
+P35–P37 at the boundary between tool execution and source evidence.
+
+Six new regressions failed at `4a4b6c100`. KiCad DRC accepted code 15
+by parsing the printed status. A converter that modified its own source
+produced a fingerprint of the modified data. A missing source and broken
+links could disappear from inventories. Empty arguments disappeared from
+the displayed command. A worker ignoring termination survived guard
+cancellation. Now use the OS status, admit 5 only on the DRC path,
+capture the source fingerprint before output creation and preserve
+argument boundaries in the display. Reject incomplete inventories and
+detect directory cycles while preserving sibling aliases.
+
+The process module is visible in public documentation. Unix cancellation
+forcibly stops the dedicated group. Installation retains the first OS
+error and guard cleanup clears only its own registration. In a Linux
+subreaper fixture the CLI rejected status 15 and exited with statuses
+143, 129, 130 and 131 on TERM, HUP, INT and QUIT. Both converter and
+worker were killed in each case. This left four empty archive workspaces
+in the disposable directory. Direct CLI cleanup on immediate exit,
+workers leaving the group and concurrent registrations need separate
+consideration. The CLI uses one converter at a time. A successful wait
+can still be delayed by descendants holding pipes open. See
+[migration notes](../MIGRATIONS.md) for evidence and output limits.
+
+The new tests also exercise signal exit, all fourteen KiCad stages,
+unsupported file entries, large simultaneous streams, full public capture
+and bounded prefix capture. All 45 selected library tests, two README
+tests, three doctests, the basic example, CLI help, all-target Clippy,
+private and public library docs with warnings denied, and formatting
+passed. The two converter modules account for 71/71 and 18/18
+documented non-derived library items, 73/73 and 19/19 in unit builds,
+and 27 and three documented expanded tests respectively. Checked the
+binary and example (two entries each), README target (three entries and
+two expanded tests), eight rendered passages and nine comment removals
+per library build. Including hidden items, the whole library inventory
+is 2,406/4,186, excluding derived members. The hidden application and
+CLI account for 5/400 and 286/291. Attached prose can still be a
+placeholder. This inventory does not establish semantic review.
+
+Matched diagnostic output, input hash, version and manifest evidence
+for the same large streams. See [measurements](feature-tradeoffs.md).
+Verified 26 files (63,682 bytes) on local evidence branch
+`rustdoc-conversion-20261215` at `5596f4647736bab19219405629f4cb63be2fb36c`.
+The record digest is
+`c0c8a83e86b7b0d7199d446319623d6bc3e001adcd798f87d710b376401fc490`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41940,10 +41996,13 @@ Continue Hypercircuit with stale handles after direct edits, including
 removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
-Review the hidden HyperDRC app, CLI and process lifecycle modules and
-follow the full library inventory in the capability admission record.
+Complete the hidden HyperDRC application and CLI reviews. Follow
+the library inventory in the converter record and check ownership of
+partially extracted archives. Review pre-existing files in converted
+output directories and converter source attribution across edits.
 Check direct native claim ID duplication and role subject names containing
-colons. Follow subprocess pipes held by descendants after child exit.
+colons. Follow subprocess pipes held by descendants after child exit
+in the Hypercircuit intelligent exchange adapter and HyperDRC converters.
 Follow pad predicate failures through consumers that retain only a
 generic invalid layout. Check polygon topology and drill containment.
 Trace incomplete class rules, differential pair sizing and authoring

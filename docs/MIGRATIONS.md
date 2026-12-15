@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC external conversion evidence (2026-12-15)
+
+Use separate source and destination trees. Each `--convert-input` uses
+a numbered directory below `--conversion-output-dir`. Start with a fresh
+output base because the manifest and layer discovery include existing
+files. The input fingerprint is now taken before directory creation and
+command execution. A converter that edits its own input can therefore
+produce a different fingerprint from earlier versions. The v1 hash uses
+the Rust default hasher. Compare it within a build and keep the original
+source separately for replay.
+
+Supply an accessible file or tree of regular files with UTF-8 inventory
+names. Ordinary symlink aliases retain their own names. Missing paths,
+broken links, cycles and special files can no longer silently disappear
+from an otherwise successful inventory. Tool failures take precedence
+over an input scan failure. Files may remain after any failed conversion.
+
+Treat code 5 as a possible findings result only for KiCad DRC. Other
+nonzero export statuses, including 15, are failures. Inspect the actual
+report for findings. The independent version probe still records nonzero
+status. `ConversionStepLog` continues to show the first 4,096 bytes per
+stream with replacement decoding and a truncation marker on overflow.
+Command text now marks an empty argument with two single quotes.
+
+Unix guard cancellation and CLI signal handling forcibly stop the
+converter process group. Workers outside the group require their own
+supervision. Normal completion waits for pipe closure without a deadline.
+The public `ChildProcessGuard::wait_with_output` still retains all bytes.
+Use an external supervisor for time limits or untrusted tools.
+
 ## Hypercircuit structural pad checks and authoring errors (2026-12-15)
 
 Validate every land pattern against the intended board before release,

@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC converter output and provenance (15 December 2026)
+
+Keep the bounded diagnostic capture and pre-conversion source inventory.
+A Linux fixture wrote 16 MiB to stderr then 16 MiB to stdout. Three
+fresh development processes per revision ran the same conversion and
+version probe. Compared with `4a4b6c100`, the complete debug rendering
+of the returned evidence matched byte for byte. The fixture had one
+stable input file and one existing output file. It measures pipe handling
+and inventory work without a real board export.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Parent process peak RSS (KiB) | 34,632–35,192 | 2,792–2,852 |
+| Elapsed time (ms) | 34.44–36.16 | 23.36–25.06 |
+| Development library archive (bytes) | 93,255,670 | 93,614,854 |
+| Summed object text (bytes) | 10,541,361 | 10,556,805 |
+| Linked probe text (bytes) | 3,956,999 | 4,007,869 |
+
+An extra reader thread drains stderr while the caller reads stdout.
+The parent measurement includes its resident pages and excludes child
+processes. The diagnostic limit leaves input file size, inventory size,
+process duration and worker memory unrestricted. Revisit the thread
+cost for short commands at the next coordinated release. Shipped size
+and real converter throughput remain unmeasured.
+
 ### Hypercircuit pad admission and source diagnostics (15 December 2026)
 
 Retain board and portable pad checks and the builder diagnostics.

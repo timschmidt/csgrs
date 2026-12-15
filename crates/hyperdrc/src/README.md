@@ -141,11 +141,15 @@ The source tree follows a few explicit boundaries:
 - Manifest checks also flag side-role filename conflicts, single-copper packages
   with opposite-side outputs, and paste exports without a matching same-side
   solder mask layer.
-- [`conversion.rs`](conversion.rs) owns external converter integration. The
-  current backend shells out to TransJLC and then feeds the converted Gerber
-  directory back through the normal Gerber loading path. `--conversion-arg`
-  provides backend-specific pass-through flags so additional converter options can
-  be surfaced without redesigning the adapter surface.
+- [`conversion.rs`](conversion.rs) runs TransJLC or a sequence of KiCad
+  CLI exports and DRC. The application discovers Gerber layers in each
+  destination. `--conversion-arg` goes to TransJLC or the Gerber export.
+  Other KiCad stages have their own flags. Use a fresh destination to
+  avoid attributing files from an earlier run to the current conversion.
+- [`process_lifecycle.rs`](process_lifecycle.rs) owns child cleanup and
+  pipe capture. On Unix the standalone CLI registers a single active
+  converter group for interrupt handling. Embedders using `run` retain
+  their own process signal policy.
 - [`excellon.rs`](excellon.rs) parses common Excellon drill files into drill
   features and parser diagnostics, including `METRIC`/`INCH` plus `M71`/`M72`
   unit commands, `M48`/`%`/`M30` program-structure evidence, unsupported
