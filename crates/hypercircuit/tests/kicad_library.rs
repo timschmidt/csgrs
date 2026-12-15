@@ -253,3 +253,35 @@ fn installed_official_multipart_logic_and_dip_libraries_import_when_available() 
     assert_eq!(report.part.land_pattern.as_ref().unwrap().pads.len(), 14);
     report.part.validate().unwrap();
 }
+
+/// Repeated terminals retain distinct physical identifiers even if a suffix is authored.
+#[test]
+fn library_identity_repeated_pad_suffix_stays_unique() {
+    let library = SYMBOL_LIBRARY.replace(r#"(number "2""#, r##"(number "1#2""##);
+    let footprint = FOOTPRINT.replace(r#"(pad "2""#, r##"(pad "1#2""##).replace(
+        r#"(model "${KICAD9_3DMODEL_DIR}"#,
+        r#"(pad "1" smd rect (at 0 2) (size 1 1) (layers "F.Cu"))
+        (model "${KICAD9_3DMODEL_DIR}"#,
+    );
+    let report =
+        KiCadPartLibraryImportReport::from_str(&library, "Child", &footprint, options()).unwrap();
+    let pattern = report.part.land_pattern.unwrap();
+    assert_eq!(pattern.pads.len(), 3);
+    assert_eq!(pattern.pin_map.len(), 3);
+    assert_eq!(pattern.pin_map[2].pin.as_str(), "1");
+    assert_ne!(pattern.pin_map[1].pad, pattern.pin_map[2].pad);
+    assert_eq!(pattern.pin_map[1].pad.as_str(), "1#2");
+}
+
+/// No definition may overwrite the selected symbol by appearing later in the source.
+#[test]
+fn library_identity_duplicate_symbol_names_fail() {
+    let duplicate = SYMBOL_LIBRARY.replace(
+        r#"(symbol "Child""#,
+        r#"(symbol "Child" (extends "Base")) (symbol "Child""#,
+    );
+    assert!(
+        matches!(KiCadPartLibraryImportReport::from_str(&duplicate,"Child",FOOTPRINT,options()),
+        Err(hypercircuit::KiCadLibraryImportError::DuplicateSymbol(name)) if name=="Child")
+    );
+}

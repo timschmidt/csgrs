@@ -6,8 +6,8 @@ use hypercircuit::{
     AdapterKind, AssemblyOutputs, BoardId, BoardOutline, BoardSide, Circuit, CircuitId,
     CircuitInstance, CircuitInstanceId, ComponentId, CoordinateFrame2, CopperZone, DeviceModel,
     DeviceModelId, DeviceModelKind, DevicePin, DrillShape, KeepoutId, KeepoutScope,
-    KiCadExportOmission, KiCadExportOptions, KiCadImportOmission, KiCadImportOptions,
-    KiCadImportReport, LandPattern, LandPatternGraphic, LandPatternGraphicId,
+    KiCadExportOmission, KiCadExportOptions, KiCadImportError, KiCadImportOmission,
+    KiCadImportOptions, KiCadImportReport, LandPattern, LandPatternGraphic, LandPatternGraphicId,
     LandPatternGraphicPrimitive, LandPatternId, LandPatternPad, LayerRole, LayoutValidationIssue,
     Net, NetClass, NetClassId, NetId, PadId, PadPinMap, PadShape, PanelBoardInstance,
     PanelDefinition, PcbDesignRules, PcbKeepout, PcbLayout, PcbPlacement, PcbRoute, PcbStackup,
@@ -1310,5 +1310,291 @@ fn kicad_rule_membership_is_independent_of_project_key_order() {
             .omissions
             .iter()
             .any(|loss| matches!(loss, KiCadImportOmission::UnsupportedDesignRule { .. }))
+    );
+}
+
+/// Add the specified declarations and features to one valid rectangular board.
+fn import_nets(items: &str) -> Result<KiCadImportReport, hypercircuit::KiCadImportError> {
+    read_net_board(&format!(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        {items} (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts")))"#
+    ))
+}
+
+/// Use the same identities and thickness for an original board and its projection.
+fn read_net_board(source: &str) -> Result<KiCadImportReport, hypercircuit::KiCadImportError> {
+    KiCadImportReport::from_str(
+        source,
+        KiCadImportOptions::new(
+            CircuitId::new("demo").unwrap(),
+            BoardId::new("pcb").unwrap(),
+            Real::one(),
+        ),
+    )
+}
+
+/// Minimized from the routed segment of hyperdrc's rule-export board.
+fn net_segment(reference: &str) -> String {
+    format!(r#"(segment (start 10 10) (end 20 10) (width 0.1) (layer "F.Cu") {reference})"#)
+}
+
+/// Place two physical pads carrying the same logical number at distinct centers.
+fn shared_pin(left: &str, right: &str) -> String {
+    format!(
+        r#"(footprint "R" (property "Reference" "R1") (at 10 10)
+          (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") {left})
+          (pad "1" smd rect (at 3 0) (size 1 1) (layers "F.Cu") {right}))"#
+    )
+}
+
+/// Neither declaration order may choose a route's net when a code has two names.
+#[test]
+fn kicad_net_declarations_must_agree_in_both_orders() {
+    for names in [("probe", "other"), ("other", "probe")] {
+        let items = format!(
+            r#"(net 1 "{}") (net 1 "{}") {}"#,
+            names.0,
+            names.1,
+            net_segment("(net 1)")
+        );
+        assert!(matches!(import_nets(&items),
+            Err(KiCadImportError::ConflictingNet {field, first:Some(first),second:Some(second)})
+                if field=="net[1]" && (first.as_str(),second.as_str())==names));
+    }
+}
+
+/// Inline names and zone labels cannot contradict the numbered declaration.
+#[test]
+fn kicad_net_references_must_agree_with_the_board() {
+    for feature in [
+        net_segment(r#"(net 1 "other")"#),
+        r#"(via (at 1 1) (size 2) (drill 1) (layers "F.Cu" "B.Cu") (net 1 "other"))"#.into(),
+        r#"(zone (net 1) (net_name "other") (layer "F.Cu")
+            (polygon (pts (xy 1 1) (xy 3 1) (xy 3 3))))"#
+            .into(),
+        shared_pin("(net 1)", r#"(net 1 "other")"#),
+    ] {
+        let items = format!(r#"(net 1 "probe") {feature}"#);
+        assert!(matches!(import_nets(&items),
+            Err(KiCadImportError::ConflictingNet {first:Some(first),second:Some(second),..})
+                if first.as_str()=="probe" && second.as_str()=="other"));
+    }
+}
+
+/// A logical pin cannot be partly unconnected or bound to two different nets.
+#[test]
+fn kicad_net_shared_pin_rejects_different_bindings() {
+    for other in [r#"(net 2 "other")"#, "", "(net 0)"] {
+        for pads in [shared_pin("(net 1)", other), shared_pin(other, "(net 1)")] {
+            let items = format!(r#"(net 1 "probe") (net 2 "other") {pads}"#);
+            let Err(KiCadImportError::ConflictingNet {
+                field,
+                first,
+                second,
+            }) = import_nets(&items)
+            else {
+                panic!("expected an explicit conflict on the shared pin");
+            };
+            assert_eq!(field, "footprint[0].pad[1].pin[1]");
+            let mut names = [
+                first.as_ref().map(NetId::as_str),
+                second.as_ref().map(NetId::as_str),
+            ];
+            names.sort();
+            let expected = other.contains("other").then_some("other");
+            assert_eq!(names, [expected, Some("probe")]);
+        }
+    }
+}
+
+/// A quoted number names its own net even when the same digits are a board code.
+#[test]
+fn kicad_net_numeric_names_survive_board_replay() {
+    let mut items = String::from(r#"(net 0 "") (net 1 "probe") (net 1 "probe")"#);
+    for reference in [
+        "(net 1)",
+        r#"(net "1")"#,
+        r#"(net "0")"#,
+        r#"(net "GND")"#,
+        "(net 0)",
+    ] {
+        items.push_str(&net_segment(reference));
+    }
+    let first = import_nets(&items).unwrap();
+    assert!(
+        first
+            .omissions
+            .contains(&KiCadImportOmission::UnconnectedCopper {
+                feature: "segment[4]".into()
+            })
+    );
+    let board = first
+        .layout
+        .export_kicad(&first.circuit, KiCadExportOptions::default())
+        .unwrap()
+        .board;
+    for report in [first, read_net_board(&board).unwrap()] {
+        let names = report
+            .layout
+            .routes
+            .iter()
+            .map(|route| route.net.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["probe", "1", "0", "GND"]);
+        assert_eq!(report.circuit.nets.len(), 4);
+    }
+}
+
+/// Both connected and unconnected duplicate pads must remain one pin after export.
+#[test]
+fn kicad_net_shared_pin_survives_board_replay() {
+    for (left, right, connected) in [
+        (r#"(net 1 "probe")"#, r#"(net "probe")"#, true),
+        ("", r#"(net 0 "")"#, false),
+    ] {
+        let first =
+            import_nets(&format!(r#"(net 1 "probe") {}"#, shared_pin(left, right))).unwrap();
+        let export = first
+            .layout
+            .export_kicad(&first.circuit, KiCadExportOptions::default())
+            .unwrap();
+        assert_eq!(export.board.matches(r#"(pad "1" "#).count(), 2);
+        assert!(
+            export
+                .omissions
+                .contains(&KiCadExportOmission::PadIdentifier {
+                    land_pattern: "R".into(),
+                    pad: "1#1".into(),
+                    pin: "1".into()
+                })
+        );
+        for report in [first, read_net_board(&export.board).unwrap()] {
+            let pattern = &report.layout.land_patterns[0];
+            assert_eq!(pattern.pads.len(), 2);
+            assert_ne!(pattern.pads[0].id, pattern.pads[1].id);
+            assert_eq!(pattern.pin_map.len(), 2);
+            assert!(
+                pattern
+                    .pin_map
+                    .iter()
+                    .all(|mapping| mapping.pin.as_str() == "1")
+            );
+            assert_eq!(report.circuit.device_models[0].pins.len(), 1);
+            let bindings = &report.circuit.instances[0].pins;
+            assert_eq!(bindings.len(), usize::from(connected));
+            if connected {
+                assert_eq!(bindings[0].pin.as_str(), "1");
+                assert_eq!(bindings[0].net.as_str(), "probe");
+            }
+        }
+    }
+}
+
+/// A dangling or ambiguous reference cannot silently drop or retarget copper.
+#[test]
+fn kicad_net_unresolved_and_malformed_references_fail() {
+    assert!(matches!(
+        import_nets(&net_segment("(net 7)")),
+        Err(KiCadImportError::UnknownNetCode(7))
+    ));
+    for reference in [
+        "(net -1)",
+        r#"(net 1 "")"#,
+        "(net 1) (net 2)",
+        r#"(net 0 "probe")"#,
+        "(net 2147483648)",
+        r#"(net 1 "probe" "other")"#,
+    ] {
+        let items = format!(
+            r#"(net 1 "probe") (net 2 "other") {}"#,
+            net_segment(reference)
+        );
+        assert!(matches!(
+            import_nets(&items),
+            Err(KiCadImportError::Parse(_))
+        ));
+    }
+}
+
+/// Distinct numbered nets cannot silently merge into one logical identity.
+#[test]
+fn kicad_net_name_cannot_join_different_codes() {
+    assert!(matches!(import_nets(r#"(net 1 "probe") (net 2 "probe")"#),
+        Err(KiCadImportError::ConflictingNetCodes { net,first:1,second:2 }) if net.as_str()=="probe"));
+}
+
+/// A pad number can already contain the suffix normally used for repeated pads.
+#[test]
+fn kicad_net_generated_pad_ids_do_not_alias_authored_numbers() {
+    let pads = shared_pin("", "").replace(
+        "(at 10 10)",
+        r#"(at 10 10)
+        (pad "1#2" smd rect (at 0 3) (size 1 1) (layers "F.Cu"))"#,
+    );
+    let report = import_nets(&pads).unwrap();
+    let pattern = &report.layout.land_patterns[0];
+    assert_eq!(pattern.pads.len(), 3);
+    assert_eq!(pattern.pads[0].id.as_str(), "1#2");
+    assert_ne!(pattern.pads[2].id, pattern.pads[0].id);
+    assert_eq!(pattern.pin_map[2].pin.as_str(), "1");
+}
+
+/// A pad shared between two pins cannot be represented by taking one mapping.
+#[test]
+fn kicad_net_pad_with_two_logical_numbers_refuses_export() {
+    let (mut circuit, mut layout) = fixture();
+    let pin = PinRef::new("2").unwrap();
+    circuit.device_models[0].pins.push(DevicePin {
+        pin: pin.clone(),
+        kind: PinElectricalKind::Passive,
+        optional: true,
+    });
+    layout.land_patterns[0].pin_map.push(PadPinMap {
+        pin,
+        pad: PadId::new("1").unwrap(),
+    });
+    assert!(layout.validate(&circuit).is_valid());
+    assert!(circuit.validate().is_valid());
+    assert!(
+        matches!(layout.export_kicad(&circuit,KiCadExportOptions::default()),
+        Err(hypercircuit::KiCadExportError::AmbiguousPad {land_pattern,pad})
+        if land_pattern=="R_0603" && pad=="1")
+    );
+}
+
+/// An inline name binds earlier code-only references independently of feature order.
+#[test]
+fn kicad_net_inline_names_can_resolve_forward_references() {
+    let code = net_segment("(net 9)");
+    let named = net_segment(r#"(net 9 "named")"#);
+    for source in [format!("{code}{named}"), format!("{named}{code}")] {
+        let report = import_nets(&source).unwrap();
+        assert_eq!(report.circuit.nets.len(), 1);
+        assert_eq!(report.layout.routes.len(), 2);
+        assert!(
+            report
+                .layout
+                .routes
+                .iter()
+                .all(|route| route.net.as_str() == "named")
+        );
+    }
+}
+
+/// An unmapped pad cannot inherit a different pad's logical connection by number.
+#[test]
+fn kicad_net_unmapped_pad_cannot_take_a_logical_number() {
+    let (circuit, mut layout) = fixture();
+    let pattern = &mut layout.land_patterns[0];
+    let mut extra = pattern.pads[0].clone();
+    extra.id = PadId::new("P").unwrap();
+    extra.center = p(2, 0);
+    pattern.pin_map[0].pad = extra.id.clone();
+    pattern.pads.push(extra);
+    assert!(layout.validate(&circuit).is_valid());
+    assert!(
+        matches!(layout.export_kicad(&circuit,KiCadExportOptions::default()),
+        Err(hypercircuit::KiCadExportError::AmbiguousPad {land_pattern,pad})
+        if land_pattern=="R_0603" && pad=="1")
     );
 }

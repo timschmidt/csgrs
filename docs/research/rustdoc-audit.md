@@ -40659,6 +40659,101 @@ Verified 56 files (343,600 bytes) on local evidence branch
 The digest recorded in `docs/evidence-archive.tsv` is
 `04ca461377dfb05952943e4cf0ba825eeef03333443cfef7bda7279868535af6`.
 
+## KiCad net, pad and symbol identity (2026-12-15)
+
+Read `crates/hypercircuit/src/kicad_library.rs` throughout, from options,
+inheritance and unit assembly through pin kinds, nominal extents, artwork,
+drills, model transforms and validation. Rechecked all of
+`crates/hypercircuit/src/sexp.rs` and `crates/hypercircuit/tests/kicad_library.rs`.
+Followed connections in `crates/hypercircuit/src/kicad_import.rs` and
+`crates/hypercircuit/src/kicad.rs` through the pad mappings and validation
+in `crates/hypercircuit/src/layout.rs`, the cases in
+`crates/hypercircuit/tests/layout.rs` and both file consumers
+`crates/hypercircuit/examples/kicad_roundtrip.rs` and
+`crates/hypercircuit/examples/kicad_library_import.rs`. The shared syntax
+also feeds `crates/hypercircuit/src/kicad_schematic.rs`.
+Scope follows P6, P19, P30 and P35–P37.
+
+### Failure evidence and retained behavior
+
+The original probe on `5c6ca7db9` selected different route nets when
+two declarations were reversed. A contradictory name was ignored and
+only the first pad determined the net on a repeated pin. All nine
+original board regressions failed on that source. Quoted numeric names
+selected codes or disappeared, shared physical pads became separate
+pins on export and an existing `1#2` could collide with a generated
+identifier. The same collision and duplicate top-level symbol overwrite
+failed two standalone library tests.
+
+The board reader indexes codes and names before resolving features.
+A positive code and name must agree in both directions, including
+inline pairs. Quoted numbers remain names. Zero is unconnected.
+Unresolved codes on retained features, conflicting zone labels and
+inconsistent bindings on a shared pin now fail explicitly. Mapped
+pads export under their logical numbers. A distinct physical identity
+is reported. Ambiguous projection fails before publication. Board
+and library readers share the collision check, and the library reader
+rejects repeated top-level names. See `docs/MIGRATIONS.md`.
+
+The shared reader constructs lists as it scans the source. A separate
+enumeration compared every input of length zero through six over eight
+characters including quotes, delimiters, whitespace, escapes and Unicode.
+All 299,593 acceptance decisions and 67,102 accepted decoded forests
+agreed. On 19,504 multiply malformed inputs the earlier unmatched close
+now takes precedence over a later unterminated quote. This comparison
+deliberately checks the decoded values and tree, with separate regressions
+for bare codes and quoted names. Downstream traversal, cloning and drop
+can still recurse. There is no import-wide resource bound.
+
+### Focused evidence
+
+The retained suite adds 11 board tests, two syntax tests and two
+library tests. Default, layout, interchange and all-feature runs passed
+16, 90, 216 and 296 selected test executions. Both installed KiCad
+library pairs were present. The six pinned Easyduino projects retained
+native fixture equality and serialized digests. The file examples
+replayed a shared pin twice, produced a portable part and refused a
+net conflict and duplicate symbol without creating output. Scoped
+Clippy, private docs, selected doctests, workspace formatting, audit
+scripts and repository budget checks passed. Full workflows remain
+waived by the owner.
+
+`scripts/test-hypercircuit-rustdoc.py` now checks the shared parser and
+the standalone library reader including its five public paths. Verified
+314, 585, 653 and 773 root exports across the four builds. Private
+inventories covered 17 parser items by default, 18 with layout, 143
+writer and 156 board reader items and all 123 standalone reader items.
+Removing individual descriptions for `parse_many`, `net_parts` and
+`DuplicateSymbol` failed the gate in scratch JSON. Checked rendered
+pages, expanded parser and board unit tests, 36 layout and five library
+test functions and both examples. The all-feature library count is
+9,258 of 10,237 items outside derived members. The remaining 979 gaps
+span ten sources. Item counts remain separate from whole-file review.
+
+The completed development probes kept identical dispatch rows on
+all four fixtures (404, 1,463, 1,576 and 927 events). Direct parsing reduced allocation requests and
+requested bytes on each import probe. Export requested 32 more bytes
+and probe text grew. See `docs/research/feature-tradeoffs.md`.
+
+### Open findings
+
+The archived `next.py` probe on this build assigned slot 30 twice for
+33 conductors and emitted a pad on unknown index 7 as front copper.
+A class without an emitted rule lost its signal-integrity notice.
+A strict undecided library fallback and proven zero both returned
+`InvalidOptions`. The library mask `F&B.Cu` included the configured
+inner layer. Recheck these at their owning layers. Also follow missing
+or ambiguous symbol unit and property records, repeated pin kinds,
+text rotation truncation, unnumbered pad placeholders, drill offsets,
+nominal extents, malformed optional fields and typed validation through
+portable part construction. The importer's checks establish reference
+consistency within this subset. Physical copper connectivity needs a separate check.
+
+Verified 55 files (386,873 bytes) on local evidence branch
+`rustdoc-nets-20261215` at `2889026728e59c6bc2e9baf7bfc10caca04d3413`.
+The digest in `docs/evidence-archive.tsv` is
+`5085c513800e57f4ca2b8cdf0fca0a2bbca0c89e40c17be46978742043662584`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

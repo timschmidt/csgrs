@@ -8,7 +8,7 @@
 
 use crate::predicate::RealPredicateExt as _;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Write};
 
 use hyperlattice::Point2;
@@ -21,6 +21,22 @@ use crate::{
     LandPatternGraphicPrimitive, LandPatternPad, LayerRole, NetId, PadShape, PcbLayout, Plating,
     StackupLayerKind,
 };
+
+/// Reserve a local identifier during board or footprint import. Keep a
+/// first occurrence unchanged. Try the source index on repeats, then
+/// disambiguate again if the source already contains that suffix.
+pub(crate) fn unique_text(base: &str, used: &mut BTreeSet<String>, index: usize) -> String {
+    if used.insert(base.to_owned()) {
+        return base.to_owned();
+    }
+    let mut candidate = format!("{base}#{index}");
+    let mut suffix = 0_usize;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("{base}#{index}#{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
 
 /// Walk the four corners of a local, axis-aligned KiCad rectangle from its authored start.
 pub(crate) fn rectangle_vertices(start: Point2, end: Point2) -> [Point2; 4] {
@@ -98,6 +114,16 @@ pub enum KiCadExportOmission {
         land_pattern: String,
         /// Local identifier of the affected pad.
         pad: String,
+    },
+    /// The emitted pad number preserves a logical pin. The distinct
+    /// physical pad identifier is absent from the board.
+    PadIdentifier {
+        /// Source pattern.
+        land_pattern: String,
+        /// Local physical identifier.
+        pad: String,
+        /// Shared logical number emitted for this pad.
+        pin: String,
     },
     /// Per-pad mask or paste margin is retained but not written yet.
     PadMaskOrPasteMargin {
@@ -252,6 +278,14 @@ pub enum KiCadExportError {
         /// Original grid limit or solver denial.
         crate::ZoneStitchingError,
     ),
+    /// One pad maps to several pins, or an unmapped pad would take the
+    /// number of a mapped pin. KiCad replay would change connectivity.
+    AmbiguousPad {
+        /// Source pattern.
+        land_pattern: String,
+        /// Physical pad without an unambiguous number.
+        pad: String,
+    },
     /// Zero decimal places, invalid circuit or board, or failed class resolution.
     InvalidDesign,
     /// A board arc could not supply a midpoint. This legacy variant also covers
@@ -277,6 +311,10 @@ impl Display for KiCadExportError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
+            Self::AmbiguousPad { land_pattern, pad } => write!(
+                formatter,
+                "ambiguous KiCad pad number for {land_pattern:?} pad {pad:?}"
+            ),
             Self::InvalidDesign => formatter.write_str("cannot export an invalid circuit layout"),
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "KiCad scalar projection is non-finite: {field}")
@@ -1303,7 +1341,9 @@ fn emit_contour(
     Ok(())
 }
 
-/// Use the first matching pin binding and local pad coordinates. Drilled pads span all
+/// Number mapped pads by logical pin, preserving shared terminals.
+/// Keep an unmapped pad's identifier unless that would connect it to
+/// a mapped pin. Drilled pads span all
 /// copper and mask layers. Custom polygons receive a unit anchor. Record substituted
 /// drills, radius ratios and omitted margins.
 fn emit_pad(
@@ -1314,17 +1354,41 @@ fn emit_pad(
     net_numbers: &BTreeMap<NetId, usize>,
     conductor_layers: &[ConductorLayer],
 ) -> Result<(), KiCadExportError> {
-    let net = pattern
+    let ambiguous = || KiCadExportError::AmbiguousPad {
+        land_pattern: pattern.id.as_str().into(),
+        pad: pad.id.as_str().into(),
+    };
+    let mut mappings = pattern
         .pin_map
         .iter()
-        .find(|mapping| mapping.pad == pad.id)
-        .and_then(|mapping| {
-            instance
-                .pins
-                .iter()
-                .find(|binding| binding.pin == mapping.pin)
-        })
-        .map(|binding| &binding.net);
+        .filter(|mapping| mapping.pad == pad.id);
+    let (number, net) = if let Some(mapping) = mappings.next() {
+        if mappings.next().is_some() {
+            return Err(ambiguous());
+        }
+        let pin = mapping.pin.as_str();
+        if pin != pad.id.as_str() {
+            emitter.omissions.push(KiCadExportOmission::PadIdentifier {
+                land_pattern: pattern.id.as_str().into(),
+                pad: pad.id.as_str().into(),
+                pin: pin.into(),
+            });
+        }
+        let binding = instance
+            .pins
+            .iter()
+            .find(|binding| binding.pin == mapping.pin);
+        (pin, binding.map(|binding| &binding.net))
+    } else {
+        if pattern
+            .pin_map
+            .iter()
+            .any(|mapping| mapping.pin.as_str() == pad.id.as_str())
+        {
+            return Err(ambiguous());
+        }
+        (pad.id.as_str(), None)
+    };
     let x = emitter.number(
         &format!(
             "land_pattern.{}.pad.{}.x",
@@ -1388,7 +1452,7 @@ fn emit_pad(
     write!(
         emitter.board,
         "    (pad {} {pad_type} {shape} (at {x} {y} {rotation}) (size {width} {height}) (layers",
-        quote(pad.id.as_str())
+        quote(number)
     )
     .map_err(|_| KiCadExportError::Formatting)?;
     if pad.drill.is_some() {

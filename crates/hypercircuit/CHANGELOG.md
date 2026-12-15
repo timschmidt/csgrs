@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- KiCad import distinguishes quoted net names from integer codes, rejects
+  conflicting connections and reports duplicate library symbols. Board
+  export preserves shared pin numbers. See the [migration notes](../../docs/MIGRATIONS.md)
+  for new errors and physical pad ID omissions.
 - KiCad project import preserves dimension tokens, rejects duplicate
   keys and skips rules targeting different nets. The writer checks
   fixed-point rounding and reports scalar errors. See the

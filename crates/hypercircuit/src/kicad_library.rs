@@ -1,4 +1,11 @@
-//! Standalone KiCad symbol/footprint library import into portable part definitions.
+//! Import a named KiCad symbol and a standalone footprint into one portable part.
+//!
+//! The caller supplies the model kind, stable identities, copper mapping and
+//! exact fallback dimensions. The importer checks numbered pads against symbol
+//! pins and validates the resulting part. Native files remain authoritative
+//! for unsupported graphics, model contents and presentation details.
+//! Both syntax trees reside in memory. Neither nesting nor total work has an
+//! import-wide budget.
 
 use crate::predicate::RealPredicateExt as _;
 
@@ -37,7 +44,7 @@ pub struct KiCadPartLibraryImportOptions {
     pub symbol_definition_id: SchematicSymbolDefinitionId,
     /// Stable retained land-pattern identity.
     pub land_pattern_id: LandPatternId,
-    /// Exact positive stroke substituted for native zero/default symbol strokes.
+    /// Positive fallback for absent or nonpositive symbol stroke widths.
     pub default_symbol_stroke_width: Real,
     /// Exact positive fallback for a symbol body with no extent on one axis.
     pub minimum_symbol_body_extent: Real,
@@ -46,7 +53,8 @@ pub struct KiCadPartLibraryImportOptions {
 }
 
 impl KiCadPartLibraryImportOptions {
-    /// Creates a conventional front/back library import policy.
+    /// Map front and back copper to layers 0 and 1. Use a quarter-unit
+    /// stroke and a one-unit fallback extent. Validation runs at import.
     pub fn new(
         export_name: impl Into<String>,
         model_id: DeviceModelId,
@@ -82,13 +90,13 @@ impl KiCadPartLibraryImportOptions {
         self
     }
 
-    /// Overrides the exact minimum nominal body extent.
+    /// Set the fallback for an empty or collapsed axis. Positive spans are unchanged.
     pub fn minimum_symbol_body_extent(mut self, extent: Real) -> Self {
         self.minimum_symbol_body_extent = extent;
         self
     }
 
-    /// Maps one canonical native copper-layer name.
+    /// Insert or replace the exact name used to resolve a copper layer.
     pub fn copper_layer(mut self, name: impl Into<String>, layer: TraceLayer) -> Self {
         self.copper_layers.insert(name.into(), layer);
         self
@@ -102,7 +110,7 @@ pub struct KiCadLibraryNumericImport {
     pub field: String,
     /// Native decimal token.
     pub source: String,
-    /// Exact retained value.
+    /// Display text of the parsed scalar. Use the source token for replay.
     pub exact: String,
 }
 
@@ -110,31 +118,90 @@ pub struct KiCadLibraryNumericImport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadLibraryImportOmission {
     /// Symbol inheritance was resolved into a standalone retained definition.
-    SymbolInheritanceFlattened { child: String, parent: String },
+    SymbolInheritanceFlattened {
+        /// Symbol declaring the parent link.
+        child: String,
+        /// Name referenced by that link.
+        parent: String,
+    },
     /// Alternate De Morgan/body styles were not selected.
-    AlternateSymbolBodyStyle { unit: u16, style: u16 },
+    AlternateSymbolBodyStyle {
+        /// Native unit, zero for common content.
+        unit: u16,
+        /// Unselected style number greater than one.
+        style: u16,
+    },
     /// A common unit-zero graphic was copied into every concrete unit.
-    CommonSymbolGraphicsReplicated { units: usize, graphics: usize },
+    CommonSymbolGraphicsReplicated {
+        /// Number of concrete units receiving common content.
+        units: usize,
+        /// Common graphic candidates per unit, including unsupported primitives.
+        graphics: usize,
+    },
     /// A native symbol graphic is outside the retained primitive subset.
-    UnsupportedSymbolGraphic { unit: u16, primitive: String },
-    /// Native zero/default stroke used the caller's explicit exact fallback.
-    DefaultSymbolStroke { unit: u16, graphic: usize },
+    UnsupportedSymbolGraphic {
+        /// Concrete unit being assembled.
+        unit: u16,
+        /// Unrepresented graphic list head.
+        primitive: String,
+    },
+    /// Absent or nonpositive stroke used the caller's explicit exact fallback.
+    DefaultSymbolStroke {
+        /// Unit containing the graphic.
+        unit: u16,
+        /// Number of graphics retained so far in the unit.
+        graphic: usize,
+    },
     /// A zero-axis symbol extent used the caller's explicit exact fallback.
-    MinimumSymbolBodyExtent { unit: u16, axis: String },
+    MinimumSymbolBodyExtent {
+        /// Affected concrete unit.
+        unit: u16,
+        /// Collapsed coordinate, `x` or `y`.
+        axis: String,
+    },
     /// One pin number used conflicting native electrical kinds across units.
-    ConflictingPinElectricalKind { pin: String },
+    ConflictingPinElectricalKind {
+        /// Pin number represented as bidirectional after a conflict.
+        pin: String,
+    },
     /// Pin graphical shape is presentation not represented by retained ERC kind.
-    PinGraphicShape { pin: String, shape: String },
-    /// A native pad shape was conservatively represented by its size box.
-    UnsupportedPadShape { pad: String, shape: String },
+    PinGraphicShape {
+        /// Pin number with a graphical qualifier.
+        pin: String,
+        /// Native shape other than a plain line.
+        shape: String,
+    },
+    /// A size rectangle replaces the pad shape without an enclosure guarantee.
+    UnsupportedPadShape {
+        /// Authored pad number, possibly empty.
+        pad: String,
+        /// Shape replaced by the rectangle.
+        shape: String,
+    },
     /// A native copper layer had no caller-supplied retained mapping.
-    UnsupportedCopperLayer { pad: String, layer: String },
+    UnsupportedCopperLayer {
+        /// Pad number requesting the layer.
+        pad: String,
+        /// Unmapped copper name.
+        layer: String,
+    },
     /// Native paste-ratio policy has no per-pad retained equivalent.
-    PadPasteRatio { pad: String },
+    PadPasteRatio {
+        /// Pad number with an omitted paste scaling factor.
+        pad: String,
+    },
     /// A footprint graphic is outside the retained primitive subset.
-    UnsupportedFootprintGraphic { primitive: String, layer: String },
+    UnsupportedFootprintGraphic {
+        /// Skipped artwork list head.
+        primitive: String,
+        /// Authored layer or the drawing-layer default.
+        layer: String,
+    },
     /// A native layer was retained as a named custom artwork role.
-    CustomArtworkLayer { layer: String },
+    CustomArtworkLayer {
+        /// Unrecognized name retained verbatim.
+        layer: String,
+    },
 }
 
 /// Portable part plus exact-import and loss evidence.
@@ -146,7 +213,7 @@ pub struct KiCadPartLibraryImportReport {
     pub symbol_properties: BTreeMap<String, String>,
     /// Exact decimal audit in deterministic parse order.
     pub numeric_imports: Vec<KiCadLibraryNumericImport>,
-    /// Every flattened, projected, or unsupported source fact.
+    /// Detected substitutions and omissions. Unknown attributes can go unreported.
     pub omissions: Vec<KiCadLibraryImportOmission>,
 }
 
@@ -154,31 +221,72 @@ pub struct KiCadPartLibraryImportReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadLibraryImportError {
     /// Native S-expression syntax or structure was malformed.
-    Parse(String),
+    Parse(
+        /// Syntax, required field or construction diagnostic.
+        String,
+    ),
+    /// The library contains more than one definition under a single name.
+    DuplicateSymbol(
+        /// Repeated top-level symbol name.
+        String,
+    ),
     /// Requested top-level symbol was absent.
-    MissingSymbol(String),
+    MissingSymbol(
+        /// Requested top-level name.
+        String,
+    ),
     /// Symbol inheritance references an absent or cyclic parent.
-    InvalidSymbolInheritance(String),
-    /// A required decimal was absent or invalid.
-    InvalidNumber { field: String, token: String },
+    InvalidSymbolInheritance(
+        /// Requested symbol whose parent chain failed.
+        String,
+    ),
+    /// A scalar was missing or malformed, or a geometric comparison was undecided.
+    InvalidNumber {
+        /// Destination or operation requiring a decision.
+        field: String,
+        /// Source spelling, empty for absence, or a comparison diagnostic.
+        token: String,
+    },
     /// A native identity could not become a stable retained id.
-    InvalidIdentifier(String),
-    /// Pin direction was not axis-aligned.
-    UnsupportedPinOrientation { pin: String, degrees: String },
+    InvalidIdentifier(
+        /// Rejected native text or generated name.
+        String,
+    ),
+    /// Pin angle was outside the signed integer quarter-turn grammar.
+    UnsupportedPinOrientation {
+        /// Pin number being positioned.
+        pin: String,
+        /// Rejected angle token in degrees.
+        degrees: String,
+    },
     /// Footprint exposes a numbered pad absent from the symbol.
-    FootprintPinAbsentFromSymbol(String),
-    /// Caller projection policy was nonpositive or incomplete.
-    InvalidOptions(String),
+    FootprintPinAbsentFromSymbol(
+        /// Pad number absent from the electrical model.
+        String,
+    ),
+    /// A required option was absent or its positivity was unproved.
+    InvalidOptions(
+        /// Unmet policy requirements.
+        String,
+    ),
     /// Resulting portable part failed authoritative validation.
-    InvalidPortablePart(String),
+    InvalidPortablePart(
+        /// Display text of the package validation failure.
+        String,
+    ),
     /// Source file could not be read.
-    Io(String),
+    Io(
+        /// File access or UTF-8 decoding diagnostic.
+        String,
+    ),
 }
 
 impl Display for KiCadLibraryImportError {
+    /// Render the originating field or identity when the diagnostic carries one.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parse(message) => write!(formatter, "KiCad library parse error: {message}"),
+            Self::DuplicateSymbol(symbol) => write!(formatter, "duplicate KiCad symbol {symbol:?}"),
             Self::MissingSymbol(symbol) => write!(formatter, "KiCad symbol {symbol} is absent"),
             Self::InvalidSymbolInheritance(symbol) => {
                 write!(formatter, "invalid KiCad symbol inheritance for {symbol}")
@@ -208,7 +316,13 @@ impl Display for KiCadLibraryImportError {
 impl std::error::Error for KiCadLibraryImportError {}
 
 impl KiCadPartLibraryImportReport {
-    /// Imports one named symbol and one standalone footprint from native text.
+    /// Read one `kicad_symbol_lib` and one `footprint` or legacy `module`.
+    /// Follow parent links and combine inherited properties. Read geometry
+    /// from the oldest ancestor with nested symbols, or the requested
+    /// symbol when none have children. Duplicate library names are rejected.
+    /// A missing symbol, inheritance cycle,
+    /// unresolved pad number or failed part validation returns no report.
+    /// Inspect omissions before using the retained part in a design.
     pub fn from_str(
         symbol_library: &str,
         symbol_name: &str,
@@ -253,7 +367,8 @@ impl KiCadPartLibraryImportReport {
         })
     }
 
-    /// Reads and imports one named symbol plus one `.kicad_mod` file.
+    /// Read both files as UTF-8 and apply [`Self::from_str`]. A read
+    /// failure is reported before validating the import options.
     pub fn from_paths(
         symbol_library: impl AsRef<Path>,
         symbol_name: &str,
@@ -268,13 +383,21 @@ impl KiCadPartLibraryImportReport {
     }
 }
 
+/// Accumulate evidence across both readers until the complete part validates.
 struct LibraryImporter {
+    /// Caller identities, layer assignments and checked defaults.
     options: KiCadPartLibraryImportOptions,
+    /// Successful scalar parses in traversal order.
     numeric_imports: Vec<KiCadLibraryNumericImport>,
+    /// Recognized losses, including inherited and replicated information.
     omissions: Vec<KiCadLibraryImportOmission>,
 }
 
 impl LibraryImporter {
+    /// Resolve the parent chain and apply properties from parent to child.
+    /// Build units in numeric order with common content before unit-specific
+    /// content. Keep the first placement of a pin in each unit and merge
+    /// conflicting electrical kinds across units as bidirectional with a notice.
     fn import_symbol(
         &mut self,
         root: &Sexp,
@@ -287,10 +410,14 @@ impl LibraryImporter {
         ),
         KiCadLibraryImportError,
     > {
-        let symbols = root
-            .named_children("symbol")
-            .filter_map(|symbol| Some((symbol.atom_at(1)?.to_owned(), symbol)))
-            .collect::<BTreeMap<_, _>>();
+        let mut symbols = BTreeMap::new();
+        for symbol in root.named_children("symbol") {
+            if let Some(name) = symbol.atom_at(1)
+                && symbols.insert(name, symbol).is_some()
+            {
+                return Err(KiCadLibraryImportError::DuplicateSymbol(name.into()));
+            }
+        }
         let requested = symbols
             .get(symbol_name)
             .copied()
@@ -304,7 +431,7 @@ impl LibraryImporter {
                     symbol_name.into(),
                 ));
             }
-            let current = symbols.get(&current_name).copied().ok_or_else(|| {
+            let current = symbols.get(current_name.as_str()).copied().ok_or_else(|| {
                 KiCadLibraryImportError::InvalidSymbolInheritance(symbol_name.into())
             })?;
             chain.push((current_name.clone(), current));
@@ -447,6 +574,9 @@ impl LibraryImporter {
         ))
     }
 
+    /// Require a nonempty number and position. Interpret integer degrees modulo 360,
+    /// defaulting to zero. Record non-line shapes, lower tri-state to output and
+    /// use passive for unknown electrical kinds.
     fn symbol_pin(
         &mut self,
         pin: &Sexp,
@@ -509,6 +639,10 @@ impl LibraryImporter {
         ))
     }
 
+    /// Resolve stroke and fill before selecting the primitive. Remove a closing
+    /// vertex repeated on a polyline and record unsupported graphics as omissions.
+    /// Text uses the first font dimension. Its angle is divided into 900-unit
+    /// quarter turns, with an absent or unparsable integer read as zero.
     fn symbol_graphic(
         &mut self,
         node: &Sexp,
@@ -592,6 +726,10 @@ impl LibraryImporter {
         })
     }
 
+    /// Compute nominal spans from pin positions, control points, text anchors and
+    /// circle extrema. Strokes, glyphs and interior arc extrema can extend beyond
+    /// these spans. An empty set uses both defaults. A collapsed axis on nonempty
+    /// input emits a notice. An unresolved comparison fails the import.
     fn symbol_extents(
         &mut self,
         unit: u16,
@@ -677,6 +815,9 @@ impl LibraryImporter {
         Ok((width, height))
     }
 
+    /// Keep local coordinates and assign distinct physical pad identifiers.
+    /// Numbered pads require matching symbol pins. Unnumbered pads are mechanical.
+    /// Read supported graphics and external model transforms in source order.
     fn import_footprint(
         &mut self,
         root: &Sexp,
@@ -697,7 +838,7 @@ impl LibraryImporter {
             } else {
                 number.into()
             };
-            let pad_name = unique_name(&base, &mut used_pad_ids, index);
+            let pad_name = crate::kicad::unique_text(&base, &mut used_pad_ids, index);
             let pad_id = PadId::new(&pad_name)
                 .map_err(|_| KiCadLibraryImportError::InvalidIdentifier(pad_name.clone()))?;
             let center = pad
@@ -825,6 +966,9 @@ impl LibraryImporter {
         })
     }
 
+    /// Sort and deduplicate routing layers. Both `*.Cu` and `F&B.Cu`
+    /// currently expand to every configured layer. Report unknown copper
+    /// names and ignore non-copper layers.
     fn pad_copper_layers(
         &mut self,
         pad: &Sexp,
@@ -860,6 +1004,9 @@ impl LibraryImporter {
         Ok(result.into_iter().collect())
     }
 
+    /// Read a round diameter or a centered oval slot. The smaller extent
+    /// is the cutter width and half the difference places each endpoint
+    /// along the longer axis. Native drill offsets are ignored.
     fn pad_drill(
         &mut self,
         pad: &Sexp,
@@ -904,6 +1051,10 @@ impl LibraryImporter {
         }
     }
 
+    /// Lower artwork to local primitives. Rectangles become polygons.
+    /// Circle radii use the square root of the squared displacement. Text
+    /// defaults to the origin, zero rotation and unit height. Record skipped
+    /// primitives such as arcs and keep unknown layer names.
     fn footprint_graphic(
         &mut self,
         node: &Sexp,
@@ -1010,6 +1161,8 @@ impl LibraryImporter {
         }))
     }
 
+    /// Return the positive stroke and whether it was substituted.
+    /// Missing or nonpositive widths use the fallback. Unresolved signs fail.
     fn symbol_stroke(
         &mut self,
         node: &Sexp,
@@ -1034,6 +1187,7 @@ impl LibraryImporter {
         }
     }
 
+    /// Map absent, background and outline fill to the schematic palette. Reject unknown kinds.
     fn symbol_fill(&self, node: &Sexp) -> Result<SchematicGraphicFill, KiCadLibraryImportError> {
         match node
             .named_child("fill")
@@ -1050,6 +1204,7 @@ impl LibraryImporter {
         }
     }
 
+    /// Require the first two coordinates of the placement record.
     fn schematic_at(
         &mut self,
         node: &Sexp,
@@ -1058,6 +1213,7 @@ impl LibraryImporter {
         self.schematic_point(node, "at", field)
     }
 
+    /// Read a required named pair in symbol coordinates with separate axis receipts.
     fn schematic_point(
         &mut self,
         node: &Sexp,
@@ -1073,6 +1229,7 @@ impl LibraryImporter {
         ))
     }
 
+    /// Require a point list and read its immediate XY children in source order.
     fn schematic_points(
         &mut self,
         node: &Sexp,
@@ -1093,6 +1250,7 @@ impl LibraryImporter {
             .collect()
     }
 
+    /// Require the named local point and qualify its numeric fields with the child name.
     fn point_child(
         &mut self,
         node: &Sexp,
@@ -1104,6 +1262,7 @@ impl LibraryImporter {
             .and_then(|point| self.point(point, &format!("{field}.{name}")))
     }
 
+    /// Read two footprint coordinates, leaving rotation to the placement reader.
     fn point(&mut self, node: &Sexp, field: &str) -> Result<Point2, KiCadLibraryImportError> {
         Ok(Point2::new(
             self.number_at(node, 1, &format!("{field}.x"))?,
@@ -1111,6 +1270,7 @@ impl LibraryImporter {
         ))
     }
 
+    /// Require the artwork point list and preserve all XY vertices including a repeated end.
     fn points(&mut self, node: &Sexp, field: &str) -> Result<Vec<Point2>, KiCadLibraryImportError> {
         node.named_child("pts")
             .ok_or_else(|| KiCadLibraryImportError::Parse(format!("{field} has no points")))?
@@ -1120,6 +1280,7 @@ impl LibraryImporter {
             .collect()
     }
 
+    /// Require the first scalar of a named field. Missing input has an empty error token.
     fn number_child(
         &mut self,
         node: &Sexp,
@@ -1135,6 +1296,7 @@ impl LibraryImporter {
             .and_then(|token| self.number(token, field))
     }
 
+    /// Return absence for a missing child or token. An invalid present token fails parsing.
     fn optional_number_child(
         &mut self,
         node: &Sexp,
@@ -1147,6 +1309,7 @@ impl LibraryImporter {
             .transpose()
     }
 
+    /// Require a scalar at a position counted from the list head at zero.
     fn number_at(
         &mut self,
         node: &Sexp,
@@ -1161,6 +1324,7 @@ impl LibraryImporter {
             .and_then(|token| self.number(token, field))
     }
 
+    /// Parse with Hyperreal and record the source spelling and scalar display on success.
     fn number(&mut self, token: &str, field: &str) -> Result<Real, KiCadLibraryImportError> {
         let value = Real::from_str(token).map_err(|_| KiCadLibraryImportError::InvalidNumber {
             field: field.into(),
@@ -1174,6 +1338,8 @@ impl LibraryImporter {
         Ok(value)
     }
 
+    /// Keep a nonblank URI and infer format from its spelling. Read translation
+    /// and rotation with zero defaults and scale with unit defaults. No model file is opened.
     fn model_reference(
         &mut self,
         model: &Sexp,
@@ -1204,6 +1370,7 @@ impl LibraryImporter {
         })
     }
 
+    /// Require three coordinates for a present XYZ record. Otherwise repeat the group default.
     fn model_xyz(
         &mut self,
         model: &Sexp,
@@ -1225,6 +1392,8 @@ impl LibraryImporter {
     }
 }
 
+/// Require a nonblank export name, a nonempty layer map and proven positive
+/// fallbacks. An undecided sign currently produces the same error as a nonpositive one.
 fn validate_options(
     options: &KiCadPartLibraryImportOptions,
 ) -> Result<(), KiCadLibraryImportError> {
@@ -1246,6 +1415,7 @@ fn validate_options(
     Ok(())
 }
 
+/// Read the last two underscore-separated components as unit and style, if both fit u16.
 fn unit_identity(node: &Sexp) -> Option<(u16, u16)> {
     let id = node.atom_at(1)?;
     let mut parts = id.rsplitn(3, '_');
@@ -1254,6 +1424,7 @@ fn unit_identity(node: &Sexp) -> Option<(u16, u16)> {
     Some((unit, style))
 }
 
+/// Select recognized graphic heads, including curves for which the reader emits omissions.
 fn symbol_graphic_nodes(node: &Sexp) -> impl Iterator<Item = &Sexp> {
     node.children().iter().filter(|child| {
         matches!(
@@ -1263,6 +1434,8 @@ fn symbol_graphic_nodes(node: &Sexp) -> impl Iterator<Item = &Sexp> {
     })
 }
 
+/// Identify sided silk, mask and paste. Fabrication and courtyard collapse
+/// both sides into one role. Preserve unfamiliar artwork names as custom layers.
 fn layer_role(name: &str) -> LayerRole {
     match name {
         "F.SilkS" => LayerRole::FrontSilkscreen,
@@ -1278,15 +1451,7 @@ fn layer_role(name: &str) -> LayerRole {
     }
 }
 
-fn unique_name(base: &str, used: &mut BTreeSet<String>, index: usize) -> String {
-    if used.insert(base.into()) {
-        return base.into();
-    }
-    let candidate = format!("{base}#{index}");
-    used.insert(candidate.clone());
-    candidate
-}
-
+/// Keep the left value on equality and fail if the larger operand is undecided.
 fn max_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> {
     match left.predicate_cmp(right) {
         Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal) => Ok(left.clone()),
@@ -1298,6 +1463,7 @@ fn max_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> 
     }
 }
 
+/// Keep the left value on equality and fail if the smaller operand is undecided.
 fn min_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> {
     match left.predicate_cmp(right) {
         Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(left.clone()),
@@ -1309,6 +1475,7 @@ fn min_real(left: &Real, right: &Real) -> Result<Real, KiCadLibraryImportError> 
     }
 }
 
+/// Retain only the validator message in the legacy portable-part error.
 fn package_error_text(error: PackageResolutionError) -> String {
     error.to_string()
 }

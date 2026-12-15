@@ -20,7 +20,7 @@ def check(inventory, root):
     if crate["name"] != "hypercircuit":
         raise ValueError("expected a Hypercircuit inventory")
     source = Path(crate["span"]["filename"])
-    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs")}
+    files = {str(source.with_name(name)) for name in ("lib.rs", "erc.rs", "intent.rs", "sexp.rs")}
     modules = {items[str(key)]["name"] for key in crate["inner"]["module"]["items"]
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
@@ -34,9 +34,11 @@ def check(inventory, root):
         })
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (
-            "interchange.rs", "edit.rs", "edit/replay.rs",
+            "kicad_library.rs", "interchange.rs", "edit.rs", "edit/replay.rs",
         ))
         required.update({
+            "KiCadLibraryImportError", "KiCadLibraryImportOmission", "KiCadLibraryNumericImport",
+            "KiCadPartLibraryImportOptions", "KiCadPartLibraryImportReport",
             "SemanticDocument", "SemanticInterchangeError", "DesignHistory",
             "EditAddress", "EditTarget", "DesignEdit", "EditReplayReport",
         })

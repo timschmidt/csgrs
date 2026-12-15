@@ -197,6 +197,29 @@ pub enum KiCadImportError {
         /// Parser or field diagnostic.
         String,
     ),
+    /// A nonzero code had no corresponding name anywhere in the board.
+    UnknownNetCode(
+        /// Unresolved code on a copper feature or pad.
+        i32,
+    ),
+    /// A single code, zone or logical pin would have inconsistent connectivity.
+    ConflictingNet {
+        /// Net code, zone label or footprint pin where agreement was required.
+        field: String,
+        /// First identity encountered. `None` denotes an unconnected terminal.
+        first: Option<NetId>,
+        /// Incompatible second identity, possibly unconnected.
+        second: Option<NetId>,
+    },
+    /// Two different numbered nets would collapse into one circuit identity.
+    ConflictingNetCodes {
+        /// Shared exact name.
+        net: NetId,
+        /// First positive code seen for this name.
+        first: i32,
+        /// Different code attached to the same name.
+        second: i32,
+    },
     /// A required decimal token could not be retained exactly.
     InvalidNumber {
         /// Destination path used by the numeric audit.
@@ -273,6 +296,22 @@ impl Display for KiCadImportError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parse(message) => write!(formatter, "KiCad parse error: {message}"),
+            Self::UnknownNetCode(code) => write!(formatter, "unknown KiCad net code {code}"),
+            Self::ConflictingNet {
+                field,
+                first,
+                second,
+            } => write!(
+                formatter,
+                "conflicting KiCad nets at {field} ({:?} and {:?})",
+                first.as_ref().map(NetId::as_str),
+                second.as_ref().map(NetId::as_str)
+            ),
+            Self::ConflictingNetCodes { net, first, second } => write!(
+                formatter,
+                "KiCad net {:?} has conflicting codes {first} and {second}",
+                net.as_str()
+            ),
             Self::InvalidNumber { field, token } => {
                 write!(formatter, "invalid KiCad number {token:?} for {field}")
             }
@@ -347,6 +386,10 @@ impl KiCadImportReport {
     /// Project net settings versions 3 through 5 precede generated v1 rules.
     /// Reject duplicate decoded project keys. Preserve class dimension tokens
     /// including scientific notation as exact scalar inputs.
+    /// A quoted name can consist entirely of digits. Bare positive codes
+    /// must resolve to a unique name, supplied by a declaration or an inline
+    /// code and name pair. Zero means unconnected. Pads sharing a number
+    /// must agree on their net, including absence of a connection.
     /// Require positive fallback thickness, declared copper and a supported
     /// closed perimeter. Parsing and structural failures return no partial design.
     /// The omissions list describes recognized losses within the supported subset.
@@ -448,7 +491,7 @@ struct Importer {
     numeric_imports: Vec<KiCadNumericImport>,
     /// Recognized defaults, unsupported features and lost distinctions.
     omissions: Vec<KiCadImportOmission>,
-    /// Board net code to logical identity. Later declarations replace earlier mappings.
+    /// Positive codes with a unique name, including inline code and name pairs.
     nets: BTreeMap<i32, NetId>,
     /// Declared copper names indexed by encounter order among copper layers.
     layers: BTreeMap<String, TraceLayer>,
@@ -477,41 +520,29 @@ impl Importer {
     /// Build the static DC graph and editable layout, apply companions and return both
     /// validation issue lists on failure.
     fn import(mut self) -> Result<KiCadImportReport, KiCadImportError> {
-        let net_nodes = self.root.named_children("net").cloned().collect::<Vec<_>>();
         let mut circuit = Circuit::new(
             self.options.circuit_id.clone(),
             TransientPolicy::Static,
             AdapterKind::Dc,
         );
-        for net in net_nodes {
-            let Some(code) = net.i32_at(1) else {
-                continue;
-            };
-            let Some(name) = net.atom_at(2).filter(|name| !name.is_empty()) else {
-                continue;
-            };
-            let id =
-                NetId::new(name).map_err(|error| KiCadImportError::Parse(error.to_string()))?;
-            if self.nets.insert(code, id.clone()).is_none()
-                && !circuit.nets.iter().any(|net| net.id == id)
+        // Retain declaration order, followed by other names in lexical order.
+        let mut names = BTreeMap::new();
+        collect_named_net_references(&self.root, &mut self.nets, &mut names)?;
+        for net in self.root.named_children("net") {
+            if let (Some(code), Some(name)) = net_parts(net)?
+                && names.remove(name).is_some()
             {
                 circuit.nets.push(Net {
-                    id,
+                    id: self.nets[&code].clone(),
                     is_ground: false,
                 });
             }
         }
-        let mut named_nets = BTreeSet::new();
-        collect_named_net_references(&self.root, &mut named_nets);
-        for name in named_nets {
-            let id =
-                NetId::new(name).map_err(|error| KiCadImportError::Parse(error.to_string()))?;
-            if !circuit.nets.iter().any(|net| net.id == id) {
-                circuit.nets.push(Net {
-                    id,
-                    is_ground: false,
-                });
-            }
+        for name in names.into_keys() {
+            circuit.nets.push(Net {
+                id: NetId::new(name).expect("only nonempty names are indexed"),
+                is_ground: false,
+            });
         }
 
         let stackup = self.parse_layers()?;
@@ -1291,7 +1322,7 @@ impl Importer {
             .cloned()
             .collect::<Vec<_>>();
         for (index, node) in nodes.iter().enumerate() {
-            let Some(net) = self.net_for(node) else {
+            let Some(net) = self.net_for(node)? else {
                 self.omissions.push(KiCadImportOmission::UnconnectedCopper {
                     feature: format!("segment[{index}]"),
                 });
@@ -1318,7 +1349,7 @@ impl Importer {
         }
         let arc_nodes = self.root.named_children("arc").cloned().collect::<Vec<_>>();
         for (index, node) in arc_nodes.iter().enumerate() {
-            let Some(net) = self.net_for(node) else {
+            let Some(net) = self.net_for(node)? else {
                 self.omissions.push(KiCadImportOmission::UnconnectedCopper {
                     feature: format!("arc[{index}]"),
                 });
@@ -1359,7 +1390,7 @@ impl Importer {
     fn parse_vias(&mut self, layout: &mut PcbLayout) -> Result<(), KiCadImportError> {
         let nodes = self.root.named_children("via").cloned().collect::<Vec<_>>();
         for (index, node) in nodes.iter().enumerate() {
-            let Some(net) = self.net_for(node) else {
+            let Some(net) = self.net_for(node)? else {
                 self.omissions.push(KiCadImportOmission::UnconnectedCopper {
                     feature: format!("via[{index}]"),
                 });
@@ -1412,7 +1443,7 @@ impl Importer {
                 self.omissions.push(KiCadImportOmission::KeepoutZone);
                 continue;
             }
-            let Some(net) = self.net_for(node) else {
+            let Some(net) = self.net_for(node)? else {
                 self.omissions.push(KiCadImportOmission::UnconnectedCopper {
                     feature: format!("zone[{index}]"),
                 });
@@ -1498,7 +1529,7 @@ impl Importer {
                     "footprint[{index}] has an empty library name or reference"
                 )));
             }
-            let instance_name = unique_text(reference, &mut used_instances, index);
+            let instance_name = crate::kicad::unique_text(reference, &mut used_instances, index);
             let instance_id = CircuitInstanceId::new(instance_name.clone())
                 .expect("generated instance id is nonempty");
             let position = self.point_child(node, "at", &format!("footprint[{index}].at"))?;
@@ -1582,8 +1613,8 @@ impl Importer {
         Ok(())
     }
 
-    /// Build local pad geometry, model links and pad-to-pin mappings. Only the first occurrence
-    /// of a logical pin supplies its net. Unsupported shapes use the size rectangle.
+    /// Build local pad geometry, model links and pad-to-pin mappings. Require the same
+    /// connection on every pad of a pin. Unsupported shapes use the size rectangle.
     fn parse_land_pattern(
         &mut self,
         footprint: &sexp::Sexp,
@@ -1595,11 +1626,11 @@ impl Importer {
         let mut device_pins = Vec::new();
         let mut pin_bindings = Vec::new();
         let mut used_pad_ids = BTreeSet::new();
-        let mut seen_pins = BTreeSet::new();
+        let mut seen_pins = BTreeMap::<&str, Option<NetId>>::new();
         for (pad_index, pad) in footprint.named_children("pad").enumerate() {
             let logical_pin = pad.atom_at(1).filter(|pin| !pin.is_empty()).unwrap_or("~");
             let pin = PinRef::new(logical_pin).expect("generated pad pin is nonempty");
-            let pad_name = unique_text(logical_pin, &mut used_pad_ids, pad_index);
+            let pad_name = crate::kicad::unique_text(logical_pin, &mut used_pad_ids, pad_index);
             let pad_id = PadId::new(pad_name).expect("generated pad id is nonempty");
             let center = pad
                 .named_child("at")
@@ -1704,13 +1735,25 @@ impl Importer {
                 pin: pin.clone(),
                 pad: pad_id,
             });
-            if seen_pins.insert(pin.clone()) {
+            let net = self.net_for(pad)?;
+            if let Some(first) = seen_pins.get(logical_pin) {
+                if first != &net {
+                    return Err(KiCadImportError::ConflictingNet {
+                        field: format!(
+                            "footprint[{footprint_index}].pad[{pad_index}].pin[{logical_pin}]"
+                        ),
+                        first: first.clone(),
+                        second: net,
+                    });
+                }
+            } else {
+                seen_pins.insert(logical_pin, net.clone());
                 device_pins.push(DevicePin {
                     pin: pin.clone(),
                     kind: PinElectricalKind::Passive,
                     optional: true,
                 });
-                if let Some(net) = self.net_for(pad) {
+                if let Some(net) = net {
                     pin_bindings.push(PinBinding { pin, net });
                 }
             }
@@ -1739,18 +1782,41 @@ impl Importer {
         ))
     }
 
-    /// Prefer a declared integer code, otherwise use a nonempty name following the code or
-    /// standing alone.
-    fn net_for(&self, node: &sexp::Sexp) -> Option<NetId> {
-        let net = node.named_child("net")?;
-        net.i32_at(1)
-            .and_then(|code| self.nets.get(&code).cloned())
-            .or_else(|| {
-                let name_index = usize::from(net.i32_at(1).is_some()) + 1;
-                net.atom_at(name_index)
-                    .filter(|name| !name.is_empty())
-                    .and_then(|name| NetId::new(name).ok())
-            })
+    /// Resolve one connection against the complete index. An absent field,
+    /// empty name or code zero is unconnected. Check the redundant zone
+    /// label separately before retaining copper.
+    fn net_for(&self, node: &sexp::Sexp) -> Result<Option<NetId>, KiCadImportError> {
+        let mut fields = node.named_children("net");
+        let resolved = match fields.next().map(net_parts).transpose()? {
+            None | Some((Some(0), _)) | Some((None, None)) => None,
+            Some((Some(code), _)) => Some(
+                self.nets
+                    .get(&code)
+                    .ok_or(KiCadImportError::UnknownNetCode(code))?
+                    .clone(),
+            ),
+            Some((None, Some(name))) => Some(NetId::new(name).expect("nonempty net name")),
+        };
+        if fields.next().is_some() {
+            return Err(KiCadImportError::Parse(
+                "multiple net fields on one feature".into(),
+            ));
+        }
+        if node.list_name() == Some("zone") {
+            for field in node.named_children("net_name") {
+                let name = field
+                    .atom_at(1)
+                    .ok_or_else(|| KiCadImportError::Parse("missing zone net name".into()))?;
+                if resolved.as_ref().map_or("", NetId::as_str) != name {
+                    return Err(KiCadImportError::ConflictingNet {
+                        field: "zone.net_name".into(),
+                        first: resolved,
+                        second: NetId::new(name).ok(),
+                    });
+                }
+            }
+        }
+        Ok(resolved)
     }
 
     /// Resolve the first layer field of a single-layer feature or fail if absent.
@@ -1961,18 +2027,81 @@ fn atoms_after_name(node: Option<&sexp::Sexp>) -> Vec<String> {
         .collect()
 }
 
-/// Walk the source recursively to collect distinct nonempty names including references
-/// without a numeric declaration.
-fn collect_named_net_references(node: &sexp::Sexp, names: &mut BTreeSet<String>) {
+/// Decode a name, a bare integer code, or both. Quoted integers are
+/// names. A malformed or overflowing integer cannot become a new name.
+/// The empty string denotes no connection, as does code zero.
+fn net_parts(node: &sexp::Sexp) -> Result<(Option<i32>, Option<&str>), KiCadImportError> {
+    let malformed = || KiCadImportError::Parse("expected a KiCad net code, name or pair".into());
+    let first = node.atom_at(1).ok_or_else(malformed)?;
+    let code = node.bare_at(1).filter(|text| {
+        let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    });
+    let Some(token) = code else {
+        if node.children().len() != 2 {
+            return Err(malformed());
+        }
+        return Ok((None, (!first.is_empty()).then_some(first)));
+    };
+    let code = token
+        .parse::<i32>()
+        .ok()
+        .filter(|code| *code >= 0)
+        .ok_or_else(malformed)?;
+    let name = match node.children().len() {
+        2 => None,
+        3 => {
+            let name = node.atom_at(2).ok_or_else(malformed)?;
+            if name.is_empty() != (code == 0) {
+                return Err(malformed());
+            }
+            (!name.is_empty()).then_some(name)
+        }
+        _ => return Err(malformed()),
+    };
+    Ok((Some(code), name))
+}
+
+/// Index all names before binding features, so forward references work.
+/// Reject conflicting identities in either direction, even on unused
+/// declarations. Equal repeated evidence adds no circuit net.
+fn collect_named_net_references<'a>(
+    node: &'a sexp::Sexp,
+    codes: &mut BTreeMap<i32, NetId>,
+    names: &mut BTreeMap<&'a str, Option<i32>>,
+) -> Result<(), KiCadImportError> {
     if node.list_name() == Some("net") {
-        let name_index = usize::from(node.i32_at(1).is_some()) + 1;
-        if let Some(name) = node.atom_at(name_index).filter(|name| !name.is_empty()) {
-            names.insert(name.to_owned());
+        let (code, name) = net_parts(node)?;
+        if let Some(name) = name {
+            let previous = names.entry(name).or_default();
+            if let Some(code) = code {
+                if let Some(first) = *previous
+                    && first != code
+                {
+                    return Err(KiCadImportError::ConflictingNetCodes {
+                        net: NetId::new(name).expect("nonempty net name"),
+                        first,
+                        second: code,
+                    });
+                }
+                *previous = Some(code);
+                let first = codes
+                    .entry(code)
+                    .or_insert_with(|| NetId::new(name).expect("nonempty net name"));
+                if first.as_str() != name {
+                    return Err(KiCadImportError::ConflictingNet {
+                        field: format!("net[{code}]"),
+                        first: Some(first.clone()),
+                        second: Some(NetId::new(name).expect("nonempty net name")),
+                    });
+                }
+            }
         }
     }
     for child in node.children() {
-        collect_named_net_references(child, names);
+        collect_named_net_references(child, codes, names)?;
     }
+    Ok(())
 }
 
 /// Recognize only the exporter’s literal net-name equality clauses joined by spaced double
@@ -1988,17 +2117,6 @@ fn parse_generated_net_condition(condition: &str) -> Option<Vec<String>> {
         })
         .collect::<Option<Vec<_>>>()?;
     (!names.is_empty()).then_some(names)
-}
-
-/// Reserve a first spelling verbatim. On repetition append the source index once. A
-/// preexisting suffixed name can still collide.
-fn unique_text(base: &str, used: &mut BTreeSet<String>, index: usize) -> String {
-    if used.insert(base.to_owned()) {
-        return base.to_owned();
-    }
-    let candidate = format!("{base}#{index}");
-    used.insert(candidate.clone());
-    candidate
 }
 
 /// Select the larger operand, keeping the left on equality. Report unresolved order against

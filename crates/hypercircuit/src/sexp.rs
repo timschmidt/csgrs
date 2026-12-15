@@ -3,8 +3,13 @@
 /// Immutable S-expression tree for KiCad navigation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Sexp {
-    /// Bare token or decoded quoted string, including an empty string.
+    /// Bare token. A decimal integer here may designate a board net code.
     Atom(
+        /// Verbatim text up to the next delimiter.
+        String,
+    ),
+    /// Quoted text, including numeric names and the empty string.
+    Quoted(
         /// Decoded contents, without surrounding quotes.
         String,
     ),
@@ -27,7 +32,7 @@ impl Sexp {
     /// Borrow the decoded text only for an atomic node.
     pub(crate) fn as_atom(&self) -> Option<&str> {
         match self {
-            Self::Atom(value) => Some(value),
+            Self::Atom(value) | Self::Quoted(value) => Some(value),
             Self::List(_) => None,
         }
     }
@@ -35,7 +40,7 @@ impl Sexp {
     /// Borrow all children including the head. Atoms yield an empty slice.
     pub(crate) fn children(&self) -> &[Self] {
         match self {
-            Self::Atom(_) => &[],
+            Self::Atom(_) | Self::Quoted(_) => &[],
             Self::List(items) => items,
         }
     }
@@ -62,10 +67,13 @@ impl Sexp {
         self.children().get(index)?.as_atom()
     }
 
-    /// Read a signed decimal integer. Missing, nested, malformed or out-of-range values yield `None`.
+    /// Borrow only an unquoted token, so a numeric name cannot become a net code.
     #[cfg(feature = "layout")]
-    pub(crate) fn i32_at(&self, index: usize) -> Option<i32> {
-        self.atom_at(index)?.parse().ok()
+    pub(crate) fn bare_at(&self, index: usize) -> Option<&str> {
+        match self.children().get(index)? {
+            Self::Atom(value) => Some(value),
+            _ => None,
+        }
     }
 }
 
@@ -78,67 +86,25 @@ pub(crate) fn parse(input: &str) -> Result<Sexp, String> {
     Ok(roots.remove(0))
 }
 
-/// Parse all top-level expressions in order, including an empty sequence. Lexical or nesting errors fail the whole input.
+/// Parse all top-level expressions in order, including an empty sequence.
+/// Each opening delimiter saves the current siblings until the matching
+/// close. Move completed lists and decoded strings directly into the tree.
+/// Lexical or nesting errors fail the whole input. Storage scales with
+/// the tree and its depth. No nesting or total work limit is imposed.
+/// Subsequent traversal, cloning and destruction can still recurse.
 pub(crate) fn parse_many(input: &str) -> Result<Vec<Sexp>, String> {
-    let tokens = tokenize(input)?;
-    let mut index = 0;
-    let mut roots = Vec::new();
-    while index < tokens.len() {
-        roots.push(parse_one(&tokens, &mut index)?);
-    }
-    Ok(roots)
-}
-
-/// Delimiters keep their lexical identity even when a quoted value spells the same character.
-#[derive(PartialEq)]
-enum Token {
-    /// Begin a child list.
-    Open,
-    /// End the current list.
-    Close,
-    /// Text to retain in the tree.
-    Atom(
-        /// Decoded bare or quoted token.
-        String,
-    ),
-}
-
-/// Consume one expression and advance the cursor past its closing delimiter or atom.
-/// Nesting uses one recursive call per level with no configured depth limit.
-fn parse_one(tokens: &[Token], index: &mut usize) -> Result<Sexp, String> {
-    let token = tokens
-        .get(*index)
-        .ok_or_else(|| "unexpected end of S-expression".to_owned())?;
-    *index += 1;
-    match token {
-        Token::Open => {
-            let mut items = Vec::new();
-            while tokens
-                .get(*index)
-                .is_some_and(|token| *token != Token::Close)
-            {
-                items.push(parse_one(tokens, index)?);
-            }
-            if tokens.get(*index).is_none() {
-                return Err("unterminated S-expression list".into());
-            }
-            *index += 1;
-            Ok(Sexp::List(items))
-        }
-        Token::Close => Err("unexpected ')'".into()),
-        Token::Atom(value) => Ok(Sexp::Atom(value.clone())),
-    }
-}
-
-/// Split unquoted delimiters and whitespace, decoding strings before tree construction.
-fn tokenize(input: &str) -> Result<Vec<Token>, String> {
-    let mut tokens = Vec::new();
+    let mut parents = Vec::new();
+    let mut items = Vec::new();
     let mut chars = input.chars().peekable();
     while let Some(character) = chars.next() {
         match character {
-            '(' => tokens.push(Token::Open),
-            ')' => tokens.push(Token::Close),
-            '"' => tokens.push(Token::Atom(read_string(&mut chars)?)),
+            '(' => parents.push(std::mem::take(&mut items)),
+            ')' => {
+                let siblings = parents.pop().ok_or_else(|| "unexpected ')'".to_owned())?;
+                let children = std::mem::replace(&mut items, siblings);
+                items.push(Sexp::List(children));
+            }
+            '"' => items.push(Sexp::Quoted(read_string(&mut chars)?)),
             character if character.is_whitespace() => {}
             _ => {
                 let mut atom = String::from(character);
@@ -149,11 +115,14 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                     atom.push(*next);
                     chars.next();
                 }
-                tokens.push(Token::Atom(atom));
+                items.push(Sexp::Atom(atom));
             }
         }
     }
-    Ok(tokens)
+    if !parents.is_empty() {
+        return Err("unterminated S-expression list".into());
+    }
+    Ok(items)
 }
 
 /// Decode newline, return and tab escapes and retain other escaped characters literally.
@@ -186,6 +155,37 @@ fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::{parse, parse_many};
+
+    /// Decoded text is available to every reader. Only bare tokens can be codes.
+    #[cfg(feature = "layout")]
+    #[test]
+    fn quoted_numbers_remain_names() {
+        let nets = parse_many(r#"(net 1) (net "1")"#).unwrap();
+        assert_eq!(nets[0].atom_at(1), nets[1].atom_at(1));
+        assert_eq!(nets[0].bare_at(1), Some("1"));
+        assert_eq!(nets[1].bare_at(1), None);
+    }
+
+    /// Resume the correct siblings after closing nested and empty lists.
+    /// Report the first unmatched close before any later lexical error.
+    #[test]
+    fn nested_lists_preserve_siblings_and_fail_at_the_first_bad_delimiter() {
+        let roots = parse_many(r#"(one (two () "3") four) five"#).unwrap();
+        assert_eq!(roots.len(), 2);
+        let outer = &roots[0];
+        let inner = outer.named_child("two").unwrap();
+        assert!(inner.children()[1].children().is_empty());
+        assert_eq!(inner.atom_at(2), Some("3"));
+        assert_eq!(outer.atom_at(2), Some("four"));
+        assert_eq!(roots[1].as_atom(), Some("five"));
+        assert_eq!(parse_many(r#")""#).unwrap_err(), "unexpected ')'");
+        assert_eq!(
+            parse_many("(inner ()").unwrap_err(),
+            "unterminated S-expression list"
+        );
+        assert!(parse_many("").unwrap().is_empty());
+        assert!(parse("() ()").is_err());
+    }
 
     /// Literal delimiters are atom values in both entry points and cannot close an unfinished list.
     #[test]

@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad net and pad identity (2026-12-15)
+
+Use a bare positive signed 32-bit integer to refer to a net by code.
+Quote names that look like numbers. For example, `(net 1)` selects
+code 1 and `(net "1")` selects the net named `1`. Zero, an empty name
+or an absent field marks an unconnected pad. A declaration or inline
+code and name pair can supply a name anywhere in the board, including
+after the first use. Keep one name per positive code and one code per
+numbered name. Repeating an identical pair is harmless.
+
+Check `KiCadImportError::UnknownNetCode`, `ConflictingNet` and
+`ConflictingNetCodes`. Resolve inconsistent zone labels and ensure
+all pads of a logical pin have the same connection, including the
+unconnected case. Use one net field per feature. Malformed fields
+produce `Parse`. When a file has both an unmatched closing delimiter
+and a later unterminated string, the shared parser now reports the
+unmatched close first.
+
+Regenerate boards with shared pads from the original source. The
+writer emits logical pin numbers on mapped pads and records a distinct
+physical ID in `KiCadExportOmission::PadIdentifier`. Keep the original
+layout for physical IDs. A pad mapped to multiple pins, or an unmapped
+pad whose ID would connect it to another pad's pin, fails with
+`KiCadExportError::AmbiguousPad`.
+
+Keep top-level symbol names unique in standalone libraries. The reader
+returns `KiCadLibraryImportError::DuplicateSymbol` on repetition.
+Board and library imports can now assign another suffix when a generated
+physical ID is already occupied.
+
 ## Hypercircuit KiCad project dimensions and decimal export (2026-12-15)
 
 Reimport project files from their original bytes if small differences in

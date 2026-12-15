@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### KiCad connection identity and shared syntax reader (15 December 2026)
+
+Keep checked net identity, logical pad numbering and a reader which
+builds lists directly. An intermediate version moved text out of a
+token vector and distinguished quoted names. On this host that widened
+each token from 24 to 32 bytes. The three import workloads requested
+370,836, 426,278 and 245,229 bytes with that version. Removing the
+token vector reduced both requests and total requested bytes on those
+workloads. Export alone requested 32 more bytes than the baseline.
+
+| Completed fixture | `5c6ca7db9` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Board export | 895 / 53,201 | 895 / 53,233 |
+| Edit and reimport | 5,932 / 348,949 | 5,364 / 273,364 |
+| Stackup and rule replay | 6,697 / 402,703 | 6,087 / 321,062 |
+| Composite class import | 3,485 / 230,217 | 3,187 / 180,109 |
+
+Two fresh processes per revision gave the same counts with matched
+layout dependencies and flags on x86_64 Linux, rustc 1.100.0. Counts
+include setup, checks and reallocations. The standalone development
+rlib grew from 91,584,686 to 92,060,894 bytes, summed object text
+from 10,813,392 to 10,890,709 bytes and probe text from 31,163,001
+to 31,252,941 bytes. Inline export error size grew from 40 to 48
+bytes. Import and export reports remained 824 and 168 bytes.
+These samples do not establish peak memory, timing or deployed size.
+Recheck nested input, heavy pin sharing and large layer counts at the
+next coordinated release. See the [audit](rustdoc-audit.md) for the
+command and sample record.
+
 ### Checked KiCad decimal output and project import (15 December 2026)
 
 Keep direct fixed-point rounding, original project number tokens and
