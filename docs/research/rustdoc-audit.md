@@ -60224,11 +60224,90 @@ partial records. The 306 without references span Hyperpath (18), Hyperdrc
 (131), Hyperbrep (63), Hypercircuit (49) and Hypercurve (45). This inventory
 does not establish complete review of any crate.
 
+## Hyperpath detour contact and length replay (2026-12-14)
+
+P6, P8, P9, P19, P30 and P35 apply to the routing and PCB checks below.
+On `24f34a976` the existing meander cases passed, yet zero extension
+returned a route through a closed obstacle. A reversed rectangle and
+an unresolved order also shared the invalid-bounds error. In
+`crates/hyperpath/src/routing.rs` reviewed obstacle validation, side
+selection, subdivision, zero and positive construction and length replay.
+Both zero branches now check the original segment once. A clear diagonal
+survives unchanged. A diagonal through a corner blocks, while overlapping
+bounding boxes alone cannot prove contact. The rectangle test reuses the
+segment distance in `crates/hyperpath/src/pcb.rs`. A proved reversal of
+either axis still invalidates the rectangle.
+
+Read `crates/hyperpath/src/routing/orthogonal_keepout.rs` in full. Traced
+area, edge admission, simplicity, half-open ray crossings and closed
+boundary intersection through the shared PCB predicates. The rectangle
+with x ranging from e to π and y from 1 to 2 previously failed edge
+validation in both the router and the pad constructor. In
+`crates/hyperpath/src/pcb_orthogonal_pad.rs`, a missing structural
+degeneracy fact now triggers a certified endpoint comparison. Both
+windings block the preferred run and preserve the six-unit alternative.
+The pad contact is a short. See `crates/hyperpath/tests/pcb_clearance_certainty.rs`
+for both policies, retained point and diagonal cases, invalid input,
+unresolved decisions and boundary contact. Validation still compares
+quadratically many edge pairs and uses linear edge storage.
+
+Two failures in `crates/hyperpath/tests/offset_domain.rs` reproduced a
+negative extension certifying 4 to 3 and a four-unit replacement walk
+certifying a target of 6. Replay now checks the extension sign and
+remeasures the retained axial segments in all three carriers. These
+rows certify length alone. See the [migration guide](../MIGRATIONS.md)
+for the report changes. The warm integer rectangle fixture in
+`crates/hyperpath/tests/dispatch_trace.rs` retained 2,562 dispatch events,
+715 predicate events, 674 sign or zero queries and zero approximations or
+unknown facts under both policies before and after the shared edge checks.
+
+Read the following targets, their shared checkers and
+`crates/hyperpath/tests/support/routing_inputs.rs` and
+`crates/hyperpath/tests/routing_replay.rs` in full. The integration tests
+invoke the fuzz checks directly.
+
+| Fuzz entry and shared code | Regression and independent expectation |
+| --- | --- |
+| `crates/hyperpath/fuzz/fuzz_targets/routing_feed.rs` and `crates/hyperpath/tests/support/routing_feed.rs` | Eight zero bytes previously demanded a violation at equality. Unit jerk and quarter time reach both unit caps. Raising either violates both. |
+| `crates/hyperpath/fuzz/fuzz_targets/routing_keepout.rs` and `crates/hyperpath/tests/support/routing_keepout.rs` | Compare every preferred window with the closed diameter at x = 5 by clearing denominators. Check the selected side, zero-extension tangency, emitted length and certification. |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_orthogonal_pad.rs` and `crates/hyperpath/tests/support/pcb_orthogonal_pad.rs` | Sixteen zero bytes with offsets 4 and 10 set to 1 and 6 exposed a half-unit shift. Both pad representations now use the same bounds and must match the integer gap to the swept trace. |
+
+Reproduced the stale diagonal rule expectation in an isolated baseline
+build of `crates/hyperpath/examples/perf_atlas.rs`. Squared separation 2
+exceeds (4/5 + 3/5)². The regression checks certified clearance, a violation
+at 7/10, layer exclusion and unresolved spacing just above √2 − 4/5.
+Partial review of `crates/hyperpath/fuzz/fuzz_targets/bezier_arrangement.rs`
+covered the helpers, entry and six singleton slice calls flagged by Clippy.
+The retained collapsed-line and conic seed passed before and after.
+
+Native Hyperpath passed 566 default and 570 all-feature tests. Hypercircuit
+with layout passed 19 layout tests and the routing corpus. The dev-profile
+`path_predicates` benchmark completed 194 smoke cases. Workspace and detached
+formatting, Hyperpath all-target all-feature Clippy and detached all-bin check
+and Clippy passed with Clippy warnings denied. Direct debug replay passed
+202 feed, 151 keepout and 211 pad inputs. These runs establish neither
+sustained sanitizer coverage nor a performance comparison.
+
+Private Rustdoc with warnings denied covered 470 of 470 declarations in
+the four library files above in default and all-feature JSON. All 46
+named routing and PCB re-exports resolve to documented targets. The
+161 derived members lack separate prose. Inspected rendered all-feature
+docs for both edge validators, retained contact, errors and length replay.
+Direct private builds for the four test targets and atlas covered 105
+declarations and four handwritten trait members. One derived member lacks
+prose. Reviewed 50 expanded test entries. The four fuzz builds covered
+33 declarations counting shared modules per build. Their dependency's
+anonymous-constant wrappers have the same two missing comments as the
+root fuzz targets above.
+
+The staged inventory references 2,931 of 3,232 Rust files including partial
+reviews. The remaining 301 unreferenced paths span Hyperpath (13), Hyperdrc
+(131), Hyperbrep (63), Hypercircuit (49) and Hypercurve (45).
+
 ## Next work
 
-Check the remaining Hyperpath routing keepout implementation and its
-feed and keepout fuzz targets. Trace boundary contact, empty obstacles
-and rejected geometry through the route decision.
+Finish the Hyperpath Bézier arrangement fuzz body review and trace the
+remaining arrangement targets through their exact contact checks.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

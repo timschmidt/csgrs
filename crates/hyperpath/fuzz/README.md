@@ -10,6 +10,16 @@ cargo check --manifest-path fuzz/Cargo.toml --bins
 cargo +nightly fuzz run hyperreal_representations --fuzz-dir fuzz -- -max_total_time=30
 ```
 
+Run `cargo test --locked -p hyperpath --test routing_replay` to replay
+the following targets' boundary cases without a fuzzing runtime. Each
+target and its regression tests call the same checker in `tests/support`.
+
+| Target | Minimum input | Independent check |
+| --- | --- | --- |
+| `routing_feed` | 8 bytes | Peak acceleration and speed for jerk `j` and quarter time `q` are `j q` and `j q²`. Unit values meet both unit caps. |
+| `routing_keepout` | 5 bytes | Compare each bump window against the closed disc's horizontal diameter and check the emitted length. A tangent disc also blocks zero extension. |
+| `pcb_orthogonal_pad` | 16 bytes | Compare both rectangular pad representations to the integer gap from the trace. Odd spans require half-grid centers. |
+
 The `schedule_equivalence` target exercises the public lookahead planner and
 certifier on one to six connected line segments. It uses an axis-aligned or
 3–4–5 basis, caller feed ceilings, corner radii, a global speed cap and a

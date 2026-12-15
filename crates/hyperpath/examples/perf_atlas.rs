@@ -1999,9 +1999,14 @@ mod tests {
         }
     }
 
-    /// Different-layer pairs are inapplicable and same-layer diagonal gaps can be undecided.
+    include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+    /// The centerlines y = x and y = x + 2 have squared separation 2,
+    /// exceeding (0.8 + 0.6)². The audit must also reject a genuinely
+    /// undecided spacing test just beyond the exact copper gap.
     #[test]
     fn specctra_audit_inspects_every_pair() {
+        use hyperpath::SpecctraRouteRuleTraceClearanceStatus as Status;
         let rule = specctra_grid_route_rule_record(SpecctraGridRouteRuleRecord {
             net: None,
             layer: None,
@@ -2010,7 +2015,7 @@ mod tests {
             grid_denominator: 10,
         })
         .unwrap();
-        let run = |layer| {
+        let run = |layer, rule: &hyperpath::SpecctraRouteRuleRecord| {
             let traces: Vec<_> = [(0, 0), (1, layer)]
                 .into_iter()
                 .map(|(i, layer)| {
@@ -2028,12 +2033,26 @@ mod tests {
                 })
                 .collect();
             let audit =
-                audit_specctra_trace_rule_clearances(&traces, std::slice::from_ref(&rule), STRICT)
+                audit_specctra_trace_rule_clearances(&traces, std::slice::from_ref(rule), STRICT)
                     .unwrap();
             checked_rule_pairs(audit, 2)
         };
-        assert!(run(1).is_ok());
-        assert_eq!(run(0).unwrap_err(), "pair (0, 1): Unknown");
+        assert_eq!(
+            run(1, &rule).unwrap().pairs[0].status,
+            Status::NotApplicable
+        );
+        assert_eq!(
+            run(0, &rule).unwrap().pairs[0].status,
+            Status::CertifiedClear
+        );
+        let mut stricter = rule;
+        stricter.clearance = ratio(7, 10);
+        assert_eq!(
+            run(0, &stricter).unwrap().pairs[0].status,
+            Status::ClearanceViolation
+        );
+        stricter.clearance = sqrt2() - ratio(4, 5) + hidden_positive();
+        assert_eq!(run(0, &stricter).unwrap_err(), "pair (0, 1): Unknown");
     }
 
     /// A pocket with one ring has four edges even though it has no links.

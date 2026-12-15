@@ -475,3 +475,65 @@ fn a_refused_detour_buffer_reports_its_size_and_can_be_retried() {
     assert_eq!(retry.segments.len(), segments);
     assert_eq!(retry.amplitude, Real::one());
 }
+
+/// A shortening can satisfy the length equation but violates the extension
+/// variable's lower bound. Replay must certify both claims explicitly.
+#[test]
+fn a_negative_length_extension_cannot_certify_a_shorter_target() {
+    use hyperpath::{certify_length_extension, length_match_problem};
+    let model = length_match_problem(4.into(), 3.into(), (-1).into());
+    let report = certify_length_extension(&model);
+    assert!(report.has_certified_violation());
+    assert_eq!(report.certified_satisfied_rows, 1);
+    assert_eq!(report.certified_violation_rows, 1);
+    for extra in [0, 1] {
+        let model = length_match_problem(4.into(), (4 + extra).into(), extra.into());
+        assert!(certify_length_extension(&model).all_satisfied());
+    }
+}
+
+/// The public segment list can change after construction. Neither the
+/// proposal alone nor the measured length alone certifies both equalities.
+#[test]
+fn target_replay_checks_each_retained_meander_walk() {
+    use hyperpath::{
+        MeanderError, multi_detour_meander, nonuniform_detour_meander, single_detour_meander,
+    };
+    let side = OffsetSide::Left;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let source = LinePathSegment::new(point(0, 0), point(4, 0), policy).unwrap();
+        let mut single = single_detour_meander(&source, 2.into(), side, policy).unwrap();
+        let mut multi = multi_detour_meander(&source, 2.into(), 2, side, policy).unwrap();
+        let mut uneven =
+            nonuniform_detour_meander(&source, vec![0.into(), 1.into()], side, policy).unwrap();
+        for report in [
+            single.certify_target_length(6.into(), policy),
+            multi.certify_target_length(6.into(), policy),
+            uneven.certify_target_length(6.into(), policy),
+        ] {
+            assert!(report.unwrap().all_satisfied());
+        }
+        single.segments = vec![source.clone()];
+        multi.segments = vec![source.clone()];
+        uneven.segments = vec![source];
+        for target in [4, 6] {
+            for report in [
+                single.certify_target_length(target.into(), policy),
+                multi.certify_target_length(target.into(), policy),
+                uneven.certify_target_length(target.into(), policy),
+            ] {
+                assert!(report.unwrap().has_certified_violation());
+            }
+        }
+        multi.segments.clear();
+        assert_eq!(multi.exact_axis_length(policy).unwrap(), Real::zero());
+        let empty = multi.certify_target_length(6.into(), policy).unwrap();
+        assert_eq!(empty.certified_satisfied_rows, 2);
+        assert_eq!(empty.certified_violation_rows, 1);
+        multi.segments = vec![LinePathSegment::new(point(0, 0), point(3, 4), policy).unwrap()];
+        assert_eq!(
+            multi.certify_target_length(6.into(), policy).unwrap_err(),
+            MeanderError::UnsupportedSourceGeometry
+        );
+    }
+}

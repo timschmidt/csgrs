@@ -761,3 +761,285 @@ fn orthogonal_board_chords_match_exact_material_intervals() {
         }
     }
 }
+
+/// A zero extension leaves the whole source as the proposed route. Even
+/// isolated endpoint contact and tangency must block that proposal.
+#[test]
+fn zero_detours_check_the_retained_segment_against_closed_keepouts() {
+    use hyperpath::{
+        MeanderError, MeanderKeepout, MeanderObstacle, OffsetSide,
+        classify_meander_placement_slots_with_keepouts, keepout_aware_detour_meander,
+        obstacle_aware_detour_meander,
+    };
+    let side = OffsetSide::Left;
+    let source = horizontal(0);
+    let obstacle = MeanderObstacle {
+        min: point(2, 0),
+        max: point(3, 1),
+    };
+    for policy in POLICIES {
+        assert_eq!(
+            obstacle_aware_detour_meander(
+                &source,
+                Real::zero(),
+                2,
+                side,
+                vec![obstacle.clone()],
+                policy
+            )
+            .unwrap_err(),
+            MeanderError::ObstacleConflict
+        );
+        for keepout in [
+            MeanderKeepout::Rectangular(obstacle.clone()),
+            MeanderKeepout::Circular {
+                center: point(1, 1),
+                radius: Real::one(),
+            },
+            MeanderKeepout::OrthogonalPolygon {
+                vertices: vec![point(1, 0), point(3, 0), point(3, 1), point(1, 1)],
+            },
+            MeanderKeepout::OrthogonalPolygon {
+                vertices: vec![point(-1, -1), point(-1, 1), point(3, 1), point(3, -1)],
+            },
+        ] {
+            let slots = classify_meander_placement_slots_with_keepouts(
+                &source,
+                Real::zero(),
+                1,
+                side,
+                vec![keepout.clone()],
+                policy,
+            )
+            .unwrap()
+            .slots;
+            assert!(slots[0].preferred_blocked && slots[0].opposite_blocked);
+            assert_eq!(slots[0].selected_side, None);
+            assert_eq!(keepout_aware_detour_meander(
+                &source, Real::zero(), 1, side, vec![keepout], policy,
+            ).unwrap_err(), MeanderError::ObstacleConflict);
+        }
+    }
+}
+
+/// A point needs no normal at zero extension. Its length is zero and
+/// membership on the boundary of any closed keepout still blocks it.
+#[test]
+fn zero_detours_check_a_stationary_source() {
+    use hyperpath::{
+        MeanderError, MeanderKeepout, MeanderObstacle, OffsetSide, keepout_aware_detour_meander,
+    };
+    for policy in POLICIES {
+        let source = LinePathSegment::new(point(1, 0), point(1, 0), policy).unwrap();
+        let route = |keepout| {
+            keepout_aware_detour_meander(
+                &source,
+                Real::zero(),
+                1,
+                OffsetSide::Left,
+                vec![keepout],
+                policy,
+            )
+        };
+        for obstacle in [
+            MeanderKeepout::Rectangular(MeanderObstacle {
+                min: point(1, 0),
+                max: point(1, 0),
+            }),
+            MeanderKeepout::Circular {
+                center: point(0, 0),
+                radius: Real::one(),
+            },
+            MeanderKeepout::OrthogonalPolygon {
+                vertices: vec![point(0, 0), point(2, 0), point(2, 2), point(0, 2)],
+            },
+        ] {
+            assert_eq!(route(obstacle).unwrap_err(), MeanderError::ObstacleConflict);
+        }
+        let clear = route(MeanderKeepout::Circular {
+            center: point(0, 0),
+            radius: Real::zero(),
+        })
+        .unwrap();
+        assert!(clear.selected_sides.is_empty());
+        assert_eq!(clear.meander.segments, [source]);
+        assert_eq!(
+            clear.meander.exact_axis_length(policy).unwrap(),
+            Real::zero()
+        );
+    }
+}
+
+/// With no displacement the source needs no normal. A diagonal can miss
+/// obstacles in its bounding box or touch a collapsed one at a single point.
+#[test]
+fn zero_detours_keep_diagonal_geometry_and_test_the_actual_segment() {
+    use hyperpath::{
+        MeanderError, MeanderKeepout, MeanderObstacle, OffsetSide, keepout_aware_detour_meander,
+        obstacle_aware_detour_meander,
+    };
+    let side = OffsetSide::Right;
+    let source = LinePathSegment::new(point(4, 4), point(0, 0), PredicatePolicy::STRICT).unwrap();
+    let missed = MeanderObstacle {
+        min: point(0, 3),
+        max: point(1, 4),
+    };
+    let hit = MeanderObstacle {
+        min: point(2, 2),
+        max: point(2, 2),
+    };
+    for policy in POLICIES {
+        let clear = obstacle_aware_detour_meander(
+            &source,
+            Real::zero(),
+            1,
+            side,
+            vec![missed.clone()],
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            clear.meander.segments.as_slice(),
+            std::slice::from_ref(&source)
+        );
+        assert!(clear.selected_sides.is_empty());
+        let rectangle = MeanderKeepout::Rectangular(missed.clone());
+        let disc = MeanderKeepout::Circular {
+            center: point(0, 4),
+            radius: Real::one(),
+        };
+        let notch = MeanderKeepout::OrthogonalPolygon {
+            vertices: vec![
+                point(0, 2),
+                point(1, 2),
+                point(1, 5),
+                point(3, 5),
+                point(3, 6),
+                point(0, 6),
+            ],
+        };
+        for keepouts in [vec![], vec![rectangle, disc, notch]] {
+            let clear = keepout_aware_detour_meander(
+                &source,
+                Real::zero(),
+                u64::MAX,
+                side,
+                keepouts.clone(),
+                policy,
+            )
+            .unwrap();
+            assert_eq!(
+                clear.meander.segments.as_slice(),
+                std::slice::from_ref(&source)
+            );
+            assert!(clear.selected_sides.is_empty());
+            assert_eq!(clear.keepouts, keepouts);
+        }
+        for keepout in [
+            MeanderKeepout::Rectangular(hit.clone()),
+            MeanderKeepout::Circular {
+                center: point(1, 1),
+                radius: Real::zero(),
+            },
+            MeanderKeepout::OrthogonalPolygon {
+                vertices: vec![point(0, 2), point(2, 2), point(2, 3), point(0, 3)],
+            },
+        ] {
+            assert_eq!(keepout_aware_detour_meander(
+                &source, Real::zero(), 1, side, vec![keepout], policy,
+            ).unwrap_err(), MeanderError::ObstacleConflict);
+        }
+    }
+}
+
+/// Unresolved rectangle order is distinct from reversed bounds. A valid
+/// point obstacle can still have unresolved incidence with a retained route.
+#[test]
+fn keepout_refusals_separate_unordered_input_from_unknown_decisions() {
+    use hyperpath::{MeanderError, MeanderObstacle, OffsetSide, obstacle_aware_detour_meander};
+    let source = horizontal(0);
+    for policy in POLICIES {
+        let run = |min, max| {
+            obstacle_aware_detour_meander(
+                &source,
+                Real::zero(),
+                1,
+                OffsetSide::Left,
+                vec![MeanderObstacle { min, max }],
+                policy,
+            )
+            .unwrap_err()
+        };
+        let tiny = Point2::new(Real::one(), hidden_positive());
+        assert_eq!(
+            run(tiny.clone(), point(0, 0)),
+            MeanderError::InvalidObstacleBounds
+        );
+        assert_eq!(
+            run(point(1, 0), tiny.clone()),
+            MeanderError::ObstacleDecisionUnknown
+        );
+        assert_eq!(
+            run(tiny.clone(), tiny),
+            MeanderError::ObstacleDecisionUnknown
+        );
+    }
+}
+
+/// The horizontal edges have width π − e. Reconstructing that displacement
+/// can lack structural zero information even after comparing the endpoints.
+fn symbolic_footprint() -> Vec<Point2> {
+    vec![
+        Point2::new(Real::e(), 1.into()),
+        Point2::new(Real::pi(), 1.into()),
+        Point2::new(Real::pi(), 2.into()),
+        Point2::new(Real::e(), 2.into()),
+    ]
+}
+
+/// The rectangle's lower edge lies on the preferred run from (0,1)
+/// to (4,1). Its reverse winding represents the same closed keepout.
+#[test]
+fn symbolic_orthogonal_keepout_blocks_boundary_run() {
+    use hyperpath::{MeanderKeepout, OffsetSide, keepout_aware_detour_meander};
+    for policy in POLICIES {
+        let source = LinePathSegment::new(point(0, 0), point(4, 0), policy).unwrap();
+        let mut vertices = symbolic_footprint();
+        for _ in 0..2 {
+            let route = keepout_aware_detour_meander(
+                &source,
+                2.into(),
+                1,
+                OffsetSide::Left,
+                vec![MeanderKeepout::OrthogonalPolygon {
+                    vertices: vertices.clone(),
+                }],
+                policy,
+            )
+            .unwrap();
+            assert_eq!(route.selected_sides, [OffsetSide::Right]);
+            assert_eq!(
+                route.meander.exact_axis_length(policy).unwrap(),
+                Real::from(6)
+            );
+            vertices.reverse();
+        }
+    }
+}
+
+/// Reuse the same symbolic loop as a pad. Distinct endpoints must not
+/// become a degenerate edge solely because a structural proof is absent.
+#[test]
+fn symbolic_orthogonal_pad_keeps_ordered_endpoints() {
+    use hyperpath::{PcbOrthogonalPad, check_trace_orthogonal_pad_clearance};
+    for policy in POLICIES {
+        let vertices = symbolic_footprint();
+        let pad = PcbOrthogonalPad::new(NetId(2), TraceLayer(0), vertices.clone(), policy).unwrap();
+        assert_eq!(pad.vertices(), vertices);
+        let trace = board_test_trace(point(0, 1), point(4, 1), policy);
+        assert_eq!(
+            check_trace_orthogonal_pad_clearance(&trace, &pad, &Real::zero(), policy).status,
+            ClearanceStatus::NoShortViolation
+        );
+    }
+}

@@ -2449,7 +2449,7 @@ fn interval_point_gap(a0: &Real, a1: &Real, point: &Real, policy: PredicatePolic
 /// Measure squared distance to a closed axis-aligned rectangle, including a collapsed line or point.
 /// Independent projection gaps give the Euclidean distance for an axis-aligned segment.
 /// A diagonal needs containment, edge incidence, and the nearest disjoint edge distance.
-fn segment_rect_distance_squared(
+pub(crate) fn segment_rect_distance_squared(
     segment: &LinePathSegment,
     (min_x, max_x, min_y, max_y): (Real, Real, Real, Real),
     policy: PredicatePolicy,

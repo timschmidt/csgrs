@@ -1,3 +1,8 @@
+//! Decode eighteen bytes into signed control points, an interior split
+//! and a conic weight from zero to fifteen. Ignore shorter inputs. Replay
+//! strict subdivision and mixed arrangement checks alongside fixed contact,
+//! overlap, algebraic breakpoint and face witnesses.
+
 #![no_main]
 
 use std::cmp::Ordering;
@@ -35,18 +40,22 @@ use hyperreal::{Rational, Real};
 use hypersolve::AlgebraicRootPolynomialImageStatus;
 use libfuzzer_sys::fuzz_target;
 
+/// Promote a signed integer coordinate or weight exactly.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Construct a rational fixture value with a known nonzero denominator.
 fn rq(numerator: i64, denominator: i64) -> Real {
     Real::new(Rational::new(numerator) / Rational::new(denominator))
 }
 
+/// Pair two exact integer coordinates in the XY plane.
 fn p(x: i64, y: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(r(x), r(y))
 }
 
+/// Lift independently specified rational coordinates with nonzero denominators.
 fn pq(x_num: i64, x_den: i64, y_num: i64, y_den: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(
         Real::new(Rational::new(x_num) / Rational::new(x_den)),
@@ -54,10 +63,12 @@ fn pq(x_num: i64, x_den: i64, y_num: i64, y_den: i64) -> hyperlimit::Point2 {
     )
 }
 
+/// Interpret the input byte as a signed two’s-complement grid coordinate.
 fn signed(byte: u8) -> i64 {
     i64::from(i8::from_ne_bytes([byte]))
 }
 
+/// Choose a strict interior split from one through nine tenths.
 fn parameter(byte: u8) -> BezierParameter {
     BezierParameter::new(i64::from(byte % 9) + 1, 10).unwrap()
 }
@@ -73,9 +84,12 @@ fuzz_target!(|data: &[u8]| {
         p(signed(data[3]), signed(data[4])),
         p(signed(data[5]), signed(data[6])),
     );
-    let q_report =
-        arrange_quadratic_beziers(&[quadratic.clone()], &[vec![t]], PredicatePolicy::STRICT)
-            .unwrap();
+    let q_report = arrange_quadratic_beziers(
+        std::slice::from_ref(&quadratic),
+        &[vec![t]],
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
     assert_eq!(q_report.fragments.len(), 2);
     assert_eq!(q_report.fragments[0].curve.start(), quadratic.start());
     assert_eq!(q_report.fragments[0].curve.end(), &quadratic.eval(t));
@@ -274,8 +288,12 @@ fuzz_target!(|data: &[u8]| {
         p(signed(data[9]), signed(data[10])),
         p(signed(data[5]), signed(data[6])),
     );
-    let c_report =
-        arrange_cubic_beziers(&[cubic.clone()], &[vec![t]], PredicatePolicy::STRICT).unwrap();
+    let c_report = arrange_cubic_beziers(
+        std::slice::from_ref(&cubic),
+        &[vec![t]],
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
     assert_eq!(c_report.fragments.len(), 2);
     assert_eq!(c_report.fragments[0].curve.start(), cubic.start());
     assert_eq!(c_report.fragments[0].curve.end(), &cubic.eval(t));
@@ -322,7 +340,7 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(diagonal_cubic_report.intersections[1].parameter, rq(1, 2));
     let diagonal_cubic_arrangement = arrange_line_segments_with_cubic_beziers(
         &[diagonal_cubic_line],
-        &[reducible_cubic.clone()],
+        std::slice::from_ref(&reducible_cubic),
         PredicatePolicy::STRICT,
     )
     .unwrap();
@@ -1140,7 +1158,7 @@ fuzz_target!(|data: &[u8]| {
             .expect("strict fuzz segment");
     let nonlinear_cubic_overlap_report = arrange_line_segments_with_cubic_beziers(
         &[nonlinear_cubic_overlap_line],
-        &[nonlinear_cubic_overlap_curve.clone()],
+        std::slice::from_ref(&nonlinear_cubic_overlap_curve),
         PredicatePolicy::STRICT,
     )
     .unwrap();
@@ -1254,7 +1272,7 @@ fuzz_target!(|data: &[u8]| {
     );
     let algebraic_mixed_report = arrange_line_segments_with_cubic_beziers(
         &[algebraic_line],
-        &[algebraic_cubic.clone()],
+        std::slice::from_ref(&algebraic_cubic),
         PredicatePolicy::STRICT,
     )
     .unwrap();
@@ -1550,7 +1568,7 @@ fuzz_target!(|data: &[u8]| {
             LinePathSegment::new(p(0, 0), p(8, 0), PredicatePolicy::STRICT)
                 .expect("strict fuzz segment"),
         ],
-        &[log_area_conic.clone()],
+        std::slice::from_ref(&log_area_conic),
         PredicatePolicy::STRICT,
     )
     .unwrap();

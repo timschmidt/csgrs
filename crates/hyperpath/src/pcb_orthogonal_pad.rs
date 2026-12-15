@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 
 use hyperlimit::{
     Point2, PredicatePolicy, SegmentIntersection, classify_segment_intersection_with_facts,
-    compare_reals,
+    compare_reals, point2_equal,
 };
 use hyperreal::{Real, RealExactSetFacts};
 
@@ -215,7 +215,7 @@ fn segment_orthogonal_polygon_distance_squared(
 }
 
 /// Include points on the boundary and classify other points by the parity of half-open vertical edge crossings.
-fn point_inside_orthogonal_polygon(
+pub(crate) fn point_inside_orthogonal_polygon(
     point: &Point2,
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -276,15 +276,23 @@ fn point_on_closed_segment(
 }
 
 /// Require every consecutive pair, including the closing edge, to define a nonzero horizontal or vertical segment.
-fn validate_orthogonal_edges(
+/// A structural displacement can lack a zero proof even when the endpoints
+/// are ordered. Query equality only for that case, under the caller's
+/// certified policy. An unresolved comparison cannot prove collapse.
+pub(crate) fn validate_orthogonal_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
 ) -> Result<(), BoardContourError> {
     for edge in polygon_edges(vertices, policy).ok_or(BoardContourError::UnknownOrientation)? {
-        match edge.facts().axis_aligned {
-            Some(_) if edge.facts().known_degenerate == Some(false) => {}
-            Some(_) => return Err(BoardContourError::CollinearEdge),
-            None => return Err(BoardContourError::NonOrthogonal),
+        if edge.facts().axis_aligned.is_none() {
+            return Err(BoardContourError::NonOrthogonal);
+        }
+        let collapsed = edge
+            .facts()
+            .known_degenerate
+            .or_else(|| point2_equal(edge.start(), edge.end(), policy).value());
+        if collapsed.ok_or(BoardContourError::UnknownOrientation)? {
+            return Err(BoardContourError::CollinearEdge);
         }
     }
     Ok(())

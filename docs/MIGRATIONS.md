@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath detour checks and length reports (2026-12-14)
+
+`obstacle_aware_detour_meander` and `keepout_aware_detour_meander` now
+check the retained segment when the requested extension is zero. Contact
+with a closed obstacle, including tangency or an endpoint on the boundary,
+returns `MeanderError::ObstacleConflict`. A clear segment, even a diagonal,
+remains a single segment with no side choices. The bump count must still be
+positive. A proved reversal of either rectangle axis gives
+`InvalidObstacleBounds`. If neither axis is proved reversed and the order
+cannot be certified, handle `ObstacleDecisionUnknown`.
+
+Callers that inspect certification rows should account for two active
+constraints in `length_match_problem`. The original `length match` equality
+is followed by `nonnegative extension`. A negative extension can no longer
+certify a shorter target. The variable also retains its proposal lower bound.
+
+For single, repeated and nonuniform detours, `certify_target_length` adds
+a third row, `measured meander length`, using the current segments. An
+empty list sums to zero. A source or leg without a certified axial length
+gives `UnsupportedSourceGeometry`, including a retained diagonal. Check
+`all_satisfied()` across the report. Validate connectivity, agreement with
+bump metadata and copper clearance separately.
+
 ## Measurement scope for elastic and dielectric properties (2026-12-13)
 
 `ResolvedPropertyReport::scope` accompanies every published value. It records

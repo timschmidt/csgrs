@@ -2,6 +2,15 @@
 
 ## [0.3.0] - Unreleased
 
+Zero-extension detours check the retained segment for contact with closed
+keepouts. An undecided rectangle order now reports `ObstacleDecisionUnknown`.
+Orthogonal pads and keepouts can certify distinct symbolic endpoints even
+when the displacement lacks a structural zero test.
+
+Length reports check the extension's nonnegative sign explicitly. Detour
+target reports also measure the current segment list, so editing a route
+can invalidate a previously satisfied target.
+
 Affine axis projection now requires certified signs for its inputs and a
 certified comparison to select each limiting row. Planning and replay return
 `PredicateUnresolved` when only a terminal approximation is available.

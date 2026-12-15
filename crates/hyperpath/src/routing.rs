@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
 use hyperreal::Real;
 use hypersolve::{
-    CandidateCertificationReport, Constraint, Expr, Problem, SymbolId, VariableId,
+    CandidateCertificationReport, Constraint, ConstraintKind, Expr, Problem, SymbolId, VariableId,
     certify_candidate, context_from_problem,
 };
 
@@ -67,7 +67,10 @@ pub struct LengthMatchProblem {
     pub extra_length_symbol: SymbolId,
 }
 
-/// Create a one-variable exact residual `current + extra - target = 0`.
+/// Model `current + extra - target = 0` with a nonnegative extension.
+/// The lower bound guides proposals. An explicit second row makes the
+/// same condition part of exact replay. The caller supplies the baseline
+/// and target as scalars without a geometry or sign check on either.
 pub fn length_match_problem(
     current: Real,
     target: Real,
@@ -75,19 +78,28 @@ pub fn length_match_problem(
 ) -> LengthMatchProblem {
     let mut problem = Problem::default();
     let variable = problem.add_variable("extra_length", initial_extra);
-    if let Some(row) = problem.variables.get_mut(variable.0 as usize) {
-        row.lower = Some(Real::zero());
-    }
+    problem.variables[variable.0 as usize].lower = Some(Real::zero());
     let symbol = SymbolId(variable.0);
-    let residual = Expr::real(current) + Expr::symbol(symbol, "extra_length") - Expr::real(target);
+    let extra = Expr::symbol(symbol, "extra_length");
+    let residual = Expr::real(current) + extra.clone() - Expr::real(target);
     problem.add_constraint(Constraint::equality("length match", residual));
+    problem.add_constraint(Constraint {
+        name: "nonnegative extension".into(),
+        kind: ConstraintKind::GreaterOrEqual,
+        residual: extra,
+        weight: Real::one(),
+        active: true,
+    });
     LengthMatchProblem {
         problem,
         extra_length_symbol: symbol,
     }
 }
 
-/// Certify the current extra-length candidate by exact residual replay.
+/// Replay the model's active constraints at its current bindings with
+/// Hypersolve's default bounded sign policy. Inspect the returned rows for
+/// violations, undecided signs or evaluation failures. Public model edits
+/// can change which claims are active.
 pub fn certify_length_extension(model: &LengthMatchProblem) -> CandidateCertificationReport {
     let analysis = model.problem.analyze();
     let context = context_from_problem(&model.problem);
@@ -122,7 +134,7 @@ pub struct MultiDetourMeander {
     pub source: LinePathSegment,
     /// Exact extra length requested.
     pub extra_length: Real,
-    /// Number of rectangular detour bumps.
+    /// Requested bump count. Zero extra length emits just the source.
     pub bump_count: u64,
     /// Exact detour amplitude, equal to `extra_length / (2 * bump_count)`.
     pub amplitude: Real,
@@ -152,12 +164,9 @@ pub struct NonUniformDetourMeander {
 
 /// Exact axis-aligned keepout used by meander side selection.
 ///
-/// This is deliberately a routing-scheduler obstacle, not a full arrangement
-/// primitive. Lee-style and Hightower-style autorouters can produce candidate
-/// channels cheaply; under Yap's exact geometric computation model, this type
-/// only rejects a rectangular bump side when exact AABB comparisons certify an
-/// intersection with a retained keepout. Rich pad/trace geometry should still
-/// be certified by the PCB predicates before output.
+/// Both coordinate intervals are closed and may collapse to a point.
+/// An axial leg fills its bounding box. A diagonal retained at zero
+/// extension requires a segment test. Trace width is handled separately.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeanderObstacle {
     /// Exact minimum keepout corner.
@@ -180,7 +189,10 @@ pub struct MeanderObstacle {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeanderKeepout {
     /// Axis-aligned rectangular keepout.
-    Rectangular(MeanderObstacle),
+    Rectangular(
+        /// Closed bounds checked at placement time, before side selection.
+        MeanderObstacle,
+    ),
     /// Circular/disc keepout with exact center and radius.
     Circular {
         /// Exact disc center.
@@ -190,7 +202,8 @@ pub enum MeanderKeepout {
     },
     /// Simple orthogonal polygon keepout.
     OrthogonalPolygon {
-        /// Retained rectilinear loop vertices in winding order.
+        /// At least four vertices in either winding. Closure is implicit.
+        /// Repeating the first vertex would introduce a zero-length edge.
         vertices: Vec<Point2>,
     },
 }
@@ -205,7 +218,7 @@ pub enum MeanderKeepout {
 pub struct ObstacleAwareDetourMeander {
     /// Repeated-detour geometry produced after side scheduling.
     pub meander: MultiDetourMeander,
-    /// Side selected for each bump in traversal order.
+    /// One side per positive bump in traversal order. Empty for zero extension.
     pub selected_sides: Vec<OffsetSide>,
     /// Obstacles considered during side selection.
     pub obstacles: Vec<MeanderObstacle>,
@@ -215,13 +228,12 @@ pub struct ObstacleAwareDetourMeander {
 ///
 /// This is the retained-shape counterpart of [`ObstacleAwareDetourMeander`].
 /// It records the exact keepout shapes used for side selection so downstream
-/// route review can audit whether rectangular or circular predicate decisions
-/// drove the emitted candidate.
+/// route review can replay the rectangular, circular and polygon tests.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeepoutAwareDetourMeander {
     /// Repeated-detour geometry produced after side scheduling.
     pub meander: MultiDetourMeander,
-    /// Side selected for each bump in traversal order.
+    /// One side per positive bump in traversal order. Empty for zero extension.
     pub selected_sides: Vec<OffsetSide>,
     /// Keepouts considered during side selection.
     pub keepouts: Vec<MeanderKeepout>,
@@ -398,81 +410,111 @@ pub struct AccelerationLimitedFeedTimeReport {
 }
 
 impl SingleDetourMeander {
-    /// Return the exact total axis-aligned path length.
+    /// Sum axial lengths of the stored segments, including zero for an empty
+    /// list. A missing axis or undecided order gives `UnsupportedSourceGeometry`.
     pub fn exact_axis_length(&self, policy: PredicatePolicy) -> Result<Real, MeanderError> {
         exact_axis_length(&self.segments, policy)
     }
 
-    /// Certify this meander against an exact target length through `hypersolve`.
-    ///
-    /// The geometric length is computed by exact axis-aligned segment lengths;
-    /// the residual `current + extra - target = 0` is then replayed by
-    /// `hypersolve`. This is the route-tuning version of Yap's proposed-object
-    /// then certified-decision boundary.
+    /// Replay the target against both the proposed nonnegative extension
+    /// of the source and the current sum of segment lengths. A diagonal or
+    /// unresolved axial length gives `UnsupportedSourceGeometry`. Inspect
+    /// the three solver rows for proof. Connectivity, bump shape and
+    /// clearance require separate checks after editing the public fields.
     pub fn certify_target_length(
         &self,
         target: Real,
         policy: PredicatePolicy,
     ) -> Result<CandidateCertificationReport, MeanderError> {
-        let current = self
-            .source
-            .axis_length(policy)
-            .ok_or(MeanderError::UnsupportedSourceGeometry)?;
-        let model = length_match_problem(current, target, self.extra_length.clone());
-        Ok(certify_length_extension(&model))
+        certify_meander_length(
+            &self.source,
+            &self.segments,
+            &self.extra_length,
+            target,
+            policy,
+        )
     }
 }
 
 impl MultiDetourMeander {
-    /// Return the exact total axis-aligned path length.
+    /// Sum axial lengths of the stored segments, including zero for an empty
+    /// list. A missing axis or undecided order gives `UnsupportedSourceGeometry`.
     pub fn exact_axis_length(&self, policy: PredicatePolicy) -> Result<Real, MeanderError> {
         exact_axis_length(&self.segments, policy)
     }
 
-    /// Certify this repeated meander against an exact target length.
-    ///
-    /// The total route length is recomputed from exact segment geometry, while
-    /// the continuous length variable is certified through the same
-    /// `hypersolve` residual replay used by the single-detour carrier.
+    /// Replay the target against both the proposed nonnegative extension
+    /// of the source and the current sum of segment lengths. A diagonal or
+    /// unresolved axial length gives `UnsupportedSourceGeometry`. Inspect
+    /// the three solver rows for proof. Connectivity, bump shape and
+    /// clearance require separate checks after editing the public fields.
     pub fn certify_target_length(
         &self,
         target: Real,
         policy: PredicatePolicy,
     ) -> Result<CandidateCertificationReport, MeanderError> {
-        let current = self
-            .source
-            .axis_length(policy)
-            .ok_or(MeanderError::UnsupportedSourceGeometry)?;
-        let model = length_match_problem(current, target, self.extra_length.clone());
-        Ok(certify_length_extension(&model))
+        certify_meander_length(
+            &self.source,
+            &self.segments,
+            &self.extra_length,
+            target,
+            policy,
+        )
     }
 }
 
 impl NonUniformDetourMeander {
-    /// Return the exact total axis-aligned path length.
+    /// Sum axial lengths of the stored segments, including zero for an empty
+    /// list. A missing axis or undecided order gives `UnsupportedSourceGeometry`.
     pub fn exact_axis_length(&self, policy: PredicatePolicy) -> Result<Real, MeanderError> {
         exact_axis_length(&self.segments, policy)
     }
 
-    /// Certify this non-uniform meander against an exact target length.
+    /// Replay the target against both the proposed nonnegative extension
+    /// of the source and the current sum of segment lengths. A diagonal or
+    /// unresolved axial length gives `UnsupportedSourceGeometry`. Inspect
+    /// the three solver rows for proof. Connectivity, bump shape and
+    /// clearance require separate checks after editing the public fields.
     pub fn certify_target_length(
         &self,
         target: Real,
         policy: PredicatePolicy,
     ) -> Result<CandidateCertificationReport, MeanderError> {
-        let current = self
-            .source
-            .axis_length(policy)
-            .ok_or(MeanderError::UnsupportedSourceGeometry)?;
-        let model = length_match_problem(current, target, self.extra_length.clone());
-        Ok(certify_length_extension(&model))
+        certify_meander_length(
+            &self.source,
+            &self.segments,
+            &self.extra_length,
+            target,
+            policy,
+        )
     }
+}
+
+/// Keep proposal and measurement in separate rows so a stale segment list
+/// cannot inherit a successful extension report. Both checks use the same target.
+fn certify_meander_length(
+    source: &LinePathSegment,
+    segments: &[LinePathSegment],
+    extra: &Real,
+    target: Real,
+    policy: PredicatePolicy,
+) -> Result<CandidateCertificationReport, MeanderError> {
+    let current = source
+        .axis_length(policy)
+        .ok_or(MeanderError::UnsupportedSourceGeometry)?;
+    let measured = exact_axis_length(segments, policy)?;
+    let mut model = length_match_problem(current, target.clone(), extra.clone());
+    model.problem.add_constraint(Constraint::equality(
+        "measured meander length",
+        Expr::real(measured) - Expr::real(target),
+    ));
+    Ok(certify_length_extension(&model))
 }
 
 /// Errors while constructing an exact rectangular meander.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MeanderError {
-    /// The source segment was not a nondegenerate certified axis-aligned line.
+    /// A source or measured leg lacked the certified axial length required here.
     UnsupportedSourceGeometry,
     /// Extra length has certified negative sign.
     NegativeExtraLength,
@@ -489,19 +531,22 @@ pub enum MeanderError {
         /// Size in bytes of one entry on this target.
         element_bytes: usize,
     },
-    /// Exact division by two failed.
+    /// Exact division for a detour height or an axial subdivision failed.
     UnsupportedDivision,
     /// Offset construction failed.
-    Offset(LineOffsetError),
-    /// Obstacle bounds were not exactly ordered.
+    Offset(
+        /// The offset layer's specific refusal, including a missing direction.
+        LineOffsetError,
+    ),
+    /// At least one rectangular minimum was proved greater than its maximum.
     InvalidObstacleBounds,
-    /// Circular keepout radius was structurally negative.
+    /// A circular keepout radius was proved negative.
     NegativeObstacleRadius,
     /// Orthogonal polygon keepout vertices were not a simple rectilinear loop.
     InvalidObstaclePolygon,
-    /// A bump could not be placed on either side without hitting a keepout.
+    /// Both bump sides are blocked, or the zero-extension source meets a keepout.
     ObstacleConflict,
-    /// Obstacle intersection could not be decided exactly.
+    /// Obstacle order, polygon validity or intersection could not be certified.
     ObstacleDecisionUnknown,
     /// The selected predicate policy could not certify a scalar sign.
     PredicateUnresolved,
@@ -512,31 +557,31 @@ pub enum MeanderError {
 pub enum RouteCertificationError {
     /// At least one route had no retained path segments to measure.
     EmptyRoute,
-    /// A segment could not provide a certified axis-aligned length.
+    /// An axial length, mixed-path metric or required join classification was unavailable.
     UnsupportedRouteGeometry,
-    /// Feed rate was structurally negative.
+    /// Feed rate was proved negative.
     NegativeFeedRate,
-    /// Feed rate was structurally zero.
+    /// Feed rate was proved zero.
     ZeroFeedRate,
-    /// Acceleration limit was structurally negative.
+    /// Acceleration limit was proved negative.
     NegativeAcceleration,
-    /// Acceleration limit was structurally zero.
+    /// Acceleration limit was proved zero.
     ZeroAcceleration,
-    /// Candidate traversal time was structurally negative.
+    /// Candidate traversal time was proved negative.
     NegativeTime,
-    /// Candidate traversal time was structurally zero where positive time is required.
+    /// Candidate traversal time was proved zero where positive time is required.
     ZeroTime,
     /// Exact comparison could not choose the acceleration-limited profile.
     UnknownFeedProfile,
-    /// Jerk limit was structurally negative.
+    /// Jerk limit was proved negative.
     NegativeJerk,
-    /// Jerk limit was structurally zero.
+    /// Jerk limit was proved zero.
     ZeroJerk,
     /// Exact scalar division failed while deriving feed-profile facts.
     UnsupportedDivision,
-    /// Corner radius was structurally negative.
+    /// Corner radius was proved negative.
     NegativeCornerRadius,
-    /// Corner radius was structurally zero.
+    /// Corner radius was proved zero.
     ZeroCornerRadius,
     /// Lookahead schedule vectors do not match the retained route shape.
     ScheduleShapeMismatch,
@@ -554,9 +599,9 @@ pub enum RouteCertificationError {
     EmptyAxisProjection,
     /// An affine projection vector did not match the dense axis-limit count.
     AxisProjectionShapeMismatch,
-    /// An absolute affine axis derivative was structurally negative.
+    /// An absolute affine axis derivative was proved negative.
     NegativeAxisProjection,
-    /// An affine span had no structurally positive machine-axis derivative.
+    /// An affine span had no positive machine-axis derivative.
     DegenerateAxisProjection,
     /// Independent replay rejected internally selected affine axis limits.
     AxisProjectionProposalUncertified,
@@ -675,15 +720,12 @@ pub fn nonuniform_detour_meander(
     build_nonuniform_detour_meander_with_side(source, amplitudes, policy, |_| side)
 }
 
-/// Create a repeated rectangular meander while choosing sides around keepouts.
-///
-/// Each bump first tries `preferred_side`; if any of that bump's exact
-/// connector/offset segments intersects a retained [`MeanderObstacle`], the
-/// opposite side is tried. If both sides are blocked, or if any obstacle
-/// comparison is undecidable, construction fails instead of committing a
-/// topology from sampled clearance. This is the PCB routing analogue of Yap's
-/// proposed-object/certified-decision split and follows the Lee/Hightower
-/// tradition by keeping search heuristic and exact validation separate.
+/// Choose the preferred side of each equal bump when clear of every closed
+/// rectangle, otherwise the opposite side. Both candidates are checked.
+/// A zero extension checks the entire unchanged source, including a diagonal
+/// or point, and records no side choices. Contact blocks even at an endpoint.
+/// Reversed bounds fail before placement. Undecided comparisons return
+/// [`MeanderError::ObstacleDecisionUnknown`] under either policy.
 pub fn obstacle_aware_detour_meander(
     source: &LinePathSegment,
     extra_length: Real,
@@ -700,6 +742,11 @@ pub fn obstacle_aware_detour_meander(
     match classify_real_sign(&extra_length, policy).value() {
         Some(Sign::Negative) => return Err(MeanderError::NegativeExtraLength),
         Some(Sign::Zero) => {
+            for obstacle in &obstacles {
+                if segment_intersects_obstacle(source, obstacle, policy)? {
+                    return Err(MeanderError::ObstacleConflict);
+                }
+            }
             let meander = MultiDetourMeander {
                 source: source.clone(),
                 extra_length,
@@ -766,13 +813,16 @@ pub fn obstacle_aware_detour_meander(
     })
 }
 
-/// Create a repeated rectangular meander while choosing sides around keepouts.
+/// Place equal rectangular bumps around closed rectangles, discs and simple
+/// orthogonal polygons. For positive extra length, classify both sides of
+/// every axial window and prefer the requested clear side. Zero extension
+/// checks the original segment once, including a diagonal or point, and
+/// retains it with no side choices only when clear. Tangency counts as contact.
 ///
-/// This generalized variant accepts retained rectangular and circular keepouts.
-/// Circular keepouts are tested by exact segment-to-disc distance predicates
-/// for the three candidate bump legs. That extends obstacle-aware routing
-/// beyond rectangular keepouts without moving copper clipping, board booleans,
-/// or pad topology into `hyperpath`.
+/// All keepouts are validated first. A blocked route returns
+/// [`MeanderError::ObstacleConflict`]. An unresolved incidence returns
+/// [`MeanderError::ObstacleDecisionUnknown`] under either policy.
+/// This tests centerlines only. Copper width and board spacing need separate checks.
 pub fn keepout_aware_detour_meander(
     source: &LinePathSegment,
     extra_length: Real,
@@ -789,6 +839,9 @@ pub fn keepout_aware_detour_meander(
     match classify_real_sign(&extra_length, policy).value() {
         Some(Sign::Negative) => return Err(MeanderError::NegativeExtraLength),
         Some(Sign::Zero) => {
+            if segment_intersects_any_keepout(source, &keepouts, policy)? {
+                return Err(MeanderError::ObstacleConflict);
+            }
             let meander = MultiDetourMeander {
                 source: source.clone(),
                 extra_length,
@@ -917,8 +970,8 @@ pub fn classify_meander_placement_slots(
 /// keeps its own axis-aligned base window and exact bump amplitude. The
 /// function follows Lee/Hightower routing as candidate generation only, then
 /// applies Yap's exact decision boundary by rejecting unsupported geometry,
-/// negative amplitudes, invalid keepouts, and exactly blocked sides before any
-/// emitted route is trusted.
+/// negative amplitudes and invalid keepouts. Both blocked sides still produce
+/// a slot, with no selected side. The caller decides how to handle such slots.
 pub fn classify_meander_candidate_slots(
     candidates: Vec<MeanderPlacementCandidate>,
     preferred_side: OffsetSide,
@@ -936,9 +989,10 @@ pub fn classify_meander_candidate_slots(
 
 /// Classify equal meander placement windows against generalized keepouts.
 ///
-/// Rectangular keepouts are tested by exact AABB separation. Circular keepouts
-/// are tested by exact squared segment-to-disc distance, so round obstacles can
-/// drive side selection without flattening to a sampled polygon.
+/// Test closed rectangles by axial bounds, discs by squared distance and
+/// simple rectilinear loops by containment and edge incidence. At zero
+/// amplitude both choices cover the base. A blocked pair produces a slot
+/// with no selected side. Invalid or undecided inputs fail the query.
 pub fn classify_meander_placement_slots_with_keepouts(
     source: &LinePathSegment,
     amplitude: Real,
@@ -992,7 +1046,7 @@ pub fn classify_meander_placement_slots_with_keepouts(
 ///
 /// This is the generalized retained-shape predicate layer behind
 /// [`classify_meander_candidate_slots`]. It accepts the same exact candidate
-/// windows but tests them against rectangular and circular keepouts.
+/// windows and tests them against rectangles, discs and orthogonal polygons.
 pub fn classify_meander_candidate_slots_with_keepouts(
     candidates: Vec<MeanderPlacementCandidate>,
     preferred_side: OffsetSide,
@@ -1257,6 +1311,9 @@ fn build_nonuniform_detour_meander_with_side(
     })
 }
 
+/// At zero extension retain the source without subdivision. Otherwise require
+/// an axial segment, compute the common amplitude and emit three legs per
+/// window. Reserve storage before querying the caller's side selection.
 fn build_multi_detour_meander_with_side(
     source: &LinePathSegment,
     extra_length: Real,
@@ -1336,6 +1393,7 @@ fn build_multi_detour_meander_with_side(
     })
 }
 
+/// Reverse the local left/right normal choice without reversing the source.
 fn opposite_side(side: OffsetSide) -> OffsetSide {
     match side {
         OffsetSide::Left => OffsetSide::Right,
@@ -1343,6 +1401,8 @@ fn opposite_side(side: OffsetSide) -> OffsetSide {
     }
 }
 
+/// Split a validated axial source by the supplied step and classify each
+/// window against closed rectangular bounds. Keep input order and obstacles.
 #[allow(clippy::too_many_arguments)]
 fn classify_meander_placement_slots_with_step(
     source: &LinePathSegment,
@@ -1373,6 +1433,8 @@ fn classify_meander_placement_slots_with_step(
     })
 }
 
+/// Construct equal windows from the original start and a signed axial step.
+/// Each retains the same amplitude and uses the full validated keepout set.
 #[allow(clippy::too_many_arguments)]
 fn classify_meander_placement_slots_with_keepout_step(
     source: &LinePathSegment,
@@ -1404,6 +1466,7 @@ fn classify_meander_placement_slots_with_keepout_step(
     })
 }
 
+/// Wrap rectangular obstacles in the shared shape vocabulary for the two-sided test.
 fn classify_meander_candidates(
     candidates: &[MeanderPlacementCandidate],
     preferred_side: OffsetSide,
@@ -1414,6 +1477,9 @@ fn classify_meander_candidates(
     classify_meander_candidates_with_keepouts(candidates, preferred_side, &keepouts, policy)
 }
 
+/// Require nonnegative amplitudes and axial bases. Evaluate both sides in
+/// preference order even when the first is clear. A blocked pair records
+/// no choice. Unknown predicates abort the report before publication.
 fn classify_meander_candidates_with_keepouts(
     candidates: &[MeanderPlacementCandidate],
     preferred_side: OffsetSide,
@@ -1473,6 +1539,8 @@ fn classify_meander_candidates_with_keepouts(
     Ok(slots)
 }
 
+/// Check the outgoing connector, parallel leg and returning connector in
+/// traversal order. Stop querying keepouts on the first contact or error.
 fn candidate_bump_blocked(
     base: &LinePathSegment,
     amplitude: &Real,
@@ -1499,6 +1567,7 @@ fn candidate_bump_blocked(
         })
 }
 
+/// Copy each rectangle into a closed keepout without changing input order.
 fn rectangular_keepouts(obstacles: &[MeanderObstacle]) -> Vec<MeanderKeepout> {
     obstacles
         .iter()
@@ -1507,6 +1576,8 @@ fn rectangular_keepouts(obstacles: &[MeanderObstacle]) -> Vec<MeanderKeepout> {
         .collect()
 }
 
+/// Decide both coordinate orders. A proved reversal makes the rectangle
+/// invalid even if the other order is unknown. Equal bounds are permitted.
 fn validate_obstacles(
     obstacles: &[MeanderObstacle],
     policy: PredicatePolicy,
@@ -1514,19 +1585,19 @@ fn validate_obstacles(
     for obstacle in obstacles {
         let ordered_x = compare_reals(&obstacle.min.x, &obstacle.max.x, policy).value();
         let ordered_y = compare_reals(&obstacle.min.y, &obstacle.max.y, policy).value();
-        if !matches!(
-            ordered_x,
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) || !matches!(
-            ordered_y,
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
+        if ordered_x == Some(Ordering::Greater) || ordered_y == Some(Ordering::Greater) {
             return Err(MeanderError::InvalidObstacleBounds);
+        }
+        if ordered_x.is_none() || ordered_y.is_none() {
+            return Err(MeanderError::ObstacleDecisionUnknown);
         }
     }
     Ok(())
 }
 
+/// Validate every shape before placement. A zero-radius disc is a point.
+/// Polygon closure is implicit. Imported grid coordinates are rational.
+/// Modeling callers pass a certified-only policy.
 pub(crate) fn validate_meander_keepouts(
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
@@ -1551,6 +1622,7 @@ pub(crate) fn validate_meander_keepouts(
     Ok(())
 }
 
+/// Scan admitted keepouts in order until contact or an undecided test. An empty list is clear.
 fn segment_intersects_any_keepout(
     segment: &LinePathSegment,
     keepouts: &[MeanderKeepout],
@@ -1565,6 +1637,7 @@ fn segment_intersects_any_keepout(
     })
 }
 
+/// Dispatch closed centerline incidence to the predicate for the retained shape.
 fn segment_intersects_keepout(
     segment: &LinePathSegment,
     keepout: &MeanderKeepout,
@@ -1583,11 +1656,28 @@ fn segment_intersects_keepout(
     }
 }
 
+/// Use strict separation of bounds for axial legs, including points. A
+/// diagonal can miss a rectangle within its bounds, so test the actual
+/// squared distance to the closed rectangle in that case.
 fn segment_intersects_obstacle(
     segment: &LinePathSegment,
     obstacle: &MeanderObstacle,
     policy: PredicatePolicy,
 ) -> Result<bool, MeanderError> {
+    if segment.facts().axis_aligned.is_none() {
+        let bounds = (
+            obstacle.min.x.clone(),
+            obstacle.max.x.clone(),
+            obstacle.min.y.clone(),
+            obstacle.max.y.clone(),
+        );
+        let distance = crate::pcb::segment_rect_distance_squared(segment, bounds, policy)
+            .ok_or(MeanderError::ObstacleDecisionUnknown)?;
+        return compare_reals(&distance, &Real::zero(), policy)
+            .value()
+            .map(|order| order == Ordering::Equal)
+            .ok_or(MeanderError::ObstacleDecisionUnknown);
+    }
     let separated_left = strict_less_with_policy(&segment.bounds_max().x, &obstacle.min.x, policy)?;
     let separated_right =
         strict_less_with_policy(&obstacle.max.x, &segment.bounds_min().x, policy)?;
@@ -1598,25 +1688,33 @@ fn segment_intersects_obstacle(
     Ok(!(separated_left || separated_right || separated_below || separated_above))
 }
 
+/// Compare squared distance with squared radius, counting tangency.
+/// Clamp each component for an axial leg and project onto the finite
+/// segment for a diagonal. An undecided projection cannot clear a route.
 fn segment_intersects_circular_keepout(
     segment: &LinePathSegment,
     center: &Point2,
     radius: &Real,
     policy: PredicatePolicy,
 ) -> Result<bool, MeanderError> {
-    let dx = distance_to_interval(
-        &center.x,
-        &segment.bounds_min().x,
-        &segment.bounds_max().x,
-        policy,
-    )?;
-    let dy = distance_to_interval(
-        &center.y,
-        &segment.bounds_min().y,
-        &segment.bounds_max().y,
-        policy,
-    )?;
-    let distance_squared = dx.clone() * dx + dy.clone() * dy;
+    let distance_squared = if segment.facts().axis_aligned.is_none() {
+        crate::pcb_shared::point_segment_distance_squared(center, segment, policy)
+            .ok_or(MeanderError::ObstacleDecisionUnknown)?
+    } else {
+        let dx = distance_to_interval(
+            &center.x,
+            &segment.bounds_min().x,
+            &segment.bounds_max().x,
+            policy,
+        )?;
+        let dy = distance_to_interval(
+            &center.y,
+            &segment.bounds_min().y,
+            &segment.bounds_max().y,
+            policy,
+        )?;
+        dx.clone() * dx + dy.clone() * dy
+    };
     let radius_squared = radius.clone() * radius.clone();
     match compare_reals(&distance_squared, &radius_squared, policy).value() {
         Some(Ordering::Less | Ordering::Equal) => Ok(true),
@@ -1625,6 +1723,7 @@ fn segment_intersects_circular_keepout(
     }
 }
 
+/// Measure distance to a closed ordered interval. Interior and boundary points contribute zero.
 fn distance_to_interval(
     coordinate: &Real,
     min: &Real,
@@ -1643,6 +1742,7 @@ fn distance_to_interval(
     }
 }
 
+/// Require a proved strict gap. Equality gives contact and undecided order propagates.
 fn strict_less_with_policy(
     left: &Real,
     right: &Real,
@@ -1655,6 +1755,7 @@ fn strict_less_with_policy(
     }
 }
 
+/// Sum the stored legs without evaluating continuity. Fail on the first unavailable axial length.
 fn exact_axis_length(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -1681,6 +1782,7 @@ fn route_axis_length(segments: &[LinePathSegment], policy: PredicatePolicy) -> O
         })
 }
 
+/// Retain a generated leg, reporting unresolved endpoint bounds as a predicate failure.
 fn line_segment_with_policy(
     start: Point2,
     end: Point2,
@@ -1736,6 +1838,7 @@ fn acceleration_limited_feed_time_equation(
     })
 }
 
+/// Evaluate start plus index times the signed step after checking that the index fits i64.
 fn meander_split_point(
     start: &Point2,
     step_x: &Real,
