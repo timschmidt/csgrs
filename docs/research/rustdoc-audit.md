@@ -44046,6 +44046,123 @@ Verified 72 files (1,050,063 bytes) on local evidence branch
 The record digest is
 `b2bec47de27e44fb236c56910317aa8ec6b2f810a06a2bc46e20cda98739707e`.
 
+## HyperDRC decimal outlines and Gerber roles (15 December 2026)
+
+Reviewed `crates/hyperdrc/src/geometry.rs` including the property
+tests and `crates/hyperdrc/src/geometry/source_units.rs` line by
+line. Rechecked `crates/hyperdrc/src/kicad/graphics.rs`,
+`crates/hyperdrc/src/kicad/graphic_primitives.rs`,
+`crates/hyperdrc/src/kicad/custom_pad.rs`,
+`crates/hyperdrc/src/kicad/footprint_graphics.rs` and
+`crates/hyperdrc/src/kicad/graphic_regressions.rs` in full.
+Followed the affected paths in `crates/hyperdrc/src/kicad.rs`,
+`crates/hyperdrc/src/geometry/types.rs`,
+`crates/hyperdrc/src/checks/layer/contours.rs`,
+`crates/hyperdrc/src/checks/measurements.rs`,
+`crates/hyperdrc/src/region/projection.rs`,
+`crates/hyperdrc/src/app.rs`, `crates/hyperdrc/src/io.rs` and
+`crates/hyperdrc/src/checks/manifest.rs`. The Boolean investigation
+covered the changed paths in `crates/hypercurve/src/bezier_region.rs`,
+`crates/hypercurve/src/curve_region_boolean.rs` and
+`crates/hypercurve/src/curve_region_boolean/fragment_location.rs`.
+These are partial reviews outside the first seven files.
+
+### Regression evidence
+
+The parent was `75a913df2a8619ec63964c735019bb7bceaf814a`.
+Replaying each cumulative patch
+in a fresh index reproduced its tree. Checks started with 86 local
+tests and three release copper tests on the parent.
+
+- Eleven new tests failed before fixes. Decimal grids count written
+  places after exponent shifts. A fraction supplies its written
+  denominator. Overflow, inconsistent public fields and unavailable
+  resolution cannot invent a dyadic source. Only compatible grids
+  combine by checked least common multiple. The source value remains
+  independent of the scheduling hint.
+- Native polygons keep the original traversal for contact and
+  recess review across placement. The filled region uses nonzero
+  winding. Rational endpoint keys let reversed and shuffled straight
+  edges join without comparing drawings. A closed prefix with an
+  unused branch leaves its entire component as strips. A separate
+  closed component still contributes material. The tests cover a
+  sub-display gap, independent loops, coincident projections, exact
+  area, Boolean reuse, denial and retry. The first index version
+  failed Clippy's mutable-key check. Immutable rational components
+  replaced the scalar keys.
+- Five more cases caught a custom rectangle falling back to the pad
+  size. Malformed supported pairs or vertices now retain construction
+  failure or reject required footprint copper. Three or more points
+  are still required. The zone path reads each `polygon` independently
+  on one layer, without reconstructing pours.
+- The first release run had 1,989 passes and three failures. A temporary
+  directory containing `outlines` altered check selection. The same
+  binary distinguished a neutral directory, `board-outline` and
+  `top_copper`. Four additional tests plus the previous fallback case
+  failed before filename isolation and paste suffix alignment. All
+  three directory probes then passed. X2 roles remain authoritative
+  where recognized.
+
+### Repeated Boolean classification
+
+The two board gates took 201.900 worker seconds and 169.216 seconds
+of timed neck work against 120 and 60. In HVP109A the first expensive
+custom pad previously stopped the front layer at a failed difference.
+Decimal import let that opening finish and exposed subsequent pads.
+On the 157-vertex report for pad index 63, 1,529 of 2,568 sampled
+stacks included contour box construction. These are inclusive samples
+from one diagnostic run.
+
+The Boolean context now prepares the existing native line and arc
+query once per operand for strict unbounded fragment witnesses. Native
+admission and policy validation still precede use. Bounded predicate
+passes, active work scopes and other policies take the original
+one-point path. Native refusal can still reach retained winding.
+This adds operation-local storage proportional to prepared contours
+and their indexes. No persistent result or uncertainty cache was added.
+A trace regression checks two preparations across repeated witnesses
+and none in the approximate context. It distinguishes both operands
+and checks budgeted calls before and after warming.
+
+The [timings and sizes](feature-tradeoffs.md) include small-input
+regressions. CPArti and HVP109A reports matched the first decimal
+implementation byte for byte after preparation. HVP109A now returns
+neck findings on B.Cu and In1.Cu. F.Cu still stops at a typed
+unsupported line offset on custom pad index 65. A time gate includes
+that refusal. It cannot certify the geometry of the whole layer.
+
+### Verification and remaining scope
+
+The all-feature HyperDRC release run passed 2,142 tests including
+the required complex project fixtures and doctests. Also passed
+798 selected debug tests, 115 integration cases, three doctests,
+127 Hypercurve dispatch-trace tests, seven Hypercurve doctests,
+seven Easyduino and 25 fabrication tests. Counts overlap.
+Both crates built all-feature private and public docs with warnings
+denied. Clippy passed for HyperDRC all features and targets and for
+Hypercurve library and tests with dispatch tracing. Workspace
+formatting passed. The owner waived full CI. Verbose dependency
+warnings are recorded separately.
+
+The HyperDRC private and hidden inventories, excluding derived
+trait members, found 3,368/4,422 documented library items and
+3,764/4,942 in the unit configuration. The selected sources
+reached 296/296 and 310/310. Removing each comment independently
+reproduced its gap. Checked 121 expanded tests, including 59 in
+the geometry facade, plus four new Gerber tests. The separate
+Gerber declaration check identified generated `fmt`, `clone`
+and `eq` members of `GerberRole`. Checked 14 private and six
+public passages in rendered pages. A whitespace-normalized source
+comparison found 148 unchanged public function signatures and
+227 existing test bodies in the changed files, accounting for two
+private test renames. Added 21 tests. Other declarations, targets
+and feature combinations still require review.
+
+Verified 105 files (1,327,886 bytes) on local evidence branch
+`rustdoc-hyperdrc-outlines-20261215` at `c235810b3e573d8c3d6f69187630795654f9065f`.
+The record digest is
+`6033817f85b2dc432c87aae366e287d3fdb9fb814dfe82aebf75fef7c0b90363`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -44059,21 +44176,19 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
-Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
+Trace HVP109A F.Cu custom pad 65 through offset refusal. Check
+whether a failed island hides earlier independent findings.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Trace outline traversal loss when graphics become
-strokes before profile construction. Check board endpoint decisions,
-decimal ring construction and open-edge fallback. Review custom
-primitives lost before native handoff, default rectangles after
-skipped geometry and placement of justified text at nonzero angles.
+release policy. Check the remaining fallback after skipped custom primitives,
+short polygons, malformed stroke widths and justified text at nonzero
+angles. Trace multilayer zone semantics and sampled outline traversal.
 Revisit the round-cap track cost on the same board fixtures.
-Check source-grid provenance for exponents and large decimal
-denominators, malformed drill fields and finite graphics placement
+Check malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
-Follow the file applicability inventory through explicit pair assignments, mixed
-unrecognized artwork and directory names in path inference. Trace via
+Follow the file applicability inventory through explicit pair assignments and mixed
+unrecognized artwork. Trace via
 geometry, stackup and impedance comparisons and the separate board
 pair suffix parser. Check retention of independent findings on via refusal,
 clearance anchor denial and unresolved class selection. Review duplicate

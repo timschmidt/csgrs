@@ -13,17 +13,18 @@ use super::graphic_primitives::{
 };
 use super::{
     arcs::arc_center_start_angle_source, points_from_pts, stroke_width, text::text_bbox_polygon,
-    xy_from_child, xy_from_child_source,
+    xy_from_child_source,
 };
 
 /// Read the first primitives list using a default stroke width of
 /// 0.01 mm. Closed figures default to filled. Unfilled circles request
 /// 48 chords, arcs and complete cubic spans request 16, and text uses
-/// an estimated box. Straight lines and filled disks use decimal source
+/// an estimated box. Lines, rectangles, polygons and filled disks use source
 /// coordinates before placement. Arc orientation uses the decimal triple
 /// before sampling the projected arc.
 ///
-/// Missing fields, unrecognized primitives, unusable arcs and skipped
+/// A malformed line, rectangle, circle or polygon vertex blocks the
+/// pad. Unrecognized primitives, unusable arcs and skipped curve
 /// points can omit or alter geometry. The caller uses the pad size as
 /// a rectangular fallback for an empty list. A failed polygon in a
 /// nonempty list reaches checked aggregation and can block the pad.
@@ -39,58 +40,39 @@ pub(super) fn custom_pad_polygons(
 
     for primitive in primitives.children().iter().skip(1) {
         match primitive.list_name() {
-            Some("gr_rect") => {
-                let Some(start) = xy_from_child(primitive, "start") else {
-                    continue;
+            Some(kind @ ("gr_rect" | "gr_circle" | "gr_line")) => {
+                let first = if kind == "gr_circle" {
+                    "center"
+                } else {
+                    "start"
                 };
-                let Some(end) = xy_from_child(primitive, "end") else {
-                    continue;
+                let [a, b] = match super::graphic_primitives::source_pair(primitive, first) {
+                    Ok(points) => points,
+                    Err(error) => {
+                        polygons.push(super::graphic_primitives::failed(error));
+                        continue;
+                    }
                 };
-                let filled = fill_enabled(primitive, true);
-                let width = stroke_width(primitive, 0.01);
-                let rect_polygons = rect_graphic_polygons(start, end, width, filled);
-                if !filled {
-                    log::trace!(
-                        "parsed KiCad custom-pad unfilled rectangle primitive: location=({:.3},{:.3}) segments={}",
-                        location[0],
-                        location[1],
-                        rect_polygons.len()
-                    );
-                }
+                let parts = match kind {
+                    "gr_rect" => {
+                        rect_graphic_polygons(&a, &b, primitive, fill_enabled(primitive, true))
+                    }
+                    "gr_circle" => circle_graphic_polygons(
+                        &a,
+                        &b,
+                        stroke_width(primitive, 0.01),
+                        fill_enabled(primitive, true),
+                        48,
+                    ),
+                    _ => super::graphic_primitives::source_line(primitive, &a, &b)
+                        .into_iter()
+                        .collect(),
+                };
                 polygons.extend(
-                    rect_polygons
+                    parts
                         .into_iter()
                         .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
                 );
-            }
-            Some("gr_circle") => {
-                let Some(center) = super::exact_xy_from_child(primitive, "center") else {
-                    continue;
-                };
-                let Some(end) = super::exact_xy_from_child(primitive, "end") else {
-                    continue;
-                };
-                let filled = fill_enabled(primitive, true);
-                let width = stroke_width(primitive, 0.01);
-                let circle_polygons = circle_graphic_polygons(&center, &end, width, filled, 48);
-                if !filled {
-                    log::trace!(
-                        "parsed KiCad custom-pad unfilled circle primitive: location=({:.3},{:.3}) segments={}",
-                        location[0],
-                        location[1],
-                        circle_polygons.len()
-                    );
-                }
-                polygons.extend(
-                    circle_polygons
-                        .into_iter()
-                        .map(|polygon| transform_polygon(&polygon, location, angle_degrees)),
-                );
-            }
-            Some("gr_line") => {
-                if let Some((polygon, _)) = super::graphic_primitives::source_line(primitive) {
-                    polygons.push(transform_polygon(&polygon, location, angle_degrees));
-                }
             }
             Some("gr_arc") => {
                 let Some(start) = xy_from_child_source(primitive, "start") else {
@@ -127,19 +109,11 @@ pub(super) fn custom_pad_polygons(
                 );
             }
             Some("gr_poly") => {
-                let points = points_from_pts(primitive);
                 let filled = fill_enabled(primitive, true);
-                let width = stroke_width(primitive, 0.01);
-                let poly_polygons = polygon_graphic_polygons(&points, width, filled);
-                if !filled {
-                    log::trace!(
-                        "parsed KiCad custom-pad unfilled polygon primitive: location=({:.3},{:.3}) points={} segments={}",
-                        location[0],
-                        location[1],
-                        points.len(),
-                        poly_polygons.len()
-                    );
-                }
+                let poly_polygons = match super::graphic_primitives::vertices(primitive) {
+                    Ok(points) => polygon_graphic_polygons(&points, primitive, filled),
+                    Err(error) => vec![super::graphic_primitives::failed(error)],
+                };
                 polygons.extend(
                     poly_polygons
                         .into_iter()

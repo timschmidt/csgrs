@@ -14,6 +14,55 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC decimal outlines and Boolean preparation (15 December 2026)
+
+Keep exact ring admission, rational endpoint indexing and strict
+per-operand preparation. A rounded gap can change the filled set.
+The original walk also matters to contact and recess checks. Revisit
+cost on small drawings, retained query storage and the remaining
+HVP109A front copper offset refusal at the next coordinated release.
+
+Compared with `75a913df2` on Linux x86-64. The probe shuffles
+straight edges of integer squares and reverses alternate edges.
+Each group includes board loading, native area, self-contact checks
+and projection. Nine alternating release pairs ran on CPU 17
+alongside builds and tests. Each measured group retained its results.
+All areas matched the independent square formula, all traversals
+passed the contact check and all 24,729 output bytes matched.
+
+| Edges × loads | Previous median (ms) | Current median (ms) |
+| --- | ---: | ---: |
+| 4 × 48 | 6.734 | 7.377 |
+| 32 × 12 | 3.996 | 4.181 |
+| 128 × 3 | 5.512 | 3.392 |
+| 512 × 1 | 21.887 | 7.391 |
+
+Median process peak RSS was 16,944 KiB in both runs. `Polygon`
+remained 104 bytes. The release CLI grew from 46,807,728 to
+46,875,312 bytes. The development probe grew from 27,718,680 to
+27,820,640 bytes. The endpoint index uses linear storage and drops
+after stitching. Hashing and comparing large rational values still
+depend on their bit sizes.
+
+The first decimal implementation exceeded both release board
+limits. It completed more custom-pad work before an unsupported
+offset. Reusing native winding and box evidence in one strict
+Boolean context removed repeated preparation. The comparison below
+uses that first decimal implementation and the final CLI, each
+running the same four checks. It also includes the intervening
+Gerber role correction. Both boards are KiCad inputs.
+
+| Board | Elapsed seconds | Peak RSS (KiB) | Copper-neck seconds |
+| --- | ---: | ---: | ---: |
+| CPArti | 20.268 → 17.929 | 275,748 → 275,464 | 5.180 → 3.032 |
+| HVP109A | 178.842 → 64.687 | 252,184 → 252,980 | 158.993 → 44.926 |
+
+Each cell is a single observation under concurrent load. Both
+reports matched byte for byte across the change. The 201 HVP109A
+findings still include a geometry uncertainty. These are report
+completion times. They establish neither exact opening of every
+pad nor a total memory or latency bound.
+
 ### HyperDRC straight strokes and KiCad artwork (15 December 2026)
 
 Keep native perpendicular strokes and decimal placement for the

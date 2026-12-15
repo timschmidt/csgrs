@@ -18,7 +18,7 @@ use super::graphic_primitives::{
 use super::{
     CopperFeature, CopperKind, arcs::arc_center_start_angle_source, expand_copper_layers,
     midpoint_scalar, points_from_pts, rotate_translate_scalar, stroke_width,
-    text::text_bbox_polygon, xy_from_child, xy_from_child_source,
+    text::text_bbox_polygon, xy_from_child_source,
 };
 
 /// Either all selected graphics can be placed or the board load fails.
@@ -36,7 +36,8 @@ struct Graphics<'a> {
 
 /// Collect unnetted footprint artwork in board space. Parse geometry
 /// locally before applying the same KiCad placement as pad centers.
-/// An unusable required placement fails the board load. A polygon
+/// An unusable required placement or missing defining point on a
+/// selected line, rectangle or circle fails the board load. A polygon
 /// failure remains attached to its feature for downstream checks.
 pub(super) fn parse_footprint_graphics(
     footprint: &Sexp,
@@ -67,7 +68,11 @@ pub(super) fn parse_footprint_graphics(
 /// Use the exact midpoint of each decimal butt stroke as its anchor.
 fn parse_line_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for line in footprint.named_children("fp_line") {
-        if let Some((polygon, location)) = super::graphic_primitives::source_line(line) {
+        let Some([start, end]) = graphics.pair(line, "start")? else {
+            continue;
+        };
+        if let Some(polygon) = super::graphic_primitives::source_line(line, &start, &end) {
+            let location = midpoint_scalar(&start, &end);
             graphics.push(
                 line,
                 vec![polygon],
@@ -80,19 +85,15 @@ fn parse_line_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphic
     Ok(())
 }
 
-/// Build filled rectangles or separate finite side strokes. Average the
-/// two projected corners as dyadics before placing the anchor.
+/// Use opposite source corners for filled rectangles, separate side
+/// strokes and the exact midpoint anchor.
 fn parse_rect_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for rect in footprint.named_children("fp_rect") {
-        let Some(start) = xy_from_child(rect, "start") else {
-            continue;
-        };
-        let Some(end) = xy_from_child(rect, "end") else {
+        let Some([start, end]) = graphics.pair(rect, "start")? else {
             continue;
         };
         let filled = fill_enabled(rect, true);
-        let width = stroke_width(rect, 0.01);
-        let polygons = rect_graphic_polygons(start, end, width, filled);
+        let polygons = rect_graphic_polygons(&start, &end, rect, filled);
         if !filled {
             log::trace!(
                 "parsed KiCad footprint unfilled rectangle graphic: segments={}",
@@ -107,10 +108,7 @@ fn parse_rect_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphic
             } else {
                 CopperKind::Segment
             },
-            midpoint_scalar(
-                &start.map(crate::geometry::exact_real),
-                &end.map(crate::geometry::exact_real),
-            ),
+            midpoint_scalar(&start, &end),
             "KiCad footprint rectangle",
         )?;
     }
@@ -121,10 +119,7 @@ fn parse_rect_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphic
 /// while the hollow screen requests 48 chord strokes.
 fn parse_circle_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for circle in footprint.named_children("fp_circle") {
-        let Some(center) = super::exact_xy_from_child(circle, "center") else {
-            continue;
-        };
-        let Some(end) = super::exact_xy_from_child(circle, "end") else {
+        let Some([center, end]) = graphics.pair(circle, "center")? else {
             continue;
         };
         let filled = fill_enabled(circle, true);
@@ -188,20 +183,14 @@ fn parse_arc_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicR
 }
 
 /// Use the footprint origin as anchor for filled and stroked polygons.
-/// Projected vertices come from all readable pairs in the point lists.
+/// A malformed vertex blocks the entire source polygon.
 fn parse_poly_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for poly in footprint.named_children("fp_poly") {
-        let points = points_from_pts(poly);
         let filled = fill_enabled(poly, true);
-        let width = stroke_width(poly, 0.01);
-        let polygons = polygon_graphic_polygons(&points, width, filled);
-        if !filled {
-            log::trace!(
-                "parsed KiCad footprint unfilled polygon graphic: points={} segments={}",
-                points.len(),
-                polygons.len()
-            );
-        }
+        let polygons = match super::graphic_primitives::vertices(poly) {
+            Ok(points) => polygon_graphic_polygons(&points, poly, filled),
+            Err(error) => vec![super::graphic_primitives::failed(error)],
+        };
         graphics.push(
             poly,
             polygons,
@@ -267,6 +256,23 @@ fn parse_text_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphic
 }
 
 impl Graphics<'_> {
+    /// Resolve an item's layer list, dropping noncopper names.
+    fn selected_layers(&self, item: &Sexp) -> Vec<String> {
+        super::atom_values(item.named_child("layer"))
+            .map(|layers| expand_copper_layers(&layers, self.layers))
+            .unwrap_or_default()
+    }
+
+    /// Require complete defining points when a failure would omit copper.
+    /// Ignore invalid artwork confined to unrelated layers.
+    fn pair(&self, item: &Sexp, first: &str) -> GraphicResult<Option<[[Scalar; 2]; 2]>> {
+        match super::graphic_primitives::source_pair(item, first) {
+            Ok(pair) => Ok(Some(pair)),
+            Err(_) if self.selected_layers(item).is_empty() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Select copper layers before requiring placement. Share each
     /// transformed region across those layers. A missing or short
     /// drawing cannot justify dropping either native copper or errors.
@@ -281,10 +287,7 @@ impl Graphics<'_> {
         if polygons.is_empty() {
             return Ok(());
         }
-        let Some(layers) = super::atom_values(item.named_child("layer")) else {
-            return Ok(());
-        };
-        let layers = expand_copper_layers(&layers, self.layers);
+        let layers = self.selected_layers(item);
         if layers.is_empty() {
             return Ok(());
         }

@@ -103,7 +103,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let point = Curve2::from_polynomial_branch((**branch).clone())
                 .point_at_with_policy(&parameter, &self.data.policy)?
                 .into_value();
-            self.classify_point_evidence_off_boundary(carrier_index, point, other, other_operand)?
+            self.classify_point_evidence_off_boundary(carrier_index, point, other_operand)?
         } else if let BezierSplitFragment2::AlgebraicChord(chord) = fragment {
             {
                 // Complete pair replay guarantees that an open split fragment
@@ -120,7 +120,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             .classify_point_evidence_off_boundary(
                                 carrier_index,
                                 point,
-                                other,
                                 other_operand,
                             )?,
                         Classification::Uncertain(reason) => Classification::Uncertain(reason),
@@ -188,7 +187,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     return Err(self.blocked(carrier_index, reason));
                 }
             };
-            self.classify_point_evidence_off_boundary(carrier_index, point, other, other_operand)?
+            self.classify_point_evidence_off_boundary(carrier_index, point, other_operand)?
         } else if let BezierSplitFragment2::SelectedFiber(fragment) = fragment {
             let representative = match fragment
                 .representative_point(&self.data.policy)
@@ -202,7 +201,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
             self.classify_point_evidence_off_boundary(
                 carrier_index,
                 representative.into(),
-                other,
                 other_operand,
             )?
         } else {
@@ -211,7 +209,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let classification = self.classify_point_evidence_off_boundary(
                 carrier_index,
                 representative.into(),
-                other,
                 other_operand,
             )?;
             if matches!(
@@ -250,7 +247,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     match self.classify_point_evidence_off_boundary(
                         carrier_index,
                         point.into(),
-                        other,
                         other_operand,
                     )? {
                         Classification::Decided(
@@ -418,13 +414,40 @@ impl<'a> CurveRegionBooleanContext<'a> {
         &self,
         owner_carrier_index: usize,
         point: CurvePoint2,
-        boundary_region: &CurveRegion2,
         boundary_operand: CurveRegionBooleanOperand2,
     ) -> ExactCurveResult<Classification<RegionPointLocation>> {
+        let (boundary_region, slot) = match boundary_operand {
+            CurveRegionBooleanOperand2::First => (self.data.first, 0),
+            CurveRegionBooleanOperand2::Second => (self.data.second, 1),
+        };
         let direct = match &point {
             CurvePoint2(CurvePointData2::Exact(point)) => Some(
                 boundary_region
-                    .classify_point_raw(point, &self.data.policy)
+                    .classify_point_using_native(point, &self.data.policy, |region| {
+                        let policy = &self.data.policy;
+                        if *policy != CurveContext::STRICT
+                            || policy.has_bounded_exact_predicate_budget()
+                            || hypersolve::work_budget::is_active()
+                        {
+                            return region.classify_point(point, policy);
+                        }
+                        let bounds = self.data.operand_bounds[slot].get_or_init(Box::default);
+                        bounds
+                            .native_query
+                            .get_or_init(|| {
+                                #[cfg(feature = "dispatch-trace")]
+                                hyperreal::dispatch_trace::record(
+                                    "hypercurve",
+                                    "boolean-native-query",
+                                    "prepare",
+                                );
+                                Box::new(crate::prepared::RegionQuery2::from_region_view(
+                                    &region.as_view(),
+                                    policy,
+                                ))
+                            })
+                            .classify_point(point, policy)
+                    })
                     .map_err(|cause| self.invalid(owner_carrier_index, cause))?,
             ),
             CurvePoint2(CurvePointData2::Algebraic(point)) => Some(
@@ -1328,5 +1351,83 @@ impl<'a> CurveRegionBooleanContext<'a> {
             operation.apply(first_sides[0], second_sides[0]),
             operation.apply(first_sides[1], second_sides[1]),
         )))
+    }
+}
+
+/// Distinguish disjoint operands with the same point. Each strict operand
+/// should prepare its own evidence once across repeated witnesses. Budgeted
+/// calls and the approximate context must also work with no preparation.
+#[test]
+fn native_fragment_queries_are_local_to_operand_and_policy() {
+    use super::certified_successor_tests::square_region;
+    use crate::Point2;
+    use CurveRegionBooleanOperand2::{First, Second};
+    use RegionPointLocation::{Inside, Outside};
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+
+    let left = square_region(0, 0, 4, 4);
+    let right = square_region(6, 0, 10, 4);
+    for policy in [
+        CurveContext::STRICT,
+        CurveContext::APPROXIMATE_512,
+        CurveContext::STRICT,
+    ] {
+        let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
+        let check = || {
+            for (point, first, second) in
+                [(pt!(2, 1), Inside, Outside), (pt!(8, 1), Outside, Inside)]
+            {
+                for (owner, operand, expected) in [
+                    (context.data.first_carrier_count, First, first),
+                    (0, Second, second),
+                ] {
+                    assert_eq!(
+                        context
+                            .classify_point_evidence_off_boundary(
+                                owner,
+                                point.clone().into(),
+                                operand
+                            )
+                            .unwrap(),
+                        Classification::Decided(expected)
+                    );
+                }
+            }
+        };
+        let prepared = || {
+            context
+                .data
+                .operand_bounds
+                .iter()
+                .filter(|slot| {
+                    slot.get()
+                        .is_some_and(|bounds| bounds.native_query.get().is_some())
+                })
+                .count()
+        };
+        with_budget(WorkBudget::UNLIMITED, check).result.unwrap();
+        assert_eq!(prepared(), 0);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            hyperreal::dispatch_trace::reset();
+            hyperreal::dispatch_trace::with_recording(|| {
+                check();
+                check();
+            });
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "boolean-native-query",
+                    "prepare"
+                ),
+                if policy == CurveContext::STRICT { 2 } else { 0 }
+            );
+        }
+        check();
+        assert_eq!(
+            prepared(),
+            if policy == CurveContext::STRICT { 2 } else { 0 }
+        );
+        with_budget(WorkBudget::UNLIMITED, check).result.unwrap();
     }
 }

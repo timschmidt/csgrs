@@ -8,6 +8,27 @@ use crate::geometry::{Coord, LineString, MultiPolygon, Polygon, Rect};
 use crate::operations::evaluate;
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
+/// Round a native XY pair for display. Reject the whole pair if either
+/// coordinate lacks a finite projection. Distinct points can round together.
+pub(crate) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryUncertainty> {
+    crate::operations::evaluate("point-report-projection", None, || {
+        let mut result = [0.0; 2];
+        for (target, coordinate) in result.iter_mut().zip(point) {
+            *target = coordinate
+                .to_f64_lossy()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| {
+                    crate::operations::failure(
+                        "point-report-projection",
+                        None,
+                        "coordinate has no finite report value",
+                    )
+                })?;
+        }
+        Ok(result)
+    })
+}
+
 /// Enclose a scalar outward in binary64. Exact rationals convert directly. Other scalars require a certified rational interval at precision −64. Missing or unrepresentable bounds yield None.
 pub(crate) fn finite_enclosure(value: &Scalar) -> Option<[f64; 2]> {
     if let Some(value) = value.exact_rational_ref() {

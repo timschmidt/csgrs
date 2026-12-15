@@ -198,7 +198,7 @@ struct CurveRegionBooleanContextData<'a> {
     /// Cached strict line-image recognition used during straight-fragment reconstruction.
     strict_line_image_only: OnceLock<bool>,
     /// Lazy envelope caches indexed by first or second operand.
-    operand_bounds: [OnceLock<Box<RegionOperandBounds>>; 2],
+    operand_bounds: [OnceLock<Box<RegionOperandBounds<'a>>>; 2],
 }
 
 /// Successive refinement step counts for strict carrier and operand boxes in the broad phase.
@@ -206,7 +206,10 @@ const CARRIER_BOUND_REFINEMENTS: [usize; 10] = [0, 2, 4, 8, 16, 32, 64, 128, 256
 
 /// Union of an operand’s carrier envelopes, built on demand while classifying fragments.
 #[derive(Debug, Default)]
-struct RegionOperandBounds {
+struct RegionOperandBounds<'a> {
+    /// Prepared native winding and bounding evidence for this strict operand only.
+    /// Dropped with the arrangement. The borrowed native contours cannot change underneath it.
+    native_query: OnceLock<Box<crate::prepared::RegionQuery2<'a>>>,
     /// Each initialized cell holds the union at that level, or None for an empty operand. An undecided union leaves the cell unset.
     refinements: [OnceLock<Option<Aabb2>>; CARRIER_BOUND_REFINEMENTS.len()],
     /// Whether every carrier of this operand has an exact level-zero

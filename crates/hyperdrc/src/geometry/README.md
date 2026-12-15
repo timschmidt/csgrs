@@ -38,6 +38,27 @@ in the same direction as pad placement. Some local shapes, including
 text boxes, still start with finite coordinates. The separate KiCad
 track loader retains its finite rectangular body for distinct endpoints.
 
+## Decimal outlines and source grids
+
+The KiCad reader joins straight `Edge.Cuts` segments by equality
+of their rational coordinates. Reversed edges and different spellings
+of the same endpoint can meet. A gap that disappears in the drawing
+still breaks the chain. A closed walk must have at least three links
+and use every edge in its connected component. Other components are
+handled independently. An incomplete walk and its branches become
+individual 0.05 mm strips.
+
+A source polygon retains its original traversal for contact checks.
+The native region uses nonzero winding. Multiple material outlines
+can overlap or nest, so use the individual contours for cutout
+review. Arcs and Bézier graphics on the board still use chords.
+
+`SourceGridFacts` describes the input resolution. The token
+`1.20e-1` has a denominator of 1000 even though its value reduces
+to 3/25. A missing common grid can mean that the denominator did
+not fit. Use `SourceScalar::parse` to import a token directly.
+Lifting a finite `f64` preserves its exact binary value.
+
 ## Sampling and measurements
 
 A circle or rounded pad keeps its native curves when the requested

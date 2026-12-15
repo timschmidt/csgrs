@@ -4,107 +4,115 @@
 //! not electrical copper. Keeping them separate makes the main loader easier to
 //! scan and keeps arc/outline reconstruction in one place.
 
-use hyperlimit::{Point2, point2_equal};
-
-use crate::PREDICATE_POLICY;
-use crate::geometry::{
-    Polygon, arc_line_polygons, bezier_line_polygons, line_polygon, polygon_from_points,
-};
-use crate::sexp::Sexp;
-
 use super::{
-    ParsedPoint2, arcs::arc_center_start_angle_source, points_from_pts, polygons_from_pts,
-    stroke_width, xy_from_child, xy_from_child_source,
+    arcs::arc_center_start_angle_source,
+    graphic_primitives::{
+        failed, polygon_polygons, rect_polygons, source_pair, source_width, vertices,
+    },
+    points_from_pts, stroke_width, xy_from_child_source,
 };
+use crate::geometry::{Polygon, arc_line_polygons, bezier_line_polygons, stroke_polygon};
+use crate::sexp::Sexp;
+use crate::{PcbGeometryUncertainty, Scalar};
+use hyperreal::Rational;
+use std::collections::HashMap;
 
-/// Append board outlines and panel features in family order. Stitch one
-/// edge-line loop or use separate 0.05 mm strokes. Panel lines use at
-/// least 0.01 mm. Circles use native disks. Rectangles, polygons and
-/// line endpoints still use projected coordinates for construction.
-/// Arcs and cubic spans request 24 chords. Missing data, unrecognized
-/// layers and failed arc reconstruction can omit graphics.
+/// Select a board destination for the first layer atom. Ignore
+/// unrelated graphics before parsing their coordinates.
+fn destination<'a>(
+    item: &Sexp,
+    edge: &'a mut Vec<Polygon>,
+    panel: &'a mut Vec<Polygon>,
+) -> Option<&'a mut Vec<Polygon>> {
+    if is_edge_cuts(item) {
+        Some(edge)
+    } else if is_panel_layer(item) {
+        Some(panel)
+    } else {
+        None
+    }
+}
+
+/// Append board outlines and panel features in family order. Stitch
+/// Edge.Cuts components independently. Open chains use 0.05 mm strokes.
+/// Panel lines use at least 0.01 mm. Lines, disks, rectangles and
+/// polygons retain source coordinates. Arcs and cubic spans request
+/// 24 chords. Missing data, unrecognized layers and failed arc
+/// reconstruction can omit graphics.
 pub(super) fn parse_graphics(
     root: &Sexp,
     edge_polygons: &mut Vec<Polygon<f64>>,
     panel_polygons: &mut Vec<Polygon<f64>>,
 ) {
     let mut edge_lines = Vec::new();
-
     for line in root.named_children("gr_line") {
-        let Some(start) = xy_from_child_source(line, "start") else {
+        let Some(output) = destination(line, edge_polygons, panel_polygons) else {
             continue;
         };
-        let Some(end) = xy_from_child_source(line, "end") else {
-            continue;
+        let [start, end] = match source_pair(line, "start") {
+            Ok(points) => points,
+            Err(error) => {
+                output.push(failed(error));
+                continue;
+            }
         };
-        let width = stroke_width(line, 0.05);
         if is_edge_cuts(line) {
-            edge_lines.push(EdgeLine { start, end });
-        } else if is_panel_layer(line)
-            && let Some(polygon) = line_polygon(start.approximate, end.approximate, width.max(0.01))
-        {
-            panel_polygons.push(polygon);
+            edge_lines.push([start, end]);
+        } else if start != end {
+            let width = source_width(line, "0.05");
+            let floor = crate::scalar::scalar("0.01");
+            output.push(match crate::scalar::try_compare(&width, &floor) {
+                Ok(order) => {
+                    stroke_polygon(&start, &end, if order.is_lt() { &floor } else { &width })
+                }
+                Err(error) => failed(error),
+            });
         }
     }
-
-    if let Some(outline) = closed_polygon_from_lines(&edge_lines) {
-        edge_polygons.push(outline);
-    } else {
-        for line in edge_lines {
-            if let Some(polygon) = line_polygon(line.start.approximate, line.end.approximate, 0.05)
-            {
-                edge_polygons.push(polygon);
-            }
+    if !edge_lines.is_empty() {
+        match crate::operations::evaluate("kicad-edge-lines", None, || stitch(&edge_lines)) {
+            Ok(outlines) => edge_polygons.extend(outlines),
+            Err(error) => edge_polygons.push(failed(error)),
         }
     }
 
     for rect in root.named_children("gr_rect") {
-        let Some(start) = xy_from_child(rect, "start") else {
+        let Some(output) = destination(rect, edge_polygons, panel_polygons) else {
             continue;
         };
-        let Some(end) = xy_from_child(rect, "end") else {
-            continue;
+        let [start, end] = match source_pair(rect, "start") {
+            Ok(points) => points,
+            Err(error) => {
+                output.push(failed(error));
+                continue;
+            }
         };
-        let polygon = polygon_from_points(vec![start, [end[0], start[1]], end, [start[0], end[1]]]);
-        if is_edge_cuts(rect) {
-            edge_polygons.push(polygon);
-        } else if is_panel_layer(rect) {
-            panel_polygons.push(polygon);
-        }
+        output.extend(rect_polygons(&start, &end, rect, true));
     }
 
     for circle in root.named_children("gr_circle") {
-        let Some(center) = super::exact_xy_from_child(circle, "center") else {
+        let Some(output) = destination(circle, edge_polygons, panel_polygons) else {
             continue;
         };
-        let Some(end) = super::exact_xy_from_child(circle, "end") else {
-            continue;
+        let [center, end] = match source_pair(circle, "center") {
+            Ok(points) => points,
+            Err(error) => {
+                output.push(failed(error));
+                continue;
+            }
         };
-        let polygons = super::graphic_primitives::circle_polygons(&center, &end, 0., true, 64);
-        if is_edge_cuts(circle) {
-            edge_polygons.extend(polygons);
-        } else if is_panel_layer(circle) {
-            panel_polygons.extend(polygons);
-        }
+        output.extend(super::graphic_primitives::circle_polygons(
+            &center, &end, 0., true, 64,
+        ));
     }
 
     for poly in root.named_children("gr_poly") {
-        let polygons = polygons_from_pts(poly);
-        if polygons.is_empty() {
+        let Some(output) = destination(poly, edge_polygons, panel_polygons) else {
             continue;
-        }
-        if is_edge_cuts(poly) {
-            log::trace!(
-                "parsed KiCad Edge.Cuts polygon graphics: count={}",
-                polygons.len()
-            );
-            edge_polygons.extend(polygons);
-        } else if is_panel_layer(poly) {
-            log::trace!(
-                "parsed KiCad panel polygon graphics: count={}",
-                polygons.len()
-            );
-            panel_polygons.extend(polygons);
+        };
+        match vertices(poly) {
+            Ok(points) => output.extend(polygon_polygons(&points, poly, true)),
+            Err(error) => output.push(failed(error)),
         }
     }
 
@@ -160,71 +168,131 @@ pub(super) fn parse_graphics(
     }
 }
 
-/// An unoriented candidate for a single Edge.Cuts chain.
-#[derive(Clone, Debug)]
-struct EdgeLine {
-    /// First authored endpoint with its projection for final construction.
-    start: ParsedPoint2,
-    /// Second endpoint, also eligible to start a reversed link.
-    end: ParsedPoint2,
+/// One occurrence per source segment, in file order.
+type EdgeLine = [[Scalar; 2]; 2];
+
+/// Index rational endpoints by their mathematical values. Equal decimal
+/// spellings and equivalent fractions share one vertex. A future nonrational
+/// parser must supply its own equality proof before entering this path.
+fn endpoint(point: &[Scalar; 2]) -> Result<[Rational; 2], PcbGeometryUncertainty> {
+    let coordinate = |v: &Scalar| {
+        v.exact_rational().ok_or_else(|| {
+            crate::operations::failure("kicad-edge-lines", None, "nonrational endpoint")
+        })
+    };
+    Ok([coordinate(&point[0])?, coordinate(&point[1])?])
 }
 
-/// Follow the first remaining match in either direction. Require at least
-/// three links and a return to the first point after using every edge.
-/// A break or second loop selects the independent stroke fallback. The
-/// quadratic search does not validate simplicity or preserve decimal
-/// coordinates beyond the stitching decisions.
-fn closed_polygon_from_lines(lines: &[EdgeLine]) -> Option<Polygon<f64>> {
-    let first = lines.first()?;
-    let mut remaining = lines[1..].to_vec();
-    let mut points = vec![first.start.clone(), first.end.clone()];
+/// Endpoint incidence before choosing a traversal. Vertex numbers
+/// follow first appearance and never depend on hash table order.
+struct Incidence {
+    /// Two vertex indices per source line, in the authored direction.
+    edges: Vec<[usize; 2]>,
+    /// Reverse source order so popping chooses the earliest unused line.
+    at: Vec<Vec<usize>>,
+}
 
-    while !remaining.is_empty() {
-        let current = points.last()?;
-        // KiCad Edge.Cuts commonly arrives as unordered line segments. We stitch
-        // exact endpoint matches before falling back to stroked line geometry.
-        let (index, next) = remaining.iter().enumerate().find_map(|(index, line)| {
-            if same_point(current, &line.start) {
-                Some((index, line.end.clone()))
-            } else if same_point(current, &line.end) {
-                Some((index, line.start.clone()))
-            } else {
-                None
-            }
-        })?;
-
-        points.push(next);
-        remaining.remove(index);
+impl Incidence {
+    /// Borrow immutable canonical magnitudes for hashing. Raw ratio parts
+    /// can carry common factors. Include the sign even when magnitudes match.
+    fn build(lines: &[EdgeLine]) -> Result<Self, PcbGeometryUncertainty> {
+        let coordinates = lines
+            .iter()
+            .map(|[a, b]| Ok([endpoint(a)?, endpoint(b)?]))
+            .collect::<Result<Vec<_>, PcbGeometryUncertainty>>()?;
+        let mut ids = HashMap::new();
+        let mut at = Vec::new();
+        let mut edges = Vec::with_capacity(lines.len());
+        for (i, line) in coordinates.iter().enumerate() {
+            edges.push(line.each_ref().map(|point| {
+                let key = point
+                    .each_ref()
+                    .map(|v| (v.sign(), v.numerator(), v.denominator()));
+                let id = *ids.entry(key).or_insert_with(|| {
+                    at.push(Vec::new());
+                    at.len() - 1
+                });
+                at[id].push(i);
+                id
+            }));
+        }
+        for list in &mut at {
+            list.reverse();
+        }
+        Ok(Self { edges, at })
     }
 
-    if points.len() >= 4 && same_point(&points[0], points.last()?) {
-        Some(polygon_from_points(
-            points.into_iter().map(|point| point.approximate).collect(),
-        ))
-    } else {
+    /// Remove stale incidences lazily, including the second copy of a self-loop.
+    fn next(&mut self, vertex: usize, used: &[bool]) -> Option<usize> {
+        let list = &mut self.at[vertex];
+        while let Some(i) = list.pop() {
+            if !used[i] {
+                return Some(i);
+            }
+        }
         None
     }
+
+    /// Drain every branch reachable from the walk. Each newly discovered
+    /// edge contributes both its endpoints to this iterative search.
+    fn complete_component(&mut self, walk: &mut Vec<usize>, used: &mut [bool]) {
+        let mut cursor = 0;
+        while cursor < walk.len() {
+            for vertex in self.edges[walk[cursor]] {
+                while let Some(i) = self.next(vertex, used) {
+                    used[i] = true;
+                    walk.push(i);
+                }
+            }
+            cursor += 1;
+        }
+    }
 }
 
-/// Check source equality under STRICT. An undecided result prevents a
-/// match and can force the stroke fallback. Only rational KiCad points
-/// reach this comparison.
-fn same_point(left: &ParsedPoint2, right: &ParsedPoint2) -> bool {
-    // Outline stitching changes imported topology before board-level checks
-    // run, so endpoint equality must be exact after lifting finite parser
-    // coordinates. Decimal KiCad tokens carry exact `Real` values and
-    // shared-denominator facts. Route equality through `hyperlimit` rather than
-    // a local tolerance.
-    let left = exact_point(left);
-    let right = exact_point(right);
-    point2_equal(&left, &right, PREDICATE_POLICY)
-        .value()
-        .unwrap_or(false)
-}
-
-/// Extract the two source scalars without their finite projections.
-fn exact_point(point: &ParsedPoint2) -> Point2 {
-    Point2::new(point.exact[0].clone(), point.exact[1].clone())
+/// Follow the first unused incident edge in either direction, starting
+/// with the earliest remaining source record. Only fill a closed walk
+/// of at least three links that exhausts its connected component. Keep
+/// a failed walk and all its attached branches as separate strips.
+/// Preserve source order for independent rings and fallback strokes.
+///
+/// Each endpoint occurs twice in the index for a self-loop. Each incidence
+/// is removed at most once. Hashing and equality include rational costs.
+/// The index needs linear storage. Hypercurve owns subsequent nonzero
+/// fill. Self-contact and cutout checks receive the individual contours.
+fn stitch(lines: &[EdgeLine]) -> Result<Vec<Polygon>, PcbGeometryUncertainty> {
+    let mut graph = Incidence::build(lines)?;
+    let mut used = vec![false; lines.len()];
+    let mut output = vec![None; lines.len()];
+    let width = crate::scalar::scalar("0.05");
+    for seed in 0..lines.len() {
+        if used[seed] {
+            continue;
+        }
+        let start = graph.edges[seed][0];
+        let mut point = start;
+        let mut walk = Vec::new();
+        let mut points = vec![lines[seed][0].clone()];
+        while let Some(next) = graph.next(point, &used) {
+            used[next] = true;
+            walk.push(next);
+            let other = usize::from(graph.edges[next][0] == point);
+            point = graph.edges[next][other];
+            points.push(lines[next][other].clone());
+        }
+        let count = walk.len();
+        graph.complete_component(&mut walk, &mut used);
+        if point == start && count >= 3 && count == walk.len() {
+            output[seed] = Some(Polygon::from_source_ring(&points));
+        } else {
+            for i in walk {
+                let [a, b] = &lines[i];
+                if a != b {
+                    output[i] = Some(stroke_polygon(a, b, &width));
+                }
+            }
+        }
+    }
+    Ok(output.into_iter().flatten().collect())
 }
 
 /// Match the first layer atom against the case-sensitive board edge name.

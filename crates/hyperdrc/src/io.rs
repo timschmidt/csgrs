@@ -203,7 +203,8 @@ pub fn converted_gerber_file(path: PathBuf, origin: &Path) -> DiscoveredFile {
     }
 }
 
-/// Discover Gerber-like layer files in a directory.
+/// Return matching immediate files in path order with their directory
+/// of origin. Directory and entry read failures carry path context.
 pub fn discover_gerber_dir(directory: &Path) -> Result<Vec<DiscoveredFile>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(directory)
@@ -228,7 +229,8 @@ pub fn discover_gerber_dir(directory: &Path) -> Result<Vec<DiscoveredFile>> {
     Ok(files)
 }
 
-/// Recursively discover Gerber-like layer files in an extracted package tree.
+/// Collect matching files under an extracted directory, retaining the
+/// archive as origin. Sort by path and propagate directory read errors.
 pub fn discover_gerber_tree_from_archive(
     directory: &Path,
     archive: &Path,
@@ -239,6 +241,8 @@ pub fn discover_gerber_tree_from_archive(
     Ok(files)
 }
 
+/// Traverse child directories and append matches to the shared output.
+/// Sorting happens once after traversal.
 fn discover_gerber_tree_inner(
     directory: &Path,
     archive: &Path,
@@ -400,7 +404,17 @@ fn discover_package_sidecars_tree_inner(
     Ok(())
 }
 
-/// Return true when a path looks like a Gerber layer export.
+/// Isolate the artwork name used in role heuristics, accepting
+/// slash and backslash separators in recorded package paths. Keep
+/// the original path for discovery, diagnostics and source identity.
+pub(crate) fn artwork_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Check a UTF-8 filename for a known Gerber extension, a `gerber_`
+/// prefix or a copper, silk, mask, paste or outline keyword. Include
+/// both `gtp`/`gbp` and `gpt`/`gpb` paste conventions. Return false
+/// without a readable filename. No file contents are inspected.
 pub fn is_gerber_path(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -424,6 +438,8 @@ pub fn is_gerber_path(path: &Path) -> bool {
                 | "gm1"
                 | "gm2"
                 | "gml"
+                | "gtp"
+                | "gbp"
                 | "gpb"
                 | "gpt"
         )

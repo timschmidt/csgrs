@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC decimal outlines and artwork roles (2026-12-15)
+
+- Regenerate KiCad outline, panel and copper baselines. Straight
+  board edges, rectangles, polygons, custom pad and footprint
+  polygon coordinates and zone outlines now survive decimal import.
+  The loader reads zone `polygon` records and does not reconstruct pours.
+  Equal report coordinates can represent distinct endpoints.
+  Self-contact review can see the original walk even after filling.
+- A detached open chain no longer prevents a separate closed loop
+  from filling. A branch left over after a walk closes keeps that
+  whole component on the individual 0.05 mm stroke path. Separate
+  closed loops contribute material independently. Review possible
+  cutouts before relying on the filled outline.
+- Check load errors and retained geometry failures for malformed
+  point pairs and vertices. A bad supported custom primitive can now
+  prevent use of the pad even alongside valid shapes. Unsupported
+  shapes and some incomplete records can still be skipped.
+- If you inspect `SourceGridFacts`, handle `ExactLiftKind::Unknown`
+  even with a known unit. Decimal exponents shift the written grid.
+  Fractions use their written denominator. A missing or overflowing
+  denominator alone gives no evidence of a binary64 source.
+- Check Gerber role overrides after discovery. Filename heuristics
+  ignore parent directories, including archive extraction paths.
+  Paste discovery and check selection recognize both `gtp`/`gbp`
+  and `gpt`/`gpb`. A recognized X2 file function still takes priority.
+
 ## HyperDRC straight strokes and KiCad artwork (2026-12-15)
 
 - `geometry::line_polygon` imports finite coordinates and width exactly.

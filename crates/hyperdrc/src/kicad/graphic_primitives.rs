@@ -5,37 +5,55 @@
 //! so those parser paths do not drift apart.
 
 use super::exact_xy_from_child;
-use crate::geometry::{
-    Polygon, arc_line_polygons, line_polygon, place_polygon, polygon_from_points, source_circle,
-    stroke_polygon,
-};
+use crate::geometry::{Polygon, arc_line_polygons, place_polygon, source_circle, stroke_polygon};
 use crate::sexp::Sexp;
 use crate::{PcbGeometryUncertainty, Scalar};
 
-/// Read decimal endpoints and stroke a source line before placement.
-/// Skip missing endpoint pairs, coincident points and nonpositive widths.
-/// An unreadable width falls through to the nested width or the default.
-pub(super) fn source_line(item: &Sexp) -> Option<(Polygon, [Scalar; 2])> {
-    let a = exact_xy_from_child(item, "start")?;
-    let b = exact_xy_from_child(item, "end")?;
+/// Read both defining points of a line, rectangle or circle. A missing
+/// or invalid coordinate prevents construction and anchor selection.
+pub(super) fn source_pair(
+    item: &Sexp,
+    first: &str,
+) -> Result<[[Scalar; 2]; 2], PcbGeometryUncertainty> {
+    let read = |field: &str| {
+        exact_xy_from_child(item, field).ok_or_else(|| {
+            crate::operations::failure(
+                "kicad-graphic",
+                item.list_name(),
+                format!("missing or invalid {field} point"),
+            )
+        })
+    };
+    Ok([read(first)?, read("end")?])
+}
+
+/// Stroke a source line before placement. Skip coincident points and
+/// nonpositive widths. An unreadable width falls through to the nested
+/// width or the default.
+pub(super) fn source_line(item: &Sexp, a: &[Scalar; 2], b: &[Scalar; 2]) -> Option<Polygon> {
     if a == b {
         return None;
     }
-    let read =
-        |node: &Sexp| crate::scalar::parse_source_scalar(node.named_child("width")?.atom_at(1)?);
-    let width = read(item)
-        .or_else(|| item.named_child("stroke").and_then(read))
-        .unwrap_or_else(|| crate::scalar::scalar("0.01"));
-    let anchor = super::midpoint_scalar(&a, &b);
+    let width = source_width(item, "0.01");
     match crate::scalar::try_compare(&width, &Scalar::zero()) {
-        Ok(order) if order.is_gt() => Some((stroke_polygon(&a, &b, &width), anchor)),
+        Ok(order) if order.is_gt() => Some(stroke_polygon(a, b, &width)),
         Ok(_) => None,
-        Err(error) => Some((failed(error), anchor)),
+        Err(error) => Some(failed(error)),
     }
 }
 
+/// Read an exact direct or nested stroke width before using a trusted
+/// decimal default. A malformed width retains the historical fallback.
+pub(super) fn source_width(item: &Sexp, default: &str) -> Scalar {
+    let read =
+        |node: &Sexp| crate::scalar::parse_source_scalar(node.named_child("width")?.atom_at(1)?);
+    read(item)
+        .or_else(|| item.named_child("stroke").and_then(read))
+        .unwrap_or_else(|| crate::scalar::scalar(default))
+}
+
 /// Carry an unavailable graphic through aggregation without a fabricated drawing.
-fn failed(error: PcbGeometryUncertainty) -> Polygon {
+pub(super) fn failed(error: PcbGeometryUncertainty) -> Polygon {
     Polygon::from_exact_region(
         hypercurve::CurveRegion2::empty(),
         Default::default(),
@@ -54,20 +72,21 @@ pub(super) fn fill_enabled(item: &Sexp, default_filled: bool) -> bool {
         .unwrap_or(default_filled)
 }
 
-/// Use opposite corners to form an axis-aligned ring. Filled figures
-/// ignore the stroke width. Otherwise stroke each usable side separately.
+/// Use opposite decimal corners to define an axis-aligned ring. Filled
+/// figures ignore the stroke width. Otherwise stroke each usable side.
 pub(super) fn rect_polygons(
-    start: [f64; 2],
-    end: [f64; 2],
-    width: f64,
+    start: &[Scalar; 2],
+    end: &[Scalar; 2],
+    item: &Sexp,
     filled: bool,
-) -> Vec<Polygon<f64>> {
-    let corners = [start, [end[0], start[1]], end, [start[0], end[1]]];
-    if filled {
-        return vec![polygon_from_points(corners.to_vec())];
-    }
-
-    closed_stroke_polygons(&corners, width)
+) -> Vec<Polygon> {
+    let corners = [
+        start.clone(),
+        [end[0].clone(), start[1].clone()],
+        end.clone(),
+        [start[0].clone(), end[1].clone()],
+    ];
+    polygon_polygons(&corners, item, filled)
 }
 
 /// Compute the radius from the squared source displacement. A filled
@@ -113,39 +132,53 @@ pub(super) fn circle_polygons(
         .collect()
 }
 
-/// Require three positions for a filled polygon. Otherwise stroke
-/// the supplied path, closing it only for three or more positions.
-pub(super) fn polygon_polygons(points: &[[f64; 2]], width: f64, filled: bool) -> Vec<Polygon<f64>> {
-    if filled {
-        if points.len() < 3 {
-            return Vec::new();
-        }
-        return vec![polygon_from_points(points.to_vec())];
-    }
-
-    closed_stroke_polygons(points, width)
+/// Read every xy record in order from all point lists. One invalid
+/// pair invalidates the path so its neighbors cannot acquire a new edge.
+pub(super) fn vertices(item: &Sexp) -> Result<Vec<[Scalar; 2]>, PcbGeometryUncertainty> {
+    item.named_children("pts")
+        .flat_map(|pts| pts.named_children("xy"))
+        .enumerate()
+        .map(|(i, xy)| {
+            super::source_xy(xy)
+                .map(|pair| pair.map(|v| v.value))
+                .ok_or_else(|| {
+                    crate::operations::failure(
+                        "kicad-polygon",
+                        None,
+                        format!("invalid xy at vertex {}", i + 1),
+                    )
+                })
+        })
+        .collect()
 }
 
-/// Stroke consecutive pairs with positive finite width. Skip unusable
-/// segments, keep a two-point line open and avoid a second closing edge.
-/// Rectangular strokes can leave gaps at turns.
-fn closed_stroke_polygons(points: &[[f64; 2]], width: f64) -> Vec<Polygon<f64>> {
-    if points.len() < 2 || width <= 0.0 || !width.is_finite() {
-        return Vec::new();
+/// Require three positions for a filled polygon. For an unfilled path,
+/// stroke the source sides with perpendicular ends and a positive width.
+/// Keep a two-point line open. Close longer paths once, skipping repeated
+/// neighbors. Separate rectangles can leave gaps at turns.
+pub(super) fn polygon_polygons(points: &[[Scalar; 2]], item: &Sexp, filled: bool) -> Vec<Polygon> {
+    if filled {
+        return if points.len() < 3 {
+            vec![]
+        } else {
+            vec![Polygon::from_source_ring(points)]
+        };
     }
-
-    let mut polygons = points
-        .windows(2)
-        .filter_map(|edge| line_polygon(edge[0], edge[1], width))
-        .collect::<Vec<_>>();
-
-    if points.len() >= 3
-        && let (Some(first), Some(last)) = (points.first(), points.last())
-        && first != last
-        && let Some(closing) = line_polygon(*last, *first, width)
-    {
-        polygons.push(closing);
+    if points.len() < 2 {
+        return vec![];
     }
-
-    polygons
+    let width = source_width(item, "0.01");
+    match crate::scalar::try_compare(&width, &Scalar::zero()) {
+        Ok(order) if order.is_gt() => {}
+        Ok(_) => return vec![],
+        Err(error) => return vec![failed(error)],
+    }
+    let count = if points.len() == 2 { 1 } else { points.len() };
+    points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .take(count)
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| stroke_polygon(a, b, &width))
+        .collect()
 }

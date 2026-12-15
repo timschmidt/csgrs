@@ -51,7 +51,9 @@ pub fn board_outline_self_intersection_readiness(
 /// input values. Grid metadata cannot recover discarded token digits
 /// or change an incidence decision.
 ///
-/// Disjoint boxes can clear line input. Otherwise use Hypercurve
+/// Disjoint boxes can clear dyadic line input. Source rings from
+/// decimal tokens retain a native contour before regularization.
+/// For these and the remaining dyadic cases use Hypercurve
 /// contour events for lines and arcs. Other carriers
 /// need both off-diagonal replay on each curve and pairwise replay.
 /// Only matching endpoint parameters establish ordinary connectivity.
@@ -142,6 +144,20 @@ impl Screen {
                     }
                     findings.push(row.with_subjects(subjects));
                 };
+                if let crate::projection::NativeProfile::Retained(polygon) = profile
+                    && let Some(contour) = polygon.source_contour()
+                {
+                    markers.input = Some(polygon);
+                    let result = match self {
+                        Self::Contacts => markers.contacts(contour),
+                        Self::Corners => markers.corners(contour),
+                    };
+                    markers.input = None;
+                    if let Err(error) = result {
+                        record(Some(0), error);
+                    }
+                    continue;
+                }
                 if let crate::projection::NativeProfile::Retained(polygon) = profile
                     && let Some((outer, holes)) = polygon.outline_rings()
                 {

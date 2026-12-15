@@ -44,9 +44,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use hyperreal::Real;
 
-use crate::geometry::{
-    Polygon, SourceGridFacts, SourceScalar, SourceUnit, polygon_from_points, polygons_to_profile,
-};
+use crate::geometry::{Polygon, SourceGridFacts, SourceScalar, SourceUnit, polygons_to_profile};
 use crate::sexp::{self, Sexp};
 use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 
@@ -55,8 +53,9 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// where supported. Via centers and local drill offsets accept source
 /// decimals beyond the finite display range. Required report markers
 /// can still fail. Footprint and custom-pad straight lines and filled
-/// circles retain decimal coordinates, as do board circles. Other
-/// graphics, zone boundaries and some track bodies pass
+/// circles retain decimal coordinates, as do board circles, lines,
+/// rectangles, polygon vertices and zone boundaries. Malformed polygon
+/// vertices leave a failed profile. Arcs, cubics, text and some tracks pass
 /// through finite geometry. Loading alone cannot certify source fidelity.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
@@ -66,7 +65,8 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// # Errors
 ///
 /// File and S-expression errors carry the source path. A malformed
-/// footprint placement needed by selected copper graphics returns a
+/// placement needed by footprint copper or an invalid defining point
+/// on a selected footprint line, rectangle or circle returns a
 /// [`PcbGeometryUncertainty`] with path context.
 /// Straight tracks require one `start` and `end` pair and one nonnegative
 /// `width`. Malformed fields, unresolved signs, exhausted shared work budgets,
@@ -401,9 +401,11 @@ fn drill_location_from_pad_scalar(
     location
 }
 
-/// Import each zone outline as an independent finite polygon on the first
-/// `layer` or `unknown`. Anchor it at the first readable source vertex.
-/// This skips fill reconstruction, clearances and multilayer expansion.
+/// Import each zone outline as an independent source ring on the first
+/// `layer` or `unknown`. Use its first vertex as the anchor. Fewer than
+/// three positions contribute nothing. Malformed rings retain a failed
+/// region and a diagnostic origin. This skips fill reconstruction,
+/// clearances and multilayer expansion.
 fn parse_zones(root: &Sexp, nets: &HashMap<i32, String>, copper: &mut Vec<CopperFeature>) {
     for zone in root.named_children("zone") {
         let net = net_name(zone, nets);
@@ -413,39 +415,25 @@ fn parse_zones(root: &Sexp, nets: &HashMap<i32, String>, copper: &mut Vec<Copper
             .unwrap_or("unknown")
             .to_string();
         for polygon_source in zone.named_children("polygon") {
-            let location = points_from_pts_source(polygon_source)
-                .into_iter()
-                .next()
-                .map(|point| point.exact)
-                .unwrap_or_else(exact_origin);
-            for polygon in polygons_from_pts(polygon_source) {
-                copper.push(CopperFeature {
-                    layer: layer.clone(),
-                    net: net.clone(),
-                    kind: CopperKind::Zone,
-                    location: location.clone(),
-                    region: polygons_to_profile(
-                        vec![polygon],
-                        Some(LayerMetadata {
-                            name: "KiCad zone".to_string(),
-                        }),
-                    ),
-                });
-            }
+            let (location, polygon) = match graphic_primitives::vertices(polygon_source) {
+                Ok(points) if points.len() < 3 => continue,
+                Ok(points) => (points[0].clone(), Polygon::from_source_ring(&points)),
+                Err(error) => (exact_origin(), graphic_primitives::failed(error)),
+            };
+            copper.push(CopperFeature {
+                layer: layer.clone(),
+                net: net.clone(),
+                kind: CopperKind::Zone,
+                location: location.clone(),
+                region: polygons_to_profile(
+                    vec![polygon],
+                    Some(LayerMetadata {
+                        name: "KiCad zone".to_string(),
+                    }),
+                ),
+            });
         }
     }
-}
-
-/// Build one finite polygon from at least three readable vertices. Return
-/// an empty list for shorter sequences. No simplicity check runs here.
-pub(super) fn polygons_from_pts(parent: &Sexp) -> Vec<Polygon<f64>> {
-    let points = points_from_pts(parent);
-
-    if points.len() < 3 {
-        return Vec::new();
-    }
-
-    vec![polygon_from_points(points)]
 }
 
 /// Project the retained source vertices into binary64 in encounter order.

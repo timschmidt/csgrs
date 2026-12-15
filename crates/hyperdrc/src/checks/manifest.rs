@@ -12,7 +12,9 @@ use crate::report::{Severity, Violation};
 const DEFAULT_GENERATED_DATE_STALE_DAYS: i64 = 90;
 
 #[derive(Clone, Debug)]
-/// Public data model for `ManifestGerberLayer`.
+/// Artwork identity and parsed declarations used for package review.
+/// Recognized X2 functions take precedence over role hints in the
+/// filename and layer label. Keep paths intact for attribution.
 pub struct ManifestGerberLayer {
     /// Human-readable layer name from the geometry parser.
     pub name: String,
@@ -150,18 +152,31 @@ impl Default for ManifestRequirements {
     }
 }
 
+/// Role used to count manufacturing layers and identify missing partners.
+/// Manifest review and selection of executable checks have distinct rules.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum GerberRole {
+    /// Front conductor layer.
     TopCopper,
+    /// Back conductor layer.
     BottomCopper,
+    /// Conductor without a recognized outer side.
     InnerCopper,
+    /// Front solder-mask openings.
     TopMask,
+    /// Back solder-mask openings.
     BottomMask,
+    /// Front stencil artwork.
     TopPaste,
+    /// Back stencil artwork.
     BottomPaste,
+    /// Front printed legend.
     TopSilk,
+    /// Back printed legend.
     BottomSilk,
+    /// Profile or mechanical routing candidate.
     Outline,
+    /// No recognized role from either metadata or names.
     Other,
 }
 
@@ -1302,6 +1317,9 @@ fn looks_revision_value(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '.')
 }
 
+/// Prefer recognized X2 metadata, then inspect the filename and layer
+/// label after dropping their parent directories. Outline hints precede
+/// copper, mask, paste and legend. A heuristic match cannot prove intent.
 fn classify_gerber_role(layer: &ManifestGerberLayer) -> GerberRole {
     if let Some(role) = layer
         .file_function
@@ -1311,8 +1329,8 @@ fn classify_gerber_role(layer: &ManifestGerberLayer) -> GerberRole {
         return role;
     }
 
-    let path = layer.source_path.to_ascii_lowercase();
-    let name = layer.name.to_ascii_lowercase();
+    let path = crate::io::artwork_name(&layer.source_path).to_ascii_lowercase();
+    let name = crate::io::artwork_name(&layer.name).to_ascii_lowercase();
     let combined = format!("{path} {name}");
 
     if has_any(
@@ -1429,6 +1447,7 @@ fn classify_gerber_role(layer: &ManifestGerberLayer) -> GerberRole {
     }
 }
 
+/// Map X2 function and side to a package role. Unsided copper counts as inner copper. Other unsided surface functions need filename hints.
 fn classify_file_function(file_function: &str) -> Option<GerberRole> {
     let tokens = file_function_tokens(file_function);
     let function = tokens.first()?;
@@ -1459,6 +1478,7 @@ fn classify_file_function(file_function: &str) -> Option<GerberRole> {
     }
 }
 
+/// Normalize nonempty comma fields to ASCII lowercase, dropping whitespace, hyphens and underscores.
 fn file_function_tokens(file_function: &str) -> Vec<String> {
     file_function
         .split(',')
@@ -1474,6 +1494,7 @@ fn file_function_tokens(file_function: &str) -> Vec<String> {
         .collect()
 }
 
+/// Prefer front or L1 when present, then check for explicit back tokens.
 fn file_function_side(tokens: &[String]) -> Option<GerberSide> {
     if tokens
         .iter()
@@ -1490,10 +1511,12 @@ fn file_function_side(tokens: &[String]) -> Option<GerberSide> {
     }
 }
 
+/// Check for any case-sensitive substring without splitting words.
 fn has_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
+/// Count occurrences of one package role, including duplicate files.
 fn role_count(classified: &[(&ManifestGerberLayer, GerberRole)], role: GerberRole) -> usize {
     classified
         .iter()
@@ -2256,6 +2279,24 @@ mod tests {
         check_x2_creation_date_consistency, classify_file_function, classify_gerber_role,
         file_manifest_readiness, normalize_date_token,
     };
+
+    /// Ignore both styles of parent directory for layer labels and
+    /// paths. Preserve X2 metadata precedence and the filename itself.
+    #[test]
+    fn gerber_parent_names_cannot_change_manifest_roles() {
+        for prefix in ["board-outline/", r"top_copper\", "profile/board/"] {
+            for (name, role) in [
+                ("x.gbr", GerberRole::Other),
+                ("x.GTL", GerberRole::TopCopper),
+                ("board.B.Mask.gbr", GerberRole::BottomMask),
+            ] {
+                let mut source = layer(&format!("{prefix}{name}"));
+                assert_eq!(classify_gerber_role(&source), role);
+                source.file_function = Some("Paste,Bot".into());
+                assert_eq!(classify_gerber_role(&source), GerberRole::BottomPaste);
+            }
+        }
+    }
 
     #[test]
     fn complete_gerber_package_with_full_manufacturing_roles_has_no_manifest_gaps() {
@@ -3621,6 +3662,7 @@ mod tests {
         assert!(slugs.contains(&"package:partial-gerber-coordinate-format-evidence".to_string()));
     }
 
+    /// Use the same label and source path with no X2 declarations.
     fn layer(path: &str) -> ManifestGerberLayer {
         ManifestGerberLayer {
             name: path.to_string(),

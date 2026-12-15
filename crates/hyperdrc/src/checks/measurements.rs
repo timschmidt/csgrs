@@ -129,26 +129,8 @@ pub(super) fn polygon_center_scalar(
     })
 }
 
-/// Round a native XY pair for display. Reject the whole pair if either
-/// coordinate lacks a finite projection. Distinct points can round together.
-pub(super) fn report_point(point: &[Scalar; 2]) -> Result<[f64; 2], PcbGeometryUncertainty> {
-    crate::operations::evaluate("point-report-projection", None, || {
-        let mut result = [0.0; 2];
-        for (target, coordinate) in result.iter_mut().zip(point) {
-            *target = coordinate
-                .to_f64_lossy()
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| {
-                    crate::operations::failure(
-                        "point-report-projection",
-                        None,
-                        "coordinate has no finite report value",
-                    )
-                })?;
-        }
-        Ok(result)
-    })
-}
+/// Use the same projection for rule markers and decimal source drawings.
+pub(super) use crate::projection::report_point;
 
 /// Project the bounding-box center for a finding. Only an empty polygon
 /// yields `None`. Bounds and finite projection failures remain distinct errors.

@@ -30,23 +30,21 @@ pub enum SourceUnit {
 /// How an edge coordinate was lifted before an exact predicate consumed it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExactLiftKind {
-    /// No exact lift is available.
+    /// No common representation is recorded. Individual values can still be exact.
     Unknown,
     /// A finite primitive float was lifted exactly as an IEEE-754 dyadic.
     FinitePrimitiveDyadic,
-    /// A source decimal/integer grid denominator was retained and can be used
+    /// A positive source grid denominator was retained and can be used
     /// to select shared-denominator exact comparisons.
     SourceGridDenominator,
 }
 
 /// Conservative source-grid facts for a family of coordinates.
 ///
-/// `denominator_per_unit` is intentionally optional and coarse. When present,
-/// it records that parsed coordinates live on an integer grid with this many
-/// subunits per source unit; it does not expose any individual coordinate
-/// numerator. Future KiCad/Gerber parser paths can fill this from token-level
-/// decimal or integer coordinate data so repeated clearance/outline checks can
-/// choose shared-scale integer comparisons without rediscovering the grid.
+/// A retained positive denominator scales each source coordinate to an
+/// integer. It records resolution, including trailing decimal zeros.
+/// A missing denominator says nothing about the exactness of a value.
+/// These facts alone cannot reconstruct a token from a rounded coordinate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SourceGridFacts {
     /// Unit family that produced the coordinates.
@@ -58,6 +56,7 @@ pub struct SourceGridFacts {
 }
 
 impl Default for SourceGridFacts {
+    /// Start without a known unit or lift route.
     fn default() -> Self {
         Self::UNKNOWN
     }
@@ -87,8 +86,14 @@ impl SourceGridFacts {
         }
     }
 
-    /// Construct facts for a retained source grid denominator.
+    /// Record a positive denominator. Zero preserves the unit alone.
     pub const fn source_grid(unit: SourceUnit, denominator_per_unit: u64) -> Self {
+        if denominator_per_unit == 0 {
+            return Self {
+                unit,
+                ..Self::UNKNOWN
+            };
+        }
         Self {
             unit,
             denominator_per_unit: Some(denominator_per_unit),
@@ -96,51 +101,55 @@ impl SourceGridFacts {
         }
     }
 
-    /// Infer source-grid facts from a plain decimal token.
-    ///
-    /// This helper is meant for EDA text formats such as KiCad S-expressions,
-    /// whose coordinates are usually decimal millimeters before they become
-    /// compatibility `f64` geometry. Retaining the token denominator lets later
-    /// predicates select shared-denominator integer arithmetic instead of
-    /// rediscovering it from rounded floats.
+    /// Read the grid of a signed ASCII decimal with an optional base-ten
+    /// exponent. Count all fractional digits before shifting the decimal
+    /// point. For example `1.20e-1` has grid denominator 1000.
+    /// Invalid syntax, nondecimal fractions, an exponent outside `i64`
+    /// or a denominator outside `u64` gives `None`. This only describes
+    /// resolution. Use [`SourceScalar::parse`] to validate and import a value.
     pub fn decimal_token(unit: SourceUnit, token: &str) -> Option<Self> {
         decimal_denominator_per_unit(token).map(|denominator| Self::source_grid(unit, denominator))
     }
 
     /// Returns whether repeated coordinates can share one source denominator.
     pub const fn has_shared_denominator(self) -> bool {
-        self.denominator_per_unit.is_some()
+        matches!(self.lift_kind, ExactLiftKind::SourceGridDenominator)
+            && matches!(self.denominator_per_unit, Some(1..))
     }
 
     /// Combine facts for coordinates that will be consumed by one predicate.
     ///
-    /// When all inputs share a source unit and decimal-token provenance, the
-    /// combined denominator is the least common multiple of token denominators.
-    /// This is intentionally a scheduling fact rather than a topology decision:
-    /// exact predicate reports still decide signs and equality.
+    /// Different units lose all common facts. Two valid grids in the same
+    /// unit combine by checked least common multiple. Two primitive edges
+    /// retain their lift. Overflow, mixed routes and inconsistent public
+    /// fields retain just the common unit.
     pub fn combine(self, other: Self) -> Self {
         if self.unit != other.unit {
             return Self::UNKNOWN;
         }
-        match (self.denominator_per_unit, other.denominator_per_unit) {
-            (Some(left), Some(right)) => checked_lcm(left, right)
-                .map(|denominator| Self::source_grid(self.unit, denominator))
-                .unwrap_or(Self::UNKNOWN),
-            (None, None) if self.lift_kind == other.lift_kind => Self {
-                unit: self.unit,
-                denominator_per_unit: None,
-                lift_kind: self.lift_kind,
-            },
-            _ => Self::primitive_float_edge(self.unit),
+        let unit = self.unit;
+        if self.has_shared_denominator()
+            && other.has_shared_denominator()
+            && let (Some(left), Some(right)) =
+                (self.denominator_per_unit, other.denominator_per_unit)
+            && let Some(scale) = checked_lcm(left, right)
+        {
+            return Self::source_grid(unit, scale);
+        }
+        if self == Self::primitive_float_edge(unit) && self == other {
+            return self;
+        }
+        Self {
+            unit,
+            ..Self::UNKNOWN
         }
     }
 
     /// Lift a finite compatibility `f64` into the hyperreal stack.
     ///
-    /// This is still an API-edge adapter: the current value is lifted exactly
-    /// as the primitive dyadic that reached this boundary. Once parser tokens
-    /// carry source-grid numerators directly, callers should build `Real`
-    /// values from those integers instead of routing through `f64`.
+    /// Import the exact binary value independently of grid metadata.
+    /// Nonfinite values give `None`. In particular `0.1_f64` differs from
+    /// the exact decimal `"0.1"` accepted by [`SourceScalar::parse`].
     pub fn lift_f64(self, value: f64) -> Option<Real> {
         let _ = self;
         Real::try_from(value).ok()
@@ -157,15 +166,29 @@ pub struct SourceScalar {
 }
 
 impl SourceScalar {
-    /// Parse a source numeric token at a known unit boundary.
+    /// Import an integer, decimal, scientific literal or fraction through
+    /// [`Rational`]. Return `None` on a rejected token or expansion failure.
+    /// Record the written denominator of a fraction or the decimal grid
+    /// when it fits. Preserve the unit and exact value if the grid is lost.
     pub fn parse(unit: SourceUnit, token: &str) -> Option<Self> {
         let value = token.parse::<Rational>().ok().map(Real::from)?;
         let grid = SourceGridFacts::decimal_token(unit, token)
-            .unwrap_or_else(|| SourceGridFacts::primitive_float_edge(unit));
+            .or_else(|| {
+                let (_, denominator) = token.split_once('/')?;
+                Some(SourceGridFacts::source_grid(
+                    unit,
+                    denominator.parse().ok()?,
+                ))
+            })
+            .unwrap_or(SourceGridFacts {
+                unit,
+                ..SourceGridFacts::UNKNOWN
+            });
         Some(Self { value, grid })
     }
 
-    /// Approximate this exact input for a finite parser/report adapter.
+    /// Request a binary64 approximation, which can underflow or be
+    /// unavailable. Consumers requiring finite values must check the result.
     ///
     /// New internal decision models must retain [`Self::value`] instead.
     pub(crate) fn to_f64_compatibility(&self) -> Option<f64> {
@@ -193,30 +216,34 @@ impl RuleGeometryProvenance {
         Self { rule_id, grid }
     }
 
-    /// Lift a finite compatibility coordinate through the provenance grid.
+    /// Import the binary value without rescaling it. Nonfinite inputs give `None`.
     pub fn lift_f64(self, value: f64) -> Option<Real> {
         self.grid.lift_f64(value)
     }
 }
 
+/// Compute 10 raised to the nonnegative part of the fractional digit
+/// count minus the exponent. Avoid narrowing an unbounded digit count.
 fn decimal_denominator_per_unit(token: &str) -> Option<u64> {
-    let token = token.strip_prefix('-').unwrap_or(token);
-    let token = token.strip_prefix('+').unwrap_or(token);
-    if token.is_empty() || token.contains(['e', 'E', '/', '_']) {
-        return None;
-    }
-    let (whole, fractional) = token.split_once('.').unwrap_or((token, ""));
-    if whole.is_empty() && fractional.is_empty() {
-        return None;
-    }
-    if !whole.chars().all(|ch| ch.is_ascii_digit())
-        || !fractional.chars().all(|ch| ch.is_ascii_digit())
+    let token = token.strip_prefix(['+', '-']).unwrap_or(token);
+    let (digits, exponent) = match token.split_once(['e', 'E']) {
+        Some((digits, exponent)) => (digits, exponent.parse::<i64>().ok()?),
+        None => (token, 0),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty() && fraction.is_empty()
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
     {
         return None;
     }
-    10_u64.checked_pow(fractional.len() as u32)
+    let places = (fraction.len() as i128 - i128::from(exponent)).max(0);
+    10_u64.checked_pow(u32::try_from(places).ok()?)
 }
 
+/// Divide by the shared factor before multiplying. Zero and overflow fail.
 fn checked_lcm(left: u64, right: u64) -> Option<u64> {
     if left == 0 || right == 0 {
         return None;
@@ -224,6 +251,7 @@ fn checked_lcm(left: u64, right: u64) -> Option<u64> {
     left.checked_div(gcd(left, right))?.checked_mul(right)
 }
 
+/// Euclidean reduction of two positive grid denominators.
 fn gcd(mut left: u64, mut right: u64) -> u64 {
     while right != 0 {
         let remainder = left % right;
@@ -233,10 +261,72 @@ fn gcd(mut left: u64, mut right: u64) -> u64 {
     left
 }
 
+/// Exercise source resolution independently of coordinate representation.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Preserve the decimal resolution under an exponent, even for zero.
+    #[test]
+    fn scientific_grid_tracks_authored_places() {
+        let unit = SourceUnit::KiCadMillimeter;
+        for (token, scale) in [
+            ("-1.200e-2", 100000),
+            ("12.00E+1", 10),
+            (".3e4", 1),
+            ("0e-19", 10_000_000_000_000_000_000),
+        ] {
+            let scalar = SourceScalar::parse(unit, token).unwrap();
+            assert_eq!(scalar.grid, SourceGridFacts::source_grid(unit, scale));
+        }
+    }
+
+    /// Exact fractions and very fine decimals never came from binary64.
+    #[test]
+    fn unavailable_grid_does_not_imply_dyadic_provenance() {
+        let unit = SourceUnit::Excellon;
+        for token in ["0.00000000000000000001", "1e-20", "1/18446744073709551616"] {
+            let grid = SourceScalar::parse(unit, token).unwrap().grid;
+            assert_eq!(grid.unit, unit);
+            assert_eq!(grid.lift_kind, ExactLiftKind::Unknown);
+            assert!(!grid.has_shared_denominator());
+        }
+        let third = SourceScalar::parse(unit, "1/3").unwrap().grid;
+        assert_eq!(
+            third
+                .combine(SourceGridFacts::source_grid(unit, 10))
+                .denominator_per_unit,
+            Some(30)
+        );
+        assert_eq!(
+            third
+                .combine(SourceGridFacts::primitive_float_edge(unit))
+                .lift_kind,
+            ExactLiftKind::Unknown
+        );
+    }
+
+    /// Reject inconsistent claims and malformed decimal spellings.
+    #[test]
+    fn denominator_requires_a_positive_source_grid() {
+        let unit = SourceUnit::Gerber;
+        for token in ["-+1.2", "1e", "1e-", "-.e1", "1e2.0"] {
+            assert_eq!(SourceGridFacts::decimal_token(unit, token), None);
+        }
+        assert!(!SourceGridFacts::source_grid(unit, 0).has_shared_denominator());
+        let invalid = SourceGridFacts {
+            denominator_per_unit: Some(2),
+            ..SourceGridFacts::primitive_float_edge(unit)
+        };
+        assert!(!invalid.has_shared_denominator());
+        assert!(
+            !invalid
+                .combine(SourceGridFacts::source_grid(unit, 3))
+                .has_shared_denominator()
+        );
+    }
+
+    /// A million subunits remain available for integer comparisons.
     #[test]
     fn source_grid_facts_leave_space_for_shared_denominator_routes() {
         let facts = SourceGridFacts::source_grid(SourceUnit::KiCadMillimeter, 1_000_000);
@@ -246,6 +336,7 @@ mod tests {
         assert_eq!(facts.lift_kind, ExactLiftKind::SourceGridDenominator);
     }
 
+    /// The signed rational value and the token resolution are independent.
     #[test]
     fn decimal_tokens_retain_exact_source_grid_facts() {
         let scalar = SourceScalar::parse(SourceUnit::KiCadMillimeter, "-12.345")
@@ -261,6 +352,7 @@ mod tests {
         );
     }
 
+    /// A finer divisible grid already covers the coarser input.
     #[test]
     fn source_grid_facts_combine_decimal_denominators() {
         let left = SourceGridFacts::source_grid(SourceUnit::KiCadMillimeter, 10);
@@ -272,6 +364,7 @@ mod tests {
         );
     }
 
+    /// A compatibility edge can retain its unit without claiming a grid.
     #[test]
     fn primitive_float_edges_can_retain_source_unit_family() {
         let facts = SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter);
@@ -282,6 +375,7 @@ mod tests {
         assert!(!facts.has_shared_denominator());
     }
 
+    /// The rule wrapper preserves dyadics and rejects NaN.
     #[test]
     fn rule_provenance_lifts_finite_float_edges_exactly() {
         let provenance = RuleGeometryProvenance::new(

@@ -99,26 +99,42 @@ enum OutlineSource {
     ),
     /// The stored rings are the original dyadic line input.
     Input,
-    /// Original line input with a composed rotation and translation.
-    Placed(
+    /// Original lines with a map from the source frame to the board.
+    Mapped(
         /// Clones share immutable input geometry and the map to board space.
-        Arc<PlacedOutline>,
+        Arc<MappedOutline>,
+    ),
+}
+
+/// Keep the traversal separate from the regularized fill. Only the
+/// finite-input constructor can treat drawing positions as exact vertices.
+#[derive(Clone, Debug)]
+enum OriginalRings {
+    /// Original exterior followed by each original hole, before placement.
+    Dyadic(
+        /// Share all input vertices across later transforms.
+        Arc<[LineString<f64>]>,
+    ),
+    /// A single source ring with exact coordinates before regularization.
+    Exact(
+        /// Preserve subdivisions and self contacts for outline rules.
+        Arc<Contour2>,
     ),
 }
 
 /// Retain source edges through rigid placement without rounding any join.
 /// Only the original line rings and the latest map need to survive.
 #[derive(Debug)]
-struct PlacedOutline {
-    /// Original exterior followed by each original hole.
-    rings: Arc<[LineString<f64>]>,
+struct MappedOutline {
+    /// Immutable input in the local frame.
+    rings: OriginalRings,
     /// Real and imaginary parts of the unit rotation factor.
     rotation: [Real; 2],
     /// Board-space image of the input origin.
     origin: [Real; 2],
 }
 
-/// An exact-backed material profile with finite report rings.
+/// An exact-backed material profile with optional finite report rings.
 /// Outline review also retains the original traversal for line input.
 /// Equality compares display rings only.
 #[derive(Clone, Debug)]
@@ -165,6 +181,43 @@ impl Polygon<f64> {
             exact_area: Arc::new(OnceLock::new()),
             exact_bounds: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Fill a single exact line ring with nonzero winding under STRICT.
+    /// Require at least three vertices after removing an optional closing
+    /// copy. Preserve the original contour, including repeated visits.
+    /// A denied or invalid construction stays failed. Projection is
+    /// independent and can leave a positive native polygon without a drawing.
+    pub(crate) fn from_source_ring(points: &[[Real; 2]]) -> Self {
+        let op = "source-ring";
+        let native = crate::operations::evaluate(op, None, || {
+            let contour = Contour2::from_real_ring(points)
+                .map_err(|error| crate::operations::failure(op, None, error))?;
+            let fill = CurveRegion2::try_from_native_material_contours(vec![contour.clone()])
+                .map_err(|error| crate::operations::failure(op, None, error))?;
+            Ok((fill, contour))
+        });
+        let (fill, contour) = match native {
+            Ok(pair) => pair,
+            Err(error) => return Self::from_sampled_region(Err(error.clone()), Err(error)),
+        };
+        let report = points
+            .iter()
+            .map(|p| crate::projection::report_point(p).map(|[x, y]| Coord { x, y }))
+            .collect::<Result<Vec<_>, _>>();
+        let mut vertices = report.unwrap_or_default();
+        if points.first() != points.last()
+            && let Some(first) = vertices.first().copied()
+        {
+            vertices.push(first);
+        }
+        let mut polygon = Self::from_exact_region(fill, LineString(vertices), vec![]);
+        polygon.outline = OutlineSource::Mapped(Arc::new(MappedOutline {
+            rings: OriginalRings::Exact(Arc::new(contour)),
+            rotation: [Real::one(), Real::zero()],
+            origin: [Real::zero(), Real::zero()],
+        }));
+        polygon
     }
 
     /// Builds a finite report profile around an already-authoritative region.
@@ -262,20 +315,34 @@ impl Polygon<f64> {
         }
     }
 
-    /// Return original line rings only where the input defines them.
+    /// Borrow the original exact contour before fill or placement.
+    /// Report coordinates can coincide even for distinct source vertices.
+    pub(crate) fn source_contour(&self) -> Option<&Contour2> {
+        if let OutlineSource::Mapped(source) = &self.outline
+            && let OriginalRings::Exact(contour) = &source.rings
+        {
+            return Some(contour);
+        }
+        None
+    }
+
+    /// Return original dyadic rings only where the input defines them.
     /// Their contacts and angles survive all rigid placements.
     pub(crate) fn outline_rings(&self) -> Option<(&LineString<f64>, &[LineString<f64>])> {
         match &self.outline {
             OutlineSource::Native | OutlineSource::Unsampled(_) => None,
             OutlineSource::Input => Some((&self.exterior, &self.interiors)),
-            OutlineSource::Placed(source) => source.rings.split_first(),
+            OutlineSource::Mapped(source) => match &source.rings {
+                OriginalRings::Dyadic(rings) => rings.split_first(),
+                OriginalRings::Exact(_) => None,
+            },
         }
     }
 
     /// Map a proved source contact or corner into board coordinates.
     /// Native geometry and unplaced input already use the board frame.
     pub(crate) fn outline_marker(&self, point: &hypercurve::Point2) -> [Real; 2] {
-        if let OutlineSource::Placed(source) = &self.outline {
+        if let OutlineSource::Mapped(source) = &self.outline {
             place_point(&source.rotation, &source.origin, point.x(), point.y())
         } else {
             [point.x().clone(), point.y().clone()]
@@ -297,15 +364,17 @@ impl Polygon<f64> {
                 self.outline = source.outline.clone();
                 return self;
             }
-            OutlineSource::Input => PlacedOutline {
-                rings: std::iter::once(&source.exterior)
-                    .chain(&source.interiors)
-                    .cloned()
-                    .collect(),
+            OutlineSource::Input => MappedOutline {
+                rings: OriginalRings::Dyadic(
+                    std::iter::once(&source.exterior)
+                        .chain(&source.interiors)
+                        .cloned()
+                        .collect(),
+                ),
                 rotation,
                 origin,
             },
-            OutlineSource::Placed(previous) => PlacedOutline {
+            OutlineSource::Mapped(previous) => MappedOutline {
                 rings: previous.rings.clone(),
                 rotation: place_point(
                     &rotation,
@@ -316,7 +385,7 @@ impl Polygon<f64> {
                 origin: place_point(&rotation, &origin, &previous.origin[0], &previous.origin[1]),
             },
         };
-        self.outline = OutlineSource::Placed(Arc::new(placed));
+        self.outline = OutlineSource::Mapped(Arc::new(placed));
         self
     }
 

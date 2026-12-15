@@ -3922,10 +3922,12 @@ fn inferred_side(tokens: &[String]) -> Option<&'static str> {
     }
 }
 
-/// Prefer known extensions, then search the lowercased or compacted full source path
-/// for profile, copper, mask, paste and legend labels in that order. Directory names
-/// can affect this heuristic.
+/// Prefer known extensions, then search the ASCII-lowercase filename
+/// and its alphanumeric form for profile, copper, mask, paste and legend
+/// labels in that order. Unknown names leave standalone checks eligible.
+/// A directory or archive extraction prefix cannot supply a role.
 fn infer_path_role(path: &str) -> Option<InferredGerberRole> {
+    let path = crate::io::artwork_name(path);
     let lower = path.to_ascii_lowercase();
     let compact = lower
         .chars()
@@ -3940,8 +3942,8 @@ fn infer_path_role(path: &str) -> Option<InferredGerberRole> {
         Some("gbl") => return Some(InferredGerberRole::BottomCopper),
         Some("gts") => return Some(InferredGerberRole::TopMask),
         Some("gbs") => return Some(InferredGerberRole::BottomMask),
-        Some("gtp") => return Some(InferredGerberRole::TopPaste),
-        Some("gbp") => return Some(InferredGerberRole::BottomPaste),
+        Some("gtp" | "gpt") => return Some(InferredGerberRole::TopPaste),
+        Some("gbp" | "gpb") => return Some(InferredGerberRole::BottomPaste),
         Some("gto") => return Some(InferredGerberRole::TopSilk),
         Some("gbo") => return Some(InferredGerberRole::BottomSilk),
         Some("gko") | Some("gm1") | Some("gml") => return Some(InferredGerberRole::Outline),
@@ -8631,9 +8633,11 @@ pub(crate) mod tests {
         validate_layer_indexes, validate_silk_layer_roles, waiver_governance_selected,
     };
 
+    /// Minimal metric trace with one circular aperture and one draw.
     const VALID_GERBER: &str =
         "G04 trace*\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,1*%\nD10*\nX0Y0D02*\nX4000000Y0D01*\nM02*\n";
 
+    /// Build an empty direct layer for path inference and metadata overrides.
     fn make_layer(path: &str) -> Layer {
         Layer {
             path: PathBuf::from(path),
@@ -8853,6 +8857,101 @@ pub(crate) mod tests {
                 .checks
                 .iter()
                 .all(|record| record.status == Passed)
+        );
+    }
+
+    /// Directory labels must not assign artwork. Recognized metadata
+    /// still takes precedence over an explicit filename suffix.
+    #[test]
+    fn gerber_parent_names_cannot_select_checks() {
+        use super::InferredGerberRole::*;
+        for prefix in [
+            "board-outline/",
+            r"Top_Copper\",
+            "bottom-mask/assembly/",
+            "silk/top-paste/",
+        ] {
+            for (name, expected) in [
+                ("unknown.gbr", Other),
+                ("b.silk.gbr", BottomSilk),
+                ("front.GTL", TopCopper),
+            ] {
+                let mut layer = make_layer(&format!("{prefix}{name}"));
+                assert_eq!(super::infer_gerber_role(&layer), expected, "{prefix}{name}");
+                layer.gerber_metadata.file_function = Some("Copper,L2,Bot".to_string());
+                assert_eq!(super::infer_gerber_role(&layer), BottomCopper);
+            }
+        }
+    }
+
+    /// The same anonymous artwork in any package directory retains
+    /// every eligible standalone check, independent of the checkout path.
+    #[test]
+    fn file_coverage_is_independent_of_parent_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        for parent in ["neutral", "board-outline", "top_copper"] {
+            let root = dir.path().join(parent);
+            fs::create_dir(&root).unwrap();
+            let path = root.join("unknown.gbr");
+            fs::write(
+                &path,
+                "G04 pad*\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10R,1X2*%\nD10*\nX0Y0D03*\nM02*\n",
+            )
+            .unwrap();
+            let mut cli = Cli::parse_from([
+                "hyperdrc",
+                "--min-width",
+                "0",
+                "--min-mask-width",
+                "0",
+                "--keepout",
+                "0",
+            ]);
+            cli.files = vec![path];
+            cli.checks = vec![
+                Check::SilkscreenMinWidth,
+                Check::SilkscreenTextHeightReadiness,
+                Check::SolderMaskSliver,
+                Check::MaskIslandKeepout,
+                Check::MinCopperNeck,
+                Check::AcidTrap,
+            ];
+            let report = run(cli).unwrap().report;
+            let checks = report.coverage.checks;
+            assert_eq!(checks.len(), 6);
+            for check in checks {
+                assert_eq!(
+                    check.status,
+                    crate::CheckExecutionStatus::Passed,
+                    "{parent}"
+                );
+            }
+        }
+    }
+
+    /// Both paste extension conventions must survive directory and
+    /// archive discovery with the same side assignment as direct files.
+    #[test]
+    fn gerber_paste_aliases_survive_discovery() {
+        use super::InferredGerberRole::*;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, role) in [
+            ("a.GTP", TopPaste),
+            ("b.gbp", BottomPaste),
+            ("c.GPT", TopPaste),
+            ("d.gpb", BottomPaste),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, VALID_GERBER).unwrap();
+            assert!(is_gerber_path(&path), "{name}");
+            assert_eq!(super::infer_path_role(name), Some(role));
+        }
+        assert_eq!(discover_gerber_dir(dir.path()).unwrap().len(), 4);
+        assert_eq!(
+            crate::io::discover_gerber_tree_from_archive(dir.path(), Path::new("example.zip"))
+                .unwrap()
+                .len(),
+            4
         );
     }
 

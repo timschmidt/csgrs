@@ -174,3 +174,272 @@ fn nonprojectable_radius_distinguishes_disk_and_chords() {
     assert_eq!(stroke.copper.len(), 1);
     assert!(stroke.all_copper().is_err());
 }
+
+/// Shuffled, reversed edges close on equivalent rational tokens.
+/// Both X coordinates map to one display value, yet enclose a unit strip.
+#[test]
+fn stitched_edges_use_source_coordinates_through_boolean_replay() {
+    let outline = board(
+        "
+       (gr_line (start 1e20 0) (end 1e20 3) (layer Edge.Cuts))
+       (gr_line (start 100000000000000000001 0) (end 1e20 0) (layer Edge.Cuts))
+       (gr_line (start 100000000000000000001 3) (end 100000000000000000000.0 3) (layer Edge.Cuts))
+       (gr_line (start 100000000000000000001 3) (end 100000000000000000001 0) (layer Edge.Cuts))",
+    )
+    .board_outline
+    .unwrap();
+    assert_eq!(outline.try_area().unwrap(), Scalar::from(3));
+    let reference =
+        board("(gr_rect (start 100000000000000000001 0) (end 1e20 3) (layer Edge.Cuts))")
+            .board_outline
+            .unwrap();
+    assert_eq!(reference.try_area().unwrap(), Scalar::from(3));
+    assert!(outline.try_xor(&reference).unwrap().try_is_empty().unwrap());
+    assert_eq!(
+        outline.classify_xy(scalar("100000000000000000000.5"), 2.into()),
+        Ok(hypercurve::RegionPointLocation::Inside)
+    );
+}
+
+/// A nonrepresentable translation cannot delete an open edge.
+/// The independent Edge.Cuts stroke has a fixed 0.05 mm width.
+#[test]
+fn open_edge_retains_the_decimal_fallback_outside_display_range() {
+    use crate::PcbRegionExt;
+    let outline = board("(gr_line (start 1e400 0) (end 1e400 2) (width 8) (layer Edge.Cuts))")
+        .board_outline
+        .unwrap();
+    assert_eq!(outline.try_area().unwrap(), scalar("0.1"));
+    assert!(outline.try_to_multipolygon().is_err());
+}
+
+/// Panels keep the 0.01 mm width floor and honor larger decimal widths.
+#[test]
+fn panel_width_floor_is_exact() {
+    for (width, area) in [("0.001", "0.03"), ("0.11", "0.33")] {
+        let profile=board(&format!("(gr_line (start 100000000000000000000 0) (end 100000000000000000003 0) (stroke (width {width})) (layer User.Panel))")).panel_features.unwrap();
+        assert_eq!(profile.try_area().unwrap(), scalar(area));
+    }
+}
+
+/// Two nested rings made of line records are separate outline occurrences.
+/// The cutout screen needs both even though the fill union covers the inner one.
+#[test]
+fn multiple_line_loops_survive_as_independent_outlines() {
+    use crate::PcbRegionExt;
+    let ring = |a, b| {
+        format!(
+            "
+        (gr_line (start {a} {a}) (end {b} {a}) (layer Edge.Cuts))
+        (gr_line (start {a} {b}) (end {b} {b}) (layer Edge.Cuts))
+        (gr_line (start {a} {a}) (end {a} {b}) (layer Edge.Cuts))
+        (gr_line (start {b} {a}) (end {b} {b}) (layer Edge.Cuts))"
+        )
+    };
+    let outline = board(&(ring(0, 10) + &ring(1, 3))).board_outline.unwrap();
+    let rings = outline.try_to_multipolygon().unwrap();
+    assert_eq!(rings.0.len(), 2);
+    assert_eq!(rings.0[0].try_area().unwrap(), Scalar::from(100));
+    assert_eq!(rings.0[1].try_area().unwrap(), Scalar::from(4));
+    assert_eq!(outline.try_area().unwrap(), Scalar::from(100));
+    let nesting = crate::checks::board_outline_nesting_readiness("Edge.Cuts", &outline);
+    assert_eq!(nesting.len(), 1);
+    assert_eq!(nesting[0].locations, vec![[2., 2.]]);
+    let inside = board("(gr_circle (center 2 2) (end 2.5 2) (layer Panel))")
+        .panel_features
+        .unwrap();
+    let findings = crate::checks::board_outline_cutout_clearance(
+        "panel",
+        &inside,
+        "Edge.Cuts",
+        &outline,
+        &Scalar::zero(),
+        &Scalar::zero(),
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check, "board-outline-cutout-clearance");
+}
+
+/// A source bow tie crosses at (0.15, 0.15) even if its two faces
+/// regularize to separate material loops.
+#[test]
+fn source_crossing_retains_exact_area_and_original_visit() {
+    let profile =
+        board("(gr_poly (pts (xy 0 0) (xy 0.3 0.3) (xy 0 0.3) (xy 0.3 0)) (layer Edge.Cuts))")
+            .board_outline
+            .unwrap();
+    assert_eq!(profile.try_area().unwrap(), scalar("0.045"));
+    let hits = crate::checks::board_outline_self_intersection_readiness("Edge.Cuts", &profile);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].check, "board-outline-self-intersection-readiness");
+    assert_eq!(hits[0].locations, vec![[0.15, 0.15]]);
+}
+
+/// Zone coordinates and their anchor must come from the same source
+/// sequence, including the first point outside the binary64 range.
+#[test]
+fn zone_retains_all_source_vertices() {
+    let model = board("(zone (layer F.Cu) (polygon (pts (xy 1e400 0) (xy 0 1) (xy 0 0))))");
+    assert_eq!(model.copper.len(), 1);
+    assert_eq!(model.copper[0].location, [scalar("1e400"), Scalar::zero()]);
+    assert_eq!(model.copper[0].region.try_area().unwrap(), scalar("5e399"));
+}
+
+/// A missing numeric field inside a source ring must not splice the
+/// flanking edges into an apparently valid triangle.
+#[test]
+fn malformed_vertex_prevents_partial_fill() {
+    let text = "(pts (xy 0 0) (xy 2 0) (xy missing 2) (xy 0 2))";
+    let outline = board(&format!("(gr_poly {text} (layer Edge.Cuts))"))
+        .board_outline
+        .unwrap();
+    assert!(outline.try_area().is_err());
+    let zone = board(&format!("(zone (layer F.Cu) (polygon {text}))"));
+    assert!(zone.all_copper().is_err());
+}
+
+/// Both filled and open artwork are placed after constructing their
+/// source vertices. Local vertices separated by one still define a side.
+#[test]
+fn footprint_and_custom_rings_keep_decimal_sides() {
+    let points = "(pts (xy 1e20 0) (xy 100000000000000000001 0) (xy 1e20 2))";
+    let corners = "(start 1e20 0) (end 100000000000000000001 2)";
+    for item in [
+        format!("(fp_poly {points} (layer F.Cu))"),
+        format!("(pad 1 smd custom (size 7 7) (layers F.Cu) (primitives (gr_poly {points})))"),
+    ] {
+        let model = board(&format!("(footprint X {item})"));
+        assert_eq!(model.copper.len(), 1);
+        assert_eq!(model.copper[0].region.try_area().unwrap(), Scalar::one());
+    }
+    let model = board(&format!(
+        "(footprint X (fp_rect {corners} (layer F.Cu) (fill no) (width 0.1)))"
+    ));
+    assert_eq!(model.copper.len(), 4);
+    for (i, feature) in model.copper.iter().enumerate() {
+        assert_eq!(
+            feature.region.try_area().unwrap(),
+            scalar(if i % 2 == 0 { "0.1" } else { "0.2" })
+        );
+        assert_eq!(
+            feature.location,
+            [scalar("100000000000000000000.5"), Scalar::one()]
+        );
+    }
+}
+
+/// A closed prefix with a dangling edge is an open component. Do not
+/// discard its branch or demote the separate closed triangle.
+#[test]
+fn attached_branch_and_disjoint_component_keep_their_own_roles() {
+    use crate::PcbRegionExt;
+    let outline = board(
+        "
+    (gr_line (start 0 0) (end 1 0) (layer Edge.Cuts))
+    (gr_line (start 5 0) (end 7 0) (layer Edge.Cuts))
+    (gr_line (start 1 0) (end 1 1) (layer Edge.Cuts))
+    (gr_line (start 1 1) (end 0 1) (layer Edge.Cuts))
+    (gr_line (start 0 1) (end 0 0) (layer Edge.Cuts))
+    (gr_line (start 7 0) (end 5 1) (layer Edge.Cuts))
+    (gr_line (start 5 1) (end 5 0) (layer Edge.Cuts))
+    (gr_line (start 1 1) (end 2 1) (layer Edge.Cuts))",
+    )
+    .board_outline
+    .unwrap();
+    let report = outline.try_to_multipolygon().unwrap();
+    assert_eq!(report.0.len(), 6);
+    for (i, p) in report.0.iter().enumerate() {
+        assert_eq!(
+            p.try_area().unwrap(),
+            if i == 1 {
+                Scalar::one()
+            } else {
+                scalar("0.05")
+            }
+        );
+    }
+}
+
+/// The final endpoint is one exact decimal unit away despite coincident
+/// projections. Opposite signs at the first edge must also stay distinct.
+#[test]
+fn equal_display_positions_do_not_close_a_gap() {
+    use crate::PcbRegionExt;
+    let profile = board(
+        "
+    (gr_line (start -1 0) (end 1 0) (layer Edge.Cuts))
+    (gr_line (start 1 0) (end 1 1) (layer Edge.Cuts))
+    (gr_line (start 1 1) (end -1 1) (layer Edge.Cuts))
+    (gr_line (start -1 1) (end -1 1e-400) (layer Edge.Cuts))",
+    )
+    .board_outline
+    .unwrap();
+    let report = profile.try_to_multipolygon().unwrap();
+    assert_eq!(report.0.len(), 4);
+    assert_eq!(
+        report.0[3].try_area().unwrap(),
+        scalar("0.05") * (Scalar::one() - scalar("1e-400"))
+    );
+}
+
+/// Malformed required coordinates cannot justify the custom pad size
+/// rectangle, partial copper or a missing footprint feature.
+#[test]
+fn invalid_source_pairs_cannot_be_omitted_from_copper() {
+    for (name, field) in [("rect", "start"), ("circle", "center"), ("line", "start")] {
+        let item = format!("({field} invalid 0) (end 2 2)");
+        for prior in ["", "(gr_line (start 0 0) (end 1 0))"] {
+            let model = board(&format!(
+                "(footprint X (pad 1 smd custom (size 8 8) (layers F.Cu) (primitives {prior} (gr_{name} {item}))))"
+            ));
+            assert!(model.all_copper().is_err(), "{name}");
+        }
+        let art = |layer: &str| format!("(footprint X (fp_{name} {item} (layer {layer})))");
+        assert!(load(&art("F.Cu")).is_err());
+        assert!(board(&art("F.SilkS")).copper.is_empty());
+        assert!(
+            board(&format!("(gr_{name} {item} (layer Edge.Cuts))"))
+                .board_outline
+                .unwrap()
+                .try_area()
+                .is_err()
+        );
+    }
+}
+
+/// A placed crossing moves with its source, even after two placements.
+#[test]
+fn mapped_source_visit_survives_multiple_placements() {
+    use crate::geometry::{Polygon, polygon_to_profile, transform_polygon};
+    let ring = [[0, 0], [3, 3], [0, 3], [3, 0]].map(|p| p.map(|v| Scalar::from(v) * scalar("0.1")));
+    let local = Polygon::from_source_ring(&ring);
+    let first = transform_polygon(&local, [2., 1.], 90.);
+    let final_ring = transform_polygon(&first, [3., 4.], 90.);
+    let profile = polygon_to_profile(final_ring, None);
+    let hits = crate::checks::board_outline_self_intersection_readiness("Edge.Cuts", &profile);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].locations, vec![[1.85, 5.85]]);
+}
+
+/// A refused build cannot publish a usable ring. Retry from the same tokens.
+#[test]
+fn source_ring_denial_and_retry() {
+    let triangle = [[0, 0], [2, 0], [0, 1]].map(|p| p.map(Scalar::from));
+    let mut refused = None;
+    let result = hypercurve::evaluate_with_budget(
+        crate::PREDICATE_POLICY,
+        hypercurve::WorkBudget::ZERO,
+        || {
+            crate::test_support::deny_refinement();
+            refused = Some(crate::geometry::Polygon::from_source_ring(&triangle));
+        },
+    );
+    assert!(result.result.is_err());
+    assert!(refused.unwrap().try_area().is_err());
+    assert_eq!(
+        crate::geometry::Polygon::from_source_ring(&triangle)
+            .try_area()
+            .unwrap(),
+        Scalar::one()
+    );
+}

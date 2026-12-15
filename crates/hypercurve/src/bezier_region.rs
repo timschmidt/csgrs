@@ -5499,19 +5499,32 @@ impl CurveRegion2 {
         }))
     }
 
+    /// Classify one point without retaining native bounds for a later query.
     pub(crate) fn classify_point_raw(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RegionPointLocation>> {
+        self.classify_point_using_native(point, policy, |region| {
+            region.classify_point(point, policy)
+        })
+    }
+
+    /// Validate topology and native admission on each query. The caller may reuse
+    /// preparation for the supplied native region under this same policy.
+    /// A declined native classification still falls back to retained loop evidence.
+    pub(crate) fn classify_point_using_native<'a>(
+        &'a self,
+        point: &Point2,
+        policy: &CurveContext,
+        classify: impl FnOnce(&'a LineArcRegion2) -> Classification<RegionPointLocation>,
+    ) -> CurveResult<Classification<RegionPointLocation>> {
         self.validate_regularized_topology_policy(policy)?;
         if self.has_regularized_filled_left_topology(policy) {
             match optional_query_evidence(self.native_line_arc_region(policy)?) {
                 Classification::Decided(Some(region)) => {
-                    if let Some(location) = decided!(
-                        optional_query_evidence(region.classify_point(point, policy)),
-                        Ok
-                    ) {
+                    if let Some(location) = decided!(optional_query_evidence(classify(region)), Ok)
+                    {
                         return Ok(Classification::Decided(location));
                     }
                     // Native line/arc lowering is only a fast path.  Its
