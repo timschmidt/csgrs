@@ -1,13 +1,9 @@
-//! Mixed exact arrangement cleanup for retained lines and cubic Beziers.
-//!
-//! This module is a retained split scheduler, not a planar-cell extractor and
-//! not a boolean operation. It promotes certified line/cubic Bezier events into
-//! exact line breakpoints and exact cubic `Real`-parameter breakpoints, then
-//! emits positive-length fragments. True cubic support roots are retained by
-//! the predicate layer as represented algebraic parameters and point images,
-//! then copied here as separate algebraic breakpoint candidates with exact line
-//! parameter images. They remain out of the rational fragment lists until this
-//! scheduler can order and materialize algebraic split parameters directly.
+//! Restrict cubic Béziers at line contacts. The predicate preserves
+//! true cubic roots as algebraic selections. A successful promotion
+//! inserts concrete visits even when the original class remains unknown.
+//! Shared-support boundary evidence can split a cubic without resolving
+//! its traversal. Only resolved visits permit face walks. Supply any
+//! necessary line-line and cubic-cubic splits separately.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -31,7 +27,7 @@ use crate::bezier_arrangement::{
     intersect_line_cubic_bezier,
 };
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, build_line_cubic_cell_graph,
+    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, build_line_cubic_cell_graph,
 };
 use crate::mixed_conic_arrangement::certified_min_max;
 use crate::mixed_conic_arrangement::real_in_closed_interval;
@@ -41,17 +37,32 @@ use crate::segment::{Axis, LinePathSegment};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierArrangementError {
     /// A retained line segment is degenerate and cannot carry an ordered split set.
-    DegenerateLine { line: usize },
+    DegenerateLine {
+        /// Input segment index.
+        line: usize,
+    },
     /// Exact comparison of line split parameters was undecidable.
-    UndecidableLineOrder { line: usize },
+    UndecidableLineOrder {
+        /// Input segment index.
+        line: usize,
+    },
     /// Exact comparison of cubic Bezier split parameters was undecidable.
-    UndecidableCubicOrder { curve: usize },
+    UndecidableCubicOrder {
+        /// Input curve index.
+        curve: usize,
+    },
     /// The same geometric point could not be de-duplicated exactly.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident mixed line/cubic fragments was undecidable.
-    UndecidableCellOrder { vertex: usize },
+    UndecidableCellOrder {
+        /// Vertex index in the graph under construction.
+        vertex: usize,
+    },
     /// Exact polynomial Green-integral area replay was unavailable for a retained cell edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellArea {
+        /// Edge index in the graph under construction.
+        edge: usize,
+    },
 }
 
 /// Exact event between one retained line segment and one cubic Bezier.
@@ -233,11 +244,26 @@ pub enum LineCubicBezierAlgebraicOverlapBreakpointSequenceClass {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierAlgebraicOverlapBreakpointSequenceBlocker {
     /// Same-source order evidence was not emitted for this pair.
-    MissingOrder { left: usize, right: usize },
+    MissingOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Same-source represented intervals overlap or comparison did not decide.
-    UnknownOrder { left: usize, right: usize },
+    UnknownOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Distinct retained candidates have the same source parameter.
-    EqualOrder { left: usize, right: usize },
+    EqualOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
 }
 
 /// Ordered retained cubic overlap-boundary breakpoint indices for one source.
@@ -452,11 +478,26 @@ pub enum LineCubicBezierAlgebraicBreakpointSequenceClass {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierAlgebraicBreakpointSequenceBlocker {
     /// Pairwise order evidence was not emitted for this same-source pair.
-    MissingOrder { left: usize, right: usize },
+    MissingOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Pairwise order evidence exists but the isolated algebraic intervals still overlap.
-    UnknownOrder { left: usize, right: usize },
+    UnknownOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Distinct retained candidates collapsed to the same represented source parameter.
-    EqualOrder { left: usize, right: usize },
+    EqualOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
 }
 
 /// Ordered retained algebraic breakpoint indices for one line or cubic source.
@@ -620,21 +661,10 @@ pub struct LineCubicBezierArrangementFacts {
     pub fragment_exact: RealExactSetFacts,
 }
 
-/// Retained mixed line/cubic-Bezier arrangement schedule and cell graph.
-///
-/// Certified events are replayed into sorted split parameters before fragments
-/// are emitted. Unknown relations do not add breakpoints. Cubic fragments are
-/// reconstructed from exact endpoint and derivative data on each retained
-/// subinterval. Exact object construction and exact
-/// predicate replay are separated, and unsupported roots remain report states.
-/// The cubic restriction formula is de Casteljau's affine subdivision written
-/// in endpoint/derivative form; see Farouki, *Pythagorean Hodograph Curves*
-/// (2008), for the same retained polynomial-curve discipline. Certified
-/// native line/cubic fragments also feed a retained curve cell graph whose
-/// half-edges are ordered by exact endpoint tangents and whose nonzero face
-/// walks replay exact polynomial Green-integral area; represented algebraic
-/// roots stay in the retained evidence fields until exact materialization is
-/// available.
+/// Line and cubic restrictions split at direct contacts and successful promotions. The
+/// event retains the initial classification. Isolated support roots must pass both domain
+/// tests and the line parameter check before entering the breakpoint list. Overlap
+/// evidence also retains roots outside the cubic domain.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierArrangementReport {
     /// Retained input line segments.
@@ -680,7 +710,10 @@ pub struct LineCubicBezierArrangementReport {
     pub line_fragments: Vec<MixedCubicLineArrangementFragment>,
     /// Positive-length cubic Bezier fragments.
     pub cubic_fragments: Vec<CubicBezierRealFragment>,
-    /// Exact retained curve cell graph induced by native line and cubic fragments.
+    /// Native endpoint incidence. An unresolved pair leaves successors
+    /// unset and face and role lists empty. A true cubic equation permits
+    /// walks if all possible contacts have native promotions. An unknown
+    /// overlap still needs a traversal decision.
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineCubicBezierArrangementFacts,
@@ -691,6 +724,8 @@ pub struct LineCubicBezierArrangementReport {
 /// Ordering and topology require certified comparisons even under a
 /// permissive policy. Inspect pair events and algebraic promotions to
 /// distinguish represented candidates from actual fragment boundaries.
+/// Degenerate lines, unresolved split ordering, point equality, local
+/// directions or required face areas can prevent a report.
 pub fn arrange_line_segments_with_cubic_beziers(
     lines: &[LinePathSegment],
     curves: &[CubicBezier],
@@ -808,8 +843,14 @@ pub fn arrange_line_segments_with_cubic_beziers(
     );
     let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
     let cubic_fragments = build_cubic_fragments(&cubic_breakpoints, curves, policy)?;
-    let cell_graph = build_line_cubic_cell_graph(&line_fragments, &cubic_fragments, policy)
-        .map_err(line_cubic_error_from_curve_cell_error)?;
+    let walk_mode = if cubic_events_allow_walks(&events, &exact_algebraic_breakpoint_promotions) {
+        WalkMode::RequireAvailable
+    } else {
+        WalkMode::IncidenceOnly
+    };
+    let cell_graph =
+        build_line_cubic_cell_graph(&line_fragments, &cubic_fragments, walk_mode, policy)
+            .map_err(line_cubic_error_from_curve_cell_error)?;
     let facts = LineCubicBezierArrangementFacts {
         input_exact: input_exact_facts(lines, curves),
         fragment_exact: fragment_exact_facts(&line_fragments, &cubic_fragments),
@@ -841,6 +882,43 @@ pub fn arrange_line_segments_with_cubic_beziers(
     })
 }
 
+/// An unresolved pair can supply isolated contacts through a complete
+/// true-cubic root list. Each root still capable of meeting the segment
+/// needs its own promotion on both charts. The scheduler emits at most
+/// one such receipt per root, in event order. Same-support inverses have
+/// separate receipts and cannot establish the overlap itinerary.
+pub(crate) fn cubic_events_allow_walks(
+    events: &[LineCubicBezierArrangementEvent],
+    promotions: &[LineCubicBezierExactAlgebraicBreakpointPromotion],
+) -> bool {
+    let mut receipts = promotions.iter();
+    for event in events {
+        if event.class != LineCubicBezierIntersectionClass::Unknown {
+            continue;
+        }
+        let roots = &event.intersection.algebraic_support_roots;
+        if roots.is_empty() {
+            return false;
+        }
+        for root in roots {
+            if root.parameter_domain == LineCubicAlgebraicRootDomain::OutsideUnitInterval
+                || root.point_image.segment_domain
+                    == LineCubicAlgebraicPointDomain::OutsideSegmentBounds
+            {
+                continue;
+            }
+            if !receipts
+                .next()
+                .is_some_and(|p| p.line == event.line && p.curve == event.curve)
+            {
+                return false;
+            }
+        }
+    }
+    receipts.next().is_none()
+}
+
+/// Keep the graph index of any failed local ordering or area calculation.
 fn line_cubic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineCubicBezierArrangementError {
@@ -857,6 +935,7 @@ fn line_cubic_error_from_curve_cell_error(
     }
 }
 
+/// Refuse the first line with proved zero squared length or known coincident endpoints.
 fn reject_degenerate_lines(
     lines: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -872,6 +951,7 @@ fn reject_degenerate_lines(
     Ok(())
 }
 
+/// Start each line chart with the original endpoints and projection ratios.
 fn seed_line_breakpoints(
     lines: &[LinePathSegment],
 ) -> Vec<Vec<MixedCubicLineArrangementBreakpoint>> {
@@ -887,6 +967,7 @@ fn seed_line_breakpoints(
         .collect()
 }
 
+/// Retain parameters zero and one separately even when the cubic closes.
 fn seed_cubic_breakpoints(curves: &[CubicBezier]) -> Vec<Vec<CubicBezierRealBreakpoint>> {
     curves
         .iter()
@@ -908,6 +989,8 @@ fn seed_cubic_breakpoints(curves: &[CubicBezier]) -> Vec<Vec<CubicBezierRealBrea
         .collect()
 }
 
+/// Construct a projected line parameter image for each represented support root. Skip
+/// unavailable constructions before the caller filters joint domains.
 fn retained_algebraic_breakpoints(
     line_index: usize,
     line: &LinePathSegment,
@@ -964,6 +1047,8 @@ fn retained_algebraic_cubic_overlap_breakpoints(
     retained
 }
 
+/// The line endpoint belongs to the segment by construction. Transfer only the inverse
+/// parameter decision.
 fn classify_algebraic_cubic_overlap_breakpoint_domain(
     root: &LineCubicBezierAlgebraicInverseRoot,
 ) -> LineCubicBezierAlgebraicOverlapBreakpointDomain {
@@ -980,6 +1065,7 @@ fn classify_algebraic_cubic_overlap_breakpoint_domain(
     }
 }
 
+/// Place the varying coordinate on its certified axial support.
 fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     match axis {
         Axis::X => Point2::new(varying, fixed),
@@ -987,6 +1073,8 @@ fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     }
 }
 
+/// Replay only in-domain point witnesses. Their line endpoints are already present. Keep
+/// one receipt per successful insertion or duplicate.
 fn promote_exact_algebraic_cubic_overlap_breakpoints(
     cubic_breakpoints: &mut [Vec<CubicBezierRealBreakpoint>],
     algebraic_overlap_breakpoints: &[LineCubicBezierAlgebraicOverlapBreakpoint],
@@ -1021,6 +1109,9 @@ fn promote_exact_algebraic_cubic_overlap_breakpoints(
     Ok(promotions)
 }
 
+/// Try each in-domain root once in report order. Require the native line parameter and
+/// both point coordinates to lie within the retained image bounds before splitting both
+/// sources.
 fn promote_exact_algebraic_cubic_breakpoints(
     line_breakpoints: &mut [Vec<MixedCubicLineArrangementBreakpoint>],
     cubic_breakpoints: &mut [Vec<CubicBezierRealBreakpoint>],
@@ -1085,6 +1176,8 @@ fn promote_exact_algebraic_cubic_breakpoints(
     Ok(promotions)
 }
 
+/// Prefer an existing witness, then a small rational root, then an exact hit within 256
+/// interval refinement steps. Keep all other roots represented.
 fn exact_or_refined_cubic_root(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -1112,6 +1205,8 @@ fn exact_or_refined_cubic_root(
     None
 }
 
+/// Search fractions in the unit interval with denominator at most 64. Require containment
+/// and exact polynomial zero before accepting a candidate.
 fn exact_rational_grid_witness(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -1149,6 +1244,7 @@ fn exact_rational_grid_witness(
     None
 }
 
+/// Evaluate the normalized projection polynomial, declining unavailable coefficients.
 fn exact_cubic_line_parameter(
     line: &LinePathSegment,
     curve: &CubicBezier,
@@ -1158,6 +1254,7 @@ fn exact_cubic_line_parameter(
     Some(evaluate_real_polynomial(&coefficients, parameter))
 }
 
+/// Apply Horner evaluation to ascending powers. The empty list represents zero.
 fn evaluate_real_polynomial(coefficients: &[Real], value: &Real) -> Real {
     coefficients
         .iter()
@@ -1167,6 +1264,7 @@ fn evaluate_real_polynomial(coefficients: &[Real], value: &Real) -> Real {
         })
 }
 
+/// Require both coordinate bounds to contain the evaluated native point.
 fn exact_point_inside_algebraic_image(
     point_image: &LineCubicBezierAlgebraicPointImage,
     point: &Point2,
@@ -1176,6 +1274,7 @@ fn exact_point_inside_algebraic_image(
         && exact_value_inside_transformed_image(&point_image.y, &point.y, policy)
 }
 
+/// Require a successful polynomial image and check its enclosing interval.
 fn exact_value_inside_transformed_image(
     image: &AlgebraicRootPolynomialImageReport,
     value: &Real,
@@ -1192,6 +1291,7 @@ fn exact_value_inside_transformed_image(
     )
 }
 
+/// Test inclusive bounds and decline either unresolved comparison.
 fn exact_value_inside_interval(
     value: &Real,
     lower_bound: &Real,
@@ -1632,6 +1732,8 @@ fn cubic_coordinate_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Rea
     ]
 }
 
+/// Require curve parameter, point image and projected parameter to agree on inclusion. Any
+/// proved exclusion rules out a visit.
 fn classify_algebraic_breakpoint_domain(
     root: &LineCubicBezierAlgebraicSupportRoot,
     line_parameter: &AlgebraicRootPolynomialImageReport,

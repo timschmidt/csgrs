@@ -102,7 +102,7 @@ pub enum LineCubicBezierIntersectionClass {
     TwoPoints,
     /// The line crosses the curve at three certified points inside the segment bounds.
     ThreePoints,
-    /// The segment and a degree-elevated linear cubic Bezier overlap over a
+    /// The segment and a monotone cubic line image overlap over a
     /// positive-length interval with certified endpoint witnesses.
     Overlap,
     /// The exact predicate package cannot certify the relation.
@@ -180,7 +180,7 @@ pub struct LineCubicBezierAlgebraicSupportRoot {
 /// Certified monotonicity of a same-support cubic Bezier line image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierSupportOverlapMonotonicity {
-    /// The varying-coordinate hodograph has one certified nonzero Bernstein sign.
+    /// The varying coordinate is strictly monotone, possibly with isolated stationary parameters.
     Monotone,
     /// The varying-coordinate hodograph changes sign or is exactly constant.
     NonMonotone,
@@ -235,11 +235,10 @@ pub struct LineCubicBezierInverseBoundaryRoots {
 /// Bernstein controls of that varying-coordinate derivative:
 /// `3(P1-P0), 3(P2-P1), 3(P3-P2)`.
 ///
-/// The sign certificate is the Bezier variation-diminishing predicate style
-/// used in arrangement kernels: common nonzero Bernstein sign proves
-/// monotonicity. Retaining algebraic inverse roots for boundary values follows
-/// Yap's exact object/report split and keeps true cubic endpoint inverses out
-/// of sampled topology.
+/// A common weak sign with one nonzero control proves strict monotonicity.
+/// With opposite middle sign, compare its square to the product of the
+/// ends. An isolated zero of the derivative can preserve traversal.
+/// Inverse roots remain available even for a reversing image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierSupportOverlap {
     /// Axis-aligned line family used for the support equation.
@@ -2225,6 +2224,44 @@ fn cubic_general_line_overlap_report(
     }
 }
 
+/// Prove disjointness for an axial cubic whose endpoints miss the line
+/// segment on the same side. Check every interior stationary value against
+/// that same boundary. A turn at the boundary itself counts as contact.
+fn cubic_turns_miss_segment(
+    curve: &CubicBezier,
+    overlap: &LineCubicBezierSupportOverlap,
+    overlap_min: &Real,
+    overlap_max: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    // With disjoint endpoint ranges, one bound is a segment endpoint
+    // and the other is the closest cubic endpoint.
+    let start = varying_coordinate(curve.start(), overlap.axis);
+    let (boundary, side) = match compare_reals(&start, overlap_max, policy).value()? {
+        Ordering::Greater => (overlap_max, Ordering::Greater),
+        Ordering::Less | Ordering::Equal => (overlap_min, Ordering::Less),
+    };
+    let [d0, d1, d2] = &overlap.hodograph_controls;
+    let a = d0.clone() - Real::from(2) * d1.clone() + d2.clone();
+    let b = Real::from(2) * (d1.clone() - d0.clone());
+    let roots = match compare_reals(&a, &Real::zero(), policy).value()? {
+        Ordering::Equal => solve_linear_root(b, d0.clone(), policy)?,
+        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, d0.clone(), policy)?,
+    };
+    for root in roots {
+        if parameter_in_unit_interval(&root, policy)? {
+            let value = varying_coordinate(&eval_cubic_at_real(curve, &root), overlap.axis);
+            if compare_reals(&value, boundary, policy).value()? != side {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+/// Clip a monotone axial image by its endpoints. A reversing traversal
+/// retains the inverse roots for both segment ends. Its endpoints alone
+/// cannot establish a singleton or a disjoint range.
 fn cubic_line_overlap_report(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -2257,7 +2294,33 @@ fn cubic_line_overlap_report(
         &max_real(&segment_a, &segment_b, policy)?,
         policy,
     )?;
-    match compare_reals(&overlap_min, &overlap_max, policy).value()? {
+    let order = compare_reals(&overlap_min, &overlap_max, policy).value()?;
+    if support_overlap.monotonicity != LineCubicBezierSupportOverlapMonotonicity::Monotone {
+        let constant = support_overlap
+            .hodograph_controls
+            .iter()
+            .all(|v| compare_reals(v, &Real::zero(), policy).value() == Some(Ordering::Equal));
+        if !constant {
+            let separated = order == Ordering::Greater
+                && cubic_turns_miss_segment(
+                    curve,
+                    &support_overlap,
+                    &overlap_min,
+                    &overlap_max,
+                    policy,
+                ) == Some(true);
+            return Some(LineCubicBezierIntersectionReport {
+                class: if separated {
+                    LineCubicBezierIntersectionClass::Disjoint
+                } else {
+                    LineCubicBezierIntersectionClass::Unknown
+                },
+                support_overlap: Some(support_overlap),
+                ..line_cubic_unknown_report()
+            });
+        }
+    }
+    match order {
         Ordering::Greater => Some(LineCubicBezierIntersectionReport {
             class: LineCubicBezierIntersectionClass::Disjoint,
             intersections: Vec::new(),
@@ -2632,6 +2695,8 @@ fn cubic_general_same_support(
     )
 }
 
+/// Keep hodograph and inverse evidence for both segment ends even when
+/// direct clipping supplies all native visits.
 fn cubic_support_overlap(
     segment: &LinePathSegment,
     curve: &CubicBezier,
@@ -2651,6 +2716,7 @@ fn cubic_support_overlap(
     }
 }
 
+/// Differentiate the varying coordinate on a shared axial support.
 fn cubic_hodograph_controls(curve: &CubicBezier, axis: Axis) -> [Real; 3] {
     let start = varying_coordinate(curve.start(), axis);
     let control0 = varying_coordinate(curve.control0(), axis);
@@ -2663,6 +2729,7 @@ fn cubic_hodograph_controls(curve: &CubicBezier, axis: Axis) -> [Real; 3] {
     ]
 }
 
+/// Take three times each adjacent difference of the projected line parameters.
 fn cubic_scalar_hodograph_controls(controls: &[Real; 4]) -> [Real; 3] {
     [
         Real::from(3) * (controls[1].clone() - controls[0].clone()),
@@ -2671,6 +2738,11 @@ fn cubic_scalar_hodograph_controls(controls: &[Real; 4]) -> [Real; 3] {
     ]
 }
 
+/// Test the quadratic derivative in Bernstein form. When the middle
+/// control opposes both nonzero end controls, the derivative can retain
+/// its sign exactly when the squared middle value is at most the product
+/// of the ends. This follows by completing the square in (1−t) and t.
+/// Equality permits one stationary parameter without a reversal.
 fn classify_cubic_hodograph_controls(
     controls: &[Real; 3],
     policy: PredicatePolicy,
@@ -2687,6 +2759,20 @@ fn classify_cubic_hodograph_controls(
     let nonconstant = signs.iter().any(|sign| *sign != Ordering::Equal);
     if nonconstant && (nonnegative || nonpositive) {
         LineCubicBezierSupportOverlapMonotonicity::Monotone
+    } else if signs[0] == signs[2] && signs[0] != Ordering::Equal {
+        match compare_reals(
+            &(controls[1].clone() * controls[1].clone()),
+            &(controls[0].clone() * controls[2].clone()),
+            policy,
+        )
+        .value()
+        {
+            Some(Ordering::Equal | Ordering::Less) => {
+                LineCubicBezierSupportOverlapMonotonicity::Monotone
+            }
+            Some(Ordering::Greater) => LineCubicBezierSupportOverlapMonotonicity::NonMonotone,
+            None => LineCubicBezierSupportOverlapMonotonicity::Unknown,
+        }
     } else {
         LineCubicBezierSupportOverlapMonotonicity::NonMonotone
     }

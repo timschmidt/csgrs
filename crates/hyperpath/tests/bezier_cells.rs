@@ -404,3 +404,323 @@ fn sweep_split_visits_in_both_directions() {
         }
     }
 }
+
+/// For x=16t(1−t), x=−5 has roots −1/4 and 5/4. Only the two
+/// visits to x=3 may partition the source. Reversal changes candidate
+/// indices and the line parameter, while the conic itinerary is fixed.
+#[test]
+fn conic_overlap_sequences_exclude_extrapolated_roots() {
+    use hyperpath::LineRationalQuadraticBezierAlgebraicBreakpointDomain as Domain;
+    for policy in POLICIES {
+        for (a, b) in [(-5, 3), (3, -5), (-5, -12)] {
+            let conics =
+                [RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap()];
+            let lines = [LinePathSegment::new(p(a, 0), p(b, 0), policy).unwrap()];
+            let report =
+                arrange_line_segments_with_rational_quadratic_beziers(&lines, &conics, policy)
+                    .unwrap();
+            let mixed = hyperpath::arrange_line_segments_with_mixed_beziers(
+                &lines,
+                &[],
+                &[],
+                &conics,
+                policy,
+            )
+            .unwrap();
+            let copied = &mixed.rational_quadratic_algebraic_evidence;
+            assert_eq!(copied.algebraic_breakpoints, report.algebraic_breakpoints);
+            assert_eq!(
+                copied.algebraic_breakpoint_sequences,
+                report.algebraic_breakpoint_sequences
+            );
+            assert_eq!(copied.algebraic_source_spans, report.algebraic_source_spans);
+            assert_eq!(
+                copied.algebraic_endpoint_envelopes,
+                report.algebraic_endpoint_envelopes
+            );
+            assert_eq!(report.algebraic_breakpoints.len(), 4);
+            for root in &report.algebraic_breakpoints {
+                assert_eq!(
+                    root.domain,
+                    if root.boundary_value == r(3) {
+                        Domain::InsideLineAndCurve
+                    } else {
+                        Domain::OutsideConic
+                    }
+                );
+            }
+            if b == -12 {
+                assert!(report.algebraic_breakpoint_sequences.is_empty());
+                assert!(report.algebraic_source_spans.is_empty());
+                assert!(report.algebraic_endpoint_envelopes.is_empty());
+                assert!(report.exact_algebraic_breakpoint_promotions.is_empty());
+                continue;
+            }
+            assert_eq!(report.algebraic_breakpoint_sequences.len(), 2);
+            for sequence in &report.algebraic_breakpoint_sequences {
+                assert_eq!(
+                    sequence.breakpoints,
+                    if a == 3 { vec![0, 1] } else { vec![2, 3] }
+                );
+            }
+            assert_eq!(report.exact_algebraic_breakpoint_promotions.len(), 2);
+            assert_eq!(report.algebraic_source_spans.len(), 3);
+            assert_eq!(report.algebraic_endpoint_envelopes.len(), 3);
+            for (i, (lo, hi, min, max)) in [(0, 1, 0, 3), (1, 3, 3, 4), (3, 4, 0, 3)]
+                .into_iter()
+                .enumerate()
+            {
+                let span = &report.algebraic_source_spans[i];
+                assert_eq!(span.parameter_lower, rq(lo, 4));
+                assert_eq!(span.parameter_upper, rq(hi, 4));
+                let bounds = &report.algebraic_endpoint_envelopes[i];
+                assert_eq!(bounds.span, i);
+                assert_eq!(bounds.x_lower, r(min));
+                assert_eq!(bounds.x_upper, r(max));
+            }
+        }
+    }
+}
+
+/// At a shared corner a zero derivative still has a one-sided direction.
+/// The quadratic leaves southwest. The cubic leaves north at second
+/// order or east at third order, giving opposite cross-product signs.
+#[test]
+fn stationary_mixed_corners_follow_the_first_nonzero_difference() {
+    use hyperpath::{
+        MixedCurveEndpointTangentClass as Turn, arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        for reverse in [false, true] {
+            let q = if reverse {
+                QuadraticBezier::new(p(0, 0), p(0, 0), p(-1, -1))
+            } else {
+                QuadraticBezier::new(p(-1, -1), p(0, 0), p(0, 0))
+            };
+            for (second, end, turn) in [
+                (p(0, 1), p(2, 1), Turn::Clockwise),
+                (p(0, 0), p(2, 0), Turn::CounterClockwise),
+            ] {
+                let c = if reverse {
+                    CubicBezier::new(end, second, p(0, 0), p(0, 0))
+                } else {
+                    CubicBezier::new(p(0, 0), p(0, 0), second, end)
+                };
+                let mixed = arrange_line_segments_with_mixed_beziers(
+                    &[],
+                    std::slice::from_ref(&q),
+                    &[c],
+                    &[],
+                    policy,
+                )
+                .unwrap();
+                assert_eq!(
+                    mixed.fragment_separations[0].endpoint_tangent_class,
+                    Some(turn)
+                );
+                assert_eq!(mixed.cell_graph.edges.len(), 2);
+            }
+            let (a, b) = if reverse {
+                (p(0, 2), p(0, 0))
+            } else {
+                (p(0, 0), p(0, 2))
+            };
+            let conic = RationalQuadraticBezier::new(a, p(80, -7), b, r(0), policy).unwrap();
+            let mixed = arrange_line_segments_with_mixed_beziers(
+                &[],
+                std::slice::from_ref(&q),
+                &[],
+                &[conic],
+                policy,
+            )
+            .unwrap();
+            assert_eq!(
+                mixed.fragment_separations[0].endpoint_tangent_class,
+                Some(Turn::Clockwise)
+            );
+            assert_eq!(mixed.cell_graph.edges.len(), 2);
+            let point = CubicBezier::new(p(0, 0), p(0, 0), p(0, 0), p(0, 0));
+            assert_eq!(
+                arrange_line_segments_with_mixed_beziers(&[], &[q], &[point], &[], policy)
+                    .unwrap_err(),
+                hyperpath::LineMixedBezierArrangementError::UndecidablePointEquality
+            );
+        }
+    }
+}
+
+/// The image 24t(1−t) reaches 6 despite equal endpoints. A line
+/// containing 9/2 meets both visits at 1/4 and 3/4. Neither endpoint
+/// comparison can establish a disjoint set or a singleton contact.
+#[test]
+fn retraced_cubic_keeps_inverse_visits_without_scheduling_a_walk() {
+    use hyperpath::{
+        LineCubicBezierIntersectionClass as Class, arrange_line_segments_with_cubic_beziers,
+        arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        for vertical in [false, true] {
+            let point = |x| {
+                if vertical {
+                    Point2::new(r(0), x)
+                } else {
+                    Point2::new(x, r(0))
+                }
+            };
+            let curves = [CubicBezier::new(
+                point(r(0)),
+                point(r(8)),
+                point(r(8)),
+                point(r(0)),
+            )];
+            for x in [2, 0] {
+                let lines = [LinePathSegment::new(point(r(x)), point(rq(9, 2)), policy).unwrap()];
+                let pair =
+                    arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+                assert_eq!(pair.events[0].class, Class::Unknown);
+                assert!(pair.events[0].intersection.intersections.is_empty());
+                assert_eq!(pair.cubic_breakpoints[0][1].parameter, rq(1, 4));
+                assert_eq!(pair.cubic_breakpoints[0][2].parameter, rq(3, 4));
+                let mixed =
+                    arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy)
+                        .unwrap();
+                assert_eq!(mixed.cubic_events, pair.events);
+                for graph in [&pair.cell_graph, &mixed.cell_graph] {
+                    assert!(!graph.half_edges.is_empty());
+                    assert!(graph.half_edges.iter().all(|h| h.next.is_none()));
+                    assert!(graph.faces.is_empty());
+                    assert!(graph.loop_roles.is_empty());
+                }
+            }
+        }
+    }
+}
+
+/// The line y=1/2 cuts (t,t³) at an unmaterialized cube root. At
+/// y=1/8 both charts can split at the exact witness t=1/2.
+#[test]
+fn cubic_crossing_successors_require_every_visit() {
+    use hyperpath::{
+        arrange_line_segments_with_cubic_beziers, arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(
+            p(0, 0),
+            Point2::new(rq(1, 3), r(0)),
+            Point2::new(rq(2, 3), r(0)),
+            p(1, 1),
+        )];
+        for denominator in [2, 8] {
+            let lines = [LinePathSegment::new(
+                Point2::new(r(0), rq(1, denominator)),
+                Point2::new(r(1), rq(1, denominator)),
+                policy,
+            )
+            .unwrap()];
+            let pair = arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+            let mixed = arrange_line_segments_with_mixed_beziers(&lines, &[], &curves, &[], policy)
+                .unwrap();
+            assert_eq!(pair.algebraic_breakpoints.len(), 1);
+            let split = denominator == 8;
+            assert_eq!(
+                pair.exact_algebraic_breakpoint_promotions.len(),
+                usize::from(split)
+            );
+            for graph in [&pair.cell_graph, &mixed.cell_graph] {
+                assert_eq!(graph.edges.len(), if split { 4 } else { 2 });
+                assert!(graph.half_edges.iter().all(|h| h.next.is_some() == split));
+            }
+        }
+    }
+}
+
+/// A retraced conic can promote both visits at x=3 while the pair
+/// still lacks a complete overlap classification. Keep the split
+/// incidence available but stop before assigning face successors.
+#[test]
+fn conic_promotions_alone_cannot_authorize_a_face_walk() {
+    for policy in POLICIES {
+        let lines = [LinePathSegment::new(p(1, 0), p(3, 0), policy).unwrap()];
+        let curves =
+            [RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap()];
+        let pair =
+            arrange_line_segments_with_rational_quadratic_beziers(&lines, &curves, policy).unwrap();
+        let mixed =
+            hyperpath::arrange_line_segments_with_mixed_beziers(&lines, &[], &[], &curves, policy)
+                .unwrap();
+        assert_eq!(pair.exact_algebraic_breakpoint_promotions.len(), 2);
+        for graph in [&pair.cell_graph, &mixed.cell_graph] {
+            assert_eq!(graph.half_edges.len(), 6);
+            assert!(graph.half_edges.iter().all(|h| h.next.is_none()));
+        }
+    }
+}
+
+/// Roots of 3t(4096t−1)(t−2) at 0 and 1/4096 are closer than the
+/// initial isolation width. The first must never stand for the second.
+#[test]
+fn close_cubic_roots_do_not_share_the_left_witness() {
+    for policy in POLICIES {
+        let curves = [CubicBezier::new(
+            p(0, 0),
+            p(1, 2),
+            p(2, -8189),
+            p(3, -12285),
+        )];
+        let lines = [LinePathSegment::new(p(0, 0), p(3, 0), policy).unwrap()];
+        let pair =
+            hyperpath::arrange_line_segments_with_cubic_beziers(&lines, &curves, policy).unwrap();
+        assert_eq!(pair.events[0].intersection.algebraic_support_roots.len(), 3);
+        let visits = pair
+            .exact_algebraic_breakpoint_promotions
+            .iter()
+            .map(|p| p.cubic_parameter.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(visits, vec![r(0), rq(1, 4096)]);
+        assert_eq!(
+            pair.cubic_breakpoints[0][1].point,
+            Point2::new(rq(3, 4096), r(0))
+        );
+    }
+}
+
+/// A mixed-sign derivative control polygon can still give ±3(1−2t)².
+/// Preserve the strict traversal across the stationary midpoint. Also
+/// keep a disjoint result that needs the retraced curve's interior peak.
+#[test]
+fn cubic_overlap_checks_the_derivative_and_the_full_range() {
+    use hyperpath::{
+        LineCubicBezierIntersectionClass as Class,
+        LineCubicBezierSupportOverlapMonotonicity as Motion, intersect_line_cubic_bezier,
+    };
+    for policy in POLICIES {
+        let line = LinePathSegment::new(p(-2, 0), p(2, 0), policy).unwrap();
+        for (a, b) in [(0, 1), (1, 0)] {
+            let curve = CubicBezier::new(p(a, 0), p(b, 0), p(a, 0), p(b, 0));
+            let report = intersect_line_cubic_bezier(&line, &curve, policy);
+            assert_eq!(report.class, Class::Overlap);
+            assert_eq!(
+                report.support_overlap.unwrap().monotonicity,
+                Motion::Monotone
+            );
+        }
+        let curve = CubicBezier::new(p(0, 0), p(8, 0), p(8, 0), p(0, 0));
+        let reflected = CubicBezier::new(p(0, 0), p(-8, 0), p(-8, 0), p(0, 0));
+        for (x, expected) in [
+            (-7, Class::Disjoint),
+            (-6, Class::Unknown),
+            (-5, Class::Unknown),
+        ] {
+            let line = LinePathSegment::new(p(x, 0), p(-8, 0), policy).unwrap();
+            assert_eq!(
+                intersect_line_cubic_bezier(&line, &reflected, policy).class,
+                expected
+            );
+        }
+        let beyond = LinePathSegment::new(p(7, 0), p(8, 0), policy).unwrap();
+        assert_eq!(
+            intersect_line_cubic_bezier(&beyond, &curve, policy).class,
+            Class::Disjoint
+        );
+    }
+}

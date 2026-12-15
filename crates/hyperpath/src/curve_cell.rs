@@ -125,7 +125,8 @@ pub struct CurveArrangementHalfEdge {
     pub to: usize,
     /// Opposite half-edge index.
     pub twin: usize,
-    /// Next half-edge in the exact face walk.
+    /// Successor in the face walk. Unresolved cubic or conic contacts
+    /// leave this unset throughout the graph, including for open edges.
     pub next: Option<usize>,
 }
 
@@ -345,11 +346,12 @@ pub(crate) fn build_quadratic_cell_graph(
     build_curve_cell_graph(&[], &[], &converted_beziers, policy)
 }
 
-/// Convert line witnesses for joint ordering with cubic fragments and require signed-
-/// area decisions.
+/// Convert line witnesses for joint ordering with cubic fragments. When
+/// all required visits have splits, require signed areas for face walks.
 pub(crate) fn build_line_cubic_cell_graph(
     line_fragments: &[MixedCubicLineArrangementFragment],
     cubic_fragments: &[CubicBezierRealFragment],
+    walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
     let converted_lines = line_fragments
@@ -371,18 +373,26 @@ pub(crate) fn build_line_cubic_cell_graph(
             segment: fragment.segment.clone(),
         })
         .collect::<Vec<_>>();
-    build_curve_cell_graph_with_cubics(&converted_lines, &[], &[], cubic_fragments, policy)
+    build_curve_cell_graph_full(
+        &converted_lines,
+        &[],
+        &[],
+        cubic_fragments,
+        &[],
+        walk_mode,
+        policy,
+    )
 }
 
 /// Preserve line, arc and polynomial fragments and homogeneous conic controls in one
-/// graph. Omit walks with unavailable areas, even when the particular walk contains no
-/// conic.
+/// graph. The caller can withhold walks or skip those with unavailable areas.
 pub(crate) fn build_line_mixed_bezier_cell_graph(
     line_fragments: &[MixedLineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
     bezier_fragments: &[QuadraticBezierRealFragment],
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticBezierRealFragment],
+    walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
     let converted_lines = line_fragments
@@ -421,7 +431,7 @@ pub(crate) fn build_line_mixed_bezier_cell_graph(
         bezier_fragments,
         cubic_fragments,
         &converted_conics,
-        FaceAreaMode::SkipUnavailable,
+        walk_mode,
         policy,
     )
 }
@@ -453,10 +463,11 @@ pub(crate) fn build_cubic_cell_graph(
 }
 
 /// Adapt projected line visits and restricted conics using their already certified
-/// affine endpoints.
+/// affine endpoints. The caller selects whether to link half-edges.
 pub(crate) fn build_line_rational_quadratic_cell_graph(
     line_fragments: &[MixedConicLineArrangementFragment],
     conic_fragments: &[RationalQuadraticBezierRealFragment],
+    walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
     let converted_lines = line_fragments
@@ -495,7 +506,7 @@ pub(crate) fn build_line_rational_quadratic_cell_graph(
         &[],
         &[],
         &converted_conics,
-        FaceAreaMode::SkipUnavailable,
+        walk_mode,
         policy,
     )
 }
@@ -516,7 +527,7 @@ pub(crate) fn build_rational_quadratic_cell_graph(
         &[],
         &[],
         &converted_conics,
-        FaceAreaMode::SkipUnavailable,
+        WalkMode::SkipUnavailable,
         policy,
     )
 }
@@ -554,14 +565,16 @@ fn build_curve_cell_graph_with_cubics(
         bezier_fragments,
         cubic_fragments,
         &[],
-        FaceAreaMode::RequireAvailable,
+        WalkMode::RequireAvailable,
         policy,
     )
 }
 
-/// How to handle a walk when a signed area or its sign is unavailable.
+/// Whether split evidence permits walks and how to handle missing areas.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum FaceAreaMode {
+pub(crate) enum WalkMode {
+    /// Retain endpoint incidence and local order while contacts await splits.
+    IncidenceOnly,
     /// Propagate unavailable integrals or signs as graph construction errors.
     RequireAvailable,
     /// Keep connectivity but omit walks with unresolved area or sign.
@@ -596,7 +609,7 @@ fn build_curve_cell_graph_full(
     bezier_fragments: &[QuadraticBezierRealFragment],
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticCellFragment],
-    face_area_mode: FaceAreaMode,
+    walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<CurveArrangementCellGraph, CurveArrangementCellError> {
     let mut vertices = Vec::new();
@@ -789,6 +802,14 @@ fn build_curve_cell_graph_full(
             policy,
         )?;
     }
+    if walk_mode == WalkMode::IncidenceOnly {
+        return Ok(CurveArrangementCellGraph {
+            vertices,
+            edges,
+            half_edges,
+            ..CurveArrangementCellGraph::empty()
+        });
+    }
     assign_curve_half_edge_successors(&vertices, &mut half_edges);
     let faces = curve_cell_faces(
         &vertices,
@@ -799,7 +820,7 @@ fn build_curve_cell_graph_full(
         bezier_fragments,
         cubic_fragments,
         conic_fragments,
-        face_area_mode,
+        walk_mode,
         policy,
     )?;
     let loop_roles = curve_loop_role_reports(
@@ -1134,26 +1155,25 @@ fn curve_half_edge_direction(
             } else {
                 (curve.end(), curve.start())
             };
-            Point2::new(to.x.clone() - from.x.clone(), to.y.clone() - from.y.clone())
+            return stationary_endpoint_direction(from, None, to, policy);
         }
         CurveArrangementCellEdgeKind::CubicBezier => {
             let curve = &cubic_fragments[edge.fragments[0]].curve;
-            let (from, next, last) = if forward {
-                (curve.start(), curve.control1(), curve.end())
+            return if forward {
+                stationary_endpoint_direction(
+                    curve.start(),
+                    Some(curve.control1()),
+                    curve.end(),
+                    policy,
+                )
             } else {
-                (curve.end(), curve.control0(), curve.start())
+                stationary_endpoint_direction(
+                    curve.end(),
+                    Some(curve.control0()),
+                    curve.start(),
+                    policy,
+                )
             };
-            let second = Point2::new(
-                next.x.clone() - from.x.clone(),
-                next.y.clone() - from.y.clone(),
-            );
-            if !vector_is_zero(&second, policy)? {
-                return Some(second);
-            }
-            Point2::new(
-                last.x.clone() - from.x.clone(),
-                last.y.clone() - from.y.clone(),
-            )
         }
         CurveArrangementCellEdgeKind::RationalQuadraticBezier => {
             let fragment = &conic_fragments[edge.fragments[0]];
@@ -1169,6 +1189,29 @@ fn curve_half_edge_direction(
     } else {
         Some(direction)
     }
+}
+
+/// Resolve a certified zero first derivative in outgoing control order.
+/// A cubic can leave along the second control difference before the chord.
+/// A quadratic goes directly to the chord, as does a stationary rational
+/// quadratic with positive endpoint weights in affine coordinates.
+/// Decline constant pieces and unresolved zero tests.
+pub(crate) fn stationary_endpoint_direction(
+    from: &Point2,
+    second: Option<&Point2>,
+    last: &Point2,
+    policy: PredicatePolicy,
+) -> Option<Point2> {
+    for next in second.into_iter().chain([last]) {
+        let direction = Point2::new(
+            next.x.clone() - from.x.clone(),
+            next.y.clone() - from.y.clone(),
+        );
+        if !vector_is_zero(&direction, policy)? {
+            return Some(direction);
+        }
+    }
+    None
 }
 
 /// Take the first fragment's endpoint derivative, reversing the terminal direction for
@@ -1241,7 +1284,7 @@ fn curve_half_edge_tangent(
 }
 
 /// Test both vector components, short-circuiting on a nonzero x component.
-fn vector_is_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
+pub(crate) fn vector_is_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
     Some(
         compare_reals(&vector.x, &Real::zero(), policy).value()? == Ordering::Equal
             && compare_reals(&vector.y, &Real::zero(), policy).value()? == Ordering::Equal,
@@ -1282,7 +1325,7 @@ fn curve_cell_faces(
     bezier_fragments: &[QuadraticBezierRealFragment],
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticCellFragment],
-    face_area_mode: FaceAreaMode,
+    walk_mode: WalkMode,
     policy: PredicatePolicy,
 ) -> Result<Vec<CurveArrangementCellFace>, CurveArrangementCellError> {
     let mut visited = vec![false; half_edges.len()];
@@ -1327,7 +1370,7 @@ fn curve_cell_faces(
             policy,
         );
         let Some(area) = area else {
-            if face_area_mode == FaceAreaMode::SkipUnavailable {
+            if walk_mode == WalkMode::SkipUnavailable {
                 continue;
             }
             return Err(CurveArrangementCellError::UndecidableCellArea {
@@ -1346,7 +1389,7 @@ fn curve_cell_faces(
                 signed_area_twice: area,
                 class: CurveArrangementCellFaceClass::Exterior,
             }),
-            None if face_area_mode == FaceAreaMode::SkipUnavailable => continue,
+            None if walk_mode == WalkMode::SkipUnavailable => continue,
             None => {
                 return Err(CurveArrangementCellError::UndecidableCellOrder {
                     vertex: half_edges[start].from,

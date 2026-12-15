@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath overlap evidence and face walks (2026-12-14)
+
+Rebuild cached line and Bézier arrangements. Check the pair events and
+`CurveArrangementHalfEdge::next` before traversing a graph. Unresolved
+line/conic and line/cubic contacts can leave vertices, edges and twins
+available for inspection with all successors unset. Faces and loop roles
+are then empty. This does not establish an empty region. An isolated cubic
+equation can still supply walks if every possible visit has a native split.
+Individual overlap promotions cannot settle the full traversal.
+
+For an axis-aligned cubic that doubles back along the line, handle
+`Unknown` even when the endpoints appear disjoint or touch at just one
+point. For example, the image of 24t(1−t) reaches 6 between two endpoints
+at zero. The inverse witnesses at 9/2 survive at 1/4 and 3/4. An isolated
+stationary parameter can also preserve monotonicity. At a shared corner
+the first nonzero outgoing control difference determines the turn.
+
+Conic inverse roots outside the unit interval or with undecided membership
+remain in `algebraic_breakpoints`. Only candidates certified in both domains
+participate in source sequences and spans. Follow the stored indices into
+the full candidate list. Filtering that list first changes the indices.
+
 ## Hyperpath Bézier arrangements and loop roles (2026-12-14)
 
 Recompute cached cell graphs and all areas derived from quadratic or conic

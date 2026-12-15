@@ -2025,6 +2025,7 @@ fn line_cubic_bezier_intersection_keeps_general_nonmonotone_overlap_unknown() {
     assert!(report.algebraic_support_roots.is_empty());
 }
 
+/// Invert the affine chart at quarter and three-quarter distance along the cubic.
 #[test]
 fn line_cubic_bezier_intersection_promotes_degree_elevated_overlap() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 0, 1), pq(16, 3, 0, 1), p(8, 0));
@@ -2040,6 +2041,8 @@ fn line_cubic_bezier_intersection_promotes_degree_elevated_overlap() {
     assert_eq!(report.intersections[1].point, p(6, 0));
 }
 
+/// Containing the full monotone image permits the two native endpoints. The larger line's
+/// inverse boundaries lie outside the cubic.
 #[test]
 fn line_cubic_bezier_intersection_promotes_nonlinear_same_support_endpoint_overlap() {
     let curve = CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0));
@@ -2068,6 +2071,8 @@ fn line_cubic_bezier_intersection_promotes_nonlinear_same_support_endpoint_overl
     }));
 }
 
+/// Each interior segment endpoint selects one in-domain inverse, even while direct
+/// topology remains unresolved.
 #[test]
 fn line_cubic_bezier_intersection_retains_nonlinear_same_support_inverse_roots() {
     let curve = CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0));
@@ -2299,6 +2304,8 @@ fn line_cubic_bezier_arrangement_splits_general_degree_elevated_overlap() {
     assert_eq!(report.algebraic_overlap_breakpoints.len(), 0);
 }
 
+/// Replay the two visits at 9/2 and the intervening maximum of 6, preserving the returning
+/// fragment with equal endpoints.
 #[test]
 fn line_cubic_bezier_arrangement_promotes_exact_overlap_roots() {
     let curve = CubicBezier::new(p(0, 0), p(8, 0), p(8, 0), p(0, 0));
@@ -2362,6 +2369,7 @@ fn line_cubic_bezier_arrangement_promotes_exact_overlap_roots() {
     assert_eq!(report.cubic_fragments[2].curve.start(), &pq(9, 2, 0, 1));
 }
 
+/// For y=12t(1−t), crossing 9/4 splits both charts twice and retains six edges.
 #[test]
 fn line_cubic_bezier_arrangement_splits_certified_quadratic_events() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -2389,6 +2397,8 @@ fn line_cubic_bezier_arrangement_splits_certified_quadratic_events() {
     assert_eq!(report.cell_graph.half_edges.len(), 12);
 }
 
+/// Verify the oblique secant's two exact parameter and point witnesses on the restricted
+/// cubic.
 #[test]
 fn line_cubic_bezier_arrangement_splits_general_diagonal_quadratic_events() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 4, 1), pq(16, 3, 4, 1), p(8, 0));
@@ -2445,6 +2455,8 @@ fn line_cubic_bezier_cell_graph_schedules_cubic_arch_face() {
     }));
 }
 
+/// For y=t³ at height 1/8, verify the selected root, both parameter charts and all four
+/// resulting native fragments.
 #[test]
 fn line_cubic_bezier_arrangement_promotes_exact_true_cubic_roots() {
     let curve = CubicBezier::new(p(0, 0), pq(1, 3, 0, 1), pq(2, 3, 0, 1), p(1, 1));
@@ -3388,6 +3400,8 @@ fn line_rational_quadratic_bezier_cell_graph_integrates_log_branch_conic_area() 
     );
 }
 
+/// Three separated arches on a common line induce five line fragments and three bounded
+/// faces.
 #[test]
 fn line_mixed_bezier_arrangement_merges_line_breakpoints_across_curve_families() {
     let line = strict_segment!(p(0, 0), p(20, 0));
@@ -3450,6 +3464,7 @@ fn line_mixed_bezier_arrangement_merges_line_breakpoints_across_curve_families()
     );
 }
 
+/// Require both fragment identities when two arches share a chord and their boxes overlap.
 #[test]
 fn line_mixed_bezier_arrangement_rejects_uncertified_curve_curve_overlap() {
     let line = strict_segment!(p(0, 0), p(8, 0));
@@ -3474,6 +3489,7 @@ fn line_mixed_bezier_arrangement_rejects_uncertified_curve_curve_overlap() {
     );
 }
 
+/// The quadratic reaches 1 while the cubic stays above it with minimum 13/8.
 #[test]
 fn line_mixed_bezier_arrangement_accepts_exact_bezier_extrema_box_separation() {
     let line = strict_segment!(p(0, 0), p(4, 0));
@@ -3515,6 +3531,8 @@ fn line_mixed_bezier_arrangement_accepts_exact_bezier_extrema_box_separation() {
     }));
 }
 
+/// A control at height zero still gives a conic minimum of 3/2 at weight 1/3, clearing the
+/// quadratic peak at 1.
 #[test]
 fn line_mixed_bezier_arrangement_accepts_exact_conic_extrema_box_separation() {
     let line = strict_segment!(p(0, 0), p(4, 0));
@@ -3559,6 +3577,8 @@ fn line_mixed_bezier_arrangement_accepts_exact_conic_extrema_box_separation() {
     }));
 }
 
+/// Distinguish collinear and counterclockwise outgoing directions at the shared corner of
+/// two opposing arches.
 #[test]
 fn line_mixed_bezier_arrangement_accepts_certified_endpoint_corner_contact() {
     let line = strict_segment!(p(0, 0), p(8, 0));
@@ -3614,6 +3634,8 @@ fn line_mixed_bezier_arrangement_accepts_certified_endpoint_corner_contact() {
     );
 }
 
+/// Two arches above a common axis share a box edge, exceeding the isolated corner
+/// contract.
 #[test]
 fn line_mixed_bezier_arrangement_rejects_endpoint_edge_box_contact() {
     let line = strict_segment!(p(0, 0), p(8, 0));
@@ -3638,6 +3660,8 @@ fn line_mixed_bezier_arrangement_rejects_endpoint_edge_box_contact() {
     );
 }
 
+/// Preserve all six inverse candidates and order the two in-domain roots without inserting
+/// speculative cubic splits.
 #[test]
 fn line_mixed_bezier_arrangement_retains_cubic_algebraic_overlap_evidence() {
     let line = strict_segment!(p(2, 0), p(6, 0));
@@ -3705,6 +3729,8 @@ fn line_mixed_bezier_arrangement_retains_cubic_algebraic_overlap_evidence() {
     assert_eq!(report.cubic_fragments.len(), 1);
 }
 
+/// The four unpromoted visits to two line boundaries partition the source evidence into
+/// five spans.
 #[test]
 fn line_mixed_bezier_arrangement_retains_conic_algebraic_overlap_evidence() {
     let line = strict_segment!(p(1, 0), p(2, 0));
@@ -3761,6 +3787,8 @@ fn line_mixed_bezier_arrangement_retains_conic_algebraic_overlap_evidence() {
     assert_eq!(report.rational_quadratic_fragments.len(), 1);
 }
 
+/// Two promoted visits produce three siblings and three provenance records even though
+/// their boxes overlap.
 #[test]
 fn line_mixed_bezier_arrangement_accepts_same_source_promoted_conic_siblings() {
     let line = strict_segment!(p(1, 0), p(3, 0));
@@ -3817,6 +3845,8 @@ fn line_mixed_bezier_arrangement_accepts_same_source_promoted_conic_siblings() {
     );
 }
 
+/// Check the combined line chart and four bounded walks when a semicircle precedes the
+/// three polynomial and rational arches.
 #[test]
 fn line_mixed_curve_arrangement_merges_arc_and_bezier_family_breakpoints() {
     let line = strict_segment!(p(0, 0), p(28, 0));
@@ -3858,6 +3888,7 @@ fn line_mixed_curve_arrangement_merges_arc_and_bezier_family_breakpoints() {
     );
 }
 
+/// Reject the arc and quadratic pair sharing the same chord and peak.
 #[test]
 fn line_mixed_curve_arrangement_rejects_uncertified_arc_curve_overlap() {
     let line = strict_segment!(p(0, 0), p(8, 0));
@@ -3884,6 +3915,8 @@ fn line_mixed_curve_arrangement_rejects_uncertified_arc_curve_overlap() {
     );
 }
 
+/// Include the northern cardinal point only, leaving room for a separate quadratic below
+/// the chord.
 #[test]
 fn line_mixed_curve_arrangement_uses_arc_sweep_box_not_full_circle_box() {
     let line = strict_segment!(p(0, 0), p(8, 0));
@@ -3923,6 +3956,8 @@ fn line_mixed_curve_arrangement_uses_arc_sweep_box_not_full_circle_box() {
     );
 }
 
+/// Equal arc endpoints require the entire circle box, preventing a separation claim for
+/// the interior quadratic.
 #[test]
 fn line_mixed_curve_arrangement_keeps_full_circle_arc_box_conservative() {
     let line = strict_segment!(p(0, 10), p(8, 10));
@@ -3950,6 +3985,7 @@ fn line_mixed_curve_arrangement_keeps_full_circle_arc_box_conservative() {
     );
 }
 
+/// A weight-two collinear conic inverts 28/11 and 60/11 directly at 1/4 and 3/4.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_splits_monotone_support_overlap() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 0), p(8, 0), r(2)).unwrap();
@@ -3992,6 +4028,8 @@ fn line_rational_quadratic_bezier_arrangement_splits_monotone_support_overlap() 
     assert_eq!(report.conic_fragments.len(), 3);
 }
 
+/// Order all four conic visits, retain both duplicate line-parameter blockers and verify
+/// the peak and promoted quarter points.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_keeps_nonmonotone_support_overlap_unknown() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(8, 0), p(0, 0), r(1)).unwrap();
@@ -4247,6 +4285,8 @@ fn line_rational_quadratic_bezier_arrangement_keeps_nonmonotone_support_overlap_
     assert_eq!(report.conic_fragments.len(), 3);
 }
 
+/// Both boundaries lie beyond the peak. Preserve both attempted equations without
+/// inventing spans.
 #[test]
 fn line_rational_quadratic_bezier_overlap_retains_empty_inverse_boundary_evidence() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(8, 0), p(0, 0), r(1)).unwrap();
@@ -4279,6 +4319,7 @@ fn line_rational_quadratic_bezier_overlap_retains_empty_inverse_boundary_evidenc
     assert!(report.algebraic_endpoint_envelopes.is_empty());
 }
 
+/// Check the provenance and native positions of both quarter-point promotions at x=3.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_promotes_exact_algebraic_roots() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(8, 0), p(0, 0), r(1)).unwrap();

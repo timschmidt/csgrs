@@ -38634,14 +38634,64 @@ The staged ledger references 2,938 of 3,234 tracked Rust files including
 partial reviews. The 296 unreferenced files span Hyperpath (8), Hyperdrc
 (131), Hyperbrep (63), Hypercircuit (49) and Hypercurve (45).
 
+## Hyperpath conic spans and mixed corner directions (2026-12-14)
+
+Reviewed all of `crates/hyperpath/src/mixed_conic_arrangement.rs` and
+`crates/hyperpath/src/mixed_curve_arrangement.rs`. Traced the support
+predicates, solver isolation, native promotions, source ordering, envelopes,
+fragment restrictions, pair acceptance and graph consumers. The acceptance
+witnesses cover P6, P8–P9, P16–P19 and P37. Reproduced the following on
+`0a845fc68` before the corresponding repairs. Permanent tests in
+`crates/hyperpath/tests/bezier_cells.rs` use both public policies.
+
+| Witness | Observed failure and corrected expectation |
+| --- | --- |
+| x = 16t(1−t), line from −5 to 3 | The curve sequence included indices 0 and 1 for roots −1/4 and 5/4. Retain all four candidates and their order evidence. Only indices 2 and 3 define the three spans. Check reversed and entirely exterior lines and the mixed copy. |
+| Stationary shared corner | Mixed admission returned `UndecidablePointEquality`. A quadratic leaving southwest turns clockwise to a cubic leaving north at second order and counterclockwise to one leaving east at third order. Reverse the controls, check a zero-weight conic and refuse a constant piece. |
+| x = 24t(1−t), line ending at 9/2 | The axial cubic predicate returned `OnePoint` from 0 and `Disjoint` from 2. Both have two inverse visits at 9/2 and an interior peak of 6. Retain the visits and leave traversal unresolved. Verify separation beyond 6 and contact at the peak on the reflected curve. |
+| Derivative ±3(1−2t)² | The control signs alone incorrectly reported a reversal. Compare the squared middle derivative control to the product of the end controls to admit an isolated stationary point. |
+| y = t³ against y = 1/2 and a retraced conic against [1,3] | Both linked successors without every split. Withhold successors, walks and roles while retaining native incidence. At height 1/8 the cubic promotes t = 1/2 and still links both charts. |
+
+Rechecked `crates/hyperpath/src/curve_cell.rs` at the shared stationary
+direction, graph modes and successor boundary. Reviewed the cubic support
+and derivative paths in `crates/hyperpath/src/bezier_arrangement.rs`
+and the event census, native promotions and graph handoff in
+`crates/hyperpath/src/mixed_cubic_arrangement.rs`. Both files remain
+partial. The close-root control with roots 0, 1/4096 and 2 already kept the
+first two visits distinct. The isolator subdivides again when a boundary
+is a root. Individual overlap promotions still cannot establish the branch
+itinerary. Same-source sibling admission checks provenance only. Walks
+with unavailable areas can still be absent from linked mixed graphs.
+
+Default and all-feature private HTML and JSON builds passed with warnings
+denied. Inspected rendered spans, restriction, corner and direction rules,
+cubic derivative and promotion requirements and walk modes. Counts in
+both builds were 192/192 conic, 186/186 mixed, 191/191 cell, 186/286
+direct and 217/291 cubic declarations. The 152 derived members across
+the first three have no separate prose. Direct test-target builds covered
+16/16 declarations including shared helpers and 11/11 in
+`crates/hyperpath/tests/path_primitives.rs`. Reviewed the affected
+mixed-family, conic and cubic examples and added 24 test comments.
+Expansion showed comments on all 21 Bézier cell tests and 38 of 444
+path primitive tests.
+
+Hyperpath passed 591 default and 595 all-feature tests. Hypercircuit
+passed 19 layout cases and the routing corpus. All 194 dev-profile
+`path_predicates` smoke cases and five fixed Bézier fuzz seeds passed.
+Workspace and detached formatting, Hyperpath all-feature all-target
+Clippy and detached all-bin check and Clippy passed with Clippy warnings
+denied. Verbose detached compilation also printed third-party num crate
+warnings. The scope, field and repository budget checks passed. These
+checks give no timing comparison or sustained fuzzing evidence.
+
 ## Next work
 
-Finish the four partial Hyperpath arrangement sources above. Check when a
-represented cubic or conic event can authorize connectivity and how omitted
-area walks affect consumers. Check repeated order comparisons after preflight,
-endpoint parity at mixed vertices and tied tangent directions. Reconcile
-the path primitive expansion with individual tests. Continue with the
-remaining pad, via and representation fuzz targets, crate root and benchmark.
+Finish the direct and cubic Hyperpath arrangement sources. Check repeated
+order comparisons after preflight, endpoint parity at mixed vertices,
+tied tangents, omitted area walks, traversal of coincident supports and
+transport of represented visits into later operations. Review the remaining
+406 expanded path primitive tests. Continue with the remaining pad, via
+and representation fuzz targets, crate root and benchmark.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing

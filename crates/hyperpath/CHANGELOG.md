@@ -2,6 +2,12 @@
 
 ## [0.3.0] - Unreleased
 
+Conic split sequences now exclude extrapolated and undecided inverse
+roots while preserving their original indices. Axial cubic overlap
+checks account for interior turns. Unresolved cubic and conic events
+can leave endpoint incidence without face successors. Mixed corners
+use the first nonzero outgoing direction at stationary endpoints.
+
 Quadratic and conic edges now contribute the full oriented Green integral
 to doubled face area. Closed cubic loops survive without a split, and a
 stationary cubic can use its third difference for outgoing order. The

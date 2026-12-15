@@ -1,10 +1,9 @@
-//! Mixed exact arrangement cleanup for retained lines and rational quadratics.
-//!
-//! This module is the conic companion to the mixed line/quadratic-Bezier
-//! scheduler. It promotes certified line/conic event witnesses into exact line
-//! breakpoints and exact rational-quadratic breakpoints, then emits retained
-//! homogeneous conic fragments plus a tangent-sorted topology graph. It does
-//! not perform boolean materialization; those are downstream responsibilities.
+//! Schedule line contacts with rational quadratics of nonnegative middle
+//! weight. A line point can correspond to several curve parameters. Keep
+//! each visit and restrict the homogeneous polynomial at native parameters.
+//! Represented inverse roots have separate domain, order and promotion
+//! records. Any unresolved pair limits the graph to endpoint incidence.
+//! Callers supply any necessary line-line and conic-conic splits.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -21,7 +20,8 @@ use crate::bezier_arrangement::{
     LineRationalQuadraticBezierSupportOverlap, intersect_line_rational_quadratic_bezier,
 };
 use crate::curve_cell::{
-    CurveArrangementCellError, CurveArrangementCellGraph, build_line_rational_quadratic_cell_graph,
+    CurveArrangementCellError, CurveArrangementCellGraph, WalkMode,
+    build_line_rational_quadratic_cell_graph,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -29,17 +29,32 @@ use crate::segment::{Axis, LinePathSegment};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierArrangementError {
     /// A retained line segment is degenerate and cannot carry an ordered split set.
-    DegenerateLine { line: usize },
+    DegenerateLine {
+        /// Input segment index.
+        line: usize,
+    },
     /// Exact comparison of line split parameters was undecidable.
-    UndecidableLineOrder { line: usize },
+    UndecidableLineOrder {
+        /// Input segment index.
+        line: usize,
+    },
     /// Exact comparison of conic split parameters was undecidable.
-    UndecidableConicOrder { curve: usize },
+    UndecidableConicOrder {
+        /// Input curve index.
+        curve: usize,
+    },
     /// The same geometric point could not be de-duplicated exactly.
     UndecidablePointEquality,
     /// Exact tangent ordering around a retained cell vertex was undecidable.
-    UndecidableCellOrder { vertex: usize },
+    UndecidableCellOrder {
+        /// Vertex index in the graph under construction.
+        vertex: usize,
+    },
     /// Exact curved face-area replay was unavailable for a retained edge.
-    UndecidableCellArea { edge: usize },
+    UndecidableCellArea {
+        /// Edge index in the graph under construction.
+        edge: usize,
+    },
 }
 
 /// Exact event between one retained line segment and one rational quadratic.
@@ -49,7 +64,7 @@ pub struct LineRationalQuadraticBezierArrangementEvent {
     pub line: usize,
     /// Rational quadratic index.
     pub curve: usize,
-    /// Certified intersection class.
+    /// Direct classification, including unresolved support overlaps.
     pub class: LineRationalQuadraticBezierIntersectionClass,
     /// Raw exact line/conic predicate report.
     pub intersection: LineRationalQuadraticBezierIntersectionReport,
@@ -86,20 +101,12 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointDomain {
     Unknown,
 }
 
-/// Retained algebraic breakpoint candidate for a nonmonotone line/conic overlap boundary.
-///
-/// This is the mixed-scheduler counterpart to
-/// [`crate::bezier_arrangement::LineRationalQuadraticBezierAlgebraicInverseRoot`].
-/// The predicate layer retains represented roots of
-/// `N_v(t) - value * W(t) == 0`; this scheduler attaches each finite root to
-/// the exact line endpoint that induced the boundary value.
-///
-/// These candidates are exact replay evidence, not inserted topology. They remain
-/// separate from [`RationalQuadraticBezierRealBreakpoint`] until a later
-/// ordering/materialization pass can compare represented conic parameters and
-/// split homogeneous rational quadratics without sampling. The homogeneous
-/// rational equation is homogeneous, while `hypersolve` isolates represented
-/// roots with a Sturm sequence.
+/// A root of the varying-coordinate equation `N(t) − value W(t) = 0` attached to the line
+/// endpoint that supplied the value. The root list includes extrapolations and unresolved
+/// domains. Only in-domain entries can participate in source sequences. An exact root
+/// witness also permits native splitting. See
+/// [promotions](LineRationalQuadraticBezierArrangementReport::exact_algebraic_breakpoint_promotions)
+/// for the mapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicBreakpoint {
     /// Line segment index.
@@ -135,17 +142,9 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointOrderClass {
     Unknown,
 }
 
-/// Pairwise ordering evidence for retained algebraic conic breakpoint candidates.
-///
-/// The order is certified only from exact root witnesses or from separated
-/// Sturm isolating intervals. It is deliberately not used to mutate
-/// [`LineRationalQuadraticBezierArrangementReport::conic_breakpoints`], because
-/// represented conic parameters still need exact homogeneous subcurve
-/// materialization before they can become topology. This is the same
-/// object/predicate boundary advocated by Yap, "Towards Exact Geometric
-/// Computation" (1997): report exact ordering evidence when available, and
-/// keep uncertainty explicit. The isolating-interval comparison follows the
-/// Sturm/Collins-Loos univariate root model used by `hypersolve`.
+/// Comparison of two candidates on the same conic, including candidates outside the
+/// source. Two point witnesses or strictly disjoint isolators can determine the order.
+/// Native splitting has a separate witness requirement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicBreakpointOrder {
     /// Rational quadratic conic index shared by both candidates.
@@ -162,9 +161,15 @@ pub struct LineRationalQuadraticBezierAlgebraicBreakpointOrder {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource {
     /// Breakpoints ordered by exact retained line parameter.
-    Line(usize),
+    Line(
+        /// Input line index.
+        usize,
+    ),
     /// Breakpoints ordered by represented rational-quadratic source parameter.
-    Curve(usize),
+    Curve(
+        /// Input conic index.
+        usize,
+    ),
 }
 
 /// Sequence readiness for retained algebraic line/conic breakpoints.
@@ -180,33 +185,39 @@ pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker {
     /// Same-curve represented-parameter order was not emitted for this pair.
-    MissingOrder { left: usize, right: usize },
+    MissingOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Same-curve represented-parameter intervals overlap or comparison did not decide.
-    UnknownOrder { left: usize, right: usize },
+    UnknownOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
     /// Distinct retained candidates have the same source parameter on this sequence.
-    EqualOrder { left: usize, right: usize },
+    EqualOrder {
+        /// First candidate index in the report.
+        left: usize,
+        /// Second candidate index in the report.
+        right: usize,
+    },
 }
 
-/// Ordered retained algebraic line/conic breakpoint indices for one source.
-///
-/// The indices address
-/// [`LineRationalQuadraticBezierArrangementReport::algebraic_breakpoints`].
-/// Curve sequences consume represented conic-parameter order evidence; line
-/// sequences use the exact retained endpoint parameter (`0` or `1`) attached
-/// to each nonmonotone overlap boundary. This deliberately remains evidence:
-/// it does not mutate [`LineRationalQuadraticBezierArrangementReport::conic_breakpoints`]
-/// or emit homogeneous fragments at algebraic parameters.
-///
-/// Exact retained objects carry replayable certificates, while equality and
-/// undecidable order remain explicit blockers. The represented conic roots use
-/// a Sturm sequence, and the rational conic boundary equation stays homogeneous.
+/// Indices of candidates certified inside both domains. Curve sequences compare
+/// represented roots. Line sequences compare the inducing endpoint parameters, so two
+/// visits to one endpoint block strict line order even if the curve order is known. An
+/// ordered sequence can supply spans without supplying native splits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRationalQuadraticBezierAlgebraicBreakpointSequence {
     /// Source whose parameter orders this sequence.
     pub source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     /// Breakpoint indices, sorted only when `class == Ordered`.
     pub breakpoints: Vec<usize>,
-    /// Whether this source sequence is ready for exact algebraic split construction.
+    /// Whether every candidate pair has strict order on this source.
     pub class: LineRationalQuadraticBezierAlgebraicBreakpointSequenceClass,
     /// Exact reasons that prevented sorting.
     pub blockers: Vec<LineRationalQuadraticBezierAlgebraicBreakpointSequenceBlocker>,
@@ -218,26 +229,17 @@ pub enum LineRationalQuadraticBezierAlgebraicSourceSpanBoundary {
     /// The exact source parameter `0`.
     SourceStart,
     /// An index in [`LineRationalQuadraticBezierArrangementReport::algebraic_breakpoints`].
-    Breakpoint(usize),
+    Breakpoint(
+        /// Candidate index before domain filtering.
+        usize,
+    ),
     /// The exact source parameter `1`.
     SourceEnd,
 }
 
-/// Conservative source-parameter interval between ordered conic algebraic breakpoints.
-///
-/// Spans are emitted only from ordered retained algebraic sequences. A span is
-/// not a homogeneous conic fragment and does not insert represented roots into
-/// [`LineRationalQuadraticBezierArrangementReport::conic_breakpoints`]. It
-/// stores a conservative interval hull between adjacent certified boundaries:
-/// exact `0`/`1` endpoints or the retained Sturm isolating interval of a
-/// represented conic root.
-///
-/// This keeps Yap's object/predicate separation from "Towards Exact Geometric
-/// Computation" (1997): the scheduler reports exact replay evidence for later
-/// construction without sampling a nonlinear algebraic boundary. The root
-/// intervals follow Collins and Loos, "Real Zeros of Polynomials" (1982), and
-/// the rational quadratic remains in the homogeneous model described by
-/// Farouki, *Pythagorean Hodograph Curves* (2008).
+/// Outer parameter bounds for adjacent entries of an ordered sequence padded with zero and
+/// one. A breakpoint can coincide with a source endpoint, yielding a singleton span. The
+/// isolating intervals of represented roots can make neighboring spans overlap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicSourceSpan {
     /// Source whose parameter space owns this span.
@@ -252,53 +254,28 @@ pub struct LineRationalQuadraticBezierAlgebraicSourceSpan {
     pub parameter_upper: Real,
 }
 
-/// Conservative coordinate envelope for a line/conic algebraic source span.
-///
-/// The envelope is indexed by
-/// [`LineRationalQuadraticBezierArrangementReport::algebraic_source_spans`].
-/// It encloses retained span endpoints: exact source endpoints and exact
-/// same-support inverse-boundary points. For curve-owned spans it also
-/// includes any exact rational quadratic coordinate extrema whose quotient
-/// derivative roots are certified inside the retained source-parameter
-/// interval. It does not evaluate or split the rational quadratic at a
-/// represented root and it does not sample the conic interior.
-///
-/// This is Yap's retained-object boundary from "Towards Exact Geometric
-/// Computation" (1997): represented roots remain exact evidence until a later
-/// homogeneous materializer can consume them. The source intervals are
-/// Sturm/Collins-Loos isolators, following Collins and Loos, "Real Zeros of
-/// Polynomials" (1982), and the conic itself remains in the homogeneous
-/// rational model described by Farouki, *Pythagorean Hodograph Curves* (2008).
-/// Extrema replay uses the exact quotient derivative numerator `N'W - NW'`,
-/// the standard rational Bezier derivative construction in that model.
+/// Coordinate bounds for a span between selected boundaries. The scheduler combines the
+/// exact endpoint positions with both coordinates at every stationary parameter inside the
+/// outer parameter interval. This can include extra extrema near an isolated root. A
+/// failed comparison, root calculation or projection omits the envelope. Use the span
+/// index to match records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierAlgebraicEndpointEnvelope {
     /// Index in [`LineRationalQuadraticBezierArrangementReport::algebraic_source_spans`].
     pub span: usize,
-    /// Conservative lower x-coordinate bound for the span endpoints.
+    /// Conservative lower x-coordinate bound for the selected span.
     pub x_lower: Real,
-    /// Conservative upper x-coordinate bound for the span endpoints.
+    /// Conservative upper x-coordinate bound for the selected span.
     pub x_upper: Real,
-    /// Conservative lower y-coordinate bound for the span endpoints.
+    /// Conservative lower y-coordinate bound for the selected span.
     pub y_lower: Real,
-    /// Conservative upper y-coordinate bound for the span endpoints.
+    /// Conservative upper y-coordinate bound for the selected span.
     pub y_upper: Real,
 }
 
-/// Exact native conic breakpoint promoted from a retained algebraic root.
-///
-/// A retained nonmonotone line/conic overlap boundary may still carry an
-/// exact rational root witness in its Sturm isolator. In that case the mixed
-/// scheduler can replay the root as an ordinary homogeneous conic split
-/// parameter while keeping non-rational represented roots retained-only.
-///
-/// This is a narrow materialization step under Yap, "Towards Exact Geometric
-/// Computation" (1997): the conversion is allowed only when the represented
-/// root already includes an exact rational witness and is certified inside the
-/// conic domain. The root witness itself is produced by the Collins-Loos real
-/// root isolation discipline used by `hypersolve`; the emitted fragment is
-/// still the homogeneous rational quadratic object described by Farouki,
-/// *Pythagorean Hodograph Curves* (2008).
+/// An in-domain inverse root carried an exact parameter. Each promotion refers back to its
+/// candidate even when insertion reused a source endpoint or an earlier split. A promotion
+/// alone cannot classify an overlap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierExactAlgebraicBreakpointPromotion {
     /// Index in [`LineRationalQuadraticBezierArrangementReport::algebraic_breakpoints`].
@@ -348,11 +325,9 @@ pub struct MixedConicLineArrangementFragment {
     pub segment: LinePathSegment,
 }
 
-/// Exact homogeneous rational-quadratic fragment induced by mixed line/conic events.
-///
-/// The fragment stores homogeneous Bernstein controls `(X, Y, W)` directly.
-/// That is the exact object produced by rational de Casteljau restriction.
-/// Topology is certified before any affine denominator division is trusted.
+/// Restriction to a positive parameter interval. The endpoint values and scaled initial
+/// derivative determine all three homogeneous Bernstein controls. Equal affine endpoints
+/// can enclose a retraced arc.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalQuadraticBezierRealFragment {
     /// Source rational quadratic index.
@@ -393,7 +368,7 @@ pub struct LineRationalQuadraticBezierArrangementReport {
     pub algebraic_breakpoints: Vec<LineRationalQuadraticBezierAlgebraicBreakpoint>,
     /// Pairwise exact order evidence for retained algebraic conic breakpoints.
     pub algebraic_breakpoint_orders: Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder>,
-    /// Per-source retained algebraic breakpoint sequences derived from exact order evidence.
+    /// In-domain candidate indices grouped by curve and then by line.
     pub algebraic_breakpoint_sequences: Vec<LineRationalQuadraticBezierAlgebraicBreakpointSequence>,
     /// Conservative source spans induced by certified algebraic breakpoint sequences.
     pub algebraic_source_spans: Vec<LineRationalQuadraticBezierAlgebraicSourceSpan>,
@@ -408,17 +383,11 @@ pub struct LineRationalQuadraticBezierArrangementReport {
     pub conic_breakpoints: Vec<Vec<RationalQuadraticBezierRealBreakpoint>>,
     /// Positive-length line fragments.
     pub line_fragments: Vec<MixedConicLineArrangementFragment>,
-    /// Positive-length homogeneous conic fragments.
+    /// Homogeneous restrictions between consecutive native parameters.
     pub conic_fragments: Vec<RationalQuadraticBezierRealFragment>,
-    /// Retained topology graph over line and homogeneous conic fragments.
-    ///
-    /// Vertices are exact endpoints, edges retain source fragment identity,
-    /// and half-edges are sorted by exact line tangents or homogeneous conic
-    /// endpoint derivatives. This follows Yap, "Towards Exact Geometric
-    /// Computation" (1997), by reporting certified topology without sampling.
-    /// Rational conic face walks are emitted only when the homogeneous weight
-    /// denominator and Green-integral branch are certified exactly; unsupported
-    /// quotient branches remain explicit unavailable evidence.
+    /// Incidence of native fragments. An unknown pair leaves every
+    /// half-edge successor unset and both face and role lists empty.
+    /// Otherwise walks with unavailable area or sign can still be omitted.
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineRationalQuadraticBezierArrangementFacts,
@@ -429,6 +398,10 @@ pub struct LineRationalQuadraticBezierArrangementReport {
 /// Ordering and topology require certified comparisons even under a
 /// permissive policy. Inspect pair events and algebraic promotions to
 /// distinguish represented candidates from actual fragment boundaries.
+/// A known degenerate line, unresolved native split order, vertex
+/// equality or outgoing order can fail the schedule. Candidate order
+/// uses pairwise comparisons and stores a quadratic number of records
+/// in the worst case. Blocker lookup scans these records per pair.
 pub fn arrange_line_segments_with_rational_quadratic_beziers(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
@@ -509,9 +482,18 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     );
     let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
     let conic_fragments = build_conic_fragments(&conic_breakpoints, curves, policy)?;
-    let cell_graph =
-        build_line_rational_quadratic_cell_graph(&line_fragments, &conic_fragments, policy)
-            .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
+    let walk_mode = if conic_events_allow_walks(&events) {
+        WalkMode::SkipUnavailable
+    } else {
+        WalkMode::IncidenceOnly
+    };
+    let cell_graph = build_line_rational_quadratic_cell_graph(
+        &line_fragments,
+        &conic_fragments,
+        walk_mode,
+        policy,
+    )
+    .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
     let facts = LineRationalQuadraticBezierArrangementFacts {
         input_exact: input_exact_facts(lines, curves),
         fragment_exact: fragment_exact_facts(&line_fragments, &conic_fragments),
@@ -537,6 +519,17 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     })
 }
 
+/// Inverse roots can supply individual splits without classifying the
+/// traversals of a shared support. Require a decision for every pair.
+pub(crate) fn conic_events_allow_walks(
+    events: &[LineRationalQuadraticBezierArrangementEvent],
+) -> bool {
+    events
+        .iter()
+        .all(|e| e.class != LineRationalQuadraticBezierIntersectionClass::Unknown)
+}
+
+/// Preserve the graph location when attributing a failure to the conic scheduler.
 fn line_rational_quadratic_error_from_curve_cell_error(
     error: CurveArrangementCellError,
 ) -> LineRationalQuadraticBezierArrangementError {
@@ -553,6 +546,8 @@ fn line_rational_quadratic_error_from_curve_cell_error(
     }
 }
 
+/// Reject the first line proved collapsed by cached facts or a zero squared length. An
+/// undecided comparison leaves later ordering checks responsible for admission.
 fn reject_degenerate_lines(
     lines: &[LinePathSegment],
     policy: PredicatePolicy,
@@ -570,6 +565,7 @@ fn reject_degenerate_lines(
     Ok(())
 }
 
+/// Project both endpoints into the chart of each original segment.
 fn seed_line_breakpoints(
     lines: &[LinePathSegment],
 ) -> Vec<Vec<MixedConicLineArrangementBreakpoint>> {
@@ -585,6 +581,7 @@ fn seed_line_breakpoints(
         .collect()
 }
 
+/// Keep both endpoint parameters even if they have the same affine image.
 fn seed_conic_breakpoints(
     curves: &[RationalQuadraticBezier],
 ) -> Vec<Vec<RationalQuadraticBezierRealBreakpoint>> {
@@ -608,6 +605,8 @@ fn seed_conic_breakpoints(
         .collect()
 }
 
+/// Attach every inverse root to the inducing endpoint, preserving boundary order and all
+/// domain outcomes for replay.
 fn retained_algebraic_conic_breakpoints(
     line_index: usize,
     curve_index: usize,
@@ -637,6 +636,7 @@ fn retained_algebraic_conic_breakpoints(
     retained
 }
 
+/// Lift the curve decision to the pair. The inducing line endpoint is already in range.
 fn classify_algebraic_conic_breakpoint_domain(
     conic_domain: LineRationalQuadraticBezierInverseRootDomain,
 ) -> LineRationalQuadraticBezierAlgebraicBreakpointDomain {
@@ -653,6 +653,7 @@ fn classify_algebraic_conic_breakpoint_domain(
     }
 }
 
+/// Restore the fixed support coordinate alongside the varying boundary value.
 fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     match axis {
         Axis::X => Point2::new(varying, fixed),
@@ -660,6 +661,8 @@ fn point_from_axis(axis: Axis, fixed: Real, varying: Real) -> Point2 {
     }
 }
 
+/// Insert in-domain point witnesses and record each origin. Refuse undecided equality with
+/// an existing native parameter.
 fn promote_exact_algebraic_conic_breakpoints(
     conic_breakpoints: &mut [Vec<RationalQuadraticBezierRealBreakpoint>],
     algebraic_breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
@@ -697,6 +700,7 @@ fn promote_exact_algebraic_conic_breakpoints(
     Ok(promotions)
 }
 
+/// Compare every same-curve candidate pair once in report order, before domain filtering.
 fn algebraic_conic_breakpoint_orders(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     policy: PredicatePolicy,
@@ -722,6 +726,8 @@ fn algebraic_conic_breakpoint_orders(
     orders
 }
 
+/// Group only joint-domain candidates without renumbering the underlying evidence. Emit
+/// all curve groups before the line groups.
 fn algebraic_conic_breakpoint_sequences(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     orders: &[LineRationalQuadraticBezierAlgebraicBreakpointOrder],
@@ -730,6 +736,11 @@ fn algebraic_conic_breakpoint_sequences(
     let mut curve_breakpoints: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut line_breakpoints: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (index, breakpoint) in breakpoints.iter().enumerate() {
+        if breakpoint.domain
+            != LineRationalQuadraticBezierAlgebraicBreakpointDomain::InsideLineAndCurve
+        {
+            continue;
+        }
         curve_breakpoints
             .entry(breakpoint.curve)
             .or_default()
@@ -762,6 +773,8 @@ fn algebraic_conic_breakpoint_sequences(
     sequences
 }
 
+/// Collect every pair blocking strict order. Sort only after a clean preflight, assuming
+/// the same comparisons remain decidable during sorting.
 fn algebraic_conic_breakpoint_sequence_for_source(
     source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     mut indices: Vec<usize>,
@@ -823,6 +836,8 @@ fn algebraic_conic_breakpoint_sequence_for_source(
     }
 }
 
+/// Compare preflighted indices, treating self-comparison as equal. Missing or unresolved
+/// evidence returns no order.
 fn algebraic_conic_ordering_for_sort(
     source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     left: usize,
@@ -842,6 +857,8 @@ fn algebraic_conic_ordering_for_sort(
     }
 }
 
+/// Use exact line endpoint parameters or the stored represented-root comparison for the
+/// selected chart.
 fn algebraic_conic_order_between(
     source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     left: usize,
@@ -864,6 +881,8 @@ fn algebraic_conic_order_between(
     }
 }
 
+/// Compare zero or one in the inducing segment's direction, returning no order on
+/// predicate failure.
 fn compare_exact_conic_line_parameters(
     left: &Real,
     right: &Real,
@@ -876,6 +895,8 @@ fn compare_exact_conic_line_parameters(
     })
 }
 
+/// Look up the requested pair in either orientation. Reverse the relation for a swapped
+/// match.
 fn algebraic_conic_curve_order_between(
     curve: usize,
     left: usize,
@@ -895,6 +916,7 @@ fn algebraic_conic_curve_order_between(
         .map(|order| reverse_algebraic_conic_order(order.order))
 }
 
+/// Exchange strict directions and preserve equality and uncertainty.
 fn reverse_algebraic_conic_order(
     order: LineRationalQuadraticBezierAlgebraicBreakpointOrderClass,
 ) -> LineRationalQuadraticBezierAlgebraicBreakpointOrderClass {
@@ -914,6 +936,8 @@ fn reverse_algebraic_conic_order(
     }
 }
 
+/// Pair adjacent boundaries of strictly ordered sequences with the outer limits of their
+/// isolators. Skip unavailable references.
 fn algebraic_conic_source_spans(
     breakpoints: &[LineRationalQuadraticBezierAlgebraicBreakpoint],
     sequences: &[LineRationalQuadraticBezierAlgebraicBreakpointSequence],
@@ -957,6 +981,8 @@ fn algebraic_conic_source_spans(
     spans
 }
 
+/// Return singleton bounds for endpoints and line parameters, or the represented conic
+/// root's isolator. Missing indices yield no bounds.
 fn algebraic_conic_boundary_interval(
     source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     boundary: LineRationalQuadraticBezierAlgebraicSourceSpanBoundary,
@@ -982,6 +1008,7 @@ fn algebraic_conic_boundary_interval(
     }
 }
 
+/// Enclose each span independently and retain its original index across skipped envelopes.
 fn algebraic_conic_endpoint_envelopes(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
@@ -1031,6 +1058,8 @@ fn algebraic_conic_endpoint_envelopes(
         .collect()
 }
 
+/// Project stationary points of both coordinates in the closed outer interval. An unknown
+/// decision withholds the entire list.
 fn algebraic_conic_span_interior_extrema(
     curve: &RationalQuadraticBezier,
     span: &LineRationalQuadraticBezierAlgebraicSourceSpan,
@@ -1055,6 +1084,7 @@ fn algebraic_conic_span_interior_extrema(
     Some(extrema)
 }
 
+/// Fetch the exact source endpoint or inducing line point, declining an invalid index.
 fn algebraic_conic_boundary_point_interval(
     source: LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource,
     boundary: LineRationalQuadraticBezierAlgebraicSourceSpanBoundary,
@@ -1085,14 +1115,21 @@ fn algebraic_conic_boundary_point_interval(
     }
 }
 
+/// Coordinate bounds for one endpoint or stationary value used to
+/// enclose a source span.
 #[derive(Clone, Debug)]
 struct ConicPointInterval {
+    /// Least possible abscissa.
     x_lower: Real,
+    /// Greatest possible abscissa.
     x_upper: Real,
+    /// Least possible ordinate.
     y_lower: Real,
+    /// Greatest possible ordinate.
     y_upper: Real,
 }
 
+/// Use singleton coordinate bounds for an already available point.
 fn conic_point_exact_interval(point: &Point2) -> Option<ConicPointInterval> {
     Some(ConicPointInterval {
         x_lower: point.x.clone(),
@@ -1102,6 +1139,8 @@ fn conic_point_exact_interval(point: &Point2) -> Option<ConicPointInterval> {
     })
 }
 
+/// Project the homogeneous evaluation only after proving a nonzero weight. Failed division
+/// withholds the point.
 fn affine_conic_point_exact_interval(
     curve: &RationalQuadraticBezier,
     parameter: &Real,
@@ -1118,6 +1157,8 @@ fn affine_conic_point_exact_interval(
     }
 }
 
+/// Fold coordinate intervals into one box. Empty input or undecided comparisons yield no
+/// box.
 fn certified_conic_point_interval_bounds(
     points: &[ConicPointInterval],
     policy: PredicatePolicy,
@@ -1138,6 +1179,8 @@ fn certified_conic_point_interval_bounds(
     Some((x_lower, x_upper, y_lower, y_upper))
 }
 
+/// Enclose two ordered intervals by the smaller lower and larger upper bound. A failed
+/// comparison withholds both bounds.
 pub(crate) fn certified_min_max(
     left_lower: &Real,
     left_upper: &Real,
@@ -1156,12 +1199,17 @@ pub(crate) fn certified_min_max(
     Some((lower, upper))
 }
 
+/// Select a scalar coordinate for an independent extrema calculation.
 #[derive(Clone, Copy)]
 enum ConicCoordinate {
+    /// Horizontal component.
     X,
+    /// Vertical component.
     Y,
 }
 
+/// Expand N′W − NW′. The cubic terms cancel, leaving at most two isolated stationary
+/// parameters before clipping.
 fn rational_quadratic_derivative_roots(
     curve: &RationalQuadraticBezier,
     coordinate: ConicCoordinate,
@@ -1179,6 +1227,8 @@ fn rational_quadratic_derivative_roots(
     solve_conic_quadratic_or_linear_roots(c, b, a, policy)
 }
 
+/// Convert the weighted coordinate numerator to ascending powers using unit endpoint
+/// weights.
 fn rational_quadratic_coordinate_power_coefficients(
     curve: &RationalQuadraticBezier,
     coordinate: ConicCoordinate,
@@ -1193,6 +1243,7 @@ fn rational_quadratic_coordinate_power_coefficients(
     ]
 }
 
+/// Expand the denominator with Bernstein weights (1,w,1) into ascending powers.
 fn rational_quadratic_weight_power_coefficients(curve: &RationalQuadraticBezier) -> [Real; 3] {
     let w = curve.control_weight().clone();
     [
@@ -1202,6 +1253,7 @@ fn rational_quadratic_weight_power_coefficients(curve: &RationalQuadraticBezier)
     ]
 }
 
+/// Copy the chosen affine component before applying its Bernstein weight.
 fn conic_coordinate(point: &Point2, coordinate: ConicCoordinate) -> Real {
     match coordinate {
         ConicCoordinate::X => point.x.clone(),
@@ -1209,6 +1261,8 @@ fn conic_coordinate(point: &Point2, coordinate: ConicCoordinate) -> Real {
     }
 }
 
+/// Select the derivative degree by a certified leading coefficient sign. An unknown degree
+/// withholds all roots.
 fn solve_conic_quadratic_or_linear_roots(
     a: Real,
     b: Real,
@@ -1221,6 +1275,8 @@ fn solve_conic_quadratic_or_linear_roots(
     }
 }
 
+/// Solve bt + c = 0 by division. A constant derivative numerator has no isolated
+/// stationary events, including when it vanishes everywhere.
 fn solve_conic_linear_roots(b: Real, c: Real, policy: PredicatePolicy) -> Option<Vec<Real>> {
     match compare_reals(&b, &Real::zero(), policy).value()? {
         Ordering::Equal => Some(Vec::new()),
@@ -1228,6 +1284,8 @@ fn solve_conic_linear_roots(b: Real, c: Real, policy: PredicatePolicy) -> Option
     }
 }
 
+/// Use the discriminant for nonzero leading coefficient and emit a repeated root once.
+/// Decline failed square roots, divisions or comparisons.
 fn solve_conic_quadratic_roots(
     a: Real,
     b: Real,
@@ -1248,6 +1306,7 @@ fn solve_conic_quadratic_roots(
     }
 }
 
+/// Require both bound comparisons to decide membership, including equality at either end.
 pub(crate) fn real_in_closed_interval(
     value: &Real,
     lower: &Real,
@@ -1262,6 +1321,8 @@ pub(crate) fn real_in_closed_interval(
     )
 }
 
+/// Compare two exact witnesses directly. Otherwise require strict separation of the stored
+/// intervals and leave touching intervals unresolved.
 fn compare_algebraic_conic_parameters(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1297,6 +1358,8 @@ fn compare_algebraic_conic_parameters(
     }
 }
 
+/// Merge equal line images and reject an undecided point test before appending the
+/// projected witness.
 fn insert_line_breakpoint(
     breakpoints: &mut Vec<MixedConicLineArrangementBreakpoint>,
     line_index: usize,
@@ -1317,6 +1380,7 @@ fn insert_line_breakpoint(
     Ok(())
 }
 
+/// Replay the parameter and affine image of a direct contact on its curve.
 fn insert_conic_breakpoint(
     breakpoints: &mut Vec<RationalQuadraticBezierRealBreakpoint>,
     curve_index: usize,
@@ -1332,6 +1396,8 @@ fn insert_conic_breakpoint(
     )
 }
 
+/// Deduplicate parameters while retaining distinct visits to the same point. Report the
+/// curve on comparison failure.
 fn insert_exact_conic_breakpoint(
     breakpoints: &mut Vec<RationalQuadraticBezierRealBreakpoint>,
     curve_index: usize,
@@ -1360,6 +1426,7 @@ fn insert_exact_conic_breakpoint(
     Ok(())
 }
 
+/// Store a dot product over squared length, avoiding division by the segment scale.
 fn line_breakpoint(
     line_index: usize,
     line: &LinePathSegment,
@@ -1379,6 +1446,8 @@ fn line_breakpoint(
     }
 }
 
+/// Check all pairs before sorting by projection, then merge neighboring equal points.
+/// Sorting assumes stable comparison results.
 fn sort_and_dedup_line_breakpoints(
     breakpoints: &mut [Vec<MixedConicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -1409,6 +1478,7 @@ fn sort_and_dedup_line_breakpoints(
     Ok(())
 }
 
+/// Refuse a line at its first incomparable pair of projected visits.
 fn certify_line_orders(
     points: &[MixedConicLineArrangementBreakpoint],
     line_index: usize,
@@ -1426,6 +1496,8 @@ fn certify_line_orders(
     Ok(())
 }
 
+/// Cross multiply projected numerators by the opposite positive squared lengths before
+/// comparing.
 fn compare_line_parameters(
     left: &MixedConicLineArrangementBreakpoint,
     right: &MixedConicLineArrangementBreakpoint,
@@ -1439,6 +1511,8 @@ fn compare_line_parameters(
     .value()
 }
 
+/// Preflight all parameter comparisons, sort assuming stable decisions and coalesce only
+/// equal source parameters.
 fn sort_and_dedup_conic_breakpoints(
     breakpoints: &mut [Vec<RationalQuadraticBezierRealBreakpoint>],
     policy: PredicatePolicy,
@@ -1472,6 +1546,8 @@ fn sort_and_dedup_conic_breakpoints(
     Ok(())
 }
 
+/// Check every native pair on each curve and identify the source of the first undecided
+/// comparison.
 fn certify_conic_orders(
     points: &[RationalQuadraticBezierRealBreakpoint],
     curve_index: usize,
@@ -1491,6 +1567,8 @@ fn certify_conic_orders(
     Ok(())
 }
 
+/// Convert consecutive distinct projected points to segments. Construction failure maps to
+/// unresolved point equality.
 fn build_line_fragments(
     breakpoints: &[Vec<MixedConicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
@@ -1519,6 +1597,8 @@ fn build_line_fragments(
     Ok(fragments)
 }
 
+/// Restrict each source between consecutive parameters, skipping equality and refusing
+/// undecided order.
 fn build_conic_fragments(
     breakpoints: &[Vec<RationalQuadraticBezierRealBreakpoint>],
     curves: &[RationalQuadraticBezier],
@@ -1546,6 +1626,8 @@ fn build_conic_fragments(
     Ok(fragments)
 }
 
+/// Reparameterize H on `[a,b]` to the unit interval. Its middle control is H(a) +
+/// (b−a)H′(a)/2 by the initial derivative identity.
 fn rational_quadratic_subcurve_real(
     curve: &RationalQuadraticBezier,
     start: &RationalQuadraticBezierRealBreakpoint,
@@ -1573,6 +1655,7 @@ fn rational_quadratic_subcurve_real(
     }
 }
 
+/// Evaluate all three Bernstein components without projecting the weight.
 fn homogeneous_eval_real(curve: &RationalQuadraticBezier, parameter: &Real) -> HomogeneousPoint2 {
     let one_minus_t = Real::one() - parameter.clone();
     let b0 = one_minus_t.clone() * one_minus_t.clone();
@@ -1590,6 +1673,8 @@ fn homogeneous_eval_real(curve: &RationalQuadraticBezier, parameter: &Real) -> H
     }
 }
 
+/// Differentiate the homogeneous Bernstein basis, including the middle weight contribution
+/// to W′.
 fn homogeneous_derivative_real(
     curve: &RationalQuadraticBezier,
     parameter: &Real,
@@ -1609,6 +1694,8 @@ fn homogeneous_derivative_real(
     }
 }
 
+/// Summarize scalar representations across line endpoints, affine conic controls and
+/// middle weights.
 fn input_exact_facts(
     lines: &[LinePathSegment],
     curves: &[RationalQuadraticBezier],
@@ -1636,6 +1723,8 @@ fn input_exact_facts(
     Real::exact_set_facts(values)
 }
 
+/// Summarize emitted line endpoints and all three components of every restricted
+/// homogeneous control. Exclude parameter and root evidence.
 fn fragment_exact_facts(
     lines: &[MixedConicLineArrangementFragment],
     curves: &[RationalQuadraticBezierRealFragment],
