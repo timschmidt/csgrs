@@ -4,6 +4,6 @@
 #[path = "../../tests/support/routing_keepout.rs"]
 mod oracle;
 #[path = "../../tests/support/routing_inputs.rs"]
-mod routing_inputs;
+pub mod routing_inputs;
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| oracle::check(data));

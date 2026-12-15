@@ -1,17 +1,12 @@
 //! Check notched-pad clearance and compare exact rectangle placements on odd and even grids.
 
-use super::routing_inputs::{p, positive, r, rq};
+use super::routing_inputs::{p, positive, r, rq, signed};
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     BoardContourError, ClearanceStatus, LinePathSegment, NetId, PcbBoardOutline, PcbOrthogonalPad,
     PcbRectPad, PcbTrace, SweptLineSegment, TraceLayer, check_orthogonal_pad_board_clearance,
     check_trace_orthogonal_pad_clearance, check_trace_rect_pad_clearance,
 };
-
-/// Interpret one signed grid coordinate or endpoint ordinate.
-fn signed(byte: u8) -> i64 {
-    i64::from(byte as i8)
-}
 
 /// Use sixteen bytes to select an integer L-shaped pad, trace, layer,
 /// net and spacing. Short inputs are ignored. Check strict decisions and

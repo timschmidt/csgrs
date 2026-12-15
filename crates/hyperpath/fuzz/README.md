@@ -10,15 +10,29 @@ cargo check --manifest-path fuzz/Cargo.toml --bins
 cargo +nightly fuzz run hyperreal_representations --fuzz-dir fuzz -- -max_total_time=30
 ```
 
-Run `cargo test --locked -p hyperpath --test routing_replay` to replay
-the following targets' boundary cases without a fuzzing runtime. Each
-target and its regression tests call the same checker in `tests/support`.
+Replay the following targets’ boundary cases without a fuzzing runtime.
+Each target and its regression tests call the same checker in `tests/support`.
+
+```sh
+cargo test --locked -p hyperpath --test routing_replay --test pcb_replay --test representation_replay
+```
 
 | Target | Minimum input | Independent check |
 | --- | --- | --- |
 | `routing_feed` | 8 bytes | Peak acceleration and speed for jerk `j` and quarter time `q` are `j q` and `j q²`. Unit values meet both unit caps. |
 | `routing_keepout` | 5 bytes | Compare each bump window against the closed disc's horizontal diameter and check the emitted length. A tangent disc also blocks zero extension. |
 | `pcb_orthogonal_pad` | 16 bytes | Compare both rectangular pad representations to the integer gap from the trace. Odd spans require half-grid centers. |
+| `pcb_convex_pad` | 18 bytes | Check the diamond’s board margin and the vertical gap between a rectangle and a horizontal sweep. |
+| `pcb_obround_pad` | 18 bytes | Use the extreme spine coordinate plus the radius for board clearance. A point spine gives a disk. |
+| `pcb_oriented_rect_pad` | 18 bytes | Bound rotated corners by the half-diagonal. Check a finite horizontal sweep against the unrotated rectangle. |
+| `pcb_rounded_rect_pad` | 18 bytes | Compare axial sweeps with the inset rectangle and test the circular limit just outside its curved boundary. |
+| `pcb_via_fabrication` | 10 bytes | Check stack bounds, transition permissions, drill intent, annular ring and aspect ratio. A proved violation takes precedence over missing intent. |
+| `hyperreal_representations` | 0 bytes | Check squared edge lengths and both signed face areas by strict comparison. The first two optional bytes choose side length, starting corner and traversal. |
+
+For the four 18-byte pad targets, byte 255 selects layer seven. Switching
+layers wraps to zero. The grid comparisons use doubled distances to retain
+half-unit radii. Touching different nets on one layer is a short. Separated
+copper meets a rule at exact equality.
 
 The `schedule_equivalence` target exercises the public lookahead planner and
 certifier on one to six connected line segments. It uses an axis-aligned or

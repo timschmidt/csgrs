@@ -38807,10 +38807,84 @@ scope, field and repository budget checks passed. Clippy denied warnings.
 Verbose detached compilation still emitted third-party num warnings.
 No timing, sustained fuzzing, cross-platform or complete repository claim.
 
+## Hyperpath pad, fabrication and translation replays (2026-12-14)
+
+Reviewed the six remaining detached fuzz entry points and the shared
+checkers below. P6, P8–P9 and P35–P37 apply to these strict test
+expectations. All changes are in test and documentation paths. The
+production library and its dispatch order are unchanged.
+
+| Entry point | Shared checker | Independent expectation |
+| --- | --- | --- |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_convex_pad.rs` | `crates/hyperpath/tests/support/pcb_convex_pad.rs` | Extreme diamond coordinate plus radius and spacing, then vertical separation from a rectangle |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_obround_pad.rs` | `crates/hyperpath/tests/support/pcb_obround_pad.rs` | Extreme spine coordinate plus disk radius, then the round limit at coincident endpoints |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_oriented_rect_pad.rs` | `crates/hyperpath/tests/support/pcb_oriented_rect_pad.rs` | Bound all corners by half the diagonal, then use coordinate gaps to a finite sweep in the identity frame |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_rounded_rect_pad.rs` | `crates/hyperpath/tests/support/pcb_rounded_rect_pad.rs` | Distance to the inset rectangle, sharp and circular limits and a point outside the disk |
+| `crates/hyperpath/fuzz/fuzz_targets/pcb_via_fabrication.rs` | `crates/hyperpath/tests/support/pcb_via_fabrication.rs` | Inclusive stack span, transition class and permission, retained drill, integer ring and thickness bounds and rejection precedence |
+| `crates/hyperpath/fuzz/fuzz_targets/hyperreal_representations.rs` | `crates/hyperpath/tests/support/hyperreal_representations.rs` | Four edges of squared length s² and two opposite walks with doubled areas ±2s² across all 64 pairs of translation kinds |
+
+On `2982f29b5`, each pad decoder overflowed in debug builds with 18 bytes
+of 255. The minimized inputs set the layer byte to 255 and the switch
+to one, leaving all other bytes zero. The zero-based indices were (3, 4),
+(0, 6), (5, 6) and (5, 6) in table order. The layer now advances after
+reduction. In the circular limit the old integer division gave radius
+two at diameter five. With zero spacing a point trace at (8/5, 2) relative
+to the center produced a short on the rounded square and clear on the
+disk. Require the exact half and check the point just beyond the 3–4–5
+direction for all 64 diameters.
+
+`crates/hyperpath/tests/pcb_replay.rs` retains these inputs and runs
+12,288 stack cases. The old checker discarded all fabrication errors.
+Require the outside-stack error exactly when the upper layer exceeds
+the last layer and a full report otherwise. Check unspecified intent,
+zero drills and equality at both fabrication limits. Reviewed
+`crates/hyperpath/tests/support/pad_inputs.rs` for layer and net
+exemptions, closed contact and doubled distances. For general oblique
+probes the checks establish participation and decidability only.
+
+The original equality helper accepted sin(1) and sin(1) + 2⁻⁶⁰⁰
+despite a certified inequality because their enclosures at precision
+−512 overlapped. Strict ordering resolves this pair and all 35 comparisons
+left undecided by the original bounded equality check on the side-two
+squares. `crates/hyperpath/tests/representation_replay.rs` retains the
+overlap, the strict order, the original translation matrix and its
+largest reversed variant. The target now consumes two optional bytes.
+The replay commands are in `crates/hyperpath/fuzz/README.md`.
+
+Reviewed the signed-byte conversion in
+`crates/hyperpath/tests/support/routing_inputs.rs` and its reuse in
+`crates/hyperpath/tests/support/bezier_inputs.rs` and
+`crates/hyperpath/tests/support/pcb_orthogonal_pad.rs`. The common
+fixture module is public within the standalone binaries that use only
+part of it, including `crates/hyperpath/fuzz/fuzz_targets/routing_feed.rs`
+and `crates/hyperpath/fuzz/fuzz_targets/routing_keepout.rs`.
+
+Private HTML and JSON used the Cargo compiler inputs directly for the
+detached binaries and test crates. All 75 named declarations across the
+six targets and 51 across the four other affected fuzz binaries carried
+prose. The two new and two affected integration binaries had 59/59 named
+declarations and 45/45 documented tests in expanded source under default
+and all features. Counts repeat shared modules per binary. The external
+libFuzzer macro places three functions in an anonymous constant outside
+these counts. Reviewed initialization, debug-file diversion, forwarding
+of input bytes and corpus status conversion. Only the initializer carries
+its own generated prose.
+
+Hyperpath passed 613 tests with defaults and 617 with all features,
+including doctests. Detached executables passed all 128 length and order
+inputs, 518 inputs per pad and fabrication target, and six each for
+Bézier, orthogonal pad, feed and keepout. These were fixed runs without
+a coverage-guided campaign. Private default and all-feature library docs,
+public all-feature docs and the library Rustdoc regression check passed.
+Workspace and detached formatting, Hyperpath all-target all-feature
+Clippy, detached all-bin check and Clippy, scope, field and repository
+budget checks passed. Clippy and Rustdoc denied warnings. Verbose Cargo
+logs included third-party dependency warnings. The owner waived full CI.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 373 expanded path
-primitive tests, pad, via and representation fuzz targets and benchmark.
+primitive tests and the path predicate benchmark.
 Check repeated order comparisons in the larger schedulers, endpoint
 parity at mixed vertices, tied tangents, omitted area walks, traversal of
 coincident supports and transport of represented visits into later operations.

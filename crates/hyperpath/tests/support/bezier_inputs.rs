@@ -1,6 +1,6 @@
 //! Source-coordinate checks shared by the Bézier fuzz target and fixed regressions.
 
-use super::routing_inputs::{p, positive, r, rq};
+use super::routing_inputs::{p, positive, r, rq, signed};
 use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperpath::{
     BezierParameter, CubicBezier, CurveArrangementCellFaceClass, LinePathSegment, QuadraticBezier,
@@ -10,11 +10,6 @@ use hyperpath::{
     intersect_axis_aligned_line_rational_quadratic_bezier,
 };
 use std::cmp::Ordering;
-
-/// Interpret the input byte as a signed two’s-complement grid coordinate.
-fn signed(byte: u8) -> i64 {
-    i64::from(i8::from_ne_bytes([byte]))
-}
 
 /// Decode one interior tenth, two polynomial curves sharing their endpoints,
 /// and a separate conic with unit endpoint weights. Ignore short inputs.
