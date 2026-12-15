@@ -2756,8 +2756,6 @@ pub fn hilbert_paths_with_context(
 /// The result retains local predicate certainty and accumulated mesh construction
 /// qualifications. Validation checks valid, unique, nondegenerate triangle geometry;
 /// it does not require a closed solid or certify fidelity to the original curves.
-/// Debug builds can panic if emission cannot certify a triangle's nondegeneracy
-/// under the strict policy before final validation.
 pub fn try_triangulate(
     input: &CurveRegion2,
     context: GeometryContext,
@@ -2787,9 +2785,7 @@ fn try_triangulate_with(
         )?);
         for face in faces {
             let points = face.map(|p| Point3::new(p.x().clone(), p.y().clone(), Real::zero()));
-            if !emit_certified_triangle(&mut positions, &mut triangles, points, false) {
-                return Err(ValidationError::InvalidArguments);
-            }
+            append_indexed_triangle(&mut positions, &mut triangles, points, false);
         }
     }
     validate_surface_mesh(TriangleMesh::new(positions, triangles), decisions)
@@ -2920,8 +2916,6 @@ pub fn try_extrude(
 /// with canonical empty output allowed for an empty source. These checks do not
 /// establish vertex-link manifoldness or absence of geometric self-intersections.
 /// Fidelity and construction qualifications follow [`try_extrude`].
-/// Debug builds can panic if emission cannot certify a triangle's nondegeneracy
-/// under the strict policy before final validation.
 pub fn try_extrude_vector(
     region: &CurveRegion2,
     direction: Vector3,
@@ -2980,35 +2974,31 @@ fn try_extrude_vector_with(
                 let top_a = bottom_a.clone() + &direction;
                 let top_b = bottom_b.clone() + &direction;
                 if flip {
-                    let emitted = emit_certified_triangle(
+                    append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_b.clone(), bottom_a, top_a.clone()],
                         false,
-                    ) && emit_certified_triangle(
+                    );
+                    append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_b, top_a, top_b],
                         false,
                     );
-                    if !emitted {
-                        return Err(ValidationError::InvalidArguments);
-                    }
                 } else {
-                    let emitted = emit_certified_triangle(
+                    append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_a.clone(), bottom_b, top_b.clone()],
                         false,
-                    ) && emit_certified_triangle(
+                    );
+                    append_indexed_triangle(
                         &mut positions,
                         &mut triangles,
                         [bottom_a, top_b, top_a],
                         false,
                     );
-                    if !emitted {
-                        return Err(ValidationError::InvalidArguments);
-                    }
                 }
             }
         }
@@ -3080,20 +3070,16 @@ fn validate_closed_mesh(
 /// policy-directed coordinate-equivalence search or tolerance welding. `reverse`
 /// reverses the three emitted indices.
 ///
-/// Nondegeneracy is the caller's construction obligation or is checked by later
-/// whole-mesh validation. With debug assertions enabled, an unproved strict
-/// nondegeneracy query panics. Otherwise repeated resolved indices suppress the
-/// face. Every normal return is `true`, including that skipped-face case; the
-/// Boolean result does not prove that a triangle was emitted.
-fn emit_certified_triangle(
+/// Preserve every requested face, including repeated indices, for the caller's
+/// policy-aware mesh validation. A valid source can acquire a degenerate wall
+/// during placement. Only the caller knows which collapses (such as an apex)
+/// are intentional and omits those faces before calling this helper.
+fn append_indexed_triangle(
     positions: &mut Vec<Point3>,
     triangles: &mut Vec<hypermesh::Triangle>,
     points: [Point3; 3],
     reverse: bool,
-) -> bool {
-    debug_assert!(crate::hyper_math::htriangle_area2_is_nonzero(
-        &points[0], &points[1], &points[2]
-    ));
+) {
     let mut indices = [0; 3];
     for (slot, point) in indices.iter_mut().zip(points) {
         *slot = positions
@@ -3105,15 +3091,11 @@ fn emit_certified_triangle(
                 index
             });
     }
-    if indices[0] == indices[1] || indices[1] == indices[2] || indices[2] == indices[0] {
-        return true;
-    }
     triangles.push(if reverse {
         hypermesh::Triangle::new(indices[2], indices[1], indices[0])
     } else {
         hypermesh::Triangle::new(indices[0], indices[1], indices[2])
     });
-    true
 }
 
 /// Fallible placement of an exact profile point at a caller-selected section index.
@@ -3146,9 +3128,7 @@ fn emit_section_caps(
     for [a, b, c] in &cap_faces {
         for &(section, reverse) in caps {
             let points = [place(a, section)?, place(b, section)?, place(c, section)?];
-            if !emit_certified_triangle(positions, triangles, points, reverse) {
-                return Err(ValidationError::InvalidArguments);
-            }
+            append_indexed_triangle(positions, triangles, points, reverse);
         }
     }
     Ok(())
@@ -3202,15 +3182,14 @@ fn emit_section_walls(
                     place(start, next)?,
                 ];
                 let tapered = end == SectionWallEnd::Apex && section + 1 == quads;
-                if !emit_certified_triangle(
+                append_indexed_triangle(
                     positions,
                     triangles,
                     [a.clone(), b, c.clone()],
                     reverse,
-                ) || (!tapered
-                    && !emit_certified_triangle(positions, triangles, [a, c, d], reverse))
-                {
-                    return Err(ValidationError::InvalidArguments);
+                );
+                if !tapered {
+                    append_indexed_triangle(positions, triangles, [a, c, d], reverse);
                 }
             }
         }
@@ -3259,12 +3238,6 @@ fn emit_section_walls(
 /// returns `InvalidArguments`; an unaddressable angular table returns
 /// [`ValidationError::CapacityOverflow`]. This preflight does not bound total
 /// work or allocations during construction.
-///
-/// # Panics
-///
-/// In debug builds, partial-turn cap emission asserts strict nondegeneracy of
-/// each placed triangle. A degenerate or strictly undecided cap triangle can
-/// panic at that internal assertion; other validation failures are returned.
 pub fn revolve(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3300,8 +3273,8 @@ pub fn revolve(
 /// is regularized by the arrangement (or the equivalent even full-turn fold).
 /// This operation adds no total-work, retained-byte or cancellation bound.
 ///
-/// The segment minimum, validation-before-empty behavior and debug cap
-/// assertion described by [`revolve`] also apply here.
+/// The segment minimum and validation-before-empty behavior described by
+/// [`revolve`] also apply here.
 pub fn revolve_solid(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3464,8 +3437,8 @@ fn revolve_with_output(
 /// Rotating the completed mesh transports its exact geometry and construction
 /// qualifications, and combines both operations' certainty receipts. This API
 /// returns a segmented mesh, not a parameterized multi-turn surface.
-/// It inherits swept-boundary semantics, parameter validation and debug cap
-/// assertions from [`revolve`], including possible partial-sweep overlap.
+/// It inherits parameter validation and swept-boundary semantics from
+/// [`revolve`], including possible partial-sweep overlap.
 /// A structurally zero start skips the transform; other starts use the native
 /// transform path after revolution succeeds.
 pub fn revolve_from(
@@ -3773,9 +3746,10 @@ fn split_at_revolution_axis(
 /// A scalar that could not be proved nonzero is an undecided predicate, not
 /// invalid input; exhaustion and other scalar problems keep their own cause.
 /// `UnknownZero` and `UnknownCertificate` acquire the caller's predicate label
-/// and selected policy. Every other problem remains a `Scalar` error, including
-/// definite division by zero; this helper neither retries nor reclassifies it
-/// as bad path input.
+/// and selected policy. A zero divisor after direction and frame admission
+/// contradicts a construction precondition and retains the step, policy and
+/// cause in [`ValidationError::ScalarInvariant`]. Other problems remain
+/// [`ValidationError::Scalar`] errors.
 const fn sweep_scalar_error(
     problem: hyperreal::Problem,
     predicate: &'static str,
@@ -3787,6 +3761,11 @@ const fn sweep_scalar_error(
                 predicate,
                 policy: decisions.predicate_policy(),
             }
+        },
+        hyperreal::Problem::DivideByZero => ValidationError::ScalarInvariant {
+            operation: predicate,
+            policy: decisions.predicate_policy(),
+            source: problem,
         },
         problem => ValidationError::Scalar(problem),
     }
@@ -3922,15 +3901,11 @@ fn sweep_initial_frame(
 /// Repeated-point checking compares all earlier retained points, and this API
 /// adds no total-work, allocation or cancellation bound.
 ///
-/// Final validation checks unique nondegenerate faces and paired directed
-/// geometric edges. It does not check vertex links, self-intersection, unit
-/// winding or embedding; a successful mesh need not bound an embedded solid.
-///
-/// # Panics
-///
-/// In debug builds, wall and cap emission asserts strict triangle nondegeneracy.
-/// A degenerate or strictly undecided placed triangle can panic before final
-/// policy-directed mesh validation.
+/// Even a valid path can place three wall corners on a line. Final validation
+/// checks for unique nondegenerate faces and paired directed geometric edges
+/// under the selected policy. A proved degenerate wall returns
+/// [`ValidationError::Geometry`]. Vertex links, self-intersection, unit winding
+/// and embedding remain unchecked.
 pub fn try_sweep(
     region: &CurveRegion2,
     path: &[Point3],
@@ -4100,12 +4075,6 @@ pub fn try_sweep(
 /// `[1, 1 + 2^-20] x [0, 2]` with a 90 degree twist in three slices and end
 /// scale `(1/2, 2/3)` at unit height gives a closed mesh with negative signed
 /// volume.
-///
-/// # Panics
-///
-/// In debug builds, wall and cap emission asserts strict triangle nondegeneracy.
-/// A degenerate or strictly undecided placed triangle can panic before final
-/// policy-directed mesh validation.
 pub fn extrude_twisted(
     input: &CurveRegion2,
     height: Real,
@@ -5079,15 +5048,26 @@ mod tests {
                 exhausted.kind(),
                 crate::errors::ValidationErrorKind::ResourceExhausted
             );
-            // A definite zero after the policy proved the value nonzero is a
-            // scalar-layer contradiction, not caller input.
+            let contradiction = sweep_scalar_error(
+                hyperreal::Problem::DivideByZero,
+                "sweep tangent",
+                &decisions,
+            );
             assert_eq!(
-                sweep_scalar_error(
-                    hyperreal::Problem::DivideByZero,
-                    "sweep tangent",
-                    &decisions
-                )
-                .kind(),
+                contradiction,
+                ValidationError::ScalarInvariant {
+                    operation: "sweep tangent",
+                    policy: context.predicate_policy(),
+                    source: hyperreal::Problem::DivideByZero,
+                }
+            );
+            assert_eq!(
+                std::error::Error::source(&contradiction)
+                    .and_then(|source| source.downcast_ref::<hyperreal::Problem>()),
+                Some(&hyperreal::Problem::DivideByZero)
+            );
+            assert_eq!(
+                contradiction.kind(),
                 crate::errors::ValidationErrorKind::Geometry
             );
         }
@@ -5769,6 +5749,30 @@ mod native_boundary_source_probe {
     use crate::errors::ValidationErrorKind;
     use hypermesh::Triangle;
     use std::error::Error;
+
+    /// A face that reuses one position twice must reach validation even when
+    /// an empty triangle list would be allowed for this operation.
+    #[test]
+    fn repeated_corner_cannot_become_successful_empty_geometry() {
+        let a = Point3::origin();
+        let b = Point3::new(Real::one(), Real::zero(), Real::zero());
+        let mut positions = Vec::new();
+        let mut triangles = Vec::new();
+        append_indexed_triangle(&mut positions, &mut triangles, [a.clone(), b, a], false);
+        assert_eq!(positions.len(), 2);
+        assert_eq!(triangles.len(), 1);
+        assert_eq!(triangles[0].indices(), [0, 1, 0]);
+        let mesh = TriangleMesh::new(positions, triangles);
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let decisions = GeometryDecisions::new(context);
+            for error in [
+                validate_surface_mesh(mesh.clone(), &decisions).unwrap_err(),
+                validate_closed_mesh(mesh.clone(), true, &decisions).unwrap_err(),
+            ] {
+                assert!(matches!(error, ValidationError::Geometry(_)));
+            }
+        }
+    }
 
     /// Compares both native validation errors with modeled errors and requires retained sources.
     fn check(mesh: TriangleMesh, kind: ValidationErrorKind) {

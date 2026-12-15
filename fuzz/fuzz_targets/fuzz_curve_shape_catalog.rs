@@ -1,62 +1,40 @@
-//! Fuzz target for curve shape constructors.
+//! Exercise the curve constructor catalog and its finite and mesh consumers.
+//! The first byte selects one of 31 cases modulo 31 and the downstream
+//! policy by parity. Adding 31 switches policy while preserving the tag.
+//! Cyclic input supplies dimensions, controls and discrete shape parameters.
+//! Some cases deliberately pass invalid parameters through to the constructor.
+//!
+//! A rejected construction ends the case. For a region, try finite profiles,
+//! surface triangulation and, for nonempty input, unit extrusion independently.
+//! The B-spline path case checks only a successful finite polyline projection.
+//! Local mesh checks discard receipts and cannot certify analytic fidelity.
 
 #![no_main]
 
+#[path = "support/curve_input.rs"]
+/// Decode cyclic signed words and enforce positive fixture dimensions.
+mod curve_input;
+#[path = "support/curve_profiles.rs"]
+/// Inspect material and hole coordinates on successful finite export.
+mod curve_profiles;
+
+use curve_input::{at_least_tolerance, decode_real, real};
+use curve_profiles::assert_curve_finite;
+
+/// Validate successful surfaces and require edge pairing for nonempty solids.
 mod support;
 
 use csgrs::{GeometryContext, curve};
-use hypercurve::{CurveRegion2, FiniteProjectionOptions, Point2};
+use hypercurve::{FiniteProjectionOptions, Point2};
 use hyperlattice::Real;
-use hyperlimit::PredicatePolicy;
 use libfuzzer_sys::fuzz_target;
-
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
-
-fn tolerance() -> Real {
-    real(1.0e-9)
-}
-
-fn at_least_tolerance(value: Real) -> Real {
-    let tolerance = tolerance();
-    hyperlimit::real_max(&value, &tolerance, PredicatePolicy::STRICT)
-        .value()
-        .cloned()
-        .expect("decoded rationals have decidable order")
-}
-
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-1.0e3, 1.0e3))
-}
-
-fn assert_curve_finite(region: &CurveRegion2, context: GeometryContext) {
-    let Ok(profiles) = curve::try_finite_profiles(region, context) else {
-        return;
-    };
-    let profiles = profiles.into_value();
-    for ring in profiles.iter().flat_map(|profile| {
-        std::iter::once(profile.material().points())
-            .chain(profile.holes().iter().map(|hole| hole.points()))
-    }) {
-        for point in ring {
-            assert!(point[0].is_finite());
-            assert!(point[1].is_finite());
-        }
-    }
-}
 
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() < 4 {
         return;
     }
 
+    let decode = |idx: &mut usize| decode_real(bytes, idx, 1000.0);
     let mut idx = 0usize;
     let context = if bytes[0] & 1 == 0 {
         GeometryContext::STRICT
@@ -65,9 +43,9 @@ fuzz_target!(|bytes: &[u8]| {
     };
     let tag = bytes[idx] % 31;
     idx += 1;
-    let a = decode_real(bytes, &mut idx);
-    let b = decode_real(bytes, &mut idx);
-    let c = decode_real(bytes, &mut idx);
+    let a = decode(&mut idx);
+    let b = decode(&mut idx);
+    let c = decode(&mut idx);
     let segments = (bytes[idx % bytes.len()] as usize % 32) + 1;
     idx += 1;
     let teeth = (bytes[idx % bytes.len()] as usize % 24) + 1;

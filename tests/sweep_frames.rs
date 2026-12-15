@@ -82,6 +82,19 @@ fn terminally_unresolved_zero() -> Real {
     zero
 }
 
+/// At y = 1 the first band joins (2,1,0) and (0,1,2) to
+/// (√2,1,2−√2). These distinct points lie on x + z = 2. The fixed
+/// diagonal makes a zero-area triangle even though both chords are valid.
+#[test]
+fn right_angle_sweep_rejects_a_collinear_wall_without_panicking() {
+    let path = [point(0, 0, 0), point(0, 0, 2), point(1, 0, 2)];
+    let rectangle = curve::rectangle(int(2), int(1)).unwrap();
+    for context in CONTEXTS {
+        let error = curve::try_sweep(&rectangle, &path, context).unwrap_err();
+        assert!(matches!(error, ValidationError::Geometry(_)), "{error:?}");
+    }
+}
+
 /// An irregular profile, so no nontrivial rotation maps it onto itself.
 const PROFILE: [[i64; 2]; 4] = [[-1, -1], [2, -1], [1, 1], [-1, 2]];
 

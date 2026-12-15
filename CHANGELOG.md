@@ -6,6 +6,15 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- A sweep that places three distinct wall corners on a line now returns a
+  geometry error in debug builds. Curve mesh constructors pass every requested
+  triangle to the selected policy's validator, including repeated indices
+  that release builds previously skipped. Explicit apex and revolution-axis
+  collapses are still handled during construction.
+- A zero divisor encountered after sweep direction or frame admission now
+  reports `ValidationError::ScalarInvariant` with the operation, policy and
+  scalar cause. Ordinary division by zero remains an invalid input.
+
 - BRep integration preserves selected trace endpoints and affine iso-line
   charts through full boundary-image validation and exact trace deduplication.
   Storage refusal now has a distinct retryable uncertainty/error category,

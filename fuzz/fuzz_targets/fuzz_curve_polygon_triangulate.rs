@@ -1,14 +1,26 @@
-//! Fuzz target for curve polygon triangulation.
+//! Exercise strict triangulation of a single polygon with 1–64 input points.
+//! The first byte selects the count. Short inputs wrap through the whole
+//! buffer, including that byte, so repeated and collapsed edges are common.
+//! Construction and triangulation may reject the input. On success check
+//! the predicate receipt, triangle geometry and exact embedding in the XY
+//! plane. These checks alone cannot establish coverage of the filled region.
 
 #![no_main]
+
+/// Shared index, coordinate and triangle checks for an open surface.
+mod support;
 
 use hyperlattice::Real;
 use libfuzzer_sys::fuzz_target;
 
+/// Preserve the decoded finite binary value exactly, including any rounding
+/// that occurred while scaling the signed integer.
 fn real(value: f64) -> Real {
     Real::try_from(value).expect("fuzz decoder clamps to finite values")
 }
 
+/// Read eight cyclic bytes from a nonempty input as a little-endian signed
+/// coordinate in billionths, clamped after conversion to ±1,000,000.
 fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
     let mut raw = [0u8; 8];
     for slot in &mut raw {
@@ -39,10 +51,9 @@ fuzz_target!(|bytes: &[u8]| {
     else {
         return;
     };
-    let mesh = mesh.into_value();
-    for point in mesh.positions.iter() {
-        assert!(point.x.is_finite());
-        assert!(point.y.is_finite());
-        assert!(point.z.is_finite());
+    assert_eq!(mesh.certainty, csgrs::GeometryCertainty::Certified);
+    support::validate_triangle_mesh(&mesh.value, false);
+    for point in mesh.value.positions.iter() {
+        assert_eq!(point.z, Real::zero());
     }
 });

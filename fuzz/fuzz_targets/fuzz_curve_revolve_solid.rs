@@ -1,6 +1,10 @@
-//! Bounded signed rectangle/axis/hole/contact families for regularized revolution.
-//! Existing sweep-target inputs and manifold assertions remain unchanged.
+//! Require certified regularized revolution for six signed rectangle families
+//! with separated, overlapping, holed and touching swept material. Use both
+//! sweep directions, 3–6 segments and either predicate policy. Balanced
+//! geometric edge multiplicities permit contacts that a manifold check
+//! could reject. A single ray probes winding only where it avoids cap edges.
 #![no_main]
+/// Validate triangle geometry before the separate closed PWN check.
 mod support;
 use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
 use hypercurve::{Contour2, CurveRegion2};
@@ -9,7 +13,10 @@ use hyperlimit::{PredicatePolicy, Sign};
 use hypermesh::{MeshContext, TriangleMesh};
 use libfuzzer_sys::fuzz_target;
 use std::cmp::Ordering;
+/// Check balanced edge multiplicities without a terminal approximation.
 const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
+
+/// Close a counterclockwise material ring with integer bounds a < c and b < d.
 fn rectangle(a: i32, b: i32, c: i32, d: i32) -> Contour2 {
     Contour2::from_real_ring(&[
         [a.into(), b.into()],
@@ -20,6 +27,7 @@ fn rectangle(a: i32, b: i32, c: i32, d: i32) -> Contour2 {
     ])
     .expect("nondegenerate integer rectangle")
 }
+/// Traverse the same ordered bounds clockwise to remove material.
 fn hole_rectangle(a: i32, b: i32, c: i32, d: i32) -> Contour2 {
     Contour2::from_real_ring(&[
         [a.into(), b.into()],
@@ -31,7 +39,10 @@ fn hole_rectangle(a: i32, b: i32, c: i32, d: i32) -> Contour2 {
     .expect("nondegenerate integer hole")
 }
 /// Independent oriented +Y cap-ray count for these vertically prismatic images.
-/// A cap triangulation-edge hit is outside this particular ray oracle's domain.
+/// Vertical walls have zero XZ area. Each remaining triangle has constant
+/// height, so one vertex suffices to exclude caps at or below the origin.
+/// A ray hitting a projected cap edge returns no count. Strict signs and
+/// height comparisons must decide for this bounded family.
 fn cap_winding(mesh: &TriangleMesh, p: &Point3) -> Option<i32> {
     let cross = |a: &Point3, b: &Point3, c: &Point3| {
         (&b.x - &a.x) * (&c.z - &a.z) - (&b.z - &a.z) * (&c.x - &a.x)
@@ -48,8 +59,10 @@ fn cap_winding(mesh: &TriangleMesh, p: &Point3) -> Option<i32> {
         if orientation == Sign::Zero {
             continue;
         }
-        if hyperlimit::compare_reals(&a.y, &p.y, PredicatePolicy::STRICT).value()
-            != Some(Ordering::Greater)
+        if hyperlimit::compare_reals(&a.y, &p.y, PredicatePolicy::STRICT)
+            .value()
+            .expect("bounded cap height order")
+            != Ordering::Greater
         {
             continue;
         }

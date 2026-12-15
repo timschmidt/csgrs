@@ -130,6 +130,19 @@ pub enum ValidationError {
         #[from]
         hyperreal::Problem,
     ),
+    /// A scalar operation contradicted a precondition already accepted during
+    /// construction. This is a geometry failure. For example, a sweep can
+    /// encounter a zero divisor after accepting a direction as nonzero.
+    #[error("{operation} violated a scalar precondition under {policy:?}: {source}")]
+    ScalarInvariant {
+        /// Construction step at which the contradiction arose.
+        operation: &'static str,
+        /// Policy used to admit the construction, which may permit approximation.
+        policy: hyperlimit::PredicatePolicy,
+        /// Definite scalar diagnostic from the failed operation.
+        #[source]
+        source: hyperreal::Problem,
+    },
     /// A native mesh operation failed, retaining its typed cause.
     #[error("{0}")]
     Mesh(
@@ -653,9 +666,9 @@ impl ValidationError {
             Self::CapacityOverflow | Self::AllocationFailed { .. } => {
                 ValidationErrorKind::ResourceExhausted
             },
-            Self::Geometry(_) | Self::DegenerateOutputTriangle { .. } => {
-                ValidationErrorKind::Geometry
-            },
+            Self::Geometry(_)
+            | Self::DegenerateOutputTriangle { .. }
+            | Self::ScalarInvariant { .. } => ValidationErrorKind::Geometry,
             _ => ValidationErrorKind::InvalidInput,
         }
     }

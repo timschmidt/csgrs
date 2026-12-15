@@ -262,13 +262,3 @@ pub(crate) fn hvector3_from_vector3(vector: &Vector3) -> Option<Vector3> {
 pub(crate) fn hpoint_lerp(from: &Point3, to: &Point3, t: Real) -> Option<Point3> {
     Some(from.lerp(to, &t))
 }
-
-/// Return whether strict triangle classification certifies nondegeneracy.
-/// A degenerate or undecided triangle returns `false`; false alone is not a
-/// proof of zero area. No approximate terminal is consumed.
-pub(crate) fn htriangle_area2_is_nonzero(a: &Point3, b: &Point3, c: &Point3) -> bool {
-    matches!(
-        hyperlimit::classify_triangle3_degeneracy(a, b, c, crate::PREDICATE_POLICY).value(),
-        Some(hyperlimit::TriangleDegeneracy::NonDegenerate)
-    )
-}

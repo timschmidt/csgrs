@@ -59614,12 +59614,121 @@ emitted its existing manifest warnings for unused workspace settings and
 redundant package homepages. The final scope scan references 2,883 of 3,215
 tracked Rust files. This includes partial reviews and open work references.
 
+## Planar triangles, tetrahedra and curve fuzz targets (2026-12-14)
+
+At `0107bccb0` four new tests failed. A planar point with x = 2 and an
+unresolved representation of y = 0 lies beyond the unit triangle's
+x + y = 1 edge. The strict classifier declined to decide. The analogous
+unit tetrahedron query failed, as did Hypertri's planar classification.
+Separately, reusing a strict refusal for a zero planar turn prevented
+the approximate policy from reaching the qualified degenerate result
+available on a fresh call.
+
+In `crates/hyperlimit/src/predicates/triangle.rs`, the oriented base and
+one opposite side now suffice to exclude the query (P4, P8, P9, P11).
+Signs are evaluated in edge or vertex-replacement order. The strongest
+opposing witness wins, with the first retained on ties. Spatial triangle
+classification uses the same selection after the existing plane checks.
+With no opposing side, an unresolved sign still blocks a boundary or
+interior decision. Tests exercise both windings, unresolved signs on
+either side of the witness, retained and fact-assisted calls, and an
+approximate base that must qualify the exclusion. A strict caller still
+receives a supplied refusal. A policy permitting the terminal retries
+the turn. The retained sign API still trusts its source association.
+
+Reviewed the corresponding evaluator and containment wrapper in
+`crates/hypertri/src/predicate_evaluator.rs` and
+`crates/hypertri/src/predicates.rs`. A collinearity lookup alone leaves
+the receipt unchanged. A point beyond B on line AB can be excluded by
+BC, while a point between A and B consumes the zero on AB. Tests check
+both policies, an already qualified evaluator and caller-supplied CDT
+facts. Dispatch tracing counts four orientations for a fresh query and
+three for a retained turn on both interior and exterior integer cases.
+
+Reviewed all five root curve fuzz binaries and the two shared helpers.
+
+- `fuzz/fuzz_targets/fuzz_curve_polygon_triangulate.rs` checks certified strict output, valid unique nondegenerate triangles and exact zero Z on successful polygon triangulation.
+- `fuzz/fuzz_targets/fuzz_curve_boolean_pair.rs` combines a rectangle with a translated sampled polygon under each regularized Boolean. The X translation shares a byte with the segment count.
+- `fuzz/fuzz_targets/fuzz_curve_shape_catalog.rs` reaches 31 constructor cases. The B-spline path stops after finite projection. Region consumers can succeed or decline independently.
+- `fuzz/fuzz_targets/support/curve_input.rs` preserves the cyclic signed words, binary64 scaling and distinct ±100 and ±1,000 bounds. `fuzz/fuzz_targets/support/curve_profiles.rs` checks material and hole coordinates on finite export.
+- `fuzz/fuzz_targets/fuzz_curve_extrude_revolve_sweep.rs` previously passed a substitute empty mesh to validation on errors. It now requires the typed zero-Z error, checks all eight translated prism corners and local certainty for nonzero extrusion, and requires nonempty rectangular lofts. Rejected sweeps, revolutions and twisted extrusions end the case (P6).
+- `fuzz/fuzz_targets/fuzz_curve_revolve_solid.rs` requires certified regularized output with balanced edge multiplicities. The cap ray now requires a decided height comparison. Projected edge hits still skip the winding assertion. One ray cannot establish global winding.
+
+The sweep replay found a debug panic in `src/curve/native.rs`. The 2 × 1
+rectangle swept along (0,0,0), (0,0,2), (1,0,2) places three distinct
+corners of a first-band triangle at y = 1 on x + z = 2. The strict
+nondegeneracy assertion ran before validation. In release builds the
+same emitter silently skipped faces with repeated indices. The index
+builder now retains every requested face. Surface, closed-mesh and
+regularized revolution consumers validate under their own policies.
+The explicit apex and revolution-axis construction rules still omit
+their intended collapses. The redundant strict Boolean probe in
+`src/hyper_math.rs` had no other caller.
+
+`tests/sweep_frames.rs` retains the right-angle failure under both policies.
+The native validator test checks that a repeated corner cannot become
+an allowed empty triangle list. `tests/adversarial_extrusions.rs` checks
+zero displacement in Z, valid extrusion of an empty region and the eight
+exact corners of a downward oblique prism.
+
+The root library suite also reproduced an existing category mismatch.
+The sweep helper returned `InvalidInput` for a scalar zero divisor after
+direction admission. In `src/errors.rs`, `ScalarInvariant` carries the
+construction step, policy and scalar source as a geometry failure (P6,
+P30). The regression checks the retained source as well as the category.
+This is a direct diagnostic test. It does not establish a path that can
+trigger the contradiction. Ordinary scalar division by zero still maps
+to invalid input in `tests/scalar_certificate_failures.rs`.
+
+Separate all-feature native suites passed for Hyperlimit (423) and Hypertri
+(257), including doctests. The joint invocation warned about colliding
+`write_benchmarks_md` example names. Separate invocations passed without
+that warning. Earcut alone and CDT alone passed six evaluator cases each.
+WASI Preview 1 passed 35 triangle-module and ten evaluator tests. Criterion
+test mode exercised retained line and planar and spatial triangle queries
+without measuring performance.
+
+Private Rustdoc JSON for the three predicate and evaluator files shows
+131 documented declarations, including 23 fields, and one documented
+re-export. The 21 derived trait members have no separate prose. The five
+fuzz inventories have prose on all 43 emitted declarations counted per
+binary, including repeated shared helpers. Reviewed the macro expansions
+separately. The generated input entry can write the bytes to a configured
+debug file and return before the target executes. Otherwise it invokes
+the target and translates its corpus result.
+
+The root package with the curve feature passed 83 library tests and
+32 integration tests across the scalar certificate, curve adapter,
+constructor, adversarial extrusion and sweep frame suites. Four focused
+root regressions also passed with package debug assertions disabled.
+After stopping the pre-fix profile suite, the post-fix run passed 29
+`tests/exact_profile_sweeps.rs` tests with `CSGRS_R20_CASE=104`.
+The other 575 matrix rows and
+`full_revolution_regularizes_signed_material_without_phase_loss` were
+outside this focused rerun.
+
+Standalone libFuzzer binaries replayed 13 polygon, 68 catalog, 18 Boolean,
+37 solid construction and 144 regularized revolution inputs. Four signed
+359-degree cases exceeded the initial 50-second per-input timeout and
+completed in the rerun with a 300-second limit. These runs checked fixed
+inputs without sanitizer instrumentation. A successful replay can include
+an expected rejection or a skipped optional check.
+
+The root private inventory contains prose for all 262 declarations and 15
+trait implementation members in the three changed library files, including
+48 fields. The 29 derived members have no separate prose. Private HTML
+builds passed for the affected libraries and five standalone fuzz targets.
+Clippy with warnings denied passed for all targets in the two predicate
+and triangulation packages, the root library and affected sweep, extrusion
+and scalar certificate tests, and the five fuzz binaries. Workspace and
+standalone formatting, diff checks and all 19 audit-script tests passed.
+The scope scan references 2,890 of 3,217 Rust files. That count includes
+partial reviews and open items. It cannot establish repository-wide coverage.
+
 ## Next work
 
-Trace the planar triangle and tetrahedron classifiers when one exterior witness is
-available before or after another unresolved sign. Check retained planar
-orientation across policy changes. Compare the seven spatial triangle
-benchmark operations in `crates/comparisons/benches/comparable.rs` and
+Compare the seven spatial triangle benchmark operations in
+`crates/comparisons/benches/comparable.rs` and
 `crates/comparisons/src/memory_operations.rs` against their C++ predicates.
 In particular the line-intersection case invokes a segment classifier on the
 Hyper side. Reconcile the measured work and the archived labels.
