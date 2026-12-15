@@ -93,6 +93,8 @@ pub mod intent;
 pub mod interchange;
 pub mod interface;
 #[cfg(feature = "layout")]
+mod json;
+#[cfg(feature = "layout")]
 pub mod kicad;
 #[cfg(feature = "layout")]
 pub mod kicad_import;

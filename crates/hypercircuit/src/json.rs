@@ -1,0 +1,130 @@
+//! Read JSON trees with distinct decoded keys. Native migrations and editor
+//! histories consume ordinary values. Decimal adapters can reserve specific
+//! fields for exact scalar parsing before any binary floating conversion.
+
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value, value::RawValue};
+
+/// Parse a complete migration tree with the ordinary JSON nesting limit.
+/// Equivalent Unicode escapes in object keys cannot replace earlier evidence.
+#[cfg(feature = "interchange")]
+pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
+    parse_with_tokens(text, &[], &[])
+}
+
+/// Preserve the complete JSON spelling of selected fields under an object
+/// path, traversing arrays without consuming a path component. These leaves
+/// become strings containing the original token, including quotes around
+/// authored strings. The caller must check token kind before conversion.
+/// All other fields retain ordinary JSON semantics. Reject trailing input.
+pub(crate) fn parse_with_tokens(
+    text: &str,
+    path: &[&str],
+    fields: &[&str],
+) -> serde_json::Result<Value> {
+    let mut input = serde_json::Deserializer::from_str(text);
+    let value = ReadNode { path, fields }.deserialize(&mut input)?;
+    input.end()?;
+    Ok(value)
+}
+
+/// Carry the remaining key path through one traversal of the source tree.
+#[derive(Clone, Copy, Default)]
+struct ReadNode<'a> {
+    /// Object keys still needed before matching a leaf name.
+    path: &'a [&'a str],
+    /// Names reserved for raw tokens, empty outside the selected subtree.
+    fields: &'a [&'a str],
+}
+
+impl<'de> DeserializeSeed<'de> for ReadNode<'_> {
+    /// Tree with selected token spellings and unique object members.
+    type Value = Value;
+
+    /// Dispatch on the original JSON kind, preserving signed and unsigned integers.
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ReadNode<'_> {
+    /// JSON scalar or complete subtree.
+    type Value = Value;
+
+    /// Describe the constraint in shape errors from the deserializer.
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value with unique object keys")
+    }
+
+    /// Preserve a null for optional fields and explicit migration defaults.
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    /// Preserve a Boolean without accepting integer substitutes.
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    /// Keep negative integer fields in the signed JSON representation.
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    /// Retain the entire unsigned range for revisions and event counters.
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(value.into())
+    }
+
+    /// Preserve finite JSON floats as such. Exact scalars use their own wire records.
+    fn visit_f64<E: Error>(self, value: f64) -> Result<Value, E> {
+        Number::from_f64(value)
+            .map(Value::Number)
+            .ok_or_else(|| E::custom("non-finite JSON number"))
+    }
+
+    /// Own the decoded text without normalizing retained identifiers.
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    /// Preserve input order while checking objects at every array depth.
+    fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+        let mut values = Vec::new();
+        while let Some(value) = input.next_element_seed(self)? {
+            values.push(value);
+        }
+        Ok(Value::Array(values))
+    }
+
+    /// Refuse a repeated decoded key even when the two values would agree.
+    fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+        use serde_json::map::Entry;
+        let mut fields = Map::new();
+        while let Some(key) = input.next_key::<String>()? {
+            match fields.entry(key) {
+                Entry::Occupied(entry) => {
+                    return Err(A::Error::custom(format!(
+                        "duplicate JSON key {:?}",
+                        entry.key()
+                    )));
+                }
+                Entry::Vacant(entry) => {
+                    let key = entry.key().as_str();
+                    let value = match self.path {
+                        [] if self.fields.contains(&key) => {
+                            let raw = input.next_value::<&RawValue>()?;
+                            Value::String(raw.get().to_owned())
+                        }
+                        [next, path @ ..] if key == *next => {
+                            input.next_value_seed(ReadNode { path, ..self })?
+                        }
+                        _ => input.next_value_seed(ReadNode::default())?,
+                    };
+                    entry.insert(value);
+                }
+            }
+        }
+        Ok(Value::Object(fields))
+    }
+}

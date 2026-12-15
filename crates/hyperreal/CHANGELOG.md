@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Checked fixed-point output
+
+- `Real::try_fixed_decimal` rounds to a fixed number of fractional
+  digits, with exact ties going to even. It shares the
+  checked scientific formatter's enclosure search and typed failures.
+
 ### Scalar diagnostics
 
 - Use `{:-?}` on `Real` and `Computable` to inspect retained definitions

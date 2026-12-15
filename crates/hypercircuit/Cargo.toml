@@ -25,6 +25,7 @@ layout = [
     "dep:hypercurve",
     "dep:hyperlattice",
     "dep:hyperpath",
+    "dep:serde",
     "dep:serde_json",
 ]
 geometry = [

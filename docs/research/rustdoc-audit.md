@@ -40564,6 +40564,101 @@ Verified 46 files (281,612 bytes) on local evidence branch
 The digest recorded in `docs/evidence-archive.tsv` is
 `d7be78e1dc232f5e4b6f7ca528cb3e3b42060bbee99221d364144313440af74a`.
 
+## KiCad decimal interchange and project rules (2026-12-15)
+
+Read `crates/hypercircuit/src/kicad.rs` throughout, including emission
+of stackup, board, pad, via, zone, drawing and companion records.
+Rechecked dimension and rule handling in
+`crates/hypercircuit/src/kicad_import.rs`. Moved the unique-key reader
+from `crates/hypercircuit/src/interchange/json.rs` to
+`crates/hypercircuit/src/json.rs` and reviewed the entire reader. Traced
+its use in `crates/hypercircuit/src/interchange.rs`,
+`crates/hypercircuit/src/edit.rs` and `crates/hypercircuit/src/lib.rs`.
+Checked the layout gate in `crates/hypercircuit/Cargo.toml`, the KiCad
+cases in `crates/hypercircuit/tests/layout.rs` and the file consumer
+`crates/hypercircuit/examples/kicad_roundtrip.rs`.
+Read `crates/hyperreal/src/real/arithmetic/decimal.rs`,
+`crates/hyperreal/src/real/arithmetic/scientific.rs` and
+`crates/hyperreal/tests/checked_decimal.rs` in full. Scope here follows
+P1, P6, P9, P30 and P35–P37.
+
+### Reproductions and retained changes
+
+On `79eadfca7`, the original project probe changed
+`0.1234567890123456789010` to `0.12345678901234568` and accepted
+a repeated key spelled with a Unicode escape. Four integration cases
+failed on that revision. In addition to those two failures, export
+changed an exact rational to `0.1234567890123456773699` at 22 places
+and a generated rule for another net overwrote a quarter-millimetre
+clearance with one millimetre.
+
+Net settings versions 3 through 5 now reserve the four supported
+dimension tokens for exact parsing. Raw JSON strings keep their
+quotes and cannot masquerade as numbers. The reader follows the
+class path so a net named `track_width` still resolves normally.
+The writer preserves projected tokens in project JSON. A rule with
+a different net set from a populated class produces an omission and
+cannot override its bounds. A reordered equal set remains applicable.
+Six layout tests cover these cases, request exhaustion and retry.
+
+`Real::try_fixed_decimal` uses the checked enclosure search with a
+constant number of digits after the decimal point. Direct rational
+rounding uses integer quotient and remainder. When a scale, operand
+or product exceeds `u128`, rounding uses arbitrary-precision division.
+Comparing a word remainder with its complement avoids overflow and
+resolves exact halves by quotient parity. Three permanent scalar tests
+exercise carries, large parts, tiny inputs, computable enclosures,
+aborts and retries. A separate Python Fraction oracle agreed on
+7,605 exact inputs. The KiCad writer uses a refinement floor of
+`-4096` and returns the scalar error on refusal. This does not bound
+total work or certify topology after decimal rounding.
+
+### Focused evidence
+
+Passed 30 Hyperreal cases in each of default and all-feature builds,
+and 77 layout, 201 interchange and 281 all-feature Hypercircuit test
+executions. All six Easyduino imports retained native fixture equality
+and serialized digests. The file consumer produced identical project
+and custom rule bytes on second export and refused an escaped duplicate
+without creating files. Scoped Clippy, private docs, selected doctests
+and workspace formatting passed. Verbose Cargo builds also displayed
+third-party warnings. The owner's full workflow waiver remains in effect.
+
+`scripts/test-hypercircuit-rustdoc.py` now requires the shared reader,
+importer, exporter and all twelve KiCad board paths under layout.
+Checked 585, 653 and 773 root exports, all 135 writer and 146 importer
+items, and 17 shared JSON items under layout or 18 with interchange.
+A scratch deletion of the project number helper's description failed
+the gate. Inspected rendered private pages, both generated project
+serializers, the numeric unit test, 25 expanded layout tests and the
+round-trip example. Hyperreal private inventory covered all 8 decimal
+and 11 scientific items outside derived members. The all-feature
+Hypercircuit library inventory now covers 9,174 of 10,223 items outside
+derived members, with 1,049 gaps in 11 source files. These measurements
+are separate from whole-file review.
+
+The first rounding implementation added allocations on small boards.
+The retained word path reduced requests on all four completed probes.
+Development object text and probe text grew. See
+`docs/research/feature-tradeoffs.md` for allocations, dispatch and sizes.
+
+### Open findings
+
+A separate `nets.rs` probe on the retained build showed that reversing
+duplicate code declarations changes the net assigned to a segment.
+A conflicting code and name selected the code. Two pads for the same
+logical pin on different nets kept only the first binding. Check these
+against valid unconnected pads and KiCad name-only references. Also
+trace the writer's slot saturation above 32 conductors, the front copper
+fallback for missing indices, unreported class intent when no rule is
+emitted, and validation and arc midpoint failure detail. These cases
+remain outside the decimal and companion repair.
+
+Verified 56 files (343,600 bytes) on local evidence branch
+`rustdoc-project-20261215` at `b5ebe23f0d61fadc26ae0f772034a4228eb1ba4f`.
+The digest recorded in `docs/evidence-archive.tsv` is
+`04ca461377dfb05952943e4cf0ba825eeef03333443cfef7bda7279868535af6`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive

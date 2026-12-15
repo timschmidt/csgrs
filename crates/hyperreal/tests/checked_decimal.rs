@@ -1,4 +1,4 @@
-//! Acceptance corpus for checked adaptive decimal output and diagnostic display.
+//! Acceptance corpus for checked fixed and adaptive decimal output and diagnostic display.
 //!
 //! Exact strings, notation boundaries and typed failures are distinct assertions.
 //! Fixtures exercise direct rationals, retained computable forms and unresolved
@@ -178,4 +178,83 @@ fn invalid_or_excessive_requests_fail_before_decimal_expansion() {
         format!("{:.6}", Real::one().diagnostic_decimal(-1_000_001)),
         "[Exhausted]"
     );
+}
+
+/// Fixed places count from the decimal point at every magnitude, including
+/// negative rounded zero and ties that carry into a larger integer.
+#[test]
+fn checked_fixed_places_do_not_switch_notation() {
+    for (token, places, expected) in [
+        ("0", 3, "0.000"),
+        ("-1e-400", 2, "-0.00"),
+        ("1e-8", 9, "0.000000010"),
+        ("1.5e-8", 8, "0.00000002"),
+        ("2.5e-8", 8, "0.00000002"),
+        ("-2.675", 2, "-2.68"),
+        ("9.995", 2, "10.00"),
+        ("9007199254740993", 0, "9007199254740993"),
+        ("1e24", 1, "1000000000000000000000000.0"),
+    ] {
+        assert_eq!(
+            scalar(token).try_fixed_decimal(places, 0).unwrap(),
+            expected,
+            "{token}"
+        );
+    }
+    assert_eq!(
+        scalar("1e400").try_fixed_decimal(2, 0).unwrap(),
+        format!("1{}.00", "0".repeat(400))
+    );
+    let tiny = Real::pi() * scalar("1e-8");
+    assert_eq!(tiny.try_fixed_decimal(11, -256).unwrap(), "0.00000003142");
+}
+
+/// Refusals cannot publish approximate digits. A finer retry can certify pi.
+#[test]
+fn fixed_decimal_retains_search_and_request_errors() {
+    let pi = Real::pi();
+    assert_eq!(pi.try_fixed_decimal(6, 0), Err(Problem::Exhausted));
+    assert_eq!(pi.try_fixed_decimal(6, -256).unwrap(), "3.141593");
+    assert_eq!(
+        unresolved_zero().try_fixed_decimal(6, -256),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        (unresolved_zero() + scalar("2.675")).try_fixed_decimal(2, -256),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(
+        Real::one().try_fixed_decimal(usize::MAX, 0),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(
+        Real::one().try_fixed_decimal(1, 1),
+        Err(Problem::OutOfRange)
+    );
+    let mut stopped = pi;
+    stopped.abort(Arc::new(AtomicBool::new(true)));
+    assert_eq!(stopped.try_fixed_decimal(6, -256), Err(Problem::Exhausted));
+}
+
+/// Pin both sides of word scaling, multiplication and carry limits. A
+/// near-maximal denominator makes doubling the remainder overflow a word.
+#[test]
+fn fixed_decimal_word_boundaries_preserve_large_remainders() {
+    let max = u128::MAX;
+    for (token, places, expected) in [
+        (max.to_string(), 0, max.to_string()),
+        (max.to_string(), 1, format!("{max}.0")),
+        (format!("{}/{}", max - 1, max), 0, "1".into()),
+        (format!("{}/{}", max / 2, max), 0, "0".into()),
+        (format!("1/{max}"), 38, format!("0.{}", "0".repeat(38))),
+        ("1".into(), 39, format!("1.{}", "0".repeat(39))),
+        ("-1/2".into(), 0, "-0".into()),
+        ("-3/2".into(), 0, "-2".into()),
+    ] {
+        assert_eq!(
+            scalar(&token).try_fixed_decimal(places, 0).unwrap(),
+            expected,
+            "{token}"
+        );
+    }
 }

@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked KiCad decimal output and project import (15 December 2026)
+
+Keep direct fixed-point rounding, original project number tokens and
+duplicate-key rejection. Hyperreal reuses its certified enclosure search.
+A checked u128 scale and product handle small operands. Wider inputs
+use arbitrary-precision division. On the four fixtures below, always
+using the wide path took 1,509, 7,060, 7,925 and 4,159 allocation or
+reallocation requests. Keep the word path for its lower cost.
+
+Two fresh processes per revision ran the same completed fixtures on
+x86_64 Linux with rustc 1.100.0 and matched layout dependencies.
+Counts include setup, checks and requested bytes. Separate all-feature
+runs compared dispatch rows. Only rational retained-facts non-dyadic
+hits changed, disappearing from the last three cases after removing
+binary floating conversion. These probes exercise ordinary inputs
+with preserved outputs. The precision failures have separate tests.
+
+| Fixture | `79eadfca7` requests / bytes | Retained requests / bytes | Dispatch events |
+| --- | ---: | ---: | ---: |
+| Board export | 960 / 53,962 | 895 / 53,201 | 404 → 404 |
+| Edit and reimport | 6,052 / 350,351 | 5,932 / 348,949 | 1,465 → 1,463 |
+| Stackup and rule replay | 6,925 / 417,971 | 6,697 / 402,703 | 1,583 → 1,576 |
+| Composite class import | 3,616 / 239,324 | 3,485 / 230,217 | 933 → 927 |
+
+Standalone development Hypercircuit rlib bytes rose from 90,634,616
+to 91,579,902 and summed object text from 10,751,530 to 10,811,797.
+Probe text rose from 31,098,081 to 31,162,745 bytes. Import and export
+reports stayed at 824 and 168 inline bytes. The export error stayed at
+40 bytes. These probes used the same updated Hyperreal dependency on
+both sides. They measure neither dependency build cost nor peak memory,
+elapsed time or shipped binary size. Revisit large project trees and
+high precision output at the next coordinated release. See the
+[project audit](rustdoc-audit.md) for the raw evidence.
+
 ### Hypercircuit KiCad outline admission (15 December 2026)
 
 Keep the explicit chain failures and strict sweep check. Endpoints alone

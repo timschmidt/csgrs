@@ -12,7 +12,7 @@
 //! Loading buffers a JSON tree and validation can clone the circuit library.
 //! Neither entry point imposes a total work or memory budget.
 
-pub(crate) mod json;
+use crate::json;
 
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};

@@ -86,7 +86,7 @@ impl Real {
     /// rational enclosures at 0, -16, -40, ... clamped to min_precision.
     ///
     /// The callback must be sound on each Rational, with equal endpoint strings
-    /// implying identical output throughout the enclosed interval. The two
+    /// implying identical output throughout the enclosed interval. The
     /// callers supply nearest-even rounding with distinguishable notation regions;
     /// this is not valid for an arbitrary string-valued callback. Callback errors
     /// propagate immediately. Enclosure-based success is rechecked for cancellation.
@@ -131,7 +131,7 @@ impl Real {
                 nonzero_proved = true;
                 let lower_text = round(&lower)?;
                 let upper_text = round(&upper)?;
-                // Both callers use monotone nearest-even rounding within each
+                // All callers use monotone nearest-even rounding within each
                 // notation region. Adaptive fixed/scientific regions have
                 // distinct spellings, so equal endpoint strings certify every
                 // enclosed value and its notation choice.

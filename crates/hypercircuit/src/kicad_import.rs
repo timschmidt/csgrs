@@ -58,14 +58,14 @@ impl KiCadImportOptions {
     }
 }
 
-/// Record the input to exact scalar parsing. Project JSON numbers are formatted by the JSON decoder first.
+/// Record the original numeric token and the retained scalar display spelling.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KiCadNumericImport {
     /// Semantic destination field.
     pub field: String,
-    /// Numeric text after unit removal or JSON formatting. Project decimals can already be rounded.
+    /// Original number without a rule unit, including project exponents and trailing zeros.
     pub source: String,
-    /// Exact value retained by hypercircuit.
+    /// Display of the retained value. Use the source token for numeric replay.
     pub exact: String,
 }
 
@@ -345,6 +345,8 @@ impl KiCadImportReport {
 
     /// Read the board and optional project JSON and custom rule expressions.
     /// Project net settings versions 3 through 5 precede generated v1 rules.
+    /// Reject duplicate decoded project keys. Preserve class dimension tokens
+    /// including scientific notation as exact scalar inputs.
     /// Require positive fallback thickness, declared copper and a supported
     /// closed perimeter. Parsing and structural failures return no partial design.
     /// The omissions list describes recognized losses within the supported subset.
@@ -381,7 +383,13 @@ impl KiCadImportReport {
             .transpose()
             .map_err(KiCadImportError::Parse)?;
         let project = project
-            .map(serde_json::from_str)
+            .map(|text| {
+                crate::json::parse_with_tokens(
+                    text,
+                    &["net_settings", "classes"],
+                    &["track_width", "clearance", "via_diameter", "via_drill"],
+                )
+            })
             .transpose()
             .map_err(|error| KiCadImportError::Parse(format!("project JSON: {error}")))?;
         Importer::new(root, project, design_rules, options).import()
@@ -672,7 +680,7 @@ impl Importer {
         circuit: &Circuit,
         rules: &mut PcbDesignRules,
     ) -> Result<(), KiCadImportError> {
-        let Some(project) = self.project.clone() else {
+        let Some(project) = self.project.take() else {
             self.omissions.push(KiCadImportOmission::ProjectNetClasses);
             return Ok(());
         };
@@ -865,8 +873,8 @@ impl Importer {
         Ok(())
     }
 
-    /// Read an optional JSON number through its formatted decimal spelling. Reject strings and
-    /// nulls. JSON floating-point decoding can lose source digits.
+    /// Read a complete raw JSON token reserved by the project decoder. Only numbers
+    /// can begin with a minus sign or digit. Quotes, nulls and containers remain visible.
     fn project_dimension(
         &mut self,
         entry: &serde_json::Map<String, serde_json::Value>,
@@ -876,17 +884,20 @@ impl Importer {
         let Some(value) = entry.get(key) else {
             return Ok(None);
         };
-        let Some(number) = value.as_number() else {
+        let token = value.as_str().ok_or_else(|| {
+            KiCadImportError::Parse(format!("missing raw project token for {field}"))
+        })?;
+        if !matches!(token.as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
             return Err(KiCadImportError::InvalidNumber {
                 field: field.into(),
-                token: value.to_string(),
+                token: token.into(),
             });
-        };
-        self.number_token(&number.to_string(), field).map(Some)
+        }
+        self.number_token(token, field).map(Some)
     }
 
-    /// Apply recognized bounds from generated v1 rules. A differing existing net list is
-    /// reported and retained, but recognized bounds still update the named class.
+    /// Apply generated v1 bounds only to the selected nets. Report a conflicting
+    /// assignment without transferring constraints to a different set of nets.
     fn parse_design_rules(
         &mut self,
         circuit: &Circuit,
@@ -1006,11 +1017,15 @@ impl Importer {
             {
                 if existing.nets.is_empty() {
                     existing.nets = class.nets;
-                } else if existing.nets != class.nets {
-                    self.omissions
-                        .push(KiCadImportOmission::UnsupportedDesignRule {
-                            rule: rule_name.clone(),
-                        });
+                } else if existing.nets != class.nets
+                    && existing.nets.iter().collect::<BTreeSet<_>>()
+                        != class.nets.iter().collect::<BTreeSet<_>>()
+                {
+                    if !unsupported {
+                        self.omissions
+                            .push(KiCadImportOmission::UnsupportedDesignRule { rule: rule_name });
+                    }
+                    continue;
                 }
                 if class.min_trace_width.is_some() {
                     existing.min_trace_width = class.min_trace_width;

@@ -1063,3 +1063,252 @@ fn kicad_project_import_keeps_native_defaults_and_reports_composite_patterns() {
         } if pattern == "G*" && net_class == "backup"
     )));
 }
+
+/// Import companion data with a single rectangular perimeter and two independently named nets.
+fn import_project(
+    project: &str,
+    rules: Option<&str>,
+) -> Result<KiCadImportReport, hypercircuit::KiCadImportError> {
+    KiCadImportReport::from_str_with_companions(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+            (net 1 "probe") (net 2 "track_width")
+            (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts")))"#,
+        Some(project),
+        rules,
+        KiCadImportOptions::new(
+            CircuitId::new("demo").unwrap(),
+            BoardId::new("pcb").unwrap(),
+            Real::one(),
+        ),
+    )
+}
+
+/// Retain every decimal digit and the original token even beyond the binary64 exponent range.
+#[test]
+fn kicad_project_dimensions_preserve_exact_tokens() {
+    for version in 3..=5 {
+        let project = r#"{"net_settings":{"meta":{"version":VERSION},"classes":[
+            {"name":"A","track_width":0.1234567890123456789010,"clearance":1.2300E-003,
+             "via_diameter":9007199254740993.00,"via_drill":0.01000}],
+             "netclass_assignments":{"track_width":["A"]}}}"#
+            .replace("VERSION", &version.to_string());
+        let report = import_project(&project, None).unwrap();
+        let class = &report.layout.rules.net_classes[0];
+        assert_eq!(class.nets, [NetId::new("track_width").unwrap()]);
+        for (field, value, token, exact) in [
+            (
+                "preferred_trace_width",
+                &class.preferred_trace_width,
+                "0.1234567890123456789010",
+                "123456789012345678901/1000000000000000000000",
+            ),
+            (
+                "min_clearance",
+                &class.min_clearance,
+                "1.2300E-003",
+                "123/100000",
+            ),
+            (
+                "preferred_via_land_diameter",
+                &class.preferred_via_land_diameter,
+                "9007199254740993.00",
+                "9007199254740993",
+            ),
+            (
+                "preferred_via_drill_diameter",
+                &class.preferred_via_drill_diameter,
+                "0.01000",
+                "1/100",
+            ),
+        ] {
+            let receipt = report
+                .numeric_imports
+                .iter()
+                .find(|r| r.field == format!("net_class.A.{field}"))
+                .unwrap();
+            assert_eq!(receipt.source, token);
+            assert_eq!(receipt.exact, exact);
+            assert_eq!(value.as_ref().unwrap(), &exact.parse::<Real>().unwrap());
+        }
+    }
+    let report = import_project(
+        r#"{"net_settings":{"meta":{"version":5},"classes":[
+        {"name":"Default","track_width":1e400,"clearance":1e-400}]}}"#,
+        None,
+    )
+    .unwrap();
+    let class = &report.layout.rules.net_classes[0];
+    let power = format!("1{}", "0".repeat(400)).parse::<Real>().unwrap();
+    assert_eq!(class.min_clearance.as_ref().unwrap() * &power, Real::one());
+    assert_eq!(class.preferred_trace_width.as_ref().unwrap(), &power);
+}
+
+/// Reject repeated decoded keys throughout a project and refuse to coerce quoted dimensions.
+#[test]
+fn kicad_project_rejects_ambiguous_or_non_numeric_fields() {
+    use hypercircuit::KiCadImportError;
+    for (extra, key) in [
+        (r#""track_width":1,"\u0074rack_width":2"#, "track_width"),
+        (r#""other":[{"a":1,"a":1}]"#, "a"),
+        (r#""name":"second""#, "name"),
+    ] {
+        let project = format!(
+            r#"{{"net_settings":{{"meta":{{"version":5}},"classes":[{{"name":"A",{extra}}}]}}}}"#
+        );
+        assert!(
+            matches!(import_project(&project,None),Err(KiCadImportError::Parse(message)) if message.contains("duplicate JSON key") && message.contains(key)),
+            "{extra}"
+        );
+    }
+    for token in [r#""1.0""#, "true", "null", "[]", "{}"] {
+        let project = format!(
+            r#"{{"net_settings":{{"meta":{{"version":5}},"classes":[{{"name":"A","track_width":{token}}}]}}}}"#
+        );
+        assert_eq!(
+            import_project(&project, None).unwrap_err(),
+            KiCadImportError::InvalidNumber {
+                field: "net_class.A.preferred_trace_width".into(),
+                token: token.into()
+            }
+        );
+    }
+}
+
+/// Check authored rationals against literal nearest-even outputs and the actual JSON bytes.
+#[test]
+fn kicad_project_writes_the_audited_decimal_and_reimports_it() {
+    let mut design = import_project(
+        r#"{"net_settings":{"meta":{"version":4},"classes":[{"name":"Default"}]}}"#,
+        None,
+    )
+    .unwrap();
+    for (rational, decimal_places, expected) in [
+        (
+            "123456789012345678901/1000000000000000000000",
+            22,
+            "0.123456789012345678901",
+        ),
+        ("2675/1000", 2, "2.68"),
+        ("1/100000000", 9, "0.00000001"),
+        ("9007199254740993", 2, "9007199254740993"),
+    ] {
+        let class = &mut design.layout.rules.net_classes[0];
+        let authored = rational.parse::<Real>().unwrap();
+        class.preferred_trace_width = Some(authored.clone());
+        class.min_clearance = Some(authored.clone());
+        let export = design
+            .layout
+            .export_kicad(&design.circuit, KiCadExportOptions { decimal_places })
+            .unwrap();
+        let project = export.project.as_deref().unwrap();
+        for key in ["track_width", "clearance"] {
+            let receipt = export
+                .numeric_projections
+                .iter()
+                .find(|r| r.field == format!("project.net_class.Default.{key}"))
+                .unwrap();
+            assert_eq!(receipt.source, authored.to_string());
+            assert_eq!(receipt.emitted, expected);
+            assert!(
+                project
+                    .lines()
+                    .any(|line| line.trim().trim_end_matches(',')
+                        == format!(r#""{key}": {expected}"#)),
+                "{project}"
+            );
+        }
+        let rules = export.design_rules.as_deref().unwrap();
+        assert!(rules.contains(&format!("(constraint clearance (min {expected}mm))")));
+        let replay = import_project(project, Some(rules)).unwrap();
+        let replayed = &replay.layout.rules.net_classes[0];
+        assert_eq!(
+            replayed.preferred_trace_width,
+            Some(expected.parse().unwrap())
+        );
+        assert_eq!(replayed.min_clearance, Some(expected.parse().unwrap()));
+    }
+}
+
+/// A rule with the same class name but different membership cannot constrain the project's nets.
+#[test]
+fn kicad_project_never_retargets_custom_constraints() {
+    let rules = r#"(version 1) (rule "hypercircuit.netclass.A"
+        (condition "A.NetName == 'track_width'") (constraint clearance (min 1mm)))"#;
+    let report = import_project(
+        r#"{"net_settings":{"meta":{"version":5},"classes":[{"name":"A","clearance":0.25}],
+        "netclass_assignments":{"probe":["A"]}}}"#,
+        Some(rules),
+    )
+    .unwrap();
+    assert_eq!(
+        report.layout.rules.net_classes[0].nets,
+        [NetId::new("probe").unwrap()]
+    );
+    assert_eq!(
+        report.layout.rules.net_classes[0].min_clearance,
+        Some("1/4".parse().unwrap())
+    );
+    assert!(report.omissions.iter().any(|loss| matches!(loss,KiCadImportOmission::UnsupportedDesignRule { rule } if rule=="hypercircuit.netclass.A")));
+}
+
+/// An excessive formatting request must not panic, publish partial files or prevent retry.
+#[test]
+fn kicad_export_preserves_checked_rounding_failures() {
+    use hypercircuit::KiCadExportError;
+    let (circuit, layout) = fixture();
+    let err = layout
+        .export_kicad(
+            &circuit,
+            KiCadExportOptions {
+                decimal_places: usize::MAX,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        KiCadExportError::DecimalProjection {
+            field: "stackup.finished_thickness".into(),
+            source: hyperreal::Problem::Exhausted,
+        }
+    );
+    assert_eq!(
+        std::error::Error::source(&err)
+            .unwrap()
+            .downcast_ref::<hyperreal::Problem>(),
+        Some(&hyperreal::Problem::Exhausted)
+    );
+    assert!(
+        layout
+            .export_kicad(&circuit, KiCadExportOptions::default())
+            .is_ok()
+    );
+}
+
+/// A different member order is immaterial. Keep the same explicit net set and apply its bounds.
+#[test]
+fn kicad_rule_membership_is_independent_of_project_key_order() {
+    let rules = r#"(version 1) (rule "hypercircuit.netclass.A"
+        (condition "A.NetName == 'track_width' || A.NetName == 'probe'")
+        (constraint clearance (min 1mm)))"#;
+    let report = import_project(
+        r#"{"net_settings":{"meta":{"version":5},"classes":[{"name":"A","clearance":0.25}],
+        "netclass_assignments":{"probe":["A"],"track_width":["A"]}}}"#,
+        Some(rules),
+    )
+    .unwrap();
+    let class = &report.layout.rules.net_classes[0];
+    assert_eq!(
+        class.nets,
+        [
+            NetId::new("probe").unwrap(),
+            NetId::new("track_width").unwrap()
+        ]
+    );
+    assert_eq!(class.min_clearance, Some(Real::one()));
+    assert!(
+        !report
+            .omissions
+            .iter()
+            .any(|loss| matches!(loss, KiCadImportOmission::UnsupportedDesignRule { .. }))
+    );
+}

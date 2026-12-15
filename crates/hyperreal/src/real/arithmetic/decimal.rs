@@ -1,14 +1,45 @@
-//! Checked adaptive decimal output and an explicitly diagnostic display view.
+//! Checked fixed and adaptive decimal output and an explicitly diagnostic display view.
 
 use super::Real;
 use super::scientific::{MAX_DECIMAL_DIGITS, MAX_RATIONAL_BITS, round_rational};
 use crate::{Problem, Rational, ScientificCase};
 use core::fmt;
 use num::bigint::BigUint;
-use num::{Integer, One};
+use num::{Integer, One, ToPrimitive};
 
-/// Checked adaptive output and a borrowed diagnostic wrapper over the same rounding path.
+/// Checked decimal output and a borrowed diagnostic wrapper over the same rounding path.
 impl Real {
+    /// Round to exactly `decimal_places` fractional digits without switching
+    /// to scientific notation. Round to nearest, with ties to even. A negative
+    /// input that rounds to zero keeps its sign. The result certifies the
+    /// rounding decision only. Use the original value for exact predicates.
+    ///
+    /// Exact rationals use integer division. For other values, require agreement
+    /// of both scaled enclosure endpoints down to `min_precision`. The same
+    /// request limits, cancellation checks and typed errors as
+    /// [`Self::try_scientific`] apply, including [`Problem::UnknownZero`] if
+    /// refinement cannot separate an unresolved expression from zero. Work
+    /// and storage also depend on the integer digits of the result.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    /// let small: Real = "1.5e-8".parse()?;
+    /// assert_eq!(small.try_fixed_decimal(8, -128)?, "0.00000002");
+    /// # Ok::<(), hyperreal::Problem>(())
+    /// ```
+    pub fn try_fixed_decimal(
+        &self,
+        decimal_places: usize,
+        min_precision: i32,
+    ) -> Result<String, Problem> {
+        self.try_decimal_rounding(decimal_places, min_precision, |value| {
+            if let Some(rounded) = scaled_word(value, decimal_places) {
+                return fixed_word_text(value.is_negative(), rounded, decimal_places);
+            }
+            round_fixed(value, decimal_places)
+        })
+    }
+
     /// Return a certified rounded decimal with a deterministic notation choice.
     ///
     /// Values whose magnitude is in `[2^-19, 2^60)` use fixed notation with
@@ -141,14 +172,50 @@ fn round_adaptive(value: &Rational, places: usize) -> Result<String, Problem> {
     round_fixed(value, places)
 }
 
-/// Round an admitted fixed-window rational to places fractional digits, ties to even.
-/// The caller supplies bounded rational parts and magnitude below 2^60; the
-/// local places cap bounds decimal scaling, and places+24 reserves space for
-/// that magnitude, sign and point. Only this string reservation is fallible here;
-/// BigUint arithmetic and other allocation are not a global memory budget.
+/// Try the fixed-place scaling in one unsigned word. An oversized operand,
+/// power or product defers to the arbitrary-precision quotient. Compare the
+/// remainder to its complement to avoid overflow when doubling it. Increment
+/// only for a nonzero remainder, when the quotient is strictly below u128::MAX.
+fn scaled_word(value: &Rational, places: usize) -> Option<u128> {
+    let scale = 10_u128.checked_pow(u32::try_from(places).ok()?)?;
+    let numerator = value.numerator().to_u128()?.checked_mul(scale)?;
+    let denominator = value.denominator().to_u128()?;
+    let (quotient, remainder) = numerator.div_rem(&denominator);
+    let complement = denominator - remainder;
+    let up = remainder > complement || (remainder == complement && quotient.is_odd());
+    Some(quotient + u128::from(up))
+}
+
+/// Place the decimal point in the rounded magnitude. Reserve a single
+/// output buffer for at least one whole digit, optional sign and point,
+/// and at most 38 fractional digits as guaranteed by [`scaled_word`].
+fn fixed_word_text(negative: bool, rounded: u128, places: usize) -> Result<String, Problem> {
+    use core::fmt::Write;
+    let width = places + 1;
+    let digits = rounded.checked_ilog10().unwrap_or(0) as usize + 1;
+    let mut text = String::new();
+    text.try_reserve(digits.max(width) + 2)
+        .map_err(|_| Problem::Exhausted)?;
+    if negative {
+        text.push('-');
+    }
+    write!(text, "{rounded:0width$}").map_err(|_| Problem::Exhausted)?;
+    if places != 0 {
+        text.insert(text.len() - places, '.');
+    }
+    Ok(text)
+}
+
+/// Round a rational to a fixed number of fractional digits, ties to even.
+/// Check rational parts and decimal scaling before multiplication. Reserve
+/// space for the rounded integer and any leading fractional zeros. Only
+/// this string reservation is fallible here. BigUint allocation is separate.
 /// Retain the source's negative sign even when its rounded magnitude is zero.
 fn round_fixed(value: &Rational, places: usize) -> Result<String, Problem> {
-    if places > MAX_DECIMAL_DIGITS {
+    if places > MAX_DECIMAL_DIGITS
+        || value.numerator().bits() > MAX_RATIONAL_BITS
+        || value.denominator().bits() > MAX_RATIONAL_BITS
+    {
         return Err(Problem::Exhausted);
     }
     let numerator = value.numerator() * BigUint::from(10_u8).pow(places as u32);
@@ -160,7 +227,7 @@ fn round_fixed(value: &Rational, places: usize) -> Result<String, Problem> {
     }
     let digits = rounded.to_str_radix(10);
     let mut text = String::new();
-    text.try_reserve(places + 24)
+    text.try_reserve(digits.len().max(places) + 3)
         .map_err(|_| Problem::Exhausted)?;
     if value.is_negative() {
         text.push('-');

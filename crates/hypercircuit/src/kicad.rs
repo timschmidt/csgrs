@@ -1,8 +1,10 @@
 //! Reviewable KiCad PCB export from retained circuit and layout intent.
 //!
-//! KiCad is a finite decimal interchange boundary. Every exact scalar written
-//! to the file is recorded in [`KiCadNumericProjection`], and unsupported
-//! semantic details are returned as explicit omissions.
+//! Board, project and custom rule dimensions share checked fixed-point
+//! rounding. [`KiCadNumericProjection`] pairs the source display text with
+//! each projected number. The output can collapse small features or change
+//! incidences. Keep the exact source for modeling and inspect the omissions
+//! before using the board. Export does not validate the rounded layout.
 
 use crate::predicate::RealPredicateExt as _;
 
@@ -12,6 +14,7 @@ use std::fmt::{Display, Formatter, Write};
 use hyperlattice::Point2;
 use hyperpath::{ArcDirection, ExplicitArcSweepClass, ExplicitCircularArc, TraceLayer};
 use hyperreal::Real;
+use serde_json::value::{RawValue, to_raw_value};
 
 use crate::{
     BoardSide, Circuit, CopperZoneConnection, CopperZoneFill, DrillShape, LandPatternGraphic,
@@ -29,11 +32,14 @@ pub(crate) fn rectangle_vertices(start: Point2, end: Point2) -> [Point2; 4] {
 /// Finite-decimal output policy for KiCad interchange.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KiCadExportOptions {
-    /// Digits written after the decimal point before trailing-zero removal.
+    /// Fractional digits before trimming, from 1 through 1,000,000.
+    /// Round to nearest with exact ties going to even. Memory and output
+    /// also depend on the integer digits and number of projected fields.
     pub decimal_places: usize,
 }
 
 impl Default for KiCadExportOptions {
+    /// Request nine fractional digits across all three files.
     fn default() -> Self {
         Self { decimal_places: 9 }
     }
@@ -44,9 +50,9 @@ impl Default for KiCadExportOptions {
 pub struct KiCadNumericProjection {
     /// Semantic source field.
     pub field: String,
-    /// Exact-aware source spelling.
+    /// Display of the retained scalar, which can include symbolic expressions.
     pub source: String,
-    /// Decimal token written to the board.
+    /// Trimmed token before any unit suffix. Omitted segments can still have projected fields.
     pub emitted: String,
 }
 
@@ -79,60 +85,144 @@ pub struct KiCadProjectNetClassProjection {
 /// Retained intent not represented by the current KiCad writer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KiCadExportOmission {
-    /// Authored rounded-rectangle radius is currently emitted using KiCad's default ratio.
-    RoundedRectangleRadius { land_pattern: String, pad: String },
-    /// A non-centered or non-axis-aligned routed slot was projected to its cutter diameter.
-    RoutedSlotProjectedToRound { land_pattern: String, pad: String },
+    /// The writer substituted a fixed radius ratio of one quarter.
+    RoundedRectangleRadius {
+        /// Source footprint identifier.
+        land_pattern: String,
+        /// Local identifier of the affected pad.
+        pad: String,
+    },
+    /// The slot lacked a certified centered, axis-aligned form and became a round drill.
+    RoutedSlotProjectedToRound {
+        /// Source footprint identifier.
+        land_pattern: String,
+        /// Local identifier of the affected pad.
+        pad: String,
+    },
     /// Per-pad mask or paste margin is retained but not written yet.
-    PadMaskOrPasteMargin { land_pattern: String, pad: String },
+    PadMaskOrPasteMargin {
+        /// Source footprint identifier.
+        land_pattern: String,
+        /// Local identifier of the affected pad.
+        pad: String,
+    },
     /// Keepout source geometry needs a typed KiCad keepout mapping.
-    Keepouts(usize),
+    Keepouts(
+        /// Number of retained keepouts absent from the board.
+        usize,
+    ),
     /// Relational placement constraints are resolved externally but not written.
-    PlacementConstraints(usize),
+    PlacementConstraints(
+        /// Number of constraints absent from the placement records.
+        usize,
+    ),
     /// A physical stackup layer kind was projected to KiCad's dielectric vocabulary.
-    StackupLayerKindLowered { layer: String, kind: String },
+    StackupLayerKindLowered {
+        /// Authored stackup name.
+        layer: String,
+        /// Original custom kind or interior mask description projected to core.
+        kind: String,
+    },
     /// A physical layer name was projected to KiCad's required canonical stackup name.
-    StackupLayerNameLowered { layer: String, emitted: String },
+    StackupLayerNameLowered {
+        /// Authored stackup name.
+        layer: String,
+        /// Replacement dielectric or outside mask name.
+        emitted: String,
+    },
     /// Net-class inheritance was flattened into one effective custom rule.
-    NetClassInheritanceLowered { net_class: String },
+    NetClassInheritanceLowered {
+        /// Class whose resolved bounds were written directly.
+        net_class: String,
+    },
     /// A named via construction has no native KiCad net-class identity mapping.
     NetClassViaStylePreference {
+        /// Class with an effective via style.
         net_class: String,
+        /// Style identifier absent from the rule.
         via_style: String,
     },
     /// Impedance/reference-plane intent remains retained outside the KiCad rule subset.
-    NetClassSignalIntegrityPolicy { net_class: String },
+    NetClassSignalIntegrityPolicy {
+        /// Class with impedance or reference-plane requirements.
+        net_class: String,
+    },
     /// A net name could not be embedded safely in a KiCad rule expression.
-    DesignRuleNetName { net_class: String, net: String },
+    DesignRuleNetName {
+        /// Class whose generated condition omits this name.
+        net_class: String,
+        /// Net containing a quote or line break.
+        net: String,
+    },
     /// These retained rule families remain outside the current KiCad companion subset.
     AdvancedDesignRules {
+        /// Named via definitions without companion records.
         via_styles: usize,
+        /// Pair policies outside single-net bounds.
         differential_pairs: usize,
+        /// Regions with routing constraints.
         route_constraint_regions: usize,
+        /// Regions with local design rules.
         route_rule_regions: usize,
+        /// Terminal escape policies.
         escape_policies: usize,
+        /// Length tuning requests.
         length_tuning_patterns: usize,
+        /// Groups of coupled tuning requests.
         phase_tuning_groups: usize,
     },
     /// Artwork omitted a stroke width, so the review writer applied its documented default.
     DefaultGraphicStroke {
+        /// Source pattern containing the drawing.
         land_pattern: String,
+        /// Graphic receiving a 0.15 mm stroke.
         graphic: String,
     },
     /// Explicit via mask opening/tenting intent is retained but not written yet.
-    ViaMaskIntent { via: String },
+    ViaMaskIntent {
+        /// Authored or generated via with an explicit front or back mask setting.
+        via: String,
+    },
     /// Full-circle or uncertified route arc cannot become one KiCad midpoint arc.
-    CircularRouteArc { route: String, segment: usize },
+    CircularRouteArc {
+        /// Route identifier in the retained layout.
+        route: String,
+        /// Zero-based position of the skipped segment.
+        segment: usize,
+    },
     /// Cubic route centerline has no native KiCad PCB track primitive.
-    CubicRouteBezier { route: String, segment: usize },
-    /// Cubic board edge remains retained because this writer has not certified KiCad curve syntax.
-    CubicBoardContourBezier { contour: String, segment: usize },
+    CubicRouteBezier {
+        /// Route identifier in the retained layout.
+        route: String,
+        /// Zero-based position of the skipped segment.
+        segment: usize,
+    },
+    /// A straight endpoint chord replaces the cubic board edge without a deviation bound.
+    CubicBoardContourBezier {
+        /// Exterior or indexed cutout field prefix.
+        contour: String,
+        /// Zero-based position of the chord substitution.
+        segment: usize,
+    },
     /// KiCad's zone record does not retain a non-four thermal spoke count.
-    ZoneThermalSpokeCount { zone: String, spoke_count: u8 },
+    ZoneThermalSpokeCount {
+        /// Zone using thermal relief.
+        zone: String,
+        /// Retained number of spokes.
+        spoke_count: u8,
+    },
     /// Stitching generation was capped or contained an indeterminate/id-collision decision.
-    ZoneStitchingIncomplete { zone: String },
-    /// Generated vias were emitted, but KiCad cannot retain their declarative source policy.
-    ZoneStitchingPolicyLowered { zone: String, generated_vias: usize },
+    ZoneStitchingIncomplete {
+        /// Zone whose accepted vias may cover only part of the requested grid.
+        zone: String,
+    },
+    /// Only realized vias can appear on the board. The generating policy is absent.
+    ZoneStitchingPolicyLowered {
+        /// Zone that supplied the generation policy.
+        zone: String,
+        /// Accepted candidates, possibly zero.
+        generated_vias: usize,
+    },
 }
 
 /// KiCad board text plus an auditable finite/loss boundary.
@@ -162,15 +252,28 @@ pub enum KiCadExportError {
         /// Original grid limit or solver denial.
         crate::ZoneStitchingError,
     ),
-    /// Circuit/layout validation failed.
+    /// Zero decimal places, invalid circuit or board, or failed class resolution.
     InvalidDesign,
-    /// An exact scalar could not be projected to a finite KiCad token.
-    NonFiniteScalar(String),
-    /// Formatting into the owned string failed unexpectedly.
+    /// A board arc could not supply a midpoint. This legacy variant also covers
+    /// an unknown sweep. Decimal failures use [`Self::DecimalProjection`].
+    NonFiniteScalar(
+        /// Midpoint field of the affected board edge.
+        String,
+    ),
+    /// Checked decimal rounding failed before the report could be published.
+    DecimalProjection {
+        /// Semantic field used for the numeric audit.
+        field: String,
+        /// Hyperreal refusal, including ambiguous rounding or exhaustion.
+        source: hyperreal::Problem,
+    },
+    /// A formatting, JSON encoding or class priority conversion failed.
     Formatting,
 }
 
 impl Display for KiCadExportError {
+    /// Name the failed field when available and preserve the underlying scalar or stitching
+    /// diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
@@ -178,23 +281,36 @@ impl Display for KiCadExportError {
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "KiCad scalar projection is non-finite: {field}")
             }
+            Self::DecimalProjection { field, source } => write!(
+                formatter,
+                "KiCad decimal projection failed for {field}: {source}"
+            ),
             Self::Formatting => formatter.write_str("KiCad board formatting failed"),
         }
     }
 }
 
 impl std::error::Error for KiCadExportError {
-    /// Expose the stitching failure that prevented publication.
+    /// Expose the stitching or scalar failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Stitching(error) => Some(error),
+            Self::DecimalProjection { source, .. } => Some(source),
             _ => None,
         }
     }
 }
 
 impl PcbLayout {
-    /// Exports a standalone review board without claiming lossless KiCad round trip.
+    /// Validate circuit and layout, then assemble a review board and optional
+    /// project and rule companions in memory. Inspect [`KiCadExportReport::omissions`]
+    /// for skipped geometry, chord substitutions and unsupported process intent.
+    ///
+    /// Dimensions use [`Real::try_fixed_decimal`] with a refinement floor of
+    /// `-4096` bits for the underlying computable. The floor bounds each rounding
+    /// search separately. It does not limit total work. A successful projection
+    /// certifies rounding only. Stitching denial, scalar refusal and formatting
+    /// failure return no partial report.
     pub fn export_kicad(
         &self,
         circuit: &Circuit,
@@ -320,7 +436,6 @@ impl PcbLayout {
             for pad in &pattern.pads {
                 emit_pad(
                     &mut emitter,
-                    self,
                     pattern,
                     instance,
                     pad,
@@ -594,6 +709,9 @@ impl PcbLayout {
     }
 }
 
+/// Rotate the starting radius by a quarter turn for a semicircle. Otherwise normalize the
+/// radial sum, negating it for a major arc. Return no point for full or unknown sweeps and
+/// failed arithmetic.
 fn arc_midpoint(arc: &ExplicitCircularArc) -> Option<hyperlattice::Point2> {
     if arc.facts().sweep_class == ExplicitArcSweepClass::FullCircle
         || arc.facts().sweep_class == ExplicitArcSweepClass::Unknown
@@ -627,18 +745,28 @@ fn arc_midpoint(arc: &ExplicitCircularArc) -> Option<hyperlattice::Point2> {
     ))
 }
 
+/// Buffer one export and its evidence together until every required stage succeeds.
 struct Emitter {
+    /// Shared fractional precision for the board and its companions.
     options: KiCadExportOptions,
+    /// Board S-expression under construction.
     board: String,
+    /// Generated version 1 rules when at least one condition has bounds.
     design_rules: Option<String>,
+    /// Native class defaults when the layout declares classes.
     project: Option<String>,
+    /// Each projected value in evaluation order, including repeated fields.
     projections: Vec<KiCadNumericProjection>,
+    /// Conditions and flattened constraints actually written.
     design_rule_projections: Vec<KiCadDesignRuleProjection>,
+    /// Class fields and exact net names used for native assignments.
     project_net_class_projections: Vec<KiCadProjectNetClassProjection>,
+    /// Detected skips, substitutions and policy losses in encounter order.
     omissions: Vec<KiCadExportOmission>,
 }
 
 impl Emitter {
+    /// Start an empty board without companions or projection evidence.
     fn new(options: KiCadExportOptions) -> Self {
         Self {
             options,
@@ -652,11 +780,15 @@ impl Emitter {
         }
     }
 
+    /// Require certified nearest-even fixed digits, trim fractional zeros and normalize
+    /// rounded negative zero. Only successful conversions append an audit row.
     fn number(&mut self, field: &str, value: &Real) -> Result<String, KiCadExportError> {
-        let Some(value_f64) = value.to_f64_lossy().filter(|value| value.is_finite()) else {
-            return Err(KiCadExportError::NonFiniteScalar(field.to_owned()));
-        };
-        let mut emitted = format!("{:.*}", self.options.decimal_places, value_f64);
+        let mut emitted = value
+            .try_fixed_decimal(self.options.decimal_places, -4096)
+            .map_err(|source| KiCadExportError::DecimalProjection {
+                field: field.to_owned(),
+                source,
+            })?;
         if emitted.contains('.') {
             while emitted.ends_with('0') {
                 emitted.pop();
@@ -677,6 +809,8 @@ impl Emitter {
     }
 }
 
+/// Write retained layer thicknesses and materials in order. Canonicalize outside mask
+/// names and project internal masks and custom kinds to numbered dielectric cores.
 fn emit_stackup(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadExportError> {
     let conductor_positions = layout
         .stackup
@@ -778,6 +912,10 @@ fn emit_stackup(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadEx
     Ok(())
 }
 
+/// Build version 1 net-name conditions for expressible names with effective width,
+/// clearance, length or via-count limits. Skip empty conditions and classes without
+/// bounds. Class-specific inheritance, style and signal-integrity notices accompany
+/// emitted rules only.
 fn emit_design_rules(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), KiCadExportError> {
     let resolved = layout
         .rules
@@ -911,6 +1049,34 @@ fn emit_design_rules(emitter: &mut Emitter, layout: &PcbLayout) -> Result<(), Ki
     Ok(())
 }
 
+/// Serialize directly to the project string so the class numbers never
+/// pass through a floating-point JSON value or a second rounding step.
+#[derive(serde::Serialize)]
+struct Project {
+    /// Output filename and top-level format version.
+    meta: serde_json::Value,
+    /// Native routing dimensions and explicit assignments.
+    net_settings: ProjectSettings,
+}
+
+/// KiCad v4 net settings with raw class values ordered by field name.
+#[derive(serde::Serialize)]
+struct ProjectSettings {
+    /// Flattened classes in layout order, with checked decimal tokens for dimensions.
+    classes: Vec<BTreeMap<&'static str, Box<RawValue>>>,
+    /// Version of the net settings schema, independent of the file version.
+    meta: serde_json::Value,
+    /// No retained net colours. Serialize as JSON null.
+    net_colors: (),
+    /// A one-element class-name array for each assigned net.
+    netclass_assignments: serde_json::Map<String, serde_json::Value>,
+    /// All retained assignments are explicit, so the pattern list is empty.
+    netclass_patterns: [(); 0],
+}
+
+/// Write native class defaults and net assignments only when a class exists.
+/// Resolve inheritance and fall back to the minimum for an absent preferred
+/// track width. Record the fallback and each flattened class in the report.
 fn emit_project_settings(
     emitter: &mut Emitter,
     layout: &PcbLayout,
@@ -931,12 +1097,15 @@ fn emit_project_settings(
         } else {
             i32::try_from(index).map_err(|_| KiCadExportError::Formatting)?
         };
-        let mut class = serde_json::Map::new();
+        let mut class = BTreeMap::new();
         class.insert(
-            "name".into(),
-            serde_json::Value::String(authored.id.as_str().into()),
+            "name",
+            to_raw_value(authored.id.as_str()).map_err(|_| KiCadExportError::Formatting)?,
         );
-        class.insert("priority".into(), serde_json::Value::from(priority));
+        class.insert(
+            "priority",
+            to_raw_value(&priority).map_err(|_| KiCadExportError::Formatting)?,
+        );
         let mut fields = vec!["name".into(), "priority".into()];
         if let Some(value) = effective
             .preferred_trace_width
@@ -944,7 +1113,7 @@ fn emit_project_settings(
             .or(effective.min_trace_width.as_ref())
         {
             class.insert(
-                "track_width".into(),
+                "track_width",
                 project_number(
                     emitter,
                     &format!("project.net_class.{}.track_width", authored.id.as_str()),
@@ -959,7 +1128,7 @@ fn emit_project_settings(
         }
         if let Some(value) = &effective.min_clearance {
             class.insert(
-                "clearance".into(),
+                "clearance",
                 project_number(
                     emitter,
                     &format!("project.net_class.{}.clearance", authored.id.as_str()),
@@ -970,7 +1139,7 @@ fn emit_project_settings(
         }
         if let Some(value) = &effective.preferred_via_land_diameter {
             class.insert(
-                "via_diameter".into(),
+                "via_diameter",
                 project_number(
                     emitter,
                     &format!("project.net_class.{}.via_diameter", authored.id.as_str()),
@@ -981,7 +1150,7 @@ fn emit_project_settings(
         }
         if let Some(value) = &effective.preferred_via_drill_diameter {
             class.insert(
-                "via_drill".into(),
+                "via_drill",
                 project_number(
                     emitter,
                     &format!("project.net_class.{}.via_drill", authored.id.as_str()),
@@ -1003,7 +1172,7 @@ fn emit_project_settings(
                 )]),
             );
         }
-        classes.push(serde_json::Value::Object(class));
+        classes.push(class);
         emitter
             .project_net_class_projections
             .push(KiCadProjectNetClassProjection {
@@ -1013,21 +1182,19 @@ fn emit_project_settings(
                 flattened_inheritance: authored.parent.is_some(),
             });
     }
-    let project = serde_json::json!({
-        "meta": {
+    let project = Project {
+        meta: serde_json::json!({
             "filename": format!("{}.kicad_pro", layout.id.as_str()),
             "version": 1
+        }),
+        net_settings: ProjectSettings {
+            classes,
+            meta: serde_json::json!({ "version": 4 }),
+            net_colors: (),
+            netclass_assignments: assignments,
+            netclass_patterns: [],
         },
-        "net_settings": {
-            "classes": classes,
-            "meta": {
-                "version": 4
-            },
-            "net_colors": null,
-            "netclass_assignments": assignments,
-            "netclass_patterns": []
-        }
-    });
+    };
     let mut contents =
         serde_json::to_string_pretty(&project).map_err(|_| KiCadExportError::Formatting)?;
     contents.push('\n');
@@ -1035,17 +1202,21 @@ fn emit_project_settings(
     Ok(())
 }
 
+/// Validate the recorded decimal as a JSON value and retain its exact bytes.
 fn project_number(
     emitter: &mut Emitter,
     field: &str,
     value: &Real,
-) -> Result<serde_json::Value, KiCadExportError> {
+) -> Result<Box<RawValue>, KiCadExportError> {
     let token = emitter.number(field, value)?;
-    serde_json::from_str(&token).map_err(|_| KiCadExportError::Formatting)
+    RawValue::from_string(token).map_err(|_| KiCadExportError::Formatting)
 }
 
+/// KiCad slot, source layer name and retained routing index in stackup order.
 type ConductorLayer = (u16, String, TraceLayer);
 
+/// Number the first conductor zero and a distinct last conductor 31. Interior positions
+/// saturate at 30, so stacks over 32 conductors can reuse a slot.
 fn conductor_layers(layout: &PcbLayout) -> Vec<ConductorLayer> {
     let layers = layout
         .stackup
@@ -1073,6 +1244,7 @@ fn conductor_layers(layout: &PcbLayout) -> Vec<ConductorLayer> {
         .collect()
 }
 
+/// Find the first matching trace index. An absent index currently falls back to `F.Cu`.
 fn layer_name(layers: &[ConductorLayer], index: TraceLayer) -> &str {
     layers
         .iter()
@@ -1081,6 +1253,8 @@ fn layer_name(layers: &[ConductorLayer], index: TraceLayer) -> &str {
         .unwrap_or("F.Cu")
 }
 
+/// Write lines and midpoint arcs to Edge.Cuts with a 0.1 mm stroke. Fail on an unavailable
+/// arc midpoint. Emit one chord and an omission for each cubic.
 fn emit_contour(
     emitter: &mut Emitter,
     prefix: &str,
@@ -1129,10 +1303,11 @@ fn emit_contour(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Use the first matching pin binding and local pad coordinates. Drilled pads span all
+/// copper and mask layers. Custom polygons receive a unit anchor. Record substituted
+/// drills, radius ratios and omitted margins.
 fn emit_pad(
     emitter: &mut Emitter,
-    layout: &PcbLayout,
     pattern: &crate::LandPattern,
     instance: &crate::CircuitInstance,
     pad: &LandPatternPad,
@@ -1333,10 +1508,11 @@ fn emit_pad(
             });
     }
     writeln!(emitter.board, ")").map_err(|_| KiCadExportError::Formatting)?;
-    let _ = layout;
     Ok(())
 }
 
+/// Return overall width and height only when both endpoints are certified opposite and
+/// axis aligned through the origin. Add cutter width to the centerline length.
 fn kicad_oval_slot_dimensions(
     start: &hyperlattice::Point2,
     end: &hyperlattice::Point2,
@@ -1358,6 +1534,8 @@ fn kicad_oval_slot_dimensions(
     None
 }
 
+/// Emit local line, circle, polygon or text artwork on its side-specific layer. The circle
+/// end is one radius to the right of its center.
 fn emit_land_pattern_graphic(
     emitter: &mut Emitter,
     pattern: &crate::LandPattern,
@@ -1432,6 +1610,7 @@ fn emit_land_pattern_graphic(
     Ok(())
 }
 
+/// Project the explicit width or record the fallback of 0.15 mm before projection.
 fn graphic_stroke(
     emitter: &mut Emitter,
     pattern: &crate::LandPattern,
@@ -1452,6 +1631,8 @@ fn graphic_stroke(
     emitter.number(&format!("{prefix}.stroke_width"), &stroke)
 }
 
+/// Swap mask, paste and silkscreen roles on rear placements. Select fabrication and
+/// courtyard by side. Keep explicit copper indices, Edge.Cuts and custom names.
 fn graphic_layer(role: &LayerRole, side: BoardSide, conductor_layers: &[ConductorLayer]) -> String {
     let swap = |front: &str, back: &str| match side {
         BoardSide::Front => front.to_owned(),
@@ -1472,6 +1653,7 @@ fn graphic_layer(role: &LayerRole, side: BoardSide, conductor_layers: &[Conducto
     }
 }
 
+/// Surround text in double quotes and escape backslashes and double quotes in that order.
 fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }

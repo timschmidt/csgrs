@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- KiCad project import preserves dimension tokens, rejects duplicate
+  keys and skips rules targeting different nets. The writer checks
+  fixed-point rounding and reports scalar errors. See the
+  [migration notes](../../docs/MIGRATIONS.md) before regenerating files.
 - KiCad board import rejects broken line and arc chains, checks the
   selected sweeps when assigning exterior and cutout roles, and reports
   empty footprint identifiers. Update thickness and structural validation

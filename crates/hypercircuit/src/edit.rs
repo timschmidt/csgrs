@@ -2866,7 +2866,7 @@ impl DesignHistory {
     pub fn from_json_migrating(
         json: &str,
     ) -> Result<(Self, DesignHistoryMigrationReport), DesignHistoryError> {
-        let mut value = crate::interchange::json::parse(json)
+        let mut value = crate::json::parse(json)
             .map_err(|error| DesignHistoryError::Json(error.to_string()))?;
         let schema = value
             .get("schema")

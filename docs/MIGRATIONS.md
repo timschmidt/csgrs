@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad project dimensions and decimal export (2026-12-15)
+
+Reimport project files from their original bytes if small differences in
+net-class dimensions matter. The previous reader could round a JSON
+number before recording it. The importer now keeps the authored
+`track_width`, `clearance`, `via_diameter` and `via_drill` number tokens,
+including exponents and trailing zeros. Remove duplicate object keys,
+including equivalent Unicode escapes. Use JSON numbers for dimensions.
+If a generated rule selects a different set of nets from a populated
+project class, the importer reports `UnsupportedDesignRule` and skips
+the conflicting bounds. Reordering the same set is allowed.
+
+Regenerate all three KiCad files together. Board, rule and project
+numbers now round directly to the requested fractional places, with
+ties to even. The project retains each emitted number verbatim. The
+result can differ from earlier output, particularly near a tie or
+beyond binary64 precision. Keep the original model for exact work.
+Rounding a small feature to zero can make a file unsuitable for reuse.
+
+Handle `KiCadExportError::DecimalProjection { field, source }`. The
+source is the Hyperreal rounding failure. Check the requested places
+(1 through 1,000,000) and the unresolved scalar. The writer uses a
+refinement floor of `-4096` for computable values. It returns no partial
+report on failure. `NonFiniteScalar` remains possible when the writer
+cannot construct a board arc midpoint. The `layout` feature now uses
+the existing Serde dependency for native project encoding and decoding.
+
 ## Hypercircuit KiCad board import (2026-12-15)
 
 Check `KiCadImportError` when reading board and footprint graphics.

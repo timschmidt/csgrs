@@ -25,14 +25,16 @@ def check(inventory, root):
                if "module" in items[str(key)]["inner"]}
     required = {"Real", "Circuit", "ErcIssue", "CopperTraceErcReport", "SupplySource"}
     if "layout" in modules:
-        files.add(str(source.with_name("kicad_import.rs")))
+        files.update(str(source.with_name(name)) for name in ("json.rs", "kicad_import.rs", "kicad.rs"))
         required.update({
             "KiCadImportError", "KiCadImportOmission", "KiCadImportOptions",
-            "KiCadImportReport", "KiCadNumericImport",
+            "KiCadImportReport", "KiCadNumericImport", "KiCadDesignRuleProjection",
+            "KiCadExportError", "KiCadExportOmission", "KiCadExportOptions", "KiCadExportReport",
+            "KiCadNumericProjection", "KiCadProjectNetClassProjection",
         })
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (
-            "interchange.rs", "interchange/json.rs", "edit.rs", "edit/replay.rs",
+            "interchange.rs", "edit.rs", "edit/replay.rs",
         ))
         required.update({
             "SemanticDocument", "SemanticInterchangeError", "DesignHistory",
