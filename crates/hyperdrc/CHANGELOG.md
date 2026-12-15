@@ -11,6 +11,11 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- `AuthoredKeepoutScope::All` includes component envelopes on both faces.
+  `Copper(Vec::new())` continues to cover all copper layers.
+- Routed slots and decoupling roles report unresolved comparisons as
+  source-attributed geometry uncertainty. Slot diagnostics average the
+  endpoints before projecting the midpoint to binary64.
 - Differential-pair maximum-spacing warnings identify the nearest same-layer
   pair even when its gap exceeds the configured search radius.
 - JUnit reports zero skipped cases in its active-finding suite. The waived

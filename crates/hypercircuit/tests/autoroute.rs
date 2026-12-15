@@ -3737,3 +3737,106 @@ fn grid_limits_count_active_nodes_on_every_conductor() {
     assert_eq!(admitted.grid.active_planar_nodes, 121);
     assert_eq!(admitted.work.grid_nodes, 242);
 }
+
+/// A keepout selecting no copper must neither box an irrelevant polygon nor emit
+/// a protocol obstacle. A named layer at the same site must still be exported.
+#[test]
+fn handoff_empty_copper_selection_adds_no_routing_obstacle() {
+    let (circuit, mut layout) = fixture(true);
+    layout.keepouts.push(PcbKeepout {
+        id: KeepoutId::new("unused").unwrap(),
+        boundary: vec![p(1, 4), p(3, 4), p(2, 6)],
+        scope: KeepoutScope::Copper(vec![]),
+    });
+    let export = |layout: &PcbLayout| {
+        let routing = RoutingProblemReport::from_layout(&circuit, layout).unwrap();
+        let exported = routing
+            .export_tscircuit_simple_route_json(
+                layout,
+                TscircuitRoutingExportOptions {
+                    fallback_min_trace_width: Some(Real::one()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&exported.json).unwrap();
+        (
+            routing,
+            exported,
+            json["obstacles"].as_array().unwrap().len(),
+        )
+    };
+    let (routing, projected, count) = export(&layout);
+    assert_eq!(count, 4);
+    assert!(routing.problem.keepouts.is_empty());
+    assert!(routing.omissions.is_empty());
+    assert!(
+        !projected
+            .omissions
+            .iter()
+            .any(|issue| matches!(issue, TscircuitRoutingOmission::KeepoutBoxed(_)))
+    );
+    layout.keepouts[0].scope = KeepoutScope::Copper(vec![TraceLayer(0)]);
+    let (routing, projected, count) = export(&layout);
+    assert_eq!(count, 5);
+    assert!(!routing.omissions.is_empty());
+    assert!(
+        projected
+            .omissions
+            .iter()
+            .any(|issue| matches!(issue, TscircuitRoutingOmission::KeepoutBoxed(_)))
+    );
+}
+
+/// Check copper and component policies independently on a rectangle enclosing
+/// the front pad and component body of A0 alone.
+#[cfg(feature = "drc")]
+#[test]
+fn handoff_keepout_covers_exactly_the_selected_features() {
+    use hypercircuit::{
+        HyperDrcHandoff, LandPatternBody, MaterializationContext, MaterializationOptions,
+    };
+    use hyperdrc::authoring_intent::{authored_component_readiness, authored_keepout_readiness};
+    let (circuit, mut layout) = fixture(true);
+    layout.land_patterns[0].body = Some(LandPatternBody {
+        outline: vec![p(-1, -1), p(1, -1), p(1, 1), p(-1, 1)],
+        height: Real::one(),
+        standoff: Real::zero(),
+    });
+    let report = layout
+        .materialize(
+            &circuit,
+            &MaterializationContext::STRICT,
+            MaterializationOptions::default(),
+        )
+        .unwrap();
+    for (scope, copper, components) in [
+        (KeepoutScope::Copper(vec![]), 0, 0),
+        (KeepoutScope::Copper(vec![TraceLayer(1)]), 0, 0),
+        (KeepoutScope::Copper(vec![TraceLayer(0)]), 1, 0),
+        (KeepoutScope::Components, 0, 1),
+        (KeepoutScope::All, 1, 1),
+        (KeepoutScope::Vias, 0, 0),
+    ] {
+        layout.keepouts = vec![PcbKeepout {
+            id: KeepoutId::new("A0-area").unwrap(),
+            boundary: vec![p(1, 4), p(3, 4), p(3, 6), p(1, 6)],
+            scope: scope.clone(),
+        }];
+        let drc = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert!(drc.omissions.is_empty(), "{:?}", drc.omissions);
+        let copper_findings =
+            authored_keepout_readiness(&drc.board, &drc.authored_keepouts, &Real::zero());
+        let body_findings = authored_component_readiness(
+            &drc.expected_component_sources,
+            &drc.authored_components,
+            &drc.authored_keepouts,
+            &Real::zero(),
+        );
+        assert_eq!(copper_findings.len(), copper, "{scope:?}");
+        assert_eq!(body_findings.len(), components, "{scope:?}");
+        for finding in copper_findings.iter().chain(&body_findings) {
+            assert!(finding.layers.iter().any(|key| key == "keepout:A0-area"));
+        }
+    }
+}

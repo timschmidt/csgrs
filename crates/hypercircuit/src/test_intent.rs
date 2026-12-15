@@ -1,7 +1,7 @@
 //! Retained design-for-test requirements and coverage claims.
 
 use crate::identity::identity_segment;
-use crate::predicate::RealPredicateExt as _;
+use hyperlimit::PredicateOutcome;
 
 use std::collections::BTreeSet;
 
@@ -138,7 +138,7 @@ pub struct TestAccess {
     pub reference: Option<CircuitInstanceId>,
     /// Optional local contact label for the fixture operator.
     pub pad_or_pin: Option<String>,
-    /// Optional probe diameter. Validation requires a provably positive value.
+    /// Probe diameter in the declared frame’s unit. Validation requires a provably positive value.
     pub probe_diameter: Option<Real>,
 }
 
@@ -250,7 +250,16 @@ pub enum TestIntentIssue {
         /// Access ID.
         String,
     ),
-    /// The diameter is nonpositive or its positivity is undecided.
+    /// Strict ordering could not establish whether the declared diameter is positive.
+    UndecidedProbeDiameter {
+        /// Access whose probe requires a stronger sign decision.
+        access: String,
+        /// Requested refinement retained from Hyperlimit.
+        needed: hyperlimit::RefinementNeed,
+        /// Last decision stage reached by the strict comparison.
+        stage: hyperlimit::Escalation,
+    },
+    /// The diameter was proved nonpositive.
     InvalidProbeDiameter(
         /// Access ID.
         String,
@@ -281,6 +290,59 @@ pub enum TestIntentIssue {
         /// Missing predecessor name.
         dependency: String,
     },
+}
+
+impl TestAccess {
+    /// Report local frame, point and probe issues independently and in that order.
+    /// Only physical claims require a position. A stated diameter must be positive.
+    pub(crate) fn validation_issues(&self) -> impl Iterator<Item = TestIntentIssue> {
+        let frame = self
+            .frame
+            .validate()
+            .err()
+            .map(|_| TestIntentIssue::InvalidFrame(self.id.clone()));
+        let missing = (matches!(self.method, TestCoverageMethod::PhysicalAccess)
+            && self.position.is_none())
+        .then(|| TestIntentIssue::InvalidPhysicalAccess(self.id.clone()));
+        let probe =
+            self.probe_diameter.as_ref().and_then(|diameter| {
+                match hyperlimit::compare_reals(diameter, &Real::zero(), crate::PREDICATE_POLICY) {
+                    PredicateOutcome::Unknown { needed, stage } => {
+                        Some(TestIntentIssue::UndecidedProbeDiameter {
+                            access: self.id.clone(),
+                            needed,
+                            stage,
+                        })
+                    }
+                    PredicateOutcome::Decided {
+                        value: std::cmp::Ordering::Greater,
+                        ..
+                    } => None,
+                    PredicateOutcome::Decided { .. } => {
+                        Some(TestIntentIssue::InvalidProbeDiameter(self.id.clone()))
+                    }
+                }
+            });
+        [frame, missing, probe].into_iter().flatten()
+    }
+
+    /// Express a point from a validated frame in board-local positive axes using
+    /// the given exact length multiplier. The directions already describe each
+    /// axis relative to the board. View and angle conventions add no reflection.
+    pub(crate) fn board_position(&self, scale: &Real) -> Option<[Real; 2]> {
+        let point = self.position.as_ref()?;
+        let axis = |value: &Real, direction| {
+            let scaled = value * scale;
+            match direction {
+                crate::AxisDirection::Positive => scaled,
+                crate::AxisDirection::Negative => -scaled,
+            }
+        };
+        Some([
+            axis(&point.x, self.frame.x_direction),
+            axis(&point.y, self.frame.y_direction),
+        ])
+    }
 }
 
 impl DesignForTestIntent {
@@ -320,21 +382,7 @@ impl DesignForTestIntent {
             }
         }
         for access in &self.access {
-            if access.frame.validate().is_err() {
-                issues.push(TestIntentIssue::InvalidFrame(access.id.clone()));
-            }
-            if matches!(access.method, TestCoverageMethod::PhysicalAccess)
-                && access.position.is_none()
-            {
-                issues.push(TestIntentIssue::InvalidPhysicalAccess(access.id.clone()));
-            }
-            if access
-                .probe_diameter
-                .as_ref()
-                .is_some_and(|diameter| diameter.predicate_gt(&Real::zero()) != Some(true))
-            {
-                issues.push(TestIntentIssue::InvalidProbeDiameter(access.id.clone()));
-            }
+            issues.extend(access.validation_issues());
         }
         for target in &self.programming_targets {
             if target.interface.trim().is_empty() {

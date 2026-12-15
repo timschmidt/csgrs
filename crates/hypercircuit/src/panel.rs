@@ -424,28 +424,35 @@ impl PanelDefinition {
     }
 
     /// Expand each access claim once per matching child, in child then access order.
-    /// Transform an available point, replace the frame and qualify the ID. The input
-    /// positions are board-local in the placement’s length unit. Reflection swaps the
-    /// physical board face. The target and probe diameter are copied. Missing boards
-    /// and ambiguous child names return panel diagnostics.
+    /// Resolve each validated access frame into native board axes and the panel’s
+    /// length unit before applying the child placement. Scale the diameter by the
+    /// same unit ratio. Only a mirrored placement swaps the physical board face.
+    /// Return panel diagnostics for missing or ambiguous children and invalid frames.
     pub fn panelize_test_access(
         &self,
         board: &BoardId,
         intent: &DesignForTestIntent,
     ) -> Result<Vec<PanelTestAccess>, PanelIssue> {
         let children = self.output_children(board)?;
+        self.frame.validate().map_err(PanelIssue::InvalidFrame)?;
         let mut output = Vec::new();
+        let panel_unit = self.frame.unit.millimeter_factor();
         for child in children {
             let prefix = self.child_output_prefix(&child.id);
             for access in &intent.access {
+                access.frame.validate().map_err(PanelIssue::InvalidFrame)?;
+                let scale = (access.frame.unit.millimeter_factor() / &panel_unit)
+                    .expect("panel length units are positive constants");
                 let mut transformed = access.clone();
                 transformed.id = format!("{prefix}/access:{}", access.id);
-                transformed.position = access.position.as_ref().map(|position| {
-                    let [x, y] = child
-                        .transform
-                        .apply([position.x.clone(), position.y.clone()]);
+                transformed.position = access.board_position(&scale).map(|position| {
+                    let [x, y] = child.transform.apply(position);
                     Point2::new(x, y)
                 });
+                transformed.probe_diameter = access
+                    .probe_diameter
+                    .as_ref()
+                    .map(|diameter| diameter * &scale);
                 transformed.side = access.side.after_reflection(child.transform.mirror_x);
                 transformed.frame = self.frame.clone();
                 output.push(PanelTestAccess {

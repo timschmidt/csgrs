@@ -39370,6 +39370,96 @@ and seven tests, and the repository budget passed. The inventory
 finds 284 of 3,254 Rust sources without an exact ledger reference.
 Full CI remains waived for this session.
 
+## Hypercircuit handoff and native HyperDRC readiness (2026-12-15)
+
+Read the production handoff and its regression cases in
+`crates/hypercircuit/src/drc.rs`, including layer projection,
+material evidence, role bindings, process checks and coverage.
+Read `crates/hyperdrc/src/authoring_intent.rs` and
+`crates/hyperdrc/src/test_intent.rs` through the checks and test
+modules. Revisited the callers and helpers below for the affected
+paths. These narrower reviews leave other consumers open.
+
+The original combined build on 907bbcaf1 passed 76 library tests
+and 54 autoroute tests. Twelve new regressions and two extended
+fixtures reproduced the following failures before their fixes
+(P6, P8, P19, P30, P35–P37).
+
+- Changing a net class parent after materialization panicked. The
+  handoff now retains the resolution error and the independent pair
+  rules. Slots lost unspecified plating. They now retain both the
+  release blocker and the geometry for cutter checks.
+- Mask and paste selection followed layer numbers or the first
+  available image. Check physical stackup order. A bare outer layer
+  under aggregation has an exact empty cover. Missing or ambiguous
+  support for an applicable comparison can block coverage. The
+  readiness predicate now includes that count. Release also checks
+  handoff omissions independently.
+- Replayed six keepout scopes in `crates/hypercircuit/tests/autoroute.rs`.
+  In `crates/hypercircuit/src/layout.rs`, an explicit empty copper
+  selection covers nothing. Validate its polygon and omit the native
+  rule to avoid activating HyperDRC's wildcard. Traced the inactive
+  obstacle through `crates/hypercircuit/src/routing.rs` and
+  `crates/hypercircuit/src/tscircuit_routing.rs`. The native all-feature
+  rule had missed component envelopes. It now checks both faces.
+- The same inch point with a negative X axis now reaches board space at
+  (127/50, 127/25) mm or (100, 200) mil. The mirrored quarter-turn
+  fixture in `crates/hypercircuit/src/panel/tests.rs` checks
+  (373/25, 873/50) mm and the scaled probe diameter. Traced the exact
+  conversion through `crates/hypercircuit/src/coordinates.rs`,
+  `crates/hypercircuit/src/fabrication.rs`, `crates/hypercircuit/src/panel.rs`
+  and `crates/hypercircuit/src/workflow.rs`. The direct handoff assumes
+  millimetres. The workflow supplies the fabrication input unit.
+- In `crates/hypercircuit/src/test_intent.rs`, an unresolved sign
+  from the sine addition identity perturbed by 10^-700 retains the
+  strict refinement request and stage. Zero is invalid. Local failures
+  withhold the physical location. Generated scan claims avoid reserved
+  authored IDs even when an access uses the full generated spelling.
+  Native matching selects the first accepted claim. A location alone
+  establishes neither probe clearance nor fault coverage.
+- The native slot check silently passed an unresolved cutter comparison.
+  A refused anchor comparison counted as excess separation. Preserve
+  attributed geometry uncertainty and accept an independent in-range
+  anchor unless work has been denied. Reuse the scalar midpoint in
+  `crates/hyperdrc/src/kicad.rs` before display projection. Equal
+  maximum finite binary64 endpoints previously produced infinity.
+
+Private HTML and JSON with warnings denied show 177/177 named
+items in the handoff, 101/101 in Hypercircuit test intent, 57/57 in
+coordinates, 139/139 in panel, 59/59 in workflow, 111/111 in routing
+and 84/84 and 46/46 in native authoring and test intent respectively.
+These counts exclude derived trait members. Inspected rendered handoff,
+keepout, probe and coverage contracts. Expanded test bodies have prose
+on 83/83 combined Hypercircuit library tests, 56/56 autoroute tests,
+27/27 layout library tests and the nine tests in the two reviewed
+HyperDRC modules. Many other native tests still lack prose.
+
+On x86_64 Linux with rustc 1.100.0, matching combined dev dependencies,
+incremental compilation off and no debuginfo, summed object text grew
+from 23,392,114 to 23,405,237 bytes for Hypercircuit and 10,503,801 to
+10,506,916 for HyperDRC. Archive sizes grew from 140,320,398 to
+140,373,502 and 59,446,350 to 59,457,248 bytes respectively. The claim
+ID set uses additional space proportional to the names. These development
+measurements establish no shipped size or timing claim.
+
+With drc, interchange and lceda, 218 Hypercircuit tests passed across
+the library, autoroute, board boundary receipts, CLI, fabrication,
+intent, interchange, layout, materialize, release workflow and workflow.
+Layout also passed 27 library and 52 autoroute cases. The native
+authoring, test intent, readiness, exact math and KiCad filters passed
+42 cases. Workspace formatting, private Cargo docs and focused Clippy
+passed. Clippy checked the combined Hypercircuit targets and the native
+HyperDRC library and tests. Rustdoc and Clippy denied warnings. Verbose
+Cargo logs include third-party warnings. A separate Rust consumer
+linked against the local combined libraries matched the public probe
+diagnostic and verified the first matching physical claim, a duplicate
+requirement and recovery when a located claim came first. This exercised
+local artifacts only.
+
+The scope and field suites passed 14 and seven tests respectively.
+The repository budget passed. Of 3,254 tracked Rust sources, 281 still
+lack an exact ledger reference. Full CI remains waived.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -39378,15 +39468,14 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with the remaining production items in
-materialization, DRC, fabrication and KiCad import. Trace qualified
-claim IDs against authored access names, test frame conversion at the
-handoff, undecided probe diameter signs and subprocess pipe lifetimes
-after child exit. Trace line-length refusals
-through the TSCircuit projection boundary. Check empty copper layer
-lists against the DRC interpretation, pair and via clearance between
-provisional paths, the refusal of unresolved placement probe dimensions
-and ordering failures in the routing sort callbacks.
+Continue Hypercircuit with materialization, fabrication and KiCad
+import. Trace process coverage when aggregation is disabled or blocked,
+inherited materialization certainty and capability profile digest failures.
+Check direct native claim ID duplication and role subject names containing
+colons. Follow subprocess pipes held by descendants after child exit.
+Trace line-length refusals through TSCircuit, copper-scoped via lands in
+stitching, pair and via clearance between provisional paths, unresolved
+placement probe dimensions and ordering failures in routing sort callbacks.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
@@ -39443,9 +39532,8 @@ chains and curved contours whose anchor polygon omits circular-segment area.
 Check native clearance against the regularized material boundary when authored
 contours overlap. Compare tangency at inset boundaries across native and
 other curve families.
-Check how authored access and assembly coordinates in other units, axis
-conventions or views reach panel output. The cardinal placement and reflection
-witnesses use native axes and a common unit. Trace evidence-specific JSON
+Check assembly coordinates and non-native destination frames in panel
+output. The mixed-unit access witness uses native panel axes. Trace evidence-specific JSON
 and UTF-8 failures converted into diagnostic text. Reconcile which fabrication files
 and blocker counts are independently checked against the release catalog
 and which come from the inner fabrication manifest.

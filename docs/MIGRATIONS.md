@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit and HyperDRC readiness (2026-12-15)
+
+Handle `DrcHandoffOmission::NetClassResolution` if the class graph has
+changed since validation. Repair the graph and rebuild the handoff.
+Independent pair rules remain available. Specify plating on slots as
+well as round holes. With `UnspecifiedDrillPlating`, the native plating
+flag is a placeholder. Check omissions separately when using
+`HyperDrcReadinessReport::is_release_clean` directly. It now requires
+zero blocking coverage records and zero errors. Provide uniquely named
+conductors in physical order for mask and paste checks. An unavailable
+surface image can block coverage even when no violation was measured.
+
+Handle `DrcHandoffOmission::TestAccess` for local validation failures.
+Match `TestIntentIssue::UndecidedProbeDiameter { access, needed, stage }`
+to retain the strict comparison request. `InvalidProbeDiameter` now
+means proved nonpositive. Supply access positions and diameters in
+their declared frame. Remove any manual axis reversal or unit conversion
+already described by that frame. Panelization converts both quantities
+before child placement and rejects invalid frames. The direct
+`HyperDrcHandoff::from_materialization_with_context` assumes millimetres.
+The release workflow uses `fabrication.source_length_unit`. Read generated
+scan claim IDs from the handoff because a collision with an authored ID
+can add a numeric prefix.
+
+In Hypercircuit, list the desired layer IDs in `KeepoutScope::Copper`.
+An empty selection covers no layers. In direct HyperDRC calls,
+`AuthoredKeepoutScope::Copper(Vec::new())` selects copper on every layer.
+Use `All` to include component envelopes on both faces as well.
+
 ## Hypercircuit release identity and test coverage (2026-12-15)
 
 Handle the new `Result` from `IntelligentPcbExchangePackage::digest`,

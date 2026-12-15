@@ -6,10 +6,13 @@
 //! crates hand that intent to HyperDRC without teaching geometry engines about
 //! PCB semantics.
 
-use crate::checks::intersection_for_check;
+use std::cmp::Ordering;
+
+use crate::checks::{geometry_uncertainty_violation, intersection_for_check};
 use crate::geometry::multipolygon_to_shapes_scalar;
 use crate::kicad::{BoardModel, CopperKind};
 use crate::report::{FindingSubject, Severity, Violation};
+use crate::scalar::try_compare;
 use crate::{PcbRegion, PcbRegionExt, Scalar};
 
 /// Refined electrical kind supplied by a native authoring system.
@@ -123,9 +126,11 @@ pub struct AuthoredFunctionalRole {
 
 /// Run physical checks that depend on authoritative native functional intent.
 ///
-/// Imported Gerber/KiCad designs can continue using name-based heuristic checks;
-/// this path treats missing or violated native contract evidence as a
-/// source-addressable release error.
+/// Check the required endpoint pairs of decoupling capacitors, current-sense
+/// resistors and terminations. Other roles have no distance rule here. Each
+/// required pair needs at least one anchor pair within the positive maximum.
+/// Missing evidence and certified violations are errors. A refused decision
+/// with no independent witness yields an attributed geometry uncertainty.
 pub fn authored_functional_role_readiness(roles: &[AuthoredFunctionalRole]) -> Vec<Violation> {
     let mut violations = Vec::new();
     for role in roles {
@@ -193,44 +198,64 @@ pub fn authored_functional_role_readiness(roles: &[AuthoredFunctionalRole]) -> V
                 );
                 continue;
             };
-            if crate::scalar::le(maximum, &Scalar::zero())
-                || !locations_within(&left.locations, &right.locations, maximum)
-            {
-                let locations = left
-                    .locations
-                    .iter()
-                    .chain(&right.locations)
-                    .filter_map(|point| Some([point[0].to_f64_lossy()?, point[1].to_f64_lossy()?]))
-                    .collect();
-                violations.push(
-                    Violation::new(
+            let within = try_compare(maximum, &Scalar::zero()).and_then(|order| {
+                if order.is_gt() {
+                    locations_within(&left.locations, &right.locations, maximum)
+                } else {
+                    Ok(false)
+                }
+            });
+            match within {
+                Err(uncertainty) => violations.push(
+                    geometry_uncertainty_violation(
                         "authored-functional-role-readiness",
-                        Severity::Error,
                         vec!["authoring-intent".into()],
-                        None,
-                        Vec::new(),
-                        locations,
-                        Some(format!(
-                            "authored {:?} role {} endpoints {} and {} exceed maximum separation {maximum:#.6}",
-                            role.role,
-                            role.subject.id,
-                            left_name,
-                            right_name,
-                            maximum = maximum.diagnostic_decimal(-256),
-                        )),
+                        uncertainty,
                     )
                     .with_subjects(subjects),
-                );
+                ),
+                Ok(true) => {}
+                Ok(false) => {
+                    let locations = left
+                        .locations
+                        .iter()
+                        .chain(&right.locations)
+                        .filter_map(|point| {
+                            Some([point[0].to_f64_lossy()?, point[1].to_f64_lossy()?])
+                        })
+                        .collect();
+                    violations.push(
+                        Violation::new(
+                            "authored-functional-role-readiness",
+                            Severity::Error,
+                            vec!["authoring-intent".into()],
+                            None,
+                            Vec::new(),
+                            locations,
+                            Some(format!(
+                                "authored {:?} role {} endpoints {} and {} exceed maximum separation {maximum:#.6}",
+                                role.role,
+                                role.subject.id,
+                                left_name,
+                                right_name,
+                                maximum = maximum.diagnostic_decimal(-256),
+                            )),
+                        )
+                        .with_subjects(subjects),
+                    );
+                }
             }
         }
     }
     violations
 }
 
+/// Return the first binding with the requested canonical endpoint name.
 fn endpoint<'a>(role: &'a AuthoredFunctionalRole, name: &str) -> Option<&'a AuthoredRoleEndpoint> {
     role.endpoints.iter().find(|endpoint| endpoint.name == name)
 }
 
+/// Attribute a missing required binding to its role and any known endpoint subjects.
 fn missing_role_endpoint(
     role: &AuthoredFunctionalRole,
     endpoint: &str,
@@ -251,27 +276,45 @@ fn missing_role_endpoint(
     .with_subjects(subjects)
 }
 
-fn locations_within(left: &[[Scalar; 2]], right: &[[Scalar; 2]], maximum: &Scalar) -> bool {
+/// A single certified pair within the positive radius suffices. Preserve the
+/// first unresolved comparison if no pair proves proximity. Stop on work denial.
+fn locations_within(
+    left: &[[Scalar; 2]],
+    right: &[[Scalar; 2]],
+    maximum: &Scalar,
+) -> Result<bool, crate::PcbGeometryUncertainty> {
     let maximum_squared = maximum * maximum;
-    left.iter().any(|left| {
-        right.iter().any(|right| {
+    let mut unresolved = None;
+    for left in left {
+        for right in right {
             let dx = &left[0] - &right[0];
             let dy = &left[1] - &right[1];
-            crate::scalar::le(&(&dx * &dx + &dy * &dy), &maximum_squared)
-        })
-    })
+            match try_compare(&(&dx * &dx + &dy * &dy), &maximum_squared) {
+                Ok(Ordering::Less | Ordering::Equal) => return Ok(true),
+                Ok(Ordering::Greater) => {}
+                Err(error) if hypersolve::work_budget::exhaustion().is_some() => return Err(error),
+                Err(error) => {
+                    unresolved.get_or_insert(error);
+                }
+            }
+        }
+    }
+    unresolved.map_or(Ok(false), Err)
 }
 
 /// Feature family excluded by an authored PCB keepout.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthoredKeepoutScope {
-    /// Every copper/via feature on every layer.
+    /// Every copper feature, via and component envelope on either side.
     All,
-    /// Copper restricted to named layers.
-    Copper(Vec<String>),
+    /// Copper restricted to named layers, including via lands.
+    Copper(
+        /// An empty list is the native wildcard for all copper layers.
+        Vec<String>,
+    ),
     /// Via copper only.
     Vias,
-    /// Component placement; retained for mechanical/assembly consumers.
+    /// Component envelopes on either board face, excluding copper checks.
     Components,
 }
 
@@ -389,7 +432,9 @@ pub fn authored_keepout_readiness(
     })
 }
 
-/// Check exact authored routed-slot widths against cutter capability.
+/// Compare each slot width with zero and then the declared cutter minimum.
+/// A nonpositive width is an error. A smaller positive width is a warning,
+/// equality passes, and an undecided comparison yields geometry uncertainty.
 pub fn authored_routed_slot_readiness(
     slots: &[AuthoredRoutedSlot],
     minimum_route_width: &Scalar,
@@ -397,24 +442,36 @@ pub fn authored_routed_slot_readiness(
     slots
         .iter()
         .filter_map(|slot| {
-            let (severity, message) = if crate::scalar::le(&slot.width, &Scalar::zero()) {
-                (
+            let order = try_compare(&slot.width, &Scalar::zero()).and_then(|sign| {
+                if sign.is_gt() {
+                    try_compare(&slot.width, minimum_route_width).map(Some)
+                } else {
+                    Ok(None)
+                }
+            });
+            let (severity, message) = match order {
+                Err(error) => {
+                    return Some(geometry_uncertainty_violation(
+                        "authored-routed-slot-readiness",
+                        vec![format!("slot:{}", slot.source)],
+                        error,
+                    ));
+                }
+                Ok(None) => (
                     Severity::Error,
                     format!(
                         "authored routed slot {} has non-positive width",
                         slot.source
                     ),
-                )
-            } else if crate::scalar::lt(&slot.width, minimum_route_width) {
-                (
+                ),
+                Ok(Some(Ordering::Less)) => (
                     Severity::Warning,
                     format!(
                         "authored routed slot {} width {:.6} is below minimum cutter width {:.6}",
                         slot.source, slot.width, minimum_route_width
                     ),
-                )
-            } else {
-                return None;
+                ),
+                Ok(Some(Ordering::Equal | Ordering::Greater)) => return None,
             };
             Some(Violation::new(
                 "authored-routed-slot-readiness",
@@ -429,11 +486,11 @@ pub fn authored_routed_slot_readiness(
         .collect()
 }
 
-/// Check envelope coverage, same-side component collisions and component keepouts.
+/// Check envelope coverage, same-side component collisions and applicable keepouts.
 ///
 /// Opposite-side envelopes may overlap in XY and are therefore not compared.
-/// Component-scoped keepouts apply to both board sides. Failed exact booleans
-/// produce warnings; certified material intersections produce errors.
+/// Component and all-feature keepouts apply to both sides. Unresolved geometry
+/// produces a blocking uncertainty finding. Reportable intersections are errors.
 pub fn authored_component_readiness(
     expected_sources: &[String],
     components: &[AuthoredComponentEnvelope],
@@ -486,10 +543,12 @@ pub fn authored_component_readiness(
             }
         }
     }
-    for keepout in keepouts
-        .iter()
-        .filter(|keepout| keepout.scope == AuthoredKeepoutScope::Components)
-    {
+    for keepout in keepouts.iter().filter(|keepout| {
+        matches!(
+            keepout.scope,
+            AuthoredKeepoutScope::Components | AuthoredKeepoutScope::All
+        )
+    }) {
         for component in components {
             if let Err(uncertainty) = append_component_intersection(
                 &mut violations,
@@ -512,6 +571,8 @@ pub fn authored_component_readiness(
     violations
 }
 
+/// Emit reportable overlap polygons or return the attributed uncertainty
+/// that prevented intersection, emptiness or report geometry certification.
 fn append_component_intersection(
     violations: &mut Vec<Violation>,
     left: &PcbRegion,
@@ -558,6 +619,8 @@ fn append_component_intersection(
     Ok(())
 }
 
+/// Select copper features by exact layer name or via kind. Component-only
+/// restrictions are handled separately by [`authored_component_readiness`].
 fn feature_matches_scope(kind: CopperKind, layer: &str, scope: &AuthoredKeepoutScope) -> bool {
     match scope {
         AuthoredKeepoutScope::All => true,
@@ -569,14 +632,15 @@ fn feature_matches_scope(kind: CopperKind, layer: &str, scope: &AuthoredKeepoutS
     }
 }
 
+/// Average in the native scalar domain before projecting a diagnostic marker.
+/// Width checks remain valid when the marker has no finite representation.
 fn slot_midpoint(slot: &AuthoredRoutedSlot) -> Option<[f64; 2]> {
-    let start_x = slot.start[0].to_f64_lossy()?;
-    let start_y = slot.start[1].to_f64_lossy()?;
-    let end_x = slot.end[0].to_f64_lossy()?;
-    let end_y = slot.end[1].to_f64_lossy()?;
-    [(start_x + end_x) / 2.0, (start_y + end_y) / 2.0].into()
+    let [x, y] = crate::kicad::midpoint_scalar(&slot.start, &slot.end);
+    let point = [x.to_f64_lossy()?, y.to_f64_lossy()?];
+    point.iter().all(|v| v.is_finite()).then_some(point)
 }
 
+/// Source-attributed copper, envelope, cutter and role readiness regressions.
 #[cfg(test)]
 mod tests {
     use csgrs::curve;
@@ -585,6 +649,7 @@ mod tests {
     use crate::kicad::{CopperFeature, DrillFeature};
     use crate::{LayerMetadata, scalar::scalar};
 
+    /// Use the same two-unit square with distinct source metadata for overlap checks.
     fn square(name: &str) -> PcbRegion {
         PcbRegion::new(
             curve::rectangle(Scalar::from(2), Scalar::from(2)).expect("valid planar fixture"),
@@ -592,6 +657,7 @@ mod tests {
         )
     }
 
+    /// Make a named native finding subject without a textual origin.
     fn subject(kind: &str, id: &str) -> FindingSubject {
         FindingSubject {
             kind: kind.into(),
@@ -600,6 +666,7 @@ mod tests {
         }
     }
 
+    /// Bind one exact decimal location to a named pin for a role distance check.
     fn endpoint_at(name: &str, x: &str, y: &str) -> AuthoredRoleEndpoint {
         AuthoredRoleEndpoint {
             name: name.into(),
@@ -609,6 +676,7 @@ mod tests {
         }
     }
 
+    /// Check supply and return proximity independently, then move only the supply out of reach.
     #[test]
     fn authoritative_decoupling_role_checks_target_and_return_distance() {
         let compliant = AuthoredFunctionalRole {
@@ -632,6 +700,7 @@ mod tests {
         assert_eq!(findings[0].check, "authored-functional-role-readiness");
     }
 
+    /// Both missing sense terminals must retain the responsible resistor subject.
     #[test]
     fn incomplete_authoritative_role_is_a_structured_error() {
         let role = AuthoredFunctionalRole {
@@ -650,6 +719,7 @@ mod tests {
         );
     }
 
+    /// An explicit layer and the copper wildcard both detect the route. A narrow slot names its source.
     #[test]
     fn native_keepouts_and_slots_produce_source_addressable_readiness_findings() {
         let board = BoardModel {
@@ -670,7 +740,8 @@ mod tests {
             region: square("keepout"),
             scope: AuthoredKeepoutScope::Copper(vec!["F.Cu".into()]),
         };
-        let findings = authored_keepout_readiness(&board, &[keepout], &Scalar::zero());
+        let findings =
+            authored_keepout_readiness(&board, std::slice::from_ref(&keepout), &Scalar::zero());
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Error);
         assert!(
@@ -678,6 +749,15 @@ mod tests {
                 .layers
                 .iter()
                 .any(|layer| layer == "keepout:antenna")
+        );
+
+        let wildcard = AuthoredKeepout {
+            scope: AuthoredKeepoutScope::Copper(Vec::new()),
+            ..keepout
+        };
+        assert_eq!(
+            authored_keepout_readiness(&board, &[wildcard], &Scalar::zero()).len(),
+            1
         );
 
         let slot = AuthoredRoutedSlot {
@@ -692,6 +772,7 @@ mod tests {
         assert_eq!(findings[0].severity, Severity::Warning);
     }
 
+    /// Check side-sensitive body overlap, both applicable keepout scopes and missing coverage.
     #[test]
     fn native_component_envelopes_check_side_and_component_keepouts() {
         let front_a = AuthoredComponentEnvelope {
@@ -738,8 +819,12 @@ mod tests {
             region: square("component-keepout"),
             scope: AuthoredKeepoutScope::Components,
         };
-        let findings =
-            authored_component_readiness(&["U1".into()], &[front_a], &[keepout], &Scalar::zero());
+        let findings = authored_component_readiness(
+            &["U1".into()],
+            std::slice::from_ref(&front_a),
+            std::slice::from_ref(&keepout),
+            &Scalar::zero(),
+        );
         assert_eq!(findings.len(), 1);
         assert!(
             findings[0]
@@ -748,8 +833,74 @@ mod tests {
                 .any(|layer| layer == "keepout:antenna-body")
         );
 
+        let all = AuthoredKeepout {
+            scope: AuthoredKeepoutScope::All,
+            ..keepout
+        };
+        let findings =
+            authored_component_readiness(&["U1".into()], &[front_a], &[all], &Scalar::zero());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, Severity::Error);
+
         let findings = authored_component_readiness(&["missing".into()], &[], &[], &Scalar::zero());
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::Error);
+    }
+
+    /// Neither a certified width violation nor a passing slot follows from
+    /// an unresolved comparison with the cutter diameter.
+    #[test]
+    fn slot_cutter_refusal_keeps_the_source() {
+        let slot = AuthoredRoutedSlot {
+            source: "plug".into(),
+            start: [Scalar::zero(), Scalar::zero()],
+            end: [Scalar::one(), Scalar::zero()],
+            width: Scalar::one() + crate::test_support::terminal_zero(Scalar::zero()),
+            plated: false,
+        };
+        let findings = authored_routed_slot_readiness(&[slot], &Scalar::one());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert_eq!(findings[0].layers, ["slot:plug"]);
+    }
+
+    /// Report exact midpoints with finite representations even when the
+    /// intermediate sum overflows a binary64 coordinate.
+    #[test]
+    fn slot_midpoint_avoids_projected_overflow() {
+        let x = Scalar::try_from(f64::MAX).unwrap();
+        let slot = AuthoredRoutedSlot {
+            source: "wide".into(),
+            start: [x.clone(), Scalar::zero()],
+            end: [x, Scalar::one()],
+            width: Scalar::zero(),
+            plated: false,
+        };
+        let findings = authored_routed_slot_readiness(&[slot], &Scalar::one());
+        assert_eq!(findings[0].locations, [[f64::MAX, 0.5]]);
+    }
+
+    /// A refused distance alone is inconclusive. A second certified pair
+    /// can still establish proximity for the same two endpoint sets.
+    #[test]
+    fn role_distance_needs_a_decision_or_an_independent_witness() {
+        let mut role = AuthoredFunctionalRole {
+            subject: subject("instance", "R1"),
+            role: AuthoredFunctionalRoleKind::TerminationResistor,
+            endpoints: vec![
+                endpoint_at("component", "0", "0"),
+                endpoint_at("target", "1", "0"),
+            ],
+            maximum_distance: Some(Scalar::one()),
+        };
+        role.endpoints[1].locations[0][0] += crate::test_support::terminal_zero(Scalar::zero());
+        let findings = authored_functional_role_readiness(std::slice::from_ref(&role));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert_eq!(findings[0].subjects[0].id, "R1");
+        role.endpoints[1]
+            .locations
+            .push([Scalar::zero(), Scalar::zero()]);
+        assert!(authored_functional_role_readiness(&[role]).is_empty());
     }
 }

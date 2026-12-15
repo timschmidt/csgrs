@@ -1013,8 +1013,9 @@ impl CopperZone {
 pub enum KeepoutScope {
     /// All physical feature types and layers.
     All,
-    /// Copper on selected routing layers.
+    /// Copper on exactly the selected routing layers. An empty list selects none.
     Copper(
+        /// Conductor IDs to which the restriction applies.
         #[cfg_attr(
             feature = "interchange",
             serde(with = "crate::interchange::trace_layers")
@@ -1025,6 +1026,13 @@ pub enum KeepoutScope {
     Vias,
     /// Component placement.
     Components,
+}
+
+impl KeepoutScope {
+    /// An explicit empty copper selection places no restriction on any feature.
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Self::Copper(layers) if layers.is_empty())
+    }
 }
 
 /// Retained physical-layout keepout boundary and scope.

@@ -4,6 +4,16 @@
 
 ### Breaking
 
+- Handle `DrcHandoffOmission::NetClassResolution`, `DrcHandoffOmission::TestAccess`
+  and `TestIntentIssue::UndecidedProbeDiameter`. Unspecified slot plating
+  now blocks release. Readiness requires zero blocking coverage records.
+  Mask and paste checks select outer copper by physical stackup order.
+- Test access uses the declared axes and units in DRC and panel output.
+  Panelization scales probe diameters and rejects invalid frames. Generated
+  scan claims avoid collisions with authored access IDs.
+- An empty copper keepout selection affects no layers in routing or DRC.
+  All-feature keepouts also apply to component envelopes.
+
 - Exchange package digests, catalog and release core bytes and digests,
   and pretty manifest inspection now return `Result`. Catalogs reject
   malformed or unsupported artifact digests with `InvalidDigest(path)`.

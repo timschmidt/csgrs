@@ -1,8 +1,9 @@
 //! Direct handoff from retained PCB intent and materialized geometry to `hyperdrc`.
 //!
-//! This adapter preserves source/net identity and reports every currently
-//! lossy policy conversion. It does not run DRC itself; callers choose the
-//! relevant `hyperdrc` checks and release profile.
+//! Build a [`HyperDrcHandoff`] from the same layout and materialization, then
+//! run the selected readiness checks. Inspect omissions separately from check
+//! coverage and violations. The source report retains materialization certainty,
+//! and the test plan retains fixture limits and probe dimensions.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,6 +77,7 @@ impl PcbDielectricProperty {
 /// Source-attributed HyperPhysics property graphs keyed by retained material handle.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PcbMaterialPropertyLibrary {
+    /// Exact handle lookup with deterministic lexical iteration.
     materials: BTreeMap<String, MaterialPropertyGraph>,
 }
 
@@ -164,37 +166,82 @@ pub struct DrcDielectricMaterialEvidence {
 /// Explicitly retained information that the current `hyperdrc` model cannot carry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrcHandoffOmission {
-    /// The DRC drill carrier requires a plating boolean.
-    UnspecifiedDrillPlating(String),
+    /// A class graph edited after validation could not be resolved. Differential
+    /// pair rules remain available independently of the omitted class list.
+    NetClassResolution(
+        /// Missing parent, cycle or duplicate reported by the layout resolver.
+        crate::NetClassResolutionError,
+    ),
+    /// A test access claim lacked the evidence needed for board-space projection.
+    TestAccess(
+        /// Access identity and failed local check, including any refinement request.
+        crate::TestIntentIssue,
+    ),
+    /// The DRC drill and slot carriers use a plating boolean. A false placeholder
+    /// must be interpreted together with this release-blocking omission.
+    UnspecifiedDrillPlating(
+        /// Source of the round hole or routed slot whose plating was unspecified.
+        String,
+    ),
     /// An exact per-layer copper union was blocked; individual features remain present.
-    BlockedLayerUnion { layer: u16, blocker: String },
+    BlockedLayerUnion {
+        /// Routing layer number, independent of the conductor’s stackup position.
+        layer: u16,
+        /// Original union failure text.
+        blocker: String,
+    },
     /// An exact mask, paste, or legend union was blocked.
     BlockedProcessLayer {
+        /// Side and process for which no image could be handed off.
         role: ProcessLayerRole,
+        /// Diagnostic retained from process image construction.
         blocker: String,
     },
     /// Authored keepout could not become a certified profile.
-    InvalidKeepoutGeometry(String),
+    InvalidKeepoutGeometry(
+        /// Identifier of the keepout with an empty profile.
+        String,
+    ),
     /// A courtyard primitive cannot currently become a closed placement envelope.
-    UnsupportedCourtyardGraphic { instance: String, graphic: String },
+    UnsupportedCourtyardGraphic {
+        /// Component that owns this courtyard.
+        instance: String,
+        /// Nonpolygonal primitive excluded from envelope construction.
+        graphic: String,
+    },
     /// Courtyard/body polygons could not become one certified placement envelope.
-    InvalidComponentEnvelope(String),
+    InvalidComponentEnvelope(
+        /// Qualified envelope label, with a Boolean diagnostic when available.
+        String,
+    ),
     /// A keepout or placement envelope failed construction with a retained cause.
     ProfileConstruction {
+        /// Qualified keepout, courtyard or component body name.
         source: String,
+        /// Original polygon constructor error, including undecided predicates.
         error: csgrs::errors::ValidationError,
     },
     /// A placed component has neither a usable courtyard nor a body envelope.
-    MissingComponentEnvelope(String),
+    MissingComponentEnvelope(
+        /// Placed instance with no usable envelope.
+        String,
+    ),
     /// An impedance-controlled stackup has no dielectric layer to characterize.
     MissingDielectricLayer,
     /// An impedance-controlled dielectric layer has no retained material handle.
-    MissingDielectricMaterial { layer: String },
+    MissingDielectricMaterial {
+        /// Dielectric layer without a material reference.
+        layer: String,
+    },
     /// A PCB material property could not be certified from its HyperPhysics graph.
     UnresolvedDielectricProperty {
+        /// Stackup layer requesting the property.
         layer: String,
+        /// Authored material handle used for lookup.
         material: String,
+        /// Scalar missing from this layer’s measurement pair.
         property: PcbDielectricProperty,
+        /// Resolution failure or domain check that prevented admission.
         issue: PcbMaterialPropertyIssue,
     },
     /// The two dielectric properties for one layer were measured under different conditions or states.
@@ -227,7 +274,9 @@ pub enum DrcHandoffOmission {
     },
     /// HyperDRC currently accepts one board-wide value, but resolved layers differ.
     HeterogeneousDielectricProperty {
+        /// Property for which at least two exact values differ.
         property: PcbDielectricProperty,
+        /// Sorted distinct material handles compared for this property.
         materials: Vec<String>,
     },
 }
@@ -265,7 +314,9 @@ pub struct HyperDrcHandoff {
     pub net_classes: Vec<NetClassConfig>,
     /// Successful per-layer HyperPhysics dielectric resolutions and their sources.
     pub dielectric_material_evidence: Vec<DrcDielectricMaterialEvidence>,
-    /// Certified copper unions for process-layer comparisons.
+    /// Available copper unions for process checks, including an exact empty
+    /// cover for a bare surface when layer aggregation was requested. Use the
+    /// stackup for physical order.
     pub copper_layers: Vec<DrcCopperLayerImage>,
     /// Certified mask, paste, and legend unions.
     pub process_layers: Vec<DrcProcessLayer>,
@@ -283,7 +334,8 @@ pub struct HyperDrcHandoff {
     pub authored_roles: Vec<AuthoredFunctionalRole>,
     /// Release-facing test requirements evaluated by HyperDRC.
     pub test_requirements: Vec<NativeTestRequirement>,
-    /// Physical and nonphysical test coverage claims.
+    /// Authored claims followed by generated scan claims. If a generated ID
+    /// is already in use, prefix a serial number until the name is unique.
     pub test_access: Vec<NativeTestAccess>,
     /// Retained conversion limitations.
     pub omissions: Vec<DrcHandoffOmission>,
@@ -303,7 +355,7 @@ pub enum ImpedanceTargetPolicy {
 pub struct DrcReadinessPolicy {
     /// Named, versioned manufacturing capability used by authoritative checks.
     pub capability_profile: CapabilityProfile,
-    /// Minimum routed-slot cutter width.
+    /// Fallback cutter width when the capability profile omits a slot minimum.
     pub minimum_route_width: Real,
     /// Minimum keepout/copper intersection area emitted in reports.
     pub minimum_keepout_report_area: Real,
@@ -311,15 +363,15 @@ pub struct DrcReadinessPolicy {
     pub minimum_component_report_area: Real,
     /// Minimum mask-opening dimension.
     pub minimum_mask_opening: Real,
-    /// Minimum spacing between mask openings.
+    /// Fallback spacing when the profile omits a minimum mask dam.
     pub minimum_mask_spacing: Real,
     /// Largest permitted mask expansion beyond copper.
     pub maximum_mask_expansion: Real,
     /// Paste allowed beyond the corresponding surface copper image.
     pub paste_overhang_tolerance: Real,
-    /// Minimum retained legend stroke width.
+    /// Fallback stroke width when the profile omits a minimum legend width.
     pub minimum_silkscreen_width: Real,
-    /// Clearance from legend/mask openings to the board profile.
+    /// Legend and mask edge clearance when the profile omits copper-to-edge clearance.
     pub process_board_edge_clearance: Real,
     /// Minimum process-layer intersection area emitted in findings.
     pub minimum_process_report_area: Real,
@@ -330,6 +382,8 @@ pub struct DrcReadinessPolicy {
 }
 
 impl Default for DrcReadinessPolicy {
+    /// Use the prototype profile, all layers, zero area cutoffs, zero paste tolerance and
+    /// release-blocking impedance findings. The mask expansion allowance is one fifth.
     fn default() -> Self {
         let capability_profile = opinionated_prototype_profile();
         Self {
@@ -372,7 +426,7 @@ impl Default for DrcReadinessPolicy {
 pub struct HyperDrcReadinessReport {
     /// Source-addressable active findings from stackup, net and authoring checks.
     pub violations: Vec<Violation>,
-    /// Explicit disposition for every check in HyperDRC's default registry.
+    /// Disposition of each selected check in execution order.
     pub coverage: CheckCoverage,
     /// Requirement-by-requirement DFT disposition without conflating access and fault coverage.
     pub test_coverage: NativeTestCoverageReport,
@@ -389,12 +443,14 @@ pub struct HyperDrcReadinessReport {
 }
 
 impl HyperDrcReadinessReport {
-    /// True when no release-blocking HyperDRC error was produced.
+    /// Require both zero error findings and zero blocking coverage records.
+    /// The caller still needs to inspect handoff omissions and the selected registry.
     pub fn is_release_clean(&self) -> bool {
-        !self
-            .violations
-            .iter()
-            .any(|violation| violation.severity == Severity::Error)
+        self.coverage.blocking_count() == 0
+            && !self
+                .violations
+                .iter()
+                .any(|violation| violation.severity == Severity::Error)
     }
 }
 
@@ -412,7 +468,9 @@ impl HyperDrcHandoff {
     }
 
     /// Converts materialized geometry while resolving PCB dielectric properties
-    /// from source-attributed HyperPhysics graphs.
+    /// from source-attributed HyperPhysics graphs. Inspect [`Self::omissions`]
+    /// for unresolved class inheritance, unspecified plating and failed profiles.
+    /// Empty copper selections still undergo polygon admission and add no rule.
     pub fn from_materialization_with_materials(
         layout: &PcbLayout,
         materialized: &PcbMaterializationReport,
@@ -443,11 +501,8 @@ impl HyperDrcHandoff {
 
         let mut omissions = Vec::new();
         let mut drills = Vec::new();
+        let mut authored_slots = Vec::new();
         for drill in &materialized.drills {
-            let diameter = match &drill.shape {
-                DrillShape::Round { diameter } => diameter.clone(),
-                DrillShape::Slot { .. } => continue,
-            };
             let plated = match drill.plating {
                 Plating::Plated => true,
                 Plating::NonPlated => false,
@@ -456,6 +511,19 @@ impl HyperDrcHandoff {
                         drill.source.clone(),
                     ));
                     false
+                }
+            };
+            let diameter = match &drill.shape {
+                DrillShape::Round { diameter } => diameter.clone(),
+                DrillShape::Slot { start, end, width } => {
+                    authored_slots.push(AuthoredRoutedSlot {
+                        source: drill.source.clone(),
+                        start: [start.x.clone(), start.y.clone()],
+                        end: [end.x.clone(), end.y.clone()],
+                        width: width.clone(),
+                        plated,
+                    });
+                    continue;
                 }
             };
             drills.push(DrillFeature {
@@ -479,7 +547,7 @@ impl HyperDrcHandoff {
                 });
             }
         }
-        let copper_layers = materialized
+        let mut copper_layers = materialized
             .copper_layers
             .iter()
             .filter_map(|image| {
@@ -496,6 +564,42 @@ impl HyperDrcHandoff {
                 })
             })
             .collect::<Vec<_>>();
+        // Materialization emits unions only for populated layers. Supply an
+        // exact empty cover for a genuinely bare surface. A failed union or a
+        // missing image for a populated layer cannot establish emptiness.
+        if materialized.layer_images_aggregated {
+            let mut conductors =
+                layout
+                    .stackup
+                    .layers
+                    .iter()
+                    .filter_map(|layer| match layer.kind {
+                        StackupLayerKind::Conductor(id) => Some((id, &layer.name)),
+                        _ => None,
+                    });
+            let front = conductors.next();
+            let back = conductors.next_back();
+            for (layer, name) in front.into_iter().chain(back) {
+                if !materialized
+                    .copper_layers
+                    .iter()
+                    .any(|image| image.layer == layer)
+                    && !materialized
+                        .copper_features
+                        .iter()
+                        .any(|feature| feature.layer == layer)
+                {
+                    copper_layers.push(DrcCopperLayerImage {
+                        layer,
+                        name: name.clone(),
+                        region: PcbRegion::new(
+                            CurveRegion2::empty(),
+                            Some(LayerMetadata { name: name.clone() }),
+                        ),
+                    });
+                }
+            }
+        }
         let process_layers = materialized
             .process_layers
             .iter()
@@ -522,20 +626,6 @@ impl HyperDrcHandoff {
                 }
             })
             .collect::<Vec<_>>();
-        let authored_slots = materialized
-            .drills
-            .iter()
-            .filter_map(|drill| match &drill.shape {
-                DrillShape::Round { .. } => None,
-                DrillShape::Slot { start, end, width } => Some(AuthoredRoutedSlot {
-                    source: drill.source.clone(),
-                    start: [start.x.clone(), start.y.clone()],
-                    end: [end.x.clone(), end.y.clone()],
-                    width: width.clone(),
-                    plated: drill.plating == Plating::Plated,
-                }),
-            })
-            .collect();
         let authored_keepouts = layout
             .keepouts
             .iter()
@@ -560,6 +650,11 @@ impl HyperDrcHandoff {
                     omissions.push(DrcHandoffOmission::InvalidKeepoutGeometry(
                         keepout.id.as_str().to_owned(),
                     ));
+                    return None;
+                }
+                // The native DRC copper wildcard uses an empty list. The layout
+                // has an explicit selection, so validate the polygon but send no rule.
+                if keepout.scope.is_empty() {
                     return None;
                 }
                 let scope = match &keepout.scope {
@@ -596,10 +691,10 @@ impl HyperDrcHandoff {
             .filter_map(|placement| component_envelope(layout, placement, &mut omissions))
             .collect::<Vec<_>>();
 
-        let resolved_net_classes = layout
-            .rules
-            .resolve_net_classes()
-            .expect("validated layout has resolvable net classes");
+        let resolved_net_classes = layout.rules.resolve_net_classes().unwrap_or_else(|error| {
+            omissions.push(DrcHandoffOmission::NetClassResolution(error));
+            Vec::new()
+        });
         let mut net_classes = resolved_net_classes
             .iter()
             .map(|class| {
@@ -718,11 +813,11 @@ impl HyperDrcHandoff {
 
     /// Project the materialized board, material evidence and optional authored intent
     /// into the checks understood by HyperDRC. Test requirements and claims share
-    /// qualified target IDs. Positions pass through without frame conversion.
-    /// Probe dimensions and fixture constraints remain in the original test plan.
-    ///
-    /// This is the preferred release-path constructor. Supplying no intent is
-    /// valid for designs authored directly against the core circuit API.
+    /// qualified target IDs. This direct constructor assumes a millimetre board.
+    /// It converts physical points into native axes and withholds locations
+    /// when local validation fails. Probe dimensions and fixture constraints
+    /// remain in the test plan. The release workflow uses the board unit from
+    /// the fabrication options instead of the millimetre default.
     pub fn from_materialization_with_context(
         layout: &PcbLayout,
         materialized: &PcbMaterializationReport,
@@ -730,6 +825,28 @@ impl HyperDrcHandoff {
         materials: &PcbMaterialPropertyLibrary,
         intent: Option<&DesignIntent>,
         test_intent: Option<&DesignForTestIntent>,
+    ) -> Self {
+        Self::project_board(
+            layout,
+            materialized,
+            circuit,
+            materials,
+            intent,
+            test_intent,
+            crate::FabricationLengthUnit::Millimeter,
+        )
+    }
+
+    /// Attach authored roles and claims in the units of the materialized board.
+    /// Raw layout geometry already uses these units. Only framed access needs scaling.
+    pub(crate) fn project_board(
+        layout: &PcbLayout,
+        materialized: &PcbMaterializationReport,
+        circuit: &Circuit,
+        materials: &PcbMaterialPropertyLibrary,
+        intent: Option<&DesignIntent>,
+        test_intent: Option<&DesignForTestIntent>,
+        unit: crate::FabricationLengthUnit,
     ) -> Self {
         let mut handoff =
             Self::from_materialization_with_materials(layout, materialized, materials);
@@ -782,42 +899,66 @@ impl HyperDrcHandoff {
                         .collect(),
                 })
                 .collect();
-            let mut test_access = test_intent
-                .access
-                .iter()
-                .map(|access| NativeTestAccess {
+            let board_unit = unit.millimeter_factor();
+            let mut test_access = Vec::with_capacity(test_intent.access.len());
+            let mut claim_ids = BTreeSet::new();
+            for access in &test_intent.access {
+                let before = handoff.omissions.len();
+                handoff.omissions.extend(
+                    access
+                        .validation_issues()
+                        .map(DrcHandoffOmission::TestAccess),
+                );
+                let locations = if before == handoff.omissions.len()
+                    && matches!(access.method, TestCoverageMethod::PhysicalAccess)
+                {
+                    let scale = (access.frame.unit.millimeter_factor() / &board_unit)
+                        .expect("board length units are positive constants");
+                    access.board_position(&scale).into_iter().collect()
+                } else {
+                    Vec::new()
+                };
+                claim_ids.insert(access.id.clone());
+                test_access.push(NativeTestAccess {
                     id: access.id.clone(),
                     target: access.target.stable_id(),
                     method: native_test_method(&access.method),
-                    locations: access
-                        .position
-                        .as_ref()
-                        .map(|point| vec![[point.x.clone(), point.y.clone()]])
-                        .unwrap_or_default(),
+                    locations,
                     subject: Some(FindingSubject {
                         kind: "test-access".into(),
                         id: access.id.clone(),
                         source: None,
                     }),
-                })
-                .collect::<Vec<_>>();
-            test_access.extend(test_intent.boundary_scan_chains.iter().flat_map(|chain| {
-                chain.covered_targets.iter().map(|target| NativeTestAccess {
-                    id: format!(
-                        "boundary-scan:{}/{}",
-                        crate::identity::identity_segment(&chain.id),
-                        target.stable_id()
-                    ),
-                    target: target.stable_id(),
-                    method: NativeTestCoverageMethod::BoundaryScan(chain.id.clone()),
-                    locations: Vec::new(),
-                    subject: Some(FindingSubject {
-                        kind: "boundary-scan-chain".into(),
-                        id: chain.id.clone(),
-                        source: None,
-                    }),
-                })
-            }));
+                });
+            }
+            // Authored names are unrestricted. Keep every existing ID and qualify
+            // only collisions, including repeated targets in a single scan chain.
+            let mut ordinal = 0_usize;
+            for chain in &test_intent.boundary_scan_chains {
+                for target in &chain.covered_targets {
+                    let target = target.stable_id();
+                    let base = format!(
+                        "boundary-scan:{}/{target}",
+                        crate::identity::identity_segment(&chain.id)
+                    );
+                    let mut id = base.clone();
+                    while !claim_ids.insert(id.clone()) {
+                        ordinal += 1;
+                        id = format!("{ordinal}:{base}");
+                    }
+                    test_access.push(NativeTestAccess {
+                        id,
+                        target,
+                        method: NativeTestCoverageMethod::BoundaryScan(chain.id.clone()),
+                        locations: Vec::new(),
+                        subject: Some(FindingSubject {
+                            kind: "boundary-scan-chain".into(),
+                            id: chain.id.clone(),
+                            source: None,
+                        }),
+                    });
+                }
+            }
             handoff.test_access = test_access;
         }
         handoff
@@ -832,7 +973,9 @@ impl HyperDrcHandoff {
     ///
     /// This is primarily useful for profiling and fault isolation. Production
     /// release code should normally use [`Self::run_readiness`], which always
-    /// selects the complete default registry.
+    /// selects the complete default registry. Unimplemented checks record a
+    /// skip reason. Paste and mask expansion checks report uncertain coverage
+    /// if a required surface image cannot be identified.
     pub fn run_readiness_selected(
         &self,
         policy: &DrcReadinessPolicy,
@@ -951,9 +1094,10 @@ impl HyperDrcHandoff {
                         }
                     }
                     Check::SolderMaskExpansion => {
+                        let mut unavailable = None;
                         for process in self.mask_layers() {
                             if let Some(copper) = self.surface_copper(process.role) {
-                                let feature_regiones = self
+                                let feature_regions = self
                                     .board
                                     .copper
                                     .iter()
@@ -963,19 +1107,27 @@ impl HyperDrcHandoff {
                                 violations.extend(solder_mask_expansion_from_features(
                                     &copper.name,
                                     &copper.region,
-                                    &feature_regiones,
+                                    &feature_regions,
                                     &process.name,
                                     &process.region,
                                     &policy.maximum_mask_expansion,
                                     &policy.minimum_process_report_area,
                                 ));
+                            } else {
+                                unavailable = Some(&process.name);
                             }
+                        }
+                        if let Some(name) = unavailable {
+                            return Ok(CheckRunDisposition::Uncertain(format!(
+                                "surface copper unavailable for {name}"
+                            )));
                         }
                     }
                     Check::PasteOverhang => {
+                        let mut unavailable = None;
                         for process in self.paste_layers() {
                             if let Some(copper) = self.surface_copper(process.role) {
-                                let feature_regiones = self
+                                let feature_regions = self
                                     .board
                                     .copper
                                     .iter()
@@ -987,11 +1139,18 @@ impl HyperDrcHandoff {
                                     &process.region,
                                     &copper.name,
                                     &copper.region,
-                                    &feature_regiones,
+                                    &feature_regions,
                                     &policy.paste_overhang_tolerance,
                                     &policy.minimum_process_report_area,
                                 ));
+                            } else {
+                                unavailable = Some(&process.name);
                             }
+                        }
+                        if let Some(name) = unavailable {
+                            return Ok(CheckRunDisposition::Uncertain(format!(
+                                "surface copper unavailable for {name}"
+                            )));
                         }
                     }
                     Check::SilkscreenBoardEdgeClearance => {
@@ -1020,7 +1179,7 @@ impl HyperDrcHandoff {
                     }
                     Check::SilkscreenOverlap => {
                         for process in self.silkscreen_layers() {
-                            if let Some(mask) = self.side_process_layer(process.role, true) {
+                            if let Some(mask) = self.side_mask(process.role) {
                                 violations.extend(silkscreen_overlap(
                                     &process.name,
                                     &process.region,
@@ -1070,6 +1229,7 @@ impl HyperDrcHandoff {
         }
     }
 
+    /// Select available front and back solder-mask opening images in handoff order.
     fn mask_layers(&self) -> impl Iterator<Item = &DrcProcessLayer> {
         self.process_layers.iter().filter(|process| {
             matches!(
@@ -1079,6 +1239,7 @@ impl HyperDrcHandoff {
         })
     }
 
+    /// Visit both sides’ stencil apertures, preserving their source order.
     fn paste_layers(&self) -> impl Iterator<Item = &DrcProcessLayer> {
         self.process_layers.iter().filter(|process| {
             matches!(
@@ -1088,6 +1249,7 @@ impl HyperDrcHandoff {
         })
     }
 
+    /// Visit retained legend images on either side for edge, width and mask checks.
     fn silkscreen_layers(&self) -> impl Iterator<Item = &DrcProcessLayer> {
         self.process_layers.iter().filter(|process| {
             matches!(
@@ -1097,36 +1259,39 @@ impl HyperDrcHandoff {
         })
     }
 
+    /// Match the outer conductor in physical stackup order. An absent image
+    /// or ambiguous conductor label cannot establish a surface comparison.
     fn surface_copper(&self, role: ProcessLayerRole) -> Option<&DrcCopperLayerImage> {
-        match role {
+        let mut conductors = self
+            .stackup
+            .layers
+            .iter()
+            .filter(|layer| layer.kind == DrcStackupLayerKind::Copper);
+        let side = match role {
             ProcessLayerRole::FrontSolderMask
             | ProcessLayerRole::FrontPaste
-            | ProcessLayerRole::FrontSilkscreen => self.copper_layers.first(),
+            | ProcessLayerRole::FrontSilkscreen => conductors.next(),
             ProcessLayerRole::BackSolderMask
             | ProcessLayerRole::BackPaste
-            | ProcessLayerRole::BackSilkscreen => self.copper_layers.last(),
+            | ProcessLayerRole::BackSilkscreen => conductors.next_back(),
+        }?;
+        if conductors.any(|other| other.name == side.name) {
+            return None;
         }
+        self.copper_layers
+            .iter()
+            .find(|image| image.name == side.name)
     }
 
-    fn side_process_layer(
-        &self,
-        role: ProcessLayerRole,
-        solder_mask: bool,
-    ) -> Option<&DrcProcessLayer> {
-        let wanted = match (role, solder_mask) {
-            (
-                ProcessLayerRole::FrontSolderMask
-                | ProcessLayerRole::FrontPaste
-                | ProcessLayerRole::FrontSilkscreen,
-                true,
-            ) => ProcessLayerRole::FrontSolderMask,
-            (
-                ProcessLayerRole::BackSolderMask
-                | ProcessLayerRole::BackPaste
-                | ProcessLayerRole::BackSilkscreen,
-                true,
-            ) => ProcessLayerRole::BackSolderMask,
-            _ => return None,
+    /// Find the first mask opening image on the same face as the supplied process.
+    fn side_mask(&self, role: ProcessLayerRole) -> Option<&DrcProcessLayer> {
+        let wanted = match role {
+            ProcessLayerRole::FrontSolderMask
+            | ProcessLayerRole::FrontPaste
+            | ProcessLayerRole::FrontSilkscreen => ProcessLayerRole::FrontSolderMask,
+            ProcessLayerRole::BackSolderMask
+            | ProcessLayerRole::BackPaste
+            | ProcessLayerRole::BackSilkscreen => ProcessLayerRole::BackSolderMask,
         };
         self.process_layers
             .iter()
@@ -1134,6 +1299,7 @@ impl HyperDrcHandoff {
     }
 }
 
+/// Preserve the authored electrical category, including all three extension identifiers.
 fn authored_net_kind(kind: &NetKind) -> AuthoredNetKind {
     match kind {
         NetKind::Generic => AuthoredNetKind::Generic,
@@ -1154,6 +1320,8 @@ fn authored_net_kind(kind: &NetKind) -> AuthoredNetKind {
     }
 }
 
+/// Carry the entire coverage method into exact matching, including procedure, chain or
+/// justification text.
 fn native_test_method(method: &TestCoverageMethod) -> NativeTestCoverageMethod {
     match method {
         TestCoverageMethod::PhysicalAccess => NativeTestCoverageMethod::PhysicalAccess,
@@ -1170,6 +1338,9 @@ fn native_test_method(method: &TestCoverageMethod) -> NativeTestCoverageMethod {
     }
 }
 
+/// Project assignments owned by this circuit, preserving semantic origins and physical
+/// anchors. Use the first recognized distance parameter with a length dimension. HyperDRC
+/// checks only the roles for which it defines endpoint rules.
 fn authored_functional_role(
     circuit: &Circuit,
     materialized: &PcbMaterializationReport,
@@ -1264,6 +1435,9 @@ fn authored_functional_role(
     })
 }
 
+/// Collect local feature anchors for a bound net or pin. For a net on an instance role,
+/// restrict the search to that instance’s pads. A pin binding requires both the named instance
+/// and its retained pin identity.
 fn role_binding_locations(
     circuit: &Circuit,
     materialized: &PcbMaterializationReport,
@@ -1312,6 +1486,8 @@ fn role_binding_locations(
         .collect()
 }
 
+/// Look up a local instance’s pin binding. Foreign circuit references and missing bindings
+/// have no resolved net.
 fn circuit_instance_pin_net(
     target_circuit: &CircuitId,
     instance: &crate::CircuitInstanceId,
@@ -1332,6 +1508,7 @@ fn circuit_instance_pin_net(
         .flatten()
 }
 
+/// Identify the owning circuit even when the assignment names one of its children.
 fn role_target_circuit(target: &FunctionalRoleTarget) -> &CircuitId {
     match target {
         FunctionalRoleTarget::Circuit(circuit)
@@ -1340,6 +1517,8 @@ fn role_target_circuit(target: &FunctionalRoleTarget) -> &CircuitId {
     }
 }
 
+/// Return the local display label for a role finding, with scope kept separately by the
+/// semantic target.
 fn role_subject_id(target: &FunctionalRoleTarget) -> String {
     match target {
         FunctionalRoleTarget::Circuit(circuit) => circuit.as_str().to_owned(),
@@ -1348,6 +1527,7 @@ fn role_subject_id(target: &FunctionalRoleTarget) -> String {
     }
 }
 
+/// Reconstruct the full owner key used to look up authored role provenance.
 fn role_semantic_target(target: &FunctionalRoleTarget) -> SemanticTarget {
     match target {
         FunctionalRoleTarget::Circuit(circuit) => SemanticTarget::Circuit(circuit.clone()),
@@ -1362,6 +1542,8 @@ fn role_semantic_target(target: &FunctionalRoleTarget) -> SemanticTarget {
     }
 }
 
+/// Render a local endpoint label for findings. The colon-separated pin spelling alone cannot
+/// recover arbitrary instance and pin names.
 fn binding_subject_id(target: &FunctionalBindingTarget) -> String {
     match target {
         FunctionalBindingTarget::Net { net, .. } => net.as_str().to_owned(),
@@ -1371,6 +1553,7 @@ fn binding_subject_id(target: &FunctionalBindingTarget) -> String {
     }
 }
 
+/// Preserve circuit scope and both parts of a pin reference in the origin lookup.
 fn binding_semantic_target(target: &FunctionalBindingTarget) -> SemanticTarget {
     match target {
         FunctionalBindingTarget::Net { circuit, net } => SemanticTarget::Net {
@@ -1389,6 +1572,8 @@ fn binding_semantic_target(target: &FunctionalBindingTarget) -> SemanticTarget {
     }
 }
 
+/// Translate the exact lowercase endpoint aliases understood by native role checks and retain
+/// unrecognized names verbatim.
 fn canonical_role_binding(name: &str) -> &str {
     match name {
         "gnd" | "ground" | "ref" => "reference",
@@ -1399,6 +1584,8 @@ fn canonical_role_binding(name: &str) -> &str {
     }
 }
 
+/// Attach the first matching semantic origin, leaving the source absent when no origin was
+/// authored.
 fn finding_subject(
     kind: &str,
     id: &str,
@@ -1416,6 +1603,7 @@ fn finding_subject(
     }
 }
 
+/// Copy both byte offsets and line and column coordinates without rebasing the source range.
 fn finding_source_span(span: &SourceSpan) -> FindingSourceSpan {
     FindingSourceSpan {
         uri: span.uri.clone(),
@@ -1432,6 +1620,8 @@ fn finding_source_span(span: &SourceSpan) -> FindingSourceSpan {
     }
 }
 
+/// Prefer a complete polygonal courtyard union. Retain any courtyard omissions while trying
+/// the package body, then record missing coverage if both sources fail.
 fn component_envelope(
     layout: &PcbLayout,
     placement: &crate::PcbPlacement,
@@ -1531,6 +1721,8 @@ fn component_envelope(
     None
 }
 
+/// Apply the placement to every local vertex before constructing the exact envelope. Propagate
+/// polygon validation failures intact.
 fn placed_polygon(
     vertices: &[hyperlattice::Point2],
     placement: &crate::PcbPlacement,
@@ -1546,6 +1738,8 @@ fn placed_polygon(
     )
 }
 
+/// Combine courtyard pieces in order. No inputs give no profile, and a refused Boolean returns
+/// its diagnostic text.
 fn union_component_profiles(profiles: Vec<CurveRegion2>) -> Result<Option<CurveRegion2>, String> {
     let mut profiles = profiles.into_iter();
     let Some(mut combined) = profiles.next() else {
@@ -1559,6 +1753,8 @@ fn union_component_profiles(profiles: Vec<CurveRegion2>) -> Result<Option<CurveR
     Ok(Some(combined))
 }
 
+/// Bind an already placed region to the instance, board face and selected source of its
+/// envelope.
 fn authored_component(
     placement: &crate::PcbPlacement,
     profile: CurveRegion2,
@@ -1894,6 +2090,8 @@ fn homogeneous_property(
     Some(first.clone())
 }
 
+/// Use the first matching stackup conductor name, falling back to a numbered copper label for
+/// an unregistered layer.
 fn routing_layer_name(layout: &PcbLayout, index: u16) -> String {
     layout
         .stackup
@@ -1908,6 +2106,7 @@ fn routing_layer_name(layout: &PcbLayout, index: u16) -> String {
         .unwrap_or_else(|| format!("copper-{index}"))
 }
 
+/// Assign stable side-specific manufacturing labels to mask, paste and legend findings.
 fn process_role_name(role: ProcessLayerRole) -> &'static str {
     match role {
         ProcessLayerRole::FrontSolderMask => "F.Mask",
@@ -2554,5 +2753,301 @@ mod tests {
         );
         assert_eq!(found.report.records[0].claim_id.as_deref(), Some("TP1"));
         assert!(found.violations.is_empty());
+    }
+
+    /// Materialize an empty double-sided board so each test can vary one handoff input.
+    fn handoff_fixture() -> (Circuit, PcbLayout, PcbMaterializationReport) {
+        let mut layout = controlled_layout(None);
+        layout.rules.net_classes.clear();
+        let circuit = Circuit::new(
+            CircuitId::new("board").unwrap(),
+            crate::TransientPolicy::Static,
+            crate::AdapterKind::Dc,
+        );
+        let materialized = layout
+            .materialize(
+                &circuit,
+                &crate::MaterializationContext::STRICT,
+                crate::MaterializationOptions::default(),
+            )
+            .unwrap();
+        (circuit, layout, materialized)
+    }
+
+    /// A slot has the same three plating states as a round drill. Preserve unknown
+    /// intent as an omission alongside the slot geometry required by width checks.
+    #[test]
+    fn handoff_slot_retains_unspecified_plating() {
+        let (_, layout, mut report) = handoff_fixture();
+        report.drills.push(crate::DrillHit {
+            source: "slot-1".into(),
+            center: Point2::origin(),
+            shape: DrillShape::Slot {
+                start: Point2::origin(),
+                end: Point2::new(Real::one(), Real::zero()),
+                width: Real::one(),
+            },
+            plating: Plating::Unspecified,
+        });
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert_eq!(
+            handoff.omissions,
+            [DrcHandoffOmission::UnspecifiedDrillPlating("slot-1".into())]
+        );
+        assert_eq!(handoff.authored_slots.len(), 1);
+        assert!(handoff.board.drills.is_empty());
+        for plating in [Plating::Plated, Plating::NonPlated] {
+            report.drills[0].plating = plating;
+            let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+            assert!(handoff.omissions.is_empty());
+            assert_eq!(handoff.authored_slots[0].plated, plating == Plating::Plated);
+        }
+    }
+
+    /// A caller can change inheritance after materialization. The handoff must retain
+    /// the failure and recover on the original report after repairing the class.
+    #[test]
+    fn handoff_preserves_net_class_failure() {
+        let (_, mut layout, report) = handoff_fixture();
+        layout.rules.net_classes = controlled_layout(None).rules.net_classes;
+        let missing = NetClassId::new("missing").unwrap();
+        layout.rules.net_classes[0].parent = Some(missing.clone());
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert!(handoff.net_classes.is_empty());
+        assert!(
+            handoff
+                .omissions
+                .contains(&DrcHandoffOmission::NetClassResolution(
+                    crate::NetClassResolutionError::UnknownParent {
+                        class: NetClassId::new("rf").unwrap(),
+                        parent: missing
+                    }
+                ))
+        );
+        layout.rules.net_classes[0].parent = None;
+        let repaired = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert_eq!(repaired.net_classes[0].name, "rf");
+    }
+
+    /// Front and back follow conductor order even when layer numbers run backwards.
+    /// A failed front union must never borrow the successful back image.
+    #[test]
+    fn handoff_surface_checks_follow_stackup_order() {
+        let (_, mut layout, mut report) = handoff_fixture();
+        layout.stackup.layers[0].kind = StackupLayerKind::Conductor(TraceLayer(7));
+        report.copper_layers = [1, 7]
+            .map(|layer| crate::LayerImage {
+                layer: TraceLayer(layer),
+                copper: Some(curve::square(Real::one()).unwrap()),
+                source_feature_count: 1,
+                blocker: None,
+            })
+            .into();
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert_eq!(
+            handoff
+                .surface_copper(ProcessLayerRole::FrontSolderMask)
+                .unwrap()
+                .name,
+            "F.Cu"
+        );
+        assert_eq!(
+            handoff
+                .surface_copper(ProcessLayerRole::BackPaste)
+                .unwrap()
+                .name,
+            "B.Cu"
+        );
+        report.copper_layers[1].copper = None;
+        report.copper_layers[1].blocker = Some("refused".into());
+        report.process_layers.push(crate::ProcessLayerImage {
+            role: ProcessLayerRole::FrontPaste,
+            image: Some(curve::square(Real::one()).unwrap()),
+            source_feature_count: 1,
+            blocker: None,
+        });
+        let blocked = HyperDrcHandoff::from_materialization(&layout, &report);
+        assert!(
+            blocked
+                .surface_copper(ProcessLayerRole::FrontPaste)
+                .is_none()
+        );
+        assert!(blocked.omissions.iter().any(|issue| matches!(
+            issue,
+            DrcHandoffOmission::BlockedLayerUnion { layer: 7, .. }
+        )));
+        let readiness =
+            blocked.run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang]);
+        assert_eq!(readiness.coverage.blocking_count(), 1);
+        assert!(!readiness.is_release_clean());
+    }
+
+    /// A populated opposite face cannot cover an aperture on a copper-free surface.
+    #[test]
+    fn handoff_empty_surface_has_no_paste_support() {
+        let (_, layout, mut report) = handoff_fixture();
+        report.copper_layers.push(crate::LayerImage {
+            layer: TraceLayer(1),
+            copper: Some(curve::square(Real::one()).unwrap()),
+            source_feature_count: 1,
+            blocker: None,
+        });
+        report.process_layers.push(crate::ProcessLayerImage {
+            role: ProcessLayerRole::FrontPaste,
+            image: Some(curve::square(Real::one()).unwrap()),
+            source_feature_count: 1,
+            blocker: None,
+        });
+        let handoff = HyperDrcHandoff::from_materialization(&layout, &report);
+        let result =
+            handoff.run_readiness_selected(&DrcReadinessPolicy::default(), [Check::PasteOverhang]);
+        assert!(
+            result
+                .violations
+                .iter()
+                .any(|finding| finding.check == "paste-aperture-overhang"
+                    && finding.layers.contains(&"F.Cu".to_owned()))
+        );
+    }
+
+    /// Exercise a probe authored in inches with a reversed horizontal axis.
+    fn framed_probe() -> DesignForTestIntent {
+        let mut frame = crate::CoordinateFrame2::board_default();
+        frame.unit = crate::LengthUnit::Inch;
+        frame.x_direction = crate::AxisDirection::Negative;
+        frame.handedness = crate::Handedness::LeftHanded;
+        let target = crate::TestTarget::Net {
+            circuit: CircuitId::new("board").unwrap(),
+            net: NetId::new("BUS").unwrap(),
+        };
+        DesignForTestIntent {
+            requirements: vec![crate::TestRequirement {
+                id: "probe".into(),
+                target: target.clone(),
+                accepted_methods: vec![],
+                source: None,
+            }],
+            access: vec![crate::TestAccess {
+                id: "TP2".into(),
+                target,
+                method: TestCoverageMethod::PhysicalAccess,
+                position: Some(Point2::new(exact_ratio(-1, 10), exact_ratio(1, 5))),
+                frame,
+                side: BoardSide::Front,
+                reference: None,
+                pad_or_pin: None,
+                probe_diameter: Some(exact_ratio(1, 100)),
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Use the direct public adapter, including its default millimetre coordinate convention.
+    fn probe_handoff(intent: &DesignForTestIntent) -> HyperDrcHandoff {
+        let (circuit, layout, report) = handoff_fixture();
+        HyperDrcHandoff::from_materialization_with_context(
+            &layout,
+            &report,
+            &circuit,
+            &PcbMaterialPropertyLibrary::default(),
+            None,
+            Some(intent),
+        )
+    }
+
+    /// Convert both coordinates exactly and refuse a contradictory axis declaration
+    /// before a native coverage record can claim physical access.
+    #[test]
+    fn handoff_probe_uses_board_axes_and_units() {
+        let mut intent = framed_probe();
+        let handoff = probe_handoff(&intent);
+        assert_eq!(
+            handoff.test_access[0].locations,
+            [[exact_ratio(127, 50), exact_ratio(127, 25)]]
+        );
+        let (circuit, layout, report) = handoff_fixture();
+        let mils = HyperDrcHandoff::project_board(
+            &layout,
+            &report,
+            &circuit,
+            &PcbMaterialPropertyLibrary::default(),
+            None,
+            Some(&intent),
+            crate::FabricationLengthUnit::Mil,
+        );
+        assert_eq!(
+            mils.test_access[0].locations,
+            [[Real::from(100), Real::from(200)]]
+        );
+        intent.access[0].frame.handedness = crate::Handedness::RightHanded;
+        let invalid = probe_handoff(&intent);
+        assert!(!invalid.omissions.is_empty());
+        assert!(invalid.test_access[0].locations.is_empty());
+        let readiness = invalid.run_readiness_selected(
+            &DrcReadinessPolicy::default(),
+            [Check::TestpointCoverageReadiness],
+        );
+        assert_eq!(
+            readiness.test_coverage.records[0].status,
+            hyperdrc::NativeTestCoverageStatus::InvalidPhysicalAccess
+        );
+    }
+
+    /// A diameter just above zero can exceed the comparison budget. Keep the refusal
+    /// distinct from the proved nonpositive case and withhold physical access.
+    #[test]
+    fn handoff_probe_order_retains_the_strict_receipt() {
+        let mut intent = framed_probe();
+        let tiny = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin()
+            + Real::new("1e-700".parse().unwrap());
+        let PredicateOutcome::Unknown { needed, stage } =
+            hyperlimit::compare_reals(&tiny, &Real::zero(), crate::PREDICATE_POLICY)
+        else {
+            panic!("expected unresolved diameter")
+        };
+        intent.access[0].probe_diameter = Some(tiny);
+        let issues = intent.validate();
+        let refusal = crate::TestIntentIssue::UndecidedProbeDiameter {
+            access: "TP2".into(),
+            needed,
+            stage,
+        };
+        assert_eq!(issues, [refusal.clone()]);
+        let handoff = probe_handoff(&intent);
+        assert_eq!(handoff.omissions, [DrcHandoffOmission::TestAccess(refusal)]);
+        assert!(handoff.test_access[0].locations.is_empty());
+        intent.access[0].probe_diameter = Some(Real::zero());
+        assert_eq!(
+            intent.validate(),
+            [crate::TestIntentIssue::InvalidProbeDiameter("TP2".into())]
+        );
+    }
+
+    /// An authored access may have exactly the generated scan claim's display text.
+    /// The two records still need distinguishable identities for coverage replay.
+    #[test]
+    fn handoff_scan_claim_cannot_alias_authored_access() {
+        let mut intent = framed_probe();
+        let id = "boundary-scan:chain/circuit:board/net:BUS";
+        intent.access[0].id = id.into();
+        intent.boundary_scan_chains.push(crate::BoundaryScanChain {
+            id: "chain".into(),
+            devices: vec![],
+            covered_targets: vec![intent.access[0].target.clone()],
+            instruction_register_length: None,
+        });
+        intent.requirements[0].accepted_methods = vec![TestCoverageMethod::BoundaryScan {
+            chain: "chain".into(),
+        }];
+        let handoff = probe_handoff(&intent);
+        assert_eq!(handoff.test_access[0].id, id);
+        assert_ne!(handoff.test_access[1].id, id);
+        let coverage = native_testpoint_coverage(&handoff.test_requirements, &handoff.test_access);
+        assert_eq!(
+            coverage.report.records[0].claim_id.as_ref(),
+            Some(&handoff.test_access[1].id)
+        );
     }
 }

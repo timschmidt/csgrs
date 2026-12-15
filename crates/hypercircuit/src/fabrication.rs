@@ -72,15 +72,14 @@ pub enum FabricationLengthUnit {
 }
 
 impl FabricationLengthUnit {
-    fn millimeter_factor(self) -> Real {
+    /// Scale one authored unit to millimetres for exact geometry and access conversion.
+    pub(crate) fn millimeter_factor(self) -> Real {
         match self {
             Self::Millimeter => Real::one(),
             Self::Mil => {
                 (Real::from(127) / Real::from(5000)).expect("5000 is a nonzero exact denominator")
             }
-            Self::Inch => {
-                (Real::from(127) / Real::from(5)).expect("5 is a nonzero exact denominator")
-            }
+            Self::Inch => crate::LengthUnit::Inch.millimeter_factor(),
         }
     }
 }

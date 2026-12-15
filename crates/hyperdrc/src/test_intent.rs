@@ -9,22 +9,34 @@ use crate::{FindingSubject, Scalar, Severity, Violation};
 /// How one required electrical target is claimed to be covered.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum NativeTestCoverageMethod {
-    /// Direct probe access exists. This is access evidence, not fault coverage.
+    /// Claim direct probe access at one or more board-space locations.
     PhysicalAccess,
     /// A declared boundary-scan chain covers the target.
-    BoundaryScan(String),
+    BoundaryScan(
+        /// Chain identity compared literally with the accepted method.
+        String,
+    ),
     /// A named functional test covers the target.
-    Functional(String),
+    Functional(
+        /// Procedure name that must match an accepted functional test.
+        String,
+    ),
     /// Approved waiver retained with a reason.
-    Waived(String),
+    Waived(
+        /// Approved rationale included in method matching and the coverage report.
+        String,
+    ),
     /// Explicitly impossible to test, retained with a reason.
-    Untestable(String),
+    Untestable(
+        /// Declared limitation included in method matching and the coverage report.
+        String,
+    ),
 }
 
 /// Release-facing disposition for one required DFT target.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum NativeTestCoverageStatus {
-    /// Exact physical access is present.
+    /// The selected physical claim supplies at least one board-space location.
     Accessible,
     /// A named boundary-scan chain covers the target.
     BoundaryScan {
@@ -46,7 +58,7 @@ pub enum NativeTestCoverageStatus {
         /// Retained classification reason.
         reason: String,
     },
-    /// No accepted coverage claim exists.
+    /// No method matched the target, or the requirement ID was already used.
     Missing,
     /// A physical claim exists but has no exact location.
     InvalidPhysicalAccess,
@@ -103,16 +115,14 @@ pub struct NativeTestAccess {
     pub target: String,
     /// Coverage method.
     pub method: NativeTestCoverageMethod,
-    /// Exact board-space locations; empty for nonphysical coverage.
+    /// Board-space locations. Supply at least one for physical access.
     pub locations: Vec<[Scalar; 2]>,
     /// Optional source-addressable subject.
     pub subject: Option<FindingSubject>,
 }
 
-/// Evaluates declared test requirements against retained access/coverage claims.
-///
-/// Direct access proves probeability only. It never claims stuck-at, parametric,
-/// or functional fault coverage.
+/// Return only the findings from [`native_testpoint_coverage`]. A reported
+/// physical location alone establishes neither probe clearance nor fault coverage.
 pub fn native_testpoint_coverage_readiness(
     requirements: &[NativeTestRequirement],
     access: &[NativeTestAccess],
@@ -120,7 +130,14 @@ pub fn native_testpoint_coverage_readiness(
     native_testpoint_coverage(requirements, access).violations
 }
 
-/// Evaluates and classifies every declared native DFT requirement.
+/// Emit one record per requirement in input order. Repeated requirement IDs
+/// produce a missing record and an error. For each other requirement, take
+/// the first claim matching the target and an accepted method, including
+/// its payload. An empty method list accepts only physical access.
+///
+/// A selected physical claim without a location fails even if later claims
+/// carry points. Callers supply unique claim IDs and verify probe geometry
+/// separately. The search scans the claim list for each distinct requirement.
 pub fn native_testpoint_coverage(
     requirements: &[NativeTestRequirement],
     access: &[NativeTestAccess],
@@ -255,10 +272,12 @@ pub fn native_testpoint_coverage(
     }
 }
 
+/// Distinguish method compatibility from the resulting coverage disposition.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Attach a stable requirement identity without a textual source span.
     fn subject(id: &str) -> FindingSubject {
         FindingSubject {
             kind: "test-requirement".into(),
@@ -267,6 +286,7 @@ mod tests {
         }
     }
 
+    /// A probe at the origin cannot satisfy the requested boot procedure.
     #[test]
     fn physical_access_does_not_satisfy_a_functional_only_requirement() {
         let findings = native_testpoint_coverage_readiness(
@@ -294,6 +314,7 @@ mod tests {
         );
     }
 
+    /// Retain the accepted method and all associated text in each successful record.
     #[test]
     fn coverage_report_distinguishes_access_scan_function_and_exceptions() {
         let methods = [

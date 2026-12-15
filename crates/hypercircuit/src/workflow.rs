@@ -326,13 +326,14 @@ fn release_report(
         &options.materialization_context,
         options.materialization,
     )?;
-    let drc_handoff = HyperDrcHandoff::from_materialization_with_context(
+    let drc_handoff = HyperDrcHandoff::project_board(
         &resolved_layout,
         &materialization,
         circuit,
         &options.pcb_materials,
         design_intent,
         test_intent,
+        options.fabrication.source_length_unit,
     );
     let drc = drc_handoff.run_readiness(&options.drc);
     let fabrication = FabricationPackage::from_materialization_with_options(

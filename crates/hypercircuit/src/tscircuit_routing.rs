@@ -746,6 +746,8 @@ fn append_cutout_obstacles(
     Ok(())
 }
 
+/// Emit the bounds of each active restriction. Record shape boxing and scope
+/// widening separately. Empty copper selections have no obstacle on any layer.
 fn append_keepout_obstacles(
     problem: &RoutingProblem,
     layout: &PcbLayout,
@@ -755,6 +757,9 @@ fn append_keepout_obstacles(
     output: &mut Vec<Value>,
 ) -> Result<(), TscircuitRoutingError> {
     for keepout in &layout.keepouts {
+        if keepout.scope.is_empty() {
+            continue;
+        }
         let (center, width, height) = bounds_box(&keepout.boundary, keepout.id.as_str())?;
         if !is_rectangle_points(&keepout.boundary) {
             omissions.push(TscircuitRoutingOmission::KeepoutBoxed(keepout.id.clone()));

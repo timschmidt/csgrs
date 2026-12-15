@@ -534,7 +534,8 @@ pub(super) fn midpoint(start: [f64; 2], end: [f64; 2]) -> [f64; 2] {
     [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]
 }
 
-fn midpoint_scalar(start: &[Scalar; 2], end: &[Scalar; 2]) -> [Scalar; 2] {
+/// Average the exact coordinates before any diagnostic projection.
+pub(crate) fn midpoint_scalar(start: &[Scalar; 2], end: &[Scalar; 2]) -> [Scalar; 2] {
     let two = Scalar::from(2_u8);
     [
         ((&start[0] + &end[0]) / &two).expect("two is nonzero"),

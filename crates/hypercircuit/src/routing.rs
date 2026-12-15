@@ -406,6 +406,9 @@ impl RoutingProblemReport {
 
         let mut keepouts = Vec::new();
         for keepout in &layout.keepouts {
+            if keepout.scope.is_empty() {
+                continue;
+            }
             let layers = match &keepout.scope {
                 KeepoutScope::All => vec![None],
                 KeepoutScope::Copper(layers) => layers.iter().copied().map(Some).collect(),

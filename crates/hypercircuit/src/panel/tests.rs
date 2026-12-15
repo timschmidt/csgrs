@@ -411,4 +411,35 @@ fn panelizes_access_with_child_identity_and_exact_mirrored_rotation() {
     assert_eq!([position.x.clone(), position.y.clone()], expected);
     assert_eq!(transformed[0].access.frame, panel.frame);
     assert_eq!(transformed[0].access.side, crate::BoardSide::Back);
+
+    // In reversed X inches, (-0.1, 0.2) gives (2.54, 5.08) millimetres
+    // before reflection and the quarter turn around the child's origin.
+    let mut inches = intent;
+    let access = &mut inches.access[0];
+    access.frame.unit = crate::LengthUnit::Inch;
+    access.frame.x_direction = crate::AxisDirection::Negative;
+    access.frame.handedness = crate::Handedness::LeftHanded;
+    access.position = Some(Point2::new(
+        (-Real::one() / Real::from(10)).unwrap(),
+        (Real::one() / Real::from(5)).unwrap(),
+    ));
+    let mapped = panel.panelize_test_access(&board, &inches).unwrap();
+    assert_eq!(
+        mapped[0].access.position,
+        Some(Point2::new(
+            (Real::from(373) / Real::from(25)).unwrap(),
+            (Real::from(873) / Real::from(50)).unwrap(),
+        ))
+    );
+    assert_eq!(
+        mapped[0].access.probe_diameter,
+        Some((Real::from(127) / Real::from(5)).unwrap())
+    );
+    inches.access[0].frame.id.clear();
+    assert!(matches!(
+        panel.panelize_test_access(&board, &inches),
+        Err(PanelIssue::InvalidFrame(
+            crate::CoordinateTransformError::EmptyFrameId
+        ))
+    ));
 }

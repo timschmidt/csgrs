@@ -12,6 +12,16 @@ pub enum LengthUnit {
     Inch,
 }
 
+impl LengthUnit {
+    /// Exact millimetres per unit. One international inch is 127/5 millimetres.
+    pub(crate) fn millimeter_factor(self) -> Real {
+        match self {
+            Self::Millimeter => Real::one(),
+            Self::Inch => (Real::from(127) / Real::from(5)).expect("nonzero constant denominator"),
+        }
+    }
+}
+
 /// Positive direction of one named axis.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
