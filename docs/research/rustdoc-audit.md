@@ -43736,6 +43736,67 @@ Verified 86 files (1,085,098 bytes) on local evidence branch
 The record digest is
 `4226f56f68d2b0dc97eefbbca1e3fe65a1ceb17c961b88f2121e13fcf4a22b07`.
 
+## HyperDRC copper area and density (15 December 2026)
+
+Reviewed every declaration and test in `crates/hyperdrc/src/checks/layer/density.rs`,
+`crates/hyperdrc/src/checks/layer/density_regressions.rs` and
+`crates/hyperdrc/tests/copper_density.rs` for P1, P4–P6, P8–P11,
+P13, P16–P20, P29–P30 and P35–P37. Reviewed the former implementation
+and four existing cases in `crates/hyperdrc/src/checks/layer.rs` and the
+shared box measure in `crates/hyperdrc/src/checks/layer/duplicates.rs`.
+Traced selection, window sizing and coverage through `crates/hyperdrc/src/app.rs`,
+`crates/hyperdrc/src/cli.rs`, `crates/hyperdrc/src/kicad/model.rs` and
+`crates/hyperdrc/src/readiness.rs`. Checked the component, rectangle,
+intersection, projection, integer rounding and report consumers along
+these paths. These larger files remain partial reviews. All 17 public
+signatures across the parent, duplicates and density files and all
+134 parent test bodies match `5fca1c17f`.
+
+The seven existing focused cases passed on the base. Seven of eight
+new library cases failed there. Duplicate and overlapping flashes hid
+warnings, a frame filled its own void under box weighting, and a zero
+cutoff lost a partial window. A square-unit threshold distorted the
+dimensionless ratio. An unavailable report blocked two equal disks and
+an unknown threshold produced a warning. The KiCad command missed a
+local ratio of four despite reporting that same global ratio. A separate
+probe confirmed that a negative cutoff admitted an empty denominator.
+Retained 18 unit tests and one shipped-command regression, including
+both placements of a triangle whose shifted reference produced an
+additional valid warning. The command checks omission of empty locations.
+
+The grid now merges ordered component box ranges and integrates disjoint
+native material. A whole component contributes once. Only proven filled
+rectangles use partial box overlap. Other cuts require a native Boolean.
+The maintained cases include a disk bisected into two areas of π/2, a
+single empty cell in a square frame, ratio equality, exact half gaps,
+display failure across a gap of 10^400, shared denial, policy changes
+and retry. Uncertified grid construction blocks the batch. A failed
+clip or report blocks the individual window. Dense grids and complex
+intersections can still be expensive. See [the tradeoff ledger](feature-tradeoffs.md)
+and [the migration](../MIGRATIONS.md).
+
+All-feature release with required complex fixtures passed 2,068 tests
+before the final exclusion of grids entirely below or at the area
+cutoff. After that shortcut and two additional regressions, 303
+focused release tests, 452 debug tests, 42 command and integration
+tests, three doctests, seven Easyduino cases and 25 fabrication cases
+passed. Public and private documentation with warnings denied,
+all-target HyperDRC Clippy with warnings denied and workspace formatting
+passed. The owner waived full workspace checks.
+
+Private and hidden item inventories excluding derived trait members
+reached 3,141/4,356 library and 3,503/4,864 unit declarations. The
+selected sources reached 19/19, 22/22 and 1/1 respectively for library,
+unit and command targets. Checked 23 expanded tests, both re-export
+expansions, five private passages and five public passages. Removing
+each selected comment exposed 42 inventory gaps plus four for the CLI
+field and shared box helper across both library configurations.
+
+Verified 87 files (662,460 bytes) on local evidence branch
+`rustdoc-hyperdrc-density-20261215` at `05fea2595a874cfdec62428830c6b88e5486cf58`.
+The record digest is
+`71d5cd900b385bbcc0d0f66404b7bca947d551b331c2ecbb257f03fdbe9a28bb`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43755,8 +43816,6 @@ access-side alias handling and propagation of rejected rows through
 release policy. Check notch and self-intersection failures at the
 graphic input boundary, including the shared contour screen in
 layer sanity and finite report crossings on generated curves.
-Review density window clipping, missing measurements and the
-relationship between regularized area and repeated artwork.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

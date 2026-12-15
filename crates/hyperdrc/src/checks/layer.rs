@@ -15,6 +15,12 @@ mod copper;
 #[cfg(test)]
 mod cutout_regressions;
 mod cutouts;
+mod density;
+/// Compare whole-layer copper and the local window fractions.
+pub use density::{copper_balance, local_copper_density_readiness};
+/// Compare native layer fills, clip grid cells and check failure propagation.
+#[cfg(test)]
+mod density_regressions;
 mod duplicates;
 /// Report overlapping copper with optional IPC-D-356 evidence.
 pub use copper::{copper_overlap, copper_overlap_with_ipc356};
@@ -81,8 +87,9 @@ use crate::checks::{difference_for_check, offset_for_check};
 use crate::geometry::{
     Coord, LineString, MultiPolygon, Polygon, RuleGeometryProvenance, SourceGridFacts,
     multipolygon_to_shapes_scalar, polygon_area_scalar, polygon_bounds_scalar, polygon_to_profile,
-    polygons_to_profile, rect_polygon,
 };
+#[cfg(test)]
+use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
@@ -556,379 +563,6 @@ fn polygon_dimension_below_limit(
         crate::scalar::try_compare(&dimension, &Scalar::zero())?.is_gt()
             && crate::scalar::try_compare(&dimension, limit)?.is_lt(),
     )
-}
-
-/// Run the `copper_balance` design-readiness check or report helper.
-pub fn copper_balance(
-    copper_layers: &[(String, PcbRegion)],
-    max_imbalance_ratio: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    let layer_names = copper_layers
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect::<Vec<_>>();
-    crate::checks::run_geometry_check("copper-balance-readiness", &layer_names, || {
-        let mut measured = Vec::new();
-        for (name, region) in copper_layers {
-            let area = region.try_area()?;
-            if crate::scalar::try_compare(&area, min_area)?.is_gt() {
-                measured.push((name.clone(), area));
-            }
-        }
-
-        if measured.len() < 2 {
-            return Ok(Vec::new());
-        }
-
-        let mut smallest = &measured[0];
-        let mut largest = &measured[0];
-        for measurement in &measured[1..] {
-            if crate::scalar::try_compare(&measurement.1, &smallest.1)?.is_lt() {
-                smallest = measurement;
-            }
-            if crate::scalar::try_compare(&measurement.1, &largest.1)?.is_gt() {
-                largest = measurement;
-            }
-        }
-        let (smallest_layer, smallest_area) = smallest;
-        let (largest_layer, largest_area) = largest;
-        let ratio = crate::scalar::try_divide(largest_area, smallest_area)?;
-
-        if crate::scalar::try_compare(&ratio, max_imbalance_ratio)?.is_le() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "copper-balance-readiness",
-            Severity::Warning,
-            vec![smallest_layer.clone(), largest_layer.clone()],
-            None,
-            Vec::new(),
-            Vec::new(),
-            Some(format!(
-                "copper area imbalance ratio {ratio:#.3} exceeds maximum {max_imbalance_ratio:#.3}; smallest layer {smallest_layer} area {smallest_area:#.6}, largest layer {largest_layer} area {largest_area:#.6}",
-                ratio = ratio.diagnostic_decimal(-256),
-                max_imbalance_ratio = max_imbalance_ratio.diagnostic_decimal(-256),
-                smallest_area = smallest_area.diagnostic_decimal(-256),
-                largest_area = largest_area.diagnostic_decimal(-256),
-            )),
-        )])
-    })
-}
-
-/// Run a local copper-density balance check over matching windows on each layer.
-///
-/// The global [`copper_balance`] check catches whole-layer area mismatch. This
-/// helper catches the more local DFM case called out in the design-readiness
-/// plan: a dense copper island on one layer with sparse copper in the same board
-/// region on another layer. It is still a readiness heuristic rather than a CAM
-/// compensation model; the review signal is useful because copper pattern
-/// density influences etch and copper plating uniformity in PCB production.
-///
-/// The implementation uses rectangular windows so the result is deterministic,
-/// inexpensive, and friendly to examples and tests.
-pub fn local_copper_density_readiness(
-    copper_layers: &[(String, PcbRegion)],
-    window_size: &Scalar,
-    max_density_ratio: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    if copper_layers.len() < 2 || crate::scalar::le(window_size, &Scalar::zero()) {
-        return Vec::new();
-    }
-
-    let prepared_layers = match prepare_density_layers(copper_layers, min_area) {
-        Ok(layers) => layers,
-        Err(error) => {
-            return vec![crate::checks::geometry_uncertainty_violation(
-                "local-copper-density-readiness",
-                copper_layers.iter().map(|(name, _)| name.clone()).collect(),
-                error,
-            )];
-        }
-    };
-    let Some(bounds) = combined_density_bounds(&prepared_layers) else {
-        return Vec::new();
-    };
-    log::trace!(
-        "local copper-density readiness: layers={} window_size={window_size:#.6} ratio={max_density_ratio:#.6}",
-        prepared_layers.len(),
-        window_size = window_size.diagnostic_decimal(-256),
-        max_density_ratio = max_density_ratio.diagnostic_decimal(-256),
-    );
-
-    let mut violations = Vec::new();
-    let [min_x, min_y, max_x, max_y] = bounds;
-    let mut y = min_y.clone();
-
-    while crate::scalar::lt(&y, &max_y) {
-        let mut x = min_x.clone();
-        while crate::scalar::lt(&x, &max_x) {
-            let remaining_width = &max_x - &x;
-            let remaining_height = &max_y - &y;
-            let width = if crate::scalar::le(&remaining_width, window_size) {
-                remaining_width
-            } else {
-                window_size.clone()
-            };
-            let height = if crate::scalar::le(&remaining_height, window_size) {
-                remaining_height
-            } else {
-                window_size.clone()
-            };
-            let window_area = &width * &height;
-            if crate::scalar::gt(&window_area, min_area) {
-                let two = crate::scalar::scalar("2");
-                let center = [
-                    (&x + (&width / &two).expect("two is nonzero")),
-                    (&y + (&height / &two).expect("two is nonzero")),
-                ];
-                collect_local_density_window(
-                    &prepared_layers,
-                    center,
-                    [width, height],
-                    max_density_ratio,
-                    min_area,
-                    &mut violations,
-                );
-            }
-            x = &x + window_size;
-        }
-        y = &y + window_size;
-    }
-
-    violations
-}
-
-struct DensityLayer {
-    name: String,
-    polygons: Vec<DensityPolygon>,
-}
-
-struct DensityPolygon {
-    bounds: [Scalar; 4],
-    area: Scalar,
-}
-
-fn prepare_density_layers(
-    copper_layers: &[(String, PcbRegion)],
-    min_area: &Scalar,
-) -> Result<Vec<DensityLayer>, crate::PcbGeometryUncertainty> {
-    let mut layers = Vec::new();
-    for (name, region) in copper_layers {
-        let mut polygons = Vec::new();
-        for polygon in region.try_to_multipolygon()?.0 {
-            let area = polygon_area_scalar(&polygon)?;
-            if !crate::scalar::try_compare(&area, min_area)?.is_gt() {
-                continue;
-            }
-            let Some(bounds) = polygon_bounds_scalar(&polygon)? else {
-                continue;
-            };
-            polygons.push(DensityPolygon { bounds, area });
-        }
-        if !polygons.is_empty() {
-            layers.push(DensityLayer {
-                name: name.clone(),
-                polygons,
-            });
-        }
-    }
-    Ok(layers)
-}
-
-fn collect_local_density_window(
-    copper_layers: &[DensityLayer],
-    center: [Scalar; 2],
-    size: [Scalar; 2],
-    max_density_ratio: &Scalar,
-    min_area: &Scalar,
-    violations: &mut Vec<Violation>,
-) {
-    let window_area = &size[0] * &size[1];
-    if crate::scalar::le(&window_area, &Scalar::zero()) || crate::scalar::le(&window_area, min_area)
-    {
-        return;
-    }
-    let two = crate::scalar::scalar("2");
-    let half_width = (&size[0] / &two).expect("two is nonzero");
-    let half_height = (&size[1] / &two).expect("two is nonzero");
-    let window_bounds = [
-        &center[0] - &half_width,
-        &center[1] - &half_height,
-        &center[0] + &half_width,
-        &center[1] + &half_height,
-    ];
-    let mut densities = copper_layers
-        .iter()
-        .map(|layer| {
-            let copper_area =
-                Scalar::sum_owned(layer.polygons.iter().filter_map(|polygon| {
-                    approximate_window_polygon_area(&window_bounds, polygon)
-                }));
-            let mut density = (copper_area / &window_area)
-                .expect("a policy-positive density window area is nonzero");
-            if crate::scalar::lt(&density, &Scalar::zero()) {
-                density = Scalar::zero();
-            } else if crate::scalar::gt(&density, &crate::scalar::scalar("1")) {
-                density = crate::scalar::scalar("1");
-            }
-            (&layer.name, density)
-        })
-        .collect::<Vec<_>>();
-
-    densities.sort_by(|left, right| {
-        crate::scalar::compare(&left.1, &right.1)
-            .expect("exact copper densities must be comparable")
-    });
-    let Some((sparse_layer, sparse_density)) = densities.first() else {
-        return;
-    };
-    let Some((dense_layer, dense_density)) = densities.last() else {
-        return;
-    };
-    if crate::scalar::lt(dense_density, &crate::scalar::scalar("0.05")) {
-        return;
-    }
-
-    let denominator = if crate::scalar::ge(sparse_density, min_area) {
-        sparse_density
-    } else {
-        min_area
-    };
-    let Ok(ratio) = dense_density.clone() / denominator else {
-        return;
-    };
-    let delta = dense_density - sparse_density;
-    if crate::scalar::le(&ratio, max_density_ratio)
-        || crate::scalar::lt(&delta, &crate::scalar::scalar("0.50"))
-    {
-        return;
-    }
-
-    let center_f64 = scalar_point_f64_compatibility(&center);
-    let size_f64 = scalar_point_f64_compatibility(&size);
-    let window_polygon = rect_polygon(center_f64, size_f64, 0.0);
-    let window = polygons_to_profile(vec![window_polygon], Some(metadata("density window")));
-    let Some(projected) = crate::checks::geometry_result_for_check(
-        window.try_to_multipolygon(),
-        "local-copper-density-readiness",
-        &[sparse_layer, dense_layer],
-        violations,
-    ) else {
-        return;
-    };
-    let Some(shapes) = crate::checks::geometry_result_for_check(
-        multipolygon_to_shapes_scalar(&projected, min_area),
-        "local-copper-density-readiness",
-        &[sparse_layer, dense_layer],
-        violations,
-    ) else {
-        return;
-    };
-    violations.push(Violation::new(
-        "local-copper-density-readiness",
-        Severity::Warning,
-        vec![(*sparse_layer).clone(), (*dense_layer).clone()],
-        None,
-        shapes,
-        vec![center_f64],
-        Some(format!(
-            "local copper density imbalance ratio {ratio:#.3} exceeds maximum {max_density_ratio:#.3}; sparse layer {sparse_layer} density {sparse_density:#.3}, dense layer {dense_layer} density {dense_density:#.3}",
-            ratio = ratio.diagnostic_decimal(-256),
-            max_density_ratio = max_density_ratio.diagnostic_decimal(-256),
-            sparse_density = sparse_density.diagnostic_decimal(-256),
-            dense_density = dense_density.diagnostic_decimal(-256),
-        )),
-    ));
-}
-
-fn approximate_window_polygon_area(
-    window: &[Scalar; 4],
-    polygon: &DensityPolygon,
-) -> Option<Scalar> {
-    let overlap_min_x = if crate::scalar::ge(&window[0], &polygon.bounds[0]) {
-        &window[0]
-    } else {
-        &polygon.bounds[0]
-    };
-    let overlap_min_y = if crate::scalar::ge(&window[1], &polygon.bounds[1]) {
-        &window[1]
-    } else {
-        &polygon.bounds[1]
-    };
-    let overlap_max_x = if crate::scalar::le(&window[2], &polygon.bounds[2]) {
-        &window[2]
-    } else {
-        &polygon.bounds[2]
-    };
-    let overlap_max_y = if crate::scalar::le(&window[3], &polygon.bounds[3]) {
-        &window[3]
-    } else {
-        &polygon.bounds[3]
-    };
-    let overlap_width = overlap_max_x - overlap_min_x;
-    let overlap_height = overlap_max_y - overlap_min_y;
-    if crate::scalar::le(&overlap_width, &Scalar::zero())
-        || crate::scalar::le(&overlap_height, &Scalar::zero())
-    {
-        return Some(Scalar::zero());
-    }
-
-    let bounds_area =
-        (&polygon.bounds[2] - &polygon.bounds[0]) * (&polygon.bounds[3] - &polygon.bounds[1]);
-    if crate::scalar::le(&bounds_area, &Scalar::zero()) {
-        return Some(Scalar::zero());
-    }
-
-    // The local density check is a DFM heuristic, so it uses a conservative
-    // raster-like area accumulator instead of exact CSG window clipping. This
-    // mirrors the gridded density maps used for copper CMP/plating review while
-    // avoiding a pathological "number of windows times number of layers" boolean
-    // workload on large pours.
-    (polygon.area.clone() * overlap_width * overlap_height / bounds_area).ok()
-}
-
-fn combined_density_bounds(copper_layers: &[DensityLayer]) -> Option<[Scalar; 4]> {
-    copper_layers
-        .iter()
-        .flat_map(|layer| layer.polygons.iter().map(|polygon| polygon.bounds.clone()))
-        .reduce(|left, right| {
-            [
-                if crate::scalar::le(&left[0], &right[0]) {
-                    left[0].clone()
-                } else {
-                    right[0].clone()
-                },
-                if crate::scalar::le(&left[1], &right[1]) {
-                    left[1].clone()
-                } else {
-                    right[1].clone()
-                },
-                if crate::scalar::ge(&left[2], &right[2]) {
-                    left[2].clone()
-                } else {
-                    right[2].clone()
-                },
-                if crate::scalar::ge(&left[3], &right[3]) {
-                    left[3].clone()
-                } else {
-                    right[3].clone()
-                },
-            ]
-        })
-}
-
-fn scalar_point_f64_compatibility(point: &[Scalar; 2]) -> [f64; 2] {
-    [
-        point[0]
-            .to_f64_lossy()
-            .expect("density report x coordinate must be finite"),
-        point[1]
-            .to_f64_lossy()
-            .expect("density report y coordinate must be finite"),
-    ]
 }
 
 /// Run the `mechanical_layer_geometry` design-readiness check or report helper.
@@ -1689,6 +1323,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A sixteenfold area ratio exceeds the global limit of three.
     #[test]
     fn copper_balance_reports_large_area_imbalance() {
         let layers = vec![
@@ -1712,6 +1347,7 @@ pub(crate) mod tests {
         assert_eq!(violations[0].check, "copper-balance-readiness");
     }
 
+    /// A ratio of five quarters and a lone layer both clear the global screen.
     #[test]
     fn copper_balance_allows_similar_or_single_sided_inputs() {
         let balanced = vec![
@@ -1747,6 +1383,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// A full window above one percent fill on the opposite side must warn.
     #[test]
     fn local_copper_density_reports_dense_island_over_sparse_layer() {
         let layers = vec![
@@ -1787,6 +1424,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Concentric squares with a fill gap below one half clear the local rule.
     #[test]
     fn local_copper_density_allows_balanced_matching_windows() {
         let layers = vec![

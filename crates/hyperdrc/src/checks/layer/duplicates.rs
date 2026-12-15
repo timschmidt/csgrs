@@ -191,8 +191,9 @@ fn profiles_are_duplicate(
 }
 
 /// Bound shared material by the intersection of certified boxes.
-/// A failed order simply skips this rejection.
-fn overlap_area_upper_bound(
+/// This equals shared area for two filled axis-aligned rectangles.
+/// Failed ordering disables optional rejection and blocks required measurement.
+pub(super) fn overlap_area_upper_bound(
     left: &[Scalar; 4],
     right: &[Scalar; 4],
 ) -> Result<Scalar, crate::PcbGeometryUncertainty> {

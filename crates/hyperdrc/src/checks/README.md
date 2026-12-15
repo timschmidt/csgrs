@@ -225,9 +225,33 @@ islands still awaiting opening with more than 256 native boundary fragments
 across all loops are retained for review. The finding reports how many
 exceeded this limit. Such a candidate may have no actual neck.
 
-`copper-balance` and `local-copper-density-readiness` are separate CLI checks:
-the former compares whole-layer copper area, while the latter scans matching
-windows for local plating/etch-density imbalance.
+[Copper balance and density](layer/density.rs) compare the regularized
+fill of selected Gerber layers or the copper layers on one KiCad board.
+Repeated or overlapping flashes contribute their shared area once.
+Both rules use `--max-copper-imbalance-ratio` as an inclusive limit.
+
+- `copper-balance` compares the largest and smallest positive layer
+  areas strictly above `--min-area`.
+- `local-copper-density-readiness` first selects material components
+  strictly above that cutoff. At least two layers must contribute.
+  A participating layer can have zero fill in an individual window.
+  The grid starts at the lower left of the selected material bounds.
+  Each side spans 100 minimum widths with a minimum of one input unit.
+  Trim the last row and column to the bounds. Skip windows whose area
+  is at or below the cutoff.
+
+Local density is the fraction of a window covered by selected material.
+The check clips native curves and retains holes. A warning requires
+a difference of at least 50 percentage points and a ratio above the
+limit. For example, 75% versus 25% passes a ratio limit of three, and
+75% versus zero exceeds any finite limit. A warning marks the entire
+window. Its area describes that window in report coordinates.
+
+A required source or grid failure blocks the comparison. A failed
+window measurement or display conversion produces geometry uncertainty
+for that window. Other windows can still report unless the shared
+work budget fails. These rules screen for manufacturing risk and
+cannot predict plating thickness or etch compensation.
 
 [Coverage and board insets](layer/coverage.rs) subtract permitted material.
 [Paired intersections](layer/intersections.rs) test exposed copper, the

@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC copper density (15 December 2026)
+
+Keep regularized area and native clipping. Grid scheduling skips
+gaps between boxes and rejects a complete grid when even a full
+cell cannot clear the cutoff. Revisit the cost of partial cuts on
+complex pours at the next release. The [audit](rustdoc-audit.md)
+records which earlier results changed.
+
+Compared with `5fca1c17f` on 64 disjoint unit-width strips of height
+four against one 256 by 4 rectangle. All runs serialized identical
+findings (31,498 bytes). Each process reviewed total area, then
+64 windows with ratio four against a limit of three, then the same
+windows against a limit of four. Timers include finding construction.
+Fixture creation and final JSON serialization are outside the timers.
+
+| Median elapsed ms | Seven pairs before | After | 21 pairs on CPU 17 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Whole layer | 0.240 | 0.241 | 0.264 | 0.254 |
+| 64 local warnings | 10.642 | 1.744 | 11.845 | 1.931 |
+| Repeated local review at equality | 1.722 | 0.670 | 1.899 | 0.747 |
+
+A separate 160,000-cell case exposed unnecessary grid traversal.
+Single release samples took 50.5 ms on the base and 370.9 ms in
+the initial implementation. The repeated base took 87.4 ms.
+Excluding the entire grid after source
+validation took 0.037 ms in the final sample. These diagnostic
+samples do not establish a speed ratio. A first 21-pair run during
+concurrent builds had a mid-series shift in timings (17.353 and
+1.785 ms local medians). Retained those samples and repeated the
+pinned run after Cargo finished. The CPU was shared.
+The rectangle timings do not predict the cost of native curve clipping.
+
+Median peak process RSS matched within each series at 16,224
+and 16,172 KiB respectively. The shipped CLI changed from 46,767,176
+to 46,756,088 bytes (-11,088), with a text change of -11,460 bytes.
+The development probe changed from 26,965,160 to 26,841,776 bytes (-123,384).
+
 ### HyperDRC layer sanity (15 December 2026)
 
 Keep native selection and source-specific refusals. A profile outside

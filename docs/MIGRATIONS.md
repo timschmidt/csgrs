@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC local copper density (2026-12-15)
+
+Recompute density reports and review affected waivers. The two public
+signatures, CLI names and shared execution version 22 are unchanged.
+
+- Local measurements use the regularized copper within each window.
+  Overlapping flashes count once and a void stays empty. Apply the
+  area cutoff to joined material components and windows. The cutoff
+  no longer acts as a lower bound on the sparse fraction.
+- With a gap of at least half a window, positive copper against zero
+  now reports an unbounded ratio even at a zero area cutoff. The
+  global comparison excludes zero areas even with a negative cutoff.
+- Window markers use the native grid edges rounded for display.
+  Findings and their identifiers can change. An unavailable local
+  measurement or unrepresentable warning rectangle produces geometry
+  uncertainty with a zero-based `density-window` column and row.
+  Source and grid failures can prevent the entire comparison.
+
+See [the copper checks](../crates/hyperdrc/src/checks/README.md)
+for eligibility and threshold equality.
+
 ## HyperDRC layer sanity reports (2026-12-15)
 
 Recompute layer sanity baselines and review affected waivers. The

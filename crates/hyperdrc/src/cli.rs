@@ -929,7 +929,8 @@ pub struct Cli {
     #[arg(long)]
     pub acid_trap_angle: Option<ScalarArg>,
 
-    /// Warn when the largest selected copper layer area exceeds the smallest by this ratio.
+    /// Maximum ratio for whole-layer copper areas and local copper fractions.
+    /// Local warnings also require a fill gap of at least one half.
     #[arg(long)]
     pub max_copper_imbalance_ratio: Option<ScalarArg>,
 

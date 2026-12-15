@@ -247,6 +247,8 @@ using KiCad 9.0.2.
 - `copper-balance`: compare selected Gerber copper layers or parsed KiCad
   copper layers and warn when largest-to-smallest copper area exceeds a
   configured ratio.
+- `local-copper-density-readiness` compares clipped material across
+  the same layers. See [the window and area rules](../src/checks/README.md).
 - `mechanical-layer-geometry`: warn when polygon geometry appears on layers
   whose names look mechanical, fabrication, ECO, margin, or user-defined.
 - `annular-ring`: compare KiCad plated drill diameter against nearby same-net
@@ -1497,10 +1499,11 @@ Gerber/KiCad fixtures with one clear violation and one matching non-violation.
   at high voltage, with internal/external layer variants and optional coating.
 - Aspect-ratio fixtures: board thickness and drill diameter combinations that
   pass/fail standard via, microvia, blind via, and through-hole limits.
-- Copper-balance fixtures: large pour imbalance is covered, and initial local
-  density fixtures cover dense copper regions near sparse opposite-side
-  geometry. Remaining fixtures should add isolated local density islands on
-  larger multi-window boards.
+- [Copper-balance fixtures](../src/checks/layer/density_regressions.rs)
+  cover an isolated void in a nine-window board, a bisected disk,
+  diagonal cuts, partial cells and large gaps. The
+  [KiCad command fixture](../tests/copper_density.rs) compares both
+  rules on repeated pads.
 - Board-outline fixtures: unordered outlines, self-crossing outlines, duplicate
   outlines, tiny route notches, nested cutouts, and route slots touching copper.
 - File-package fixtures: stale generated Gerber files, missing paste/mask/drill
