@@ -1,9 +1,25 @@
-//! Gerber X2, Excellon, and IPC-D-356 package generation from certified
-//! materialized geometry and retained semantic identities.
+//! Emit manufacturing files and replay their inventories.
+//!
+//! The input must pair a layout with its unchanged materialization. The
+//! exporter checks layer identities, source counts and blockers. It trusts
+//! the supplied unions, anchors and placements. Keep the report for its
+//! predicate policy, certainty and original exact geometry.
+//!
+//! Copper and process images go through [`csgrs::io::gerber::export_gerber`].
+//! That exporter linearizes at a requested 0.001 mm tolerance and truncates
+//! binary64 coordinates to millionths. Hypercircuit writes profile, component,
+//! drill and test-point coordinates directly, rounding to six decimal places
+//! with ties to even. The two projections can differ. Neither certifies that
+//! tiny features, clearances or topology survive quantization. Gerber Job
+//! dimensions use finite binary64 values.
+//!
+//! Digest replay checks consistency with a supplied inventory. A clean CAM
+//! audit adds parser and cross-file checks. Neither authenticates the sender,
+//! recovers source geometry or clears production omissions.
 
 use crate::predicate::RealPredicateExt as _;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Write};
 #[cfg(feature = "drc")]
 use std::path::Path;
@@ -90,9 +106,9 @@ pub enum FabricationContourProjectionPolicy {
     /// Reject cubic contours rather than introducing an implicit approximation.
     #[default]
     RejectCubicBezier,
-    /// Adaptively emit line segments whose requested maximum flatness is bounded.
+    /// Subdivide binary64 control polygons until the flatness test passes.
     CubicBezierPolyline {
-        /// Maximum chord/flatness error in the retained source length unit.
+        /// Finite positive flatness target in source units, before CAM rounding.
         chord_error: f64,
     },
 }
@@ -115,7 +131,8 @@ impl FabricationExportOptions {
         }
     }
 
-    /// Enables bounded cubic-Bezier profile projection in the retained source unit.
+    /// Request cubic subdivision in source units. The projector checks the
+    /// target only when it encounters a cubic and can fail on stagnation.
     pub fn with_cubic_contour_chord_error(mut self, chord_error: f64) -> Self {
         self.contour_projection =
             FabricationContourProjectionPolicy::CubicBezierPolyline { chord_error };
@@ -124,6 +141,7 @@ impl FabricationExportOptions {
 }
 
 impl Default for FabricationExportOptions {
+    /// Assume millimetres and require explicit approval for cubic subdivision.
     fn default() -> Self {
         Self::millimeters()
     }
@@ -228,14 +246,24 @@ pub struct FabricationManifest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FabricationManifestError {
     /// JSON syntax or data shape is invalid.
-    Json(String),
+    Json(
+        /// Decoder diagnostic including any available location.
+        String,
+    ),
     /// The document belongs to another manifest family.
-    UnsupportedSchema(String),
+    UnsupportedSchema(
+        /// Unrecognized schema string from the document.
+        String,
+    ),
     /// The manifest revision is newer or otherwise unsupported.
-    UnsupportedVersion(u32),
+    UnsupportedVersion(
+        /// Revision outside the supported interval.
+        u32,
+    ),
 }
 
 impl Display for FabricationManifestError {
+    /// Report the decoder message or unsupported schema identifier.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Json(error) => {
@@ -260,7 +288,9 @@ impl Display for FabricationManifestError {
 impl std::error::Error for FabricationManifestError {}
 
 impl FabricationManifest {
-    /// Decodes a manifest and rejects unknown schema families or revisions.
+    /// Decode schema versions 7 through 10. Upgrade versions 7–9 in memory
+    /// with current format identifiers. File contents and totals require
+    /// separate replay. Migrated bytes can differ from the original JSON.
     pub fn from_json(bytes: &[u8]) -> Result<Self, FabricationManifestError> {
         let manifest = serde_json::from_slice::<Self>(bytes)
             .map_err(|error| FabricationManifestError::Json(error.to_string()))?;
@@ -282,14 +312,37 @@ impl FabricationManifest {
         Ok(manifest)
     }
 
-    /// Replays this external inventory against extracted non-manifest files.
+    /// Match payloads by unique, case-sensitive name, kind, length and SHA-256.
+    /// Accept an optional manifest file without checking its contents here.
+    /// Use [`FabricationPackage::verify_integrity`] for canonical JSON and
+    /// retained summary checks. Paths are compared as strings.
     pub fn verify_files(&self, files: &[FabricationFile]) -> Vec<FabricationIntegrityIssue> {
         let mut issues = Vec::new();
+        let mut payloads = BTreeMap::new();
+        let mut manifest = None;
+        for file in files {
+            if file.kind == FabricationFileKind::Manifest {
+                if manifest.replace(&file.name).is_some() {
+                    issues.push(FabricationIntegrityIssue::DuplicateManifest);
+                }
+            } else if payloads.insert(&file.name, file).is_some() {
+                issues.push(FabricationIntegrityIssue::DuplicateFile(file.name.clone()));
+            }
+        }
+        if let Some(name) = manifest
+            && payloads.contains_key(name)
+        {
+            issues.push(FabricationIntegrityIssue::DuplicateFile(name.clone()));
+        }
+        let mut declared = BTreeSet::new();
         for entry in &self.files {
-            let Some(file) = files
-                .iter()
-                .find(|file| file.kind != FabricationFileKind::Manifest && file.name == entry.name)
-            else {
+            if !declared.insert(&entry.name) {
+                issues.push(FabricationIntegrityIssue::DuplicateEntry(
+                    entry.name.clone(),
+                ));
+                continue;
+            }
+            let Some(file) = payloads.get(&entry.name) else {
                 issues.push(FabricationIntegrityIssue::MissingFile(entry.name.clone()));
                 continue;
             };
@@ -311,7 +364,7 @@ impl FabricationManifest {
             .iter()
             .filter(|file| file.kind != FabricationFileKind::Manifest)
         {
-            if !self.files.iter().any(|entry| entry.name == file.name) {
+            if !declared.contains(&file.name) {
                 issues.push(FabricationIntegrityIssue::UnexpectedFile(file.name.clone()));
             }
         }
@@ -322,16 +375,45 @@ impl FabricationManifest {
 /// One mismatch found while replaying package integrity evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FabricationIntegrityIssue {
+    /// More than one manifest was supplied, possibly at different paths.
+    DuplicateManifest,
+    /// Two archive members share this exact path.
+    DuplicateFile(
+        /// Repeated archive member name.
+        String,
+    ),
+    /// Multiple inventory rows claim this payload.
+    DuplicateEntry(
+        /// Repeated path in the inventory.
+        String,
+    ),
+    /// Retained feature totals or production omissions disagree with the manifest.
+    PackageSummaryMismatch,
     /// A manifest entry has no corresponding package file.
-    MissingFile(String),
+    MissingFile(
+        /// Declared path absent from the extracted payloads.
+        String,
+    ),
     /// A non-manifest package file is absent from the manifest.
-    UnexpectedFile(String),
+    UnexpectedFile(
+        /// Unlisted path found in the extracted payloads.
+        String,
+    ),
     /// The retained file kind differs from the manifest role.
-    KindMismatch(String),
+    KindMismatch(
+        /// Path whose supplied format differs from its declared role.
+        String,
+    ),
     /// The exact byte count differs.
-    ByteLengthMismatch(String),
+    ByteLengthMismatch(
+        /// Path whose byte count changed.
+        String,
+    ),
     /// Recomputed SHA-256 differs.
-    DigestMismatch(String),
+    DigestMismatch(
+        /// Path whose content digest changed.
+        String,
+    ),
     /// The packaged JSON manifest differs from deterministic serialization.
     ManifestBytesMismatch,
 }
@@ -395,9 +477,15 @@ pub enum FabricationCamRoundTripIssue {
     /// More than one manifest file was supplied.
     DuplicateManifest,
     /// Manifest JSON or schema validation failed.
-    Manifest(String),
+    Manifest(
+        /// Decoder error or inconsistent board evidence.
+        String,
+    ),
     /// Byte-level inventory replay failed.
-    Integrity(FabricationIntegrityIssue),
+    Integrity(
+        /// Specific inventory or canonical byte discrepancy.
+        FabricationIntegrityIssue,
+    ),
     /// Gerber metadata contained a parser diagnostic.
     GerberMetadata {
         /// Source filename.
@@ -429,7 +517,10 @@ pub enum FabricationCamRoundTripIssue {
         detail: String,
     },
     /// Excellon bytes were not valid UTF-8.
-    ExcellonText(String),
+    ExcellonText(
+        /// Path of the undecodable drill program.
+        String,
+    ),
     /// Excellon structure, units, coordinate format, or parser evidence failed.
     Excellon {
         /// Source filename.
@@ -478,7 +569,11 @@ pub struct FabricationCamRoundTripReport {
 
 #[cfg(feature = "drc")]
 impl FabricationCamRoundTripReport {
-    /// Re-imports extracted package files through csgrs and HyperDRC.
+    /// Decode the first supplied manifest and require exactly one canonical
+    /// copy. Check inventory, job metadata, profile presence, Gerber setup
+    /// and nonempty geometry, drill accounting and ordered IPC-D-356 records.
+    /// Missing or undecodable manifests end replay early. Otherwise retain
+    /// partial evidence alongside issues, using the first electrical netlist.
     pub fn from_files(files: &[FabricationFile]) -> Self {
         let mut report = Self {
             manifest: None,
@@ -528,21 +623,56 @@ impl FabricationCamRoundTripReport {
         }
 
         let mut parsed_drills = 0;
-        for entry in &manifest.files {
-            let Some(file) = files.iter().find(|file| file.name == entry.name) else {
-                continue;
-            };
-            match entry.kind {
+        let mut jobs = 0;
+        let mut netlists = 0;
+        for file in files {
+            match file.kind {
                 FabricationFileKind::GerberX2 | FabricationFileKind::GerberX3 => {
                     audit_gerber(file, &mut report)
                 }
-                FabricationFileKind::GerberJob => audit_gerber_job(file, files, &mut report),
+                FabricationFileKind::GerberJob => {
+                    jobs += 1;
+                    audit_gerber_job(file, files, &manifest.board, &mut report);
+                }
                 FabricationFileKind::Excellon => {
                     parsed_drills += audit_excellon(file, &mut report);
                 }
-                FabricationFileKind::Ipc356 => audit_ipc356(file, &manifest, &mut report),
+                FabricationFileKind::Ipc356 => {
+                    netlists += 1;
+                    if netlists == 1 {
+                        audit_ipc356(file, &manifest, &mut report);
+                    }
+                }
                 FabricationFileKind::Manifest => {}
             }
+        }
+        let profiles = report
+            .gerbers
+            .iter()
+            .filter(|g| g.file_function == "Profile,NP")
+            .count();
+        if jobs != 1 || profiles != 1 {
+            report
+                .issues
+                .push(FabricationCamRoundTripIssue::Manifest(format!(
+                    "expected one Gerber Job and one Profile,NP image, found {jobs} and {profiles}"
+                )));
+        }
+        if manifest.output_length_unit != FabricationLengthUnit::Millimeter {
+            report.issues.push(FabricationCamRoundTripIssue::Manifest(
+                "expected millimetre CAM output".into(),
+            ));
+        }
+        if manifest.test_points.len() != manifest.represented_test_points
+            || netlists != usize::from(manifest.represented_test_points != 0)
+        {
+            report
+                .issues
+                .push(FabricationCamRoundTripIssue::Manifest(format!(
+                    "{} declared test points, {} table rows and {netlists} IPC-D-356 files",
+                    manifest.represented_test_points,
+                    manifest.test_points.len()
+                )));
         }
         if parsed_drills != manifest.represented_drills {
             report
@@ -569,8 +699,8 @@ impl FabricationCamRoundTripReport {
         report
     }
 
-    /// Whether byte integrity, CAM syntax, setup metadata and drill accounting
-    /// all replayed successfully.
+    /// True for a decoded manifest with no recorded replay issues. Review
+    /// projection and omission evidence and board-level DRC separately.
     pub fn is_release_clean(&self) -> bool {
         self.manifest.is_some() && self.issues.is_empty()
     }
@@ -593,37 +723,98 @@ pub struct FabricationPackage {
     pub manifest: FabricationManifest,
 }
 
-/// Failure that prevents a non-lossy manufacturing package from being emitted.
+/// Failure before a projected package can be returned.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FabricationPackageError {
     /// A model transform failed before a fabrication file could be published.
-    Construction(csgrs::errors::ValidationError),
+    Construction(
+        /// Validation failure from scaling the layer union.
+        csgrs::errors::ValidationError,
+    ),
     /// Materialization intentionally skipped CAM-oriented layer aggregation.
     LayerImagesNotAggregated,
+    /// Source counts, stackup membership or aggregate layer identities disagree.
+    LayerInventory(
+        /// Missing or inconsistent layer or source count.
+        String,
+    ),
+    /// Two generated archive members would have the same sanitized path.
+    DuplicateFile(
+        /// Path after replacing unsafe filename characters.
+        String,
+    ),
+    /// Six-place projection could not be decided within the scalar limits.
+    Projection {
+        /// Source feature or coordinate being projected.
+        field: String,
+        /// Scalar decision or resource failure.
+        source: hyperreal::Problem,
+    },
+    /// A coordinate exceeds the 4.6 field, a tool is nonpositive or a slot collapses.
+    InvalidDimension(
+        /// Affected feature and failed dimension.
+        String,
+    ),
     /// A layer image has an unresolved exact boolean.
-    BlockedCopperLayer { layer: u16, blocker: String },
+    BlockedCopperLayer {
+        /// Routing layer index in the layout.
+        layer: u16,
+        /// Retained failure detail or `unknown` for a missing explanation.
+        blocker: String,
+    },
     /// A mask, paste, or legend image has an unresolved exact boolean.
     BlockedProcessLayer {
+        /// Side and manufacturing operation of the affected image.
         role: ProcessLayerRole,
+        /// Retained failure detail or `unknown` for a missing explanation.
         blocker: String,
     },
     /// csgrs could not project or serialize a certified layer image.
-    Gerber(String),
+    Gerber(
+        /// Projection, placement or image serialization detail.
+        String,
+    ),
     /// Drill plating must be explicit before file separation.
-    UnspecifiedPlating(String),
-    /// Exact coordinate/diameter could not be projected to a finite Excellon token.
-    NonFiniteDrill(String),
+    UnspecifiedPlating(
+        /// Source of the unclassified drill.
+        String,
+    ),
+    /// Legacy drill projection failure. Checked export uses `Projection` or `InvalidDimension`.
+    NonFiniteDrill(
+        /// Legacy drill source or tool description.
+        String,
+    ),
     /// Connected pad/via identity cannot be represented faithfully in IPC-D-356.
-    Connectivity(String),
+    Connectivity(
+        /// Source or unsupported electrical-test token.
+        String,
+    ),
     /// A Gerber attribute field contains a forbidden separator/control character.
-    UnrepresentableAttribute(String),
-    /// Deterministic JSON manifest serialization failed.
-    Manifest(String),
+    UnrepresentableAttribute(
+        /// Rejected component or pin attribute value.
+        String,
+    ),
+    /// A job dimension or JSON document could not be encoded.
+    Manifest(
+        /// Job dimension or serialization diagnostic.
+        String,
+    ),
 }
 
 impl Display for FabricationPackageError {
+    /// Describe the failed export stage and the affected feature when available.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::LayerInventory(detail) => {
+                write!(formatter, "inconsistent fabrication layers: {detail}")
+            }
+            Self::DuplicateFile(name) => write!(formatter, "duplicate fabrication path: {name}"),
+            Self::Projection { field, source } => {
+                write!(formatter, "cannot project {field}: {source}")
+            }
+            Self::InvalidDimension(field) => {
+                write!(formatter, "unrepresentable CAM dimension: {field}")
+            }
             Self::LayerImagesNotAggregated => {
                 formatter.write_str("materialization did not aggregate fabrication layer images")
             }
@@ -666,16 +857,43 @@ impl Display for FabricationPackageError {
 }
 
 impl std::error::Error for FabricationPackageError {
+    /// Preserve the original transform or scalar projection error for downcasting.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Construction(error) => Some(error),
+            Self::Projection { source, .. } => Some(source),
             _ => None,
         }
     }
 }
 
+/// Require exactly one aggregate with the original multiplicity per populated
+/// layer or process role. Empty stackup layers have no aggregate.
+fn check_images<K: Ord + std::fmt::Debug>(
+    sources: impl Iterator<Item = K>,
+    images: impl Iterator<Item = (K, usize)>,
+) -> Result<(), FabricationPackageError> {
+    let mut counts = BTreeMap::new();
+    for key in sources {
+        *counts.entry(key).or_insert(0usize) += 1;
+    }
+    for (key, count) in images {
+        if counts.remove(&key) != Some(count) {
+            return Err(FabricationPackageError::LayerInventory(format!(
+                "unexpected image or source count for {key:?}"
+            )));
+        }
+    }
+    if let Some(key) = counts.keys().next() {
+        return Err(FabricationPackageError::LayerInventory(format!(
+            "missing image for {key:?}"
+        )));
+    }
+    Ok(())
+}
+
 impl FabricationPackage {
-    /// Emits Gerber, Excellon, and semantic electrical-test files.
+    /// Export a millimetre-authored layout with cubic profile projection disabled.
     pub fn from_materialization(
         layout: &PcbLayout,
         materialized: &PcbMaterializationReport,
@@ -687,7 +905,12 @@ impl FabricationPackage {
         )
     }
 
-    /// Emits a complete production package under an explicit source-length-unit policy.
+    /// Export the layout and its corresponding aggregated report in millimetres.
+    ///
+    /// Reject missing or blocked images, ambiguous file paths, unspecified
+    /// plating, unencodable fields and failed projections. Unconnected pads
+    /// and vias are listed as omissions. Keep the input report to interpret
+    /// certainty and check the [projection limits](crate::fabrication).
     pub fn from_materialization_with_options(
         layout: &PcbLayout,
         materialized: &PcbMaterializationReport,
@@ -707,6 +930,35 @@ impl FabricationPackage {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        let conductors = conductor_layers
+            .iter()
+            .map(|(layer, _)| *layer)
+            .collect::<BTreeSet<_>>();
+        if conductors.is_empty()
+            || conductors.len() != conductor_layers.len()
+            || materialized
+                .copper_layers
+                .iter()
+                .any(|image| !conductors.contains(&image.layer))
+        {
+            return Err(FabricationPackageError::LayerInventory(
+                "missing or ambiguous conductor".into(),
+            ));
+        }
+        check_images(
+            materialized.copper_features.iter().map(|f| f.layer),
+            materialized
+                .copper_layers
+                .iter()
+                .map(|image| (image.layer, image.source_feature_count)),
+        )?;
+        check_images(
+            materialized.process_features.iter().map(|f| f.role),
+            materialized
+                .process_layers
+                .iter()
+                .map(|image| (image.role, image.source_feature_count)),
+        )?;
         for (position, (layer, name)) in conductor_layers.iter().enumerate() {
             let Some(image) = materialized
                 .copper_layers
@@ -715,7 +967,7 @@ impl FabricationPackage {
             else {
                 continue;
             };
-            let Some(profile) = &image.copper else {
+            let (Some(profile), None) = (&image.copper, &image.blocker) else {
                 return Err(FabricationPackageError::BlockedCopperLayer {
                     layer: layer.0,
                     blocker: image.blocker.clone().unwrap_or_else(|| "unknown".into()),
@@ -739,7 +991,7 @@ impl FabricationPackage {
         }
 
         for image in &materialized.process_layers {
-            let Some(profile) = &image.image else {
+            let (Some(profile), None) = (&image.image, &image.blocker) else {
                 return Err(FabricationPackageError::BlockedProcessLayer {
                     role: image.role,
                     blocker: image.blocker.clone().unwrap_or_else(|| "unknown".into()),
@@ -832,6 +1084,12 @@ impl FabricationPackage {
                 bytes: ipc356(&test_points).into_bytes(),
             });
         }
+        let mut names = BTreeSet::new();
+        for file in &files {
+            if !names.insert(&file.name) {
+                return Err(FabricationPackageError::DuplicateFile(file.name.clone()));
+            }
+        }
         let job = gerber_job(layout, &files, &millimeter_factor)?;
         files.push(FabricationFile {
             name: format!("{}.gbrjob", sanitize(layout.id.as_str())),
@@ -886,7 +1144,8 @@ impl FabricationPackage {
         })
     }
 
-    /// Recomputes byte counts, SHA-256 digests, file roles and manifest bytes.
+    /// Check unique inventory, byte counts, digests, roles, summary counts,
+    /// omissions and canonical manifest bytes. Does not parse CAM geometry.
     pub fn verify_integrity(&self) -> Vec<FabricationIntegrityIssue> {
         let mut issues = self.manifest.verify_files(&self.files);
         let expected = serialize_manifest(&self.manifest).ok();
@@ -895,23 +1154,34 @@ impl FabricationPackage {
             .iter()
             .find(|file| file.kind == FabricationFileKind::Manifest)
             .map(|file| file.bytes.as_slice());
-        if expected.as_deref() != packaged {
+        if self.represented_copper_features != self.manifest.represented_copper_features
+            || self.represented_process_features != self.manifest.represented_process_features
+            || self.represented_drills != self.manifest.represented_drills
+            || self.production_omissions != self.manifest.production_omissions
+        {
+            issues.push(FabricationIntegrityIssue::PackageSummaryMismatch);
+        }
+        if expected.is_none() || expected.as_deref() != packaged {
             issues.push(FabricationIntegrityIssue::ManifestBytesMismatch);
         }
         issues
     }
 
-    /// Independently re-imports the emitted package through csgrs and HyperDRC.
+    /// Audit extracted files independently of the in-memory summary. Also call
+    /// [`Self::verify_integrity`] to compare the retained package fields.
     #[cfg(feature = "drc")]
     pub fn audit_cam_round_trip(&self) -> FabricationCamRoundTripReport {
         FabricationCamRoundTripReport::from_files(&self.files)
     }
 }
 
+/// Check the generator, project, positive layer count and one row per payload.
+/// Compare format, function and polarity without requiring a particular row order.
 #[cfg(feature = "drc")]
 fn audit_gerber_job(
     file: &FabricationFile,
     files: &[FabricationFile],
+    board: &str,
     audit: &mut FabricationCamRoundTripReport,
 ) {
     let fail = |audit: &mut FabricationCamRoundTripReport, detail: String| {
@@ -953,30 +1223,49 @@ fn audit_gerber_job(
     {
         fail(audit, "GeneralSpecs.LayerNumber must be positive".into());
     }
-    let declared = value["FilesAttributes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["Path"].as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    let expected = files
+    if value["GeneralSpecs"]["ProjectId"]["Name"] != board {
+        fail(audit, "project name disagrees with manifest board".into());
+    }
+    let Some(rows) = value["FilesAttributes"].as_array() else {
+        fail(audit, "FilesAttributes must be an array".into());
+        return;
+    };
+    let mut expected = files
         .iter()
-        .filter(|candidate| {
+        .filter(|f| {
             !matches!(
-                candidate.kind,
+                f.kind,
                 FabricationFileKind::Manifest | FabricationFileKind::GerberJob
             )
         })
-        .map(|candidate| candidate.name.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    if declared != expected {
-        fail(
-            audit,
-            format!("FilesAttributes mismatch: declared {declared:?}, expected {expected:?}"),
-        );
+        .map(|f| (f.name.as_str(), f))
+        .collect::<BTreeMap<_, _>>();
+    for row in rows {
+        let Some(path) = row["Path"].as_str() else {
+            fail(audit, "missing FilesAttributes path".into());
+            continue;
+        };
+        let Some(payload) = expected.remove(path) else {
+            fail(
+                audit,
+                format!("unexpected or repeated FilesAttributes path {path}"),
+            );
+            continue;
+        };
+        let attributes = job_attributes(payload);
+        for field in ["FileFormat", "FileFunction", "FilePolarity"] {
+            if row.get(field) != attributes.get(field) {
+                fail(audit, format!("{field} disagrees with {path}"));
+            }
+        }
+    }
+    for path in expected.keys() {
+        fail(audit, format!("missing FilesAttributes path {path}"));
     }
 }
 
+/// Retain HyperDRC metadata diagnostics and require csgrs to recover some
+/// geometry. This does not compare the reconstructed set with the layout.
 #[cfg(feature = "drc")]
 fn audit_gerber(file: &FabricationFile, audit: &mut FabricationCamRoundTripReport) {
     let metadata = hyperdrc::gerber_metadata::parse_gerber_metadata_report(&file.bytes);
@@ -1075,6 +1364,8 @@ fn audit_gerber(file: &FabricationFile, audit: &mut FabricationCamRoundTripRepor
     });
 }
 
+/// Count parsed hits and linear slot moves. Check metric 4.6 headers and
+/// balanced command totals. Keep suppression and routing notices as warnings.
 #[cfg(feature = "drc")]
 fn audit_excellon(file: &FabricationFile, audit: &mut FabricationCamRoundTripReport) -> usize {
     let text = match std::str::from_utf8(&file.bytes) {
@@ -1155,6 +1446,8 @@ fn audit_excellon(file: &FabricationFile, audit: &mut FabricationCamRoundTripRep
     parsed.drill_summary.parsed_drills + routed_slots
 }
 
+/// Reconcile paired rows in order, comparing projected coordinates by exact
+/// predicate and recording undecided equality as disagreement. The caller checks totals.
 #[cfg(feature = "drc")]
 fn audit_ipc356(
     file: &FabricationFile,
@@ -1178,37 +1471,33 @@ fn audit_ipc356(
             detail: issue.message(),
         });
     }
-    if parsed.points.len() == manifest.test_points.len() {
-        for (index, (expected, point)) in
-            manifest.test_points.iter().zip(&parsed.points).enumerate()
+    for (index, (expected, point)) in manifest.test_points.iter().zip(&parsed.points).enumerate() {
+        let expected_x = expected.x_mm.parse::<Real>().ok();
+        let expected_y = expected.y_mm.parse::<Real>().ok();
+        let expected_kind = match expected.kind {
+            FabricationTestPointKind::Pad => Some(hyperdrc::ipc356::Ipc356FeatureType::Smd),
+            FabricationTestPointKind::Via => Some(hyperdrc::ipc356::Ipc356FeatureType::Via),
+        };
+        if point.net != expected.net
+            || point.reference.as_deref() != Some(expected.reference.as_str())
+            || point.pin.as_deref() != Some(expected.pin.as_str())
+            || expected_x
+                .as_ref()
+                .and_then(|expected| expected.predicate_eq(&point.location[0]))
+                != Some(true)
+            || expected_y
+                .as_ref()
+                .and_then(|expected| expected.predicate_eq(&point.location[1]))
+                != Some(true)
+            || point.feature_type != expected_kind
         {
-            let expected_x = expected.x_mm.parse::<Real>().ok();
-            let expected_y = expected.y_mm.parse::<Real>().ok();
-            let expected_kind = match expected.kind {
-                FabricationTestPointKind::Pad => Some(hyperdrc::ipc356::Ipc356FeatureType::Smd),
-                FabricationTestPointKind::Via => Some(hyperdrc::ipc356::Ipc356FeatureType::Via),
-            };
-            if point.net != expected.net
-                || point.reference.as_deref() != Some(expected.reference.as_str())
-                || point.pin.as_deref() != Some(expected.pin.as_str())
-                || expected_x
-                    .as_ref()
-                    .and_then(|expected| expected.predicate_eq(&point.location[0]))
-                    != Some(true)
-                || expected_y
-                    .as_ref()
-                    .and_then(|expected| expected.predicate_eq(&point.location[1]))
-                    != Some(true)
-                || point.feature_type != expected_kind
-            {
-                audit.issues.push(FabricationCamRoundTripIssue::Ipc356 {
-                    file: file.name.clone(),
-                    detail: format!(
-                        "record {index} disagrees with manifest test point {}",
-                        expected.source
-                    ),
-                });
-            }
+            audit.issues.push(FabricationCamRoundTripIssue::Ipc356 {
+                file: file.name.clone(),
+                detail: format!(
+                    "record {index} disagrees with manifest test point {}",
+                    expected.source
+                ),
+            });
         }
     }
     audit.ipc356 = Some(FabricationIpc356RoundTripEvidence {
@@ -1220,6 +1509,7 @@ fn audit_ipc356(
     });
 }
 
+/// Bind the current payload bytes and format to their suggested archive name.
 fn manifest_file(file: &FabricationFile) -> FabricationManifestFile {
     FabricationManifestFile {
         name: file.name.clone(),
@@ -1229,6 +1519,7 @@ fn manifest_file(file: &FabricationFile) -> FabricationManifestFile {
     }
 }
 
+/// Write deterministic pretty JSON with a single final line feed for byte replay.
 fn serialize_manifest(manifest: &FabricationManifest) -> Result<Vec<u8>, FabricationPackageError> {
     let mut bytes = serde_json::to_vec_pretty(manifest)
         .map_err(|error| FabricationPackageError::Manifest(error.to_string()))?;
@@ -1236,10 +1527,12 @@ fn serialize_manifest(manifest: &FabricationManifest) -> Result<Vec<u8>, Fabrica
     Ok(bytes)
 }
 
+/// Digest all supplied bytes and render the 32-byte hash as lowercase hex.
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Prepend role, polarity and common single-board registration metadata to a layer.
 fn add_x2_attributes(gerber: Vec<u8>, function: &str, polarity: &str) -> Vec<u8> {
     let attributes = format!(
         "%TF.FileFunction,{function}*%\n%TF.FilePolarity,{polarity}*%\n%TF.SameCoordinates*%\n%TF.Part,Single*%\n%TF.GenerationSoftware,Hyper,hypercircuit,{}*%\n",
@@ -1250,6 +1543,7 @@ fn add_x2_attributes(gerber: Vec<u8>, function: &str, polarity: &str) -> Vec<u8>
     output
 }
 
+/// Scale both axes by the same exact unit factor and retain validation failures.
 fn scale_profile(
     profile: &CurveRegion2,
     factor: &Real,
@@ -1258,6 +1552,8 @@ fn scale_profile(
         .map_err(FabricationPackageError::Construction)
 }
 
+/// Map side and operation to a filename suffix, X2 function and image polarity.
+/// Only solder-mask openings use negative polarity.
 fn process_file_role(role: ProcessLayerRole) -> (&'static str, &'static str, &'static str) {
     match role {
         ProcessLayerRole::FrontSolderMask => ("F_Mask", "Soldermask,Top", "Negative"),
@@ -1269,6 +1565,8 @@ fn process_file_role(role: ProcessLayerRole) -> (&'static str, &'static str, &'s
     }
 }
 
+/// Flash each placement and its mapped pads on one side, preserving component,
+/// footprint and pin attributes. Skip empty sides and reject dangling references.
 fn component_gerber(
     layout: &PcbLayout,
     side: BoardSide,
@@ -1306,12 +1604,11 @@ fn component_gerber(
                 ))
             })?;
         let footprint = gerber_attribute_field(land_pattern.id.as_str())?;
-        let x = gerber_coordinate(&(placement.position.x.clone() * millimeter_factor.clone()))
-            .ok_or_else(|| FabricationPackageError::Gerber(reference.clone()))?;
-        let y = gerber_coordinate(&(placement.position.y.clone() * millimeter_factor.clone()))
-            .ok_or_else(|| FabricationPackageError::Gerber(reference.clone()))?;
-        let rotation = finite(&placement.rotation_degrees)
-            .ok_or_else(|| FabricationPackageError::Gerber(reference.clone()))?;
+        let coordinate =
+            |value: &Real| cam_coordinate(&(value.clone() * millimeter_factor.clone()), &reference);
+        let x = coordinate(&placement.position.x)?;
+        let y = coordinate(&placement.position.y)?;
+        let rotation = cam_decimal(&placement.rotation_degrees, &reference)?;
         let drilled = land_pattern
             .pads
             .iter()
@@ -1328,20 +1625,25 @@ fn component_gerber(
         writeln!(output, "%TO.C,{reference}*%").expect("writing to String cannot fail");
         writeln!(output, "%TO.CFtp,{footprint}*%").expect("writing to String cannot fail");
         writeln!(output, "%TO.CMnt,{mount}*%").expect("writing to String cannot fail");
-        writeln!(output, "%TO.CRot,{rotation:.6}*%").expect("writing to String cannot fail");
+        writeln!(output, "%TO.CRot,{rotation}*%").expect("writing to String cannot fail");
         writeln!(output, "X{x}Y{y}D03*").expect("writing to String cannot fail");
         output.push_str("%TD*%\n");
         writeln!(output, "D11*").expect("writing to String cannot fail");
         for mapping in &land_pattern.pin_map {
-            let Some(pad) = land_pattern.pads.iter().find(|pad| pad.id == mapping.pad) else {
-                continue;
-            };
+            let pad = land_pattern
+                .pads
+                .iter()
+                .find(|pad| pad.id == mapping.pad)
+                .ok_or_else(|| {
+                    FabricationPackageError::Gerber(format!(
+                        "missing pad {} for {reference}",
+                        mapping.pad.as_str()
+                    ))
+                })?;
             let pin = gerber_attribute_field(mapping.pin.as_str())?;
             let point = placement.transform_point(&pad.center);
-            let x = gerber_coordinate(&(point.x * millimeter_factor.clone()))
-                .ok_or_else(|| FabricationPackageError::Gerber(reference.clone()))?;
-            let y = gerber_coordinate(&(point.y * millimeter_factor.clone()))
-                .ok_or_else(|| FabricationPackageError::Gerber(reference.clone()))?;
+            let x = coordinate(&point.x)?;
+            let y = coordinate(&point.y)?;
             writeln!(output, "%TO.P,{reference},{pin}*%").expect("writing to String cannot fail");
             writeln!(output, "X{x}Y{y}D03*").expect("writing to String cannot fail");
         }
@@ -1351,6 +1653,28 @@ fn component_gerber(
     Ok(Some(output.into_bytes()))
 }
 
+/// Derive one job row from the payload role and its emitted file attributes.
+fn job_attributes(file: &FabricationFile) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "Path": file.name,
+        "FileFormat": match file.kind {
+            FabricationFileKind::GerberX2 | FabricationFileKind::GerberX3 => "Gerber",
+            FabricationFileKind::Excellon => "Excellon",
+            FabricationFileKind::Ipc356 => "IPC-D-356",
+            FabricationFileKind::GerberJob | FabricationFileKind::Manifest => "JSON",
+        }
+    });
+    if let Some(function) = file_attribute(&file.bytes, "TF.FileFunction") {
+        value["FileFunction"] = serde_json::json!(function);
+    }
+    if let Some(polarity) = file_attribute(&file.bytes, "TF.FilePolarity") {
+        value["FilePolarity"] = serde_json::json!(polarity);
+    }
+    value
+}
+
+/// Describe conductor count, projected thickness, optional linear dimensions,
+/// stack materials and payload metadata as newline-terminated job JSON.
 fn gerber_job(
     layout: &PcbLayout,
     files: &[FabricationFile],
@@ -1402,24 +1726,7 @@ fn gerber_job(
     let file_attributes = files
         .iter()
         .filter(|file| file.kind != FabricationFileKind::Manifest)
-        .map(|file| {
-            let mut value = serde_json::json!({
-                "Path": file.name,
-                "FileFormat": match file.kind {
-                    FabricationFileKind::GerberX2 | FabricationFileKind::GerberX3 => "Gerber",
-                    FabricationFileKind::Excellon => "Excellon",
-                    FabricationFileKind::Ipc356 => "IPC-D-356",
-                    FabricationFileKind::GerberJob | FabricationFileKind::Manifest => "JSON",
-                }
-            });
-            if let Some(function) = file_attribute(&file.bytes, "TF.FileFunction") {
-                value["FileFunction"] = serde_json::json!(function);
-            }
-            if let Some(polarity) = file_attribute(&file.bytes, "TF.FilePolarity") {
-                value["FilePolarity"] = serde_json::json!(polarity);
-            }
-            value
-        })
+        .map(job_attributes)
         .collect::<Vec<_>>();
     let job = serde_json::json!({
         "Header": {
@@ -1445,6 +1752,8 @@ fn gerber_job(
     Ok(bytes)
 }
 
+/// Project the axis-aligned exterior extents to millimetres. Omit size for
+/// curved or empty exteriors, undecided comparisons or nonfinite results.
 fn linear_board_size(layout: &PcbLayout, millimeter_factor: &Real) -> Option<[f64; 2]> {
     let points = layout.outline.exterior.linear_vertices()?;
     let first = points.first()?;
@@ -1476,6 +1785,7 @@ fn linear_board_size(layout: &PcbLayout, millimeter_factor: &Real) -> Option<[f6
     ])
 }
 
+/// Read the first named X2 command or drill comment from a UTF-8 payload.
 fn file_attribute(bytes: &[u8], name: &str) -> Option<String> {
     let source = std::str::from_utf8(bytes).ok()?;
     let prefix = format!("%{name},");
@@ -1488,6 +1798,7 @@ fn file_attribute(bytes: &[u8], name: &str) -> Option<String> {
     })
 }
 
+/// Reject empty fields, command delimiters and line breaks before interpolation.
 fn gerber_attribute_field(value: &str) -> Result<String, FabricationPackageError> {
     if value.is_empty()
         || value
@@ -1502,12 +1813,14 @@ fn gerber_attribute_field(value: &str) -> Result<String, FabricationPackageError
     }
 }
 
+/// Deduplicate multilayer pads and vias by typed owner, checking projected
+/// facts agree. Record unpinned or unconnected sources and skip other copper.
 fn fabrication_test_points(
     materialized: &PcbMaterializationReport,
     millimeter_factor: &Real,
 ) -> Result<(Vec<FabricationTestPoint>, Vec<String>), FabricationPackageError> {
     let mut points = BTreeMap::<MaterializedCopperIdentity, FabricationTestPoint>::new();
-    let mut omissions = std::collections::BTreeSet::new();
+    let mut omissions = BTreeSet::new();
     for feature in &materialized.copper_features {
         let (reference, pin, kind) = match &feature.identity {
             MaterializedCopperIdentity::Pad { instance, pin, .. } => {
@@ -1544,10 +1857,14 @@ fn fabrication_test_points(
                 )));
             }
         }
-        let x_mm = ipc356_decimal(&(feature.anchor.x.clone() * millimeter_factor.clone()))
-            .ok_or_else(|| FabricationPackageError::Connectivity(feature.source.clone()))?;
-        let y_mm = ipc356_decimal(&(feature.anchor.y.clone() * millimeter_factor.clone()))
-            .ok_or_else(|| FabricationPackageError::Connectivity(feature.source.clone()))?;
+        let x_mm = cam_decimal(
+            &(feature.anchor.x.clone() * millimeter_factor.clone()),
+            &feature.source,
+        )?;
+        let y_mm = cam_decimal(
+            &(feature.anchor.y.clone() * millimeter_factor.clone()),
+            &feature.source,
+        )?;
         let point = FabricationTestPoint {
             source: feature.source.clone(),
             net: net.as_str().into(),
@@ -1572,6 +1889,7 @@ fn fabrication_test_points(
     ))
 }
 
+/// Emit a 327 record per projected point and terminate the text with 999.
 fn ipc356(points: &[FabricationTestPoint]) -> String {
     let mut output =
         String::from("C IPC-D-356B electrical-test netlist generated by hypercircuit\n");
@@ -1615,10 +1933,8 @@ fn ipc356_net_token(net: &str) -> String {
     encoded
 }
 
-fn ipc356_decimal(value: &Real) -> Option<String> {
-    Some(format!("{:.6}", finite(value)?))
-}
-
+/// Write a positive nonplated profile in millimetres, exterior first, followed
+/// by cutouts. Return the subdivision receipts in traversal order.
 fn profile_gerber(
     layout: &PcbLayout,
     millimeter_factor: &Real,
@@ -1665,6 +1981,8 @@ fn profile_gerber(
     Ok((output.into_bytes(), projections))
 }
 
+/// Move to the first point and emit lines and circular arcs with signed center
+/// offsets. Reject empty contours and require opt-in subdivision for cubic edges.
 fn write_profile_contour(
     output: &mut String,
     contour: &crate::BoardContour,
@@ -1678,11 +1996,7 @@ fn write_profile_contour(
             "empty board profile {source}"
         )));
     };
-    let coordinate = |value: &Real| {
-        gerber_coordinate(&(value.clone() * factor.clone())).ok_or_else(|| {
-            FabricationPackageError::Gerber(format!("non-finite board profile {source}"))
-        })
-    };
+    let coordinate = |value: &Real| cam_coordinate(&(value.clone() * factor.clone()), source);
     writeln!(
         output,
         "X{}Y{}D02*",
@@ -1750,23 +2064,31 @@ fn write_profile_contour(
     Ok(())
 }
 
+/// Group one plating class by projected tool width. Emit absolute metric hits
+/// and straight routed slots, rejecting a zero tool or collapsed slot.
 fn excellon(
     drills: &[&crate::DrillHit],
     plated: bool,
     conductor_layers: usize,
     millimeter_factor: &Real,
 ) -> Result<String, FabricationPackageError> {
-    let mut tools = BTreeMap::<String, (Real, Vec<&crate::DrillHit>)>::new();
+    let mut tools = BTreeMap::<String, Vec<&crate::DrillHit>>::new();
     for drill in drills {
         let diameter = match &drill.shape {
             DrillShape::Round { diameter } => diameter,
             DrillShape::Slot { width, .. } => width,
         };
-        tools
-            .entry(diameter.to_string())
-            .or_insert_with(|| (diameter.clone(), Vec::new()))
-            .1
-            .push(drill);
+        let diameter = cam_decimal(
+            &(diameter.clone() * millimeter_factor.clone()),
+            &drill.source,
+        )?;
+        if diameter.starts_with('-') || diameter == "0.000000" {
+            return Err(FabricationPackageError::InvalidDimension(format!(
+                "{} tool diameter {diameter}",
+                drill.source
+            )));
+        }
+        tools.entry(diameter).or_default().push(drill);
     }
     let mut output = String::from("M48\n;FILE_FORMAT=4:6\nMETRIC,TZ\n");
     writeln!(
@@ -1778,48 +2100,33 @@ fn excellon(
         if plated { "PTH" } else { "NPTH" },
     )
     .expect("writing to String cannot fail");
-    for (index, (_, (diameter, _))) in tools.iter().enumerate() {
-        let diameter = finite(&(diameter.clone() * millimeter_factor.clone()))
-            .ok_or_else(|| FabricationPackageError::NonFiniteDrill("tool diameter".into()))?;
-        writeln!(output, "T{:02}C{diameter:.6}", index + 1).expect("writing to String cannot fail");
+    for (index, diameter) in tools.keys().enumerate() {
+        writeln!(output, "T{:02}C{diameter}", index + 1).expect("writing to String cannot fail");
     }
     output.push_str("%\nG90\nG05\n");
-    for (index, (_, (_, hits))) in tools.iter().enumerate() {
+    for (index, hits) in tools.values().enumerate() {
         writeln!(output, "T{:02}", index + 1).expect("writing to String cannot fail");
         for hit in hits {
+            let coordinate = |value: &Real| {
+                cam_coordinate(&(value.clone() * millimeter_factor.clone()), &hit.source)
+            };
             match &hit.shape {
                 DrillShape::Round { .. } => {
-                    let x =
-                        excellon_coordinate(&(hit.center.x.clone() * millimeter_factor.clone()))
-                            .ok_or_else(|| {
-                                FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                            })?;
-                    let y =
-                        excellon_coordinate(&(hit.center.y.clone() * millimeter_factor.clone()))
-                            .ok_or_else(|| {
-                                FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                            })?;
+                    let x = coordinate(&hit.center.x)?;
+                    let y = coordinate(&hit.center.y)?;
                     writeln!(output, "X{x}Y{y}").expect("writing to String cannot fail");
                 }
                 DrillShape::Slot { start, end, .. } => {
-                    let start_x =
-                        excellon_coordinate(&(start.x.clone() * millimeter_factor.clone()))
-                            .ok_or_else(|| {
-                                FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                            })?;
-                    let start_y =
-                        excellon_coordinate(&(start.y.clone() * millimeter_factor.clone()))
-                            .ok_or_else(|| {
-                                FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                            })?;
-                    let end_x = excellon_coordinate(&(end.x.clone() * millimeter_factor.clone()))
-                        .ok_or_else(|| {
-                        FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                    })?;
-                    let end_y = excellon_coordinate(&(end.y.clone() * millimeter_factor.clone()))
-                        .ok_or_else(|| {
-                        FabricationPackageError::NonFiniteDrill(hit.source.clone())
-                    })?;
+                    let start_x = coordinate(&start.x)?;
+                    let start_y = coordinate(&start.y)?;
+                    let end_x = coordinate(&end.x)?;
+                    let end_y = coordinate(&end.y)?;
+                    if start_x == end_x && start_y == end_y {
+                        return Err(FabricationPackageError::InvalidDimension(format!(
+                            "{} collapsed slot",
+                            hit.source
+                        )));
+                    }
                     writeln!(output, "G00X{start_x}Y{start_y}")
                         .expect("writing to String cannot fail");
                     output.push_str("M15\n");
@@ -1833,27 +2140,43 @@ fn excellon(
     Ok(output)
 }
 
+/// Project a job dimension to binary64 and discard nonfinite conversions.
 fn finite(value: &Real) -> Option<f64> {
     value.to_f64_lossy().filter(|value| value.is_finite())
 }
 
-fn excellon_coordinate(value: &Real) -> Option<String> {
-    let scaled = (finite(value)? * 1_000_000.0).round();
-    if scaled < i64::MIN as f64 || scaled > i64::MAX as f64 {
-        return None;
-    }
-    let scaled = scaled as i64;
-    if scaled < 0 {
-        Some(format!("-{:010}", scaled.unsigned_abs()))
-    } else {
-        Some(format!("{scaled:010}"))
-    }
+/// Round directly to six decimal places, ties to even. Propagate a failed
+/// enclosure decision at the −4096 refinement floor with its source identity.
+fn cam_decimal(value: &Real, field: &str) -> Result<String, FabricationPackageError> {
+    value
+        .try_fixed_decimal(6, -4096)
+        .map_err(|source| FabricationPackageError::Projection {
+            field: field.into(),
+            source,
+        })
 }
 
-fn gerber_coordinate(value: &Real) -> Option<String> {
-    excellon_coordinate(value)
+/// Encode an absolute coordinate or signed arc offset in ten unsigned digits
+/// plus an optional minus sign. Check width after rounding, including carry.
+fn cam_coordinate(value: &Real, field: &str) -> Result<String, FabricationPackageError> {
+    let decimal = cam_decimal(value, field)?;
+    let magnitude = decimal.trim_start_matches('-');
+    if magnitude.len() > 11 {
+        return Err(FabricationPackageError::InvalidDimension(format!(
+            "{field} coordinate {decimal}"
+        )));
+    }
+    let mut encoded = String::with_capacity(11);
+    if decimal.starts_with('-') && magnitude != "0.000000" {
+        encoded.push('-');
+    }
+    encoded.extend(std::iter::repeat_n('0', 11 - magnitude.len()));
+    encoded.extend(magnitude.chars().filter(|&c| c != '.'));
+    Ok(encoded)
 }
 
+/// Replace each character outside ASCII letters, digits, hyphen and underscore
+/// with one underscore. The caller checks the resulting paths for collisions.
 fn sanitize(value: &str) -> String {
     value
         .chars()

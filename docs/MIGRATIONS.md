@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit fabrication inventories and rounding (2026-12-15)
+
+Regenerate fabrication packages and their digests together. Board profiles,
+component positions, rotation, drill dimensions and electrical-test points
+now use six-place decimal rounding directly from `Real`, with ties to even.
+Excellon tools are grouped and numbered by the emitted diameter string.
+Review any downstream tooling that depends on tool numbers. A slot must
+retain distinct ends and every tool must retain positive width. Profile,
+component and drill coordinate magnitudes must round below 10,000 mm.
+Copper and process images still use the csgrs Gerber projector. Keep
+the original model and materialization report for source-level checks.
+
+Match the new `FabricationPackageError` cases `Projection`, `InvalidDimension`,
+`DuplicateFile` and `LayerInventory`. Scalar projection errors retain
+`hyperreal::Problem` through `Error::source`. The older `NonFiniteDrill`
+case remains available. Resolve duplicate layer names after filename
+sanitization, including clashes with `Profile` and process filenames.
+Regenerate missing or stale aggregates from the source layout.
+
+Match `DuplicateFile`, `DuplicateEntry`, `DuplicateManifest` and
+`PackageSummaryMismatch` in `FabricationIntegrityIssue`. The schema remains
+at version 10. For CAM replay supply one canonical manifest, one board
+profile and one Gerber Job with one correctly attributed row per payload.
+Supply one IPC-D-356 file when the manifest lists points. Include the
+ordered test-point table even if a separate count is present. Replay
+checks the files. Call `verify_integrity` as well to check the retained
+in-memory package summary.
+
 ## Hypercircuit KiCad schematic frames (2026-12-15)
 
 Regenerate flat drawings and every file in a book from the circuit

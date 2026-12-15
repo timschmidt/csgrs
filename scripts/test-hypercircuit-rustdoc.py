@@ -62,6 +62,23 @@ def check(inventory, root):
             "KiCadExportError", "KiCadExportOmission", "KiCadExportOptions", "KiCadExportReport",
             "KiCadNumericProjection", "KiCadProjectNetClassProjection",
         })
+    if "fabrication" in modules:
+        files.add(str(source.with_name("fabrication.rs")))
+        required.update({
+            "FABRICATION_MANIFEST_SCHEMA", "FABRICATION_MANIFEST_VERSION",
+            "FabricationContourProjectionPolicy", "FabricationExportOptions", "FabricationFile",
+            "FabricationFileKind", "FabricationIntegrityIssue", "FabricationLengthUnit",
+            "FabricationManifest", "FabricationManifestError", "FabricationManifestFile",
+            "FabricationPackage", "FabricationPackageError", "FabricationTestPoint",
+            "FabricationTestPointKind", "GERBER_JOB_FORMAT_REVISION",
+            "GERBER_JOB_SCHEMA_REVISION", "GERBER_LAYER_FORMAT_REVISION",
+        })
+    if "drc" in modules:
+        required.update({
+            "FabricationCamRoundTripIssue", "FabricationCamRoundTripReport",
+            "FabricationExcellonRoundTripEvidence", "FabricationGerberRoundTripEvidence",
+            "FabricationIpc356RoundTripEvidence",
+        })
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (
             "kicad_library.rs", "interchange.rs", "edit.rs", "edit/replay.rs",

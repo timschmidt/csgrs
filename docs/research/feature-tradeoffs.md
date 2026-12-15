@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit fabrication export and replay (15 December 2026)
+
+Keep checked rounding, aggregate validation and unique inventory paths.
+Recheck the cost of the ordered indexes on multilayer production boards
+at the next coordinated release. The development probe exported a
+two-layer board with a via, front mask and nonplated slot, verified its
+inventory and dropped the package. Both builds produced matching SHA-256
+digests of the manifest including payload digests in all four cases.
+
+Each cell gives allocation requests including reallocations and requested
+bytes after warm-up. Two processes per build repeated the counts. The
+policy labels refer to materialization before measurement.
+
+| Source units and policy | `a64d187ba` | Retained |
+| --- | ---: | ---: |
+| Millimetres, STRICT | 261,441 / 15,423,332 | 261,440 / 15,422,843 |
+| Mils, STRICT | 42,063 / 2,462,481 | 42,064 / 2,462,017 |
+| Millimetres, APPROXIMATE_512 | 261,401 / 15,416,292 | 261,400 / 15,415,803 |
+| Mils, APPROXIMATE_512 | 42,063 / 2,462,481 | 42,064 / 2,462,017 |
+
+On x86_64 Linux with `geometry` the development rlib grew from
+103,324,500 to 103,927,264 bytes. Summed object text grew from
+12,149,530 to 12,267,532 bytes and linked probe text from 32,353,983
+to 32,538,443. These figures exclude DRC parsing and leave elapsed
+time, peak memory and shipped size open. See the [audit](rustdoc-audit.md)
+for the separate all-feature dispatch measurements.
+
 ### Hypercircuit KiCad schematic projection (15 December 2026)
 
 Keep the coordinate conversions verified by KiCad netlists. Reconstruct

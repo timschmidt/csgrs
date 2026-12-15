@@ -41537,6 +41537,69 @@ Verified 36 files (137,080 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `6135307d35c99e7c909be0b4d075a823d64ab9c2f5a6a33031b4cb8cc1e33510`.
 
+## Hypercircuit fabrication projections and CAM replay (15 December 2026)
+
+Reviewed `crates/hypercircuit/src/fabrication.rs` and the changed
+`crates/hypercircuit/tests/fabrication.rs` against `a64d187ba`.
+Traced the materializer's union and projection paths, stackup, placement
+transforms, csgrs Gerber projection and HyperDRC consumers. The contract
+covers an unchanged layout and its aggregated report, the emitted
+manufacturing files and replay of externally supplied package bytes
+(P6, P19, P29–30 and P35–37).
+
+- The baseline accepted duplicate paths and inventory rows, inconsistent
+  summaries, incomplete aggregates and collisions with reserved filenames.
+  Match one image per populated layer or process role with the source
+  count and reject blockers. Reject missing mapped pads. Check the
+  retained inventory against the member names, roles, digests and summary.
+- Reproduced clean CAM reports on a bare manifest, missing point table,
+  contradictory units and repeated job rows. Require one profile and job,
+  check the board and payload attributes, and reconcile ordered electrical
+  records with their table and count. The tests restore canonical JSON
+  and recompute altered payload digests to isolate semantic failures.
+- The old writer emitted eleven-digit magnitudes, a zero tool and a
+  collapsed slot. It disagreed across formats at a decimal tie and
+  accepted an undecided symbolic zero. Round directly to six places,
+  ties to even, and preserve scalar causes through `Error::source`.
+  Check field width after carry and group tools by emitted width.
+  See [migration notes](../MIGRATIONS.md) for regeneration and enum changes.
+
+Keep the materialization report for certainty. Matching counts do not
+prove the supplied unions came from the given board. Copper and process
+images still pass through the separate csgrs linearization and binary64
+encoder. The CAM checks do not prove set preservation, drill placement
+or production readiness. The manufacturing files remain projections.
+
+### Checks and limits
+
+With `--features geometry` and `--all-features` respectively, warnings-denied
+private HTML and JSON found 164/164 and 230/230 authored fabrication items,
+5/5 and 6/6 integration support items and documentation on all 13 and 17
+expanded fabrication tests. The paired guard checked 646 and 773 root
+re-exports. Inspected six rendered pages. Seven single-item documentation
+deletions failed the guard. Across the all-feature library 10,046/10,411
+authored items have documentation. The remaining gaps are materialization
+(117) and authoring (248). This inventory excludes derived trait members.
+
+The focused Cargo selections passed 118 and 284 tests before the last
+test additions. Final fabrication runs passed 13 and 17 tests. The
+all-feature selection covered curved outlines, routing, stitching, project,
+release, workflow and dispatch consumers. The curved example reported
+two projections. Both configurations passed focused Clippy with warnings
+denied, private Cargo docs and one doctest each. Workspace formatting,
+the scope and field fixtures, repository budget and evidence tests passed.
+
+The four packages in the [tradeoff ledger](feature-tradeoffs.md) retained
+matching manifest digests. All-feature scalar dispatch totals moved from
+486,583 / 77,466 / 486,573 / 77,466 to 486,579 / 77,454 / 486,569 / 77,454
+with checked rounding. No production performance claim. Full CI was
+waived. The unrelated release HyperDRC timing failure remains open.
+
+Verified 37 files (180,723 bytes) on local evidence branch
+`rustdoc-fabrication-20261215` at `77d543efe4cd7d6dcb8ef041f3fbce411806f1c8`.
+The digest in `docs/evidence-archive.tsv` is
+`6ae62890a668e96ac1665a78539c4f0e5796b299eef07c28480e72b7f14c17c2`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41545,8 +41608,8 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with materialization, fabrication and KiCad
-import. Trace process coverage when aggregation is disabled or blocked,
+Continue Hypercircuit with materialization and authoring.
+Trace process coverage when aggregation is disabled or blocked,
 inherited materialization certainty and capability profile digest failures.
 Check direct native claim ID duplication and role subject names containing
 colons. Follow subprocess pipes held by descendants after child exit.

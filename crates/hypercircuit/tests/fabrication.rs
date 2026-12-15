@@ -43,13 +43,8 @@ fn demo_font() -> Vec<u8> {
         .collect()
 }
 
-/// Require aggregated copper before exporting a via with an open front
-/// mask, a tented back and a separate nonplated slot. Check file roles,
-/// synthetic zone metadata, manifest migration and corruption detection.
-/// With DRC enabled, reparse the package and challenge the drill count,
-/// missing manifest and altered connectivity.
-#[test]
-fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
+/// Build a two-layer via, a separate routed slot and synthetic zone evidence.
+fn via_board() -> (Circuit, PcbLayout, hypercircuit::PcbMaterializationReport) {
     let signal = NetId::new("SIGNAL").unwrap();
     let circuit = Circuit::new(
         CircuitId::new("fab").unwrap(),
@@ -145,6 +140,17 @@ fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
             pruned_unconnected_islands: 1,
             pruned_below_area_islands: 0,
         });
+    (circuit, layout, materialized)
+}
+
+/// Require aggregated copper before exporting a via with an open front
+/// mask, a tented back and a separate nonplated slot. Check file roles,
+/// synthetic zone metadata, manifest migration and corruption detection.
+/// With DRC enabled, reparse the package and challenge the drill count,
+/// missing manifest and altered connectivity.
+#[test]
+fn certified_layer_images_emit_x2_copper_and_plated_excellon_files() {
+    let (circuit, layout, materialized) = via_board();
     let feature_only = layout
         .materialize(
             &circuit,
@@ -600,6 +606,12 @@ fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
     assert!(materialized.process_layers.iter().any(|image| {
         image.role == ProcessLayerRole::BackSilkscreen && image.source_feature_count == 2
     }));
+    let mut stale = layout.clone();
+    stale.land_patterns[0].pin_map[0].pad = PadId::new("removed").unwrap();
+    assert!(matches!(
+        FabricationPackage::from_materialization(&stale, &materialized),
+        Err(FabricationPackageError::Gerber(detail)) if detail.contains("missing pad removed")
+    ));
     let text_evidence = materialized.production_text.as_ref().unwrap();
     assert_eq!(text_evidence.font_name, "ttf-parser-demo");
     assert_eq!(text_evidence.sha256.len(), 64);
@@ -765,4 +777,325 @@ fn pad_and_artwork_intent_emit_unit_aware_mask_paste_and_legend_images() {
                 | ProcessMaterializationOmission::TextFontRejected { .. }
         )));
     }
+}
+
+/// Produce an intact reference inventory with one connected via.
+fn via_package() -> FabricationPackage {
+    let (_, layout, report) = via_board();
+    FabricationPackage::from_materialization(&layout, &report).unwrap()
+}
+
+/// A second copy must not be hidden by the first matching digest.
+#[test]
+fn duplicate_payload_is_ambiguous() {
+    let mut package = via_package();
+    let mut extra = package.files[0].clone();
+    extra.bytes.clear();
+    package.files.push(extra);
+    assert!(
+        package
+            .verify_integrity()
+            .contains(&FabricationIntegrityIssue::DuplicateFile(
+                package.files[0].name.clone()
+            ))
+    );
+    #[cfg(feature = "drc")]
+    assert!(!package.audit_cam_round_trip().is_release_clean());
+}
+
+/// A repeated manifest row cannot account for the same payload twice.
+#[test]
+fn repeated_inventory_entry_is_ambiguous() {
+    let mut package = via_package();
+    package
+        .manifest
+        .files
+        .push(package.manifest.files[0].clone());
+    assert_eq!(
+        package.manifest.verify_files(&package.files),
+        [FabricationIntegrityIssue::DuplicateEntry(
+            package.manifest.files[0].name.clone()
+        )]
+    );
+}
+
+/// Even a byte-identical manifest at another path breaks single-manifest replay.
+#[test]
+fn package_requires_one_manifest() {
+    let mut package = via_package();
+    let mut extra = package
+        .files
+        .iter()
+        .find(|f| f.kind == FabricationFileKind::Manifest)
+        .unwrap()
+        .clone();
+    extra.name = "other.json".into();
+    package.files.push(extra);
+    assert_eq!(
+        package.verify_integrity(),
+        [FabricationIntegrityIssue::DuplicateManifest]
+    );
+}
+
+/// The package's convenience totals must agree with the canonical bytes.
+#[test]
+fn package_totals_follow_manifest() {
+    let mut package = via_package();
+    package.represented_drills += 1;
+    assert_eq!(
+        package.verify_integrity(),
+        [FabricationIntegrityIssue::PackageSummaryMismatch]
+    );
+}
+
+/// Exercise both separator folding and the reserved board profile path.
+#[test]
+fn conductor_names_cannot_overwrite_other_files() {
+    let (_, mut layout, report) = via_board();
+    for name in ["F_Cu", "Profile", "F_Mask"] {
+        layout.stackup.layers[1].name = name.into();
+        assert!(
+            matches!(FabricationPackage::from_materialization(&layout, &report),
+                Err(FabricationPackageError::DuplicateFile(path)) if path == format!("fab-{name}.gbr")),
+            "{name}"
+        );
+    }
+}
+
+/// Removing an image must invalidate its source count even when aggregation was requested.
+#[test]
+fn every_source_needs_its_layer_image() {
+    let (_, layout, report) = via_board();
+    for change in 0..6 {
+        let mut broken = report.clone();
+        match change {
+            0 => broken.copper_layers.clear(),
+            1 => broken.process_layers.clear(),
+            2 => broken.copper_layers.push(report.copper_layers[0].clone()),
+            3 => broken.process_layers[0].source_feature_count += 1,
+            4 => broken.copper_layers[0].blocker = Some("undecided".into()),
+            _ => broken.process_layers[0].blocker = Some("undecided".into()),
+        }
+        let error = FabricationPackage::from_materialization(&layout, &broken).unwrap_err();
+        match change {
+            4 => assert!(matches!(
+                error,
+                FabricationPackageError::BlockedCopperLayer { layer: 0, blocker }
+                    if blocker == "undecided"
+            )),
+            5 => assert!(matches!(
+                error,
+                FabricationPackageError::BlockedProcessLayer {
+                    role: ProcessLayerRole::FrontSolderMask, blocker
+                } if blocker == "undecided"
+            )),
+            _ => assert!(
+                matches!(error, FabricationPackageError::LayerInventory(_)),
+                "{change}"
+            ),
+        }
+    }
+}
+
+/// A rounded magnitude of ten thousand needs an eleventh digit.
+#[test]
+fn drill_coordinates_fit_declared_four_six_format() {
+    let (_, layout, mut report) = via_board();
+    report.drills[0].center.x = "-9999.999999".parse().unwrap();
+    let package = FabricationPackage::from_materialization(&layout, &report).unwrap();
+    assert!(package.files.iter().any(|f| {
+        f.kind == FabricationFileKind::Excellon
+            && std::str::from_utf8(&f.bytes)
+                .unwrap()
+                .contains("X-9999999999Y0005000000")
+    }));
+    for x in ["9999.9999995", "-10000"] {
+        report.drills[0].center.x = x.parse().unwrap();
+        assert!(
+            matches!(
+                FabricationPackage::from_materialization(&layout, &report),
+                Err(FabricationPackageError::InvalidDimension(_))
+            ),
+            "{x}"
+        );
+    }
+}
+
+/// A positive diameter below half a grid step cannot produce a usable tool.
+#[test]
+fn drill_tool_must_survive_projection() {
+    let (_, layout, mut report) = via_board();
+    report.drills[0].shape = DrillShape::Round {
+        diameter: "0.0000004".parse().unwrap(),
+    };
+    assert!(matches!(
+        FabricationPackage::from_materialization(&layout, &report),
+        Err(FabricationPackageError::InvalidDimension(_))
+    ));
+}
+
+/// Check exact decimal ties on the shared drill and electrical-test grid.
+#[test]
+fn projected_via_uses_one_rounding_rule() {
+    let (_, layout, mut report) = via_board();
+    let point = Point2::new("1.0000005".parse().unwrap(), "-1.0000015".parse().unwrap());
+    report.drills[0].center = point.clone();
+    for feature in &mut report.copper_features {
+        feature.anchor = point.clone();
+    }
+    let package = FabricationPackage::from_materialization(&layout, &report).unwrap();
+    let drill = package
+        .files
+        .iter()
+        .find(|f| f.name.ends_with("-PTH.drl"))
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&drill.bytes)
+            .unwrap()
+            .contains("X0001000000Y-0001000002\n")
+    );
+    let point = &package.manifest.test_points[0];
+    assert_eq!((&*point.x_mm, &*point.y_mm), ("1.000000", "-1.000002"));
+}
+
+/// Restore the canonical envelope after a deliberate semantic edit.
+#[cfg(feature = "drc")]
+fn repack(package: &mut FabricationPackage) {
+    let manifest = package
+        .files
+        .iter_mut()
+        .find(|f| f.kind == FabricationFileKind::Manifest)
+        .unwrap();
+    manifest.bytes = serde_json::to_vec_pretty(&package.manifest).unwrap();
+    manifest.bytes.push(b'\n');
+    assert!(package.verify_integrity().is_empty());
+}
+
+/// The scalar count cannot replace the missing per-point identities.
+#[cfg(feature = "drc")]
+#[test]
+fn replay_requires_the_test_point_table() {
+    let mut package = via_package();
+    package.manifest.test_points.clear();
+    repack(&mut package);
+    assert!(!package.audit_cam_round_trip().is_release_clean());
+}
+
+/// Removing all files and clearing counts cannot turn a manifest into a board.
+#[cfg(feature = "drc")]
+#[test]
+fn replay_requires_a_profile_and_job() {
+    let mut package = via_package();
+    package
+        .files
+        .retain(|f| f.kind == FabricationFileKind::Manifest);
+    package.manifest.files.clear();
+    package.manifest.test_points.clear();
+    package.manifest.represented_test_points = 0;
+    package.manifest.represented_drills = 0;
+    package.represented_drills = 0;
+    package.manifest.represented_copper_features = 0;
+    package.represented_copper_features = 0;
+    package.manifest.represented_process_features = 0;
+    package.represented_process_features = 0;
+    repack(&mut package);
+    assert!(!package.audit_cam_round_trip().is_release_clean());
+}
+
+/// A valid digest cannot repair repeated job paths or incorrect file metadata.
+#[cfg(feature = "drc")]
+#[test]
+fn job_rows_must_match_each_file_once() {
+    use sha2::{Digest, Sha256};
+    for change in 0..6 {
+        let mut package = via_package();
+        let job = package
+            .files
+            .iter_mut()
+            .find(|f| f.kind == FabricationFileKind::GerberJob)
+            .unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&job.bytes).unwrap();
+        let rows = value["FilesAttributes"].as_array_mut().unwrap();
+        match change {
+            0 => rows.push(rows[0].clone()),
+            1 => rows.push(serde_json::json!({})),
+            2 => rows[0]["FileFormat"] = "Excellon".into(),
+            3 => rows[0]["FileFunction"] = "Profile,NP".into(),
+            4 => rows[0]["FilePolarity"] = "Negative".into(),
+            _ => value["GeneralSpecs"]["ProjectId"]["Name"] = "another-board".into(),
+        }
+        job.bytes = serde_json::to_vec(&value).unwrap();
+        let entry = package
+            .manifest
+            .files
+            .iter_mut()
+            .find(|f| f.name == job.name)
+            .unwrap();
+        entry.byte_len = job.bytes.len() as u64;
+        entry.sha256 = format!("{:x}", Sha256::digest(&job.bytes));
+        repack(&mut package);
+        assert!(
+            package
+                .audit_cam_round_trip()
+                .issues
+                .iter()
+                .any(|issue| matches!(
+                    issue,
+                    hypercircuit::FabricationCamRoundTripIssue::GerberJob { .. }
+                )),
+            "{change}"
+        );
+    }
+}
+
+/// Distinct slot endpoints can round to the same coordinate pair.
+#[test]
+fn routed_slot_needs_nonzero_projected_length() {
+    let (_, layout, mut report) = via_board();
+    let DrillShape::Slot { start, end, .. } = &mut report.drills[1].shape else {
+        panic!("expected slot")
+    };
+    end.x = start.x.clone() + "0.0000003".parse::<Real>().unwrap();
+    assert!(matches!(
+        FabricationPackage::from_materialization(&layout, &report),
+        Err(FabricationPackageError::InvalidDimension(detail)) if detail.contains("collapsed slot")
+    ));
+}
+
+/// The CAM unit is fixed even for designs authored in inches.
+#[cfg(feature = "drc")]
+#[test]
+fn replay_rejects_conflicting_output_units() {
+    let mut package = via_package();
+    package.manifest.output_length_unit = FabricationLengthUnit::Inch;
+    repack(&mut package);
+    assert!(package.audit_cam_round_trip().issues.iter().any(|issue| matches!(
+        issue,
+        hypercircuit::FabricationCamRoundTripIssue::Manifest(detail) if detail.contains("millimetre")
+    )));
+}
+
+#[path = "support/symbolic.rs"]
+mod symbolic;
+
+/// Preserve an undecided coordinate as a scalar error and allow an exact retry.
+#[test]
+fn drill_projection_retains_the_scalar_cause() {
+    use std::error::Error as _;
+
+    let (_, layout, mut report) = via_board();
+    let original = report.drills[0].center.x.clone();
+    report.drills[0].center.x = symbolic::symbolic_zero();
+    let error = FabricationPackage::from_materialization(&layout, &report).unwrap_err();
+    assert!(matches!(
+        &error,
+        FabricationPackageError::Projection { field, .. } if field == &report.drills[0].source
+    ));
+    assert!(matches!(
+        error.source().unwrap().downcast_ref::<hyperreal::Problem>(),
+        Some(hyperreal::Problem::UnknownZero)
+    ));
+    report.drills[0].center.x = original;
+    let retry = FabricationPackage::from_materialization(&layout, &report).unwrap();
+    assert!(retry.verify_integrity().is_empty());
 }

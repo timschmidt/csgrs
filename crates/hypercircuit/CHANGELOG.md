@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Regenerate fabrication files for checked six-place rounding and
+  projected tool numbering. Handle the new inventory and projection
+  errors and review the stricter CAM replay requirements in the
+  [migration notes](../../docs/MIGRATIONS.md).
 - Regenerate KiCad schematics to correct pin connections, library
   coordinates, placement rotations and shared references. Review
   legacy frame receipts and new export errors in the
