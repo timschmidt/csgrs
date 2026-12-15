@@ -73,6 +73,45 @@ pub(crate) fn expand_copper_layer(
     true
 }
 
+/// KiCad keeps the board's numeric X and Y axes, but positive file angles
+/// map (x, y) to (y, -x) at 90 degrees. The file already reflects rear
+/// coordinates. Pad and text angles are absolute in the file and local in
+/// a native land pattern. Preserve signed turns without reducing modulo 360.
+#[derive(Clone, Copy)]
+pub(crate) struct FootprintFrame<'a> {
+    /// Face on which the pattern is mounted.
+    pub(crate) side: BoardSide,
+    /// Footprint angle in KiCad degrees, opposite to the native placement angle.
+    pub(crate) rotation: &'a Real,
+}
+
+impl FootprintFrame<'_> {
+    /// Convert a local X coordinate in either direction. Reflection is its own inverse.
+    pub(crate) fn x(self, value: Real) -> Real {
+        match self.side {
+            BoardSide::Front => value,
+            BoardSide::Back => -value,
+        }
+    }
+
+    /// Undo the footprint turn, accounting for the reversal of local angles
+    /// under the rear reflection. The file default of zero is board-relative.
+    pub(crate) fn local_angle(self, absolute: &Real) -> Real {
+        match self.side {
+            BoardSide::Front => self.rotation - absolute,
+            BoardSide::Back => absolute - self.rotation,
+        }
+    }
+
+    /// Apply the inverse of [`Self::local_angle`] before decimal projection.
+    fn absolute_angle(self, local: &Real) -> Real {
+        match self.side {
+            BoardSide::Front => self.rotation - local,
+            BoardSide::Back => self.rotation + local,
+        }
+    }
+}
+
 /// Walk the four corners of a local, axis-aligned KiCad rectangle from its authored start.
 pub(crate) fn rectangle_vertices(start: Point2, end: Point2) -> [Point2; 4] {
     let second = Point2::new(end.x.clone(), start.y.clone());
@@ -101,7 +140,8 @@ impl Default for KiCadExportOptions {
 pub struct KiCadNumericProjection {
     /// Semantic source field.
     pub field: String,
-    /// Display of the retained scalar, which can include symbolic expressions.
+    /// Display of the retained scalar before conversion to the file's axes
+    /// and angles. It can include symbolic expressions.
     pub source: String,
     /// Trimmed token before any unit suffix. Omitted segments can still have projected fields.
     pub emitted: String,
@@ -428,6 +468,9 @@ impl PcbLayout {
     /// The 20240108 writer assigns up to 32 conductors in stack order.
     /// It reports canonical name changes and fails on missing copper indices.
     /// Pad and artwork copper names refer to physical conductors after placement.
+    /// The board retains numeric X and Y coordinates. A footprint carries the
+    /// opposite rotation in KiCad degrees. Rear geometry already includes the
+    /// local X reflection in the file. Pad and text angles are board-relative.
     /// Both companions use the same resolved net classes. Inspect policy
     /// omissions even when the report has no custom rules.
     ///
@@ -550,9 +593,11 @@ impl PcbLayout {
                 &format!("placement.{}.y", placement.instance.as_str()),
                 &placement.position.y,
             )?;
-            let rotation = emitter.number(
+            let file_angle = -&placement.rotation_degrees;
+            let rotation = emitter.projected_number(
                 &format!("placement.{}.rotation", placement.instance.as_str()),
                 &placement.rotation_degrees,
+                &file_angle,
             )?;
             writeln!(
                 emitter.board,
@@ -569,7 +614,10 @@ impl PcbLayout {
             .map_err(|_| KiCadExportError::Formatting)?;
             let layers = FootprintLayers {
                 stackup: &self.stackup,
-                side: placement.side,
+                frame: FootprintFrame {
+                    side: placement.side,
+                    rotation: &file_angle,
+                },
                 conductors: &conductor_layers,
             };
             for pad in &pattern.pads {
@@ -909,6 +957,16 @@ impl Emitter {
     /// Require certified nearest-even fixed digits, trim fractional zeros and normalize
     /// rounded negative zero. Only successful conversions append an audit row.
     fn number(&mut self, field: &str, value: &Real) -> Result<String, KiCadExportError> {
+        self.projected_number(field, value, value)
+    }
+
+    /// Round the converted scalar once while keeping the native source in the audit.
+    fn projected_number(
+        &mut self,
+        field: &str,
+        source: &Real,
+        value: &Real,
+    ) -> Result<String, KiCadExportError> {
         let mut emitted = value
             .try_fixed_decimal(self.options.decimal_places, -4096)
             .map_err(|source| KiCadExportError::DecimalProjection {
@@ -928,7 +986,7 @@ impl Emitter {
         }
         self.projections.push(KiCadNumericProjection {
             field: field.to_owned(),
-            source: value.to_string(),
+            source: source.to_string(),
             emitted: emitted.clone(),
         });
         Ok(emitted)
@@ -1449,19 +1507,32 @@ fn emit_contour(
 struct FootprintLayers<'a> {
     /// Validated front-to-back stack, including nonconductors.
     stackup: &'a crate::PcbStackup,
-    /// Side of this instance of the pattern.
-    side: BoardSide,
+    /// Side and board rotation shared by this instance's pads and graphics.
+    frame: FootprintFrame<'a>,
     /// Canonical board names keyed by routing ID.
     conductors: &'a [ConductorLayer],
 }
 
 impl FootprintLayers<'_> {
+    /// Emit one local abscissa after applying the mounting face exactly once.
+    fn emit_x(
+        &self,
+        emitter: &mut Emitter,
+        field: &str,
+        x: &Real,
+    ) -> Result<String, KiCadExportError> {
+        match self.frame.side {
+            BoardSide::Front => emitter.number(field, x),
+            BoardSide::Back => emitter.projected_number(field, x, &self.frame.x(x.clone())),
+        }
+    }
+
     /// Look up a copper name after placement. Report an absent local ID
     /// before it can become a reference to an unrelated conductor.
     fn copper(&self, layer: TraceLayer) -> Result<&str, KiCadExportError> {
         let placed = self
             .stackup
-            .placed_layer(layer, self.side)
+            .placed_layer(layer, self.frame.side)
             .ok_or(KiCadExportError::UnknownCopperLayer(layer))?;
         layer_name(self.conductors, placed)
     }
@@ -1515,7 +1586,8 @@ fn emit_pad(
         }
         (pad.id.as_str(), None)
     };
-    let x = emitter.number(
+    let x = layers.emit_x(
+        emitter,
         &format!(
             "land_pattern.{}.pad.{}.x",
             pattern.id.as_str(),
@@ -1531,13 +1603,14 @@ fn emit_pad(
         ),
         &pad.center.y,
     )?;
-    let rotation = emitter.number(
+    let rotation = emitter.projected_number(
         &format!(
             "land_pattern.{}.pad.{}.rotation",
             pattern.id.as_str(),
             pad.id.as_str()
         ),
         &pad.rotation_degrees,
+        &layers.frame.absolute_angle(&pad.rotation_degrees),
     )?;
     let (shape, width, height) = match &pad.shape {
         PadShape::Circle { diameter } => ("circle", diameter, diameter),
@@ -1673,7 +1746,8 @@ fn emit_pad(
         write!(emitter.board, " (primitives (gr_poly (pts")
             .map_err(|_| KiCadExportError::Formatting)?;
         for (index, point) in vertices.iter().enumerate() {
-            let x = emitter.number(
+            let x = layers.emit_x(
+                emitter,
                 &format!(
                     "land_pattern.{}.pad.{}.vertex[{index}].x",
                     pattern.id.as_str(),
@@ -1746,9 +1820,9 @@ fn emit_land_pattern_graphic(
     let stroke = graphic_stroke(emitter, pattern, graphic, &prefix)?;
     match &graphic.primitive {
         LandPatternGraphicPrimitive::Line { start, end } => {
-            let x0 = emitter.number(&format!("{prefix}.start.x"), &start.x)?;
+            let x0 = layers.emit_x(emitter, &format!("{prefix}.start.x"), &start.x)?;
             let y0 = emitter.number(&format!("{prefix}.start.y"), &start.y)?;
-            let x1 = emitter.number(&format!("{prefix}.end.x"), &end.x)?;
+            let x1 = layers.emit_x(emitter, &format!("{prefix}.end.x"), &end.x)?;
             let y1 = emitter.number(&format!("{prefix}.end.y"), &end.y)?;
             writeln!(
                 emitter.board,
@@ -1757,11 +1831,12 @@ fn emit_land_pattern_graphic(
             .map_err(|_| KiCadExportError::Formatting)?;
         }
         LandPatternGraphicPrimitive::Circle { center, radius } => {
-            let center_x = emitter.number(&format!("{prefix}.center.x"), &center.x)?;
+            let center_x = layers.emit_x(emitter, &format!("{prefix}.center.x"), &center.x)?;
             let center_y = emitter.number(&format!("{prefix}.center.y"), &center.y)?;
-            let end_x = emitter.number(
+            let end_x = emitter.projected_number(
                 &format!("{prefix}.end.x"),
-                &(center.x.clone() + radius.clone()),
+                &(&center.x + radius),
+                &(layers.frame.x(center.x.clone()) + radius),
             )?;
             writeln!(
                 emitter.board,
@@ -1772,7 +1847,7 @@ fn emit_land_pattern_graphic(
         LandPatternGraphicPrimitive::Polygon { vertices, filled } => {
             write!(emitter.board, "    (fp_poly (pts").map_err(|_| KiCadExportError::Formatting)?;
             for (index, point) in vertices.iter().enumerate() {
-                let x = emitter.number(&format!("{prefix}.vertex[{index}].x"), &point.x)?;
+                let x = layers.emit_x(emitter, &format!("{prefix}.vertex[{index}].x"), &point.x)?;
                 let y = emitter.number(&format!("{prefix}.vertex[{index}].y"), &point.y)?;
                 write!(emitter.board, " (xy {x} {y})").map_err(|_| KiCadExportError::Formatting)?;
             }
@@ -1789,13 +1864,21 @@ fn emit_land_pattern_graphic(
             height,
             rotation_degrees,
         } => {
-            let x = emitter.number(&format!("{prefix}.position.x"), &position.x)?;
+            let x = layers.emit_x(emitter, &format!("{prefix}.position.x"), &position.x)?;
             let y = emitter.number(&format!("{prefix}.position.y"), &position.y)?;
-            let rotation = emitter.number(&format!("{prefix}.rotation"), rotation_degrees)?;
+            let rotation = emitter.projected_number(
+                &format!("{prefix}.rotation"),
+                rotation_degrees,
+                &layers.frame.absolute_angle(rotation_degrees),
+            )?;
+            let justify = match layers.frame.side {
+                BoardSide::Front => "",
+                BoardSide::Back => " (justify mirror)",
+            };
             let height = emitter.number(&format!("{prefix}.height"), height)?;
             writeln!(
                 emitter.board,
-                "    (fp_text user {} (at {x} {y} {rotation}) (layer {layer}) (effects (font (size {height} {height}) (thickness {stroke}))))",
+                "    (fp_text user {} (at {x} {y} {rotation}) (layer {layer}) (effects (font (size {height} {height}) (thickness {stroke})){justify}))",
                 quote(text)
             )
             .map_err(|_| KiCadExportError::Formatting)?;
@@ -1832,7 +1915,7 @@ fn graphic_layer(
     role: &LayerRole,
     layers: &FootprintLayers<'_>,
 ) -> Result<String, KiCadExportError> {
-    let swap = |front: &str, back: &str| match layers.side {
+    let swap = |front: &str, back: &str| match layers.frame.side {
         BoardSide::Front => front.to_owned(),
         BoardSide::Back => back.to_owned(),
     };

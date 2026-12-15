@@ -1,3 +1,6 @@
+//! Check LCEDA Pro archive records, edited placement and schematic replay.
+//! Reimport relies on the original circuit and definitions for connectivity.
+
 #![cfg(feature = "lceda")]
 
 use std::collections::BTreeMap;
@@ -20,10 +23,13 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Build an integer board coordinate in source millimeters.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Link a rotated single-pin symbol to a slotted footprint on a two-layer
+/// board. A second net supplies the forbidden connectivity edit.
 fn fixture() -> (Circuit, SchematicLayout, PcbLayout) {
     let signal = NetId::new("SIGNAL").unwrap();
     let other = NetId::new("OTHER_").unwrap();
@@ -230,6 +236,8 @@ fn fixture() -> (Circuit, SchematicLayout, PcbLayout) {
     (circuit, schematic, layout)
 }
 
+/// Compare repeated exports byte for byte, parse both halves of every
+/// record and check mil conversion, extension data and declared losses.
 #[test]
 fn exports_deterministic_parseable_pro_archive_with_authored_pcb_records() {
     let (circuit, schematic, layout) = fixture();
@@ -320,6 +328,7 @@ fn exports_deterministic_parseable_pro_archive_with_authored_pcb_records() {
     )));
 }
 
+/// Even a circuit-only export must reject zero fractional digits.
 #[test]
 fn rejects_zero_precision() {
     let (circuit, _, _) = fixture();
@@ -336,6 +345,9 @@ fn rejects_zero_precision() {
     assert_eq!(error, LcedaExportError::InvalidOptions);
 }
 
+/// Replay the exact value of an edited mil token and require a stable
+/// second import. Reject rewiring, missing PCB records, duplicate contour
+/// indices and invalid archive framing.
 #[test]
 fn supported_pcb_subset_imports_editor_changes_and_reexports_stably() {
     let (circuit, schematic, layout) = fixture();
@@ -461,6 +473,9 @@ fn supported_pcb_subset_imports_editor_changes_and_reexports_stably() {
     );
 }
 
+/// Move the symbol and wire bend, edit the label and replay those
+/// changes. Preserve the anchored pin and net, reject a changed net
+/// and require the schematic page.
 #[test]
 fn supported_schematic_presentation_imports_editor_changes_without_connectivity_changes() {
     let (circuit, schematic, layout) = fixture();
@@ -551,6 +566,9 @@ fn supported_schematic_presentation_imports_editor_changes_without_connectivity_
     assert_eq!(replay.schematic, edited.schematic);
 }
 
+/// Extract uncompressed members from the fixture's local headers. Check
+/// their bytes against a directory-based reader that verifies each CRC.
+/// Assumes the exporter's fixed-size headers and valid UTF-8 names.
 fn stored_zip_files(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut offset = 0;
@@ -566,9 +584,20 @@ fn stored_zip_files(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
         files.insert(name, bytes[content_start..content_start + size].to_vec());
         offset = content_start + size;
     }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), files.len());
+    for i in 0..archive.len() {
+        let mut member = archive.by_index(i).unwrap();
+        let mut contents = Vec::new();
+        std::io::Read::read_to_end(&mut member, &mut contents).unwrap();
+        assert_eq!(contents, files[member.name()]);
+    }
     files
 }
 
+/// Replace a unique, equal-length token inside a single stored member.
+/// Keep offsets fixed and update both checksum copies so the intended
+/// document edit reaches the importer in a valid archive.
 fn replace_archive_token(mut bytes: Vec<u8>, source: &[u8], replacement: &[u8]) -> Vec<u8> {
     assert_eq!(source.len(), replacement.len());
     let matches = bytes
@@ -577,27 +606,30 @@ fn replace_archive_token(mut bytes: Vec<u8>, source: &[u8], replacement: &[u8]) 
         .filter_map(|(index, value)| (value == source).then_some(index))
         .collect::<Vec<_>>();
     assert_eq!(matches.len(), 1);
-    bytes[matches[0]..matches[0] + source.len()].copy_from_slice(replacement);
     let edited = matches[0];
-    let mut offset = 0;
-    while bytes.get(offset..offset + 4) == Some(&0x0403_4b50_u32.to_le_bytes()) {
-        let size = u32::from_le_bytes(bytes[offset + 18..offset + 22].try_into().unwrap()) as usize;
-        let name_len =
-            u16::from_le_bytes(bytes[offset + 26..offset + 28].try_into().unwrap()) as usize;
-        let extra_len =
-            u16::from_le_bytes(bytes[offset + 28..offset + 30].try_into().unwrap()) as usize;
-        let content_start = offset + 30 + name_len + extra_len;
-        let content_end = content_start + size;
-        if edited >= content_start && edited < content_end {
-            let crc = test_crc32(&bytes[content_start..content_end]);
-            bytes[offset + 14..offset + 18].copy_from_slice(&crc.to_le_bytes());
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    for i in 0..archive.len() {
+        let member = archive.by_index(i).unwrap();
+        let start = usize::try_from(member.data_start()).unwrap();
+        let end = start + usize::try_from(member.size()).unwrap();
+        if edited >= start && edited + source.len() <= end {
+            assert_eq!(member.compression(), zip::CompressionMethod::Stored);
+            let local = usize::try_from(member.header_start()).unwrap() + 14;
+            let central = usize::try_from(member.central_header_start()).unwrap() + 16;
+            drop(member);
+            drop(archive);
+            bytes[edited..edited + source.len()].copy_from_slice(replacement);
+            let crc = test_crc32(&bytes[start..end]).to_le_bytes();
+            bytes[local..local + 4].copy_from_slice(&crc);
+            bytes[central..central + 4].copy_from_slice(&crc);
+            stored_zip_files(&bytes);
             return bytes;
         }
-        offset = content_end;
     }
     panic!("edited token was not inside a stored ZIP member");
 }
 
+/// Compute the reflected ZIP CRC-32 over one uncompressed member.
 fn test_crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffff_u32;
     for byte in bytes {

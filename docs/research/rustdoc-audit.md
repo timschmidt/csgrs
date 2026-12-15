@@ -40987,6 +40987,109 @@ Verified 98 files (383,719 bytes) on local evidence branch
 The digest in `docs/evidence-archive.tsv` is
 `d060926a9c445384abca2323aefd6fdcdf3b8a87c2f92bb1c191012a7ade811d`.
 
+## Hypercircuit KiCad coordinate frames and LCEDA archive fixtures (2026-12-15)
+
+Reproduced the placement errors on `84da2ed4a`. The layout and
+interchange contract (P6, P19, P29–P30 and P35–P37) requires the same
+physical pad on both sides through placement, file projection, reimport
+and subsequent consumers. A pad at (2, 1) on a footprint at (5, 5) with
+zero turn plotted at (7, 6) on the rear. Both 90° placements plotted
+at (6, 3). Five focused assertions failed against the old implementation.
+
+Reviewed the affected paths in `crates/hypercircuit/src/kicad.rs`,
+`crates/hypercircuit/src/kicad_import.rs` and
+`crates/hypercircuit/src/kicad_library.rs`. The file keeps the board's
+numeric X and Y axes. For footprint angle k and absolute pad angle a,
+the native placement turn is −k. The local pad turn is k − a on the
+front and a − k on the rear. Recover local X by reversing the rear
+reflection before comparing patterns. Footprint Edge.Cuts already
+include that reflection. Rotate them by −k and translate. The writer
+inverts the frame once per occurrence and records the source scalar
+before decimal projection. These are targeted reviews of interchange,
+not whole-file signoffs.
+
+- `crates/hypercircuit/tests/layout.rs` exercises front and rear file
+  tokens, local pattern sharing, fractional, omitted and signed angles,
+  custom pad vertices and artwork. `crates/hypercircuit/tests/curved_outline.rs`
+  checks the mounted cutout and `crates/hypercircuit/tests/kicad_library.rs`
+  covers standalone pad and text angles.
+- KiCad CLI 9.0.2 plotted the front and rear centers at (7, 6), (3, 6)
+  for zero and (4, 7), (4, 3) for 90°. A 30° local pad gave aperture
+  angles 330°, 30°, 240° and 300°. The independent pcbnew reader
+  recovered mirrored rear text at (4, 3) with angle 285°. This checks
+  placement. Custom copper shape fidelity, glyph rendering and 3D
+  models remain separate questions.
+- Reviewed `crates/hypercircuit/tests/lceda.rs` and
+  `crates/hypercircuit/examples/lceda_pro_export.rs` line by line.
+  Both token mutations previously failed an independent ZIP reader
+  because the central CRC stayed stale. The test helper locates the
+  unique stored payload, updates both checksums and reads every
+  entry to completion through the ZIP library before testing semantic
+  rejection. All four tests passed. The example ran in scratch and
+  unzip validated both archives. This does not establish production
+  central-directory validation.
+
+### Easyduino projection and downstream checks
+
+Compared all 228 occurrences and 1,227 placed pads across six pinned
+sources. KiCad 9.0.2 cannot read the complete version 10 projects.
+The independent placement check used their literal offsets, turns and
+faces in placement-only boards with rectangular diagnostic pads.
+The maximum absolute axis discrepancy was 0.375048 nm after integer
+rounding. Checked 34 footprint outline primitives against exact
+source coordinates, including arc radii and direction. Nano and Uno
+exteriors changed. The expanded records retained connectivity, pad
+identity, dimensions and layers. Restoring local angles reduced stored
+patterns from 166 to 130. Kept 15 existing radical spellings.
+`crates/hypercircuit/tests/easyduino.rs` now checks individual anchors
+and multiplicities in addition to the existing source and snapshot gates.
+
+| Board | Fast findings, old → new | Ordinary findings, old → new |
+| --- | ---: | ---: |
+| Nano | 227 → 51 | 266 → 231 |
+| Uno | 184 → 76 | 847 → 788 |
+| ESP32 | 166 → 42 | 911 → 784 |
+| ESP32S3 | 459 → 334 | 1,705 → 1,576 |
+| RP2040 | 319 → 173 | 1,347 → 1,197 |
+| STM32F103 | 456 → 186 | 1,388 → 1,066 |
+
+All six stale fast snapshots failed. Compared finding multiplicities,
+severity, evidence, positions and messages on both inputs. Only net
+constraint readiness changed there. The detailed differences include
+seven additions on Nano and five on STM32F103. A printed clearance
+and its threshold can coincide at six places. Inspect diagnostic
+precision and repeated evidence IDs separately. Ordinary differences
+also include mask checks. Per-board optimized runs with all features
+and with `drc,interchange` agreed on all six ordinary snapshots.
+Each board retains four release blockers. Uno also retains the profile
+Gerber arc radius discrepancy. The two-policy Nano aggregate passed
+on the byte-identical scratch candidate and the other eleven release
+tests passed on the tracked data. These runs were split by filter.
+
+### Checks and costs
+
+Focused layout, interchange and all-feature suites passed 207, 340
+and 427 tests respectively. Clippy, private HTML with warnings denied,
+both selected doctest runs and formatting passed. The corresponding
+private inventories found 6,848/7,454, 8,178/8,784 and 9,376/10,272
+items with prose and 585, 653 and 773 documented root re-exports.
+Checked selected declarations, rendered frame and receipt prose,
+expanded tests and the LCEDA example separately. Three negative
+controls removed frame, angle or projection docs and each failed.
+Inventory counts do not establish line-by-line coverage.
+
+For export, edit/reimport, stackup replay and class import, dispatch
+events changed from 404, 1,463, 1,576 and 927 to 407, 1,474, 1,588
+and 933. Only retained rational negation, rational real construction
+and same-basis subtraction increased during the frame conversions.
+See `docs/research/feature-tradeoffs.md` for allocation and size
+measurements. No speed or peak-memory conclusion follows.
+
+Verified 112 files (406,175 bytes) on local evidence branch
+`rustdoc-frame-20261215` at `7449ac09e430f977aa9190fb2f8dd0f060cec9c1`.
+The digest in `docs/evidence-archive.tsv` is
+`f8c98d4f0980f8a7c3823b9bf5bfee21541895b85593aaae2ca721d1533120a3`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -41016,10 +41119,10 @@ application. Continue the remaining builder review. Follow unresolved graph
 diagnostics through hierarchy, editing, interface and schematic
 consumers. Measure retained acceptance data in long diode histories.
 Follow ts-circuit intake through repeated
-object keys, zero-length paths and semantic restoration diagnostics. Trace
-KiCad board axes, pad angles and rear origins through import, export,
-footprint graphics and plotted output. Review sparse via spans, preview
-overflow and routing problems supplied with a different layout.
+object keys, zero-length paths and semantic restoration diagnostics. Check
+LCEDA central-directory validation and single-layer mapping on sparse
+stacks. Review sparse via spans, preview overflow and routing problems
+supplied with a different layout.
 
 Review source attribution when numeric and nonnumeric rows share a source
 locator. Consider how a standalone result can distinguish a contributing
@@ -41081,8 +41184,9 @@ output. The mixed-unit access witness uses native panel axes. Trace evidence-spe
 and UTF-8 failures converted into diagnostic text. Reconcile which fabrication files
 and blocker counts are independently checked against the release catalog
 and which come from the inner fabrication manifest.
-Trace the remaining Uno CAM discrepancy and the earlier RP2040 front-mask
-projection failure independently of the rear placement correction.
+Check Gerber profile arc center quantization for Uno and the earlier RP2040
+front-mask projection failure. Review clearance message precision and
+repeated evidence IDs on Nano and STM32F103.
 
 Trace dense matrix copies, rational row normalization and scalar operations
 between cancellation polls. Dense allocation failure and peak memory still

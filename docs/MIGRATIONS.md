@@ -5,6 +5,37 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad footprint coordinates (2026-12-15)
+
+Reimport KiCad boards and standalone footprints from the original
+files. Earlier imports can have incorrect turns, mirrored centers and
+misplaced footprint cuts even on the correct conductor. For authored
+native designs, keep the native coordinates and regenerate review
+exports. Check any manual compensation applied to earlier files.
+
+The board origin and numeric X and Y axes stay fixed. A positive KiCad
+quarter turn takes `(x, y)` to `(y, -x)` in these axes. A file footprint
+turn `k` becomes native placement `-k`. The file already contains the
+rear reflection. Recover native pad centers by reversing the local X
+sign on the back. For a board pad angle `a` (zero if omitted), use
+`k - a` on the front and `a - k` on the back. A standalone pattern
+uses the file's local coordinates and negates pad and text angles.
+The importer preserves signed turns without normalizing modulo 360.
+
+Board export inverts these conversions. For example, placing a pad
+at local `(2, 1)` on the rear at `(5, 5)` and native 90 degrees gives
+a file offset of `(-2, 1)`, a footprint angle of -90 and a physical
+center of `(4, 3)`. A native 30-degree pad in that placement has file
+angle -60. Projection records pair native source values with converted
+decimal tokens. Import records retain the original file tokens.
+
+Patterns that previously differed only because of the placement turn
+can now share a definition. Review saved pattern and model references
+and rebuild derived artifacts. These corrections apply to the planar
+subset. Consult omission reports for unsupported graphics and shapes.
+Model transforms and precise text appearance still require separate
+verification.
+
 ## Hypercircuit rear copper placement (2026-12-15)
 
 Keep pad and copper artwork IDs local to the front-facing land pattern.

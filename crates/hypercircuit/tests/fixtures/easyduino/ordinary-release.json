@@ -308,10 +308,10 @@
         {
           "check": "solder-mask-board-edge-clearance",
           "check_version": 22,
-          "finding_count": 2,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -468,10 +468,10 @@
         {
           "check": "solder-mask-opening-spacing",
           "check_version": 22,
-          "finding_count": 31,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -1697,7 +1697,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 193,
+          "finding_count": 191,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -1760,14 +1760,12 @@
     },
     "finding_counts": {
       "authored-component-readiness": 31,
-      "net-constraint-readiness": 193,
-      "solder-mask-opening-spacing": 31,
-      "solder-mask-to-board-edge-clearance": 2,
+      "net-constraint-readiness": 191,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(31)",
-      "DrcErrors(224)",
+      "DrcErrors(222)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(6)"
     ]
@@ -2081,10 +2079,10 @@
         {
           "check": "solder-mask-board-edge-clearance",
           "check_version": 22,
-          "finding_count": 2,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -2241,10 +2239,10 @@
         {
           "check": "solder-mask-opening-spacing",
           "check_version": 22,
-          "finding_count": 2,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -3470,7 +3468,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 796,
+          "finding_count": 741,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -3533,15 +3531,13 @@
     },
     "finding_counts": {
       "authored-component-readiness": 38,
-      "net-constraint-readiness": 792,
+      "net-constraint-readiness": 737,
       "net-via-policy-readiness": 4,
-      "solder-mask-opening-spacing": 2,
-      "solder-mask-to-board-edge-clearance": 2,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(38)",
-      "DrcErrors(830)",
+      "DrcErrors(775)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(6)",
       "CamRoundTrip(1)"
@@ -5245,7 +5241,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 873,
+          "finding_count": 746,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -5308,13 +5304,13 @@
     },
     "finding_counts": {
       "authored-component-readiness": 29,
-      "net-constraint-readiness": 869,
+      "net-constraint-readiness": 742,
       "net-via-policy-readiness": 4,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(29)",
-      "DrcErrors(898)",
+      "DrcErrors(771)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(2)"
     ]
@@ -7017,7 +7013,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 1661,
+          "finding_count": 1532,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -7080,13 +7076,13 @@
     },
     "finding_counts": {
       "authored-component-readiness": 35,
-      "net-constraint-readiness": 1387,
+      "net-constraint-readiness": 1258,
       "net-via-policy-readiness": 274,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(35)",
-      "DrcErrors(1422)",
+      "DrcErrors(1293)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(4)"
     ]
@@ -8789,7 +8785,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 1273,
+          "finding_count": 1123,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -8852,12 +8848,12 @@
     },
     "finding_counts": {
       "authored-component-readiness": 65,
-      "net-constraint-readiness": 1273,
+      "net-constraint-readiness": 1123,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(65)",
-      "DrcErrors(1338)",
+      "DrcErrors(1188)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(6)"
     ]
@@ -9171,10 +9167,10 @@
         {
           "check": "solder-mask-board-edge-clearance",
           "check_version": 22,
-          "finding_count": 2,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -9331,10 +9327,10 @@
         {
           "check": "solder-mask-opening-spacing",
           "check_version": 22,
-          "finding_count": 44,
+          "finding_count": 0,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
-          "status": "failed",
+          "status": "passed",
           "tool": "hyperdrc",
           "tool_version": "0.3.0"
         },
@@ -10560,7 +10556,7 @@
         {
           "check": "net-constraint-readiness",
           "check_version": 22,
-          "finding_count": 1303,
+          "finding_count": 1027,
           "normalized_input_digests": [],
           "policy_digest": "sha256:ce89cd9f42dbb3747384661c4a1104104fa565da158aa7791fad06f5e1669577",
           "status": "failed",
@@ -10623,15 +10619,13 @@
     },
     "finding_counts": {
       "authored-component-readiness": 30,
-      "net-constraint-readiness": 1299,
+      "net-constraint-readiness": 1023,
       "net-via-policy-readiness": 4,
-      "solder-mask-opening-spacing": 44,
-      "solder-mask-to-board-edge-clearance": 2,
       "stackup-readiness": 9
     },
     "release_blockers": [
       "DrcHandoffOmissions(30)",
-      "DrcErrors(1329)",
+      "DrcErrors(1053)",
       "FabricationProductionOmissions(1)",
       "FabricationConnectivityOmissions(2)"
     ]

@@ -142,7 +142,7 @@ fn native_library_pair_imports_to_one_portable_part_and_checked_design() {
             if primitive == "fp_arc"
     )));
     let land_pattern = report.part.land_pattern.as_ref().unwrap();
-    assert_eq!(land_pattern.pads[0].rotation_degrees, Real::from(45));
+    assert_eq!(land_pattern.pads[0].rotation_degrees, Real::from(-45));
     assert_eq!(land_pattern.pads[1].rotation_degrees, Real::zero());
     assert_eq!(
         land_pattern.pads[1].drill,
@@ -379,5 +379,29 @@ fn kicad_layer_missing_pin_retains_package_error() {
     assert!(
         matches!(error.source().and_then(|cause|cause.downcast_ref::<hypercircuit::PackageResolutionError>()),
         Some(hypercircuit::PackageResolutionError::InvalidArtifact(message)) if message.contains("omits required pin 2"))
+    );
+}
+
+/// A standalone footprint has no placement to undo. Keep the file point,
+/// convert the angle to native axes and retain the original numeric token.
+#[test]
+fn kicad_frame_library_text_preserves_anchor_and_signed_turn() {
+    let footprint = FOOTPRINT.replace(
+        "(fp_arc",
+        r#"(fp_text user "mark" (at 1 2 -12.5) (layer "F.SilkS"))
+      (fp_arc"#,
+    );
+    let report =
+        KiCadPartLibraryImportReport::from_str(SYMBOL_LIBRARY, "Child", &footprint, options())
+            .unwrap();
+    let pattern = report.part.land_pattern.as_ref().unwrap();
+    assert!(pattern.graphics.iter().any(|graphic|matches!(&graphic.primitive,
+        hypercircuit::LandPatternGraphicPrimitive::Text {position,rotation_degrees,..}
+        if *position==Point2::new(Real::one(),Real::from(2)) && *rotation_degrees=="12.5".parse::<Real>().unwrap())));
+    assert!(
+        report
+            .numeric_imports
+            .iter()
+            .any(|row| row.source == "-12.5")
     );
 }

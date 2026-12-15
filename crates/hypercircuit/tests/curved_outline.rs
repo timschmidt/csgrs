@@ -539,7 +539,7 @@ fn rectangular_outline_survives_edit_and_export() {
     assert_eq!(replay.layout.routes, imported.layout.routes);
 }
 
-/// Expand each footprint rectangle in local coordinates before its back-side placement.
+/// KiCad stores the rear reflection in the local corners. A positive quarter turn maps (x, y) to (y, -x).
 #[test]
 fn rear_footprint_rectangle_becomes_a_placed_cutout() {
     let imported = rectangular_board(
@@ -555,7 +555,7 @@ fn rear_footprint_rectangle_becomes_a_placed_cutout() {
     assert_eq!(imported.layout.outline.cutouts.len(), 1);
     assert_corner_cycle(
         &imported.layout.outline.cutouts[0],
-        [p(11, 11), p(11, 9), p(10, 9), p(10, 11)],
+        [p(13, 11), p(13, 9), p(14, 9), p(14, 11)],
     );
 }
 

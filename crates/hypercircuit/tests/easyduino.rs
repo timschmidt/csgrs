@@ -410,6 +410,39 @@ fn run_fast_hyperdrc(slug: &str) {
     assert!(materialized.process_layers.is_empty());
     assert!(materialized.copper_features.len() >= board.routes + board.vias);
 
+    // Board centers computed from the source (at ...) tokens by hand.
+    // Check every land of a through pad, including its inner layers.
+    let centers: &[(&str, &str, &str, &str, usize)] = match slug {
+        "nano" => &[
+            ("J2", "6", "179.26", "101.04", 1),
+            ("A1", "30", "179.07", "106.1225", 4),
+        ],
+        "uno" => &[("A1", "32", "125.01", "62.98", 4)],
+        "esp32" => &[("C7", "1", "154.4", "98.5275", 1)],
+        "esp32s3" => &[("D3", "1", "144.15", "113.415", 1)],
+        "stm32f103" => &[("D1", "1", "141.986", "116.561", 1)],
+        "rp2040" => &[("C10", "1", "140.475", "98.555", 1)],
+        _ => panic!("missing pad anchor for {slug}"),
+    };
+    for &(reference, number, x, y, lands) in centers {
+        let expected = hyperlattice::Point2::new(x.parse().unwrap(), y.parse().unwrap());
+        let mut layers = Vec::new();
+        for feature in &materialized.copper_features {
+            if let MaterializedCopperIdentity::Pad { instance, pad, .. } = &feature.identity
+                && instance.as_str() == reference
+                && pad.as_str() == number
+            {
+                assert_eq!(feature.anchor, expected, "{slug} {reference}.{number}");
+                layers.push(feature.layer.0);
+            }
+        }
+        layers.sort_unstable();
+        assert_eq!(layers.len(), lands, "{slug} {reference}.{number}");
+        if lands == 4 {
+            assert_eq!(layers, [0, 1, 2, 3]);
+        }
+    }
+
     // These single-face lands name B.Cu explicitly in the pinned boards.
     // Their board ID is 3. Check individual pads before comparing DRC totals.
     let rear_pads: &[(&str, &[&str])] = match slug {

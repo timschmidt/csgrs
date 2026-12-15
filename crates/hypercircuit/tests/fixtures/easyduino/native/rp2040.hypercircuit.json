@@ -1010,25 +1010,6 @@
         "parameters": []
       },
       {
-        "id": "Capacitor_SMD:C_0402_1005Metric@C9",
-        "kind": {
-          "Custom": "kicad-footprint"
-        },
-        "pins": [
-          {
-            "pin": "1",
-            "kind": "Passive",
-            "optional": true
-          },
-          {
-            "pin": "2",
-            "kind": "Passive",
-            "optional": true
-          }
-        ],
-        "parameters": []
-      },
-      {
         "id": "Capacitor_SMD:C_0402_1005Metric@C8",
         "kind": {
           "Custom": "kicad-footprint"
@@ -1087,25 +1068,6 @@
       },
       {
         "id": "Resistor_SMD:R_0402_1005Metric@R15",
-        "kind": {
-          "Custom": "kicad-footprint"
-        },
-        "pins": [
-          {
-            "pin": "1",
-            "kind": "Passive",
-            "optional": true
-          },
-          {
-            "pin": "2",
-            "kind": "Passive",
-            "optional": true
-          }
-        ],
-        "parameters": []
-      },
-      {
-        "id": "Capacitor_SMD:C_0402_1005Metric@C7",
         "kind": {
           "Custom": "kicad-footprint"
         },
@@ -1262,20 +1224,6 @@
         "parameters": []
       },
       {
-        "id": "rp2040_lib:TestPoint_pad@TP6",
-        "kind": {
-          "Custom": "kicad-footprint"
-        },
-        "pins": [
-          {
-            "pin": "1",
-            "kind": "Passive",
-            "optional": true
-          }
-        ],
-        "parameters": []
-      },
-      {
         "id": "Connector_PinHeader_2.54mm:PinHeader_1x20_P2.54mm_Vertical",
         "kind": {
           "Custom": "kicad-footprint"
@@ -1378,34 +1326,6 @@
           },
           {
             "pin": "20",
-            "kind": "Passive",
-            "optional": true
-          }
-        ],
-        "parameters": []
-      },
-      {
-        "id": "rp2040_lib:TestPoint_pad@TP5",
-        "kind": {
-          "Custom": "kicad-footprint"
-        },
-        "pins": [
-          {
-            "pin": "1",
-            "kind": "Passive",
-            "optional": true
-          }
-        ],
-        "parameters": []
-      },
-      {
-        "id": "rp2040_lib:TestPoint_pad@TP7",
-        "kind": {
-          "Custom": "kicad-footprint"
-        },
-        "pins": [
-          {
-            "pin": "1",
             "kind": "Passive",
             "optional": true
           }
@@ -2215,7 +2135,7 @@
         "id": "C9",
         "component": "C9",
         "part": "Capacitor_SMD:C_0402_1005Metric",
-        "model": "Capacitor_SMD:C_0402_1005Metric@C9",
+        "model": "Capacitor_SMD:C_0402_1005Metric",
         "pins": [
           {
             "pin": "1",
@@ -2360,7 +2280,7 @@
         "id": "C7",
         "component": "C7",
         "part": "Capacitor_SMD:C_0402_1005Metric",
-        "model": "Capacitor_SMD:C_0402_1005Metric@C7",
+        "model": "Capacitor_SMD:C_0402_1005Metric",
         "pins": [
           {
             "pin": "1",
@@ -2690,7 +2610,7 @@
         "id": "TP6",
         "component": "TP6",
         "part": "rp2040_lib:TestPoint_pad",
-        "model": "rp2040_lib:TestPoint_pad@TP6",
+        "model": "rp2040_lib:TestPoint_pad",
         "pins": [
           {
             "pin": "1",
@@ -2792,7 +2712,7 @@
         "id": "TP5",
         "component": "TP5",
         "part": "rp2040_lib:TestPoint_pad",
-        "model": "rp2040_lib:TestPoint_pad@TP5",
+        "model": "rp2040_lib:TestPoint_pad",
         "pins": [
           {
             "pin": "1",
@@ -2805,7 +2725,7 @@
         "id": "TP7",
         "component": "TP7",
         "part": "rp2040_lib:TestPoint_pad",
-        "model": "rp2040_lib:TestPoint_pad@TP7",
+        "model": "rp2040_lib:TestPoint_pad",
         "pins": [
           {
             "pin": "1",
@@ -3067,7 +2987,7 @@
             },
             "computable": {
               "internal": {
-                "Sqrt": {
+                  "Sqrt": {
                   "internal": {
                     "Int": [
                       1,
@@ -3256,7 +3176,7 @@
             },
             "computable": {
               "internal": {
-                "Sqrt": {
+                  "Sqrt": {
                   "internal": {
                     "Int": [
                       1,
@@ -3445,7 +3365,7 @@
             },
             "computable": {
               "internal": {
-                "Sqrt": {
+                  "Sqrt": {
                   "internal": {
                     "Int": [
                       1,
@@ -3634,7 +3554,7 @@
             },
             "computable": {
               "internal": {
-                "Sqrt": {
+                  "Sqrt": {
                   "internal": {
                     "Int": [
                       1,
@@ -9869,10 +9789,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -9961,10 +9879,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10183,10 +10099,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10275,10 +10189,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10575,10 +10487,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10662,10 +10572,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10749,10 +10657,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10843,10 +10749,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -10937,10 +10841,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11031,10 +10933,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11125,10 +11025,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11219,10 +11117,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11313,10 +11209,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11407,10 +11301,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11501,10 +11393,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11595,10 +11485,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11689,10 +11577,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11783,10 +11669,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11877,10 +11761,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -11971,10 +11853,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12065,10 +11945,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12159,10 +12037,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12253,10 +12129,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12405,10 +12279,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12557,10 +12429,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -12709,10 +12579,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -13069,9 +12937,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -13161,9 +13029,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -13383,9 +13251,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -13475,9 +13343,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -15520,10 +15388,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -15601,10 +15467,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -15682,10 +15546,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -15763,10 +15625,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -15844,10 +15704,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -15925,10 +15783,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16006,10 +15862,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16087,10 +15941,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16164,9 +16016,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  180
+                  90
                 ],
                 "denominator": [
                   1
@@ -16401,10 +16253,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16493,10 +16343,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16715,10 +16563,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -16807,10 +16653,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17027,10 +16871,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17125,10 +16967,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17210,10 +17050,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17431,10 +17269,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17512,10 +17348,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17593,10 +17427,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17674,10 +17506,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -17891,9 +17721,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -17983,323 +17813,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
-                ],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "RoundedRectangle": {
-                "width": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      14
-                    ],
-                    "denominator": [
-                      25
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "height": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      31
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "corner_radius": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      7
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          }
-        ],
-        "pin_map": [
-          {
-            "pin": "1",
-            "pad": "1"
-          },
-          {
-            "pin": "2",
-            "pad": "2"
-          }
-        ],
-        "graphics": [],
-        "body": null,
-        "models": [
-          {
-            "uri": "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402_1005Metric.step",
-            "format": "Step",
-            "transform": {
-              "offset_x": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "offset_y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "offset_z": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_x_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_y_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_z_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_x": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_y": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_z": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            }
-          }
-        ]
-      },
-      {
-        "id": "Capacitor_SMD:C_0402_1005Metric@C9",
-        "pads": [
-          {
-            "id": "1",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": -1,
-                  "numerator": [
-                    12
-                  ],
-                  "denominator": [
-                    25
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "RoundedRectangle": {
-                "width": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      14
-                    ],
-                    "denominator": [
-                      25
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "height": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      31
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "corner_radius": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      7
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          },
-          {
-            "id": "2",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    12
-                  ],
-                  "denominator": [
-                    25
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
+                  360
                 ],
                 "denominator": [
                   1
@@ -18519,9 +18035,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -18611,9 +18127,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -19143,10 +18659,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -19235,10 +18749,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -19457,10 +18969,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -19549,10 +19059,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -19627,316 +19135,6 @@
         "models": [
           {
             "uri": "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0402_1005Metric.step",
-            "format": "Step",
-            "transform": {
-              "offset_x": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "offset_y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "offset_z": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_x_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_y_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "rotate_z_degrees": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_x": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_y": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "scale_z": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    1
-                  ],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            }
-          }
-        ]
-      },
-      {
-        "id": "Capacitor_SMD:C_0402_1005Metric@C7",
-        "pads": [
-          {
-            "id": "1",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": -1,
-                  "numerator": [
-                    12
-                  ],
-                  "denominator": [
-                    25
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 0,
-                "numerator": [],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "RoundedRectangle": {
-                "width": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      14
-                    ],
-                    "denominator": [
-                      25
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "height": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      31
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "corner_radius": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      7
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          },
-          {
-            "id": "2",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": 1,
-                  "numerator": [
-                    12
-                  ],
-                  "denominator": [
-                    25
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 0,
-                "numerator": [],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "RoundedRectangle": {
-                "width": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      14
-                    ],
-                    "denominator": [
-                      25
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "height": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      31
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                },
-                "corner_radius": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      7
-                    ],
-                    "denominator": [
-                      50
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          }
-        ],
-        "pin_map": [
-          {
-            "pin": "1",
-            "pad": "1"
-          },
-          {
-            "pin": "2",
-            "pad": "2"
-          }
-        ],
-        "graphics": [],
-        "body": null,
-        "models": [
-          {
-            "uri": "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402_1005Metric.step",
             "format": "Step",
             "transform": {
               "offset_x": {
@@ -20391,9 +19589,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -20483,9 +19681,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -20705,10 +19903,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -20797,10 +19993,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -21737,9 +20931,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -21829,9 +21023,9 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
+                "sign": -1,
                 "numerator": [
-                  270
+                  360
                 ],
                 "denominator": [
                   1
@@ -22051,10 +21245,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22143,10 +21335,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  90
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22333,84 +21523,6 @@
         ]
       },
       {
-        "id": "rp2040_lib:TestPoint_pad@TP6",
-        "pads": [
-          {
-            "id": "1",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "Circle": {
-                "diameter": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      1
-                    ],
-                    "denominator": [
-                      2
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          }
-        ],
-        "pin_map": [
-          {
-            "pin": "1",
-            "pad": "1"
-          }
-        ],
-        "graphics": [],
-        "body": null,
-        "models": []
-      },
-      {
         "id": "Connector_PinHeader_2.54mm:PinHeader_1x20_P2.54mm_Vertical",
         "pads": [
           {
@@ -22441,10 +21553,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22539,10 +21649,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22624,10 +21732,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22709,10 +21815,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22794,10 +21898,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22879,10 +21981,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -22964,10 +22064,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23049,10 +22147,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23134,10 +22230,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23219,10 +22313,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23304,10 +22396,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23389,10 +22479,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23474,10 +22562,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23559,10 +22645,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23644,10 +22728,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23729,10 +22811,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23814,10 +22894,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23899,10 +22977,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -23984,10 +23060,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -24069,10 +23143,8 @@
             },
             "rotation_degrees": {
               "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
+                "sign": 0,
+                "numerator": [],
                 "denominator": [
                   1
                 ]
@@ -24322,162 +23394,6 @@
             }
           }
         ]
-      },
-      {
-        "id": "rp2040_lib:TestPoint_pad@TP5",
-        "pads": [
-          {
-            "id": "1",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "Circle": {
-                "diameter": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      1
-                    ],
-                    "denominator": [
-                      2
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          }
-        ],
-        "pin_map": [
-          {
-            "pin": "1",
-            "pad": "1"
-          }
-        ],
-        "graphics": [],
-        "body": null,
-        "models": []
-      },
-      {
-        "id": "rp2040_lib:TestPoint_pad@TP7",
-        "pads": [
-          {
-            "id": "1",
-            "center": {
-              "x": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              },
-              "y": {
-                "rational": {
-                  "sign": 0,
-                  "numerator": [],
-                  "denominator": [
-                    1
-                  ]
-                },
-                "class": "One",
-                "computable": null
-              }
-            },
-            "rotation_degrees": {
-              "rational": {
-                "sign": 1,
-                "numerator": [
-                  180
-                ],
-                "denominator": [
-                  1
-                ]
-              },
-              "class": "One",
-              "computable": null
-            },
-            "copper_layers": [
-              0
-            ],
-            "shape": {
-              "Circle": {
-                "diameter": {
-                  "rational": {
-                    "sign": 1,
-                    "numerator": [
-                      1
-                    ],
-                    "denominator": [
-                      2
-                    ]
-                  },
-                  "class": "One",
-                  "computable": null
-                }
-              }
-            },
-            "drill": null,
-            "plating": "Unspecified",
-            "solder_mask_margin": null,
-            "paste_margin": null
-          }
-        ],
-        "pin_map": [
-          {
-            "pin": "1",
-            "pad": "1"
-          }
-        ],
-        "graphics": [],
-        "body": null,
-        "models": []
       }
     ],
     "placements": [
@@ -24558,7 +23474,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -24604,7 +23520,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -24694,7 +23610,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -24740,7 +23656,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -24830,7 +23746,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -24920,7 +23836,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25010,7 +23926,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25364,7 +24280,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25454,7 +24370,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -25500,7 +24416,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25546,7 +24462,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25636,7 +24552,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25682,7 +24598,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -25728,7 +24644,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25774,7 +24690,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -25820,7 +24736,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -25835,7 +24751,7 @@
       },
       {
         "instance": "C9",
-        "land_pattern": "Capacitor_SMD:C_0402_1005Metric@C9",
+        "land_pattern": "Capacitor_SMD:C_0402_1005Metric",
         "position": {
           "x": {
             "rational": {
@@ -25866,7 +24782,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -25912,7 +24828,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -26046,7 +24962,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26136,7 +25052,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -26182,7 +25098,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -26228,7 +25144,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -26243,7 +25159,7 @@
       },
       {
         "instance": "C7",
-        "land_pattern": "Capacitor_SMD:C_0402_1005Metric@C7",
+        "land_pattern": "Capacitor_SMD:C_0402_1005Metric",
         "position": {
           "x": {
             "rational": {
@@ -26318,7 +25234,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26408,7 +25324,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -26498,7 +25414,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26544,7 +25460,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -26678,7 +25594,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -26724,7 +25640,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26770,7 +25686,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26816,7 +25732,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -26862,7 +25778,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -26952,7 +25868,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -27042,7 +25958,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -27132,7 +26048,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": -1,
+            "sign": 1,
             "numerator": [
               90
             ],
@@ -27178,7 +26094,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               90
             ],
@@ -27193,7 +26109,7 @@
       },
       {
         "instance": "TP6",
-        "land_pattern": "rp2040_lib:TestPoint_pad@TP6",
+        "land_pattern": "rp2040_lib:TestPoint_pad",
         "position": {
           "x": {
             "rational": {
@@ -27224,7 +26140,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -27270,7 +26186,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -27285,7 +26201,7 @@
       },
       {
         "instance": "TP5",
-        "land_pattern": "rp2040_lib:TestPoint_pad@TP5",
+        "land_pattern": "rp2040_lib:TestPoint_pad",
         "position": {
           "x": {
             "rational": {
@@ -27316,7 +26232,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -27331,7 +26247,7 @@
       },
       {
         "instance": "TP7",
-        "land_pattern": "rp2040_lib:TestPoint_pad@TP7",
+        "land_pattern": "rp2040_lib:TestPoint_pad",
         "position": {
           "x": {
             "rational": {
@@ -27362,7 +26278,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],
@@ -27408,7 +26324,7 @@
         },
         "rotation_degrees": {
           "rational": {
-            "sign": 1,
+            "sign": -1,
             "numerator": [
               180
             ],

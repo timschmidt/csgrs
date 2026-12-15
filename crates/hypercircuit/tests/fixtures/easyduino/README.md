@@ -28,6 +28,16 @@ the shared `Sqrt2` constant for a historical square-root-of-two expression,
 `regenerated_sha256` pins the fresh output separately. The integration test
 checks both byte digests and compares the decoded board with the fresh import.
 
+The footprint coordinate correction after `84da2ed4a` converts signed
+file angles and rear local offsets. Reusable pattern and model counts
+can fall when two orientations now yield the same local data. The
+manifest counts pads across distinct retained definitions. The six
+boards still place 1,227 pads in all. Routine tests check selected
+board-space anchors against exact millimeter values derived from the
+source coordinates, including every conductor of two through pads.
+The Nano and Uno exterior contours also move with their footprints.
+Regenerate both DRC snapshots when reviewing changes to placement.
+
 The 2026-12-15 rear copper correction changed only the local layer ID
 from 3 to 0 for Nano J2 pads 1–6 and RP2040 TP5, TP6 and TP7 pad 1.
 Each upstream footprint and land selects `B.Cu`. The materialization test

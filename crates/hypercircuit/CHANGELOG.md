@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- KiCad board exchange now converts footprint and pad rotations,
+  rear offsets and footprint-defined board edges. Standalone footprint
+  import converts pad and text angles. Reimport older files and check
+  shared pattern IDs using the [migration notes](../../docs/MIGRATIONS.md).
 - Rear pad lands and copper artwork now follow stack order across
   routing, preview, materialization and KiCad exchange. Handle
   `RoutingAdapterError::UnknownPadLayer` and review older imported

@@ -4,7 +4,9 @@
 //! different boundary: editable circuit/layout intent. It therefore retains
 //! source nets, footprint-local pads, placements, route centerlines, vias,
 //! zones, and board contours instead of reverse-engineering those nouns from
-//! flattened polygons.
+//! flattened polygons. Board X and Y values stay in the file axes. Footprint
+//! turns change sign, rear pad offsets recover local X and absolute pad angles
+//! become local to the pattern. Numeric records keep the original file values.
 //!
 //! Import expects one exterior and strictly interior cutouts. Lines, midpoint
 //! arcs and rectangles on `Edge.Cuts` can come from the board or its footprints.
@@ -1182,23 +1184,16 @@ impl Importer {
                 })
                 .transpose()?
                 .unwrap_or_else(Real::zero);
-            let side = if footprint
-                .named_child("layer")
-                .and_then(|layer| layer.atom_at(1))
-                .is_some_and(|layer| layer.starts_with("B."))
-            {
-                BoardSide::Back
-            } else {
-                BoardSide::Front
-            };
+            // The file has already applied the mounting face to each local
+            // vertex. Apply only the file turn and translation here.
             let placement = PcbPlacement {
                 instance: CircuitInstanceId::new("outline-transform")
                     .expect("static outline transform id is valid"),
                 land_pattern: LandPatternId::new("outline-transform")
                     .expect("static outline transform id is valid"),
                 position,
-                rotation_degrees,
-                side,
+                rotation_degrees: -rotation_degrees,
+                side: BoardSide::Front,
             };
             for (primitive_index, primitive) in outline_primitives {
                 self.parse_outline_primitive(
@@ -1576,8 +1571,16 @@ impl Importer {
                 BoardSide::Front
             };
 
-            let (mut pattern, device_pins, pin_bindings) =
-                self.parse_land_pattern(node, index, library_name, &layout.stackup, side)?;
+            let (mut pattern, device_pins, pin_bindings) = self.parse_land_pattern(
+                node,
+                index,
+                library_name,
+                &layout.stackup,
+                crate::kicad::FootprintFrame {
+                    side,
+                    rotation: &rotation,
+                },
+            )?;
             if let Some(existing) = layout
                 .land_patterns
                 .iter()
@@ -1623,7 +1626,7 @@ impl Importer {
                 instance: instance_id,
                 land_pattern: pattern.id,
                 position,
-                rotation_degrees: rotation,
+                rotation_degrees: -rotation,
                 side,
             });
             if node.children().iter().any(|child| {
@@ -1641,7 +1644,7 @@ impl Importer {
     }
 
     /// Build local pad geometry, model links and pad-to-pin mappings. Invert
-    /// board copper selections before comparing reusable patterns. Require the same
+    /// rear offsets, absolute angles and board copper selections before comparing reusable patterns. Require the same
     /// connection on every pad of a pin. Unsupported shapes use the size rectangle.
     fn parse_land_pattern(
         &mut self,
@@ -1649,7 +1652,7 @@ impl Importer {
         footprint_index: usize,
         library_name: &str,
         stackup: &PcbStackup,
-        side: BoardSide,
+        frame: crate::kicad::FootprintFrame<'_>,
     ) -> Result<(LandPattern, Vec<DevicePin>, Vec<PinBinding>), KiCadImportError> {
         let mut pads = Vec::new();
         let mut pin_map = Vec::new();
@@ -1662,7 +1665,7 @@ impl Importer {
             let pin = PinRef::new(logical_pin).expect("generated pad pin is nonempty");
             let pad_name = crate::kicad::unique_text(logical_pin, &mut used_pad_ids, pad_index);
             let pad_id = PadId::new(pad_name).expect("generated pad id is nonempty");
-            let center = pad
+            let mut center = pad
                 .named_child("at")
                 .map(|at| {
                     self.point_atoms(
@@ -1672,7 +1675,8 @@ impl Importer {
                 })
                 .transpose()?
                 .unwrap_or_else(Point2::origin);
-            let rotation_degrees = pad
+            center.x = frame.x(center.x);
+            let absolute_angle = pad
                 .named_child("at")
                 .and_then(|at| at.atom_at(3))
                 .map(|token| {
@@ -1683,6 +1687,7 @@ impl Importer {
                 })
                 .transpose()?
                 .unwrap_or_else(Real::zero);
+            let rotation_degrees = frame.local_angle(&absolute_angle);
             let size = pad
                 .named_child("size")
                 .ok_or_else(|| KiCadImportError::Parse("pad is missing size".into()))?;
@@ -1744,10 +1749,10 @@ impl Importer {
             };
             let layer_names = atoms_after_name(pad.named_child("layers"));
             let mut copper_layers = self.expand_layers(&layer_names)?;
-            if side == BoardSide::Back {
+            if frame.side == BoardSide::Back {
                 for layer in &mut copper_layers {
                     *layer = stackup
-                        .placed_layer(*layer, side)
+                        .placed_layer(*layer, frame.side)
                         .ok_or_else(|| KiCadImportError::UnknownCopperLayer(layer.0.to_string()))?;
                 }
                 copper_layers.sort_unstable();

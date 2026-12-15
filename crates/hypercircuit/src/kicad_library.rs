@@ -5,7 +5,9 @@
 //! pins and validates the resulting part. Native files remain authoritative
 //! for unsupported graphics, model contents and presentation details.
 //! Both syntax trees reside in memory. Neither nesting nor total work has an
-//! import-wide budget.
+//! import-wide budget. The standalone pattern uses the file's local axes.
+//! Negate pad and artwork angles to express rotation in those numeric axes.
+//! Schematic symbol coordinates follow their own convention.
 
 use crate::predicate::{UndecidedOrder, required_order};
 
@@ -943,7 +945,7 @@ impl LibraryImporter {
             pads.push(LandPatternPad {
                 id: pad_id.clone(),
                 center,
-                rotation_degrees,
+                rotation_degrees: -rotation_degrees,
                 copper_layers,
                 shape,
                 drill,
@@ -1146,7 +1148,7 @@ impl LibraryImporter {
                     text: node.atom_at(2).unwrap_or("").into(),
                     position,
                     height,
-                    rotation_degrees: rotation,
+                    rotation_degrees: -rotation,
                 }
             }
             Some(primitive) => {

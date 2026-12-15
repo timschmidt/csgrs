@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit KiCad footprint coordinates (15 December 2026)
+
+Keep the explicit conversions between native placements and KiCad's
+side-adjusted offsets and board-relative pad angles. Preserve the
+native scalar display in the export receipt. The edit and reimport
+probe now converts the pad angle at each file boundary.
+
+| Completed fixture | `84da2ed4a` requests / bytes | Retained requests / bytes |
+| --- | ---: | ---: |
+| Board export | 895 / 53,185 | 895 / 53,186 |
+| Edit and reimport | 5,348 / 272,662 | 5,356 / 273,288 |
+| Stackup and rule replay | 6,051 / 318,268 | 6,051 / 318,278 |
+| Composite class import | 3,169 / 178,712 | 3,169 / 178,717 |
+
+Two fresh development processes per revision agreed on allocations,
+including reallocations, setup and checks. On x86_64 Linux the standalone
+rlib went from 92,030,180 to 92,016,782 bytes. Summed object text went
+from 10,896,015 to 10,896,596 and linked probe text from 31,282,797
+to 31,285,181. The six Easyduino imports require fewer distinct patterns
+when differently rotated instances recover identical local definitions.
+Measure large libraries, peak memory and deployed size separately before
+release. See the [audit](rustdoc-audit.md) for the matched probes.
+
 ### Hypercircuit rear copper placement (15 December 2026)
 
 Keep stack-order reflection and explicit failure on absent local conductors.

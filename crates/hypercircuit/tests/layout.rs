@@ -2089,3 +2089,117 @@ fn rear_layer_unknown_features_stop_materialization() {
         ));
     }
 }
+
+/// The board file stores side-adjusted offsets and absolute pad angles.
+/// Check raw coordinates before replaying them into routing terminals.
+#[test]
+fn kicad_frame_places_offset_pads_on_both_faces() {
+    for (side, angle, local_x, pad_angle, center) in [
+        (BoardSide::Front, 0, 2, -30, p(7, 6)),
+        (BoardSide::Back, 0, -2, 30, p(3, 6)),
+        (BoardSide::Front, 90, 2, -120, p(4, 7)),
+        (BoardSide::Back, 90, -2, -60, p(4, 3)),
+    ] {
+        let (circuit, mut layout) = fixture();
+        layout.placements[0].side = side;
+        layout.placements[0].rotation_degrees = Real::from(angle);
+        layout.land_patterns[0].pads[0].center = p(2, 1);
+        let export = layout.export_kicad(&circuit, Default::default()).unwrap();
+        assert!(export.board.contains(&format!("(at 5 5 {})", -angle)));
+        assert!(export.board.contains(&format!(
+            r#"(pad "1" smd rect (at {local_x} 1 {pad_angle})"#
+        )));
+        assert!(export.numeric_projections.iter().any(
+            |item| item.field.ends_with(".pad.1.rotation")
+                && item.source == "30"
+                && item.emitted == pad_angle.to_string()
+        ));
+        let imported = read_net_board(&export.board).unwrap();
+        assert_eq!(
+            imported.layout.placements[0].rotation_degrees,
+            Real::from(angle)
+        );
+        let pad = &imported.layout.land_patterns[0].pads[0];
+        assert_eq!(pad.center, p(2, 1));
+        assert_eq!(pad.rotation_degrees, Real::from(30));
+        let routed =
+            RoutingProblemReport::from_layout(&imported.circuit, &imported.layout).unwrap();
+        assert_eq!(routed.problem.terminals[0].center, center);
+    }
+}
+
+/// A missing pad angle means zero in board coordinates. Fractional angles
+/// remain exact and opposite-side instances recover the same authored pad.
+#[test]
+fn kicad_frame_recovers_reusable_pattern_before_interning() {
+    let board = read_net_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (footprint "R" (layer "F.Cu") (at 3 3 22.5) (property "Reference" "R1")
+          (pad "1" smd rect (at 1 2) (size 2 1) (layers "F.Cu")))
+        (footprint "R" (layer "B.Cu") (at 5 5 10.25) (property "Reference" "R2")
+          (pad "1" smd rect (at -1 2 32.75) (size 2 1) (layers "B.Cu")))
+        (gr_rect (start 0 0) (end 10 10) (layer "Edge.Cuts")))"#,
+    )
+    .unwrap();
+    assert_eq!(board.layout.land_patterns.len(), 1);
+    let pad = &board.layout.land_patterns[0].pads[0];
+    assert_eq!(pad.center, p(1, 2));
+    assert_eq!(pad.rotation_degrees, "22.5".parse::<Real>().unwrap());
+    assert_eq!(
+        board.layout.placements[1].rotation_degrees,
+        "-10.25".parse::<Real>().unwrap()
+    );
+    assert!(
+        board
+            .numeric_imports
+            .iter()
+            .any(|r| r.source == "32.75" && r.field.ends_with(".rotation_degrees"))
+    );
+}
+
+/// Reflect local geometry once, including vertices inside a rotated custom pad.
+#[test]
+fn kicad_frame_rear_artwork_and_custom_pad_use_local_axes() {
+    let (circuit, mut layout) = fixture();
+    layout.placements[0].side = BoardSide::Back;
+    layout.placements[0].rotation_degrees = Real::from(90);
+    let pattern = &mut layout.land_patterns[0];
+    pattern.pads[0].shape = PadShape::Polygon {
+        vertices: vec![p(-1, -1), p(3, -1), p(0, 1)],
+    };
+    for (name, primitive) in [
+        (
+            "dot",
+            LandPatternGraphicPrimitive::Circle {
+                center: p(2, 1),
+                radius: Real::one(),
+            },
+        ),
+        (
+            "label",
+            LandPatternGraphicPrimitive::Text {
+                text: "ABC".into(),
+                position: p(2, 1),
+                height: Real::one(),
+                rotation_degrees: Real::from(15),
+            },
+        ),
+    ] {
+        pattern.graphics.push(LandPatternGraphic {
+            id: LandPatternGraphicId::new(name).unwrap(),
+            layer: LayerRole::FrontSilkscreen,
+            stroke_width: Some(Real::one()),
+            primitive,
+        });
+    }
+    let board = layout
+        .export_kicad(&circuit, Default::default())
+        .unwrap()
+        .board;
+    assert!(board.contains("(fp_line (start 2 -1) (end -2 -1)"));
+    assert!(board.contains("(fp_poly (pts (xy 3 -2) (xy -3 -2)"));
+    assert!(board.contains("(gr_poly (pts (xy 1 -1) (xy -3 -1) (xy 0 1)"));
+    assert!(board.contains("(fp_circle (center -2 1) (end -1 1)"));
+    assert!(board.contains(r#"(fp_text user "ABC" (at -2 1 -75)"#));
+    assert!(board.contains("(justify mirror)"));
+}

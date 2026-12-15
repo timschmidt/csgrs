@@ -1,3 +1,8 @@
+//! Export one signal to LCEDA Pro and reimport the editable board and
+//! schematic records against their original definitions. The example
+//! overwrites `lceda-demo.epro2` and `lceda-demo-roundtrip.epro2` in
+//! the current directory.
+
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, Circuit, CircuitId, LcedaProExportOptions,
     LcedaProExportReport, LcedaProImportReport, LcedaSchematicImportReport, LcedaSourceLengthUnit,
@@ -8,10 +13,14 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Build an exact integer point in millimeters.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Export a wire, label and one-layer trace, then export the imported
+/// design again. Print conversion and omission counts. Propagate adapter
+/// and file errors. The first archive can remain if a later step fails.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signal = NetId::new("SIGNAL")?;
     let circuit = Circuit::new(
