@@ -15,22 +15,27 @@ use std::collections::HashMap;
 use crate::geometry::{Polygon, Rect};
 use crate::kicad::CopperFeature;
 
+/// Minimum positive grid stride. This affects scheduling only and never merges geometry.
 const SPATIAL_GRID_EPSILON: f64 = 1.0e-9;
 
 /// Layer-aware grid index over parsed KiCad copper features.
 ///
-/// The index stores each feature by its parsed location and inflates queries by
-/// both the queried feature span and the maximum indexed feature span. That is
-/// a conservative broad-phase rule, not a proof of geometric contact. A cheap
-/// spatial partition proposes candidate pairs, then exact geometry rejects
-/// false positives. This keeps large sparse boards from requiring a
-/// full all-pairs CSG pass. Buckets are grouped by layer so same-layer queries
-/// borrow the layer key once instead of allocating one key per bucket probe.
+/// This compatibility grid buckets projected feature anchors. Feature
+/// queries inflate distances by estimated spans about those anchors.
+/// A missing span disables rejection. The grid cannot recover precision
+/// lost in a caller's finite query center or distance. For native point
+/// queries against shapes, use [`NativeRegionSpatialIndex`] and decide
+/// retained pairs with the required geometric predicate.
 pub(super) struct CopperSpatialIndex<'a> {
+    /// Borrowed source order, retained even when an anchor cannot be bucketed.
     features: &'a [&'a CopperFeature],
+    /// Cell contents partitioned by exact layer name for local searches.
     buckets_by_layer: HashMap<String, HashMap<(i64, i64), Vec<usize>>>,
+    /// Source indices keyed by cell without a layer restriction.
     all_layer_buckets: HashMap<(i64, i64), Vec<usize>>,
+    /// Stride chosen from the radius hint, span estimate and positive floor.
     cell_size: f64,
+    /// Largest estimated diameter about an anchor. Missing data disables culling.
     maximum_span: Option<f64>,
 }
 
@@ -149,8 +154,8 @@ impl<'a> CopperSpatialIndex<'a> {
 
     /// Return candidate features on any layer near a circular keepout.
     ///
-    /// Use this for source geometry that has no layer of its own, such as
-    /// mechanical drills. Callers still need their exact shape predicate.
+    /// The caller supplies a finite center and a nonnegative upper radius
+    /// covering projection error. Retained shapes still need a contact test.
     pub(super) fn all_layers_near_circle(&self, center: [f64; 2], radius: f64) -> Vec<usize> {
         let Some(maximum) = self.maximum_span else {
             return (0..self.features.len()).collect();
@@ -159,6 +164,7 @@ impl<'a> CopperSpatialIndex<'a> {
         self.near_center_all_layers(center, query_radius)
     }
 
+    /// Search the combined buckets, returning every index if any span was unavailable.
     fn near_center_all_layers(&self, center: [f64; 2], radius: f64) -> Vec<usize> {
         if self.maximum_span.is_none() {
             return (0..self.features.len()).collect();
@@ -166,6 +172,7 @@ impl<'a> CopperSpatialIndex<'a> {
         candidate_centers_within(&self.all_layer_buckets, self.cell_size, center, radius)
     }
 
+    /// Limit the grid search or complete fallback scan to one layer name.
     fn near_center_on_layer(&self, center: [f64; 2], layer: &str, radius: f64) -> Vec<usize> {
         if self.maximum_span.is_none() {
             return self
@@ -185,10 +192,12 @@ impl<'a> CopperSpatialIndex<'a> {
 /// Grid over certified native polygon enclosures. Unknown or oversized boxes
 /// retain candidates; exact narrow predicates remain the caller's responsibility.
 pub(super) struct LayerPolygonSpatialIndex {
+    /// Native polygon boxes and unindexed fallback positions.
     envelopes: envelope::EnvelopeSpatialIndex,
 }
 
 impl LayerPolygonSpatialIndex {
+    /// Build one entry per input polygon. Missing bounds never shift indices.
     pub(super) fn new(polygons: &[Polygon<f64>], nominal_radius: f64) -> Self {
         Self {
             envelopes: envelope::EnvelopeSpatialIndex::new(
@@ -197,9 +206,11 @@ impl LayerPolygonSpatialIndex {
             ),
         }
     }
+    /// Count occupied cells for diagnostics, excluding the fallback list.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
+    /// Search around a valid input index, excluding the query polygon itself.
     pub(super) fn candidates_near(&self, polygon_index: usize, radius: f64) -> Vec<usize> {
         self.envelopes
             .near_index(polygon_index, radius)
@@ -207,6 +218,7 @@ impl LayerPolygonSpatialIndex {
             .filter(|&index| index != polygon_index)
             .collect()
     }
+    /// Query an external polygon. Keep every input if the query has no box.
     pub(super) fn candidates_near_polygon(
         &self,
         polygon: &Polygon<f64>,
@@ -215,6 +227,7 @@ impl LayerPolygonSpatialIndex {
         self.envelopes
             .near_enclosure(polygon.conservative_bounds(), radius)
     }
+    /// Restrict the ordinary search to larger indices so each pair is scheduled once.
     pub(super) fn later_candidates_near(&self, polygon_index: usize, radius: f64) -> Vec<usize> {
         self.candidates_near(polygon_index, radius)
             .into_iter()
@@ -227,7 +240,9 @@ impl LayerPolygonSpatialIndex {
 /// use certified outward enclosures only; unavailable projections retain all
 /// relevant pairs. No report coordinate can exclude a native point.
 pub(super) struct NativePointSpatialIndex {
+    /// Outward point boxes in source order, including unknown positions.
     envelopes: envelope::EnvelopeSpatialIndex,
+    /// Default nonnegative upper distance, infinite when no finite bound is available.
     radius: f64,
 }
 
@@ -235,6 +250,7 @@ pub(super) struct NativePointSpatialIndex {
 /// anchors never constrain this index. Unknown or oversized bounds and native
 /// radii retain candidates for the caller's required geometric predicate.
 pub(super) struct NativeRegionSpatialIndex {
+    /// Grid keyed by region bounds independently of copper feature anchors.
     envelopes: envelope::EnvelopeSpatialIndex,
 }
 
@@ -273,14 +289,15 @@ impl NativeRegionSpatialIndex {
     }
 
     /// Query native shape enclosures around an authored point without building
-    /// or projecting a circle. Exact region predicates decide membership.
+    /// or projecting a circle. Reject certified axis gaps even inside a
+    /// shared grid cell. Exact region predicates decide membership.
     pub(super) fn candidates_near_point(
         &self,
         point: &[crate::Scalar; 2],
         radius: &crate::Scalar,
     ) -> Vec<usize> {
         self.envelopes
-            .near_enclosure(native_point_enclosure(point), native_radius_upper(radius))
+            .near_enclosure_by_axis(native_point_enclosure(point), native_radius_upper(radius))
     }
 
     /// Schedule each unordered pair once, using an outward radius and
@@ -292,6 +309,7 @@ impl NativeRegionSpatialIndex {
 }
 
 impl NativePointSpatialIndex {
+    /// Enclose native points once. Use the outward radius for grid sizing and default queries.
     pub(super) fn new<'a>(
         points: impl IntoIterator<Item = &'a [crate::Scalar; 2]>,
         radius: &crate::Scalar,
@@ -303,9 +321,11 @@ impl NativePointSpatialIndex {
         );
         Self { envelopes, radius }
     }
+    /// Count occupied point cells, excluding unindexed entries.
     pub(super) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
+    /// Query the closed default neighborhood with possible false positives.
     pub(super) fn candidates_near(&self, point: &[crate::Scalar; 2]) -> Vec<usize> {
         self.envelopes
             .near_enclosure(native_point_enclosure(point), self.radius)
@@ -320,6 +340,7 @@ impl NativePointSpatialIndex {
         self.envelopes
             .near_enclosure(native_point_enclosure(point), native_radius_upper(radius))
     }
+    /// Keep larger source indices near a valid input position at the default radius.
     pub(super) fn later_candidates_near(&self, index: usize) -> Vec<usize> {
         self.envelopes
             .near_index(index, self.radius)
@@ -340,6 +361,8 @@ pub(super) fn native_radius_upper(radius: &crate::Scalar) -> f64 {
     .map_or(f64::INFINITY, |bounds| bounds[1].max(0.0))
 }
 
+/// Enclose both native coordinates outward under STRICT. A denied or
+/// unrepresentable coordinate leaves the entire point unindexed.
 fn native_point_enclosure(point: &[crate::Scalar; 2]) -> Option<Rect<f64>> {
     crate::operations::evaluate("point-bound-enclosure", None, || {
         Ok(crate::projection::finite_enclosure(&point[0])
@@ -355,6 +378,7 @@ fn native_point_enclosure(point: &[crate::Scalar; 2]) -> Option<Rect<f64>> {
     .flatten()
 }
 
+/// Map the projected anchor to its two grid coordinates using a common stride.
 fn center_bucket_key(location: [f64; 2], cell_size: f64) -> (i64, i64) {
     (
         bucket_coordinate(location[0], cell_size),
@@ -362,6 +386,10 @@ fn center_bucket_key(location: [f64; 2], cell_size: f64) -> (i64, i64) {
     )
 }
 
+/// Visit the inclusive bucket rectangle around a supplied center and radius.
+/// For nonfinite input or more than 16 cells per occupied bucket, return
+/// all bucketed indices. Sort and deduplicate in source order either way.
+/// Callers must supply a nonnegative radius covering projection error.
 fn candidate_centers_within(
     buckets: &HashMap<(i64, i64), Vec<usize>>,
     cell_size: f64,
@@ -398,10 +426,14 @@ fn candidate_centers_within(
     candidates
 }
 
+/// Floor the scaled coordinate, saturating to the signed grid range on overflow.
 fn bucket_coordinate(value: f64, cell_size: f64) -> i64 {
     (value / cell_size).floor() as i64
 }
 
+/// Estimate twice the farthest corner distance from the projected feature
+/// anchor. Use outward steps on coordinate gaps and the finite hypotenuse.
+/// Unavailable native bounds, anchor or span disable the grid shortcut.
 pub(super) fn feature_span(feature: &CopperFeature) -> Option<f64> {
     let bounds = feature.region.conservative_bounds()?;
     let center = feature.location_f64_compatibility()?;
@@ -419,6 +451,7 @@ pub(super) fn feature_span(feature: &CopperFeature) -> Option<f64> {
     span.is_finite().then_some(span)
 }
 
+/// Layer filtering, stable enumeration and native enclosure scheduling.
 #[cfg(test)]
 mod tests {
     use crate::LayerMetadata;
@@ -429,6 +462,7 @@ mod tests {
         CopperSpatialIndex, DrillSpatialIndex, LayerPolygonSpatialIndex, NativePointSpatialIndex,
     };
 
+    /// Retain the near endpoint of a long trace but exclude back-layer copper.
     #[test]
     fn same_layer_near_feature_keeps_large_remote_centers_reachable() {
         let antenna = copper_line("ANT", "F.Cu", [-5.0, 0.0], [5.0, 0.0], 0.10);
@@ -443,6 +477,7 @@ mod tests {
         assert!(!candidates.contains(&2));
     }
 
+    /// Keep the overlapping pad at zero clearance and cull the distant pad.
     #[test]
     fn zero_radius_copper_index_uses_feature_span_sized_cells() {
         let via = copper_line("GND", "F.Cu", [0.0, 0.0], [0.1, 0.0], 0.10);
@@ -456,6 +491,7 @@ mod tests {
         assert_eq!(candidates, vec![0]);
     }
 
+    /// Filter same-layer anchors by the finite test radius after bucket lookup.
     #[test]
     fn same_layer_centers_within_filters_by_center_distance() {
         let rf = copper_line("RF", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
@@ -470,6 +506,7 @@ mod tests {
         assert_eq!(candidates, vec![0]);
     }
 
+    /// A hole search must reach local front and back traces.
     #[test]
     fn all_layers_near_circle_includes_candidates_without_layer_filtering() {
         let top = copper_line("HOT", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
@@ -485,6 +522,7 @@ mod tests {
         assert!(!candidates.contains(&2));
     }
 
+    /// Keep the nearby inner reference while dropping an unrelated distant trace.
     #[test]
     fn all_layers_near_feature_covers_cross_layer_reference_candidates() {
         let signal = copper_line("USB_D+", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
@@ -498,6 +536,7 @@ mod tests {
         assert_eq!(candidates, vec![0]);
     }
 
+    /// Exclude self and the remote square from both ordinary and later-only queries.
     #[test]
     fn layer_polygon_index_culls_sparse_bounds_and_excludes_self() {
         let polygons = vec![
@@ -512,6 +551,7 @@ mod tests {
         assert!(index.candidates_near(2, 0.10).is_empty());
     }
 
+    /// Rebuild randomized hash grids and require identical source ordering.
     #[test]
     fn hash_bucket_queries_keep_sorted_deterministic_candidate_order() {
         let polygons = vec![
@@ -529,6 +569,7 @@ mod tests {
         }
     }
 
+    /// Use an independent query box and retain a nearby false positive.
     #[test]
     fn layer_polygon_index_accepts_external_query_polygons() {
         let polygons = vec![
@@ -541,6 +582,7 @@ mod tests {
         assert_eq!(index.candidates_near_polygon(&query, 0.0), vec![0]);
     }
 
+    /// Schedule the first two holes once and discard the distant third hole.
     #[test]
     fn drill_candidates_include_only_later_nearby_drills() {
         let drills = vec![
@@ -560,6 +602,7 @@ mod tests {
         );
     }
 
+    /// Preserve original point indices for both drill and sidecar anchors.
     #[test]
     fn native_drill_and_point_centers_remain_candidates() {
         let drills = [
@@ -585,6 +628,7 @@ mod tests {
         assert_eq!(point_index.candidates_near(&[0.into(), 0.into()]), vec![0]);
     }
 
+    /// Construct a finite round-ended copper trace anchored at its midpoint.
     fn copper_line(
         net: &str,
         layer: &str,
@@ -609,6 +653,7 @@ mod tests {
         }
     }
 
+    /// Lift a plated drill with a finite center and diameter and no net restriction.
     fn drill(location: [f64; 2], diameter: f64) -> DrillFeature {
         DrillFeature {
             location: [
@@ -622,6 +667,7 @@ mod tests {
     }
 }
 
+/// Regression fixtures for missing bounds and displaced artwork anchors.
 #[cfg(test)]
 mod projection_index_regressions {
     use super::CopperSpatialIndex;
@@ -629,6 +675,7 @@ mod projection_index_regressions {
     use crate::kicad::{CopperFeature, CopperKind};
     use crate::{PcbRegion, Scalar};
 
+    /// Bind arbitrary native artwork to a separately chosen integer anchor.
     fn feature(region: PcbRegion, layer: &str, anchor_x: i32) -> CopperFeature {
         CopperFeature {
             layer: layer.into(),
@@ -639,6 +686,7 @@ mod projection_index_regressions {
         }
     }
 
+    /// Test fallback for an invalid query as well as an invalid indexed shape.
     #[test]
     fn missing_native_bounds_keep_all_same_layer_candidates() {
         let make = || polygons_to_profile(vec![rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0)], None);
@@ -658,6 +706,7 @@ mod projection_index_regressions {
         assert_eq!(known_index.same_layer_near_feature(&unknown, 0.0), [0]);
     }
 
+    /// Require the same shape to survive even when its anchor moves 100 units.
     #[test]
     fn native_extent_is_measured_about_the_authored_anchor() {
         let shape = || polygons_to_profile(vec![rect_polygon([100.0, 0.0], [1.0, 1.0], 0.0)], None);

@@ -2124,11 +2124,12 @@ pub fn gold_finger_spacing_readiness(
     })
 }
 
-/// Run the `gold_finger_drill_keepout_readiness` design-readiness check or report helper.
-///
-/// Drill keepouts are circular mechanical blockers and gold-finger copper can
-/// be sparse on large panels, so the check uses the shared spatial broad phase
-/// before exact keepout/copper CSG intersection.
+/// Warn if a drill center is on or inside selected finger copper, or
+/// its boundary is within the drill radius plus keepout. Contact counts
+/// even without area, so `min_area` is unused. Finger nets are inferred
+/// from their names. Native enclosures schedule pairs on all selected
+/// layers. A failed radius, predicate or report marker leaves a blocking
+/// uncertainty while independent pairs continue.
 pub fn gold_finger_drill_keepout_readiness(
     board: &BoardModel,
     extra_drills: &[DrillFeature],
@@ -2136,96 +2137,79 @@ pub fn gold_finger_drill_keepout_readiness(
     keepout: &Scalar,
     _min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "gold-finger-drill-keepout-readiness",
-        &[&board.source],
-        || {
-            let finger_features = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.net.as_deref().is_some_and(looks_gold_finger_net))
-                .collect::<Vec<_>>();
-            let mut drills = board.drills.clone();
-            drills.extend_from_slice(extra_drills);
-            let maximum_radius = drills
-                .iter()
-                .filter_map(|drill| drill_radius_with_clearance(drill, keepout))
-                .fold(None, |maximum: Option<Scalar>, radius| {
-                    Some(match maximum {
-                        Some(maximum) if crate::scalar::ge(&maximum, &radius) => maximum,
-                        _ => radius,
-                    })
-                })
-                .map_or(0.0, |radius| scalar_broad_phase_radius(&radius));
-            let finger_index = CopperSpatialIndex::new(&finger_features, maximum_radius);
-            let mut exact_pair_count = 0_usize;
-            let mut violations = Vec::new();
-
-            for drill in &drills {
-                let Some(keepout_radius) = drill_radius_with_clearance(drill, keepout) else {
-                    continue;
-                };
-                let broad_phase_radius = scalar_broad_phase_radius(&keepout_radius);
-
-                for finger_index in finger_index
-                    .all_layers_near_circle(drill.try_location_f64()?, broad_phase_radius)
-                {
-                    let finger = finger_features[finger_index];
-                    exact_pair_count += 1;
-
-                    let Some(location) = crate::checks::geometry_result_for_check(
-                        finger
-                            .region
-                            .classify_xy(drill.location[0].clone(), drill.location[1].clone()),
-                        "gold-finger-drill-keepout-readiness",
-                        &[&finger.layer],
-                        &mut violations,
-                    ) else {
-                        continue;
-                    };
-                    let center_inside = location != hypercurve::RegionPointLocation::Outside;
-                    if !center_inside
-                        && (crate::checks::point_boundary_within_for_check(
-                            &drill.location,
-                            &finger.region,
-                            &keepout_radius,
-                            "gold-finger-drill-keepout-readiness",
-                            &[&finger.layer],
-                            &mut violations,
-                        ) == Some(false))
-                    {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                    "gold-finger-drill-keepout-readiness",
-                    Severity::Warning,
-                    vec![finger.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![
-                        drill.try_location_f64()?,
-                        finger.try_location_f64()?,
-                    ],
-                    Some(format!(
-                        "likely gold-finger copper {:?} intersects drill/mechanical keepout {keepout:.6}; review no-drill finger plating and bevel keepout",
-                        finger.net
-                    )),
-                ));
-                }
+    const CHECK: &str = "gold-finger-drill-keepout-readiness";
+    let fingers = selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter(|f| f.net.as_deref().is_some_and(looks_gold_finger_net))
+        .collect::<Vec<_>>();
+    if fingers.is_empty() {
+        return vec![];
+    }
+    let index =
+        super::spatial::NativeRegionSpatialIndex::new(fingers.iter().map(|f| &f.region), keepout);
+    let mut findings = Vec::new();
+    let mut exact_pairs = 0_usize;
+    for drill in board.drills.iter().chain(extra_drills) {
+        let Some(radius) = super::geometry_result_for_check(
+            drill_radius_with_clearance(drill, keepout),
+            CHECK,
+            &[&board.source],
+            &mut findings,
+        ) else {
+            continue;
+        };
+        for i in index.candidates_near_point(&drill.location, &radius) {
+            let finger = fingers[i];
+            exact_pairs += 1;
+            let [x, y] = &drill.location;
+            let layers = [finger.layer.as_str()];
+            let Some(location) = super::geometry_result_for_check(
+                finger.region.classify_xy(x.clone(), y.clone()),
+                CHECK,
+                &layers,
+                &mut findings,
+            ) else {
+                continue;
+            };
+            if location == hypercurve::RegionPointLocation::Outside
+                && super::point_boundary_within_for_check(
+                    &drill.location,
+                    &finger.region,
+                    &radius,
+                    CHECK,
+                    &layers,
+                    &mut findings,
+                ) != Some(true)
+            {
+                continue;
             }
-            log::trace!(
-                "gold-finger drill keepout readiness: source={} fingers={} drills={} spatial_buckets={} exact_pairs={} keepout={keepout:.6} violations={}",
-                board.source,
-                finger_features.len(),
-                drills.len(),
-                finger_index.bucket_count(),
-                exact_pair_count,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
+            let markers = drill
+                .try_location_f64()
+                .and_then(|center| finger.try_location_f64().map(|anchor| vec![center, anchor]));
+            let Some(markers) =
+                super::geometry_result_for_check(markers, CHECK, &layers, &mut findings)
+            else {
+                continue;
+            };
+            findings.push(Violation::new(
+                CHECK, Severity::Warning, vec![finger.layer.clone()], None,
+                Vec::new(), markers,
+                Some(format!(
+                    "likely gold-finger copper {:?} intersects drill/mechanical keepout {keepout:.6}; review no-drill finger plating and bevel keepout",
+                    finger.net
+                )),
+            ));
+        }
+    }
+    log::trace!(
+        "gold-finger drill keepout readiness: source={} fingers={} drills={} spatial_buckets={} exact_pairs={exact_pairs} keepout={keepout:.6} violations={}",
+        board.source,
+        fingers.len(),
+        board.drills.len() + extra_drills.len(),
+        index.bucket_count(),
+        findings.len()
+    );
+    findings
 }
 
 #[derive(Default)]

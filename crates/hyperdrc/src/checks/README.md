@@ -289,29 +289,26 @@ hole, slot, castellation, or drill-table record:
 - `drill-table-consistency`
 - `drills_to_region` shared geometry adapter for panel and drill keepout checks
 
-These checks compare KiCad holes with sidecar Excellon and IPC-D-356 records,
-review plated versus non-plated intent, catch edge/castellation ambiguity,
-estimate annular-ring margin, and build conservative circular keepouts for slots
-until exact routed-slot geometry is modeled. `plating-intent` uses the shared
-spatial broad phase before exact copper proximity, net, and pad/via kind review.
-`drill-to-copper-clearance` uses the same broad phase before exact
-keepout/copper CSG intersection so sparse drill fields do not devolve into
-all-copper scans, and its trace separates broad drill/copper candidates from
-exact keepout intersections.
-`board-outline-drill-clearance` skips exact difference geometry for circular
-keepouts analytically contained by rectangular board outlines. The shared
-rectangle check requires one native loop of four alternating horizontal
-and vertical lines, no holes and losslessly representable box coordinates.
-A diamond with each vertex on a bounding edge still requires the full check.
-`drill-spacing`
-uses a drill-center grid before exact edge-gap review so large sparse drill
-tables do not require an all-pairs distance pass, with broad and exact pair
-counts in trace output. Castellation intent and undersized castellation-hole
-checks now trace plated-hole counts and exact outline-difference work so edge
-hole geometry stays visible in fixture runs. `drill-table-consistency` also
-indexes cross-source drill and IPC-D-356 centers before exact diameter-conflict
-review, and traces KiCad/Excellon and Excellon/IPC-D-356 candidate versus exact
-match counts separately.
+Drill records describe circular openings. A slot can extend beyond
+that circle. Annular ring checks compare the drill radius with the
+area-equivalent radius of the nearest matching copper feature. This
+proxy cannot establish minimum ring width. The first equally near
+anchor wins a certified tie. Plating intent uses native copper centers
+and requires pad or via evidence for a plated hole.
+
+`drill-to-copper-clearance` schedules native copper enclosures around
+each drill center. Unavailable finite bounds retain candidates. The
+rule checks regularized intersection area, while gold-finger keepout
+review also counts touching. `board-outline-drill-clearance` skips
+difference only after establishing containment of the complete disk
+in a native rectangle with lossless finite extrema. A diamond with
+vertices on the bounding box still needs the native difference.
+
+`drill-spacing` uses native circle enclosures before measuring signed
+edge gaps. `drill-table-consistency` compares KiCad with Excellon and
+Excellon with IPC-D-356 in source order. Required comparison and
+projection failures remain attached to their drill or pair. A shared
+budget failure rejects a check guarded by a single evaluation scope.
 
 ## Board Checks
 

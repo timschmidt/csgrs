@@ -79,21 +79,20 @@ impl EnvelopeSpatialIndex {
     pub(super) fn later_candidates_near(&self, index: usize, radius: f64) -> Vec<usize> {
         let mut candidates = self.near_index(index, radius);
         candidates.retain(|&other| {
-            if other <= index {
-                return false;
-            }
-            let (Some(left), Some(right)) = (&self.bounds[index], &self.bounds[other]) else {
-                return true;
-            };
-            if !radius.is_finite() {
-                return true;
-            }
-            let upper = |value: f64| (value + radius.max(0.0)).next_up();
-            upper(left.max().x) >= right.min().x
-                && upper(right.max().x) >= left.min().x
-                && upper(left.max().y) >= right.min().y
-                && upper(right.max().y) >= left.min().y
+            other > index && may_be_within(self.bounds[index], self.bounds[other], radius)
         });
+        candidates
+    }
+
+    /// Refine the grid result with outward axis bounds, keeping source
+    /// order and all candidates without enough evidence for separation.
+    pub(super) fn near_enclosure_by_axis(
+        &self,
+        bounds: Option<Rect<f64>>,
+        radius: f64,
+    ) -> Vec<usize> {
+        let mut candidates = self.near_enclosure(bounds, radius);
+        candidates.retain(|&other| may_be_within(bounds, self.bounds[other], radius));
         candidates
     }
 
@@ -117,6 +116,24 @@ impl EnvelopeSpatialIndex {
         candidates.dedup();
         candidates
     }
+}
+
+/// Two closed envelopes may be within the supplied distance only
+/// if neither axis proves a larger gap. Round sums upward so contact
+/// survives, including overflow. Unknown boxes or nonfinite distances
+/// cannot rule out a pair. Negative distances use the zero-radius box.
+fn may_be_within(left: Option<Rect<f64>>, right: Option<Rect<f64>>, radius: f64) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return true;
+    };
+    if !radius.is_finite() {
+        return true;
+    }
+    let upper = |value: f64| (value + radius.max(0.0)).next_up();
+    upper(left.max().x) >= right.min().x
+        && upper(right.max().x) >= left.min().x
+        && upper(left.max().y) >= right.min().y
+        && upper(right.max().y) >= left.min().y
 }
 
 /// Expand a finite box outward and bound the resulting inclusive grid

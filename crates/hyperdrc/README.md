@@ -457,6 +457,15 @@ native center-to-outline clearance with the drill radius; report chords cannot
 decide membership. Drill and slot inputs still use their documented circular
 proxies where the source lacks complete geometry.
 
+Drill-to-copper clearance and gold-finger keepouts schedule candidates
+from native drill centers and copper bounds. Missing finite enclosures
+keep candidates eligible. Clearance requires intersection area above the
+configured threshold. Gold-finger review includes exact contact. Annular
+ring checks use the area-equivalent radius of the nearest eligible
+feature. This estimate cannot prove minimum pad width or containment.
+Failed drill comparisons and required report projections remain visible
+alongside independent findings.
+
 IPC net annotation and coverage also match native centers through certified
 enclosures. `apply_ipc356_nets` returns a typed result and stages metadata before
 publishing: an unresolved required match, invalid copied diameter or denied

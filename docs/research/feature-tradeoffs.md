@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC drill scheduling and failure reporting (15 December 2026)
+
+Keep the native copper index and closed axis separation test. On
+`5d730da3e` a large finite radius could abort clearance or gold-finger
+review. An overflowing sum could also discard a unit pad contained
+in a keepout. The revised checks retain candidates when a bound is
+unavailable. Independent holes and pairs keep their own findings.
+
+Seven paired Linux release trials used 900 unit front pads and 120
+drills. Each check produced 20 findings. JSON for both complete sets
+matched byte for byte. The table gives medians. Times cover the
+checks including finding construction. Peak RSS includes board setup
+and JSON serialization. Runs used fresh processes on a shared host.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Clearance (ms) | 80.133 | 80.486 |
+| Gold-finger review (ms) | 2.167 | 2.058 |
+| Probe peak RSS (KiB) | 16,916 | 17,212 |
+| Development probe (bytes) | 26,984,840 | 27,047,112 |
+| Shipped CLI (bytes) | 46,716,040 | 46,700,680 |
+| CLI linked text (bytes) | 36,091,865 | 36,065,001 |
+
+A first version used bucket membership alone to schedule intersection.
+It took 128.033 ms for clearance compared with 78.769 ms on the base in
+a separate series. Rejecting certified axis gaps avoids that work even
+in a coarse cell. Revisit probe memory and dense candidate costs at
+the next release. These timings cover ordinary completed reviews only.
+
 ### HyperDRC native union and rectangular outlines (15 December 2026)
 
 Keep the strict topology checks, native rectangle proof and reduction

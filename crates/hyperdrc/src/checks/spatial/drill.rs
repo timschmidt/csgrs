@@ -8,13 +8,15 @@ use super::envelope::EnvelopeSpatialIndex;
 
 /// Each circle retains its original source index. Missing or invalid diameters
 /// remain unindexed candidates; callers decide their required-field semantics.
-/// Unknown, unrepresentable and
-/// oversized circle envelopes use the shared fallback, never a zero radius.
+/// Unknown, unrepresentable and oversized circle envelopes use the shared
+/// fallback while retaining the original diameter.
 pub(in crate::checks) struct NativeCircleSpatialIndex {
+    /// Shared box index including entries with absent or undecided diameters.
     envelopes: EnvelopeSpatialIndex,
 }
 
 impl NativeCircleSpatialIndex {
+    /// Keep one slot per input. The nominal spacing sizes the grid without limiting later queries.
     pub(in crate::checks) fn new<'a>(
         circles: impl IntoIterator<Item = (&'a [Scalar; 2], Option<&'a Scalar>)>,
         nominal_spacing: &Scalar,
@@ -32,10 +34,13 @@ impl NativeCircleSpatialIndex {
         }
     }
 
+    /// Count occupied grid cells for trace output.
     pub(in crate::checks) fn bucket_count(&self) -> usize {
         self.envelopes.bucket_count()
     }
 
+    /// Search from a valid source index and retain only later positions.
+    /// An unavailable finite spacing bound disables grid rejection.
     pub(in crate::checks) fn later_candidates_within_spacing(
         &self,
         index: usize,
@@ -49,6 +54,8 @@ impl NativeCircleSpatialIndex {
     }
 }
 
+/// Check a nonnegative diameter and enclose all four native disk extrema.
+/// A missing certificate or exhausted budget leaves the disk unindexed.
 fn circle_enclosure(center: &[Scalar; 2], diameter: &Scalar) -> Option<Rect<f64>> {
     crate::operations::evaluate("drill-bound-enclosure", None, || {
         let radius = crate::checks::measurements::drill_radius(diameter)?;
@@ -68,10 +75,14 @@ fn circle_enclosure(center: &[Scalar; 2], diameter: &Scalar) -> Option<Rect<f64>
     .flatten()
 }
 
-/// Existing drill consumers share the same native circle-envelope scheduler.
-pub(in crate::checks) struct DrillSpatialIndex(NativeCircleSpatialIndex);
+/// Drill-specific view of the native circle scheduler for signed edge-gap checks.
+pub(in crate::checks) struct DrillSpatialIndex(
+    /// Circle grid with one position for every supplied drill.
+    NativeCircleSpatialIndex,
+);
 
 impl DrillSpatialIndex {
+    /// Schedule all drills in their input order using their authored diameters.
     pub(in crate::checks) fn new(drills: &[DrillFeature], nominal_spacing: &Scalar) -> Self {
         Self(NativeCircleSpatialIndex::new(
             drills
@@ -80,9 +91,11 @@ impl DrillSpatialIndex {
             nominal_spacing,
         ))
     }
+    /// Count occupied circle buckets, excluding unknown boxes.
     pub(in crate::checks) fn bucket_count(&self) -> usize {
         self.0.bucket_count()
     }
+    /// Return possible later neighbors of this drill in ascending index order.
     pub(in crate::checks) fn later_candidates_within_spacing(
         &self,
         index: usize,

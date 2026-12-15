@@ -239,6 +239,8 @@ pub(crate) fn boundaries_within_for_check(
     )
 }
 
+/// Test closed contact with the native boundary. Record an unresolved
+/// query and return `None` so only `Some(true)` can justify a hit.
 pub(crate) fn point_boundary_within_for_check(
     point: &[Scalar; 2],
     region: &PcbRegion,

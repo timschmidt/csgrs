@@ -42628,6 +42628,70 @@ Verified 69 files (435,545 bytes) on local evidence branch
 The record digest is
 `92cb92b8b657c1b3050c76d850466b5acbcc55741993d45b4209bba2cce39537`.
 
+## HyperDRC drill checks and spatial queries (15 December 2026)
+
+On `5d730da3e` eleven new checks failed. A finite native radius of
+`1e400` caused both drill clearance and gold-finger review to panic
+through the CLI. A center at `1e308` and clearance of `1.1e308`
+projected separately, but adding the bounds lost an enclosed unit pad.
+Further controls exposed lost findings in drill spacing, plating and
+table comparisons. During revision a plated slot exemption skipped a
+later comparison and a coarse grid cell admitted a detached candidate.
+The permanent suite adds 19 unit tests and one CLI test.
+
+Reviewed the following files through their private helpers and tests
+under P4–P6, P8–P11, P13, P16, P19, P20, P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/drill.rs`
+- `crates/hyperdrc/src/checks/drill/plating.rs`
+- `crates/hyperdrc/src/checks/drill_native_regressions.rs`
+- `crates/hyperdrc/src/checks/spatial.rs`
+- `crates/hyperdrc/src/checks/spatial/drill.rs`
+- `crates/hyperdrc/src/checks/spatial/envelope.rs`
+- `crates/hyperdrc/tests/drill_clearance.rs`
+
+Partial review covered the gold-finger check and its consumers in
+`crates/hyperdrc/src/checks/board.rs`, exports in
+`crates/hyperdrc/src/checks/mod.rs`, drill radius and distances in
+`crates/hyperdrc/src/checks/measurements.rs` and
+`crates/hyperdrc/src/checks/distance/native.rs`, the shared index in
+`crates/hyperdrc/src/checks/assembly/testpoint.rs`, dispatch in
+`crates/hyperdrc/src/app.rs` and checked evaluation in
+`crates/hyperdrc/src/region/operations.rs`.
+
+Both keepouts use validated native radii. The index retains candidates
+without usable bounds and rejects proved axis gaps while retaining
+tangency. Report markers require finite coordinates only for hits.
+Gold-finger contact includes equality. Clearance requires a regularized
+component above the minimum area. The nominal ring estimate uses the
+nearest eligible copper anchor and an equal-area circle. It cannot
+establish containment. Unresolved ordering and threshold comparisons
+remain explicit. Independent hits survive local failures. Exhaustion
+of the shared evaluation budget still rejects the overall result.
+
+The all-feature HyperDRC release suite passed 1,801 tests including
+the mandatory complex fixtures and three doctests. The subsequent CLI
+test passed separately in debug and release. Also passed 424 selected
+debug tests, seven downstream Hypercircuit checks, the README tests,
+basic example, CLI help, package listing, workspace formatting,
+all-target all-feature HyperDRC Clippy and warning-denied public and
+private Rustdoc. The owner waived full workspace validation. Seven
+paired trials produced identical finding JSON on the ordinary board.
+See [feature tradeoffs](feature-tradeoffs.md) for timings and memory.
+
+The library inventories recorded 2,681/4,181 ordinary and 2,819/4,630
+unit items with comments, including hidden items and excluding derived
+trait members. The seven fully reviewed files had no missing items in
+their applicable inventories. Checked expanded comments for 10 drill,
+40 drill regression and 12 spatial tests, the CLI regression, gateway
+and teardrop tests and two README tests. Ten rendered passages and
+116 comment removal controls passed. Other files remain open.
+
+Verified 50 files (585,322 bytes) on local evidence branch
+`rustdoc-hyperdrc-drill-20261215` at `96879df8c933ec19f7603073207c5a95371d6382`.
+The record digest is
+`57f063bb270e70b3b516441138a130de7789fea769aefe18992168d9512519ec`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -42642,8 +42706,10 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Check the drill broad-phase radius conversion for native values outside
-binary64 and the effect of rounded margins on finite outline culling. Follow
+Follow finite center and radius conversions in board plane clearance,
+component and thermal keepouts, mechanical, RF, safety, return-path and
+signal checks. Check the effect of rounded margins on finite outline
+culling. Follow
 the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via
 geometry, stackup and impedance comparisons and the separate board
