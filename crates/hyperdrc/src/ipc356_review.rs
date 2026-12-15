@@ -1,16 +1,23 @@
 //! IPC-D-356 electrical-test review output.
 //!
-//! The writer emits an annotation-oriented IPC-D-356 companion file rather than
-//! a replacement fabrication netlist. Comment records summarize parsed test
-//! access coverage and active HyperDRC findings that may affect electrical-test
-//! or drill/net review.
+//! Comment records summarize probe hints, source counts and selected
+//! findings. They cannot recreate a fabrication netlist. Source and
+//! finding text is lossy. Keep the structured report for diagnosis.
 
 use std::collections::BTreeMap;
 
 use crate::ipc356::{Ipc356AccessSide, Ipc356Point, Ipc356Report, Ipc356Soldermask};
 use crate::report::Report;
 
-/// Render an annotated IPC-D-356 review companion from parsed IPC-D-356 inputs.
+/// Render supplied reports in order, with active findings and a separate
+/// diff that also includes waivers. Use the supplied totals without
+/// rechecking them or recomputing geometry. Missing inputs get a marker.
+///
+/// The `NET` records preserve nonblank names. Bytes unsafe in a single
+/// token, literal `<blank>` and reserved prefixes use `HYPERHEX_` followed
+/// by lowercase UTF-8 hex. Other text fields collapse whitespace and
+/// non-ASCII characters. The diff rounds areas and first locations to
+/// six decimal places. The entire result is built in memory.
 pub fn report_to_ipc356_review(report: &Report, ipc356_reports: &[Ipc356Report]) -> String {
     let mut text = String::new();
     text.push_str("C HyperDRC IPC-D-356 electrical-test review annotations\n");
@@ -32,6 +39,7 @@ pub fn report_to_ipc356_review(report: &Report, ipc356_reports: &[Ipc356Report])
     text
 }
 
+/// Append accepted and malformed counts plus explicit side and mask hints.
 fn push_source_summary(text: &mut String, report: &Ipc356Report) {
     text.push_str(&format!(
         "C SOURCE {} POINTS={} UNIQUE_NETS={} BLANK_NET_RECORDS={} MALFORMED={} TOP_ACCESS={} BOTTOM_ACCESS={} BOTH_ACCESS={} MASK_OPEN={} MASK_COVERED={}\n",
@@ -48,20 +56,20 @@ fn push_source_summary(text: &mut String, report: &Ipc356Report) {
     ));
 }
 
+/// Group by decoded name in lexical order, with one leading group for blank labels.
 fn push_net_summaries(text: &mut String, report: &Ipc356Report) {
-    let mut nets = BTreeMap::<String, NetAccessSummary>::new();
+    let mut nets = BTreeMap::<Option<&str>, NetAccessSummary>::new();
     for point in &report.points {
-        let net = if point.net.trim().is_empty() {
-            "<blank>".to_string()
-        } else {
-            point.net.trim().to_string()
-        };
+        let net = (!point.net.trim().is_empty()).then_some(point.net.as_str());
         nets.entry(net).or_default().count(point);
     }
     for (net, summary) in nets {
+        let label = net
+            .map(crate::ipc356::net_token)
+            .unwrap_or("<blank>".into());
         text.push_str(&format!(
             "C NET {} POINTS={} TOP={} BOTTOM={} BOTH={} MASK_OPEN={} MASK_COVERED={} MISSING_ACCESS_SIDE={}\n",
-            sanitize(&net),
+            label,
             summary.points,
             summary.top,
             summary.bottom,
@@ -73,18 +81,27 @@ fn push_net_summaries(text: &mut String, report: &Ipc356Report) {
     }
 }
 
+/// Per-label counts of accepted records and explicit access evidence.
 #[derive(Default)]
 struct NetAccessSummary {
+    /// All sites, including repeated locations.
     points: usize,
+    /// Top-only hints.
     top: usize,
+    /// Bottom-only hints.
     bottom: usize,
+    /// Either-side hints, counted separately from single-face access.
     both: usize,
+    /// Explicitly exposed probe sites.
     mask_open: usize,
+    /// Explicitly covered sites.
     mask_covered: usize,
+    /// Sites with no recognized side.
     missing_access_side: usize,
 }
 
 impl NetAccessSummary {
+    /// Partition by side and count known mask states independently.
     fn count(&mut self, point: &Ipc356Point) {
         self.points += 1;
         match point.access_side {
@@ -101,6 +118,7 @@ impl NetAccessSummary {
     }
 }
 
+/// Write active electrical findings in report order. The legacy geometry hash repeats the finding ID.
 fn push_finding_summary(text: &mut String, report: &Report) {
     for violation in report
         .violations
@@ -120,6 +138,7 @@ fn push_finding_summary(text: &mut String, report: &Report) {
     }
 }
 
+/// Write version-one counts and source rows followed by active then waived findings.
 fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc356Report]) {
     text.push_str("C BEGIN_HYPERDRC_IPC356_DIFF FORMAT=key-value VERSION=1\n");
     text.push_str(&format!(
@@ -181,8 +200,10 @@ fn push_machine_diff(text: &mut String, report: &Report, ipc356_reports: &[Ipc35
     text.push_str("C END_HYPERDRC_IPC356_DIFF\n");
 }
 
+/// Select overlap by exact rule name and the other families by case-sensitive substrings.
 fn electrical_test_relevant_check(check: &str) -> bool {
-    check.contains("ipc")
+    check == "copper-overlap"
+        || check.contains("ipc")
         || check.contains("drill")
         || check.contains("net")
         || check.contains("testpoint")
@@ -190,6 +211,7 @@ fn electrical_test_relevant_check(check: &str) -> bool {
         || check.contains("via")
 }
 
+/// Collapse whitespace and non-ASCII text into single spaces for one comment line.
 fn sanitize(value: &str) -> String {
     value
         .chars()
@@ -206,6 +228,7 @@ fn sanitize(value: &str) -> String {
         .join(" ")
 }
 
+/// Protect companion record selection, counters and net label encoding.
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -215,6 +238,7 @@ mod tests {
 
     use super::report_to_ipc356_review;
 
+    /// Keep the relevant warning and waiver but omit the unrelated silkscreen finding.
     #[test]
     fn ipc356_review_summarizes_sources_nets_and_relevant_findings() {
         let ipc = parse_ipc356_report(
@@ -278,5 +302,36 @@ mod tests {
         assert!(text.contains("C DIFF_FINDING STATUS=ACTIVE"));
         assert!(text.contains("C DIFF_FINDING STATUS=WAIVED"));
         assert!(text.contains("FIRST_LOCATION=1.000000,2.000000"));
+    }
+
+    /// Preserve label identity across padding, Unicode, a reserved marker
+    /// and a literal escape prefix. Keep missing net evidence separate.
+    #[test]
+    fn ipc_review_preserves_decoded_labels() {
+        let report = parse_ipc356_report(
+            "327 / X1Y2\n327 /<blank> X1Y2\n327 /A X1Y2\n327 /HYPERHEX_2041 X1Y2\n327 /HYPERHEX_c3a9 X1Y2\n327 /HYPERHEX_48595045524845585f3431 X1Y2\n",
+            Path::new("labels.ipc"),
+        );
+        assert_eq!(report.net_stats.unique_nets, 5);
+        let mut text = String::new();
+        super::push_net_summaries(&mut text, &report);
+        assert_eq!(text.lines().count(), 6, "{text}");
+        for token in [
+            "<blank>",
+            "HYPERHEX_3c626c616e6b3e",
+            "A",
+            "HYPERHEX_2041",
+            "HYPERHEX_c3a9",
+            "HYPERHEX_48595045524845585f3431",
+        ] {
+            assert!(text.contains(&format!("C NET {token} POINTS=1 ")), "{text}");
+        }
+    }
+
+    /// IPC evidence changes copper overlap severity. Include the shared
+    /// check identifier in both human and machine review filters.
+    #[test]
+    fn ipc_review_includes_copper_overlap() {
+        assert!(super::electrical_test_relevant_check("copper-overlap"));
     }
 }

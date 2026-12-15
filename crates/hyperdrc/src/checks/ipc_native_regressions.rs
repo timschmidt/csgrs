@@ -1,9 +1,12 @@
+//! Native center and tolerance decisions, transactional annotation and readiness failures.
+
 use super::board::{apply_ipc356_nets, ipc356_coverage};
 use crate::ipc356::Ipc356Point;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::scalar::scalar;
 use crate::{PcbRegion, Scalar, Violation};
 
+/// Place an unnamed circular pad on the X axis without converting its center to binary64.
 fn copper(x: Scalar) -> CopperFeature {
     let location = [x, Scalar::zero()];
     CopperFeature {
@@ -18,6 +21,7 @@ fn copper(x: Scalar) -> CopperFeature {
     }
 }
 
+/// Create an unnamed plated hole with the supplied native diameter.
 fn drill(x: Scalar, diameter: Scalar) -> DrillFeature {
     DrillFeature {
         location: [x, Scalar::zero()],
@@ -27,6 +31,7 @@ fn drill(x: Scalar, diameter: Scalar) -> DrillFeature {
     }
 }
 
+/// Keep feature order and omit outlines so only center predicates matter.
 fn board(copper: Vec<CopperFeature>, drills: Vec<DrillFeature>) -> BoardModel {
     BoardModel {
         source: "native IPC fixture".into(),
@@ -37,6 +42,7 @@ fn board(copper: Vec<CopperFeature>, drills: Vec<DrillFeature>) -> BoardModel {
     }
 }
 
+/// Place one TP1 record on the X axis without inferring side or mask hints.
 fn point(x: Scalar, net: &str, diameter: Option<Scalar>) -> Ipc356Point {
     Ipc356Point {
         net: net.into(),
@@ -50,19 +56,23 @@ fn point(x: Scalar, net: &str, diameter: Option<Scalar>) -> Ipc356Point {
     }
 }
 
+/// Retain the trigonometric identity and require an independently unresolved zero.
 fn unknown_zero() -> Scalar {
     let sine = Scalar::e().sin();
     let cosine = Scalar::e().cos();
     crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one())
 }
 
+/// Require one explicit refusal with no ordinary warning in its place.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
 }
 
+/// Snapshot all names and drill sizes that annotation can change.
 type BoardMetadata = (Vec<Option<String>>, Vec<(Option<String>, Scalar)>);
 
+/// Clone the mutable fields in board order for rollback and precedence assertions.
 fn metadata(board: &BoardModel) -> BoardMetadata {
     (
         board
@@ -78,6 +88,7 @@ fn metadata(board: &BoardModel) -> BoardMetadata {
     )
 }
 
+/// Match a pad beyond binary64 range without requesting a report marker.
 #[test]
 fn annotation_matches_unprojectable_copper_centers() {
     let mut board = board(vec![copper(scalar("1e400"))], vec![]);
@@ -86,6 +97,7 @@ fn annotation_matches_unprojectable_copper_centers() {
     assert_eq!(board.copper[0].net.as_deref(), Some("HUGE"));
 }
 
+/// Recover both a name and diameter at an unprojectable drill center.
 #[test]
 fn annotation_matches_unprojectable_drill_centers() {
     let mut board = board(vec![], vec![drill(scalar("1e400"), Scalar::zero())]);
@@ -95,6 +107,7 @@ fn annotation_matches_unprojectable_drill_centers() {
     assert_eq!(board.drills[0].diameter, scalar("0.4"));
 }
 
+/// Use a native radius even when its display conversion would overflow.
 #[test]
 fn annotation_accepts_native_tolerance_without_finite_projection() {
     let mut board = board(vec![copper(0.into())], vec![]);
@@ -107,6 +120,7 @@ fn annotation_accepts_native_tolerance_without_finite_projection() {
     assert_eq!(board.copper[0].net.as_deref(), Some("WIDE"));
 }
 
+/// Roll back the first successful point when a later match is undecidable.
 #[test]
 fn unresolved_later_match_cannot_publish_earlier_annotations() {
     let mut board = board(
@@ -123,6 +137,7 @@ fn unresolved_later_match_cannot_publish_earlier_annotations() {
     assert_eq!(metadata(&board), original);
 }
 
+/// Withhold all names when a nearby drill cannot be certified empty.
 #[test]
 fn unresolved_missing_diameter_cannot_publish_net_annotation() {
     let mut board = board(
@@ -139,6 +154,7 @@ fn unresolved_missing_diameter_cannot_publish_net_annotation() {
     assert_eq!(metadata(&board), original);
 }
 
+/// Reject a negative replacement and preserve names and sizes together.
 #[test]
 fn invalid_sidecar_diameter_cannot_enter_board_metadata() {
     let mut board = board(
@@ -155,6 +171,7 @@ fn invalid_sidecar_diameter_cannot_enter_board_metadata() {
     assert_eq!(metadata(&board), original);
 }
 
+/// Check rollback under zero work and successful retry outside the exhausted scope.
 #[test]
 fn exhausted_annotation_leaves_metadata_unchanged() {
     let mut board = board(
@@ -187,6 +204,7 @@ fn exhausted_annotation_leaves_metadata_unchanged() {
     assert_eq!(board.drills[0].diameter, scalar("0.4"));
 }
 
+/// Keep an unknown radius comparison separate from certified absence.
 #[test]
 fn coverage_unresolved_match_is_not_a_definite_missing_feature() {
     let board = board(vec![copper(0.into())], vec![]);
@@ -197,6 +215,7 @@ fn coverage_unresolved_match_is_not_a_definite_missing_feature() {
     ));
 }
 
+/// Fail explicitly when a missing site cannot be marked for display.
 #[test]
 fn coverage_unprojectable_missing_point_remains_a_required_failure() {
     let board = board(vec![], vec![]);
@@ -207,6 +226,7 @@ fn coverage_unprojectable_missing_point_remains_a_required_failure() {
     ));
 }
 
+/// Successful coverage beyond display range requires no marker.
 #[test]
 fn coverage_matches_unprojectable_native_centers() {
     let board = board(vec![copper(scalar("1e400"))], vec![]);
@@ -220,12 +240,14 @@ fn coverage_matches_unprojectable_native_centers() {
     );
 }
 
+/// Decide coverage even when the search radius exceeds display range.
 #[test]
 fn coverage_accepts_native_tolerance_without_finite_projection() {
     let board = board(vec![copper(0.into())], vec![]);
     assert!(ipc356_coverage(&board, &[point(1.into(), "NET", None)], &scalar("1e400")).is_empty());
 }
 
+/// Check shared budget denial before the empty-input shortcut.
 #[test]
 fn coverage_rejects_exhausted_work_before_an_empty_fast_path() {
     let board = board(vec![], vec![]);
@@ -240,6 +262,7 @@ fn coverage_rejects_exhausted_work_before_an_empty_fast_path() {
     assert!(result.result.is_err());
 }
 
+/// Accept the closed boundary and reject an excess below binary64 resolution.
 #[test]
 fn exact_matching_boundary_and_nearby_distinct_point_are_preserved() {
     let board = board(vec![copper(0.into())], vec![]);
@@ -253,6 +276,7 @@ fn exact_matching_boundary_and_nearby_distinct_point_are_preserved() {
     assert_eq!(findings[0].check, "ipc356-coverage");
 }
 
+/// Preserve authored fields and let the first eligible record fill each gap.
 #[test]
 fn annotation_preserves_existing_values_and_first_matching_record() {
     let mut board = board(
@@ -281,6 +305,7 @@ fn annotation_preserves_existing_values_and_first_matching_record() {
     );
 }
 
+/// Skip undecidable predicates when no board field needs a replacement.
 #[test]
 fn complete_metadata_does_not_require_irrelevant_match_certificates() {
     let mut board = board(vec![copper(0.into())], vec![drill(0.into(), Scalar::one())]);
@@ -296,6 +321,7 @@ fn complete_metadata_does_not_require_irrelevant_match_certificates() {
     assert_eq!(metadata(&board), before);
 }
 
+/// A distant replacement cannot make a local unknown diameter relevant.
 #[test]
 fn unresolved_missing_diameter_is_irrelevant_without_a_nearby_replacement() {
     let mut board = board(vec![], vec![drill(0.into(), unknown_zero())]);
@@ -309,6 +335,7 @@ fn unresolved_missing_diameter_is_irrelevant_without_a_nearby_replacement() {
     assert_eq!(board.drills[0].diameter, original_diameter);
 }
 
+/// Refuse to publish names if the replacement diameter sign is unknown.
 #[test]
 fn unresolved_supplied_diameter_leaves_all_metadata_unchanged() {
     let mut board = board(
@@ -321,6 +348,7 @@ fn unresolved_supplied_diameter_leaves_all_metadata_unchanged() {
     assert_eq!(metadata(&board), before);
 }
 
+/// A zero replacement leaves the size open but reserves its supplied net.
 #[test]
 fn zero_sidecar_diameter_keeps_a_later_diameter_eligible() {
     let mut board = board(vec![], vec![drill(0.into(), Scalar::zero())]);
@@ -333,6 +361,7 @@ fn zero_sidecar_diameter_keeps_a_later_diameter_eligible() {
     assert_eq!(board.drills[0].diameter, scalar("0.4"));
 }
 
+/// Let a certified match settle coverage regardless of candidate order.
 #[test]
 fn certified_coverage_match_dominates_an_unresolved_alternative() {
     let uncertain = copper(Scalar::one() + unknown_zero());
@@ -352,6 +381,7 @@ fn certified_coverage_match_dominates_an_unresolved_alternative() {
     }
 }
 
+/// Even coincidence is outside a negative match radius.
 #[test]
 fn negative_match_tolerance_does_not_match_coincident_centers() {
     let mut board = board(
@@ -367,6 +397,7 @@ fn negative_match_tolerance_does_not_match_coincident_centers() {
     assert_eq!(findings[0].check, "ipc356-coverage");
 }
 
+/// Require the same STRICT refusal and rollback inside a preview scope.
 #[test]
 fn surrounding_preview_cannot_change_annotation_or_coverage_policy() {
     let mut board = board(vec![copper(0.into())], vec![]);
@@ -384,6 +415,7 @@ fn surrounding_preview_cannot_change_annotation_or_coverage_policy() {
     assert_eq!(metadata(&board), original);
 }
 
+/// Propagate board attribution and a blocking uncertain disposition through the runner.
 #[test]
 fn unresolved_coverage_becomes_a_blocking_readiness_receipt() {
     let board = board(vec![copper(0.into())], vec![]);
@@ -403,6 +435,7 @@ fn unresolved_coverage_becomes_a_blocking_readiness_receipt() {
     assert_eq!(findings[0].layers, [board.source]);
 }
 
+/// Keep the typed drill error and suppress report output after failed annotation.
 #[test]
 fn cli_retains_annotation_error_and_does_not_emit_a_report_summary() {
     use clap::Parser;
@@ -444,4 +477,72 @@ fn cli_retains_annotation_error_and_does_not_emit_a_report_summary() {
     assert!(uncertainty.detail.contains("negative drill diameter"));
     assert!(!summary_path.exists());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// An unnamed point can supply a diameter, never an invented net or
+/// a reservation preventing a later named point from annotating the board.
+#[test]
+fn blank_records_do_not_claim_a_net() {
+    let mut b = board(
+        vec![copper(0.into())],
+        vec![drill(0.into(), Scalar::zero())],
+    );
+    let points = [
+        point(0.into(), "  ", Some(scalar("0.3"))),
+        point(0.into(), "SIG", Some(scalar("0.9"))),
+    ];
+    apply_ipc356_nets(&mut b, &points, &Scalar::zero()).unwrap();
+    assert_eq!(b.copper[0].net.as_deref(), Some("SIG"));
+    assert_eq!(b.drills[0].net.as_deref(), Some("SIG"));
+    assert_eq!(b.drills[0].diameter, scalar("0.3"));
+}
+
+/// A failed marker on one record cannot erase independent missing
+/// copper or drill mismatches on either side in source order.
+#[test]
+fn ipc_neighboring_failures_are_local() {
+    let xs = [0.into(), scalar("1e400"), 2.into()];
+    let board = board(
+        vec![],
+        xs.iter().map(|x| drill(x.clone(), 1.into())).collect(),
+    );
+    let points = xs
+        .into_iter()
+        .zip(["A", "B", "C"])
+        .map(|(x, name)| point(x, name, Some(2.into())))
+        .collect::<Vec<_>>();
+    for (check, hits) in [
+        (
+            "ipc356-coverage",
+            ipc356_coverage(&board, &points, &0.into()),
+        ),
+        (
+            "ipc356-drill-diameter",
+            super::ipc356_drill_diameter(&board, &points, &0.into()),
+        ),
+    ] {
+        assert_eq!(hits.len(), 3, "{hits:?}");
+        uncertain(&hits[1..2]);
+        assert_eq!(hits[1].layers, [board.source.as_str()]);
+        for (i, net, x) in [(0, "A", 0.), (2, "C", 2.)] {
+            assert_eq!(hits[i].check, check);
+            assert_eq!(hits[i].layers, [net]);
+            assert_eq!(hits[i].locations[0], [x, 0.]);
+        }
+    }
+}
+
+/// A refusal on a candidate at the radius leaves another missing point reportable.
+#[test]
+fn ipc_neighboring_refusal_is_local() {
+    let b = board(vec![copper(0.into())], vec![]);
+    let points = [
+        point(Scalar::one() + unknown_zero(), "A", None),
+        point(3.into(), "B", None),
+    ];
+    let hits = ipc356_coverage(&b, &points, &Scalar::one());
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    uncertain(&hits[..1]);
+    assert_eq!(hits[1].layers, ["B"]);
+    assert_eq!(hits[1].check, "ipc356-coverage");
 }

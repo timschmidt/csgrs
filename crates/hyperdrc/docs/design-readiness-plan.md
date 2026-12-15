@@ -48,6 +48,58 @@ board-outline role, and manufacturability-rule provenance. Those facts can
 select faster exact kernels or broad phases after lifting coordinates, but they
 should not become primitive-float geometry decisions.
 
+## IPC-D-356 inputs
+
+Use the diagnostic report parser to audit electrical test evidence.
+It recognizes the 317, 327 and 367 record prefixes. Record counts
+include rejected rows. Bounds, net and component counts, and access
+summaries describe only accepted points. An unresolved STRICT comparison
+prevents that point from changing any bound. Unsupported or conflicting
+unit declarations reject all recognized rows, even before the declaration.
+Check diagnostics independently of finding counts.
+
+- The [KiCad 9.0.2 writer](https://github.com/KiCad/kicad-source-mirror/blob/9.0.2/pcbnew/exporters/export_d356.cpp#L294-L320)
+  puts the hole diameter before the access field and location before
+  the second XY pair, which describes pad size. HyperDRC reads these
+  test fields by byte position for `P UNITS CUST 0`. It does not certify
+  the unused trailer or derive probe hints from numeric access and mask
+  codes. `N/C` carries no usable net identity. Export names may already
+  be shortened or changed.
+- One count represents exactly 0.00254 mm. The writer
+  [rounds and clamps values and changes the origin and Y direction](https://github.com/KiCad/kicad-source-mirror/blob/9.0.2/pcbnew/exporters/export_d356.cpp#L80-L113).
+  The parser preserves file axes. The CLI assumes KiCad registration
+  for these files and maps centers to `[ox + x, oy - y]` for board
+  geometry, using each board's auxiliary origin or zero if absent.
+  Invalid or ambiguous origins prevent annotation. Every sidecar applies
+  to every supplied board. Registration cannot restore lost precision or
+  prove the sidecar belongs to that board. Gerber and Excellon comparisons
+  use file coordinates and assume the inputs already share a frame.
+- Headerless loose records use `code /net [reference [pin]] X…Y…[D…]`.
+  Allow a separate D field after Y. A decimal point denotes millimetres.
+  Integers with up to four digits use thousandths of a millimetre and
+  longer integers use ten-thousandths. The sign is separate. The same
+  scale applies to headerless records with fixed access columns.
+  Preserve the last recognized hint of each kind after the measurements.
+  An invalid supplied diameter rejects the record.
+- Decode a loose `HYPERHEX_` net once. Empty and whitespace-only names
+  cannot annotate a board, although a nearby record may still supply
+  a missing drill size. For copper comparisons the CLI encodes reserved
+  names, commas, whitespace and non-ASCII labels as UTF-8 hex tokens.
+  The review companion uses the same encoding and reserves `<blank>` for
+  missing names. Its source paths and finding descriptions remain lossy.
+- Coverage asks only whether a copper center falls within the closed
+  match radius. A match does not establish net equality, copper extent
+  or physical access. A failed required marker or undecidable comparison
+  leaves unrelated coverage and diameter findings visible. Shared work
+  denial invalidates the batch. Annotation remains transactional per board.
+
+The [source board](../tests/fixtures/ipc356/offset.kicad_pcb) and
+[unmodified export](../tests/fixtures/ipc356/offset.d356) exercise the
+nonzero origin, both faces, a via, a plated pad and an unnamed pad.
+From the fixture directory, compare the saved export with the result
+of `kicad-cli pcb export ipcd356 -o /tmp/offset.d356 offset.kicad_pcb`
+using KiCad 9.0.2.
+
 ## Implemented Checks
 
 - `mask-island-keepout` reports an error for each pair of mask profiles whose
@@ -56,7 +108,8 @@ should not become primitive-float geometry decisions.
 - `copper-overlap` reports common copper that may create unintended
   capacitance. Each regularized overlap component must exceed the area
   threshold. Only IPC-D-356 points strictly inside that component count.
-  Trim names and ignore blank names. One distinct name reduces the error
+  Ignore blank names. The native check trims its inputs. The CLI escapes
+  significant whitespace first. One distinct name reduces the error
   to a review warning. Missing or mixed evidence leaves an error. Group
   components with identical evidence. Point access side and diameter do
   not establish connectivity or change this classification.

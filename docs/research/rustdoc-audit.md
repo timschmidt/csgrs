@@ -43491,6 +43491,96 @@ Verified 75 files (675,641 bytes) on local evidence branch
 The record digest is
 `4a1c6d84fd5160acc711fd41e71e8be25e9d0edfa48576057dfe6572251b249f`.
 
+## HyperDRC IPC-D-356 records and board registration (15 December 2026)
+
+Reviewed every declaration in the following files for P1, P4–P6,
+P8–P11, P29–P30 and P35–P37. The parser owns numeric fields, file units,
+source order and diagnostics. Board checks own native proximity,
+annotation, comparison and local refusals. The application owns file
+association and registration. The review companion owns display tokens.
+
+- `crates/hyperdrc/src/ipc356.rs`
+- `crates/hyperdrc/src/ipc356/records.rs`
+- `crates/hyperdrc/src/ipc356/regressions.rs`
+- `crates/hyperdrc/src/ipc356_review.rs`
+- `crates/hyperdrc/src/checks/board/ipc.rs`
+- `crates/hyperdrc/src/checks/ipc_native_regressions.rs`
+- `crates/hyperdrc/src/app/ipc.rs`
+- `crates/hyperdrc/tests/ipc356_import.rs`
+
+Rechecked the changed overlap witness in
+`crates/hyperdrc/src/checks/layer/pair_regressions.rs` and the native
+trimmed-label contract in `crates/hyperdrc/src/checks/layer/copper.rs`.
+Traced CLI inputs, diagnostics, check dispatch and registration through
+`crates/hyperdrc/src/app.rs`, `crates/hyperdrc/src/kicad.rs`,
+`crates/hyperdrc/src/sexp.rs`, `crates/hyperdrc/src/geometry/source_units.rs`,
+`crates/hyperdrc/src/checks/assembly/testpoint.rs` and
+`crates/hyperdrc/src/checks/drill.rs`. Traced scalar admission, extrema
+and uncertainty through `crates/hyperdrc/src/scalar.rs`,
+`crates/hyperreal/src/real/arithmetic/format_parse.rs`,
+`crates/hyperlimit/src/predicates/order.rs`,
+`crates/hyperdrc/src/region/operations.rs` and
+`crates/hyperdrc/src/checks/mod.rs`. Checked the sidecar writer in
+`crates/hypercircuit/src/fabrication.rs` and the consumer fixtures in
+`crates/hypercircuit/tests/fabrication.rs`. These are targeted reads.
+
+On `5429da117`, 67 existing cases passed and all ten new parser and
+annotation regressions failed. The parser consumed parts of names as
+measurements, filled missing identifiers from coordinates, accepted bad
+numeric fields and misread KiCad export units. Preserve the minimized
+`XY` and slash examples from `crates/hyperdrc/proptest-regressions/ipc356.txt`.
+The original component fixture has three real pins. Preserve that row,
+assert its absent pin and exact center, and require four pin records on
+the fully specified companion input. Generated cases check exact scaled
+values. The other 52 original test bodies, nine public signatures and
+59 public parser fields matched under the archived comparison.
+[Migration guidance](../MIGRATIONS.md) covers both new diagnostic variants.
+
+KiCad 9.0.2 regenerated `crates/hyperdrc/tests/fixtures/ipc356/offset.d356`
+byte for byte from `crates/hyperdrc/tests/fixtures/ipc356/offset.kicad_pcb`.
+The base gave four missing-center warnings with and without pad 2.
+After the parser correction alone all four board tests still failed.
+The final CLI gave zero warnings on the complete board, exactly one
+at (2.54, −5.08) after deleting pad 2 and a mismatch at (25.4, 12.7)
+after changing its neighbor's hole diameter. The second board's zero
+origin leaves four missing points because one unnamed record lands on
+pad 2. A damaged file exposed four additional accepted rows during
+review. All five damaged rows now yield separate diagnostics.
+
+Five further regressions exposed lost independent findings, merged
+decoded labels and omitted overlap findings. The CLI now protects
+significant bytes before native trimming. The ordinary one-flash
+report still matched all 1,988 bytes. The [paired measurements](feature-tradeoffs.md)
+cover ordinary loose inputs. See the [input limits](../../crates/hyperdrc/docs/design-readiness-plan.md#ipc-d-356-inputs)
+for quantization, file association, coordinate frames and replay limits.
+The implementation cannot establish original labels or registration
+from an arbitrary CUST 0 declaration. Version 22 alone cannot identify
+affected artifacts.
+
+The initial repair passed 2,007 all-feature release cases with complex
+fixtures required, 1,243 selected debug tests and 13 integration cases.
+After strengthening the fixed fields and adding two CLI tests, passed
+2,009 release cases with the same fixture requirement, 136 focused
+debug tests, 15 CLI integration tests, three doctests and 32
+downstream Hypercircuit tests. Workspace formatting, all-target
+HyperDRC Clippy and both public and private Rustdoc passed with
+warnings denied for Clippy and Rustdoc. Verbose Cargo output includes
+dependency warnings. The owner waived the full workspace checks.
+
+Including hidden items and excluding derived trait members, the
+HyperDRC library inventory reached 3,072/4,324 and its unit configuration
+3,417/4,820. Selected paths including the overlap regression file had
+160/160, 177/177 and 5/5 integration declarations. Verified all 77
+expanded tests including two proptest functions. Removing each emitted
+comment in turn exposed all 353 expected gaps, including five further
+application and KiCad functions in both inventories and one test helper.
+Checked eight private and eight public rendered passages.
+
+Verified 83 files (1,068,073 bytes) on local evidence branch
+`rustdoc-hyperdrc-ipc356-20261215` at `20f7f7399b59f2152facdc29278ab534df1b074e`.
+The record digest is
+`b226a3372b20feb3d448ddda9c0549d3f16044a23eac5dbca4de52d0f98d89e5`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43505,9 +43595,9 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Trace IPC-D-356 coordinates, optional diameters, fixed and loose record
-selection, encoded labels and repeated signs through parsing, summaries,
-native comparisons and net attribution. Check nested board cutout clearance
+Review IPC-D-356 source association in mixed fabrication packages,
+access-side alias handling and propagation of rejected rows through
+release policy. Check nested board cutout clearance
 and the ownership of holes before projecting results.
 Check source-grid provenance for exponents and large decimal
 denominators, malformed drill fields and finite graphics placement

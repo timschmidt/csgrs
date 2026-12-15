@@ -4,6 +4,7 @@
 //! process should adopt CLI signal handling and exit behavior.
 
 mod coverage;
+mod ipc;
 
 use coverage::{FileCheck, GerberSelection};
 use std::path::PathBuf;
@@ -253,7 +254,8 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
         let (cli, gerbers) = status_activity("infer Gerber layer roles", || {
             Ok(cli_with_inferred_layer_roles(cli, &layers))
         })?;
-        let mut boards = status_activity("load KiCad boards", || load_boards(&cli.kicad_pcbs))?;
+        let (mut boards, origins) =
+            status_activity("load KiCad boards", || load_boards(&cli.kicad_pcbs))?;
         let discovered_sidecars = status_activity("discover package sidecars", || {
             let mut sidecars = io::discover_package_sidecars(&cli.gerber_dirs)?;
             let archive_packages = extracted_packages
@@ -295,21 +297,22 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 .reduce(SourceGridFacts::combine)
                 .unwrap_or(SourceGridFacts::UNKNOWN))
         })?;
-        let ipc356_reports = status_activity("load IPC-D-356 reports", || {
-            load_ipc356_reports(&package_input_paths(&package_inputs.ipc356_files))
-        })?;
-        let ipc356_points = status_activity("collect IPC-D-356 points", || {
-            Ok(ipc356_reports
-                .iter()
-                .flat_map(|report| report.points.iter())
-                .cloned()
-                .collect::<Vec<_>>())
+        let (ipc356_reports, ipc356_points) = status_activity("load IPC-D-356 reports", || {
+            ipc::load(
+                &package_input_paths(&package_inputs.ipc356_files),
+                &boards,
+                origins,
+            )
         })?;
         let waivers = status_activity("load waivers", || load_waivers(&cli.waiver_files))?;
 
         status_activity("apply IPC-D-356 net annotations", || {
-            for board in &mut boards {
-                checks::apply_ipc356_nets(board, &ipc356_points, &rules.ipc356_tolerance)?;
+            for (i, board) in boards.iter_mut().enumerate() {
+                checks::apply_ipc356_nets(
+                    board,
+                    &ipc356_points.for_board(i),
+                    &rules.ipc356_tolerance,
+                )?;
             }
             Ok(())
         })?;
@@ -734,6 +737,8 @@ fn progress_check_item(
 /// Record inspected targets independently of finding count. A geometry refusal becomes
 /// an attributed finding and other errors abort the plan. The caller must finalize
 /// waiver governance after matching the returned findings.
+/// Register exported IPC points only for board checks. Keep file axes
+/// for Gerber evidence and Excellon drill comparisons.
 fn run_checks(
     selected_checks: &[Check],
     config: &config::RuleConfig,
@@ -746,10 +751,11 @@ fn run_checks(
     excellon_reports: &[excellon::ExcellonReport],
     excellon_drills: &[kicad::DrillFeature],
     excellon_drill_grid: SourceGridFacts,
-    ipc356_points: &[ipc356::Ipc356Point],
+    ipc: &ipc::Points,
     package_inputs: &PackageInputs,
 ) -> Result<(Vec<Violation>, CheckCoverage)> {
     let mut violations = Vec::new();
+    let ipc356_points = ipc.file.as_slice();
     let has_ipc_diameter =
         std::cell::LazyCell::new(|| ipc356_points.iter().any(|point| point.diameter.is_some()));
     let board_copper_layers = std::cell::OnceCell::<Vec<Vec<(String, PcbRegion)>>>::new();
@@ -800,6 +806,7 @@ fn run_checks(
                 }
                 Check::CopperOverlap => {
                     let pairs = layer_pairs(layers.len(), &cli.pairs)?;
+                    let ipc356_points = &ipc356::overlap_points(ipc356_points);
                     for (left, right) in pairs {
                         let left_layer = &layers[left];
                         let right_layer = &layers[right];
@@ -2450,6 +2457,7 @@ fn run_checks(
                     }
                 }
                 Check::TestpointCoverageReadiness => {
+                    // This check reads net labels alone.
                     for board in boards {
                         results.record(checks::testpoint_coverage_readiness(
                             board,
@@ -2459,7 +2467,8 @@ fn run_checks(
                     }
                 }
                 Check::TestpointAccessibilityReadiness => {
-                    for board in boards {
+                    for (i, board) in boards.iter().enumerate() {
+                        let ipc356_points = &ipc.for_board(i);
                         results.record_batch(
                             !ipc356_points.is_empty(),
                             checks::testpoint_accessibility_readiness(
@@ -2473,7 +2482,8 @@ fn run_checks(
                     }
                 }
                 Check::TestpointCopperClearanceReadiness => {
-                    for board in boards {
+                    for (i, board) in boards.iter().enumerate() {
+                        let ipc356_points = &ipc.for_board(i);
                         results.record_batch(
                             !ipc356_points.is_empty(),
                             checks::testpoint_copper_clearance_readiness(
@@ -2765,7 +2775,8 @@ fn run_checks(
                     }
                 }
                 Check::Ipc356Coverage => {
-                    for board in boards {
+                    for (i, board) in boards.iter().enumerate() {
+                        let ipc356_points = &ipc.for_board(i);
                         results.record_batch(
                             !ipc356_points.is_empty(),
                             checks::ipc356_coverage(board, ipc356_points, &rules.ipc356_tolerance),
@@ -2773,7 +2784,8 @@ fn run_checks(
                     }
                 }
                 Check::Ipc356DrillDiameter => {
-                    for board in boards {
+                    for (i, board) in boards.iter().enumerate() {
+                        let ipc356_points = &ipc.for_board(i);
                         results.record_batch(
                             *has_ipc_diameter && !board.drills.is_empty(),
                             checks::ipc356_drill_diameter(
@@ -4200,11 +4212,17 @@ fn run_conversions(cli: &Cli) -> Result<Vec<conversion::ConversionOutput>> {
         .collect()
 }
 
-fn load_boards(files: &[PathBuf]) -> Result<Vec<kicad::BoardModel>> {
-    files
-        .iter()
-        .map(|path| kicad::load_kicad_pcb(path))
-        .collect()
+/// Keep boards and optional export origins in the same command-line order.
+/// Abort on the first load error before associating any sidecar evidence.
+fn load_boards(files: &[PathBuf]) -> Result<(Vec<kicad::BoardModel>, ipc::Origins)> {
+    let mut boards = Vec::with_capacity(files.len());
+    let mut origins = Vec::with_capacity(files.len());
+    for path in files {
+        let (board, origin) = kicad::load_for_checks(path)?;
+        boards.push(board);
+        origins.push(origin);
+    }
+    Ok((boards, origins))
 }
 
 fn input_manifest(
@@ -4339,20 +4357,10 @@ fn load_excellon_reports(files: &[PathBuf]) -> Result<Vec<excellon::ExcellonRepo
     Ok(reports)
 }
 
-fn load_ipc356_reports(files: &[PathBuf]) -> Result<Vec<ipc356::Ipc356Report>> {
-    let mut reports = Vec::new();
-    for path in files {
-        reports.push(ipc356::load_ipc356_report(path)?);
-    }
-    Ok(reports)
-}
-
+/// Exercise production file loading without a board or coordinate conversion.
 #[cfg(test)]
 fn load_ipc356_points(files: &[PathBuf]) -> Result<Vec<ipc356::Ipc356Point>> {
-    Ok(load_ipc356_reports(files)?
-        .into_iter()
-        .flat_map(|report| report.points.into_iter())
-        .collect())
+    Ok(ipc::load(files, &[], Vec::new())?.1.file)
 }
 
 fn parser_diagnostics(
@@ -8353,9 +8361,12 @@ fn excellon_issue_code(kind: &excellon::ExcellonIssueKind) -> &'static str {
     }
 }
 
+/// Keep field, unit and measurement failures distinguishable in CLI diagnostics.
 fn ipc356_issue_code(kind: &ipc356::Ipc356IssueKind) -> &'static str {
     match kind {
         ipc356::Ipc356IssueKind::MalformedTestRecord => "ipc356::malformed-test-record",
+        ipc356::Ipc356IssueKind::UnsupportedUnits => "ipc356::unsupported-units",
+        ipc356::Ipc356IssueKind::UnresolvedMeasurement => "ipc356::unresolved-measurement",
     }
 }
 

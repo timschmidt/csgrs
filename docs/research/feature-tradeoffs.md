@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC electrical test records (15 December 2026)
+
+Keep the field parser, file-specific registration and independent
+diagnostics. Revisit the cost of repeated per-board registration on
+large multi-board packages at the next release. See the
+[audit](rustdoc-audit.md) for the corrected cases.
+
+Compared with `5429da117` using the same release compiler, flags and
+dependencies. The matched workload had 2,048 headerless records with
+32 nets, 256 references, pins, explicit side and mask hints and
+six-digit implied coordinates and diameters. Each process parsed once,
+rendered 50 review companions from that report, then ran three complete
+parse, review and serialization cycles. All 56 processes produced the
+same 1,217,232 bytes of JSON containing the debug representation of the
+report and the review string.
+
+| Median | Before | After | Before on CPU 17 | After on CPU 17 |
+| --- | ---: | ---: | ---: | ---: |
+| Parse (ms) | 6.580 | 5.361 | 6.538 | 5.341 |
+| 50 reviews (ms) | 8.702 | 5.552 | 8.740 | 5.638 |
+| Three complete cycles (ms) | 38.386 | 35.029 | 39.164 | 35.536 |
+| Peak RSS (KiB) | 18,932 | 18,932 | 18,984 | 18,984 |
+
+Seven alternating pairs ran without affinity and 21 pairs on CPU 17.
+Other jobs shared the machine. Peak RSS covers the whole process.
+These observations do not measure fixed-column registration or bound
+memory use. The shipped CLI grew from 46,692,432 to 46,724,912 bytes
+(+32,480), including 18,636 additional text bytes. The development
+probe grew from 10,798,632 to 10,814,584 bytes (+15,952). The added
+capability justifies retaining the larger images.
+
 ### HyperDRC paired layer intersections (15 December 2026)
 
 Keep component-local net evidence, native area filtering and complete

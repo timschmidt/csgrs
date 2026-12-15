@@ -1,6 +1,6 @@
 //! Native IPC-D-356 center matching and transactional board annotation.
 
-use crate::checks::{measurements, spatial::NativePointSpatialIndex};
+use crate::checks::{measurements, review_board, review_finding, spatial::NativePointSpatialIndex};
 use crate::ipc356::Ipc356Point;
 use crate::kicad::BoardModel;
 use crate::report::{Severity, Violation};
@@ -10,7 +10,8 @@ use crate::{PcbGeometryUncertainty, Scalar};
 ///
 /// Native point enclosures schedule candidates; checked squared distances
 /// decide closed-radius matches under STRICT. Existing values and the first
-/// matching source record retain priority. A copied diameter must be certified
+/// matching nonblank name retain priority. An unnamed record may still
+/// supply a diameter. A copied diameter must be certified
 /// nonnegative. No finite report coordinate is needed for annotation.
 ///
 /// Updates are staged until every required predicate and the shared work-budget
@@ -39,22 +40,25 @@ pub fn apply_ipc356_nets(
             let mut drill_nets: Vec<Option<&str>> = vec![None; board.drills.len()];
             let mut drill_diameters: Vec<Option<&Scalar>> = vec![None; board.drills.len()];
             for point in points {
-                for index in copper_index.candidates_near(&point.location) {
-                    let copper = &board.copper[index];
-                    if copper.net.is_some() || copper_nets[index].is_some() {
-                        continue;
-                    }
-                    if measurements::points_within_radius(
-                        &copper.location,
-                        &point.location,
-                        tolerance,
-                    )? {
-                        copper_nets[index] = Some(&point.net);
+                let named = !point.net.trim().is_empty();
+                if named {
+                    for index in copper_index.candidates_near(&point.location) {
+                        let copper = &board.copper[index];
+                        if copper.net.is_some() || copper_nets[index].is_some() {
+                            continue;
+                        }
+                        if measurements::points_within_radius(
+                            &copper.location,
+                            &point.location,
+                            tolerance,
+                        )? {
+                            copper_nets[index] = Some(&point.net);
+                        }
                     }
                 }
                 for index in drill_index.candidates_near(&point.location) {
                     let drill = &board.drills[index];
-                    let needs_net = drill.net.is_none() && drill_nets[index].is_none();
+                    let needs_net = named && drill.net.is_none() && drill_nets[index].is_none();
                     let diameter = drill_diameters[index].unwrap_or(&drill.diameter);
                     let needs_diameter = if point.diameter.is_some() {
                         crate::scalar::try_compare(diameter, &Scalar::zero())
@@ -124,20 +128,25 @@ pub fn apply_ipc356_nets(
 ///
 /// A certified match proves coverage even if another candidate is unresolved.
 /// If no match is certified, unresolved candidates remain uncertainty. Missing
-/// records require a finite report marker; unavailable projection fails typed.
+/// records require a finite report marker. A failed decision or marker
+/// affects its own point. Shared work denial invalidates the batch.
+/// Supply points in board axes. Net, layer and physical pad extent
+/// do not participate in this closed-radius proximity test.
 pub fn ipc356_coverage(
     board: &BoardModel,
     points: &[Ipc356Point],
     tolerance: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("ipc356-coverage", &[&board.source], || {
-        crate::operations::evaluate("ipc356-coverage", Some(&board.source), || {
-            let copper_index = NativePointSpatialIndex::new(
-                board.copper.iter().map(|feature| &feature.location),
-                tolerance,
-            );
-            let mut violations = Vec::new();
-            for point in points {
+    /// Stable rule identifier for findings and operation failures.
+    const CHECK: &str = "ipc356-coverage";
+    review_board(board, CHECK, |violations| {
+        let copper_index = NativePointSpatialIndex::new(
+            board.copper.iter().map(|feature| &feature.location),
+            tolerance,
+        );
+
+        for point in points {
+            review_finding(board, CHECK, violations, || {
                 let mut uncertainty = None;
                 let mut has_copper = false;
                 for index in copper_index.candidates_near(&point.location) {
@@ -157,7 +166,7 @@ pub fn ipc356_coverage(
                     }
                 }
                 if has_copper {
-                    continue;
+                    return Ok(None);
                 }
                 if let Some(uncertainty) = uncertainty {
                     return Err(uncertainty);
@@ -167,8 +176,8 @@ pub fn ipc356_coverage(
                     (Some(reference), None) => reference.clone(),
                     _ => "IPC-D-356 test record".to_string(),
                 };
-                violations.push(Violation::new(
-                    "ipc356-coverage",
+                Ok(Some(Violation::new(
+                    CHECK,
                     Severity::Warning,
                     vec![point.net.clone()],
                     None,
@@ -177,51 +186,58 @@ pub fn ipc356_coverage(
                     Some(format!(
                         "{label} has no parsed KiCad copper feature within {tolerance}"
                     )),
-                ));
-            }
-            log::trace!(
-                "IPC-D-356 coverage readiness: points={} copper={} spatial_buckets={} tolerance={tolerance:.6} violations={}",
-                points.len(),
-                board.copper.len(),
-                copper_index.bucket_count(),
-                violations.len()
-            );
-            Ok(violations)
-        })
+                )))
+            });
+        }
+        log::trace!(
+            "IPC-D-356 coverage readiness: points={} copper={} spatial_buckets={} tolerance={tolerance:.6} violations={}",
+            points.len(),
+            board.copper.len(),
+            copper_index.bucket_count(),
+            violations.len()
+        );
+        Ok(())
     })
 }
 
-/// Run the `ipc356_drill_diameter` design-readiness check or report helper.
+/// Compare every nearby board drill with a supplied sidecar diameter.
 ///
-/// Diameter comparison uses a drill-center grid as a broad phase before exact
-/// tolerance comparison. This keeps cross-source drill-table checks bounded on
-/// dense IPC-D-356 fixtures while preserving the caller-visible diagnostic.
+/// Supply board coordinates in millimetres. The spatial index schedules
+/// candidates for a closed-radius center test. Skip absent IPC diameters
+/// and zero board diameters. A difference strictly larger than the same
+/// tolerance warns with both centers. This check compares signed values
+/// as supplied and does not validate drill manufacture or plating.
+///
+/// Local predicate and projection failures retain independent pairs in
+/// encounter order. Shared work denial invalidates the entire review.
 pub fn ipc356_drill_diameter(
     board: &BoardModel,
     points: &[Ipc356Point],
     tolerance: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("ipc356-drill-diameter", &[&board.source], || {
-        crate::operations::evaluate("ipc356-drill-diameter", Some(&board.source), || {
-            let drill_index = NativePointSpatialIndex::new(
-                board.drills.iter().map(|drill| &drill.location),
-                tolerance,
-            );
-            let mut candidate_count = 0_usize;
-            let mut violations = Vec::new();
-            for point in points {
-                let Some(ipc_diameter) = &point.diameter else {
-                    continue;
-                };
-                for index in drill_index.candidates_near(&point.location) {
-                    candidate_count += 1;
+    /// Stable rule identifier for both sides of a drill comparison.
+    const CHECK: &str = "ipc356-drill-diameter";
+    review_board(board, CHECK, |violations| {
+        let drill_index = NativePointSpatialIndex::new(
+            board.drills.iter().map(|drill| &drill.location),
+            tolerance,
+        );
+        let mut candidate_count = 0_usize;
+
+        for point in points {
+            let Some(ipc_diameter) = &point.diameter else {
+                continue;
+            };
+            for index in drill_index.candidates_near(&point.location) {
+                candidate_count += 1;
+                review_finding(board, CHECK, violations, || {
                     let drill = &board.drills[index];
                     if !measurements::points_within_radius(
                         &drill.location,
                         &point.location,
                         tolerance,
                     )? {
-                        continue;
+                        return Ok(None);
                     }
                     if crate::scalar::try_compare(&drill.diameter, &Scalar::zero())?.is_eq()
                         || crate::scalar::try_compare(
@@ -230,10 +246,10 @@ pub fn ipc356_drill_diameter(
                         )?
                         .is_le()
                     {
-                        continue;
+                        return Ok(None);
                     }
-                    violations.push(Violation::new(
-                        "ipc356-drill-diameter",
+                    Ok(Some(Violation::new(
+                        CHECK,
                         Severity::Warning,
                         vec![point.net.clone()],
                         None,
@@ -246,18 +262,18 @@ pub fn ipc356_drill_diameter(
                             "drill diameter {:.6} differs from IPC-D-356 diameter {:.6}",
                             drill.diameter, ipc_diameter
                         )),
-                    ));
-                }
+                    )))
+                });
             }
-            log::trace!(
-                "IPC-D-356 drill diameter readiness: points={} drills={} spatial_buckets={} candidate_pairs={} tolerance={tolerance:.6} violations={}",
-                points.len(),
-                board.drills.len(),
-                drill_index.bucket_count(),
-                candidate_count,
-                violations.len()
-            );
-            Ok(violations)
-        })
+        }
+        log::trace!(
+            "IPC-D-356 drill diameter readiness: points={} drills={} spatial_buckets={} candidate_pairs={} tolerance={tolerance:.6} violations={}",
+            points.len(),
+            board.drills.len(),
+            drill_index.bucket_count(),
+            candidate_count,
+            violations.len()
+        );
+        Ok(())
     })
 }

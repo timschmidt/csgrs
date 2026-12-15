@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC IPC-D-356 test records (2026-12-15)
+
+Recompute reports, baselines and waivers that use IPC-D-356 inputs.
+The shared readiness implementation version remains 22. It cannot
+distinguish reports produced before and after this parser change.
+
+- Update exhaustive matches on `Ipc356IssueKind` for `UnsupportedUnits`
+  and `UnresolvedMeasurement`. Both contribute to `total_issues`.
+  Only structural and numeric syntax errors count as malformed. Read
+  `Ipc356Report::issues` to see why a row was rejected. The points-only
+  entry points discard diagnostics.
+- The parser returns millimetres in file axes. For KiCad `P UNITS CUST 0`
+  exports, use `[origin_x + x, origin_y - y]` before native board checks.
+  The CLI does this for each board. Supply only sidecars that belong with
+  all selected boards. A missing auxiliary origin denotes zero. An invalid
+  or repeated origin blocks registration. Gerber and Excellon comparisons
+  still require matching fabrication axes.
+- In loose records, put the optional diameter after the coordinates and
+  hints after the measurements. Missing identifiers remain absent. A
+  malformed supplied diameter rejects the row. Empty net labels no longer
+  reserve annotation slots. Explicitly named records can still fill them.
+- The review companion includes copper overlap findings. Read `<blank>`
+  as missing net evidence and decode `HYPERHEX_` tokens on `C NET` rows
+  once as UTF-8 hex. The CLI also protects significant label whitespace
+  before invoking the native overlap check, which trims supplied labels.
+  Board checks retain independent findings alongside local uncertainty.
+
+See [input and comparison limits](../crates/hyperdrc/docs/design-readiness-plan.md#ipc-d-356-inputs).
+
 ## HyperDRC external conversion evidence (2026-12-15)
 
 Use separate source and destination trees. Each `--convert-input` uses

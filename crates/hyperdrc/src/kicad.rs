@@ -73,6 +73,13 @@ use crate::{LayerMetadata, Scalar};
 /// Other KiCad object families retain their existing validation contracts.
 /// No total source-size, parsing-work, memory, or cancellation bound is added.
 pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {
+    Ok(load_for_checks(path)?.0)
+}
+
+/// Load the board and the export origin from the same parsed document.
+/// Malformed or duplicate origins are unusable for IPC registration but
+/// do not change the board's own geometry or its public loading contract.
+pub(crate) fn load_for_checks(path: &Path) -> Result<(BoardModel, Option<[Scalar; 2]>)> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     let root = sexp::parse(&text).with_context(|| format!("failed to parse {}", path.display()))?;
@@ -101,7 +108,7 @@ pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {
     parse_zones(&root, &nets, &mut copper);
     parse_graphics(&root, &mut edge_polygons, &mut panel_polygons);
 
-    Ok(BoardModel {
+    let board = BoardModel {
         source: path.display().to_string(),
         copper,
         drills,
@@ -121,7 +128,23 @@ pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {
                 }),
             )
         }),
-    })
+    };
+    Ok((board, auxiliary_origin(&root)))
+}
+
+/// An absent export origin denotes board zero. Require exactly one
+/// complete coordinate pair when supplied, retaining native millimetres.
+fn auxiliary_origin(root: &Sexp) -> Option<[Scalar; 2]> {
+    let mut origins = root
+        .named_children("setup")
+        .flat_map(|setup| setup.named_children("aux_axis_origin"));
+    let Some(origin) = origins.next() else {
+        return Some(exact_origin());
+    };
+    if origins.next().is_some() || origin.children().len() != 3 {
+        return None;
+    }
+    Some(source_xy(origin)?.map(|coordinate| coordinate.value))
 }
 
 /// Index complete code and name pairs. The last declaration for a code wins.

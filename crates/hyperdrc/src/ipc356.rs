@@ -1,9 +1,24 @@
-//! IPC-D-356 electrical-test netlist parsing.
+//! Read electrical test records into native millimetres in **file axes**.
 //!
-//! IPC-D-356B describes a bare-substrate electrical test data format rather
-//! than an artwork format. hyperdrc therefore treats records as net/test access
-//! evidence and records malformed recognized test records as parser diagnostics
-//! instead of guessing geometry.
+//! The parser recognizes 317, 327 and 367 rows. A `P UNITS CUST 0`
+//! declaration selects KiCad fixed columns at 0.00254 mm per count.
+//! Exported names can be shortened or renamed and measurements can
+//! already be quantized. Exact parsing cannot recover the board originals.
+//! When comparing a KiCad export with a board, the CLI adds the auxiliary
+//! origin to X and subtracts Y from the origin's Y. Library callers must
+//! register their own inputs. Fabrication comparisons assume common axes.
+//!
+//! Headerless loose rows give a net, optional reference and pin,
+//! `X…Y…` and an optional attached or separate `D…`. A decimal point
+//! makes millimetres explicit. Integers with up to four digits count
+//! thousandths, longer integers count ten-thousandths. A single leading
+//! slash delimits the net and `HYPERHEX_` escapes UTF-8 bytes once.
+//! Fixed access columns without a unit header use the same legacy scale.
+//! No global limit on bytes, arithmetic work or allocation is enforced.
+//!
+//! Use [`parse_ipc356_report`] to distinguish missing data from rejected
+//! rows. These points describe test evidence, not filled copper or proof
+//! of connectivity.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,26 +26,63 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::Scalar;
-use crate::scalar::parse_source_scalar;
+mod records;
+use records::Units;
+
+/// Prefix reserved for hex-encoded UTF-8 in the Hypercircuit dialect.
+const ESCAPE_PREFIX: &str = "HYPERHEX_";
+
+/// Encode a nonblank review label as a single ASCII token. Reserve the
+/// absence marker, escape prefix and list separator to prevent collisions.
+pub(crate) fn net_token(net: &str) -> std::borrow::Cow<'_, str> {
+    if net != "<blank>"
+        && !net.starts_with(ESCAPE_PREFIX)
+        && net.bytes().all(|b| b.is_ascii_graphic() && b != b',')
+    {
+        return std::borrow::Cow::Borrowed(net);
+    }
+    use std::fmt::Write;
+    let mut encoded = String::from(ESCAPE_PREFIX);
+    for byte in net.bytes() {
+        write!(encoded, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    std::borrow::Cow::Owned(encoded)
+}
+
+/// Adapt decoded file labels to the native copper check's trimmed-label
+/// contract. Escape significant whitespace and reserved tokens before
+/// comparison. All-whitespace labels still count as missing evidence.
+/// Ordinary files borrow their points without copying geometry.
+pub(crate) fn overlap_points(points: &[Ipc356Point]) -> std::borrow::Cow<'_, [Ipc356Point]> {
+    let mut result = std::borrow::Cow::Borrowed(points);
+    for (i, point) in points.iter().enumerate() {
+        if !point.net.trim().is_empty()
+            && let std::borrow::Cow::Owned(label) = net_token(&point.net)
+        {
+            result.to_mut()[i].net = label;
+        }
+    }
+    result
+}
 
 #[derive(Clone, Debug)]
-/// Public data model for `Ipc356Point`.
+/// One test site. Its optional hints describe the source record and do not certify physical access.
 pub struct Ipc356Point {
-    /// Field `net`.
+    /// Decoded label. Whitespace alone and KiCad’s N/C supply no net evidence.
     pub net: String,
-    /// Field `reference`.
+    /// Component field when present. A KiCad via can carry the label VIA.
     pub reference: Option<String>,
-    /// Field `pin`.
+    /// Pin field when supplied, without a fixed-column separator.
     pub pin: Option<String>,
-    /// Field `location`.
+    /// Test center in millimetres, with X first and the file origin unchanged.
     pub location: [Scalar; 2],
-    /// Field `diameter`.
+    /// Optional D value in millimetres. Keep zero and negative loose values for diagnostics.
     pub diameter: Option<Scalar>,
-    /// Field `access_side`.
+    /// Last recognized side hint, independent of numeric access codes.
     pub access_side: Option<Ipc356AccessSide>,
-    /// Field `feature_type`.
+    /// Last recognized class hint, independent of the numeric record code.
     pub feature_type: Option<Ipc356FeatureType>,
-    /// Field `soldermask`.
+    /// Last recognized mask hint. An explicit unknown differs from absence.
     pub soldermask: Option<Ipc356Soldermask>,
 }
 
@@ -49,7 +101,7 @@ pub enum Ipc356RecordCode {
     Code367,
 }
 
-/// Per-code IPC-D-356 parser summary.
+/// Per-code recognition counts include rejected rows. Only syntax errors count as malformed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Ipc356RecordStats {
     /// Recognized `317` records.
@@ -114,7 +166,7 @@ pub struct Ipc356NetStats {
     pub named_records: usize,
     /// Parsed point records whose net field is blank after normalization.
     pub blank_records: usize,
-    /// Number of distinct non-empty net names.
+    /// Distinct nonblank decoded labels, preserving case and significant whitespace.
     pub unique_nets: usize,
 }
 
@@ -196,72 +248,73 @@ pub struct Ipc356IssueStats {
 /// add pragmatic side tokens beside the record. hyperdrc keeps those tokens as
 /// readiness evidence instead of treating them as authoritative geometry.
 #[derive(Copy, Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-/// Public enumeration for `Ipc356AccessSide`.
 pub enum Ipc356AccessSide {
-    /// Variant `Top`.
+    /// Front or primary face.
     Top,
-    /// Variant `Bottom`.
+    /// Back or secondary face.
     Bottom,
-    /// Variant `Both`.
+    /// Either face is marked accessible.
     Both,
 }
 
 /// Coarse test-feature class recovered from common sidecar annotations.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-/// Public enumeration for `Ipc356FeatureType`.
 pub enum Ipc356FeatureType {
-    /// Variant `ThroughHole`.
+    /// Through-hole or plated through-hole hint.
     ThroughHole,
-    /// Variant `Smd`.
+    /// Surface feature, including the loose PAD alias.
     Smd,
-    /// Variant `Via`.
+    /// Interlayer connection hint.
     Via,
-    /// Variant `Tooling`.
+    /// Tooling or fiducial mark.
     Tooling,
-    /// Variant `Connector`.
+    /// Connector or edge contact.
     Connector,
-    /// Variant `Other`.
+    /// Explicit OTHER, distinct from an unrecognized or absent token.
     Other,
 }
 
 /// Soldermask access state recovered from common testpoint annotations.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-/// Public enumeration for `Ipc356Soldermask`.
 pub enum Ipc356Soldermask {
-    /// Variant `Open`.
+    /// An exposed probe window is indicated.
     Open,
-    /// Variant `Covered`.
+    /// Mask or tenting is indicated.
     Covered,
-    /// Variant `Unknown`.
+    /// The source explicitly leaves access undetermined.
     Unknown,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `Ipc356Issue`.
+/// A rejected electrical test record with enough context to locate the source line.
 pub struct Ipc356Issue {
-    /// Field `line`.
+    /// One-based input line, including skipped comments and blank lines.
     pub line: usize,
-    /// Field `kind`.
+    /// Reason the row could not contribute a point.
     pub kind: Ipc356IssueKind,
-    /// Field `detail`.
+    /// Original record with leading and trailing whitespace removed.
     pub detail: String,
 }
 
 #[derive(Clone, Debug)]
-/// Public enumeration for `Ipc356IssueKind`.
+/// Distinguish malformed fields from an unsupported scale or an undecided order.
 pub enum Ipc356IssueKind {
-    /// Variant `MalformedTestRecord`.
+    /// Invalid structure, coordinate or supplied diameter.
     MalformedTestRecord,
+    /// A declared unit convention is unsupported or conflicts with another.
+    UnsupportedUnits,
+    /// STRICT could not order a parsed value for the measurement envelope.
+    UnresolvedMeasurement,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `Ipc356Report`.
+/// Parsed rows, rejected lines and summaries for one source. Only record-code counts include rejected rows alongside accepted rows.
 pub struct Ipc356Report {
-    /// Field `source`.
+    /// Display spelling of the supplied path, potentially lossy for non-UTF-8 paths.
     pub source: String,
-    /// Field `points`.
+    /// Accepted rows in source order, including repeated centers and names.
     pub points: Vec<Ipc356Point>,
-    /// Field `issues`.
+    /// One diagnostic per rejected recognized row in source order.
     pub issues: Vec<Ipc356Issue>,
     /// Counts of recognized IPC-D-356 test-record classes.
     pub record_stats: Ipc356RecordStats,
@@ -275,16 +328,24 @@ pub struct Ipc356Report {
     pub diameter_stats: Ipc356DiameterStats,
     /// Parsed coordinate and positive-diameter envelope.
     pub geometry_stats: Ipc356GeometryStats,
-    /// Counts of parser diagnostics grouped by recognized issue category.
+    /// Total refusals and the subset with malformed fields.
     pub issue_stats: Ipc356IssueStats,
 }
 
 impl Ipc356Issue {
-    /// Run or compute `message`.
+    /// Describe the reason and line number without copying the source text.
     pub fn message(&self) -> String {
         match self.kind {
             Ipc356IssueKind::MalformedTestRecord => format!(
                 "line {}: recognized IPC-D-356 test record could not be parsed",
+                self.line
+            ),
+            Ipc356IssueKind::UnsupportedUnits => format!(
+                "line {}: unsupported or conflicting IPC-D-356 units",
+                self.line
+            ),
+            Ipc356IssueKind::UnresolvedMeasurement => format!(
+                "line {}: IPC-D-356 measurement order unresolved under STRICT",
                 self.line
             ),
         }
@@ -292,6 +353,7 @@ impl Ipc356Issue {
 }
 
 impl Ipc356RecordStats {
+    /// Count a recognized prefix even if its fields later fail validation.
     fn count(&mut self, code: Ipc356RecordCode) {
         match code {
             Ipc356RecordCode::Code317 => self.code_317 += 1,
@@ -302,6 +364,7 @@ impl Ipc356RecordStats {
 }
 
 impl Ipc356MetadataStats {
+    /// Count each supplied category once using its last recognized hint.
     fn count_point(&mut self, point: &Ipc356Point) {
         match point.access_side {
             Some(Ipc356AccessSide::Top) => {
@@ -366,6 +429,7 @@ impl Ipc356MetadataStats {
 }
 
 impl Ipc356ComponentStats {
+    /// Count nonblank identifiers independently and as a pair.
     fn count_point(&mut self, point: &Ipc356Point) {
         let has_reference = point
             .reference
@@ -388,113 +452,116 @@ impl Ipc356ComponentStats {
 }
 
 impl Ipc356DiameterStats {
-    fn count_point(&mut self, point: &Ipc356Point) {
-        match &point.diameter {
-            Some(diameter) => {
-                self.diameter_records += 1;
-                if crate::scalar::le(diameter, &Scalar::zero()) {
-                    self.non_positive_diameter_records += 1;
-                }
-            }
-            None => self.missing_diameter_records += 1,
+    /// Count present fields independently of eligibility for the positive range.
+    fn count_point(&mut self, point: &Ipc356Point, positive: bool) {
+        if point.diameter.is_some() {
+            self.diameter_records += 1;
+            self.non_positive_diameter_records += usize::from(!positive);
+        } else {
+            self.missing_diameter_records += 1;
         }
     }
 }
 
 impl Ipc356GeometryStats {
-    fn count_point(&mut self, point: &Ipc356Point) {
-        self.point_records += 1;
-        self.min_x = Some(self.min_x.as_ref().map_or_else(
-            || point.location[0].clone(),
-            |value| {
-                hyperlimit::real_min(value, &point.location[0], crate::PREDICATE_POLICY)
-                    .value()
-                    .expect("parsed IPC-D-356 coordinates have a decidable minimum")
-                    .clone()
-            },
-        ));
-        self.max_x = Some(self.max_x.as_ref().map_or_else(
-            || point.location[0].clone(),
-            |value| {
-                hyperlimit::real_max(value, &point.location[0], crate::PREDICATE_POLICY)
-                    .value()
-                    .expect("parsed IPC-D-356 coordinates have a decidable maximum")
-                    .clone()
-            },
-        ));
-        self.min_y = Some(self.min_y.as_ref().map_or_else(
-            || point.location[1].clone(),
-            |value| {
-                hyperlimit::real_min(value, &point.location[1], crate::PREDICATE_POLICY)
-                    .value()
-                    .expect("parsed IPC-D-356 coordinates have a decidable minimum")
-                    .clone()
-            },
-        ));
-        self.max_y = Some(self.max_y.as_ref().map_or_else(
-            || point.location[1].clone(),
-            |value| {
-                hyperlimit::real_max(value, &point.location[1], crate::PREDICATE_POLICY)
-                    .value()
-                    .expect("parsed IPC-D-356 coordinates have a decidable maximum")
-                    .clone()
-            },
-        ));
-        if let Some(diameter) = point
-            .diameter
-            .as_ref()
-            .filter(|diameter| crate::scalar::gt(diameter, &Scalar::zero()))
+    /// Extend both endpoints of a previously certified range. With no
+    /// previous endpoint, the observation itself supplies the bound.
+    fn extend(
+        min: &Option<Scalar>,
+        max: &Option<Scalar>,
+        value: &Scalar,
+    ) -> Option<(Scalar, Scalar)> {
+        let low = match min {
+            None => value,
+            Some(old) => hyperlimit::real_min(old, value, crate::PREDICATE_POLICY).value()?,
+        };
+        let high = match max {
+            None => value,
+            Some(old) => hyperlimit::real_max(old, value, crate::PREDICATE_POLICY).value()?,
+        };
+        Some((low.clone(), high.clone()))
+    }
+
+    /// Stage extrema before changing any field. Return whether the
+    /// diameter is positive, or refuse the entire row on unknown order.
+    fn count_point(&mut self, point: &Ipc356Point) -> Option<bool> {
+        let (x0, x1) = Self::extend(&self.min_x, &self.max_x, &point.location[0])?;
+        let (y0, y1) = Self::extend(&self.min_y, &self.max_y, &point.location[1])?;
+        let mut positive = false;
+        if let Some(value) = &point.diameter
+            && crate::scalar::compare(value, &Scalar::zero())?.is_gt()
         {
-            self.min_positive_diameter = Some(self.min_positive_diameter.as_ref().map_or_else(
-                || diameter.clone(),
-                |value| {
-                    hyperlimit::real_min(value, diameter, crate::PREDICATE_POLICY)
-                        .value()
-                        .expect("parsed IPC-D-356 diameters have a decidable minimum")
-                        .clone()
-                },
-            ));
-            self.max_positive_diameter = Some(self.max_positive_diameter.as_ref().map_or_else(
-                || diameter.clone(),
-                |value| {
-                    hyperlimit::real_max(value, diameter, crate::PREDICATE_POLICY)
-                        .value()
-                        .expect("parsed IPC-D-356 diameters have a decidable maximum")
-                        .clone()
-                },
-            ));
+            let (lo, hi) = Self::extend(
+                &self.min_positive_diameter,
+                &self.max_positive_diameter,
+                value,
+            )?;
+            self.min_positive_diameter = Some(lo);
+            self.max_positive_diameter = Some(hi);
+            positive = true;
         }
+        self.min_x = Some(x0);
+        self.max_x = Some(x1);
+        self.min_y = Some(y0);
+        self.max_y = Some(y1);
+        self.point_records += 1;
+        Some(positive)
     }
 }
 
 impl Ipc356IssueStats {
+    /// Include all refusals in the total and only syntax errors in the malformed count.
     fn count(&mut self, kind: &Ipc356IssueKind) {
         self.total_issues += 1;
         match kind {
             Ipc356IssueKind::MalformedTestRecord => self.malformed_test_records += 1,
+            Ipc356IssueKind::UnsupportedUnits | Ipc356IssueKind::UnresolvedMeasurement => {}
         }
     }
 }
 
-/// Run or compute `load_ipc356_report`.
+/// Read a UTF-8 file and retain diagnostics from [`parse_ipc356_report`].
+/// Read and encoding errors include the path and return no report.
 pub fn load_ipc356_report(path: &Path) -> Result<Ipc356Report> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    Ok(parse_ipc356_report(&text, path))
+    Ok(load_input(path)?.0)
 }
 
-/// Run or compute `load_ipc356`.
+/// Load once for the CLI, retaining whether the coordinates need
+/// conversion from the electrical test frame to KiCad board axes.
+pub(crate) fn load_input(path: &Path) -> Result<(Ipc356Report, bool)> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let units = Units::read(&text);
+    Ok((parse_report(&text, path, units), units == Units::Decimils))
+}
+
+/// Read a UTF-8 file and discard row diagnostics. Only file read or
+/// encoding errors fail the call. Use [`load_ipc356_report`] for validation.
 pub fn load_ipc356(path: &Path) -> Result<Vec<Ipc356Point>> {
     Ok(load_ipc356_report(path)?.points)
 }
 
-/// Run or compute `parse_ipc356`.
+/// Collect accepted points in file order, dropping all diagnostics.
+/// An empty vector can mean that every recognized record failed.
 pub fn parse_ipc356(input: &str) -> Vec<Ipc356Point> {
     parse_ipc356_report(input, Path::new("<inline-ipc356>")).points
 }
 
-/// Run or compute `parse_ipc356_report`.
+/// Parse records in file axes and use `source` only for attribution.
+///
+/// Count each recognized prefix before validation. Ignore other record
+/// classes. Unsupported or conflicting units reject every recognized row,
+/// including those preceding the declaration. A malformed measurement or
+/// undecided STRICT bound rejects only that row. Successful rows extend
+/// all applicable summaries together. No original row number is retained
+/// on successful points.
 pub fn parse_ipc356_report(input: &str, source: &Path) -> Ipc356Report {
+    parse_report(input, source, Units::read(input))
+}
+
+/// Count recognized rows before parsing. Publish each point and its
+/// summary contributions together or keep one line-specific issue.
+fn parse_report(input: &str, source: &Path, units: Units) -> Ipc356Report {
     let mut points = Vec::new();
     let mut issues = Vec::new();
     let mut record_stats = Ipc356RecordStats::default();
@@ -515,16 +582,21 @@ pub fn parse_ipc356_report(input: &str, source: &Path) -> Ipc356Report {
         {
             continue;
         }
-        let Some(record_code) = test_record_code(line) else {
+        let Some(record_code) = records::code(line) else {
             continue;
         };
         record_stats.count(record_code);
-        match parse_record(line) {
-            Some(point) => {
+        let parsed = units.point(line).and_then(|point| {
+            let positive = geometry_stats
+                .count_point(&point)
+                .ok_or(Ipc356IssueKind::UnresolvedMeasurement)?;
+            Ok((point, positive))
+        });
+        match parsed {
+            Ok((point, positive)) => {
                 metadata_stats.count_point(&point);
                 component_stats.count_point(&point);
-                diameter_stats.count_point(&point);
-                geometry_stats.count_point(&point);
+                diameter_stats.count_point(&point, positive);
                 if point.net.trim().is_empty() {
                     blank_net_records += 1;
                 } else {
@@ -538,9 +610,10 @@ pub fn parse_ipc356_report(input: &str, source: &Path) -> Ipc356Report {
                 }
                 points.push(point);
             }
-            None => {
-                record_stats.malformed += 1;
-                let kind = Ipc356IssueKind::MalformedTestRecord;
+            Err(kind) => {
+                if matches!(kind, Ipc356IssueKind::MalformedTestRecord) {
+                    record_stats.malformed += 1;
+                }
                 issue_stats.count(&kind);
                 issues.push(Ipc356Issue {
                     line: index + 1,
@@ -609,257 +682,7 @@ pub fn parse_ipc356_report(input: &str, source: &Path) -> Ipc356Report {
     }
 }
 
-fn parse_record(raw_line: &str) -> Option<Ipc356Point> {
-    let line = raw_line.trim();
-    if line.contains(' ') {
-        parse_loose_record(line).or_else(|| parse_fixed_record(line))
-    } else {
-        parse_fixed_record(line)
-    }
-}
-
-fn test_record_code(line: &str) -> Option<Ipc356RecordCode> {
-    if line.starts_with("317") {
-        Some(Ipc356RecordCode::Code317)
-    } else if line.starts_with("327") {
-        Some(Ipc356RecordCode::Code327)
-    } else if line.starts_with("367") {
-        Some(Ipc356RecordCode::Code367)
-    } else {
-        None
-    }
-}
-
-fn parse_fixed_record(line: &str) -> Option<Ipc356Point> {
-    let net = decode_net_token(slice(line, 3, 17)?.trim().trim_start_matches('/'));
-    let reference = nonempty(slice(line, 20, 26)?.trim());
-    let pin = nonempty(slice(line, 27, 31)?.trim());
-    let x_marker = line.find('X')?;
-    let y_marker = line.find('Y')?;
-    let x = parse_ipc_number(take_number(&line[x_marker + 1..])?)?;
-    let y = parse_ipc_number(take_number(&line[y_marker + 1..])?)?;
-    let diameter = line
-        .find("D")
-        .and_then(|index| take_number(&line[index + 1..]))
-        .and_then(parse_ipc_number);
-    let metadata = parse_metadata(
-        line.split(|ch: char| ch.is_whitespace())
-            .filter(|part| !part.is_empty()),
-    );
-    Some(Ipc356Point {
-        net,
-        reference,
-        pin,
-        location: [x, y],
-        diameter,
-        access_side: metadata.access_side,
-        feature_type: metadata.feature_type,
-        soldermask: metadata.soldermask,
-    })
-}
-
-fn parse_loose_record(line: &str) -> Option<Ipc356Point> {
-    let parts = line.split_whitespace().collect::<Vec<_>>();
-    let net = decode_net_token(parts.get(1)?.trim_start_matches('/'));
-    let coordinate_text = parts
-        .iter()
-        .find(|part| part.starts_with('X') && part.contains('Y'))?;
-    let (x, y) = parse_xy_markers(coordinate_text)?;
-    let diameter = parts
-        .iter()
-        .find(|part| part.starts_with('D'))
-        .and_then(|part| parse_ipc_number(&part[1..]))
-        .or_else(|| {
-            coordinate_text
-                .find('D')
-                .and_then(|index| take_number(&coordinate_text[index + 1..]))
-                .and_then(parse_ipc_number)
-        });
-    let metadata = parse_metadata(parts.iter().copied());
-    Some(Ipc356Point {
-        net,
-        reference: parts.get(2).map(|value| (*value).to_string()),
-        pin: parts.get(3).map(|value| (*value).to_string()),
-        location: [x, y],
-        diameter,
-        access_side: metadata.access_side,
-        feature_type: metadata.feature_type,
-        soldermask: metadata.soldermask,
-    })
-}
-
-fn decode_net_token(token: &str) -> String {
-    const ESCAPE_PREFIX: &str = "HYPERHEX_";
-    let Some(hex) = token.strip_prefix(ESCAPE_PREFIX) else {
-        return token.to_owned();
-    };
-    if hex.len() % 2 != 0 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return token.to_owned();
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16))
-        .collect::<Result<Vec<_>, _>>();
-    bytes
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_else(|| token.to_owned())
-}
-
-#[derive(Copy, Clone, Debug, Default)]
-struct Ipc356Metadata {
-    access_side: Option<Ipc356AccessSide>,
-    feature_type: Option<Ipc356FeatureType>,
-    soldermask: Option<Ipc356Soldermask>,
-}
-
-fn parse_metadata<'a>(parts: impl IntoIterator<Item = &'a str>) -> Ipc356Metadata {
-    let mut metadata = Ipc356Metadata::default();
-    for part in parts {
-        let normalized = part
-            .trim_matches(|ch: char| ch == ',' || ch == ';')
-            .to_ascii_uppercase();
-        let value = normalized
-            .strip_prefix("ACCESS=")
-            .or_else(|| normalized.strip_prefix("SIDE="))
-            .or_else(|| normalized.strip_prefix("A="));
-        if let Some(value) = value {
-            metadata.access_side = parse_access_side(value).or(metadata.access_side);
-            continue;
-        }
-
-        let value = normalized
-            .strip_prefix("FEATURE=")
-            .or_else(|| normalized.strip_prefix("TYPE="))
-            .or_else(|| normalized.strip_prefix("F="));
-        if let Some(value) = value {
-            metadata.feature_type = parse_feature_type(value).or(metadata.feature_type);
-            continue;
-        }
-
-        let value = normalized
-            .strip_prefix("MASK=")
-            .or_else(|| normalized.strip_prefix("SOLDERMASK="))
-            .or_else(|| normalized.strip_prefix("SM="));
-        if let Some(value) = value {
-            metadata.soldermask = parse_soldermask(value).or(metadata.soldermask);
-            continue;
-        }
-
-        metadata.access_side = parse_access_side(&normalized).or(metadata.access_side);
-        metadata.feature_type = parse_feature_type(&normalized).or(metadata.feature_type);
-        metadata.soldermask = parse_soldermask(&normalized).or(metadata.soldermask);
-    }
-    metadata
-}
-
-fn parse_access_side(value: &str) -> Option<Ipc356AccessSide> {
-    match value {
-        "T" | "TOP" | "FRONT" | "COMPONENT" | "PRIMARY" => Some(Ipc356AccessSide::Top),
-        "B" | "BOT" | "BOTTOM" | "BACK" | "SOLDER" | "SECONDARY" => Some(Ipc356AccessSide::Bottom),
-        "BOTH" | "EITHER" | "ANY" => Some(Ipc356AccessSide::Both),
-        _ => None,
-    }
-}
-
-fn parse_feature_type(value: &str) -> Option<Ipc356FeatureType> {
-    match value {
-        "TH" | "THT" | "PTH" | "THROUGH" | "THROUGHHOLE" | "THROUGH-HOLE" => {
-            Some(Ipc356FeatureType::ThroughHole)
-        }
-        "SMD" | "SMT" | "PAD" | "SURFACE" => Some(Ipc356FeatureType::Smd),
-        "VIA" | "V" => Some(Ipc356FeatureType::Via),
-        "TOOL" | "TOOLING" | "FID" | "FIDUCIAL" => Some(Ipc356FeatureType::Tooling),
-        "CONN" | "CONNECTOR" | "EDGE" => Some(Ipc356FeatureType::Connector),
-        "OTHER" => Some(Ipc356FeatureType::Other),
-        _ => None,
-    }
-}
-
-fn parse_soldermask(value: &str) -> Option<Ipc356Soldermask> {
-    match value {
-        "OPEN" | "UNMASKED" | "EXPOSED" | "CLEAR" | "WINDOW" => Some(Ipc356Soldermask::Open),
-        "COVERED" | "MASKED" | "TENTED" | "CLOSED" => Some(Ipc356Soldermask::Covered),
-        "UNKNOWN" | "NA" | "N/A" => Some(Ipc356Soldermask::Unknown),
-        _ => None,
-    }
-}
-
-fn parse_xy_markers(value: &str) -> Option<(Scalar, Scalar)> {
-    let x_marker = value.find('X')?;
-    let y_marker = value.find('Y')?;
-    let x_end = if x_marker < y_marker {
-        y_marker
-    } else {
-        value.len()
-    };
-    let y_end = value[y_marker + 1..]
-        .find(|ch: char| ch == 'X' || ch == 'D' || ch.is_whitespace())
-        .map(|offset| y_marker + 1 + offset)
-        .unwrap_or(value.len());
-    let x = parse_ipc_number(&value[x_marker + 1..x_end])?;
-    let y = parse_ipc_number(&value[y_marker + 1..y_end])?;
-    Some((x, y))
-}
-
-fn slice(value: &str, start: usize, end: usize) -> Option<&str> {
-    value.get(start..end)
-}
-
-fn nonempty(value: &str) -> Option<String> {
-    (!value.is_empty()).then(|| value.to_string())
-}
-
-fn take_number(value: &str) -> Option<&str> {
-    let end = value
-        .find(|ch: char| !(ch.is_ascii_digit() || ch == '+' || ch == '-' || ch == '.'))
-        .unwrap_or(value.len());
-    (end > 0).then_some(&value[..end])
-}
-
-fn parse_ipc_number(value: &str) -> Option<Scalar> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if value.contains('.') {
-        return parse_source_scalar(value);
-    }
-
-    let sign = value.starts_with('-');
-    let digits = value.trim_start_matches(['+', '-']);
-    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
-    }
-    if digits.len() <= 4 {
-        let split = digits.len().saturating_sub(3);
-        let mut normalized = String::new();
-        if sign {
-            normalized.push('-');
-        }
-        if split == 0 {
-            normalized.push_str("0.");
-            normalized.extend(std::iter::repeat_n('0', 3 - digits.len()));
-            normalized.push_str(digits);
-        } else {
-            normalized.push_str(&digits[..split]);
-            normalized.push('.');
-            normalized.push_str(&digits[split..]);
-        }
-        return parse_source_scalar(&normalized);
-    }
-
-    let split = digits.len().saturating_sub(4);
-    let mut normalized = String::new();
-    if sign {
-        normalized.push('-');
-    }
-    normalized.push_str(&digits[..split]);
-    normalized.push('.');
-    normalized.push_str(&digits[split..]);
-    parse_source_scalar(&normalized)
-}
-
+/// Exercise loose fields, report accounting and generated input.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -869,6 +692,7 @@ mod tests {
         parse_ipc356_report,
     };
 
+    /// Read a loose component, pin, implied coordinates and attached diameter.
     #[test]
     fn parses_loose_ipc356_test_record() {
         let points = parse_ipc356("327 /GND U1 1 X010000Y020000D000600\n");
@@ -882,6 +706,7 @@ mod tests {
         assert_eq!(points[0].diameter, Some(crate::scalar::scalar("0.06")));
     }
 
+    /// Restore the leading slash carried in an escaped Hypercircuit label.
     #[test]
     fn decodes_lossless_hypercircuit_net_tokens() {
         let points = parse_ipc356("327 /HYPERHEX_2f5854414c31 U1 1 X010000Y020000D000600\n");
@@ -889,6 +714,7 @@ mod tests {
         assert_eq!(points[0].net, "/XTAL1");
     }
 
+    /// Keep side, class and mask as independent annotations.
     #[test]
     fn parses_optional_access_feature_and_soldermask_metadata() {
         let points = parse_ipc356(
@@ -901,6 +727,7 @@ mod tests {
         assert_eq!(points[0].soldermask, Some(Ipc356Soldermask::Open));
     }
 
+    /// Skip comments, parameters and unrecognized record classes.
     #[test]
     fn ignores_comments_and_unknown_records() {
         let points = parse_ipc356(
@@ -915,6 +742,7 @@ mod tests {
         assert!(points.is_empty());
     }
 
+    /// Locate an unusable recognized record after skipped lines.
     #[test]
     fn reports_malformed_recognized_records() {
         let report = parse_ipc356_report(
@@ -935,6 +763,7 @@ mod tests {
         assert!(report.issues[0].message().contains("line 4"));
     }
 
+    /// Count both malformed rows without losing a valid neighbor.
     #[test]
     fn records_parser_issue_summary_counts() {
         let report = parse_ipc356_report(
@@ -954,6 +783,7 @@ mod tests {
         assert_eq!(report.record_stats.malformed, 2);
     }
 
+    /// Count each recognized code even if its row is incomplete.
     #[test]
     fn records_recognized_test_record_code_counts() {
         let report = parse_ipc356_report(
@@ -968,6 +798,7 @@ mod tests {
         assert_eq!(report.record_stats.malformed, 1);
     }
 
+    /// Partition the side, feature and mask counters by their resolved hints.
     #[test]
     fn records_metadata_summary_counts() {
         let report = parse_ipc356_report(
@@ -1001,6 +832,7 @@ mod tests {
         assert_eq!(report.metadata_stats.unknown_soldermask, 1);
     }
 
+    /// Count repeated names once and a slash without a label as blank.
     #[test]
     fn records_net_name_summary_counts() {
         let report = parse_ipc356_report(
@@ -1019,6 +851,7 @@ mod tests {
         assert_eq!(report.net_stats.unique_nets, 2);
     }
 
+    /// Require a real pin token and distinguish a zero diameter from an absent one.
     #[test]
     fn records_component_pin_and_diameter_summary_counts() {
         let report = parse_ipc356_report(
@@ -1033,14 +866,28 @@ mod tests {
 
         assert_eq!(report.points.len(), 4);
         assert_eq!(report.component_stats.reference_records, 4);
-        assert_eq!(report.component_stats.pin_records, 4);
-        assert_eq!(report.component_stats.reference_pin_records, 4);
+        assert_eq!(report.points[2].reference.as_deref(), Some("U2"));
+        assert_eq!(report.points[2].pin, None);
+        assert_eq!(
+            report.points[2].location,
+            [crate::Scalar::from(5), crate::Scalar::from(6)]
+        );
+        assert_eq!(report.component_stats.pin_records, 3);
+        assert_eq!(report.component_stats.reference_pin_records, 3);
+        let complete = parse_ipc356_report(
+            "327 /GND U1 1 X010000Y020000D000600\n327 /VCC U1 2 X030000Y040000D000000\n327 /SIG U2 3 X050000Y060000D000700\n327 /NO_DIAM U3 3 X070000Y080000\n",
+            std::path::Path::new("complete.ipc"),
+        );
+        assert_eq!(complete.points[2].pin.as_deref(), Some("3"));
+        assert_eq!(complete.component_stats.pin_records, 4);
+        assert_eq!(complete.component_stats.reference_pin_records, 4);
         assert_eq!(report.component_stats.unique_references, 3);
         assert_eq!(report.diameter_stats.diameter_records, 3);
         assert_eq!(report.diameter_stats.missing_diameter_records, 1);
         assert_eq!(report.diameter_stats.non_positive_diameter_records, 1);
     }
 
+    /// Bound all centers and only positive diameters, independent of input order.
     #[test]
     fn records_geometry_summary_bounds_and_positive_diameter_range() {
         let report = parse_ipc356_report(
@@ -1080,6 +927,7 @@ mod tests {
         );
     }
 
+    /// Accept a compact code and net with a separate coordinate pair.
     #[test]
     fn parses_fixed_record_without_panicking() {
         let points = parse_ipc356("327/GND          X010000Y020000D000600\n");
@@ -1091,11 +939,13 @@ mod tests {
     }
 
     proptest! {
+        /// Scan arbitrary non-control Unicode text without panicking.
         #[test]
         fn arbitrary_ipc356_text_never_panics(input in "\\PC*") {
             let _ = parse_ipc356(&input);
         }
 
+        /// Verify net identity and exact ten-thousandth scaling on generated six-digit fields.
         #[test]
         fn generated_loose_records_have_finite_coordinates(
             net in "[A-Z0-9_.+-]{1,24}",
@@ -1109,6 +959,13 @@ mod tests {
             prop_assert_eq!(points[0].net.as_str(), net.as_str());
             prop_assert!(points[0].location[0].is_finite());
             prop_assert!(points[0].location[1].is_finite());
+            let exact = |value: u32| (crate::Scalar::from(value) / crate::Scalar::from(10_000)).unwrap();
+            prop_assert_eq!(&points[0].location,&[exact(x),exact(y)]);
+            prop_assert_eq!(&points[0].diameter,&Some(exact(diameter)));
         }
     }
 }
+
+/// Test native coordinate, field and label fidelity across the accepted dialects.
+#[cfg(test)]
+mod regressions;

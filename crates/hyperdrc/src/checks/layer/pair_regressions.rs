@@ -354,3 +354,21 @@ fn paired_reviews_obey_shared_denial_and_retry() {
         serde_json::to_value(expected).unwrap()
     );
 }
+
+/// A decoded leading space can distinguish two authored net names.
+/// Formatting them for display cannot turn mixed evidence into a warning.
+#[test]
+fn ipc_decoded_names_do_not_collapse_on_overlap() {
+    let region = strip(0., 1.);
+    let points = crate::ipc356::parse_ipc356("327 /A X0Y0\n327 /HYPERHEX_2041 X0Y0\n");
+    let points = crate::ipc356::overlap_points(&points);
+    let hits = copper_overlap_with_ipc356("A", &region, "B", &region, &points, &0.into());
+    grouped(&hits, "copper-overlap", Severity::Error, &[4.]);
+    assert!(
+        hits[0]
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("HYPERHEX_2041")
+    );
+}
