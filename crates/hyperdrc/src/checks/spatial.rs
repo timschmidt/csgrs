@@ -152,18 +152,6 @@ impl<'a> CopperSpatialIndex<'a> {
             .collect()
     }
 
-    /// Return candidate features on any layer near a circular keepout.
-    ///
-    /// The caller supplies a finite center and a nonnegative upper radius
-    /// covering projection error. Retained shapes still need a contact test.
-    pub(super) fn all_layers_near_circle(&self, center: [f64; 2], radius: f64) -> Vec<usize> {
-        let Some(maximum) = self.maximum_span else {
-            return (0..self.features.len()).collect();
-        };
-        let query_radius = (radius + maximum / 2.0).next_up();
-        self.near_center_all_layers(center, query_radius)
-    }
-
     /// Search the combined buckets, returning every index if any span was unavailable.
     fn near_center_all_layers(&self, center: [f64; 2], radius: f64) -> Vec<usize> {
         if self.maximum_span.is_none() {
@@ -261,14 +249,20 @@ impl NativeRegionSpatialIndex {
         regions: impl IntoIterator<Item = &'a crate::PcbRegion>,
         radius: &crate::Scalar,
     ) -> Self {
+        Self::from_enclosures(
+            regions
+                .into_iter()
+                .map(crate::PcbRegion::conservative_bounds)
+                .collect(),
+            radius,
+        )
+    }
+
+    /// Reuse outward native enclosures in the caller's chosen order. A missing
+    /// box keeps its original position and remains eligible for every query.
+    pub(super) fn from_enclosures(bounds: Vec<Option<Rect<f64>>>, radius: &crate::Scalar) -> Self {
         Self {
-            envelopes: envelope::EnvelopeSpatialIndex::new(
-                regions
-                    .into_iter()
-                    .map(crate::PcbRegion::conservative_bounds)
-                    .collect(),
-                native_radius_upper(radius),
-            ),
+            envelopes: envelope::EnvelopeSpatialIndex::new(bounds, native_radius_upper(radius)),
         }
     }
 
@@ -294,9 +288,7 @@ impl NativeRegionSpatialIndex {
                 ))
             })
             .collect();
-        Self {
-            envelopes: envelope::EnvelopeSpatialIndex::new(bounds, native_radius_upper(radius)),
-        }
+        Self::from_enclosures(bounds, radius)
     }
 
     /// Count occupied grid cells for diagnostic logging.
@@ -550,10 +542,13 @@ mod tests {
         let top = copper_line("HOT", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
         let bottom = copper_line("HOT", "B.Cu", [0.0, 0.2], [1.0, 0.2], 0.10);
         let far = copper_line("HOT", "B.Cu", [5.0, 0.0], [6.0, 0.0], 0.10);
-        let features = vec![&top, &bottom, &far];
-        let index = CopperSpatialIndex::new(&features, 0.50);
-
-        let candidates = index.all_layers_near_circle([0.5, 0.0], 0.50);
+        let radius = crate::scalar::scalar("0.5");
+        let index = super::NativeRegionSpatialIndex::new(
+            [&top.region, &bottom.region, &far.region],
+            &radius,
+        );
+        let candidates =
+            index.candidates_near_point(&[radius.clone(), crate::Scalar::zero()], &radius);
 
         assert!(candidates.contains(&0));
         assert!(candidates.contains(&1));

@@ -110,6 +110,14 @@ pub(super) fn point_distance(
     })
 }
 
+/// Bisect both native coordinate intervals without projecting their sum.
+pub(super) fn bounds_center(bounds: &[Scalar; 4]) -> [Scalar; 2] {
+    [
+        crate::scalar::half(&(&bounds[0] + &bounds[2])),
+        crate::scalar::half(&(&bounds[1] + &bounds[3])),
+    ]
+}
+
 /// Midpoint of the native bounding box, absent for an empty polygon. This
 /// anchor can lie outside a concave polygon or in a hole. Propagate any
 /// source or bounds failure before constructing either coordinate.
@@ -117,12 +125,7 @@ pub(super) fn polygon_center_scalar(
     polygon: &crate::geometry::Polygon<f64>,
 ) -> Result<Option<[Scalar; 2]>, PcbGeometryUncertainty> {
     crate::operations::evaluate("polygon-center", None, || {
-        Ok(polygon.try_bounds()?.map(|bounds| {
-            [
-                crate::scalar::half(&(&bounds[0] + &bounds[2])),
-                crate::scalar::half(&(&bounds[1] + &bounds[3])),
-            ]
-        }))
+        Ok(polygon.try_bounds()?.as_ref().map(bounds_center))
     })
 }
 

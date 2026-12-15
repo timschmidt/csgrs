@@ -9,255 +9,155 @@
 //! for true net connectivity. Verify any release-blocking result against KiCad
 //! DRC, generated CAM data, and electrical test outputs.
 
+use super::board::selected_copper_features;
+use super::drill::keepout::DiskReview;
+use super::spatial::NativeRegionSpatialIndex;
+use super::{intersection_for_check, record_result, review_board, review_finding};
+use crate::geometry::multipolygon_to_shapes_scalar;
+use crate::kicad::{BoardModel, CopperKind, DrillFeature};
+use crate::report::{Severity, Violation};
+use crate::{PcbRegionExt, Scalar};
 use std::collections::BTreeMap;
 
-use crate::geometry::Rect;
-use crate::geometry::multipolygon_to_shapes_scalar;
-use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
-use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
-
-use super::intersection_for_check;
-use super::spatial::CopperSpatialIndex;
-
-/// Warn when different named nets have overlapping copper on the same layer.
-///
-/// IPC-9252B treats bare-board electrical test as both a continuity and
-/// isolation proof. This readiness check implements the isolation side as a
-/// direct geometry predicate: after cheap axis-aligned bounding-box culling, it
-/// intersects same-layer copper features with different net names and reports
-/// any non-trivial overlap.
+/// Report a nonempty regularized intersection between distinct named nets
+/// once per pair on each selected layer. Empty selection includes every layer.
+/// Native enclosures order and prune candidates. A missing enclosure keeps
+/// the pair eligible. Tangency alone has no area. `min_area` filters displayed
+/// components strictly, leaving the error and both required anchors intact.
+/// Failed intersections or projections affect only that pair unless shared
+/// work is denied. This tests geometric isolation without inferring net intent.
 pub fn different_net_short_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("different-net-short-readiness", &[&board.source], || {
-        let mut by_layer: BTreeMap<String, Vec<(&CopperFeature, Rect<f64>)>> = BTreeMap::new();
-        for feature in selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.net.is_some())
-        {
-            let Some(bounds) = feature.region.try_to_multipolygon()?.bounding_rect() else {
-                continue;
-            };
-            by_layer
-                .entry(feature.layer.clone())
-                .or_default()
-                .push((feature, bounds));
+    const CHECK: &str = "different-net-short-readiness";
+    review_board(board, CHECK, |findings| {
+        let mut layers = BTreeMap::new();
+        for feature in selected_copper_features(board, selected_layers) {
+            if feature.net.is_some() {
+                layers
+                    .entry(feature.layer.as_str())
+                    .or_insert_with(Vec::new)
+                    .push(feature);
+            }
         }
-        for features in by_layer.values_mut() {
-            features.sort_by(|left, right| {
-                left.1
+        let zero = Scalar::zero();
+        let mut pairs = 0;
+        for (layer, features) in layers {
+            if features.len() < 2 {
+                continue;
+            }
+            // Keep the lower-left sweep order for ordinary boxes. Missing
+            // boxes sort last in source order and participate in every query.
+            let mut ordered = features
+                .into_iter()
+                .map(|f| (f, f.region.conservative_bounds()))
+                .collect::<Vec<_>>();
+            ordered.sort_by(|(_, a), (_, b)| match (a, b) {
+                (Some(a), Some(b)) => a
                     .min()
                     .x
-                    .total_cmp(&right.1.min().x)
-                    .then(left.1.min().y.total_cmp(&right.1.min().y))
+                    .total_cmp(&b.min().x)
+                    .then(a.min().y.total_cmp(&b.min().y)),
+                _ => a.is_none().cmp(&b.is_none()),
             });
-        }
-        log::trace!(
-            "different-net short readiness: source={} layers={} selected_layers={}",
-            board.source,
-            by_layer.len(),
-            selected_layers.len()
-        );
-
-        let mut violations = Vec::new();
-        for candidates in by_layer.values() {
-            for left_index in 0..candidates.len() {
-                let (left, left_bounds) = candidates[left_index];
-                for (right, right_bounds) in &candidates[(left_index + 1)..] {
-                    if right_bounds.min().x > left_bounds.max().x {
+            let (features, bounds): (Vec<_>, Vec<_>) = ordered.into_iter().unzip();
+            let index = NativeRegionSpatialIndex::from_enclosures(bounds, &zero);
+            for (i, &left) in features.iter().enumerate() {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
+                }
+                for j in index.later_candidates_near(i, &zero) {
+                    if hypersolve::work_budget::exhaustion().is_some() {
                         break;
                     }
-                    if left.net == right.net || !rects_overlap(&left_bounds, right_bounds) {
+                    let right = features[j];
+                    if left.net == right.net {
                         continue;
                     }
-
-                    let overlap = match intersection_for_check(
-                        &left.region,
-                        &right.region,
-                        "different-net-short-readiness",
-                        vec![left.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
+                    pairs += 1;
+                    let Some(overlap) = record_result(
+                        findings,
+                        intersection_for_check(
+                            &left.region,
+                            &right.region,
+                            CHECK,
+                            vec![layer.to_string()],
+                        ),
+                    ) else {
+                        continue;
                     };
-                    if overlap.try_is_empty()? {
-                        continue;
-                    }
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-
-                    violations.push(Violation::new(
-                    "different-net-short-readiness",
-                    Severity::Error,
-                    vec![left.layer.clone()],
-                    None,
-                    shapes,
-                    vec![
-                        left.try_location_f64()?,
-                        right.try_location_f64()?,
-                    ],
-                    Some(format!(
-                        "net {:?} overlaps net {:?} on {}; review isolation test, netlist parity, and copper assignment",
-                        left.net, right.net, left.layer
-                    )),
-                ));
+                    review_finding(board, CHECK, findings, || {
+                        if overlap.try_is_empty()? {
+                            return Ok(None);
+                        }
+                        let shapes = multipolygon_to_shapes_scalar(
+                            &overlap.try_to_multipolygon()?,
+                            min_area,
+                        )?;
+                        Ok(Some(Violation::new(
+                            CHECK,
+                            Severity::Error,
+                            vec![layer.to_string()],
+                            None,
+                            shapes,
+                            vec![left.try_location_f64()?, right.try_location_f64()?],
+                            Some(format!(
+                                "net {:?} overlaps net {:?} on {}; review isolation test, netlist parity, and copper assignment",
+                                left.net, right.net, layer
+                            )),
+                        )))
+                    });
                 }
             }
         }
-
-        Ok(violations)
+        log::trace!(
+            "{CHECK}: source={} exact_pairs={pairs} violations={}",
+            board.source,
+            findings.len()
+        );
+        Ok(())
     })
 }
 
-/// Warn when a non-plated drill or slot keepout intersects netted copper.
-///
-/// IPC-9252B frames bare-board electrical test around proving continuity and
-/// isolation on the fabricated substrate. This readiness check is a conservative
-/// pre-test geometry proxy: if an unplated drill/slot cuts through a trace or
-/// zone that belongs to a net, the resulting copper may be physically severed
-/// even when the source net assignment still looks continuous.
+/// Intersect unplated board drills, then sidecar drills, with named segment
+/// and zone material on selected layers. Empty selection includes all layers.
+/// The disk uses the native center and half the nonnegative diameter. The
+/// record carries no slot path. A nonempty cut requires two finite anchors
+/// even if no component exceeds `min_area`. It indicates possible damage,
+/// without proving that the net is severed. Failed disks or pairs leave
+/// unrelated findings intact unless the shared budget is exhausted.
 pub fn same_net_drill_break_readiness(
     board: &BoardModel,
     extra_drills: &[DrillFeature],
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("same-net-drill-break-readiness", &[&board.source], || {
-        let drills = board
-            .drills
-            .iter()
-            .chain(extra_drills.iter())
-            .filter(|drill| !drill.plated)
-            .collect::<Vec<_>>();
-        if drills.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let copper = selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.net.is_some())
-            .filter(|feature| matches!(feature.kind, CopperKind::Segment | CopperKind::Zone))
-            .collect::<Vec<_>>();
-        let maximum_drill_radius = drills
-            .iter()
-            .filter_map(|drill| drill.diameter_f64_compatibility())
-            .map(|diameter| diameter / 2.0)
-            .fold(0.0_f64, f64::max);
-        // Drill-break review is a conservative continuity proxy for IPC-9252B
-        // electrical-test risk. The grid only proposes possible drill/copper
-        // contacts; exact CSG intersection below remains authoritative.
-        let copper_index = CopperSpatialIndex::new(&copper, maximum_drill_radius);
-        let mut violations = Vec::new();
-        let mut candidate_pairs = 0_usize;
-        let mut keepouts_built = 0_usize;
-        for drill in &drills {
-            let Some(drill_diameter) = drill.diameter_f64_compatibility() else {
-                continue;
-            };
-            let drill_radius = drill_diameter / 2.0;
-            let mut drill_region = None;
-
-            for candidate_index in
-                copper_index.all_layers_near_circle(drill.try_location_f64()?, drill_radius)
-            {
-                candidate_pairs += 1;
-                let feature = copper[candidate_index];
-
-                if drill_region.is_none() {
-                    let region = drill_keepout_region(drill)?;
-                    keepouts_built += 1;
-                    drill_region = Some(region);
-                }
-                let drill_region = drill_region
-                    .as_ref()
-                    .expect("successful drill construction initialized the cache");
-                let overlap = match intersection_for_check(
-                    drill_region,
-                    &feature.region,
-                    "same-net-drill-break-readiness",
-                    vec![feature.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                if overlap.try_is_empty()? {
-                    continue;
-                }
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-
-                violations.push(Violation::new(
-                "same-net-drill-break-readiness",
-                Severity::Error,
-                vec![feature.layer.clone()],
-                None,
-                shapes,
-                vec![drill.try_location_f64()?, feature.try_location_f64()?],
-                Some(format!(
-                    "non-plated drill/slot intersects routed copper for net {:?}; review same-net continuity, zone refill, and bare-board electrical test",
-                    feature.net
-                )),
-            ));
-            }
-        }
-
-        log::trace!(
-            "same-net drill break readiness: source={} netted_routing_features={} non_plated_drills={} spatial_buckets={} candidate_pairs={} keepouts_built={} violations={}",
-            board.source,
-            copper.len(),
-            drills.len(),
-            copper_index.bucket_count(),
-            candidate_pairs,
-            keepouts_built,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
+    let drills = board
+        .drills
         .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
+        .chain(extra_drills)
+        .filter(|d| !d.plated)
+        .collect::<Vec<_>>();
+    let copper = selected_copper_features(board, selected_layers)
+        .into_iter()
+        .filter(|f| f.net.is_some() && matches!(f.kind, CopperKind::Segment | CopperKind::Zone))
+        .collect::<Vec<_>>();
+    DiskReview::Continuity.review(board, &drills, &copper, &Scalar::zero(), min_area)
 }
 
-fn drill_keepout_region(drill: &DrillFeature) -> Result<PcbRegion, crate::PcbGeometryUncertainty> {
-    let radius = crate::scalar::half(&drill.diameter);
-    Ok(PcbRegion::new(
-        crate::geometry::circle_region(
-            &[drill.location[0].clone(), drill.location[1].clone()],
-            &(radius),
-        )?,
-        Some(LayerMetadata {
-            name: "non-plated drill continuity keepout".to_string(),
-        }),
-    ))
-}
-
-fn rects_overlap(left: &Rect<f64>, right: &Rect<f64>) -> bool {
-    left.min().x <= right.max().x
-        && left.max().x >= right.min().x
-        && left.min().y <= right.max().y
-        && left.max().y >= right.min().y
-}
-
+/// Exercise electrical isolation, mechanical damage and sparse scheduling.
 #[cfg(test)]
 mod tests {
     use super::{different_net_short_readiness, same_net_drill_break_readiness};
     use crate::LayerMetadata;
-    use crate::geometry::{line_polygon, polygons_to_profile, rect_polygon};
-    use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
+    use crate::checks::copper_fixtures::{board_with_copper, copper_line_on_layer};
+    use crate::geometry::{polygons_to_profile, rect_polygon};
+    use crate::kicad::{CopperFeature, CopperKind, DrillFeature};
 
     #[test]
+    /// Preserve both distinct names on an isolation error.
     fn different_net_short_reports_overlapping_named_nets() {
         let board = board_with_copper(vec![
             pad(Some("A"), [0.0, 0.0], [1.0, 1.0]),
@@ -278,6 +178,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude equal names, unknown names, separated material and different layers.
     fn different_net_short_allows_same_net_unnetted_distant_or_other_layer() {
         let same_net = board_with_copper(vec![
             pad(Some("A"), [0.0, 0.0], [1.0, 1.0]),
@@ -317,6 +218,7 @@ mod tests {
     }
 
     #[test]
+    /// Only the selected back layer exposes this short.
     fn different_net_short_respects_selected_layers() {
         let board = board_with_copper(vec![
             pad_on_layer("B.Cu", Some("A"), [0.0, 0.0], [1.0, 1.0]),
@@ -343,6 +245,7 @@ mod tests {
     }
 
     #[test]
+    /// Find one overlapping pair within the sparse fixture time bound.
     fn different_net_short_culls_large_sparse_feature_sets() {
         let mut copper = Vec::new();
         for index in 0..900 {
@@ -368,6 +271,7 @@ mod tests {
     }
 
     #[test]
+    /// Flag an unplated disk passing through a named trace.
     fn same_net_drill_break_reports_npth_cutting_segment() {
         let mut board = board_with_copper(vec![segment("SIG", [-1.0, 0.0], [1.0, 0.0], 0.30)]);
         board.drills = vec![npth([0.0, 0.0], 0.60)];
@@ -386,6 +290,7 @@ mod tests {
     }
 
     #[test]
+    /// Allow an external mechanical drill to flag front-zone material.
     fn same_net_drill_break_reports_sidecar_drill_cutting_zone() {
         let board = board_with_copper(vec![zone("PWR", [0.0, 0.0], [2.0, 2.0])]);
         let sidecar_drills = vec![npth([0.0, 0.0], 0.75)];
@@ -402,6 +307,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude plated holes, unnetted lands, remote traces and filtered layers.
     fn same_net_drill_break_allows_plated_unnetted_pads_distant_or_selected_out() {
         let mut plated = board_with_copper(vec![segment("SIG", [-1.0, 0.0], [1.0, 0.0], 0.30)]);
         plated.drills = vec![DrillFeature {
@@ -457,6 +363,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep one cut within the time bound among nine hundred distant traces.
     fn same_net_drill_break_culls_large_sparse_feature_sets() {
         let mut copper = Vec::new();
         for index in 0..900 {
@@ -479,6 +386,7 @@ mod tests {
     }
 
     #[test]
+    /// Avoid constructing two thousand remote disks before the one actual cut.
     fn same_net_drill_break_culls_large_sparse_drill_fields() {
         let mut board = board_with_copper(vec![segment("SIG", [-1.0, 0.0], [1.0, 0.0], 0.30)]);
         board.drills = (0..2_000)
@@ -497,20 +405,12 @@ mod tests {
         );
     }
 
-    fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
-        BoardModel {
-            source: "test".to_string(),
-            copper,
-            drills: Vec::new(),
-            board_outline: None,
-            panel_features: None,
-        }
-    }
-
+    /// Place a routed segment on the front layer.
     fn segment(net: &str, start: [f64; 2], end: [f64; 2], width: f64) -> CopperFeature {
         segment_on_layer("F.Cu", net, start, end, width)
     }
 
+    /// Build a test trace with a midpoint marker on the selected layer.
     fn segment_on_layer(
         layer: &str,
         net: &str,
@@ -518,23 +418,10 @@ mod tests {
         end: [f64; 2],
         width: f64,
     ) -> CopperFeature {
-        CopperFeature {
-            layer: layer.to_string(),
-            net: Some(net.to_string()),
-            kind: CopperKind::Segment,
-            location: [
-                crate::geometry::exact_real((start[0] + end[0]) / 2.0),
-                crate::geometry::exact_real((start[1] + end[1]) / 2.0),
-            ],
-            region: polygons_to_profile(
-                vec![line_polygon(start, end, width).expect("segment should be valid")],
-                Some(LayerMetadata {
-                    name: "segment".to_string(),
-                }),
-            ),
-        }
+        copper_line_on_layer(net, CopperKind::Segment, layer, start, end, width)
     }
 
+    /// Center a rectangular named zone on its report anchor.
     fn zone(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),
@@ -553,10 +440,12 @@ mod tests {
         }
     }
 
+    /// Place a possibly unnamed pad on front copper.
     fn pad(net: Option<&str>, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
         pad_on_layer("F.Cu", net, location, size)
     }
 
+    /// Retain the optional net label and exact center of a rectangular pad.
     fn pad_on_layer(
         layer: &str,
         net: Option<&str>,
@@ -580,6 +469,7 @@ mod tests {
         }
     }
 
+    /// Build a mechanical hole from the supplied center and full diameter.
     fn npth(location: [f64; 2], diameter: f64) -> DrillFeature {
         DrillFeature {
             location: [

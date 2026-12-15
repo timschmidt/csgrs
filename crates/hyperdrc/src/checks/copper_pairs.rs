@@ -7,6 +7,7 @@ use super::board::{
 };
 use super::boundaries_within_for_check;
 use super::measurements::any_match;
+use super::power::{looks_inductor_or_switch_node, looks_switching_net};
 use super::rf::looks_antenna_net;
 use super::safety::{
     allowed_surge_neighbor_net, looks_protective_earth_net, looks_surge_protection_net,
@@ -82,7 +83,7 @@ impl<'a> NearbyCopper<'a> {
         counts.candidates += candidates.len();
         any_match(candidates, |(_, f)| {
             counts.contacts += 1;
-            copper_contact(source, f, self.radius, check)
+            copper_contact(&source.region, &f.region, &source.layer, self.radius, check)
         })
     }
 }
@@ -96,7 +97,7 @@ pub(super) struct GuardCounts {
     contacts: usize,
 }
 
-/// The seven reviews share geometry but differ in direction, roles and exemptions.
+/// The spacing reviews share geometry but differ in direction, roles and exemptions.
 #[derive(Clone, Copy)]
 pub(super) enum PairRule<'a> {
     /// RF or antenna copper against non-ground neighbors, once per RF pair.
@@ -116,12 +117,18 @@ pub(super) enum PairRule<'a> {
     Earth,
     /// Surge and fuse copper against unrelated nets outside the protection group.
     Surge,
+    /// Directed switch-node pairs excluding ground, with two mandatory anchors.
+    Switch,
+    /// Directed inductor pairs including ground, with two mandatory anchors.
+    Inductor,
 }
 
 impl PairRule<'_> {
     /// Use the public identifier for diagnostics and report identity.
     fn check(self) -> Check {
         match self {
+            Self::Switch => Check::SwitchNodeKeepoutReadiness,
+            Self::Inductor => Check::InductorCopperKeepoutReadiness,
             Self::Rf => Check::RfKeepoutReadiness,
             Self::Antenna => Check::AntennaCopperKeepoutReadiness,
             Self::Sensitive => Check::SensitiveNetSpacingReadiness,
@@ -135,6 +142,8 @@ impl PairRule<'_> {
     /// Plain RF labels select feeds but do not imply antenna clearance.
     fn source(self, net: &str) -> bool {
         match self {
+            Self::Switch => looks_switching_net(net),
+            Self::Inductor => looks_inductor_or_switch_node(net),
             Self::Rf => looks_rf_or_antenna_net(net),
             Self::Antenna => looks_antenna_net(net),
             Self::Voltage | Self::Earth => looks_high_voltage_net(net),
@@ -146,8 +155,8 @@ impl PairRule<'_> {
     /// Unnamed copper participates unless the role requires a positive name match.
     fn neighbor(self, net: Option<&str>) -> bool {
         match self {
-            Self::Rf => !net.is_some_and(looks_ground_net),
-            Self::Antenna | Self::Voltage => true,
+            Self::Switch | Self::Rf => !net.is_some_and(looks_ground_net),
+            Self::Antenna | Self::Voltage | Self::Inductor => true,
             Self::Earth => net.is_some_and(looks_protective_earth_net),
             Self::Surge => !net.is_some_and(allowed_surge_neighbor_net),
             Self::Sensitive => net.is_some_and(looks_noisy_net),
@@ -158,6 +167,18 @@ impl PairRule<'_> {
     /// Keep original net labels and render thresholds only after a proved hit.
     fn message(self, left: &CopperFeature, right: &CopperFeature, limit: &Scalar) -> String {
         match self {
+            Self::Switch => format!(
+                "likely switching node {:?} is within keepout {keepout:#.6} of neighboring net {:?}; review regulator/motor loop area, EMI, and copper keepout",
+                left.net,
+                right.net,
+                keepout = limit.diagnostic_decimal(-256),
+            ),
+            Self::Inductor => format!(
+                "likely inductor or switch-node net {:?} has copper from net {:?} inside keepout {keepout:#.6}; review inductor copper-free region, EMI coupling, and regulator layout",
+                left.net,
+                right.net,
+                keepout = limit.diagnostic_decimal(-256),
+            ),
             Self::Rf => format!(
                 "likely RF or antenna net {:?} is within {limit:.6} of non-ground net {:?}; review antenna keepout, guard, and coupling intent",
                 left.net, right.net
@@ -214,6 +235,7 @@ impl PairRule<'_> {
                 Self::Mixed(radius) => Some(NearbyCopper::guards(&features, radius)),
                 _ => None,
             };
+            let mut require_positive = matches!(self, Self::Inductor);
             let mut guard_counts = GuardCounts::default();
             let mut scheduled = 0;
             let mut expansions = 0;
@@ -237,6 +259,12 @@ impl PairRule<'_> {
                     .peekable();
                 if candidates.peek().is_none() {
                     continue;
+                }
+                if require_positive {
+                    if crate::scalar::try_compare(limit, &Scalar::zero())?.is_le() {
+                        return Ok(());
+                    }
+                    require_positive = false;
                 }
                 if let Some(guards) = &guards
                     && record_result(
@@ -266,8 +294,8 @@ impl PairRule<'_> {
                     ) else {
                         continue;
                     };
-                    let locations = if shapes.is_empty() {
-                        if boundaries_within_for_check(
+                    if shapes.is_empty()
+                        && boundaries_within_for_check(
                             &left.region,
                             &right.region,
                             limit,
@@ -275,22 +303,24 @@ impl PairRule<'_> {
                             &[&left.layer],
                             findings,
                         ) != Some(true)
-                        {
-                            continue;
-                        }
-                        let Some(points) = geometry_result_for_check(
-                            left.try_location_f64()
-                                .and_then(|a| right.try_location_f64().map(|b| vec![a, b])),
-                            check,
-                            &[&left.layer],
-                            findings,
-                        ) else {
-                            continue;
+                    {
+                        continue;
+                    }
+                    let locations =
+                        if shapes.is_empty() || matches!(self, Self::Switch | Self::Inductor) {
+                            let Some(points) = geometry_result_for_check(
+                                left.try_location_f64()
+                                    .and_then(|a| right.try_location_f64().map(|b| vec![a, b])),
+                                check,
+                                &[&left.layer],
+                                findings,
+                            ) else {
+                                continue;
+                            };
+                            points
+                        } else {
+                            Vec::new()
                         };
-                        points
-                    } else {
-                        Vec::new()
-                    };
                     findings.push(Violation::new(
                         check,
                         Severity::Warning,

@@ -8,292 +8,45 @@
 //! heuristics, not loop-area extraction or EMI simulation. Suspect findings need
 //! review against the schematic, regulator layout guide, and measured layout.
 
-use crate::PcbRegionExt;
+use super::copper_pairs::PairRule;
 use crate::Scalar;
+use crate::kicad::BoardModel;
+use crate::report::Violation;
 
-use crate::checks::{intersection_for_check, offset_for_check};
-use crate::geometry::multipolygon_to_shapes_scalar;
-use crate::kicad::{BoardModel, CopperFeature};
-use crate::report::{Severity, Violation};
-
-/// Review likely switching nodes for nearby non-ground copper.
-///
-/// This is an EMI/layout-readiness heuristic, not a loop-area solver. It uses
-/// net-name intent plus same-layer geometry to flag copper that should be
-/// reviewed against regulator or motor-drive layout guidance. Spatial
-/// candidates are selected first; exact offset/intersection or boundary
-/// distance decides the finding.
+/// Review switching and motor-drive names against other same-layer nets,
+/// including unnamed copper and excluding ground. Empty selection includes
+/// every layer. Each source uses a signed round offset. Report components
+/// strictly above `min_area` or a boundary gap at most `keepout` if none
+/// survive. Every hit requires both finite anchors. A failed expansion
+/// blocks that source, a failed report blocks the pair, and shared work
+/// denial invalidates the review. This is a coupling heuristic.
 pub fn switch_node_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("switch-node-keepout-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let switching = features
-            .iter()
-            .copied()
-            .filter(|feature| feature.net.as_deref().is_some_and(looks_switching_net))
-            .collect::<Vec<_>>();
-        log::trace!(
-            "switch-node keepout readiness: source={} switching={} features={} keepout={keepout:#.6}",
-            board.source,
-            switching.len(),
-            features.len(),
-            keepout = keepout.diagnostic_decimal(-256),
-        );
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-        let mut exact_pair_count = 0_usize;
-
-        for switch_feature in switching {
-            for neighbor in &features {
-                let neighbor = *neighbor;
-                candidate_count += 1;
-                if std::ptr::eq(switch_feature, neighbor) {
-                    continue;
-                }
-                if switch_feature.layer != neighbor.layer {
-                    continue;
-                }
-                if switch_feature.net == neighbor.net {
-                    continue;
-                }
-                if neighbor.net.as_deref().is_some_and(looks_ground_net) {
-                    continue;
-                }
-                if !regiones_within_clearance(&switch_feature.region, &neighbor.region, &keepout) {
-                    continue;
-                }
-                exact_pair_count += 1;
-
-                let expanded = match offset_for_check(
-                    &switch_feature.region,
-                    keepout.clone(),
-                    "switch-node-keepout-readiness",
-                    vec![switch_feature.layer.clone()],
-                ) {
-                    Ok(expanded) => expanded,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let overlap = match intersection_for_check(
-                    &expanded,
-                    &neighbor.region,
-                    "switch-node-keepout-readiness",
-                    vec![switch_feature.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let fallback_hit = shapes.is_empty()
-                    && crate::checks::boundaries_within_for_check(
-                        &switch_feature.region,
-                        &neighbor.region,
-                        &keepout,
-                        "switch-node-keepout-readiness",
-                        &[&switch_feature.layer],
-                        &mut violations,
-                    ) == Some(true);
-                if shapes.is_empty() && !fallback_hit {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "switch-node-keepout-readiness",
-                Severity::Warning,
-                vec![switch_feature.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    switch_feature.try_location_f64()?,
-                    neighbor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely switching node {:?} is within keepout {keepout:#.6} of neighboring net {:?}; review regulator/motor loop area, EMI, and copper keepout",
-                    switch_feature.net,
-                    neighbor.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-            }
-        }
-
-        log::trace!(
-            "switch-node keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            exact_pair_count,
-            violations.len()
-        );
-        debug_assert!(exact_pair_count <= candidate_count);
-
-        Ok(violations)
-    })
+    PairRule::Switch.review(board, selected_layers, &keepout, min_area)
 }
 
-/// Warn when likely inductor or switch-node copper has same-layer copper inside
-/// a stricter copper-free review band.
-///
-/// This intentionally reports ground copper too. Whether a plane belongs under
-/// an inductor or switch node depends on the converter topology, field
-/// containment, shielded-inductor construction, and EMI strategy; HyperDRC only
-/// makes the layout choice visible for review.
+/// Check each inductor or switch-node name against other same-layer copper,
+/// including ground and unnamed neighbors. Empty selection includes all layers.
+/// A nonpositive keepout disables the check. When an eligible pair needs a
+/// decision, an unresolved sign remains uncertain. Report offset intersections
+/// strictly above `min_area` or a closed boundary-gap hit if none survive.
+/// Both anchors must project. Local failures retain independent findings
+/// unless shared work is denied. Shielding and EMI require separate review.
 pub fn inductor_copper_keepout_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     keepout: Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "inductor-copper-keepout-readiness",
-        &[&board.source],
-        || {
-            if crate::scalar::le(&keepout, &Scalar::zero()) {
-                return Ok(Vec::new());
-            }
-
-            let features = selected_copper_features(board, selected_layers);
-            let inductors = features
-                .iter()
-                .copied()
-                .filter(|feature| {
-                    feature
-                        .net
-                        .as_deref()
-                        .is_some_and(looks_inductor_or_switch_node)
-                })
-                .collect::<Vec<_>>();
-            log::trace!(
-                "inductor copper keepout readiness: source={} inductors={} features={} keepout={keepout:#.6}",
-                board.source,
-                inductors.len(),
-                features.len(),
-                keepout = keepout.diagnostic_decimal(-256),
-            );
-            let mut violations = Vec::new();
-            let mut candidate_count = 0_usize;
-            let mut exact_pair_count = 0_usize;
-
-            for inductor in inductors {
-                for neighbor in &features {
-                    let neighbor = *neighbor;
-                    candidate_count += 1;
-                    if std::ptr::eq(inductor, neighbor) {
-                        continue;
-                    }
-                    if inductor.layer != neighbor.layer {
-                        continue;
-                    }
-                    if inductor.net == neighbor.net {
-                        continue;
-                    }
-                    if !regiones_within_clearance(&inductor.region, &neighbor.region, &keepout) {
-                        continue;
-                    }
-                    exact_pair_count += 1;
-
-                    let expanded = match offset_for_check(
-                        &inductor.region,
-                        keepout.clone(),
-                        "inductor-copper-keepout-readiness",
-                        vec![inductor.layer.clone()],
-                    ) {
-                        Ok(expanded) => expanded,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let overlap = match intersection_for_check(
-                        &expanded,
-                        &neighbor.region,
-                        "inductor-copper-keepout-readiness",
-                        vec![inductor.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    let fallback_hit = shapes.is_empty()
-                        && crate::checks::boundaries_within_for_check(
-                            &inductor.region,
-                            &neighbor.region,
-                            &keepout,
-                            "inductor-copper-keepout-readiness",
-                            &[&inductor.layer],
-                            &mut violations,
-                        ) == Some(true);
-                    if shapes.is_empty() && !fallback_hit {
-                        continue;
-                    }
-
-                    violations.push(Violation::new(
-                "inductor-copper-keepout-readiness",
-                Severity::Warning,
-                vec![inductor.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    inductor.try_location_f64()?,
-                    neighbor.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely inductor or switch-node net {:?} has copper from net {:?} inside keepout {keepout:#.6}; review inductor copper-free region, EMI coupling, and regulator layout",
-                    inductor.net,
-                    neighbor.net,
-                    keepout = keepout.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-
-            log::trace!(
-                "inductor copper keepout readiness: source={} candidate_pairs={} exact_pairs={} violations={}",
-                board.source,
-                candidate_count,
-                exact_pair_count,
-                violations.len()
-            );
-            debug_assert!(exact_pair_count <= candidate_count);
-
-            Ok(violations)
-        },
-    )
+    PairRule::Inductor.review(board, selected_layers, &keepout, min_area)
 }
 
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
-fn regiones_within_clearance(
-    left: &crate::PcbRegion,
-    right: &crate::PcbRegion,
-    clearance: &Scalar,
-) -> bool {
-    let (Some(left), Some(right)) = (
-        left.try_native_bounds().ok().flatten(),
-        right.try_native_bounds().ok().flatten(),
-    ) else {
-        return true;
-    };
-    !crate::scalar::compare(&(&left[0] - clearance), &right[2]).is_some_and(|order| order.is_gt())
-        && !crate::scalar::compare(&(&left[2] + clearance), &right[0])
-            .is_some_and(|order| order.is_lt())
-        && !crate::scalar::compare(&(&left[1] - clearance), &right[3])
-            .is_some_and(|order| order.is_gt())
-        && !crate::scalar::compare(&(&left[3] + clearance), &right[1])
-            .is_some_and(|order| order.is_lt())
-}
-
-fn looks_switching_net(net: &str) -> bool {
+/// Match switching, gate drive, motor and inductor hints as ASCII substrings.
+pub(super) fn looks_switching_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = [
         "SW", "PHASE", "LX", "BOOT", "BST", "GATE", "HGATE", "LGATE", "DRV", "DRIVE", "MOTOR",
@@ -303,31 +56,26 @@ fn looks_switching_net(net: &str) -> bool {
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_inductor_or_switch_node(net: &str) -> bool {
+/// Select coil and inductor hints and the narrower family of switch-node labels.
+pub(super) fn looks_inductor_or_switch_node(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
     let tokens = ["SW", "PHASE", "LX", "IND", "INDUCTOR", "COIL"];
 
     tokens.iter().any(|token| normalized.contains(token))
 }
 
-fn looks_ground_net(net: &str) -> bool {
-    let normalized = net.to_ascii_uppercase();
-    matches!(
-        normalized.as_str(),
-        "GND" | "GROUND" | "PGND" | "AGND" | "DGND"
-    ) || normalized.ends_with("_GND")
-        || normalized.ends_with("-GND")
-}
-
+/// Exercise name selection, ground exemptions and sparse power layouts.
 #[cfg(test)]
 mod tests {
     use crate::LayerMetadata;
+    use crate::checks::copper_fixtures::board_with_copper;
     use crate::geometry::{polygons_to_profile, rect_polygon};
-    use crate::kicad::{BoardModel, CopperFeature, CopperKind};
+    use crate::kicad::{CopperFeature, CopperKind};
 
     use super::{inductor_copper_keepout_readiness, switch_node_keepout_readiness};
 
     #[test]
+    /// Flag a close analog input and preserve the EMI guidance.
     fn switch_node_keepout_readiness_reports_nearby_non_ground_copper() {
         let board = board_with_copper(vec![
             copper_rect("BUCK_SW", CopperKind::Segment, "F.Cu", 0.0, 0.0, 1.0, 0.5),
@@ -353,6 +101,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude same-net, ground and remote neighbors from switching review.
     fn switch_node_keepout_readiness_allows_same_net_ground_and_distant_copper() {
         let board = board_with_copper(vec![
             copper_rect("BUCK_SW", CopperKind::Segment, "F.Cu", 0.0, 0.0, 1.0, 0.5),
@@ -373,6 +122,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep the front aggressor among remote and back-side candidates.
     fn switch_node_keepout_readiness_handles_sparse_neighbor_fields() {
         let mut copper = sparse_signal_rects("GPIO", 2_000, 100.0);
         copper.push(copper_rect(
@@ -418,6 +168,7 @@ mod tests {
     }
 
     #[test]
+    /// Require review of power ground inside an inductor keepout.
     fn inductor_copper_keepout_readiness_reports_ground_under_inductor_region() {
         let board = board_with_copper(vec![
             copper_rect("BUCK_LX", CopperKind::Pad, "F.Cu", 0.0, 0.0, 1.0, 0.8),
@@ -442,6 +193,7 @@ mod tests {
     }
 
     #[test]
+    /// Ignore same-net material and ground on another layer.
     fn inductor_copper_keepout_readiness_respects_layer_and_same_net() {
         let board = board_with_copper(vec![
             copper_rect("COIL_SW", CopperKind::Pad, "B.Cu", 0.0, 0.0, 1.0, 0.8),
@@ -470,6 +222,7 @@ mod tests {
     }
 
     #[test]
+    /// Retain the near ground zone among two thousand distant signal traces.
     fn inductor_copper_keepout_readiness_handles_sparse_copper_fields() {
         let mut copper = sparse_signal_rects("SIG", 2_000, 100.0);
         copper.push(copper_rect(
@@ -503,16 +256,7 @@ mod tests {
         assert_eq!(violations[0].check, "inductor-copper-keepout-readiness");
     }
 
-    fn board_with_copper(copper: Vec<CopperFeature>) -> BoardModel {
-        BoardModel {
-            source: "test".to_string(),
-            copper,
-            drills: Vec::new(),
-            board_outline: None,
-            panel_features: None,
-        }
-    }
-
+    /// Place rectangular copper with the native midpoint as its report anchor.
     fn copper_rect(
         net: &str,
         kind: CopperKind,
@@ -543,6 +287,7 @@ mod tests {
         }
     }
 
+    /// Distribute labeled front traces on a three-unit grid away from the source.
     fn sparse_signal_rects(prefix: &str, count: usize, offset_x: f64) -> Vec<CopperFeature> {
         (0..count)
             .map(|index| {

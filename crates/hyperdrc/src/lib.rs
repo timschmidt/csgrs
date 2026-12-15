@@ -352,10 +352,19 @@ impl PcbRegion {
     /// from a qualified collapse. Regularized inputs replay their receipt
     /// without repeating arrangement work.
     fn ensure_exact_geometry(&self, operation: &str) -> Result<(), PcbGeometryUncertainty> {
+        self.regularized_geometry(operation).map(drop)
+    }
+
+    /// Validate the construction and return the filled-left region under
+    /// the caller's active policy. Use the normalized loops when interpreting
+    /// topology. The original authored loop count need not agree.
+    fn regularized_geometry(
+        &self,
+        operation: &str,
+    ) -> Result<CurveRegion2, PcbGeometryUncertainty> {
         self.ensure_constructed(operation)?;
         self.region
             .regularized_region()
-            .map(|_| ())
             .map_err(|error| self.geometry_uncertainty(operation, error))
     }
 

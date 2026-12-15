@@ -43084,6 +43084,82 @@ Verified 46 files (407,451 bytes) on local evidence branch
 The record digest is
 `40e09fb3e3e000d97693afc553ad5eacbe6c03cb6f61d00cb44fb84a913bf7d6`.
 
+## HyperDRC connectivity, isolation and power (15 December 2026)
+
+Reviewed the seven public checks, private implementations and tests
+in the following files. The relevant contracts are P4–P6, P8–P11,
+P13, P16–P20, P29–P30 and P35–P37.
+
+- `crates/hyperdrc/src/checks/board/connectivity.rs`
+- `crates/hyperdrc/src/checks/continuity.rs`
+- `crates/hyperdrc/src/checks/power.rs`
+- `crates/hyperdrc/src/checks/fixture_access_regressions/copper/continuity.rs`
+- `crates/hyperdrc/tests/copper_review.rs`
+
+Rechecked contact, labels and the twelve related tests in
+`crates/hyperdrc/src/checks/board.rs`. Traced the shared paths through
+`crates/hyperdrc/src/checks/copper_pairs.rs`,
+`crates/hyperdrc/src/checks/drill/keepout.rs`,
+`crates/hyperdrc/src/checks/spatial.rs`,
+`crates/hyperdrc/src/checks/measurements.rs` and
+`crates/hyperdrc/src/checks/fixture_access_regressions/copper.rs`.
+Focused checks included regularization and components in
+`crates/hyperdrc/src/lib.rs`, `crates/hyperdrc/src/region/operations.rs`
+and `crates/hyperdrc/src/region/projection.rs` and reporting through
+`crates/hyperdrc/src/kicad/model.rs`, `crates/hyperdrc/src/app.rs` and
+`crates/hyperdrc/src/readiness.rs`.
+
+On `7d299a9a1` all 45 selected existing cases passed. Sixteen new
+cases failed. One zone could conceal disjoint material. The graph
+now validates each owner, omits empty material and separates native
+components including islands nested in holes. Only undecided edges
+crossing the final component boundary can block a count. Markers for
+split sources use box centers, which can coincide or lie in holes.
+An anchor on one zone component cannot settle another. A later proved
+anchor or ground contact can resolve an earlier failed comparison.
+
+Short and drill checks retain native candidates. A remote circle
+outside report range no longer masks an ordinary short. An unplated
+disk of diameter `1e400` covers the unit trace and yields the expected
+unit-area cut. Both checks require two finite anchors for nonempty
+overlap even when no displayed polygon survives. The two directional
+power checks share the native pair scan and keep separate ground and
+disable rules. All seven checks reject shared work denial on an empty
+board. A warm decomposition survives denial and a fresh retry gives
+the same island report.
+
+The CLI regression puts an unreportable anchor on the middle of
+three nets. The identical error and uncertain coverage reason now
+appear alongside the two independent island warnings. Public paths
+and runner version 22 are unchanged. Recompute earlier reports.
+The [measurements](feature-tradeoffs.md) matched 65 ordinary findings
+byte for byte across 28 pairs. Both series measured slower connectivity
+and isolation and faster power checks. Peak RSS increased and the
+release CLI grew by 26,144 bytes.
+
+Added 19 unit tests and one CLI test. Clippy detected the large
+split variant and the nested Boolean guard rejected direct operations
+in the new fixtures. Boxed the split owner and used the checked
+fixture helpers. The final all-feature release run passed 1,920 tests
+including mandatory complex fixtures and doctests. Also passed 909
+selected debug tests, seven integration cases, three warning-denied
+doctests, public and private Rustdoc, all-target Clippy, workspace
+formatting and seven downstream Hypercircuit tests. The owner waived
+full workspace validation.
+
+The initial inventory caught two undocumented tuple fields. Including
+hidden items and excluding derived trait members, the final library
+inventory was 2,877/4,202 and unit inventory 3,176/4,679. All selected
+items had documentation. Verified 74 expanded unit tests, two CLI
+tests, two README tests, seven public and eleven private rendered
+passages and 290 single-comment removal controls. These counts leave
+other HyperDRC items and repository coverage open.
+
+Verified 50 files (491,854 bytes) on local evidence branch
+`rustdoc-hyperdrc-connectivity-20261215` at `5c7b2459b8d30dd8852d8ca9200aa52620c58773`.
+The record digest is
+`ad94373c723ff5629582c8ce7f17bb8f47fa9719ae078a4f783de660551fac1d`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -43098,8 +43174,8 @@ between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
 Trace the HVP109A opening differences on B.Cu, F.Cu and In1.Cu.
-Check same-net connectivity, stencil and power-stage consumers for
-required and optional distance evidence. Review the remaining board
+Check stencil aperture and isolation reviews for unnecessary projection
+and loss of independent findings. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments, mixed
 unrecognized artwork and directory names in path inference. Trace via

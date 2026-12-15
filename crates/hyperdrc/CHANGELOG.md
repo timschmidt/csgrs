@@ -11,6 +11,10 @@ fabrication, assembly, test, package, and policy checks, and reports findings
 for local review or CI. It is a preflight layer, not a fabricator-certified
 CAM engine: a passing report does not guarantee manufacturability.
 
+- Same-net and orphaned-zone reviews distinguish disjoint material
+  inside a single feature. Isolation, drill and power checks retain
+  independent findings after a failed query. Oversized drill diameters
+  remain eligible for exact overlap review.
 - RF, signal, safety and return-path checks retain independent copper
   findings after a local geometry failure. ESD reviews distinguish an
   undecided distance from a missing protector. Split-plane review keeps

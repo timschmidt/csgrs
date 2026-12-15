@@ -12,11 +12,13 @@ use crate::{PcbGeometryUncertainty, PcbRegion, PcbRegionExt, Scalar};
 
 use super::{drill_keepout_region, drill_radius_with_clearance};
 
-/// Readiness warnings that share disk construction and exact intersection.
+/// Readiness checks that share disk construction and exact intersection.
 #[derive(Clone, Copy)]
 pub(in crate::checks) enum DiskReview {
     /// Non-plated holes against zone material, with both sources on each finding.
     Plane,
+    /// Non-plated disks cutting named routing copper. Area only filters reported shapes.
+    Continuity,
     /// Component pad proxies against non-plated mechanical holes, including contact.
     Component,
     /// Hot copper against non-plated mechanical holes, including contact.
@@ -33,6 +35,10 @@ impl DiskReview {
     /// Preserve the requested check name and diagnostic disk metadata.
     pub(in crate::checks) fn labels(self) -> (&'static str, &'static str) {
         match self {
+            Self::Continuity => (
+                "same-net-drill-break-readiness",
+                "non-plated drill continuity keepout",
+            ),
             Self::Plane => ("plane-clearance-readiness", "mechanical hole"),
             Self::Component => (
                 "component-hole-clearance-readiness",
@@ -58,6 +64,10 @@ impl DiskReview {
     fn message(self, drill: &DrillFeature, feature: &CopperFeature, clearance: &Scalar) -> String {
         let distance = clearance.diagnostic_decimal(-256);
         match self {
+            Self::Continuity=>format!(
+                "non-plated drill/slot intersects routed copper for net {:?}; review same-net continuity, zone refill, and bare-board electrical test",
+                feature.net
+            ),
             Self::Plane => "non-plated mechanical hole intersects copper zone; review plane antipad or pour clearance intent".into(),
             Self::Component => format!(
                 "component pad is within mechanical hole clearance {distance:#.6}; review screw, standoff, slot, chassis, or connector keepout"
@@ -177,7 +187,11 @@ impl DiskReview {
                         match self.finding(&disk, &overlap, drill, feature, clearance, min_area) {
                             Ok(Some((shapes, locations))) => findings.push(Violation::new(
                                 check,
-                                Severity::Warning,
+                                if matches!(self, Self::Continuity) {
+                                    Severity::Error
+                                } else {
+                                    Severity::Warning
+                                },
                                 layers,
                                 None,
                                 shapes,
@@ -205,7 +219,8 @@ impl DiskReview {
     }
 
     /// Filter exact overlap components by strict area. If none qualify,
-    /// consult only the requested boundary predicate. An area-bearing
+    /// continuity still reports any nonempty cut. Other rules may
+    /// consult the requested boundary predicate. An area-bearing
     /// mounting warning uses the polygons alone. All other hits require
     /// two finite report locations. Propagate failed predicates and markers.
     fn finding(
@@ -219,13 +234,23 @@ impl DiskReview {
     ) -> Result<Option<FindingGeometry>, PcbGeometryUncertainty> {
         let shapes = multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
         if shapes.is_empty() {
-            let threshold = match self {
-                Self::Plane | Self::PressFit => return Ok(None),
-                Self::Mounting => clearance,
-                Self::Component | Self::Thermal | Self::Solder => &Scalar::zero(),
+            let hit = match self {
+                Self::Continuity => !overlap.try_is_empty()?,
+                Self::Plane | Self::PressFit => false,
+                Self::Mounting => crate::checks::distance::region_boundaries_within(
+                    disk,
+                    &feature.region,
+                    clearance,
+                )?,
+                Self::Component | Self::Thermal | Self::Solder => {
+                    crate::checks::distance::region_boundaries_within(
+                        disk,
+                        &feature.region,
+                        &Scalar::zero(),
+                    )?
+                }
             };
-            if !crate::checks::distance::region_boundaries_within(disk, &feature.region, threshold)?
-            {
+            if !hit {
                 return Ok(None);
             }
         } else if matches!(self, Self::Mounting) {

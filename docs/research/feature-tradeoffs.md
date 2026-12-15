@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC copper connectivity and isolation (15 December 2026)
+
+A single source can contain several disjoint copper islands. Counting
+features missed those islands and could hide an unanchored zone.
+Retain the cost of validating each owner and separating its material
+components. Single-loop sources borrow the feature directly after
+regularization. The [audit](rustdoc-audit.md) records the failures,
+native drill and short decisions, and evidence location.
+
+Against `7d299a9a1`, seven alternating release pairs used the same
+compiler and dependencies. The board had 900 isolated unit pads on
+one net at five-unit pitch and eight groups, each with a zone, a
+coincident differential pad, a switch pad two units away and a
+two-unit diameter mechanical hole centered on the zone. Connectivity
+covers islands, orphaned zones and differential returns. Isolation
+covers shorts and drill cuts. Power covers switch and inductor
+keepouts. All 65 findings, including the 900 markers in the island
+warning, matched across 41,014 bytes of JSON. Timings include finding
+construction. Peak RSS includes board setup and serialization.
+
+| Median or linked size | Before | After |
+| --- | ---: | ---: |
+| Connectivity (ms) | 4.468 | 5.280 |
+| Isolation (ms) | 31.428 | 32.276 |
+| Power (ms) | 54.542 | 42.044 |
+| Probe peak RSS (KiB) | 19,216 | 19,860 |
+| Development probe (bytes) | 27,379,800 | 27,525,536 |
+| Release CLI (bytes) | 46,557,992 | 46,584,136 |
+| CLI linked text (bytes) | 35,908,365 | 35,925,121 |
+
+In 21 further pairs pinned to CPU 17 the medians changed from 7.932
+to 9.434 ms for connectivity, 51.495 to 53.316 ms for isolation and
+97.433 to 71.437 ms for power. Peak RSS rose from 19,232 to 19,940 KiB.
+Both series shared the host with other work. The initial version
+requested component lists even for one loop. Its seven-pair connectivity
+median rose from 4.216 to 5.504 ms and RSS from 19,108 to 19,928 KiB.
+The initial CLI was 46,456,240 bytes. The final CLI grew by 26,144
+bytes over the base. Recheck this cost and the extra memory on crowded
+boards and multiply connected zones at release. This probe exercises
+ordinary single-loop sources only.
+
 ### HyperDRC copper spacing and return evidence (15 December 2026)
 
 Retain local failure reporting and native copper selection. The earlier

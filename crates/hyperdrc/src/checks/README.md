@@ -651,8 +651,12 @@ require scanning the entire selection. The traces count scheduled candidates
 and exact boundary queries separately. A certified support or return settles
 the question even after an undecided candidate. Without a witness, a required
 query failure produces uncertainty for that pad or via.
-Switch-node and inductor copper keepout traces expose broad candidates and exact
-offset/intersection pairs for power-stage EMI triage.
+Switch-node and inductor keepouts review each source direction separately.
+Switch-node review excludes ground neighbors. Inductor review includes them,
+and a nonpositive limit disables it. Both require two finite markers even
+when a polygon shows the overlap. Differential return review accepts any
+certified same-layer ground contact, including a later candidate after an
+unresolved comparison.
 `split-plane-crossing-readiness` selects ground zones by native boundary
 distance to a fast segment. If two selected zone boundaries are farther apart
 than the search distance, the check subtracts the exact union of all selected
@@ -676,18 +680,23 @@ RF fences and ESD checks index authored anchors. One certified match suffices
 even after an unresolved candidate. Without a witness, a required failed
 comparison produces uncertainty. Independent findings survive a local
 failure, while shared exhaustion invalidates the review.
-`same-net-island-readiness` reports disconnected same-net copper components on
-one selected layer. Connectivity candidate edges use the shared copper spatial
-index before exact overlap/distance review.
-`same-net-drill-break-readiness` reports
-non-plated drill or slot keepouts that intersect netted segment/zone copper, a
-conservative pre-test continuity signal for traces cut by mechanical holes; it
-uses the shared spatial broad phase before exact CSG intersection, and builds
-drill keepout geometry lazily only for drills with nearby routed-copper
-candidates.
-`different-net-short-readiness` reports
-same-layer copper overlaps between different named nets as a conservative
-bare-board isolation signal. `net-constraint-readiness` applies optional JSON
+`same-net-island-readiness` groups named copper by net and layer. Each
+regularized material component is a separate vertex. Filled overlap or
+a closed boundary gap within the configured tolerance connects two
+vertices. An unresolved edge blocks an exact island count only when
+its endpoints lack another certified path. Failed groups leave other
+nets and layers intact. `orphaned-zone-readiness` checks every zone
+component for direct contact with a same-net non-zone feature. Empty
+material contributes no vertex. A split feature uses component box
+centers for report markers. They may coincide or fall inside holes.
+`same-net-drill-break-readiness` checks unplated board and sidecar disks
+against named segments and zones. It uses the native diameter even when
+the value exceeds the finite report range. A cut signals possible damage
+and does not prove that the net is severed. `different-net-short-readiness`
+checks each distinct named pair on the same layer. Both rules require
+nonempty regularized overlap and two report markers. The area threshold
+only filters displayed polygons. Shared work denial blocks the review.
+`net-constraint-readiness` applies optional JSON
 `net_classes` entries. It
 first resolves optional `extends` parent classes so repeated policy defaults can
 be shared without inheriting parent `nets`, `net_patterns`, or rectangular

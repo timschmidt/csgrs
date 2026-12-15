@@ -1,5 +1,7 @@
 //! Exercise public placement and spacing reviews through native board data.
 
+mod continuity;
+
 use super::*;
 use crate::Check;
 

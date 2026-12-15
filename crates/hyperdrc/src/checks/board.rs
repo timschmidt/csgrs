@@ -15,6 +15,14 @@ use super::outline::{
     axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
     feature_bounds_inside_rect_with_grid,
 };
+mod connectivity;
+/// Review both differential sides for local same-layer ground.
+pub use connectivity::differential_pair_return_readiness;
+/// Check each zone component for a direct same-net anchor.
+pub use connectivity::orphaned_zone_readiness;
+/// Count connected pieces of same-net material on each layer.
+pub use connectivity::same_net_island_readiness;
+
 mod ipc;
 mod points;
 pub use points::{
@@ -1208,97 +1216,6 @@ pub fn differential_pair_via_symmetry_readiness(
     )
 }
 
-/// Warn when likely differential-pair copper lacks nearby same-layer ground.
-///
-/// This is a guard/return-path readiness check, not a field solver. IPC-2221B
-/// treats conductor spacing and return-path planning as board-design concerns;
-/// here we simply require some parsed ground copper near each differential side
-/// so missing guard/coplanar/reference intent is visible before release.
-/// Ground candidates use a deterministic grid broad phase before exact geometry
-/// distance/overlap review.
-pub fn differential_pair_return_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    guard_distance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-return-readiness",
-        &[&board.source],
-        || {
-            let features = selected_copper_features(board, selected_layers);
-            let ground_features = features
-                .iter()
-                .copied()
-                .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-                .collect::<Vec<_>>();
-            let broad_phase_distance = native_radius_upper(guard_distance);
-            let ground_index = CopperSpatialIndex::new(&ground_features, broad_phase_distance);
-            let mut violations = Vec::new();
-            let mut candidate_pairs = 0usize;
-
-            for feature in &features {
-                let feature = *feature;
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, side)) = differential_pair_key(net) else {
-                    continue;
-                };
-
-                let mut has_guard = false;
-                for ground_index in
-                    ground_index.same_layer_near_feature(feature, broad_phase_distance)
-                {
-                    candidate_pairs += 1;
-                    match copper_features_touch_scalar(
-                        feature,
-                        ground_features[ground_index],
-                        guard_distance,
-                        "differential-pair-return-readiness",
-                    ) {
-                        Ok(true) => {
-                            has_guard = true;
-                            break;
-                        }
-                        Ok(false) => {}
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    }
-                }
-                if has_guard {
-                    continue;
-                }
-
-                let side_label = match side {
-                    DifferentialSide::Positive => "positive",
-                    DifferentialSide::Negative => "negative",
-                };
-                violations.push(Violation::new(
-                "differential-pair-return-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely differential pair {pair} {side_label} side on net {net} has no parsed same-layer ground copper within {guard_distance:.6}; review guard, reference, and return-path intent"
-                )),
-            ));
-            }
-            log::trace!(
-                "differential-pair return readiness: source={} features={} ground_features={} ground_buckets={} candidate_pairs={} guard_distance={guard_distance:.6} violations={}",
-                board.source,
-                features.len(),
-                ground_features.len(),
-                ground_index.bucket_count(),
-                candidate_pairs,
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
 /// Warn when likely high-speed nets have no parsed ground-zone context.
 ///
 /// IPC-2221B treats return-path and layer-stack planning as board-design
@@ -1460,163 +1377,6 @@ pub fn reference_plane_void_readiness(
             candidate_ground_zones,
             violations.len()
         );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `orphaned_zone_readiness` design-readiness check or report helper.
-///
-/// Parsed pad, via, and segment anchors are indexed once, then each zone only
-/// reviews same-layer nearby anchor candidates before exact CSG or boundary
-/// distance confirmation. The grid is a conservative broad phase, while zone
-/// connectivity remains an exact geometry decision.
-pub fn orphaned_zone_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    anchor_tolerance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("orphaned-zone-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let anchors = features
-            .iter()
-            .copied()
-            .filter(|feature| feature.kind != CopperKind::Zone)
-            .collect::<Vec<_>>();
-        let broad_phase_tolerance = native_radius_upper(anchor_tolerance);
-        let anchor_index = CopperSpatialIndex::new(&anchors, broad_phase_tolerance);
-        let mut violations = Vec::new();
-        let mut candidate_anchors = 0usize;
-
-        for zone in features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Zone)
-        {
-            let Some(net) = &zone.net else {
-                continue;
-            };
-            let candidates = anchor_index.same_layer_near_feature(zone, broad_phase_tolerance);
-            candidate_anchors += candidates.len();
-            let mut has_anchor = false;
-            for anchor_index in candidates {
-                let anchor = anchors[anchor_index];
-                if anchor.net.as_deref() != Some(net.as_str()) {
-                    continue;
-                }
-                match copper_features_touch_scalar(
-                    anchor,
-                    zone,
-                    anchor_tolerance,
-                    "orphaned-zone-readiness",
-                ) {
-                    Ok(true) => {
-                        has_anchor = true;
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                }
-            }
-            if has_anchor {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "orphaned-zone-readiness",
-                Severity::Warning,
-                vec![zone.layer.clone()],
-                None,
-                Vec::new(),
-                vec![zone.try_location_f64()?],
-                Some(format!(
-                    "copper zone on net {net} has no parsed same-net pad, via, or segment within {anchor_tolerance:.6}; review zone refill and connectivity"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "orphaned-zone readiness: source={} zones={} anchors={} anchor_buckets={} candidate_anchors={} violations={}",
-            board.source,
-            features
-                .iter()
-                .filter(|feature| feature.kind == CopperKind::Zone)
-                .count(),
-            anchors.len(),
-            anchor_index.bucket_count(),
-            candidate_anchors,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `same_net_island_readiness` design-readiness check or report helper.
-///
-/// Same-net connectivity is still decided by exact overlap/distance predicates,
-/// but a deterministic grid proposes candidate edges. That keeps sparse same-net
-/// copper fields from requiring an all-pairs connectivity walk.
-pub fn same_net_island_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    connection_tolerance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("same-net-island-readiness", &[&board.source], || {
-        let mut by_net_layer: BTreeMap<(String, String), Vec<&CopperFeature>> = BTreeMap::new();
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            by_net_layer
-                .entry((net.clone(), feature.layer.clone()))
-                .or_default()
-                .push(feature);
-        }
-
-        let mut violations = Vec::new();
-        for ((net, layer), features) in by_net_layer {
-            if features.len() < 2 {
-                continue;
-            }
-            let component_result = match copper_components(&features, connection_tolerance) {
-                Ok(result) => result,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let components = component_result.components;
-            log::trace!(
-                "same-net island readiness: net={} layer={} features={} spatial_buckets={} exact_pairs={} components={}",
-                net,
-                layer,
-                features.len(),
-                component_result.spatial_buckets,
-                component_result.exact_pairs,
-                components.len()
-            );
-            if components.len() < 2 {
-                continue;
-            }
-
-            let locations = components
-                .iter()
-                .filter_map(|component| {
-                    component
-                        .first()
-                        .map(|index| features[*index].try_location_f64())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            violations.push(Violation::new(
-                "same-net-island-readiness",
-                Severity::Warning,
-                vec![layer],
-                None,
-                Vec::new(),
-                locations,
-                Some(format!(
-                    "net {net} appears as {} disconnected copper islands on one selected layer; review routing, zone refill, or intentional no-connect handling",
-                    components.len()
-                )),
-            ));
-        }
 
         Ok(violations)
     })
@@ -2132,9 +1892,12 @@ struct NetLayerUse {
     has_zone: bool,
 }
 
+/// Polarity inferred from a trailing board net-name token.
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum DifferentialSide {
+    /// DP, D+ or a delimited P suffix.
     Positive,
+    /// DM, D- or a delimited N suffix.
     Negative,
 }
 
@@ -2162,6 +1925,9 @@ struct DifferentialPairViaUse {
     negative_via_locations: Vec<[f64; 2]>,
 }
 
+/// Trim and ASCII-fold a board net, then remove one supported polarity
+/// suffix and surrounding separators. Require a nonempty base. This
+/// naming heuristic does not establish that the opposite side exists.
 fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     let normalized = net.trim().to_ascii_uppercase();
     let patterns = [
@@ -2767,48 +2533,27 @@ pub fn panelization_clearance(
     })
 }
 
-fn copper_features_touch_scalar(
-    left: &CopperFeature,
-    right: &CopperFeature,
-    tolerance: &Scalar,
-    requested_check: &str,
-) -> Result<bool, Box<Violation>> {
-    let broad_phase_tolerance = native_radius_upper(tolerance);
-    if !regiones_within_clearance(&left.region, &right.region, broad_phase_tolerance) {
-        return Ok(false);
-    }
-
-    copper_contact(left, right, tolerance, requested_check)
-}
-
 /// Test scheduled copper for a filled intersection or a closed boundary
 /// gap. Keep either failure attributed to the left layer and calling rule.
 pub(super) fn copper_contact(
-    left: &CopperFeature,
-    right: &CopperFeature,
+    left: &PcbRegion,
+    right: &PcbRegion,
+    layer: &str,
     tolerance: &Scalar,
     requested_check: &str,
 ) -> Result<bool, Box<Violation>> {
-    let overlap = intersection_for_check(
-        &left.region,
-        &right.region,
-        requested_check,
-        vec![left.layer.clone()],
-    )?;
+    let overlap = intersection_for_check(left, right, requested_check, vec![layer.to_owned()])?;
     Ok(
-        !crate::checks::is_empty_for_check(&overlap, requested_check, vec![left.layer.clone()])?
-            || crate::checks::distance::region_boundaries_within(
-                &left.region,
-                &right.region,
-                tolerance,
-            )
-            .map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    requested_check,
-                    vec![left.layer.clone()],
-                    uncertainty,
-                ))
-            })?,
+        !crate::checks::is_empty_for_check(&overlap, requested_check, vec![layer.to_owned()])?
+            || crate::checks::distance::region_boundaries_within(left, right, tolerance).map_err(
+                |uncertainty| {
+                    Box::new(crate::checks::geometry_uncertainty_violation(
+                        requested_check,
+                        vec![layer.to_owned()],
+                        uncertainty,
+                    ))
+                },
+            )?,
     )
 }
 
@@ -2817,61 +2562,6 @@ fn rects_overlap(left: &Rect<f64>, right: &Rect<f64>) -> bool {
         && left.max().x >= right.min().x
         && left.min().y <= right.max().y
         && left.max().y >= right.min().y
-}
-
-struct CopperComponentResult {
-    components: Vec<Vec<usize>>,
-    spatial_buckets: usize,
-    exact_pairs: usize,
-}
-
-fn copper_components(
-    features: &[&CopperFeature],
-    tolerance: &Scalar,
-) -> Result<CopperComponentResult, Box<Violation>> {
-    let broad_phase_tolerance = native_radius_upper(tolerance);
-    let feature_index = CopperSpatialIndex::new(features, broad_phase_tolerance);
-    let mut visited = vec![false; features.len()];
-    let mut components = Vec::new();
-    let mut exact_pairs = 0usize;
-
-    for start in 0..features.len() {
-        if visited[start] {
-            continue;
-        }
-
-        let mut stack = vec![start];
-        let mut component = Vec::new();
-        visited[start] = true;
-        while let Some(index) = stack.pop() {
-            component.push(index);
-            for candidate in
-                feature_index.same_layer_near_feature(features[index], broad_phase_tolerance)
-            {
-                if visited[candidate] {
-                    continue;
-                }
-                exact_pairs += 1;
-                if !copper_features_touch_scalar(
-                    features[index],
-                    features[candidate],
-                    tolerance,
-                    "same-net-island-readiness",
-                )? {
-                    continue;
-                }
-                visited[candidate] = true;
-                stack.push(candidate);
-            }
-        }
-        components.push(component);
-    }
-
-    Ok(CopperComponentResult {
-        components,
-        spatial_buckets: feature_index.bucket_count(),
-        exact_pairs,
-    })
 }
 
 /// Borrow matching features once in board order. An empty filter includes all
@@ -5365,6 +5055,7 @@ mod tests {
     }
 
     #[test]
+    /// Require both unguarded differential conductors to be reviewed.
     fn differential_pair_return_readiness_reports_pair_without_same_layer_ground_guard() {
         let board = board_with_copper(vec![
             copper_line("USB_D+", CopperKind::Segment, [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -5389,6 +5080,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept the nearby reference and exclude a name without a polarity suffix.
     fn differential_pair_return_readiness_allows_guarded_or_unpaired_copper() {
         let board = board_with_copper(vec![
             copper_line("USB_D+", CopperKind::Segment, [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -5411,6 +5103,7 @@ mod tests {
     }
 
     #[test]
+    /// Exclude unselected back-side conductors from return review.
     fn differential_pair_return_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
             "LVDS_CLK_P",
@@ -5441,6 +5134,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the nearby reference among distant ground traces.
     fn differential_pair_return_readiness_culls_sparse_ground_fields() {
         let mut copper = vec![
             copper_line("USB_D+", CopperKind::Segment, [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -5708,6 +5402,7 @@ mod tests {
     }
 
     #[test]
+    /// Flag a zone without an eligible anchor on its layer.
     fn orphaned_zone_readiness_reports_zone_without_same_net_anchor() {
         let board = board_with_copper(vec![copper_rect(
             "GND",
@@ -5726,6 +5421,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept direct overlap or a small allowed boundary gap.
     fn orphaned_zone_readiness_allows_intersecting_or_near_same_net_anchor() {
         let board = board_with_copper(vec![
             copper_rect("GND", CopperKind::Zone, "F.Cu", -1.0, -1.0, 1.0, 1.0),
@@ -5738,6 +5434,7 @@ mod tests {
     }
 
     #[test]
+    /// Restrict zone review to the requested copper layer.
     fn orphaned_zone_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_rect(
             "GND",
@@ -5769,6 +5466,7 @@ mod tests {
     }
 
     #[test]
+    /// Retain the nearby same-net anchor among remote candidates.
     fn orphaned_zone_readiness_culls_sparse_anchor_fields() {
         let mut copper = (0..2_000)
             .map(|index| {
@@ -5800,6 +5498,7 @@ mod tests {
     }
 
     #[test]
+    /// Require a marker for each of the two separated routing pieces.
     fn same_net_island_readiness_reports_disconnected_same_layer_copper() {
         let board = board_with_copper(vec![
             copper_line("GPIO1", CopperKind::Segment, [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -5814,6 +5513,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept touching traces and keep independent layers separate.
     fn same_net_island_readiness_allows_touching_or_different_layer_copper() {
         let board = board_with_copper(vec![
             copper_line("GPIO1", CopperKind::Segment, [0.0, 0.0], [1.0, 0.0], 0.10),
@@ -5832,6 +5532,7 @@ mod tests {
     }
 
     #[test]
+    /// Limit disconnected-group reporting to selected layers.
     fn same_net_island_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
             copper_line_on_layer(
@@ -5872,6 +5573,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep all two thousand isolated markers within the sparse time limit.
     fn same_net_island_readiness_culls_sparse_same_net_fields() {
         let mut copper = Vec::new();
         for index in 0..2_000 {
