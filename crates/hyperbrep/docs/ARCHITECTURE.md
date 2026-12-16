@@ -756,11 +756,11 @@ connector path and every translated connector and tensor side from topology.
 Affine advance along `u × v` gives a direct inverse. For non-affine
 advance, a positive derivative on the entire closed interval gives one
 section at each intermediate height. Invert by exact plane contact.
+For a region sweep, recover one positive outer contour and every negative
+cap-hole contour. Check that each wall group tiles its complete tensor
+boundary. Measure and classify the material remaining after removing holes.
 A straight, strictly increasing image with isolated stationary parameters
-uses a separate prism proof and retains its authored progress on the pcurves. For a region sweep it additionally reconstructs one
-positive outer contour and every negative cap-hole contour, proves every side
-group tiles its complete tensor boundary, and classifies and measures the
-outer-minus-hole material section.
+uses a separate prism proof and retains its authored progress on the pcurves.
 
 For an authored moving frame, construction and shell validation share
 the oriented area proof. With equal weights, the determinant divided by
@@ -772,6 +772,26 @@ the normalized coefficients gives the exact integral on the unit interval.
 Unequal weights require an identity proving constant area. Varying axes
 require affine transverse progress. See the [construction tests](../../../docs/research/rustdoc-audit.md#hyperbrep-construction-16-december-2026)
 for replay and work limits.
+
+### Clipped sweep replay
+
+A cut can store the trajectory as subdivided controls. On reload, the
+coordinate expressions for those controls, the reconstructed axes and the
+projected vertices can lose shared subexpressions. At an irrational height
+parameter, the section root introduces another radical into a wall test.
+
+If a planar predicate remains unresolved on a certified monotone sweep,
+retry once. Hyperreal reduces individual coordinates to their exact
+quadratic tower forms where possible. Other coordinates keep their
+expressions. Rebuild the same unit-domain Bézier curves with the original
+weights, recheck the polygon joins in traversal order and preserve the
+fill rule. Equal homogeneous sums at every parameter preserve the frame
+and its progress proof. The strict classifier then repeats the plane
+contact and containment tests. The original model and archive stay intact.
+
+The retry does not apply to budget exhaustion. The scalar reductions
+have input-dependent costs outside the solver's refinement and promotion
+counters. A further unresolved predicate still returns its typed error.
 
 ## Queries and operations
 

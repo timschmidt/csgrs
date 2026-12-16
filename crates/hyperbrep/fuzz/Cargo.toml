@@ -25,7 +25,7 @@ hypersolve = { path = "../../hypersolve" }
 [[bin]]
 name = "model_builder"
 path = "fuzz_targets/model_builder.rs"
-test = false
+test = true
 doc = false
 bench = false
 

@@ -640,6 +640,12 @@ and point queries. Positive progress from the reversed base and
 positive section area establish orientation even for sheared walls.
 Grouped walls still need a common longitudinal chart interval.
 
+[Clipped sweep replay](ARCHITECTURE.md#clipped-sweep-replay) covers the
+quadratic trajectory `x = t²`, `z = (t + t²)/2` cut to `1/4 ≤ z ≤ 3/4`.
+At half height the left wall of the unit square lies at `(3 − √5)/2`.
+Both walls and points `10⁻²⁴` to either side classify after native replay
+and reflection. Exact reduction can still decline on other expressions.
+
 One full circular arc can bound a disk in either direction. The contour
 and path builders support extrusion, including circular through-holes,
 and revolution at strictly positive radius. One closed meridian supplies

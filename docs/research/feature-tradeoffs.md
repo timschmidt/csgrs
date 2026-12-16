@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP clipped sweep replay (16 December 2026)
+
+Keep the [strict retry](rustdoc-audit.md#hyperbrep-clipped-sweep-replay-16-december-2026).
+A replayed wall query previously returned an unresolved predicate.
+The retry temporarily rebuilds path and contour data. Review reuse of
+these reductions for repeated point queries at phase close.
+
+Three x86-64 Linux processes pinned to CPU 8 read the original archive.
+Each checked one left-wall query followed by five more, then one material
+query followed by five more. Median warm times per query were 29.11 ms
+on the wall and 4.08 ms in material. The five wall queries requested
+65,094,690–65,112,330 bytes over 882,379–882,694 allocation and
+reallocation calls. The material batch requested 8,007,040 bytes in
+135,125 calls. The development executable was 30,981,440 bytes.
+No peak-memory or shipped-size measurement. The 66 kernel workloads
+matched prior checksums. Concurrent jobs and different classification
+outcomes preclude a speed comparison.
+
 ### HyperBREP face witnesses (16 December 2026)
 
 Keep the [face selection repair](rustdoc-audit.md#hyperbrep-face-witnesses-16-december-2026).

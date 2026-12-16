@@ -46402,14 +46402,102 @@ Local evidence branch `rustdoc-hyperbrep-target-docs-20261216` at
 `b19efdf14c04cd0a613eddd919dfacefa720009f` retains 27 files (155,357 bytes).
 Verified digest `1d1b221521ae8e417bcecabc1bc20968ec9e8ac3f54a003f68214d38d5ea78ae`.
 
+## HyperBREP clipped sweep replay (16 December 2026)
+
+Reproduced on `8fa7ea1b6` for P6, P14–P15 and P17–P20.
+In `crates/hyperbrep/tests/monotone_sweeps.rs` two of sixteen samples
+on the middle slab returned `PlanarClassificationUnresolved(Predicate)`
+in a fresh process. The previous test allowed that error on any replayed
+middle boundary. Both failures occurred at half height. For the unit
+square on `x = t²`, `z = (t + t²)/2`, the left wall starts at
+`(3 − √5)/2` and the right wall is one unit farther along x.
+Cutting to `[1/4, 3/4]` introduces √3 and √7 at the two ends.
+
+Traced section inversion and containment in
+`crates/hyperbrep/src/topology/query.rs` through the grouped and
+ungrouped certificates in `crates/hyperbrep/src/topology/validation/sweep.rs`.
+These reads cover the affected paths. Reducing just the recovered
+trajectory still left unresolved predicates, as did reducing the
+trajectory and both axes. Including the projected polygon coordinates
+resolved the remaining wall. The [classification retry](../../crates/hyperbrep/docs/ARCHITECTURE.md#clipped-sweep-replay)
+uses `Real::compact_quadratic_tower` before introducing the section root.
+Each replacement has the original value. Weights, curve parameters,
+control ordering, contour traversal, fill and hole roles are preserved.
+No new archive fields or public signatures. Only the predicate reason
+on a monotone sweep selects the retry. No exhaustion reason selects it.
+See the [cost record](feature-tradeoffs.md#hyperbrep-clipped-sweep-replay-16-december-2026).
+
+All sixteen decisions now match the independent section calculation
+on the original archive. The integration test requires every middle
+sample to decide. Separate checks cover fresh-process replay, reflection,
+both ambient policies with certified receipts and points `10⁻²⁴` on each
+side. A holed section of area twelve cut to half height keeps volume six,
+four walls, both material strips and an empty bore after replay.
+Unrelated radical expressions can still exceed scalar recognition.
+The [capability record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+and [sweep limits](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md)
+track the checked case. Reuniting the cut pieces remains a separate question.
+
+### Fuzz target review
+
+Reviewed `crates/hyperbrep/fuzz/Cargo.toml`,
+`crates/hyperbrep/fuzz/README.md` and both remaining target files
+throughout for P6, P17, P19 and P37.
+
+- `crates/hyperbrep/fuzz/fuzz_targets/model_builder.rs` discarded
+  construction and publication outcomes. A separate integer determinant
+  now checks admission, including reversed and degenerate inputs.
+  Both successful area and sheet counts are required. The standalone
+  test includes signed byte extremes and nearly parallel edges with
+  determinant one.
+- `crates/hyperbrep/fuzz/fuzz_targets/analytic_solid_roundtrip.rs`
+  selects fifteen starting workloads. Early returns can skip later
+  tensor, trimming, measurement or replay probes. The two successful
+  chordal paths previously checked opposite halves of the indexing
+  contract. Both now check every index and require every paired
+  parameter and point to be used. These checks give no chord error bound.
+  Several construction failures and optional queries still lack an
+  independent completion assertion.
+
+The two standalone fuzz tests passed, including the existing topology
+edit test. Native fuzz binaries ran 256 fixed builder inputs and 21 fixed
+analytic inputs. These runs had no sanitizer instrumentation. Expanded
+`libfuzzer-sys` 0.4.12 emits initialization, input and dispatch functions
+inside an anonymous constant. The macro documents initialization.
+The other two generated bodies are outside the named Rustdoc inventory.
+Reviewed all three bodies separately. No change to the dependency.
+
+### Checks
+
+All-feature release tests passed 426 library cases and 81 cases across
+nine integration targets. The three sweep suites passed 28 cases with
+default features disabled and 27 all-feature WASI cases under Node.
+Five downstream I/O targets passed 21 cases and HyperBREP passed six
+doctests. Formatting, release Clippy for the library, tests and selected
+benches, standalone fuzz Clippy and formatting, public and private
+warning-denied HTML and rendered introduction checks passed.
+The owner waived full workflow checks.
+
+Private and hidden Rustdoc JSON using the actual all-feature compiler
+flags inventoried 5,141 named library items on each platform after
+excluding derived trait members. The sweep target had 25 native and
+20 WASI named items and 10 and 9 expanded tests respectively, all
+documented. Private builds and named inventories also passed for all
+three fuzz roots and both test configurations. These are scoped checks.
+Manual review of the rest of the repository continues.
+
+Local evidence branch `rustdoc-hyperbrep-clipped-sweeps-20261216` at
+`777d30ea2de6f186376db78919107c93c70bec98` retains 43 files (163,726 bytes).
+Verified digest `750eef019c1b02ebfde8d5b2ed3cc3195f09130d3d3562c63dc69d5e0b7fbf89`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory. Continue the ownership and kernel benchmark reviews. Trace
-the nested radical boundary after replay of a monotone sweep slab.
-Check collapsed angular
-fibers at poles and apices against trims excluding the canonical seam.
+inventory. Continue the ownership and kernel benchmark reviews.
+Reproduce the reported refusal to reunite the cap-cut sweep pieces.
+Check collapsed angular fibers at poles and apices against trims
+excluding the canonical seam.
 Review incidence proofs for nearest represented parameters and
 extrusion generator inversion away from the profile plane.
 Finish the line-by-line pass over embedded construction tests and

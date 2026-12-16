@@ -634,11 +634,9 @@ fn reversed_traversal_and_affine_images_preserve_monotone_sweeps() {
     }
 }
 
-/// Cut out the slab between heights `1/4` and `3/4`. Require half the volume in the
-/// middle and half in the two ends. Only a replayed middle boundary may report
-/// `PlanarClassificationUnresolved` in the sample checks.
-#[test]
-fn monotone_sweep_cap_cuts_compose_with_booleans() {
+/// Pair the laterally shifting square with a box that restricts only its height.
+/// The cut parameters involve √3 and √7, independent of the √5 at half height.
+fn sweep_and_slab() -> (BodySet, BodySet) {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
     let swept = builder::sweep_curve(
         &square,
@@ -652,6 +650,14 @@ fn monotone_sweep_cap_cuts_compose_with_booleans() {
         point(Real::from(3), Real::from(3), q(3, 4)),
     )
     .unwrap();
+    (swept, slab)
+}
+
+/// Cut out the slab between heights `1/4` and `3/4`. Require half the volume in the
+/// middle and half in the two ends. Both walls must still decide after replay.
+#[test]
+fn monotone_sweep_cap_cuts_compose_with_booleans() {
+    let (swept, slab) = sweep_and_slab();
     let middle = boolean::intersection(&swept, &slab).unwrap();
     let ends = boolean::difference(&swept, &slab).unwrap();
     assert_eq!(middle.len(), 1);
@@ -680,19 +686,109 @@ fn monotone_sweep_cap_cuts_compose_with_booleans() {
             middle_expected,
             "{sample:?}"
         );
-        match locate(&replayed_middle, &sample) {
-            Ok(location) => assert_eq!(location, middle_expected, "{sample:?}"),
-            // The archive stores the cut path by its subdivided controls in
-            // Q(√3, √7). An exact boundary point at the offset (3 - √5)/2
-            // then needs a nested-radical zero proof; it stays undecided and
-            // is never guessed. Points off the boundary still decide.
-            Err(QueryError::Geometry(GeometryError::PlanarClassificationUnresolved(_)))
-                if middle_expected == SolidPointLocation::Boundary => {}
-            Err(error) => panic!("{sample:?}: {error:?}"),
-        }
+        assert_eq!(
+            locate(&replayed_middle, &sample).unwrap(),
+            middle_expected,
+            "replayed middle at {sample:?}"
+        );
         if in_slab == SolidPointLocation::Outside {
             assert_eq!(locate(ends.model(), &sample).unwrap(), expected);
             assert_eq!(locate(&replayed_ends, &sample).unwrap(), expected);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/model_replay.rs"]
+mod model_replay;
+
+/// Reload the clipped path without construction caches. Distinguish the two
+/// irrational walls from nearby material and air, then reflect the solid.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn clipped_sweep_walls_replay_in_a_fresh_process() {
+    model_replay::in_both(
+        "clipped_sweep_walls_replay_in_a_fresh_process",
+        "CSGRS_CLIPPED_SWEEP",
+        || {
+            let (swept, slab) = sweep_and_slab();
+            boolean::intersection(&swept, &slab)
+                .unwrap()
+                .model()
+                .to_json()
+                .unwrap()
+        },
+        |text| {
+            let model = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let half = q(1, 2);
+            let left = ((Real::from(3) - Real::from(5).sqrt().unwrap()) / Real::from(2)).unwrap();
+            let gap: Real = "1e-24".parse().unwrap();
+            let reflection =
+                Matrix4::affine_nonuniform_scale([-Real::one(), Real::one(), Real::one()]);
+            let reflected = model.transformed(&reflection).unwrap();
+            let solid = model.solids().next().unwrap();
+            let mirror = reflected.solids().next().unwrap();
+            let right = &left + Real::one();
+            for policy in [
+                hypercurve::PredicatePolicy::STRICT,
+                hypercurve::PredicatePolicy::APPROXIMATE_512,
+            ] {
+                let receipt = hypercurve::evaluate_under(policy, || {
+                    for wall in [&left, &right] {
+                        for x in [wall.clone(), wall - &gap, wall + &gap] {
+                            let sample = point(x, half.clone(), half.clone());
+                            let expected = shifted_square_location(&sample, &left);
+                            assert_eq!(solid.classify_point(&sample).unwrap(), expected);
+                            let image = reflection.transform_point3(&sample).unwrap();
+                            assert_eq!(mirror.classify_point(&image).unwrap(), expected);
+                        }
+                    }
+                });
+                assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+            }
+            assert_eq!(model.to_json().unwrap(), text);
+        },
+    );
+}
+
+/// Clip the holed section to half its height. At the irrational offset,
+/// replay must preserve both hole walls and exclude the center of the bore.
+#[test]
+fn clipped_sweep_preserves_irrational_hole_walls() {
+    let outer = polygon(&[(0, 0), (4, 0), (4, 4), (0, 4)]);
+    let hole = polygon(&[(1, 1), (3, 1), (3, 3), (1, 3)]);
+    let swept = builder::sweep_curve_region(
+        &outer,
+        &[hole],
+        Vector3::x(),
+        Vector3::y(),
+        quadratic_lateral_path(),
+    )
+    .unwrap();
+    let slab = builder::cuboid(
+        point(-Real::one(), -Real::one(), q(1, 4)),
+        point(6.into(), 6.into(), q(3, 4)),
+    )
+    .unwrap();
+    let middle = boolean::intersection(&swept, &slab).unwrap();
+    let model = replay(&middle);
+    let offset = quadratic_lateral_offset(&q(1, 2));
+    for solid in [body(&middle), model.solids().next().unwrap()] {
+        assert_exact(&solid.volume().unwrap(), &Real::from(6));
+        for (x, expected) in [
+            (Real::zero(), SolidPointLocation::Boundary),
+            (q(1, 2), SolidPointLocation::Inside),
+            (Real::one(), SolidPointLocation::Boundary),
+            (Real::from(2), SolidPointLocation::Outside),
+            (Real::from(3), SolidPointLocation::Boundary),
+            (q(7, 2), SolidPointLocation::Inside),
+            (Real::from(4), SolidPointLocation::Boundary),
+        ] {
+            let sample = point(&offset + x, 2.into(), q(1, 2));
+            assert_eq!(solid.classify_point(&sample).unwrap(), expected);
         }
     }
 }

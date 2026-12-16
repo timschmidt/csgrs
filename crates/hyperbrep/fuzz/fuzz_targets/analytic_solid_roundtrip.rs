@@ -1,3 +1,16 @@
+//! Exercise analytic solids, transformed archives and trimmed surface queries.
+//!
+//! Four bytes select a starting fixture, dimensions and later workloads.
+//! Shorter inputs are skipped. The first byte modulo 15 selects the solid
+//! family or Boolean pair. A failed or empty initial construction can skip
+//! the remaining workloads. Several queries deliberately probe for panics
+//! across supported and unsupported inputs without requiring completion.
+//!
+//! Assertions cover successful chordal indexing, selected exact measures,
+//! specific tensor partitions and validation of decoded archives. Archive
+//! byte equality is required only where explicitly checked. These samples
+//! do not certify the interiors of chordal triangles.
+
 #![no_main]
 
 use hyperbrep::{
@@ -7,8 +20,23 @@ use hyperbrep::{
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2 as CurvePoint2};
 use libfuzzer_sys::fuzz_target;
 
+/// Borrow one operand from an accepted nonempty fixture. Some Boolean
+/// fixtures can have additional components outside this particular query.
 fn first_solid(model: &hyperbrep::Model) -> hyperbrep::SolidRef<'_> {
     model.solids().next().expect("nonempty fixture")
+}
+
+/// Require a common vertex index space for parameter and surface points.
+/// Check both directions of the relation between samples and triangles.
+fn check_mesh(artifact: &hyperbrep::tessellation::ChordalFaceApproximation) {
+    let count = artifact.parameters().len();
+    assert_eq!(count, artifact.points().len());
+    assert!(!artifact.triangles().is_empty());
+    let mut used = vec![false; count];
+    for &index in artifact.triangles().iter().flatten() {
+        used[index] = true;
+    }
+    assert!(used.into_iter().all(|present| present));
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -441,16 +469,7 @@ fuzz_target!(|bytes: &[u8]| {
         && let Ok(artifact) =
             hyperbrep::tessellation::approximate_face_chordally(face, chordal_policy)
     {
-        assert_eq!(artifact.parameters().len(), artifact.points().len());
-        for index in 0..artifact.parameters().len() {
-            assert!(
-                artifact
-                    .triangles()
-                    .iter()
-                    .flatten()
-                    .any(|retained| *retained == index)
-            );
-        }
+        check_mesh(&artifact);
     }
     let translation = Matrix4::affine_translation([
         Real::from(i32::from(bytes[1]) - 128),
@@ -1351,7 +1370,6 @@ fuzz_target!(|bytes: &[u8]| {
     ) else {
         return;
     };
-    let planar_bottom = planar_bottom;
     let Ok(planar_outer) = CurvePath2::try_new(vec![
         planar_bottom,
         planar_line(planar_10, planar_11.clone()),
@@ -1717,14 +1735,7 @@ fuzz_target!(|bytes: &[u8]| {
     if let Ok(artifact) =
         hyperbrep::tessellation::approximate_face_chordally(patch_face, chordal_policy)
     {
-        assert_eq!(artifact.parameters().len(), artifact.points().len());
-        for triangle in artifact.triangles() {
-            assert!(
-                triangle
-                    .iter()
-                    .all(|index| *index < artifact.parameters().len())
-            );
-        }
+        check_mesh(&artifact);
     }
     let plane_z = Real::from(bytes[0] % 4);
     let Ok(plane_face_model) = builder::cuboid(

@@ -2647,12 +2647,10 @@ recognizer or surface-pair case. Measurements are in
   - non-affine progress with a moving frame stays rejected. Its section
     point needs the frame's rational inverse at a selected root, and its
     volume the integral of the area law times the progress rate;
-  - a cold archive of a monotone sweep cut by a plane stores the cut path by
-    its subdivided controls (in `Q(√3, √7)` for the tested cut). A boundary
-    point at an irrational section offset, `(3 - √5)/2`, then needs a
-    nested-radical zero proof and stays `PlanarClassificationUnresolved`;
-    the live result decides it. Retaining the restricted connector's source
-    chart through the archive is the likely remedy; it is untested;
+  - cold replay used to leave both walls of the clipped quadratic sweep
+    unresolved at half height. The [section retry](ARCHITECTURE.md#clipped-sweep-replay)
+    now decides these samples. More general radical expressions can
+    still exceed the available sign proofs;
   - the reunion of a sweep's cap-cut pieces fails with
     `FallbackFailed { FacePartitionUnsupported }`, for affine progress too;
   - the Sturm fallback is a fixed exact computation of degree `2d - 1` that

@@ -461,9 +461,32 @@ impl ArenaModel {
     /// Locate the section by affine progress or a certified monotone path
     /// intersection. Preserve selected points for profile and hole tests.
     /// The two end sections and swept contour boundaries bound material.
-    /// Unavailable projections and unresolved comparisons propagate.
+    /// A monotone sweep with an unresolved planar predicate gets one retry
+    /// reducing the trajectory, frame and polygon coordinates where possible.
+    /// Reduction costs depend on the control expressions and coefficient sizes.
+    /// Unavailable projections and remaining unresolved comparisons propagate.
     pub(in crate::topology) fn classify_point_against_curve_sweep(
         &self,
+        sweep: &CertifiedCurveSweepShell,
+        point: &Point3,
+    ) -> Result<SolidPointLocation, QueryError> {
+        let result = Self::classify_sweep_section(sweep, point);
+        if sweep.progress != SweepProgress::Monotone {
+            return result;
+        }
+        let Err(QueryError::Geometry(GeometryError::PlanarClassificationUnresolved(
+            hypercurve::UncertaintyReason::Predicate,
+        ))) = &result
+        else {
+            return result;
+        };
+
+        let reduced = sweep.reduced_for_classification()?;
+        Self::classify_sweep_section(&reduced, point)
+    }
+
+    /// Classify in the supplied frame with the original section and progress proofs.
+    fn classify_sweep_section(
         sweep: &CertifiedCurveSweepShell,
         point: &Point3,
     ) -> Result<SolidPointLocation, QueryError> {
@@ -2006,6 +2029,73 @@ impl ArenaModel {
             }
             _ => Err(GeometryError::UnsupportedPcurveContour),
         }
+    }
+}
+
+impl CertifiedCurveSweepShell {
+    /// Rebuild only the data needed for a second strict classification.
+    /// Native replay can expand shared expressions in subdivided paths,
+    /// reconstructed axes and projected cap vertices. Reduce each scalar
+    /// before introducing the section root, while it may still fit a smaller
+    /// field. Unrecognized coordinates retain their exact expressions.
+    /// Equal controls with unchanged weights preserve the full unit chart.
+    /// Recheck line joins with the same traversal and fill rule.
+    fn reduced_for_classification(&self) -> Result<Self, GeometryError> {
+        use crate::reservation::reserved_geometry_buffer;
+
+        let reduce = |value: &Real| {
+            value
+                .compact_quadratic_tower()
+                .unwrap_or_else(|| value.clone())
+        };
+        let reduce_path = |path: &Curve3| -> Result<Curve3, GeometryError> {
+            let Curve3ExactData::RationalBezier {
+                mut control_points,
+                weights,
+            } = path.exact_data()
+            else {
+                return Ok(path.clone());
+            };
+            for control in &mut control_points {
+                *control = Point3::new(reduce(&control.x), reduce(&control.y), reduce(&control.z));
+            }
+            Curve3::rational_bezier(control_points, weights)
+        };
+
+        let reduce_contour = |contour: &Contour2| -> Result<Contour2, GeometryError> {
+            let vertex = |p: &CurvePoint2| CurvePoint2::new(reduce(p.x()), reduce(p.y()));
+            let mut lines = reserved_geometry_buffer(contour.segments().len())?;
+            for edge in contour.segments() {
+                let Segment2::Line(_) = edge else {
+                    return Ok(contour.clone());
+                };
+                lines.push(Segment2::Line(LineSeg2::try_new(
+                    vertex(edge.start()),
+                    vertex(edge.end()),
+                )?));
+            }
+            Ok(Contour2::try_new_with_fill_rule(
+                lines,
+                contour.fill_rule(),
+            )?)
+        };
+        let path = reduce_path(&self.path)?;
+        let u_path = reduce_path(&self.u_path)?;
+        let v_path = reduce_path(&self.v_path)?;
+        let profile = reduce_contour(&self.profile)?;
+        let mut holes = reserved_geometry_buffer(self.holes.len())?;
+        for hole in &self.holes {
+            holes.push(reduce_contour(hole)?);
+        }
+        Ok(Self {
+            path,
+            u_path,
+            v_path,
+            profile,
+            holes,
+            area_scale_integral: self.area_scale_integral.clone(),
+            progress: self.progress,
+        })
     }
 }
 

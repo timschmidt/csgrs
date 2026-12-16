@@ -6276,6 +6276,29 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-witnesses-16-december-2026",
       "limits": "Requires usable chart bounds for the section and supported region clipping. Search remains finite. Missing witnesses do not establish absence of material."
+    },
+    {
+      "id": "clipped-sweep-replay",
+      "source_base_revision": "8fa7ea1b6",
+      "properties": [
+        "P6",
+        "P14",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P37"
+      ],
+      "change": "Retry an unresolved planar predicate on a monotone sweep with exact reductions of the trajectory, frame and polygon coordinates. Keep the original archive, weights, traversal and fill rules.",
+      "source": "../src/topology/query.rs",
+      "regressions": [
+        "monotone_sweep_cap_cuts_compose_with_booleans",
+        "clipped_sweep_walls_replay_in_a_fresh_process",
+        "clipped_sweep_preserves_irrational_hole_walls"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-clipped-sweep-replay-16-december-2026",
+      "limits": "One retry for predicate uncertainty. Scalar tower recognition can decline. Expression sizes, coefficient work and temporary storage are outside the solver counters."
     }
   ],
   "work_packages": [

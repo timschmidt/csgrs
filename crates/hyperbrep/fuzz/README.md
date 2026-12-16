@@ -1,7 +1,12 @@
 # HyperBREP fuzzing
 
-`model_builder` exercises exact line/plane construction and typed-arena
-ownership transitions. `analytic_solid_roundtrip` varies cylinder, sphere,
+`model_builder` interprets the first six bytes as three signed xy pairs
+by subtracting 128. The forward face on the xy plane requires positive
+signed area. A separate integer determinant checks admission, including
+rejection of collinear, repeated and clockwise vertices. On success the
+model must contain one face, no solids and the exact expected area.
+
+`analytic_solid_roundtrip` varies cylinder, sphere,
 cone-frustum, torus, off-axis polygonal and line/arc-profile revolutions,
 affine linear-sweep, and
 fixed-frame rational-Bézier curved-sweep paths, explicit positive
@@ -72,8 +77,12 @@ retain exact volume through untrusted solid replay. It then
 intersects an exact rational Bézier extrusion with a transverse plane and a
 line extrusion with a parallel plane, exercising the retained native
 projected curve, both exact pcurve images, and lifted-line paths.
-Invalid and degenerate byte-derived inputs must return structured errors
-without panicking or publishing an invalid model.
+The analytic target uses the first four bytes. A construction failure or an
+empty initial Boolean can skip later cases. Several graph and measurement
+calls probe for panics without requiring success. Both chordal checks
+require nonempty triangles, one parameter per point, all indices in range
+and every sample used. They give no bound on geometric error inside a
+triangle. Use the dedicated integration suites for required completions.
 
 `topology_edit_roundtrip` varies exact cuboids and cylinders, then splits an
 edge midpoint, an existing-vertex planar cap diagonal, or a curve trace whose
@@ -97,7 +106,7 @@ of nested rational-projection expressions.
 
 ```sh
 cargo check --manifest-path fuzz/Cargo.toml --bins
-cargo test --manifest-path fuzz/Cargo.toml --bin topology_edit_roundtrip
+cargo test --manifest-path fuzz/Cargo.toml --bin model_builder --bin topology_edit_roundtrip
 cargo +nightly fuzz run model_builder --fuzz-dir fuzz -- -max_total_time=30
 ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run \
   analytic_solid_roundtrip -- -runs=100
