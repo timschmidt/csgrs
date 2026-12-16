@@ -17,6 +17,20 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Solid vertex links and planar point queries
+
+Each solid shell, including a cavity, requires two opposite uses per
+edge and a single circular link at every incident vertex. This check
+also applies to proof transfer and native replay. A sheet can remain
+open. Geometric embedding, orientation and cavity placement still
+require their own proofs.
+
+After checking the boundary, the planar classifier retries rays that
+hit a trim. For a closed straight shell with E edges, at most 2E + 1
+additional directions suffice if all predicates decide. A curved trim
+has no such guarantee. See the [pinched prism and valid
+control](../../../docs/research/rustdoc-audit.md#solid-vertex-links-and-planar-rays-15-december-2026).
+
 ## Full-turn profile admission
 
 A positive lower bound on radius proves axis clearance. When a path's

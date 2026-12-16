@@ -372,10 +372,11 @@ impl<'a> SolidRef<'a> {
     pub fn volume(self) -> Result<Real, QueryError> {
         self.model.inner.solid_volume(self.id)
     }
-    /// Classify against the exact material including its cavity boundaries.
-    /// Certified primitives and procedural solids use their retained data.
-    /// The planar fallback retries degenerate rays and can return an unresolved
-    /// query. A successful boundary location is distinct from inside and outside.
+    /// Classify exact material, including the boundaries of cavities.
+    /// Recognized families use their retained proofs. The planar fallback
+    /// tests the trims before counting crossings. It retries rays through
+    /// edges or vertices with a finite sequence sized to the shell. A failed
+    /// predicate or unresolved crossing remains an error.
     pub fn classify_point(self, point: &Point3) -> Result<SolidPointLocation, QueryError> {
         self.model.inner.classify_point(self.id, point)
     }

@@ -5558,6 +5558,8 @@ mod tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    mod shell_admission;
+
     #[test]
     fn cuboid_uses_shared_edges_and_independent_face_local_pcurves() {
         let (model, solid) = cuboid(p(-2, -3, -5), p(7, 11, 13)).unwrap();

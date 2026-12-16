@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP shell incidence and ray retries (15 December 2026)
+
+Keep the [shared vertex check](../../crates/hyperbrep/src/topology/validation/shell.rs)
+and [bounded direction sequence](../../crates/hyperbrep/src/topology/validation/planar.rs).
+The [regressions](rustdoc-audit.md#solid-vertex-links-and-planar-rays-15-december-2026)
+distinguish a pinched solid from a valid solid whose first four rays
+all hit edges. Revisit the cost of repeated face classification on
+large degenerate cases and preserve the line-contact diagnostic.
+
+A Linux x86-64 release probe built an outer cube of side four with
+a concentric cubic cavity of side two, saved and validated its archive,
+checked volume 56 and five point locations on each model, then checked
+both serializations. Both revisions returned the same certified
+67,840 bytes and identical dispatch counts under both ambient policies.
+Four alternating process pairs per policy yielded 60 warm samples
+per revision. Timing includes allocation counting and concurrent
+build activity. This fixture exercises incidence and ordinary rays.
+
+| Ambient policy | Parent median (ms) | Current median (ms) | Current range (ms) |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 19.959 | 19.570 | 19.403–20.110 |
+| `APPROXIMATE_512` | 19.905 | 19.606 | 19.439–20.042 |
+
+Maximum warm allocation and reallocation calls fell from 42,194 to
+42,158. Peak requested live bytes stayed at 844,488, including the
+retained reference text. Peak process RSS across both policies fell
+from 14,416 to 14,108 KiB. Probe text shrank by 29,096 bytes and data
+by 216 bytes. BSS grew by 664 bytes. The development executable shrank
+by 29,328 bytes. Shipped binaries and worst-case memory remain unmeasured.
+
 ### HyperBREP full-turn meridian checks (15 December 2026)
 
 Keep the [shared native profile checks](../../crates/hyperbrep/src/topology/profile.rs).

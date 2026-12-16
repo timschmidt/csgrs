@@ -148,7 +148,9 @@ impl ModelBuilder {
                 id,
             })
     }
-    /// Adds a directed edge use with an exact parameter correspondence.
+    /// Stage a directed occurrence of a shared edge with its pcurve and
+    /// parameter map. The containing face supplies the surface for image
+    /// validation. Each occurrence must belong to exactly one wire.
     pub fn edge_use(
         &mut self,
         edge: &EdgeKey,
@@ -196,7 +198,9 @@ impl ModelBuilder {
         self.inner
             .validate_edge_image(edge, direction, pcurve, correspondence, surface)
     }
-    /// Adds an ordered, connected, closed wire.
+    /// Claim distinct, unowned uses in traversal order. Consecutive vertex
+    /// keys must match around the entire nonempty cycle. Face construction
+    /// checks the chart geometry, orientation and nesting.
     pub fn wire(&mut self, edge_uses: &[EdgeUseKey]) -> Result<WireKey, BuildError> {
         let edge_uses = edge_uses
             .iter()
@@ -207,7 +211,10 @@ impl ModelBuilder {
             id,
         })
     }
-    /// Adds a trimmed oriented face.
+    /// Claim an outer wire and any holes on this oriented support.
+    /// Validate the spatial and chart images, trim orientation and nesting.
+    /// Spherical caps and bands use their latitude and traversal rules.
+    /// A failed proof leaves the wires available for another attempt.
     pub fn face(
         &mut self,
         surface: &SurfaceKey,
@@ -227,7 +234,8 @@ impl ModelBuilder {
                 id,
             })
     }
-    /// Adds a face covering a supported complete closed surface.
+    /// Cover a sphere without inventing pole vertices or seam edges.
+    /// Other support kinds return [`BuildError::UnsupportedWholeSurface`].
     pub fn whole_face(
         &mut self,
         surface: &SurfaceKey,
@@ -241,7 +249,9 @@ impl ModelBuilder {
                 id,
             })
     }
-    /// Adds an edge-connected oriented shell.
+    /// Claim a nonempty set of distinct, unowned faces connected through
+    /// shared edges. A single face suffices. Shells may remain open sheets
+    /// until submitted for volume validation with [`Self::solid`].
     pub fn shell(&mut self, faces: &[FaceKey]) -> Result<ShellKey, BuildError> {
         let faces = faces
             .iter()
@@ -252,7 +262,16 @@ impl ModelBuilder {
             id,
         })
     }
-    /// Adds a validated material region with optional cavity shells.
+    /// Claim an outward exterior and zero or more inward cavity shells.
+    /// Each shell must be closed with two opposite uses per edge and one
+    /// circular link per incident vertex. Cavities must lie strictly inside
+    /// the exterior and be pairwise disjoint, including their boundaries.
+    ///
+    /// A pinched vertex returns [`BuildError::NonManifoldSolidVertex`].
+    /// A coincident planar overlap can take precedence as a shell error.
+    /// Unsupported shell families, unsupported cavity combinations and
+    /// undecided predicates remain errors. A failed attempt leaves shell
+    /// ownership unchanged. Success does not guarantee a volume formula.
     pub fn solid(&mut self, outer: &ShellKey, voids: &[ShellKey]) -> Result<SolidKey, BuildError> {
         let outer = self.resolve(outer)?;
         let voids = voids

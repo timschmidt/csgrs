@@ -4,10 +4,12 @@ use super::*;
 use crate::construction::{self, SphereVoid};
 use std::cmp::Ordering;
 
+/// Embed exact integer coordinates for the model and its query witnesses.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Require strict equality of independently constructed scalar expressions.
 fn exact(actual: Real, expected: Real) {
     assert_eq!(
         compare_reals(&actual, &expected, crate::STRICT_PREDICATES).value(),
@@ -15,9 +17,8 @@ fn exact(actual: Real, expected: Real) {
     );
 }
 
-// Exercise ordinary solid admission using exactly the same geometry as the
-// transfer path. This deliberately removes the previous whole-solid proofs,
-// while preserving unrelated endpoint and boundary-image certificates.
+/// Discard whole-solid proofs in a private copy to exercise fresh
+/// admission with the same endpoint and boundary-image evidence.
 fn append_admitted(model: &ArenaModel, builder: &mut ArenaModelBuilder) -> Vec<SolidId> {
     let mut model = model.clone();
     Arc::make_mut(&mut model.data)
@@ -26,6 +27,9 @@ fn append_admitted(model: &ArenaModel, builder: &mut ArenaModelBuilder) -> Vec<S
     model.append_to_builder(builder).unwrap()
 }
 
+/// Compare fresh, transferred and partial records across three families.
+/// Check secondary prism recognition, cavity membership, exact measures
+/// and deterministic replay even just outside the sphere.
 #[test]
 fn builder_certificates_survive_interleaved_admission_transfer_and_replay() {
     let (cylinder, _) = construction::cylinder(2.into(), 3.into()).unwrap();
@@ -107,6 +111,7 @@ fn builder_certificates_survive_interleaved_admission_transfer_and_replay() {
     }
 }
 
+/// Stage a boundaryless spherical shell with the chosen material side.
 fn sphere_shell(
     builder: &mut ArenaModelBuilder,
     center: Point3,
@@ -129,6 +134,8 @@ fn sphere_shell(
     builder.shell(vec![face]).unwrap()
 }
 
+/// Reject a remote cavity and duplicate ownership without consuming
+/// a solid slot or preventing a subsequent independent admission.
 #[test]
 fn builder_failed_nesting_and_ownership_leave_no_admitted_solid() {
     let mut builder = ArenaModelBuilder::new();
@@ -159,6 +166,8 @@ fn builder_failed_nesting_and_ownership_leave_no_admitted_solid() {
     );
 }
 
+/// Add uses sharing the original lines after solid admission. Check
+/// that the orphan wire blocks commit and shared endpoints survive.
 #[test]
 fn builder_admission_does_not_hide_later_orphans_or_mutate_shared_pcurves() {
     let (model, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
@@ -204,6 +213,8 @@ fn builder_admission_does_not_hide_later_orphans_or_mutate_shared_pcurves() {
     );
 }
 
+/// Shrink the sphere by replacing its support. Check both revisions
+/// for the correct material at the same point and preserve source bytes.
 #[test]
 fn builder_replayed_surface_edit_cannot_reuse_a_stale_sphere_proof() {
     let (original, solid) = construction::sphere(5.into()).unwrap();
@@ -238,6 +249,8 @@ fn builder_replayed_surface_edit_cannot_reuse_a_stale_sphere_proof() {
     assert_eq!(original.to_json().unwrap(), json);
 }
 
+/// Remove family evidence from a private copy to verify that a curved
+/// wall reaching the planar classifier produces a typed failure.
 #[test]
 fn generic_point_classification_rejects_uncertified_curved_faces() {
     let (cylinder, _) = construction::cylinder(2.into(), 3.into()).unwrap();

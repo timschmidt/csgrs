@@ -1,8 +1,45 @@
-//! Validated construction: validation planar.
+//! Planar shell recognition, pairwise face contacts and material classification.
 
 use crate::topology::*;
 
+impl Shell {
+    /// Try the cheap rays first. Only after four boundary hits, bound retries
+    /// using the validated shell's own wires. From an off-boundary point,
+    /// directions reaching a straight edge lie in a plane through the origin
+    /// (a line suffices for a collinear point). Its nonzero normal annihilates
+    /// at most two directions `(1, t, t²)`. With two uses per edge, one more
+    /// candidate than the number of uses therefore suffices for straight
+    /// shells with decided predicates. Curved trims have no such guarantee.
+    pub(in crate::topology) fn planar_ray_directions(
+        &self,
+        faces: &[Face],
+        wires: &[Wire],
+    ) -> impl Iterator<Item = Vector3> {
+        let initial = [
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            Vector3::from_xyz(Real::one(), Real::from(2), Real::from(4)),
+        ];
+        let retries = std::iter::once_with(move || {
+            self.faces
+                .iter()
+                .flat_map(|id| faces[id.index()].boundary_wires())
+                .map(|id| wires[id.index()].edge_uses.len())
+                .sum::<usize>()
+        })
+        .flat_map(|count| 0..=count)
+        .map(|index| {
+            let t = Real::from(index as u128 + 3);
+            Vector3::from_xyz(Real::one(), t.clone(), &t * &t)
+        });
+        initial.into_iter().chain(retries)
+    }
+}
+
 impl ArenaModelBuilder {
+    /// Check for canonical plane supports and straight spatial carriers
+    /// before testing the cap and wall topology of a translation.
     pub(in crate::topology) fn certify_simple_prism_shell(
         &self,
         shell: ShellId,
@@ -24,6 +61,9 @@ impl ArenaModelBuilder {
         self.certify_translation_shell_topology(shell)
     }
 
+    /// Allow extra partition edges on a common planar support when both
+    /// uses belong to the candidate. Require compatible wall supports and
+    /// the same translation topology as an unpartitioned prism.
     pub(in crate::topology) fn certify_internally_partitioned_prism_shell(
         &self,
         shell: ShellId,
@@ -84,6 +124,10 @@ impl ArenaModelBuilder {
         self.certify_translation_shell_topology(shell)
     }
 
+    /// Recognize single-loop polygonal faces with consistent nonzero
+    /// turns apart from collinear runs. Every vertex must lie on or behind
+    /// each outward plane. Selected points use their retained linear forms
+    /// when independent coordinates are unavailable.
     pub(in crate::topology) fn certify_convex_planar_shell(
         &self,
         shell: ShellId,
@@ -170,6 +214,9 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Compare all pairs of straight planar faces, including neighbors.
+    /// Report an unauthorized overlap or contact as self-intersection.
+    /// Return false outside the recognized carriers or plane relations.
     pub(in crate::topology) fn certify_planar_shell_non_self_intersection(
         &self,
         shell: ShellId,
@@ -219,6 +266,8 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Require plane supports and spatial line edges for tests that use
+    /// vertex chords as the complete boundary. Propagate invalid references.
     pub(in crate::topology) fn is_straight_planar_shell(
         &self,
         shell: ShellId,
@@ -240,6 +289,9 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Check all face pairs across two straight planar shells. Even a
+    /// single shared point prevents strict nesting. Unexpected intersection
+    /// families count as contact. Unresolved comparisons are build errors.
     pub(in crate::topology) fn planar_shells_contact(
         &self,
         first_shell: ShellId,
@@ -281,6 +333,9 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Reject common area in a shared plane frame, then test the edges
+    /// for lower-dimensional contact. Within one shell, allow a point at a
+    /// shared vertex or an interval on the same topological edge.
     pub(in crate::topology) fn coincident_planar_faces_conflict(
         &self,
         first: FaceId,
@@ -348,6 +403,10 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Compare the two closed traces along the intersection line.
+    /// Within a shell each common interval needs a covering shared edge
+    /// and every incident boundary point needs a shared vertex. Between
+    /// shells all contact is forbidden.
     pub(in crate::topology) fn transverse_planar_face_interiors_overlap(
         &self,
         first: FaceId,
@@ -444,6 +503,10 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Clip a plane intersection line to one straight polygonal face.
+    /// Bound the parameter by vertex projections, split at boundary hits
+    /// and classify the open intervals at their midpoints. Keep isolated
+    /// contacts separately. The caller must establish straight edges.
     pub(in crate::topology) fn face_line_material(
         &self,
         face_id: FaceId,
@@ -567,6 +630,8 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Check whether a vertex ID common to both face boundaries has
+    /// the requested exact image. Propagate unavailable coordinates.
     pub(in crate::topology) fn faces_share_vertex_at(
         &self,
         first: FaceId,
@@ -583,6 +648,9 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Classify against a closed straight planar shell during construction.
+    /// Check coplanar material first, then use parity on a ray missing the
+    /// edges. A failed predicate or exhausted direction list stays unresolved.
     pub(crate) fn classify_point_against_planar_shell(
         &self,
         shell: ShellId,
@@ -614,12 +682,10 @@ impl ArenaModelBuilder {
             }
         }
 
-        for direction in [
-            Vector3::x(),
-            Vector3::y(),
-            Vector3::z(),
-            Vector3::from_xyz(Real::one(), Real::from(2), Real::from(4)),
-        ] {
+        for direction in self
+            .shell_ref(shell)?
+            .planar_ray_directions(&self.faces, &self.wires)
+        {
             if let Some(location) =
                 self.classify_point_against_planar_shell_with_ray(shell, point, &direction)?
             {
@@ -632,6 +698,9 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Count positive transverse crossings of trimmed planes for an
+    /// off-boundary point. A hit on a trim asks for another ray via `None`.
+    /// Other unresolved classifications stop the proof.
     pub(in crate::topology) fn classify_point_against_planar_shell_with_ray(
         &self,
         shell: ShellId,
@@ -691,6 +760,9 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Rebuild a straight planar face in a coplanar frame, preserving
+    /// the first loop as exterior and subsequent loops as holes. Requires
+    /// represented vertices and valid, nondegenerate projected contours.
     pub(in crate::topology) fn face_region_in_plane_frame(
         &self,
         face_id: FaceId,
@@ -729,6 +801,8 @@ impl ArenaModelBuilder {
         )
     }
 
+    /// Collect distinct spatial edge IDs from the exterior and every hole.
+    /// Reject unknown face, wire or use slots during traversal.
     pub(in crate::topology) fn face_edge_set(
         &self,
         face: FaceId,

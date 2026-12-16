@@ -60,32 +60,51 @@ mod builder_tests;
 #[cfg(test)]
 mod tests;
 
+/// How to attach one split endpoint to an existing face boundary.
 enum FaceSplitEndpointLocation {
-    Vertex(VertexId),
+    /// Reuse an exact incident vertex.
+    Vertex(
+        /// Vertex already incident to the trimmed boundary.
+        VertexId,
+    ),
+    /// Subdivide the incident edge at an interior parameter.
     Edge {
+        /// Shared spatial edge to divide.
         edge: EdgeId,
+        /// Selected position on the spatial carrier.
         parameter: Parameter,
+        /// Use and chart contact for a split backed by intersection evidence.
         pcurve_split: Option<Box<(EdgeUseId, SurfaceIntersectionBoundaryContact)>>,
     },
 }
 
+/// Planar line cut ordered by its exact endpoints for repeatable partitioning.
 struct OrderedFaceSplitTrace {
+    /// Position in the caller’s input list.
     source_index: usize,
+    /// Line directed from the lesser to the greater endpoint.
     curve: Curve3,
+    /// First point in exact lexicographic order.
     lower: Point3,
+    /// Last point in exact lexicographic order.
     upper: Point3,
 }
 
+/// Intersection with its chart evidence and spatial ordering key.
 #[derive(Clone)]
 struct OrderedSurfaceCurveTrace {
+    /// Input position retained through sorting.
     source_index: usize,
+    /// Oriented trace with both surface correspondences.
     intersection: SurfaceIntersectionCurve,
+    /// Spatial carrier in the chosen traversal for exact comparison.
     exact_key: Curve3,
 }
 
 /// Immutable validated BREP arena.
 #[derive(Clone, Debug)]
 pub struct ArenaModel {
+    /// Shared immutable geometry, topology and revision-local proof caches.
     data: Arc<ModelData>,
 }
 
@@ -96,6 +115,7 @@ pub struct ArenaModel {
 /// snapshot through [`ArenaModelBuilder`]; failure leaves the source model intact.
 #[derive(Clone, Debug)]
 pub struct ArenaEdit {
+    /// Private snapshot to rebuild on commit, shared until the first write.
     staged: ArenaModel,
 }
 
@@ -139,7 +159,7 @@ struct ModelData {
     solid_certificates_valid: Vec<bool>,
     /// Recognized cylindrical solids and the geometry needed by native queries.
     certified_cylinders: Vec<Option<CertifiedCylinderShell>>,
-    /// Whole-sphere solid proofs including supported cavity data.
+    /// Sphere-based solids, including clips, Boolean regions and strict cavities.
     certified_spheres: Vec<Option<CertifiedSphereShell>>,
     /// Two-sphere construction relations used in exact measure and membership.
     certified_sphere_pairs: Vec<Option<CertifiedSpherePairShell>>,
@@ -147,7 +167,6 @@ struct ModelData {
     certified_cone_frustums: Vec<Option<CertifiedConeFrustumShell>>,
     /// Admitted ring-torus frames and radii.
     certified_tori: Vec<Option<CertifiedTorusShell>>,
-    /// Revolution profiles and axes retained by exact solid operations.
     /// Profile and cavity proofs by solid index, absent for other families.
     certified_revolutions: Vec<Option<CertifiedRevolutionShell>>,
     /// Section and wall data for recognized loft solids.
@@ -166,19 +185,30 @@ struct ModelData {
     face_contours: Vec<OnceLock<Vec<Contour2>>>,
 }
 
+/// Family witnesses for one solid, including any certified cavity effects.
 #[derive(Clone, Debug)]
 struct CertifiedSolid {
+    /// Finite cylinder, possibly with spherical subtraction.
     cylinder: Option<CertifiedCylinderShell>,
+    /// Whole or restricted sphere with applicable cavities.
     sphere: Option<CertifiedSphereShell>,
+    /// Oriented Boolean between two balls.
     sphere_pair: Option<CertifiedSpherePairShell>,
+    /// Bounded cone with its angular selection.
     cone_frustum: Option<CertifiedConeFrustumShell>,
+    /// Ring torus with its retained axial or angular region.
     torus: Option<CertifiedTorusShell>,
-    /// Reusable full-turn proof for the builder's outer shell.
+    /// Full turn with the retained meridian and any void profiles.
     revolution: Option<CertifiedRevolutionShell>,
+    /// Ordered sections and interpolation laws.
     loft: Option<CertifiedLoftShell>,
+    /// Moving frame and progress proof along a sweep.
     curve_sweep: Option<CertifiedCurveSweepShell>,
+    /// Extruded profile and cap parameter limits.
     prism: Option<CertifiedPrismShell>,
+    /// Constant sections between ordered height events.
     axial: Option<CertifiedAxialShell>,
+    /// Footprint and height graph over a planar base.
     tensor_graph: Option<CertifiedTensorGraphShell>,
 }
 
@@ -187,17 +217,26 @@ struct CertifiedSolid {
 /// on admission; validated transforms may carry an invertible affine frame.
 #[derive(Clone, Debug)]
 struct CertifiedAxialShell {
+    /// Reference point for heights and section coordinates.
     origin: Point3,
+    /// First transverse basis vector.
     u: Vector3,
+    /// Second transverse basis vector.
     v: Vector3,
+    /// Displacement per unit of axial height.
     axis: Vector3,
+    /// Distinct sorted heights of shell events.
     heights: Vec<Real>,
+    /// Section between each consecutive pair of heights.
     bands: Vec<CertifiedAxialBand>,
 }
 
+/// Constant material in one open height interval.
 #[derive(Clone, Debug)]
 struct CertifiedAxialBand {
+    /// Filled section including holes and disconnected components.
     region: CurveRegion2,
+    /// Section area before applying the spatial frame determinant.
     area: Real,
 }
 
@@ -206,11 +245,22 @@ struct CertifiedAxialBand {
 /// A missing admission proof must be retried, never cached as impossible.
 #[derive(Debug)]
 enum BuilderSolidCertificates {
-    Admitted(CertifiedSolid),
-    Transferred(CertifiedSolid),
+    /// Positive family proofs known so far for a newly checked solid.
+    Admitted(
+        /// Newly recognized families eligible for reuse at commit.
+        CertifiedSolid,
+    ),
+    /// Complete set of available proofs transported by the caller.
+    Transferred(
+        /// Inherited whole-solid witnesses, including absent families.
+        CertifiedSolid,
+    ),
 }
 
 impl BuilderSolidCertificates {
+    /// Return a transferred slot verbatim, even an absent family. For new
+    /// admissions only an eligible positive proof can skip reconstruction.
+    /// An outer `None` returns control to the caller's normal dispatch.
     fn reuse<T: Clone>(
         &self,
         family: impl FnOnce(&CertifiedSolid) -> &Option<T>,
@@ -226,215 +276,362 @@ impl BuilderSolidCertificates {
     }
 }
 
+/// Single-contour vertical prism used for cavity nesting.
 #[derive(Clone, Debug)]
 struct CertifiedZPrismShell {
+    /// Complete projected boundary in the xy plane.
     contour: Contour2,
+    /// Lower cap height.
     z_min: Real,
+    /// Upper cap height.
     z_max: Real,
 }
 
+/// Affine extrusion of a filled profile between parallel caps.
 #[derive(Clone, Debug)]
 struct CertifiedPrismShell {
+    /// Planar footprint and available measure.
     profile: CertifiedPrismProfile,
+    /// Frame origin at zero extrusion parameter.
     origin: Point3,
+    /// First profile basis vector.
     u: Vector3,
+    /// Second profile basis vector.
     v: Vector3,
+    /// Displacement per unit parameter.
     extrusion: Vector3,
+    /// Parameter of the first cap.
     parameter_min: Real,
+    /// Parameter of the last cap.
     parameter_max: Real,
 }
 
+/// Footprint evidence for classification and volume of an admitted prism.
 #[derive(Clone, Debug)]
 enum CertifiedPrismProfile {
+    /// Boundary paths recovered from the cap.
     Paths {
+        /// Exterior loop in profile coordinates.
         outer: CurvePath2,
+        /// Interior loops excluded from the material.
         holes: Vec<CurvePath2>,
-        // Profile-coordinate area derived from admitted cap geometry on every
-        // validation, including archive replay; never trusted archive data.
+        /// Profile area derived from cap geometry during validation and replay.
         area: Option<Real>,
     },
+    /// Direct evidence from an exact region construction.
     CurveRegion {
+        /// Authoritative filled region in the profile frame.
         region: CurveRegion2,
+        /// Available profile area before spatial scaling.
         area: Option<Real>,
     },
 }
 
+/// Finite cylinder and any spherical exclusion needed to describe material.
 #[derive(Clone, Debug)]
 struct CertifiedCylinderShell {
+    /// Reference point for axial parameters.
     origin: Point3,
+    /// Unit vector along the cylinder.
     axis: Vector3,
+    /// Radial distance to the wall.
     radius: Real,
+    /// Lower axial parameter.
     v_min: Real,
+    /// Upper axial parameter.
     v_max: Real,
+    /// Absent for an intact cylinder.
     sphere_subtraction: Option<CertifiedCylinderSphereSubtraction>,
 }
 
+/// Ball removed from a finite cylindrical carrier.
 #[derive(Clone, Debug)]
 enum CertifiedCylinderSphereSubtraction {
+    /// A cavity strictly inside the cylinder.
     Void {
+        /// Center in model space.
         center: Point3,
+        /// Positive sphere radius.
         radius: Real,
     },
+    /// One connected remainder after a cut through the wall.
     Component {
+        /// Center in model space.
         center: Point3,
+        /// Positive sphere radius.
         radius: Real,
+        /// Retained end of the cut cylinder.
         side: CertifiedCylinderSphereComponentSide,
     },
 }
 
+/// Position of a retained component along the cylinder axis.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CertifiedCylinderSphereComponentSide {
+    /// Component at the smaller axial parameters.
     Lower,
+    /// Component at the larger axial parameters.
     Upper,
 }
 
+/// Ball with optional clipping or Boolean relation and enclosed voids.
 #[derive(Clone, Debug)]
 struct CertifiedSphereShell {
+    /// Center in model space.
     center: Point3,
+    /// Positive sphere radius.
     radius: Real,
+    /// Interior volumes removed from a whole sphere.
     voids: Vec<CertifiedSphereVoid>,
+    /// Selection law for the outer boundary.
     region: CertifiedSphereRegion,
 }
 
+/// Strict cavity in an otherwise whole ball.
 #[derive(Clone, Debug)]
 enum CertifiedSphereVoid {
-    Sphere { center: Point3, radius: Real },
-    Cylinder(Box<CertifiedSphereCylinderVoid>),
+    /// Interior spherical shell.
+    Sphere {
+        /// Center in model space.
+        center: Point3,
+        /// Positive sphere radius.
+        radius: Real,
+    },
+    /// Capped cylindrical cavity.
+    Cylinder(
+        /// Axis, radius and cap limits of the excluded interior.
+        Box<CertifiedSphereCylinderVoid>,
+    ),
 }
 
+/// Cylinder strictly enclosed by a spherical exterior.
 #[derive(Clone, Debug)]
 struct CertifiedSphereCylinderVoid {
+    /// Reference point for axial parameters.
     origin: Point3,
+    /// Unit vector along the cylinder.
     axis: Vector3,
+    /// Radial distance to the wall.
     radius: Real,
+    /// Lower axial parameter.
     v_min: Real,
+    /// Upper axial parameter.
     v_max: Real,
 }
 
+/// Material selection relative to the supporting ball.
 #[derive(Clone, Debug)]
 enum CertifiedSphereRegion {
+    /// No exterior clipping.
     Whole,
-    Axial(CertifiedSphereAxialClip),
-    Radial(CertifiedSphereRadialClip),
-    FiniteCylinder(CertifiedSphereFiniteCylinderRegion),
+    /// Height slab through the ball.
+    Axial(
+        /// Unit axis and included height limits.
+        CertifiedSphereAxialClip,
+    ),
+    /// Inside or outside a coaxial wall.
+    Radial(
+        /// Wall radius, axis and retained side.
+        CertifiedSphereRadialClip,
+    ),
+    /// Boolean against a capped cylinder.
+    FiniteCylinder(
+        /// Cylinder limits and operand selection law.
+        CertifiedSphereFiniteCylinderRegion,
+    ),
 }
 
+/// Height interval measured from the sphere center.
 #[derive(Clone, Debug)]
 struct CertifiedSphereAxialClip {
+    /// Unit direction for signed height.
     axis: Vector3,
+    /// Included lower height.
     min: Real,
+    /// Included upper height.
     max: Real,
 }
 
+/// Cylindrical wall through the sphere’s axial frame.
 #[derive(Clone, Debug)]
 struct CertifiedSphereRadialClip {
+    /// Unit direction through the center.
     axis: Vector3,
+    /// Radius of the clipping cylinder.
     radius: Real,
+    /// Which side of the wall belongs to the solid.
     side: CertifiedSphereRadialSide,
 }
 
+/// Capped cylinder used to evaluate a sphere-based Boolean.
 #[derive(Clone, Debug)]
 struct CertifiedSphereFiniteCylinderRegion {
+    /// Reference point for axial parameters.
     origin: Point3,
+    /// Unit vector along the cylinder.
     axis: Vector3,
+    /// Radial distance to the wall.
     radius: Real,
+    /// Lower axial parameter.
     v_min: Real,
+    /// Upper axial parameter.
     v_max: Real,
+    /// How to combine cylinder and sphere membership.
     operation: CertifiedSphereFiniteCylinderOperation,
 }
 
+/// Region operation with the sphere first and cylinder second.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CertifiedSphereFiniteCylinderOperation {
+    /// Material of either operand.
     Union,
+    /// Material common to both operands.
     Intersection,
+    /// First operand with the second interior removed.
     Difference,
 }
 
+/// Radial material side, including the common boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CertifiedSphereRadialSide {
+    /// At most the clipping radius.
     Inside,
+    /// At least the clipping radius.
     Outside,
 }
 
+/// Operation on the two balls recovered from the retained caps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CertifiedSpherePairKind {
+    /// Material of either operand.
     Union,
+    /// Material common to both operands.
     Intersection,
+    /// First operand with the second interior removed.
     Difference,
 }
 
+/// Ordered operands of a two-sphere boundary.
 #[derive(Clone, Debug)]
 struct CertifiedSpherePairShell {
+    /// Center of the first ball.
     first_center: Point3,
+    /// Radius of the first ball.
     first_radius: Real,
+    /// Center of the second ball.
     second_center: Point3,
+    /// Radius of the second ball.
     second_radius: Real,
+    /// Boolean determining which cap interiors survive.
     kind: CertifiedSpherePairKind,
 }
 
+/// One spherical face bounded by a circle of constant latitude.
 #[derive(Clone, Debug)]
 struct CertifiedSphericalCapFace {
+    /// Center of the sphere.
     center: Point3,
+    /// Unit vector toward the positive pole.
     axis: Vector3,
+    /// Sphere radius.
     radius: Real,
+    /// Angular height of the trimming circle.
     latitude: Real,
+    /// Whether the face contains the positive pole.
     upper: bool,
+    /// Material orientation relative to the sphere chart.
     orientation: Orientation,
 }
 
+/// Bounded conical solid in generator coordinates.
 #[derive(Clone, Debug)]
 struct CertifiedConeFrustumShell {
+    /// Common apex of the cone generators.
     apex: Point3,
+    /// Unit direction of increasing axial height.
     axis: Vector3,
+    /// Angle of a generator from the axis.
     semi_angle: Real,
+    /// Lower distance along a generator.
     v_min: Real,
+    /// Upper distance along a generator.
     v_max: Real,
+    /// Retained angular range.
     region: CertifiedConeFrustumRegion,
 }
 
+/// Angular selection for a frustum.
 #[derive(Clone, Debug)]
 enum CertifiedConeFrustumRegion {
+    /// All azimuths.
     Whole,
-    LongitudinalHalf { interior_normal: Vector3 },
-    Sector(CertifiedAngularSector),
+    /// Half-space bounded by an axial plane.
+    LongitudinalHalf {
+        /// Normal pointing into the kept half.
+        interior_normal: Vector3,
+    },
+    /// Convex wedge between radial planes.
+    Sector(
+        /// Interior half-spaces and their angular sweep.
+        CertifiedAngularSector,
+    ),
 }
 
 /// A convex angular sector, certified from complete periodic surface coverage.
 #[derive(Clone, Debug)]
 struct CertifiedAngularSector {
+    /// Half-space normals pointing into the sector.
     interior_normals: Vec<Vector3>,
+    /// Included angle in radians for volume integration.
     sweep: Real,
 }
 
+/// Ring torus with possible planar restrictions.
 #[derive(Clone, Debug)]
 struct CertifiedTorusShell {
+    /// Center of the generating circle’s orbit.
     center: Point3,
+    /// Unit rotation axis.
     axis: Vector3,
+    /// Distance from the axis to the tube centerline.
     major_radius: Real,
+    /// Radius of the tube cross section.
     minor_radius: Real,
+    /// Retained part of the torus.
     region: CertifiedTorusRegion,
 }
 
+/// Clipping law applied to the torus tube.
 #[derive(Clone, Debug)]
 enum CertifiedTorusRegion {
+    /// Untrimmed ring.
     Whole,
+    /// Slab perpendicular to the axis.
     Axial {
+        /// Minimum signed height from the center.
         min: Real,
+        /// Maximum signed height from the center.
         max: Real,
     },
+    /// Half of the ring bounded by an axial plane.
     LongitudinalHalf {
+        /// Normal pointing into the retained half.
         interior_normal: Vector3,
     },
+    /// Angular restriction with height limits.
     SectorBand {
+        /// Kept azimuthal sector.
         angular: CertifiedAngularSector,
+        /// Minimum signed height from the center.
         min: Real,
+        /// Maximum signed height from the center.
         max: Real,
     },
 }
 
-#[derive(Clone, Debug)]
 /// Meridian and axis recovered from oriented, closed face records.
 /// The outer and cavity loops use positive radial coordinates.
+#[derive(Clone, Debug)]
 struct CertifiedRevolutionShell {
     /// Reference point for axial heights.
     axis_origin: Point3,
@@ -446,13 +643,19 @@ struct CertifiedRevolutionShell {
     voids: Vec<CertifiedRevolutionBoundary>,
 }
 
-#[derive(Clone, Debug)]
 /// One oriented profile loop in radius and signed axial height.
+#[derive(Clone, Debug)]
 enum CertifiedRevolutionBoundary {
     /// Native line and arc segments with direct contour predicates.
-    Native(Contour2),
+    Native(
+        /// Complete directed contour for membership and contact tests.
+        Contour2,
+    ),
     /// A path retaining spline spans or procedural source charts.
-    Curved(CurvePath2),
+    Curved(
+        /// Directed curve path with its retained source intervals.
+        CurvePath2,
+    ),
 }
 
 impl CertifiedRevolutionBoundary {
@@ -561,13 +764,19 @@ impl CertifiedRevolutionBoundary {
 /// a cap's region, the cap's height.
 #[derive(Clone, Debug)]
 struct CertifiedTensorGraphShell {
+    /// Reference point in the base plane.
     origin: Point3,
+    /// First base tangent.
     u: Vector3,
+    /// Second base tangent.
     v: Vector3,
+    /// Transverse displacement per unit graph height.
     direction: Vector3,
+    /// Outer footprint in base coordinates.
     profile: CurvePath2,
     /// Holes of the base region, in the base frame.
     profile_holes: Vec<CurvePath2>,
+    /// Tensor support giving the upper height outside the caps.
     top: Surface,
     /// Up-facing planar caps parallel to the base at one height `c`; each
     /// keeps its plane frame and its exact outer boundary in that frame.
@@ -577,86 +786,140 @@ struct CertifiedTensorGraphShell {
 /// One planar cap of a tensor graph solid.
 #[derive(Clone, Debug)]
 struct CertifiedGraphCap {
+    /// Reference point in the cap plane.
     origin: Point3,
+    /// First chart tangent.
     u: Vector3,
+    /// Second chart tangent.
     v: Vector3,
+    /// Cap level in the base frame.
     height: Real,
+    /// Outer cap loop in cap coordinates.
     boundary: CurvePath2,
     /// Inner boundaries of the cap's region, in the cap frame.
     holes: Vec<CurvePath2>,
 }
 
+/// Piecewise interpolated sections with a common spatial frame.
 #[derive(Clone, Debug)]
 struct CertifiedLoftShell {
+    /// Reference point at zero height.
     origin: Point3,
+    /// First section axis.
     u: Vector3,
+    /// Second section axis.
     v: Vector3,
+    /// Displacement per height unit.
     height_axis: Vector3,
+    /// Contiguous section intervals in height order.
     spans: Vec<CertifiedLoftSpan>,
+    /// Integrated section area before applying the spatial Jacobian.
     parameter_volume: Real,
 }
 
+/// Interpolation law between adjacent sections.
 #[derive(Clone, Debug)]
 struct CertifiedLoftSpan {
+    /// Lower section parameter.
     start: Real,
+    /// Upper section parameter.
     end: Real,
+    /// How to reconstruct each intermediate footprint.
     interpolation: CertifiedLoftInterpolation,
 }
 
+/// Section correspondence established by the wall geometry.
 #[derive(Clone, Debug)]
 enum CertifiedLoftInterpolation {
+    /// Scale and translate one contour continuously.
     Homothetic {
+        /// Reference section at the lower endpoint.
         profile: Contour2,
+        /// Upper scale relative to the lower section.
         scale: Real,
+        /// Upper displacement after scaling.
         translation: CurvePoint2,
     },
+    /// Interpolate corresponding vertices of convex sections.
     ConvexCorresponding {
+        /// Lower polygon in correspondence order.
         lower: Vec<CurvePoint2>,
+        /// Upper polygon with matching indices.
         upper: Vec<CurvePoint2>,
     },
 }
 
+/// Moving planar section whose progress selects a unique cross section.
 #[derive(Clone, Debug)]
 struct CertifiedCurveSweepShell {
+    /// Local exterior contour.
     profile: Contour2,
+    /// Local interior contours.
     holes: Vec<Contour2>,
+    /// Spatial trajectory of the frame origin.
     path: Curve3,
+    /// First basis vector as a function of the path parameter.
     u_path: Curve3,
+    /// Second basis vector as a function of the path parameter.
     v_path: Curve3,
+    /// Area factor integrated against normalized transverse progress.
     area_scale_integral: Real,
+    /// Evidence for affine inversion or monotone section recovery.
     progress: SweepProgress,
 }
 
+/// Connected tensor wall boundary spanning two sweep sections.
 struct TensorPathChain {
+    /// Start vertex on the lower section.
     lower: VertexId,
+    /// End vertex on the upper section.
     upper: VertexId,
+    /// Carrier directed from lower to upper.
     curve: Curve3,
+    /// First retained boundary parameter.
     parameter_start: Real,
+    /// Last retained boundary parameter.
     parameter_end: Real,
 }
 
+/// Vertical prism operand recovered for planar Boolean operations.
 pub(crate) struct CertifiedZPrismProfile {
+    /// Complete xy material footprint.
     pub(crate) region: CurveRegion2,
+    /// Lower cap height.
     pub(crate) z_min: Real,
+    /// Upper cap height.
     pub(crate) z_max: Real,
 }
 
+/// Unclipped ball for exact pairwise operations.
 #[derive(Clone, Debug)]
 pub(crate) struct CertifiedSphereProfile {
+    /// Center in model space.
     pub(crate) center: Point3,
+    /// Positive sphere radius.
     pub(crate) radius: Real,
 }
 
+/// Uncut finite cylinder for exact pairwise operations.
 #[derive(Clone, Debug)]
 pub(crate) struct CertifiedCylinderProfile {
+    /// Reference point for axial parameters.
     pub(crate) origin: Point3,
+    /// Unit vector along the cylinder.
     pub(crate) axis: Vector3,
+    /// Radial distance to the wall.
     pub(crate) radius: Real,
+    /// Lower axial parameter.
     pub(crate) v_min: Real,
+    /// Upper axial parameter.
     pub(crate) v_max: Real,
 }
 
 impl CertifiedSphereProfile {
+    /// Compare the farthest cap rim to the sphere radius using the larger
+    /// axial separation and radial offset plus cylinder radius. Tangency
+    /// fails strict containment. Propagate numeric and predicate failures.
     pub(crate) fn strictly_contains_cylinder(
         &self,
         cylinder: &CertifiedCylinderProfile,
@@ -690,6 +953,8 @@ impl CertifiedSphereProfile {
 }
 
 impl CertifiedCylinderProfile {
+    /// Require positive clearance at the cylindrical wall and both caps.
+    /// Tangency returns false and undecided comparisons propagate.
     pub(crate) fn strictly_contains_sphere(
         &self,
         sphere: &CertifiedSphereProfile,
@@ -719,26 +984,37 @@ impl CertifiedCylinderProfile {
     }
 }
 
+/// Full angular frustum for pairwise operations.
 #[derive(Clone, Debug)]
 pub(crate) struct CertifiedConeFrustumProfile {
+    /// Common apex of the cone generators.
     pub(crate) apex: Point3,
+    /// Unit direction of increasing axial height.
     pub(crate) axis: Vector3,
+    /// Angle of a generator from the axis.
     pub(crate) semi_angle: Real,
+    /// Lower distance along a generator.
     pub(crate) v_min: Real,
+    /// Upper distance along a generator.
     pub(crate) v_max: Real,
 }
 
-#[derive(Clone, Debug)]
 /// Owned view of a validated solid's full turn for pairwise operations.
+#[derive(Clone, Debug)]
 pub(crate) struct CertifiedRevolutionProfile {
+    /// Origin for profile heights.
     pub(crate) axis_origin: Point3,
+    /// Unit axis of the full turn.
     pub(crate) axis: Vector3,
+    /// Exterior meridian.
     profile: CertifiedRevolutionBoundary,
+    /// Meridians of enclosed cavities.
     holes: Vec<CertifiedRevolutionBoundary>,
 }
 
 impl CertifiedRevolutionProfile {
-    /// Clone the native loops only if every cavity also has a native contour.
+    /// Copy the exterior and all holes only if every retained loop already
+    /// has a native line and circle representation.
     fn native_contours(&self) -> Option<(Contour2, Vec<Contour2>)> {
         Some((
             self.profile.native_contour()?.clone(),
@@ -791,25 +1067,35 @@ impl CertifiedRevolutionProfile {
     }
 }
 
+/// Unclipped ring torus for pairwise operations.
 #[derive(Clone, Debug)]
 pub(crate) struct CertifiedTorusProfile {
+    /// Center of the generating circle’s orbit.
     pub(crate) center: Point3,
+    /// Unit rotation axis.
     pub(crate) axis: Vector3,
+    /// Distance from the axis to the tube centerline.
     pub(crate) major_radius: Real,
+    /// Radius of the tube cross section.
     pub(crate) minor_radius: Real,
 }
 
+/// Wrap one failed replay step in the same report used for commit errors.
 fn single_validation_error(error: BuildError) -> ValidationReport {
     ValidationReport {
         errors: vec![error],
     }
 }
 
+/// Discard stale bounds and allocate one empty contour slot per current face.
 fn reset_model_caches(data: &mut ModelData) {
     data.bounds = OnceLock::new();
     data.face_contours = (0..data.faces.len()).map(|_| OnceLock::new()).collect();
 }
 
+/// Clear all reusable geometry and solid proofs before replaying edits
+/// whose effects have no narrower validated dependency set. Derived
+/// bounds and contour caches are reset separately.
 fn invalidate_model_certificates(data: &mut ModelData) {
     for edge in &mut data.edges {
         edge.endpoint_certificate = false;
@@ -834,6 +1120,10 @@ fn invalidate_model_certificates(data: &mut ModelData) {
     data.certified_tensor_graphs.fill(None);
 }
 
+/// Drop retired loops and renumber surviving face references in order.
+/// Return a map from old slots to surviving IDs for the edit to consume.
+/// Reverse ownership is rebuilt on replay. Discard this staged copy on
+/// failure because the wire arena has already been taken.
 fn compact_wire_arena(
     data: &mut ModelData,
     retired: &std::collections::HashSet<WireId>,
@@ -874,8 +1164,11 @@ fn compact_wire_arena(
     Ok(remap)
 }
 
+/// Exact parameter subsets along a transverse plane intersection.
 struct FaceLineMaterial {
+    /// Spans in the face interior or on its boundary.
     intervals: Vec<(Real, Real)>,
+    /// Sorted boundary hits including isolated tangencies.
     contacts: Vec<Real>,
 }
 
@@ -892,24 +1185,38 @@ struct FaceLineMaterial {
 /// budget, and there is no global cache or configurable eviction policy here.
 #[derive(Debug, Default)]
 pub struct ArenaModelBuilder {
+    /// Staged endpoint records in vertex slot order.
     vertices: Vec<Vertex>,
+    /// Shared spatial carriers before edge restriction.
     curves: Vec<Curve3>,
+    /// Face-chart carriers referenced by directed uses.
     pcurves: Vec<Pcurve>,
+    /// Parameterized supports available to faces.
     surfaces: Vec<Surface>,
+    /// Spatial intervals with validated or inherited endpoint evidence.
     edges: Vec<Edge>,
+    /// Directed occurrences awaiting or carrying image proofs.
     edge_uses: Vec<EdgeUse>,
+    /// Closed cycles of uses, optionally carrying chart proofs.
     wires: Vec<Wire>,
+    /// Whole or trimmed oriented supports.
     faces: Vec<Face>,
+    /// Edge-connected face groups, including possible sheets.
     shells: Vec<Shell>,
+    /// Admitted volume records in publication order.
     solids: Vec<Solid>,
+    /// Distinct incident edges for each staged vertex.
     vertex_edges: Vec<Vec<EdgeId>>,
+    /// All directed occurrences by edge, including opposite uses.
     edge_uses_by_edge: Vec<Vec<EdgeUseId>>,
+    /// Owning loop per use, required at commit.
     edge_use_wire: Vec<Option<WireId>>,
+    /// Owning face per wire, required at commit.
     wire_face: Vec<Option<FaceId>>,
+    /// Owning shell per face, required at commit.
     face_shell: Vec<Option<ShellId>>,
+    /// Owning solid per shell, left empty for a sheet.
     shell_solid: Vec<Option<SolidId>>,
-    // One record per successfully admitted solid, owned until finish/drop.
-    // Appended records cannot mutate that solid's geometry or boundary uses.
-    // This is an entry-count bound, not a bound on retained expression bytes.
+    /// One partial or transferred proof record per admitted solid.
     solid_certificates: Vec<BuilderSolidCertificates>,
 }

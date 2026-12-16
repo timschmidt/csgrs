@@ -195,7 +195,7 @@ fn axial_vertex_link_rejects_two_cycles_joined_at_one_vertex() {
         builder.faces.push(face);
     }
     assert!(matches!(
-        builder.axial_vertex_links(ShellId(0)),
+        builder.validate_closed_shell(ShellId(0)),
         Err(BuildError::NonManifoldSolidVertex(_))
     ));
 }

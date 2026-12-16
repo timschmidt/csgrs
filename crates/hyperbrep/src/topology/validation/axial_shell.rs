@@ -3,7 +3,8 @@
 //! A representative section is used only after every lateral boundary image
 //! proves constant topology throughout its open height band. Simple disjoint
 //! oriented section loops prove unit winding; cap differences prove the exact
-//! transitions. Complete event contacts and vertex links establish embedding.
+//! transitions. Event contacts supplement the vertex links
+//! already checked by closed-shell admission.
 use crate::topology::*;
 use std::cmp::Ordering;
 
@@ -100,7 +101,8 @@ impl ArenaModelBuilder {
     /// Certify the positive-area bands and oriented cap transitions of a shell with
     /// a cylindrical reference frame, axis-parallel cylinders and axial or transverse
     /// planes. Return `None` when this specialization cannot prove the shell.
-    /// Invalid contacts and links, geometry failures and undecided comparisons
+    /// Requires a closed shell with circular vertex links.
+    /// Invalid contacts, geometry failures and undecided comparisons
     /// propagate as build errors.
     pub(in crate::topology) fn certified_axial_shell(
         &self,
@@ -210,7 +212,6 @@ impl ArenaModelBuilder {
                 _ => return Ok(None),
             }
         }
-        self.axial_vertex_links(shell)?;
         self.axial_event_contacts(shell, &frame, &edges, &vertices)?;
         let mut bands = Vec::with_capacity(heights.len() - 1);
         for interval in heights.windows(2) {

@@ -5797,6 +5797,31 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#full-turn-meridian-admission-and-replay-15-december-2026",
       "limits": "The supported native span path requires an injective coordinate per fragment and complete intersection reports. The pair count is quadratic. Solver work units do not bound all validation work. No new exchange, measurement or general embedding guarantee."
+    },
+    {
+      "id": "solid-vertex-links-and-planar-rays",
+      "source_base_revision": "28837dc43",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Require one link cycle per incident vertex during solid admission and transfer. Retry planar boundary hits with a finite family of exact directions during construction and material queries.",
+      "source": "../src/topology/validation/shell.rs",
+      "regressions": [
+        "planar_solid_requires_one_vertex_link_even_when_every_edge_is_paired",
+        "pinched_void_preserves_the_outer_shell_for_retry",
+        "replay_rejects_pinched_shell_as_solid",
+        "indented_prism_classifies_center_after_degenerate_rays",
+        "indented_prism_ray_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#solid-vertex-links-and-planar-rays-15-december-2026",
+      "limits": "Link cycles establish local incidence only. A pinched planar shell can also require pairwise overlap diagnosis. The ray bound assumes straight edges and decided predicates. No general embedding, work, memory or cancellation guarantee."
     }
   ],
   "work_packages": [

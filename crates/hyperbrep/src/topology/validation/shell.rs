@@ -1,8 +1,11 @@
-//! Validated construction: validation shell.
+//! Shell connectivity, manifold incidence, material orientation and strict cavity nesting.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Traverse the nonempty, duplicate-free face set through shared edge IDs.
+    /// A single boundaryless face is connected. Mere vertex contact or geometric
+    /// coincidence cannot join two components. Lookup failures propagate.
     pub(in crate::topology) fn faces_connected(
         &self,
         faces: &[FaceId],
@@ -42,36 +45,74 @@ impl ArenaModelBuilder {
         Ok(visited.len() == faces.len())
     }
 
+    /// Require opposite edge pairs and one circular link per incident vertex.
+    /// Each directed use represents one outgoing edge end, including the two
+    /// distinct ends of a loop. Crossing to the opposite use and following its
+    /// wire successor permutes the outgoing ends at the same vertex. A shorter
+    /// cycle than the degree identifies a second fan and hence a pinch.
+    ///
+    /// Uses temporary space linear in shell incidence. No position comparison
+    /// can replace vertex identity here. On a pinch, the planar diagnostic
+    /// can additionally inspect every face pair for geometric overlap.
     pub(in crate::topology) fn validate_closed_shell(
         &self,
         shell: ShellId,
     ) -> Result<(), BuildError> {
-        let mut uses: HashMap<EdgeId, Vec<Direction>> = HashMap::new();
-        for face_id in &self.shell_ref(shell)?.faces {
-            let face = self.face_ref(*face_id)?;
-            for wire_id in face.boundary_wires() {
-                for edge_use_id in &self.wire_ref(*wire_id)?.edge_uses {
-                    let edge_use = self.edge_use_ref(*edge_use_id)?;
-                    uses.entry(edge_use.edge)
-                        .or_default()
-                        .push(edge_use.direction);
+        /// Wire successors of incoming uses, indexed by traversal direction.
+        #[derive(Default)]
+        struct Corners {
+            /// Count every occurrence so duplicate directions cannot hide excess uses.
+            count: usize,
+            /// One outgoing use per end after orientation validation.
+            next: [Option<EdgeUseId>; 2],
+        }
+
+        let mut edges = HashMap::<EdgeId, Corners>::new();
+        let mut vertices = HashMap::<VertexId, (EdgeUseId, usize)>::new();
+        for face in &self.shell_ref(shell)?.faces {
+            for wire in self.face_ref(*face)?.boundary_wires() {
+                let uses = &self.wire_ref(*wire)?.edge_uses;
+                for (i, &id) in uses.iter().enumerate() {
+                    let usage = self.edge_use_ref(id)?;
+                    let corners = edges.entry(usage.edge).or_default();
+                    corners.count += 1;
+                    corners.next[usage.direction as usize] = Some(uses[(i + 1) % uses.len()]);
+                    let (start, _) = self.directed_vertices(id)?;
+                    vertices.entry(start).or_insert((id, 0)).1 += 1;
                 }
             }
         }
-        for (edge, directions) in uses {
-            if directions.len() != 2 {
+        for (&edge, corners) in &edges {
+            if corners.count != 2 {
                 return Err(BuildError::NonManifoldSolidEdge {
                     edge,
-                    uses: directions.len(),
+                    uses: corners.count,
                 });
             }
-            if directions[0] == directions[1] {
+            if corners.next.contains(&None) {
                 return Err(BuildError::InconsistentSolidEdgeOrientation(edge));
+            }
+        }
+        for (vertex, (first, degree)) in vertices {
+            let mut current = first;
+            for step in 1..=degree {
+                let usage = self.edge_use_ref(current)?;
+                current = edges[&usage.edge].next[usage.direction.reversed() as usize]
+                    .expect("both directions validated");
+                if (current == first) != (step == degree) {
+                    // A geometric line contact can also split a vertex fan.
+                    // Preserve the more specific planar overlap diagnostic
+                    // when the shell has both defects.
+                    self.certify_planar_shell_non_self_intersection(shell)?;
+                    return Err(BuildError::NonManifoldSolidVertex(vertex));
+                }
             }
         }
         Ok(())
     }
 
+    /// Require positive material orientation from the applicable family or
+    /// signed volume witness. Distinguish collapse from an inward exterior.
     pub(in crate::topology) fn validate_outer_shell_orientation(
         &self,
         shell: ShellId,
@@ -83,6 +124,8 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Require a negative orientation for a cavity checked by the general
+    /// shell witness. A zero witness is degenerate, a positive one outward.
     pub(in crate::topology) fn validate_void_shell_orientation(
         &self,
         shell: ShellId,
@@ -94,6 +137,15 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Prove that every cavity lies strictly inside the exterior and that
+    /// the closed cavities are pairwise disjoint, including their interiors.
+    ///
+    /// Use center distances for spheres, extremal clearance for a sphere and
+    /// one cylinder, and meridian contacts and containment for revolutions
+    /// in the same axial frame. Otherwise try straight planar shells or
+    /// vertical prisms with strictly contained height and footprint.
+    /// An unsupported combination or unresolved predicate stops admission.
+    /// The pairwise phase can visit every pair of cavities.
     pub(in crate::topology) fn validate_void_shell_nesting(
         &self,
         outer: ShellId,
@@ -316,6 +368,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// For straight planar shells exclude every outer-to-cavity contact
+    /// and classify all cavity vertices. Reject touching, crossing or nested
+    /// cavities by pairwise contact and reciprocal containment tests.
     pub(in crate::topology) fn validate_planar_void_shell_nesting(
         &self,
         outer: ShellId,
@@ -351,6 +406,9 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// After contact exclusion, test the lowest-ID vertex of a connected
+    /// candidate against the container. Count a boundary hit as containment
+    /// for rejection. Missing vertices and unresolved locations are errors.
     pub(in crate::topology) fn planar_shell_contains_vertex(
         &self,
         container: ShellId,

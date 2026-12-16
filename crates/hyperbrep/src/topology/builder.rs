@@ -1,4 +1,4 @@
-//! Validated construction: builder.
+//! Stage exact geometry and incidence in dependency order, then publish an immutable revision.
 
 use crate::topology::*;
 
@@ -8,7 +8,8 @@ impl ArenaModelBuilder {
         Self::default()
     }
 
-    /// Adds an exact model-space vertex.
+    /// Stage a fresh vertex, preserving the selected point even if it has
+    /// no scalar coordinates. Equal points receive distinct IDs.
     pub fn vertex(&mut self, point: GeometricPoint3) -> Result<VertexId, BuildError> {
         crate::context::strict(|| {
             let id = VertexId::from_index(self.vertices.len())
@@ -49,7 +50,9 @@ impl ArenaModelBuilder {
         })
     }
 
-    /// Adds a topological edge with exact geometry and a retained subdomain.
+    /// Check the carrier at both trim parameters before staging the edge.
+    /// A single vertex can occupy both ends only for one full period of a
+    /// recognized regular angular curve.
     pub fn edge(
         &mut self,
         start: VertexId,
@@ -62,6 +65,10 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Stage an edge and register it once at each distinct endpoint.
+    /// Only an existing proof for these vertices, carrier and trim permits
+    /// skipping endpoint evaluation. References and loop periods are always
+    /// checked. Unknown carriers for closed edges fail explicitly.
     pub(crate) fn edge_with_endpoint_certificate(
         &mut self,
         start: VertexId,
@@ -124,7 +131,8 @@ impl ArenaModelBuilder {
         Ok(id)
     }
 
-    /// Adds an oriented edge use with face-local pcurve geometry.
+    /// Bind a pcurve and parameter map to a directed edge occurrence.
+    /// A later face supplies the support needed to check image agreement.
     pub fn edge_use(
         &mut self,
         edge: EdgeId,
@@ -143,6 +151,9 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Register the use in reverse incidence and leave its wire unset.
+    /// An inherited proof must cover the complete image under the same
+    /// surface and parameter correspondence. Both IDs must already resolve.
     pub(crate) fn edge_use_with_image_certificate(
         &mut self,
         edge: EdgeId,
@@ -167,11 +178,18 @@ impl ArenaModelBuilder {
         Ok(id)
     }
 
-    /// Adds an ordered, connected, closed wire.
+    /// Claim a nonempty cycle of distinct unowned uses joined by vertex
+    /// identity. Defer geometric checks to the supporting face.
     pub fn wire(&mut self, edge_uses: Vec<EdgeUseId>) -> Result<WireId, BuildError> {
         crate::context::strict(|| self.wire_with_simplicity_certificate(edge_uses, false))
     }
 
+    /// Check ownership and directed connectivity even for a proven loop.
+    /// A trusted caller must establish the chart orientation and simplicity
+    /// and, for an outer loop, nesting of its holes. For unshared line
+    /// pcurves, reuse the next start at each internal joint. This relies on
+    /// the caller's proof that the endpoints coincide. A line construction
+    /// error can leave earlier pcurves rewritten in this staging arena.
     pub(crate) fn wire_with_simplicity_certificate(
         &mut self,
         edge_uses: Vec<EdgeUseId>,
@@ -247,7 +265,10 @@ impl ArenaModelBuilder {
         Ok(id)
     }
 
-    /// Adds a face and certifies edge/pcurve/surface agreement.
+    /// Bind unowned loops to the support and check complete image agreement.
+    /// Validate spherical latitude trims or ordinary chart loops, including
+    /// orientation and hole placement unless already certified. Commit the
+    /// wire owners only after all checks succeed.
     pub fn face(
         &mut self,
         surface: SurfaceId,
@@ -370,7 +391,8 @@ impl ArenaModelBuilder {
         })
     }
 
-    /// Adds one edge-connected shell.
+    /// Require a nonempty collection of distinct unowned faces connected
+    /// through shared edges. A sheet needs no closed-volume certificate.
     pub fn shell(&mut self, faces: Vec<FaceId>) -> Result<ShellId, BuildError> {
         crate::context::strict(|| {
             if faces.is_empty() {
@@ -403,7 +425,12 @@ impl ArenaModelBuilder {
         })
     }
 
-    /// Adds a regular solid bounded by one certified closed shell.
+    /// Certify one outward shell and any strictly nested inward cavities.
+    /// Require distinct unowned shells, paired edge uses and circular vertex
+    /// links before testing the available geometric families. Reject touching
+    /// or nested cavities. Only after every check succeeds, claim the shells
+    /// and retain the applicable whole-solid proofs. Unsupported families
+    /// and unresolved comparisons remain separate errors.
     pub fn solid(&mut self, outer: ShellId, voids: Vec<ShellId>) -> Result<SolidId, BuildError> {
         crate::context::strict(|| {
             self.shell_ref(outer)?;
@@ -591,6 +618,10 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Transfer a proved solid or stage an authoritative prism construction.
+    /// The caller supplies embedding, orientation and cavity evidence for
+    /// this exact boundary. Recheck shell identity, ownership and manifold
+    /// incidence before retaining the complete family record for commit.
     pub(in crate::topology) fn solid_with_retained_certificate(
         &mut self,
         outer: ShellId,
@@ -665,7 +696,11 @@ impl ArenaModelBuilder {
         )
     }
 
-    /// Validates global ownership and commits an immutable model.
+    /// Consume the staging area. Report all orphan uses, wires and faces
+    /// together. Free geometry and sheet shells may remain. Reuse transferred
+    /// records and eligible admission proofs, deriving missing families where
+    /// applicable. A failed derivation prevents publication. On success each
+    /// edge use carries image evidence and query caches start empty.
     pub fn finish(mut self) -> Result<ArenaModel, ValidationReport> {
         crate::context::strict(|| {
             let mut errors = Vec::new();
@@ -957,6 +992,7 @@ impl ArenaModelBuilder {
         })
     }
 
+    /// Borrow the staged endpoint or report the missing vertex slot.
     pub(in crate::topology) fn vertex_ref(&self, id: VertexId) -> Result<&Vertex, BuildError> {
         self.vertices
             .get(id.index())
@@ -966,6 +1002,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged spatial carrier or report the missing curve slot.
     pub(in crate::topology) fn curve_ref(&self, id: Curve3Id) -> Result<&Curve3, BuildError> {
         self.curves
             .get(id.index())
@@ -975,6 +1012,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged face-local curve or report the missing pcurve slot.
     pub(in crate::topology) fn pcurve_ref(&self, id: PcurveId) -> Result<&Pcurve, BuildError> {
         self.pcurves
             .get(id.index())
@@ -984,6 +1022,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged support or report the missing surface slot.
     pub(in crate::topology) fn surface_ref(&self, id: SurfaceId) -> Result<&Surface, BuildError> {
         self.surfaces
             .get(id.index())
@@ -993,6 +1032,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged trimmed carrier and endpoints or report the missing edge slot.
     pub(in crate::topology) fn edge_ref(&self, id: EdgeId) -> Result<&Edge, BuildError> {
         self.edges
             .get(id.index())
@@ -1002,6 +1042,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged directed occurrence or report the missing edge-use slot.
     pub(in crate::topology) fn edge_use_ref(&self, id: EdgeUseId) -> Result<&EdgeUse, BuildError> {
         self.edge_uses
             .get(id.index())
@@ -1011,6 +1052,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged ordered cycle or report the missing wire slot.
     pub(in crate::topology) fn wire_ref(&self, id: WireId) -> Result<&Wire, BuildError> {
         self.wires
             .get(id.index())
@@ -1020,6 +1062,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged oriented support and trims or report the missing face slot.
     pub(in crate::topology) fn face_ref(&self, id: FaceId) -> Result<&Face, BuildError> {
         self.faces
             .get(id.index())
@@ -1029,6 +1072,7 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Borrow the staged connected face collection or report the missing shell slot.
     pub(in crate::topology) fn shell_ref(&self, id: ShellId) -> Result<&Shell, BuildError> {
         self.shells
             .get(id.index())
@@ -1038,6 +1082,8 @@ impl ArenaModelBuilder {
             })
     }
 
+    /// Resolve the use and edge, swapping the vertex IDs for reverse
+    /// traversal. Loop edges return the same vertex twice.
     pub(in crate::topology) fn directed_vertices(
         &self,
         edge_use: EdgeUseId,

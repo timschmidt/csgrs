@@ -3,6 +3,9 @@
 use super::*;
 
 impl CertifiedAngularSector {
+    /// Test an offset against every inward half-space of the convex sector.
+    /// A zero dot product lies on the boundary only if no other plane
+    /// excludes the offset. Strict comparison failures propagate.
     fn classify_offset(&self, offset: &Vector3) -> Result<SolidPointLocation, QueryError> {
         let mut boundary = false;
         for normal in &self.interior_normals {
@@ -116,6 +119,9 @@ impl ArenaModel {
         })
     }
 
+    /// Test the finite axial and radial bounds, then exclude the interior
+    /// of any certified spherical subtraction. Retain the sphere interface,
+    /// cylinder wall and cap disks where they still bound material.
     pub(in crate::topology) fn classify_point_against_cylinder(
         &self,
         cylinder: &CertifiedCylinderShell,
@@ -181,6 +187,9 @@ impl ArenaModel {
         }
     }
 
+    /// Project to nonnegative radius and signed axial distance. Classify
+    /// the outer meridian before subtracting cavity interiors. Preserve
+    /// each boundary and propagate unresolved profile predicates.
     pub(in crate::topology) fn classify_point_against_revolution(
         &self,
         revolution: &CertifiedRevolutionShell,
@@ -222,8 +231,10 @@ impl ArenaModel {
         Ok(SolidPointLocation::Inside)
     }
 
-    /// Classifies against a certified tensor graph solid: the base location
-    /// of `(a, b)`, then `c` against `0` and the exact graph height.
+    /// Resolve the base footprint and its holes, then compare height with
+    /// the base, graph and applicable planar caps. At an interior cap edge
+    /// a disagreement between that cap and the graph identifies the joining
+    /// wall. Unsupported combinations of top heights remain explicit errors.
     pub(in crate::topology) fn classify_point_against_tensor_graph(
         graph: &CertifiedTensorGraphShell,
         point: &Point3,
@@ -354,6 +365,10 @@ impl ArenaModel {
         })
     }
 
+    /// Recover the height in the loft frame and choose the first span
+    /// containing it. Invert a homothety or interpolate corresponding convex
+    /// vertices. Only the two global height limits are caps. Gaps in span
+    /// coverage and unresolved contour tests are errors.
     pub(in crate::topology) fn classify_point_against_loft(
         &self,
         loft: &CertifiedLoftShell,
@@ -441,6 +456,10 @@ impl ArenaModel {
         }
     }
 
+    /// Locate the section by affine progress or a certified monotone path
+    /// intersection. Preserve selected points for profile and hole tests.
+    /// The two end sections and swept contour boundaries bound material.
+    /// Unavailable projections and unresolved comparisons propagate.
     pub(in crate::topology) fn classify_point_against_curve_sweep(
         &self,
         sweep: &CertifiedCurveSweepShell,
@@ -551,6 +570,9 @@ impl ArenaModel {
         }
     }
 
+    /// Apply retained axial, radial or cylinder restrictions and test the
+    /// sphere and any strict cavities. Cavity boundaries belong to the solid,
+    /// while cavity interiors are outside.
     pub(in crate::topology) fn classify_point_against_sphere(
         &self,
         sphere: &CertifiedSphereShell,
@@ -672,6 +694,9 @@ impl ArenaModel {
         Ok(SolidPointLocation::Inside)
     }
 
+    /// Combine the sphere and capped cylinder locations according to the
+    /// certified union, intersection or sphere-minus-cylinder operation.
+    /// A buried interface is classified by the surrounding material.
     pub(in crate::topology) fn classify_point_against_sphere_finite_cylinder(
         &self,
         sphere: &CertifiedSphereShell,
@@ -765,6 +790,9 @@ impl ArenaModel {
         })
     }
 
+    /// Combine exact squared-distance orders for the two admitted balls.
+    /// Apply the retained operation in operand order, excluding buried caps
+    /// and preserving exposed interfaces.
     pub(in crate::topology) fn classify_point_against_sphere_pair(
         &self,
         pair: &CertifiedSpherePairShell,
@@ -818,6 +846,9 @@ impl ArenaModel {
         })
     }
 
+    /// Apply any height and angular clips before testing the implicit
+    /// ring-torus polynomial. A point on a clipping plane belongs to the
+    /// boundary only within the tube or on its surface.
     pub(in crate::topology) fn classify_point_against_torus(
         &self,
         torus: &CertifiedTorusShell,
@@ -880,6 +911,10 @@ impl ArenaModel {
         )
     }
 
+    /// Recover section coordinates and height in the transported frame.
+    /// Select the containing open band. On an event plane compare both
+    /// one-sided locations, treating absent bands as exterior and any
+    /// change in location as boundary.
     fn classify_point_against_axial(
         axial: &CertifiedAxialShell,
         point: &Point3,
@@ -927,6 +962,10 @@ impl ArenaModel {
         Ok(SolidPointLocation::Outside)
     }
 
+    /// Invert the extrusion frame and check its cap interval. Classify
+    /// the planar coordinates using the complete filled region or its
+    /// admitted paths with holes. Interior footprint points on either cap
+    /// are boundary points. Propagate unresolved path decisions.
     pub(in crate::topology) fn classify_point_against_prism(
         &self,
         prism: &CertifiedPrismShell,
@@ -1018,12 +1057,9 @@ impl ArenaModel {
         }
     }
 
-    /// Maps one face-local pcurve parameter to the shared edge's canonical
-    /// curve parameter.
-    ///
-    /// The result is exact for both affine relations and native circular
-    /// angular-sweep relations. No inverse floating-point projection or
-    /// tolerance search is performed.
+    /// Map a pcurve parameter to the canonical spatial parameter using
+    /// the validated affine, coordinate or directed angular relation.
+    /// Reject unknown use IDs and propagate parameter evaluation failures.
     pub fn edge_parameter_at(
         &self,
         edge_use: EdgeUseId,
@@ -1054,11 +1090,9 @@ impl ArenaModel {
         })
     }
 
-    /// Maps one shared edge parameter back to a face-local pcurve parameter.
-    ///
-    /// Native circular pcurves replay directed angular fraction through
-    /// Hypercurve's exact rational-conic inverse; no sampled projection is
-    /// used.
+    /// Invert the directed use's correspondence at a spatial parameter.
+    /// Native circular charts use the exact rational conic inverse. Reject
+    /// unknown uses and propagate unsupported or undecided inversions.
     pub fn pcurve_parameter_at(
         &self,
         edge_use: EdgeUseId,
@@ -1089,6 +1123,9 @@ impl ArenaModel {
         })
     }
 
+    /// Count positive crossings of trimmed planes after boundary exclusion.
+    /// Return `None` for a trim hit, including a boundary ambiguity. Other
+    /// predicate failures propagate, as do unsupported curved supports.
     pub(in crate::topology) fn classify_point_with_ray(
         &self,
         shell: ShellId,
@@ -1137,18 +1174,16 @@ impl ArenaModel {
         }))
     }
 
+    /// Classify an off-boundary point by crossing parity in one validated
+    /// planar shell. Try additional directions after edge hits. Exhausting
+    /// them reports boundary uncertainty without guessing a material side.
     pub(in crate::topology) fn classify_point_against_shell(
         &self,
         shell: ShellId,
         point: &Point3,
     ) -> Result<SolidPointLocation, QueryError> {
-        let directions = [
-            Vector3::x(),
-            Vector3::y(),
-            Vector3::z(),
-            Vector3::from_xyz(Real::one(), Real::from(2), Real::from(4)),
-        ];
-        for direction in directions {
+        let shell_record = self.shell(shell).expect("validated shell ID");
+        for direction in shell_record.planar_ray_directions(&self.data.faces, &self.data.wires) {
             if let Some(location) = self.classify_point_with_ray(shell, point, &direction)? {
                 return Ok(location);
             }
@@ -1159,6 +1194,9 @@ impl ArenaModel {
         )
     }
 
+    /// Convert axial distance to a generator parameter and compare the
+    /// radial distance with the cone radius at that level. Apply the
+    /// longitudinal or sector cuts, retaining cap and cut boundaries.
     pub(in crate::topology) fn classify_point_against_cone_frustum(
         &self,
         frustum: &CertifiedConeFrustumShell,
@@ -1221,6 +1259,8 @@ impl ArenaModel {
     // Solids with curved faces are classified by their certified family
     // records; any other curved face is an unsupported intersection, not an
     // invariant that admission guarantees.
+    /// Borrow a validated face's plane frame. A curved face without a
+    /// family classifier reports an unsupported intersection.
     fn face_plane(&self, face: FaceId) -> Result<(&Point3, &Vector3, &Vector3), GeometryError> {
         let face = self.face(face).expect("validated face ID");
         let surface = self.surface(face.surface).expect("validated surface ID");
@@ -1230,6 +1270,8 @@ impl ArenaModel {
         }
     }
 
+    /// Evaluate the unnormalized plane equation in the support frame.
+    /// The sign follows the parameter axes before face reversal.
     pub(in crate::topology) fn face_plane_value(
         &self,
         face: FaceId,
@@ -1239,6 +1281,9 @@ impl ArenaModel {
         Ok(u.cross(v).dot(&(point - origin)))
     }
 
+    /// Solve the plane frame's Gram system for a coplanar point, then
+    /// test the resulting chart coordinates against all retained trims.
+    /// Numeric failures and unresolved containment stay explicit.
     pub(in crate::topology) fn classify_point_on_face(
         &self,
         face: FaceId,
@@ -1269,6 +1314,8 @@ impl ArenaModel {
             .collect()
     }
 
+    /// Cache the first successful contour list for this immutable face.
+    /// A failed reconstruction leaves the slot available for retry.
     pub(crate) fn face_contours(&self, face: FaceId) -> Result<&[Contour2], GeometryError> {
         crate::cache::get_or_try_init(&self.data.face_contours[face.index()], || {
             self.build_face_contours(face)
@@ -1276,6 +1323,8 @@ impl ArenaModel {
         .map(Vec::as_slice)
     }
 
+    /// Collect the face's contour-compatible wires in boundary order,
+    /// stopping on the first unsupported or invalid loop.
     pub(in crate::topology) fn build_face_contours(
         &self,
         face: FaceId,
@@ -1286,6 +1335,8 @@ impl ArenaModel {
             .collect()
     }
 
+    /// Build a line and circle contour from the stored pcurves. Retry an
+    /// unsupported segment after reassembling compatible restrictions.
     pub(in crate::topology) fn build_model_wire_contour(
         &self,
         wire: WireId,
@@ -1315,6 +1366,8 @@ impl ArenaModel {
         Contour2::try_new(segments).map_err(GeometryError::from)
     }
 
+    /// Construct a closed boundary path from the ordered query images
+    /// of a validated wire. Propagate invalid chart joins.
     pub(crate) fn build_model_wire_curve_path(
         &self,
         wire: WireId,
@@ -1322,6 +1375,8 @@ impl ArenaModel {
         CurvePath2::try_new(self.model_wire_curves(wire)?).map_err(GeometryError::from)
     }
 
+    /// Reassemble compatible source restrictions for geometric queries.
+    /// Topology and the original per-use parameter maps stay on the model.
     fn model_wire_curves(&self, wire: WireId) -> Result<Vec<Curve2>, GeometryError> {
         crate::topology::wire_geometry::coalesce_restrictions(self.model_wire_curve_images(wire)?)
     }
@@ -1389,6 +1444,9 @@ impl ArenaModel {
         Ok(curves)
     }
 
+    /// Assume a point in the support chart. Whole surfaces have no trim
+    /// exclusion. For trimmed faces test the exterior and remove open hole
+    /// interiors, retaining boundary and uncertainty classifications.
     pub(crate) fn classify_surface_parameter_on_face(
         &self,
         face: FaceId,
@@ -1437,8 +1495,10 @@ impl ArenaModel {
         Ok(Classification::Decided(ContourPointLocation::Inside))
     }
 
-    /// A validated right-prism axis, including holes and native cylinder solids.
-    /// This is a view of admission evidence, not recognition from sampled bounds.
+    /// Get the origin and normalized extrusion direction of a right prism,
+    /// including profile holes, or the frame of an intact cylinder. Separate
+    /// void shells, skew extrusions and missing proofs yield `None`.
+    /// Undecided orthogonality or failed normalization propagates.
     pub(crate) fn certified_right_prism_frame(
         &self,
         solid_id: SolidId,
@@ -1479,6 +1539,12 @@ impl ArenaModel {
             .map(|cylinder| (cylinder.origin, cylinder.axis)))
     }
 
+    /// Recover a vertical product for Boolean dispatch. Exclude separate
+    /// cavities. A horizontal certified profile with vertical extrusion
+    /// can supply the footprint even for selected vertices. Otherwise
+    /// check both height levels and the xy alignment of connecting edges,
+    /// then union the projected top faces, retaining holes and partitions.
+    /// Return `None` for an ineligible operand and propagate proof failures.
     pub(crate) fn certified_z_prism_profile(
         &self,
         solid_id: SolidId,
@@ -1784,6 +1850,8 @@ impl ArenaModel {
         }))
     }
 
+    /// Expose the center and radius only for an intact sphere with no
+    /// clipping relation or cavity. Missing or ineligible slots yield `None`.
     pub(crate) fn certified_sphere_profile(
         &self,
         solid: SolidId,
@@ -1801,6 +1869,8 @@ impl ArenaModel {
             })
     }
 
+    /// Expose the full finite cylinder for pairwise operations only when
+    /// its proof carries no spherical subtraction.
     pub(crate) fn certified_cylinder_profile(
         &self,
         solid: SolidId,
@@ -1819,6 +1889,8 @@ impl ArenaModel {
             })
     }
 
+    /// Return the generator interval and support of an uncut frustum.
+    /// Reject partial angular selections and absent slots with `None`.
     pub(crate) fn certified_cone_frustum_profile(
         &self,
         solid: SolidId,
@@ -1837,6 +1909,8 @@ impl ArenaModel {
             })
     }
 
+    /// Expose both radii and the axis only for an intact ring torus.
+    /// Absent slots and clipped regions yield `None`.
     pub(crate) fn certified_torus_profile(&self, solid: SolidId) -> Option<CertifiedTorusProfile> {
         self.data
             .certified_tori
@@ -1870,6 +1944,9 @@ impl ArenaModel {
         })
     }
 
+    /// Project a horizontal cap edge into xy in use order. For circles
+    /// recover winding from the directed tangent and radius. Reject a zero
+    /// cross product or a carrier outside the line and circle families.
     pub(in crate::topology) fn projected_model_cap_segment(
         &self,
         edge_use_id: EdgeUseId,

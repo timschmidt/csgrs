@@ -44552,10 +44552,105 @@ Verified 108 files (480,960 bytes) on local evidence branch
 Commands, probe sources, samples and comparisons have record digest
 `105d375415003c7d1c9eb5b95361cf6706c82d85e3f109134669d55100c66da3`.
 
+## Solid vertex links and planar rays (15 December 2026)
+
+HyperBREP owns manifold admission and planar material classification.
+P6, P17–P20 and P35–P37. Parent `28837dc43` and tested Rust tree
+`9c0327aebb3ec1a52b7a135fc5746089cc95439f`. Public signatures and
+archive layout are unchanged. Previously accepted pinched volume
+records now fail validation.
+
+### Two triangular indentations
+
+Twelve triangles form the sides and indented ends of a prism. Its
+base has area 2 and the end planes are at z = ±2. With both tips at
+the origin the parent issued solid slot zero. Every edge has opposite
+uses, yet the two fans meet only at one vertex. The shared admission
+check now counts outgoing uses at each vertex. Following the opposite
+use and then its wire successor permutes these uses. The first return
+must take exactly the degree of the vertex. This also distinguishes
+the two ends of a loop. Transfer repeats the check. Separate tests
+reject the pinched exterior, a forged solid in a sheet archive and
+an inward pinched cavity. The unused exterior can still enclose
+volume 216 on retry.
+
+The check uses linear temporary storage in shell incidence. A pinch
+can also coincide with an exact line contact. The first implementation
+changed the diagnostic for a rotated cube difference. The planar
+overlap check now retains the existing self-intersection diagnostic
+in that case, at the cost of a possible pairwise face scan. The
+original Boolean assertion remains unchanged. Circular links alone
+cannot establish geometric embedding.
+
+With separated tips at z = ±1, the volume is 8 − 2(2/3) = 20/3.
+The center is interior. The parent reported an unresolved boundary
+because all four initial rays met trims. For an off-boundary point,
+directions hitting a straight edge lie in some plane through the
+origin. Intersecting this plane with (1, t, t²) rules out at most
+two parameter values. The builder and model therefore try up to
+one more distinct integer parameter than the number of directed
+uses, starting at 3, after the four original rays. This suffices
+for closed straight shells with decided predicates. Each retry can
+visit every face. There is no general curved-edge bound, byte budget
+or total-work guarantee. Exact predicate failures propagate.
+
+### Review scope and verification
+
+Reviewed the complete sources of these production files, including
+the ownership macros, retained family data, transfer rules, profile
+extraction and membership queries.
+
+- `crates/hyperbrep/src/ownership/references.rs`
+- `crates/hyperbrep/src/ownership/staging.rs`
+- `crates/hyperbrep/src/topology/builder.rs`
+- `crates/hyperbrep/src/topology/mod.rs`
+- `crates/hyperbrep/src/topology/query.rs`
+- `crates/hyperbrep/src/topology/validation/axial_shell.rs`
+- `crates/hyperbrep/src/topology/validation/axial_shell/contacts.rs`
+- `crates/hyperbrep/src/topology/validation/planar.rs`
+- `crates/hyperbrep/src/topology/validation/shell.rs`
+
+Reviewed all tests and supporting functions in
+`crates/hyperbrep/src/construction/tests/shell_admission.rs`,
+`crates/hyperbrep/src/topology/builder_tests.rs` and
+`crates/hyperbrep/src/topology/validation/axial_shell/tests.rs`.
+The fixture uses the existing shared planar face builder in
+`crates/hyperbrep/src/construction.rs`. That file remains partial
+(94/179 counted items in the library). Other family implementations
+and general mixed-shell embedding remain separate work.
+
+- All-feature public and private docs, default private docs, focused
+  Clippy with warnings denied and workspace formatting passed. Rustdoc
+  JSON counted 683/683 documented items in the nine files in both
+  library and test configurations. Omission checks detected each
+  deletion in memory. Counts exclude anonymous items, imports, impl
+  containers, associated types and compiler-derived members. The
+  compiler marks 149 derived members in this set. Inspected 13
+  rendered passages and checked 16 active expanded tests plus 24
+  top-level functions including the tests. The larger library count
+  was 3,435/4,939 under the same filter.
+- Release `cargo test --locked -p hyperbrep --all-features --lib`
+  passed 413 tests. The classification regression requires 68 exact
+  rational comparisons under both ambient policies. Twelve integration
+  targets passed 110 tests. Default features passed 15 focused library
+  tests. HyperBREP IO passed 26 tests in five exchange targets.
+  Verbose Cargo logs include third-party warnings already present on
+  the parent. The owner's workflow waiver applies. WASM, shipped-size
+  and full workflow checks were outside this pass.
+- The [hollow prism probe](feature-tradeoffs.md#hyperbrep-shell-incidence-and-ray-retries-15-december-2026)
+  compared matched completed construction, archive validation, queries
+  and output under both policies. Its measurements give no cost bound
+  for degenerate rays or malformed shells.
+
+Verified 59 files (532,679 bytes) on local evidence branch
+`rustdoc-hyperbrep-shell-links-20261215` at
+`5cff187bf579f7ff46b0f209b2e5047fa66d7c00`. Record digest
+`d82e68f23695c7bb7f7ffd7f095de7180f05b561af2da20f5bc2170e90bff5d3`.
+
 ## Next work
 
-Continue the HyperBREP topology builder, certificate storage, queries and
-measurements. Check coverage of profiles without a certified injective
+Continue the HyperBREP measurement, transform and construction review.
+Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.
 

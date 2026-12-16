@@ -1,4 +1,4 @@
-//! Exact geometric contact ownership and circular vertex links.
+//! Exact geometric contact ownership at axial events.
 use super::*;
 use hypercurve::{ArcArcIntersection, LineArcIntersection, SegmentIntersection};
 
@@ -64,51 +64,6 @@ pub(super) fn only_contacts_at(
 }
 
 impl ArenaModelBuilder {
-    /// Builds the link at each vertex from oriented edge ends and face corners.
-    /// A closed manifold link must be connected and have degree two throughout.
-    pub(super) fn axial_vertex_links(&self, shell: ShellId) -> Result<(), BuildError> {
-        // Endpoint germs distinguish the two ends of one closed edge. Each
-        // face corner joins its incoming germ to its outgoing germ. Closed
-        // incidence supplies degree two; connectedness excludes pinches.
-        /// An edge ID and one of its two ends, distinct even on a loop edge.
-        type Germ = (EdgeId, bool);
-        let mut links = std::collections::BTreeMap::<
-            VertexId,
-            std::collections::BTreeMap<Germ, Vec<Germ>>,
-        >::new();
-        for id in &self.shell_ref(shell)?.faces {
-            for wire in self.face_ref(*id)?.boundary_wires() {
-                let uses = &self.wire_ref(*wire)?.edge_uses;
-                for i in 0..uses.len() {
-                    let incoming = self.edge_use_ref(uses[(i + uses.len() - 1) % uses.len()])?;
-                    let outgoing = self.edge_use_ref(uses[i])?;
-                    let vertex = self.directed_vertices(uses[i])?.0;
-                    let a = (incoming.edge, incoming.direction == Direction::Forward);
-                    let b = (outgoing.edge, outgoing.direction == Direction::Reversed);
-                    let link = links.entry(vertex).or_default();
-                    link.entry(a).or_default().push(b);
-                    link.entry(b).or_default().push(a);
-                }
-            }
-        }
-        for (vertex, link) in links {
-            if link.values().any(|adjacent| adjacent.len() != 2) {
-                return Err(BuildError::NonManifoldSolidVertex(vertex));
-            }
-            let mut visited = HashSet::new();
-            let mut pending = vec![*link.keys().next().expect("incident vertex has corners")];
-            while let Some(germ) = pending.pop() {
-                if visited.insert(germ) {
-                    pending.extend(link[&germ].iter().copied());
-                }
-            }
-            if visited.len() != link.len() {
-                return Err(BuildError::NonManifoldSolidVertex(vertex));
-            }
-        }
-        Ok(())
-    }
-
     /// Checks coincident vertices and horizontal-edge contacts at shell event heights,
     /// then checks vertical edges against intervening vertices and horizontal edges.
     /// Each allowed endpoint incidence must use the same topological vertex.
